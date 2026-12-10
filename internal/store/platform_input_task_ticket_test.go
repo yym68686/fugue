@@ -70,9 +70,7 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.db.Exec("CREATE ROLE "+quotedRole+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'")))
 	t.Cleanup(func() {
 		for _, q := range []string{"DROP OWNED BY " + quotedRole, "DROP ROLE " + quotedRole} {
-			if _, err := s.db.Exec(q); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(s.db.Exec(q)))
 		}
 	})
 	testkit.NoErr(t, testkit.Err(s.db.Exec("GRANT USAGE ON SCHEMA "+quotedSchema+" TO "+quotedRole+"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "+quotedSchema+" TO "+quotedRole+"; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA "+quotedSchema+" TO "+quotedRole)))

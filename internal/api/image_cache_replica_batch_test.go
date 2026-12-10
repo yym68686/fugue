@@ -44,27 +44,19 @@ func replicaProtectionFixture(tb testing.TB, count int) (*Server, []model.Image,
 	defer tx.Rollback()
 	for i := 0; i < 2; i++ {
 		id := fmt.Sprintf("tenant-%d", i)
-		if _, err := tx.ExecContext(tb.Context(), `INSERT INTO fugue_tenants(id,name,slug,status,created_at,updated_at) VALUES($1,$1,$1,'active',$2,$2)`, id, now); err != nil {
-			tb.Fatal(err)
-		}
+		testkit.NoErr(tb, testkit.Err(tx.ExecContext(tb.Context(), `INSERT INTO fugue_tenants(id,name,slug,status,created_at,updated_at) VALUES($1,$1,$1,'active',$2,$2)`, id, now)))
 	}
 	const insertImage = `INSERT INTO fugue_images(id,tenant_id,image_ref,canonical_digest,lifecycle_state,created_at,updated_at)
 		VALUES($1,NULLIF($2,''),$3,$4,$5,$6,$6)`
 	for _, image := range images {
-		if _, err := tx.ExecContext(tb.Context(), insertImage, image.ID, image.TenantID, image.ImageRef, image.CanonicalDigest, image.LifecycleState, now); err != nil {
-			tb.Fatal(err)
-		}
+		testkit.NoErr(tb, testkit.Err(tx.ExecContext(tb.Context(), insertImage, image.ID, image.TenantID, image.ImageRef, image.CanonicalDigest, image.LifecycleState, now)))
 	}
-	if _, err := tx.ExecContext(tb.Context(), insertImage, "unrelated-image", "", "", replicas[len(replicas)-1].Digest, model.ImageLifecycleAvailable, now); err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, testkit.Err(tx.ExecContext(tb.Context(), insertImage, "unrelated-image", "", "", replicas[len(replicas)-1].Digest, model.ImageLifecycleAvailable, now)))
 	for _, replica := range replicas {
-		if _, err := tx.ExecContext(tb.Context(), `INSERT INTO fugue_image_replicas
+		testkit.NoErr(tb, testkit.Err(tx.ExecContext(tb.Context(), `INSERT INTO fugue_image_replicas
 			(id,image_id,tenant_id,digest,node_id,runtime_id,cluster_node_name,status,lease_expires_at,created_at,updated_at)
 			VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$10)`, replica.ID, replica.ImageID, replica.TenantID, replica.Digest,
-			replica.NodeID, replica.RuntimeID, replica.ClusterNodeName, replica.Status, replica.LeaseExpiresAt, replica.UpdatedAt); err != nil {
-			tb.Fatal(err)
-		}
+			replica.NodeID, replica.RuntimeID, replica.ClusterNodeName, replica.Status, replica.LeaseExpiresAt, replica.UpdatedAt)))
 	}
 	testkit.NoErr(tb, tx.Commit())
 	return &Server{store: state}, images, replicas
@@ -102,9 +94,7 @@ func TestImageCacheReplicaProtectionKeepsEligibilityAndNodeBindings(t *testing.T
 	}
 	// The minimum-replica pass must fetch current state again, not reuse the
 	// earlier candidate pass. A disappearing replica must protect the image.
-	if _, err := server.store.MarkStaleImageReplicas(time.Now().Add(2*time.Hour), time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(server.store.MarkStaleImageReplicas(time.Now().Add(2*time.Hour), time.Now())))
 	fresh := newReplicaProtectionSet()
 	mustNoErr(t, server.populateImageCacheMinimumReplicaRefs(&fresh, images))
 	testkit.Require(t, keySetContainsAny(fresh.minReplicaRefs, exactImageReferenceKeys(images[0].ImageRef, images[0].CanonicalDigest)...), "minimum-replica check reused stale replicas")

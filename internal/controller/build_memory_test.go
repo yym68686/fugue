@@ -31,9 +31,7 @@ func TestBuildMemoryHistorySurvivesRestartAndConcurrentWrites(t *testing.T) {
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
-			if err := s.buildAdmission().RecordMemoryPeak(ctx, app, profile, fmt.Sprint(i), int64(i+1)<<20); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, s.buildAdmission().RecordMemoryPeak(ctx, app, profile, fmt.Sprint(i), int64(i+1)<<20))
 		}(i)
 	}
 	wg.Wait()

@@ -125,9 +125,7 @@ func TestAppObservabilityMetricsSummaryQueriesPrometheus(t *testing.T) {
 			value = "900"
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": []any{map[string]any{"metric": map[string]string{"app_id": app.ID}, "value": []any{float64(1713571200), value}}}}}); err != nil {
-			t.Errorf("write Prometheus response: %v", err)
-		}
+		testkit.CheckNoErr(t, json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": []any{map[string]any{"metric": map[string]string{"app_id": app.ID}, "value": []any{float64(1713571200), value}}}}}), "write Prometheus response")
 	}))
 	t.Cleanup(prometheus.Close)
 	server.observabilityConfig = observability.Config{Enabled: true, MetricsQueryURL: prometheus.URL + "/api/v1/write"}.Normalize()
@@ -140,14 +138,7 @@ func TestAppObservabilityMetricsSummaryQueriesPrometheus(t *testing.T) {
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available metrics source, got %+v", response.Source)
 	testkit.Requiref(t, len(response.Metrics) == 4, "expected four metric samples, got %+v", response.Metrics)
 	joined := strings.Join(queries, "\n")
-	for _, want := range []string{
-		`app_id="` + app.ID + `"`,
-		"[300s]",
-		"fugue_app_requests_total",
-		"fugue_app_response_status_total",
-		"fugue_app_ttfb_seconds_bucket",
-		"fugue_app_duration_seconds_bucket",
-	} {
+	for _, want := range []string{`app_id="` + app.ID + `"`, "[300s]", "fugue_app_requests_total", "fugue_app_response_status_total", "fugue_app_ttfb_seconds_bucket", "fugue_app_duration_seconds_bucket"} {
 		testkit.Requiref(t, strings.Contains(joined, want), "expected Prometheus queries to contain %q, got %q", want, joined)
 	}
 }
@@ -185,9 +176,7 @@ func TestAppObservabilityMetricsSummaryFallsBackToClickHouse(t *testing.T) {
 	prometheus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.URL.Path == "/api/v1/query", "expected Prometheus query path, got %q", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": []any{}}}); err != nil {
-			t.Errorf("write Prometheus response: %v", err)
-		}
+		testkit.CheckNoErr(t, json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": []any{}}}), "write Prometheus response")
 	}))
 	t.Cleanup(prometheus.Close)
 	var clickHouseQuery string
@@ -228,9 +217,7 @@ func TestAppObservabilityMetricsQueryUsesSupportedAlias(t *testing.T) {
 		testkit.Requiref(t, r.URL.Path == "/api/v1/query", "expected Prometheus query path, got %q", r.URL.Path)
 		prometheusQuery = r.URL.Query().Get("query")
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": []any{map[string]any{"metric": map[string]string{"app_id": app.ID}, "value": []any{float64(1713571200), "900"}}}}}); err != nil {
-			t.Errorf("write Prometheus response: %v", err)
-		}
+		testkit.CheckNoErr(t, json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": []any{map[string]any{"metric": map[string]string{"app_id": app.ID}, "value": []any{float64(1713571200), "900"}}}}}), "write Prometheus response")
 	}))
 	t.Cleanup(prometheus.Close)
 	server.observabilityConfig = observability.Config{Enabled: true, MetricsQueryURL: prometheus.URL}.Normalize()
@@ -287,19 +274,7 @@ func TestAppObservabilityLogsQueriesLoki(t *testing.T) {
 		lokiLimit = r.URL.Query().Get("limit")
 		testkit.Checkf(t, !(r.URL.Query().Get("start") == "" || r.URL.Query().Get("end") == ""), "expected query_range start and end parameters, got %s", r.URL.RawQuery)
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{
-			"status": "success",
-			"data": map[string]any{
-				"result": []any{
-					map[string]any{
-						"stream": map[string]string{"app_id": app.ID, "level": "error"},
-						"values": [][2]string{{"1713571200000000000", `{"message":"timeout","trace_id":"trace_123","attributes":{"stage":"db"}}`}},
-					},
-				},
-			},
-		}); err != nil {
-			t.Errorf("write Loki response: %v", err)
-		}
+		testkit.CheckNoErr(t, json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": []any{map[string]any{"stream": map[string]string{"app_id": app.ID, "level": "error"}, "values": [][2]string{{"1713571200000000000", `{"message":"timeout","trace_id":"trace_123","attributes":{"stage":"db"}}`}}}}}}), "write Loki response")
 	}))
 	t.Cleanup(loki.Close)
 	server.observabilityConfig = observability.Config{Enabled: true, LokiURL: loki.URL}.Normalize()
@@ -380,17 +355,7 @@ func TestAppObservabilityRequestsQueriesClickHouse(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available analytics source, got %+v", response.Source)
-	for _, want := range []string{
-		"FROM request_facts",
-		"app_id = '" + app.ID + "'",
-		"trace_id = 'trace_123'",
-		"(" + appObservabilityRequestPathExpression + " = '/v1/webhook/provider' OR startsWith(" + appObservabilityRequestPathExpression + ", '/v1/webhook/provider?'))",
-		"status_class = '5xx'",
-		"(status_code >= 400 OR error_type != '')",
-		"duration_ms >= 1000",
-		"LIMIT 10",
-		"FORMAT JSONEachRow",
-	} {
+	for _, want := range []string{"FROM request_facts", "app_id = '" + app.ID + "'", "trace_id = 'trace_123'", "(" + appObservabilityRequestPathExpression + " = '/v1/webhook/provider' OR startsWith(" + appObservabilityRequestPathExpression + ", '/v1/webhook/provider?'))", "status_class = '5xx'", "(status_code >= 400 OR error_type != '')", "duration_ms >= 1000", "LIMIT 10", "FORMAT JSONEachRow"} {
 		testkit.Requiref(t, strings.Contains(clickHouseQuery, want), "expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
 	}
 	testkit.Requiref(t, len(response.Requests) == 1, "expected one request, got %+v", response.Requests)
@@ -419,8 +384,7 @@ func TestAppObservabilityEmptyQueryReportsHealthySourceWithoutClaimingData(t *te
 		Source appObservabilitySourceStatus `json:"source"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available" ||
-		response.Source.Reason != "request analytics query backend is healthy; no request samples matched the window"), "expected a healthy empty source explanation, got %+v", response.Source)
+	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available" || response.Source.Reason != "request analytics query backend is healthy; no request samples matched the window"), "expected a healthy empty source explanation, got %+v", response.Source)
 }
 
 func TestAppObservabilityRequestPathFallsBackToSummaryAndRedactsQueryMarker(t *testing.T) {
@@ -477,15 +441,7 @@ func TestAppObservabilityRequestsStreamQueriesClickHouse(t *testing.T) {
 	server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: clickHouse.URL + "?database=fugue_observability"}.Normalize()
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/observability/requests/stream?follow=false&since=15m&limit=10", apiKey, nil, http.StatusOK)
 	body := recorder.Body.String()
-	for _, want := range []string{
-		"event: ready",
-		`"status":"available"`,
-		"event: request",
-		`"trace_id":"trace_1"`,
-		`"trace_id":"trace_2"`,
-		"event: end",
-		"snapshot complete",
-	} {
+	for _, want := range []string{"event: ready", `"status":"available"`, "event: request", `"trace_id":"trace_1"`, `"trace_id":"trace_2"`, "event: end", "snapshot complete"} {
 		testkit.Requiref(t, strings.Contains(body, want), "expected stream body to contain %q, got %q", want, body)
 	}
 	for _, want := range []string{"FROM request_facts", "app_id = '" + app.ID + "'", "LIMIT 10", "FORMAT JSONEachRow"} {

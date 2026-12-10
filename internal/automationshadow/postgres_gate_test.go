@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -56,9 +55,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	}
 	assertUnavailable := func() {
 		t.Helper()
-		if _, err := ReadPostgresShadowGate(ctx, db); !errors.Is(err, errShadowGateUnavailable) {
-			t.Fatalf("expected unavailable gate, got %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(ReadPostgresShadowGate(ctx, db)), errShadowGateUnavailable, "expected unavailable gate")
 	}
 	assertUnavailable()
 	testkit.NoErr(t, state.RefreshAutomationShadowGate(ctx))

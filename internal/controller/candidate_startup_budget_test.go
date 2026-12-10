@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -57,9 +56,7 @@ func TestCandidateStartupBudgetPersistsAcrossTakeoverAndPodReplacement(t *testin
 	message, err := s.candidateStartupFailureMessage(ctx, app, op.ID, deployment, []kubePod{pod}, &memory)
 	testkit.Requiref(t, !(err != nil || !strings.Contains(message, "budget exhausted (3/3)")), "replacement bypassed retry budget: %q %v", message, err)
 	deployment.Metadata.UID = "different-deployment"
-	if _, err := s.candidateStartupFailureMessage(ctx, app, op.ID, deployment, []kubePod{pod}, &memory); !errors.Is(err, errOperationPersistenceInterrupted) {
-		t.Fatalf("identity drift silently reset observation: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.candidateStartupFailureMessage(ctx, app, op.ID, deployment, []kubePod{pod}, &memory)), errOperationPersistenceInterrupted, "identity drift silently reset observation")
 }
 
 func TestCandidateStartupBudgetRecoveryDoesNotUseLifetimeRestartCount(t *testing.T) {

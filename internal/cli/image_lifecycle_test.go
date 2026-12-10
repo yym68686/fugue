@@ -58,9 +58,7 @@ func TestImagePinAndReplicateUseAuthorizedImmutableIdentity(t *testing.T) {
 		}
 		calls++
 		var request map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 		if strings.HasSuffix(r.URL.Path, "pins") {
 			testkit.Check(t, !(request["reason"] != "user_pin" || request["app_id"] != "app_test"), request)
 			fmt.Fprint(w, `{"pin":{"id":"pin_test"}}`)

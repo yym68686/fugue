@@ -3,7 +3,6 @@ package meshrecovery
 import (
 	"crypto/ed25519"
 	"encoding/base64"
-	"errors"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -16,21 +15,15 @@ func TestPeerDirectorySignatureRoundTrip(t *testing.T) {
 	testkit.Requiref(t, directory.Signature != "", "expected signature")
 	testkit.NoErr(t, VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)), "verify directory")
 	directory.Nodes[0].MeshIP = "100.64.0.11"
-	if err := VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)); !errors.Is(err, ErrInvalidSignature) {
-		t.Fatalf("expected invalid signature after tamper, got %v", err)
-	}
+	testkit.ErrIs(t, VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)), ErrInvalidSignature, "expected invalid signature after tamper")
 }
 
 func TestGenerationManifestSignatureExpiry(t *testing.T) {
 	now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
 	manifest, err := SignGenerationManifest(GenerationManifest{Generation: "meshgen-reset", Mode: GenerationModeReset, LoginServer: "https://mesh.example.test", RejoinRequired: true}, "signing-key", "key-1", time.Minute, now)
 	testkit.NoErrf(t, err, "sign generation: %v", err)
-	if err := VerifyGenerationManifest(manifest, "signing-key", "key-1", now.Add(2*time.Minute)); !errors.Is(err, ErrExpiredManifest) {
-		t.Fatalf("expected expired manifest, got %v", err)
-	}
-	if err := VerifyGenerationManifest(manifest, "signing-key", "other-key", now.Add(30*time.Second)); !errors.Is(err, ErrKeyIDMismatch) {
-		t.Fatalf("expected key id mismatch, got %v", err)
-	}
+	testkit.ErrIs(t, VerifyGenerationManifest(manifest, "signing-key", "key-1", now.Add(2*time.Minute)), ErrExpiredManifest, "expected expired manifest")
+	testkit.ErrIs(t, VerifyGenerationManifest(manifest, "signing-key", "other-key", now.Add(30*time.Second)), ErrKeyIDMismatch, "expected key id mismatch")
 }
 
 func TestEd25519PeerDirectorySignatureUsesPublicKeyVerification(t *testing.T) {
@@ -42,7 +35,5 @@ func TestEd25519PeerDirectorySignatureUsesPublicKeyVerification(t *testing.T) {
 	directory, err := SignPeerDirectory(PeerDirectory{Generation: "meshgen-ed25519", Nodes: []MeshNode{{NodeID: "node-a"}}}, privateValue, "key-ed25519", time.Minute, now)
 	testkit.NoErrf(t, err, "sign directory: %v", err)
 	testkit.NoErr(t, VerifyPeerDirectory(directory, publicValue, "key-ed25519", now), "verify directory with public key")
-	if _, err := SignPeerDirectory(directory, publicValue, "key-ed25519", time.Minute, now); !errors.Is(err, ErrUnsupportedSigningKey) {
-		t.Fatalf("expected public key signing to fail, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(SignPeerDirectory(directory, publicValue, "key-ed25519", time.Minute, now)), ErrUnsupportedSigningKey, "expected public key signing to fail")
 }

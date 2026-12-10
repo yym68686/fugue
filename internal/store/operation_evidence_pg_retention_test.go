@@ -21,12 +21,7 @@ func TestPostgresOrdinaryEvidencePrunePreservesNinetyDayMigrationLedger(t *testi
 		value string
 		limit int
 	}{{value: "op-retention", limit: operationEvidenceRetentionLimitPerOperation}, {value: "app-retention", limit: operationEvidenceRetentionLimitPerApp}} {
-		mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type IN \(\$3, \$4, \$5\)`).
-			WithArgs(scope.value, sqlmock.AnyArg(),
-				model.OperationEvidenceTypeMigrationStarted,
-				model.OperationEvidenceTypeMigrationCompleted,
-				model.OperationEvidenceTypeMigrationFailed).
-			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type IN \(\$3, \$4, \$5\)`).WithArgs(scope.value, sqlmock.AnyArg(), model.OperationEvidenceTypeMigrationStarted, model.OperationEvidenceTypeMigrationCompleted, model.OperationEvidenceTypeMigrationFailed).WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type NOT IN \(\$4, \$5, \$6, 'postgres_image_migration_baseline', 'postgres_image_migration_intent', 'postgres_image_migration_verified', 'postgres_image_migration_drain_abort', 'postgres_source_retirement_intent', 'postgres_source_retirement_verified'\)`).
 			WithArgs(scope.value, sqlmock.AnyArg(), scope.limit,
 				model.OperationEvidenceTypeMigrationStarted,
@@ -34,13 +29,7 @@ func TestPostgresOrdinaryEvidencePrunePreservesNinetyDayMigrationLedger(t *testi
 				model.OperationEvidenceTypeMigrationFailed).
 			WillReturnResult(sqlmock.NewResult(0, 0))
 	}
-	testkit.NoErr(t, pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{
-		TenantID:    "tenant-retention",
-		AppID:       "app-retention",
-		OperationID: "op-retention",
-		Type:        model.OperationEvidenceTypeRolloutProgress,
-		CollectedAt: time.Now().UTC(),
-	}), "prune ordinary evidence")
+	testkit.NoErr(t, pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{TenantID: "tenant-retention", AppID: "app-retention", OperationID: "op-retention", Type: model.OperationEvidenceTypeRolloutProgress, CollectedAt: time.Now().UTC()}), "prune ordinary evidence")
 	mustNoErr(t, mock.ExpectationsWereMet())
 	_ = tx.Rollback()
 }
@@ -51,12 +40,7 @@ func TestPostgresTenantEvidencePruneUsesContiguousParameters(t *testing.T) {
 	defer db.Close()
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
-	mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type IN \(\$3, \$4, \$5\)`).
-		WithArgs("tenant-retention", sqlmock.AnyArg(),
-			model.OperationEvidenceTypeMigrationStarted,
-			model.OperationEvidenceTypeMigrationCompleted,
-			model.OperationEvidenceTypeMigrationFailed).
-		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type IN \(\$3, \$4, \$5\)`).WithArgs("tenant-retention", sqlmock.AnyArg(), model.OperationEvidenceTypeMigrationStarted, model.OperationEvidenceTypeMigrationCompleted, model.OperationEvidenceTypeMigrationFailed).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type NOT IN \(\$4, \$5, \$6, 'postgres_image_migration_baseline', 'postgres_image_migration_intent', 'postgres_image_migration_verified', 'postgres_image_migration_drain_abort', 'postgres_source_retirement_intent', 'postgres_source_retirement_verified'\)`).
 		WithArgs("tenant-retention", sqlmock.AnyArg(), operationEvidenceRetentionLimitPerTenant,
 			model.OperationEvidenceTypeMigrationStarted,

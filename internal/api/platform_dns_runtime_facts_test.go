@@ -70,9 +70,7 @@ func TestReadPodObservationAppliesBudgetAfterGzip(t *testing.T) {
 	payload := `{"ready":true}` + strings.Repeat(" ", 512)
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)
-	if _, err := io.WriteString(writer, payload); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(io.WriteString(writer, payload)))
 	mustNoErr(t, writer.Close())
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Check(t, r.Header.Get("Accept-Encoding") == "gzip", "transport did not negotiate gzip")
@@ -140,9 +138,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 			f.setAuthority(platformcontrol.ConsumerAuthorityID(selectedGroup))
 			f.claims.ScopeKey = tc.scope
 			f.pod.Annotations[platformConsumerIdentityAnnotation] = strings.ReplaceAll(f.pod.Annotations[platformConsumerIdentityAnnotation], `"scope_key":"global"`, `"scope_key":"`+tc.scope+`"`)
-			if _, err := st.UpdateDNSHeartbeat(model.DNSNode{ID: f.claims.NodeID, EdgeGroupID: selectedGroup, Zone: "example.test", PublicIPv4: "8.8.8.8"}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(st.UpdateDNSHeartbeat(model.DNSNode{ID: f.claims.NodeID, EdgeGroupID: selectedGroup, Zone: "example.test", PublicIPv4: "8.8.8.8"})))
 			if tc.scope == "global" {
 				seedVerifiedDNSDelegationFixture(t, s, "example.test")
 			} else {
@@ -170,9 +166,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 				h.LKGGeneration = set.ExpectedGeneration
 				h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1}
 				h.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-				if _, err := st.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(st.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 			}
 			accept(f.claims, selectedSet, 20, child.GenerationSequence, release.FencingToken)
 			for _, retained := range []struct{ group, scope string }{{"edge-group-old", "global"}, {"cell-a", "global"}, {"cell-a", "authority-cell:cell-a"}, {"cell-b", "global"}, {"cell-b", "authority-cell:cell-b"}} {
@@ -273,9 +267,7 @@ func seedScopedDNSFactsFixture(t *testing.T, s *Server, node, cell string) {
 	mustNoErr(t, err)
 	_, gray, _, _, err := s.store.ReleasePlatformArtifact(c.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=complete"}, platformProducerPrincipal())
 	mustNoErr(t, err)
-	if _, err := s.preparePlatformReleaseSetConsumers(context.Background(), model.Principal{}, c.ReleaseArtifact, gray); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.preparePlatformReleaseSetConsumers(context.Background(), model.Principal{}, c.ReleaseArtifact, gray)))
 }
 
 func TestDNSAssignmentMismatchFieldsCoverEveryFieldWithoutValues(t *testing.T) {

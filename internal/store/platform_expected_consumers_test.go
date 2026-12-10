@@ -2,7 +2,6 @@ package store
 
 import (
 	"encoding/json"
-	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -81,14 +80,10 @@ func TestPlatformExpectedConsumerSetPersistsAndCannotMutateRevision(t *testing.T
 	reopened := newStoreTestDatabase(t, path)
 	listed := testkit.Must(reopened.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: set.ReleaseSetID, ArtifactKind: set.ArtifactKind, ScopeKey: "GLOBAL"}))(t)
 	testkit.Requiref(t, !(len(listed) != 1 || !reflect.DeepEqual(listed[0], got)), "unexpected persisted expected consumer sets: %+v", listed)
-	if _, err := reopened.CreatePlatformExpectedConsumerSet(set); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected duplicate expected consumer set id to conflict, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(reopened.CreatePlatformExpectedConsumerSet(set)), ErrConflict, "expected duplicate expected consumer set id to conflict")
 	sameRevision := set
 	sameRevision.ID = "expectedconsumerset_conflicting_revision"
-	if _, err := reopened.CreatePlatformExpectedConsumerSet(sameRevision); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected release revision mutation to conflict, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(reopened.CreatePlatformExpectedConsumerSet(sameRevision)), ErrConflict, "expected release revision mutation to conflict")
 }
 
 func TestPlatformExpectedConsumerSetRejectsInvalidCardinality(t *testing.T) {
@@ -96,9 +91,7 @@ func TestPlatformExpectedConsumerSetRejectsInvalidCardinality(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	set := expectedConsumerSetFixture(t, 1)
 	set.RequiredCardinality++
-	if _, err := s.CreatePlatformExpectedConsumerSet(set); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("expected invalid cardinality to be rejected, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)), ErrInvalidInput, "expected invalid cardinality to be rejected")
 }
 
 func expectedConsumerSetFixture(t *testing.T, revision int64) model.PlatformExpectedConsumerSet {

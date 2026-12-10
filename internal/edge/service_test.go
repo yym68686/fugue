@@ -263,11 +263,7 @@ func TestCandidateProxyResponseAttestsExactLoadedPublicationEvenWhenRouteIsMissi
 	t.Parallel()
 	service := NewService(config.EdgeConfig{}, log.New(ioDiscard{}, "", 0))
 	service.mu.Lock()
-	service.routePublication = routePublicationMetadata{
-		Source: edgeControlRouteSourceV1, GroupID: "edge-group-pool-a", Generation: "candidate-1",
-		PublicationSequence: 9, Candidate: true, CandidateRecord: testEdgeRouteDigestA,
-		ReleaseRecord: testEdgeRouteDigestB, WorkerSlot: model.EdgeSlotB,
-	}
+	service.routePublication = routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-pool-a", Generation: "candidate-1", PublicationSequence: 9, Candidate: true, CandidateRecord: testEdgeRouteDigestA, ReleaseRecord: testEdgeRouteDigestB, WorkerSlot: model.EdgeSlotB}
 	service.bundle = &model.EdgeRouteBundle{Version: "candidate-missing-route", EdgeGroupID: "edge-group-pool-a"}
 	service.mu.Unlock()
 	recorder := httptest.NewRecorder()
@@ -288,10 +284,7 @@ func TestPromotedCurrentProxyResponseRetainsCandidateAttestation(t *testing.T) {
 	t.Parallel()
 	service := NewService(config.EdgeConfig{}, log.New(ioDiscard{}, "", 0))
 	service.mu.Lock()
-	service.routePublication = routePublicationMetadata{
-		Source: edgeControlRouteSourceV1, GroupID: "edge-group-pool-a", Generation: "current-1",
-		PublicationSequence: 8, CandidateRecord: testEdgeRouteDigestA, ReleaseRecord: testEdgeRouteDigestB, WorkerSlot: model.EdgeSlotA,
-	}
+	service.routePublication = routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-pool-a", Generation: "current-1", PublicationSequence: 8, CandidateRecord: testEdgeRouteDigestA, ReleaseRecord: testEdgeRouteDigestB, WorkerSlot: model.EdgeSlotA}
 	service.bundle = &model.EdgeRouteBundle{Version: "current-route", EdgeGroupID: "edge-group-pool-a"}
 	service.mu.Unlock()
 	recorder := httptest.NewRecorder()
@@ -319,13 +312,7 @@ func TestProxyHandlerBuffersJSONSSERequestBodyBeforeOrigin(t *testing.T) {
 	defer backend.Close()
 	bundle := testBundle("routegen_buffer_body")
 	bundle.Routes[0].UpstreamURL = backend.URL
-	service := NewService(config.EdgeConfig{
-		APIURL:                         "https://api.example.invalid",
-		EdgeToken:                      "edge-secret",
-		RequestBodyBufferPath:          t.TempDir(),
-		RequestBodyBufferMaxBytes:      1024,
-		RequestBodyBufferTotalMaxBytes: 1024,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 1024, RequestBodyBufferTotalMaxBytes: 1024}, log.New(ioDiscard{}, "", 0))
 	service.recordSyncSuccess(bundle, `"routegen_buffer_body"`, time.Now().UTC(), false)
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/v1/tasks", strings.NewReader(`{"prompt":"hello"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -359,34 +346,13 @@ func TestRequestBodyBuffersEndpointReportsActiveReads(t *testing.T) {
 		Route:            model.EdgeRouteBinding{Hostname: "demo.fugue.pro", PathPrefix: "/v1", AppID: "app_123", TenantID: "tenant_123", RuntimeID: "runtime_123", RouteKind: model.EdgeRouteKindPlatform, RouteGeneration: "routegen_123"},
 	}
 	activeID := service.startActiveRequestBodyBufferRead(observed, 100, started)
-	service.updateActiveRequestBodyBufferRead(activeID, edgeRequestBodyBufferCopyResult{
-		Written:       40,
-		BytesRead:     40,
-		BodyReadBlock: 120 * time.Millisecond,
-		FileWrite:     time.Millisecond,
-		FirstBodyByte: 100 * time.Millisecond,
-		LastBodyByte:  200 * time.Millisecond,
-		MaxReadGap:    100 * time.Millisecond,
-		ReadCalls:     2,
-		AvgBPS:        20,
-		MinWindowBPS:  10,
-	}, time.Now().Add(-1500*time.Millisecond))
+	service.updateActiveRequestBodyBufferRead(activeID, edgeRequestBodyBufferCopyResult{Written: 40, BytesRead: 40, BodyReadBlock: 120 * time.Millisecond, FileWrite: time.Millisecond, FirstBodyByte: 100 * time.Millisecond, LastBodyByte: 200 * time.Millisecond, MaxReadGap: 100 * time.Millisecond, ReadCalls: 2, AvgBPS: 20, MinWindowBPS: 10}, time.Now().Add(-1500*time.Millisecond))
 	defer service.finishActiveRequestBodyBufferRead(activeID)
 	recorder := httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/edge/request-body-buffers", nil))
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status 200, got %d", recorder.Code)
 	body := recorder.Body.String()
-	for _, want := range []string{
-		`"edge_request_id":"edge_req_123"`,
-		`"client_remote_addr":"203.0.113.10:45678"`,
-		`"bytes_read":40`,
-		`"content_length":100`,
-		`"last_read_age_ms"`,
-		`"body_read_block_ms":120`,
-		`"tcp_info_available":true`,
-		`"tcp_rtt_us":1234`,
-		`"tcp_total_retrans":2`,
-	} {
+	for _, want := range []string{`"edge_request_id":"edge_req_123"`, `"client_remote_addr":"203.0.113.10:45678"`, `"bytes_read":40`, `"content_length":100`, `"last_read_age_ms"`, `"body_read_block_ms":120`, `"tcp_info_available":true`, `"tcp_rtt_us":1234`, `"tcp_total_retrans":2`} {
 		testkit.Requiref(t, strings.Contains(body, want), "debug endpoint missing %q in %s", want, body)
 	}
 }
@@ -411,11 +377,7 @@ func TestRequestBodyBufferSlowEventLogsStructuredFact(t *testing.T) {
 	service.updateActiveRequestBodyBufferRead(activeID, edgeRequestBodyBufferCopyResult{BytesRead: 10, Written: 10, BodyReadBlock: 9 * time.Millisecond, ReadCalls: 1, AvgBPS: 1000}, time.Now().Add(-9*time.Millisecond))
 	service.logRequestBodyBufferSlowIfNeeded(observed, activeID)
 	output := logs.String()
-	testkit.Requiref(t, !(!strings.Contains(output, `"event_type":"edge_request_body_buffer_slow"`) ||
-		!strings.Contains(output, `"edge_request_id":"edge_req_123"`) ||
-		!strings.Contains(output, `"client_remote_addr":"203.0.113.10:45678"`) ||
-		!strings.Contains(output, `"edge_proxy_tcp_info_available"`) ||
-		!strings.Contains(output, `"last_read_age_ms"`)), "missing slow event fields in %s", output)
+	testkit.Requiref(t, !(!strings.Contains(output, `"event_type":"edge_request_body_buffer_slow"`) || !strings.Contains(output, `"edge_request_id":"edge_req_123"`) || !strings.Contains(output, `"client_remote_addr":"203.0.113.10:45678"`) || !strings.Contains(output, `"edge_proxy_tcp_info_available"`) || !strings.Contains(output, `"last_read_age_ms"`)), "missing slow event fields in %s", output)
 }
 
 func TestProxyHandlerDoesNotReachOriginWhenBufferedBodyShortReads(t *testing.T) {
@@ -429,13 +391,7 @@ func TestProxyHandlerDoesNotReachOriginWhenBufferedBodyShortReads(t *testing.T) 
 	defer backend.Close()
 	bundle := testBundle("routegen_buffer_short_read")
 	bundle.Routes[0].UpstreamURL = backend.URL
-	service := NewService(config.EdgeConfig{
-		APIURL:                         "https://api.example.invalid",
-		EdgeToken:                      "edge-secret",
-		RequestBodyBufferPath:          t.TempDir(),
-		RequestBodyBufferMaxBytes:      1024,
-		RequestBodyBufferTotalMaxBytes: 1024,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 1024, RequestBodyBufferTotalMaxBytes: 1024}, log.New(ioDiscard{}, "", 0))
 	service.recordSyncSuccess(bundle, `"routegen_buffer_short_read"`, time.Now().UTC(), false)
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/v1/tasks", io.NopCloser(&shortReadReader{data: []byte(`{"bad"`), err: io.ErrUnexpectedEOF}))
 	req.ContentLength = 20
@@ -458,13 +414,7 @@ func TestProxyHandlerRejectsBufferedBodyOverLimit(t *testing.T) {
 	defer backend.Close()
 	bundle := testBundle("routegen_buffer_too_large")
 	bundle.Routes[0].UpstreamURL = backend.URL
-	service := NewService(config.EdgeConfig{
-		APIURL:                         "https://api.example.invalid",
-		EdgeToken:                      "edge-secret",
-		RequestBodyBufferPath:          t.TempDir(),
-		RequestBodyBufferMaxBytes:      3,
-		RequestBodyBufferTotalMaxBytes: 1024,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 3, RequestBodyBufferTotalMaxBytes: 1024}, log.New(ioDiscard{}, "", 0))
 	service.recordSyncSuccess(bundle, `"routegen_buffer_too_large"`, time.Now().UTC(), false)
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/v1/tasks", strings.NewReader("abcd"))
 	req.Header.Set("Content-Type", "application/json")
@@ -492,14 +442,7 @@ func TestProxyHandlerRaisesBufferedBodyLimitFromBudget(t *testing.T) {
 	defer backend.Close()
 	bundle := testBundle("routegen_buffer_dynamic_limit")
 	bundle.Routes[0].UpstreamURL = backend.URL
-	service := NewService(config.EdgeConfig{
-		APIURL:                          "https://api.example.invalid",
-		EdgeToken:                       "edge-secret",
-		RequestBodyBufferPath:           t.TempDir(),
-		RequestBodyBufferMaxBytes:       3,
-		RequestBodyBufferMaxBudgetRatio: 1,
-		RequestBodyBufferTotalMaxBytes:  1024,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 3, RequestBodyBufferMaxBudgetRatio: 1, RequestBodyBufferTotalMaxBytes: 1024}, log.New(ioDiscard{}, "", 0))
 	service.recordSyncSuccess(bundle, `"routegen_buffer_dynamic_limit"`, time.Now().UTC(), false)
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/v1/tasks", strings.NewReader("abcd"))
 	req.Header.Set("Content-Type", "application/json")
@@ -528,14 +471,7 @@ func TestProxyHandlerRaisesUnknownLengthBufferedBodyLimitFromBudget(t *testing.T
 	defer backend.Close()
 	bundle := testBundle("routegen_buffer_dynamic_limit_unknown_length")
 	bundle.Routes[0].UpstreamURL = backend.URL
-	service := NewService(config.EdgeConfig{
-		APIURL:                          "https://api.example.invalid",
-		EdgeToken:                       "edge-secret",
-		RequestBodyBufferPath:           t.TempDir(),
-		RequestBodyBufferMaxBytes:       3,
-		RequestBodyBufferMaxBudgetRatio: 1,
-		RequestBodyBufferTotalMaxBytes:  1024,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 3, RequestBodyBufferMaxBudgetRatio: 1, RequestBodyBufferTotalMaxBytes: 1024}, log.New(ioDiscard{}, "", 0))
 	service.recordSyncSuccess(bundle, `"routegen_buffer_dynamic_limit_unknown_length"`, time.Now().UTC(), false)
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/v1/tasks", io.NopCloser(strings.NewReader("abcd")))
 	req.ContentLength = -1
@@ -633,9 +569,7 @@ func TestEdgeOriginDialContextRootsOnlyServiceAddresses(t *testing.T) {
 		gotAddress = address
 		return nil, sentinel
 	})
-	if _, err := dial(context.Background(), "tcp", originalAddress); !errors.Is(err, sentinel) {
-		t.Fatalf("expected wrapped dial error, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(dial(context.Background(), "tcp", originalAddress)), sentinel, "expected wrapped dial error")
 	testkit.Requiref(t, !(gotNetwork != "tcp" || gotAddress != rootedAddress), "unexpected dial call network=%q address=%q", gotNetwork, gotAddress)
 }
 
@@ -729,18 +663,7 @@ func TestSyncOnceActivatesBundleBeforeAsynchronousWarmupCompletes(t *testing.T) 
 	warmupStarted := make(chan struct{})
 	releaseWarmup := make(chan struct{})
 	defer close(releaseWarmup)
-	service := NewService(config.EdgeConfig{
-		APIURL:               server.URL,
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        server.URL,
-		CaddyListenAddr:      "127.0.0.1:18443",
-		CaddyTLSMode:         caddyTLSModePublicOnDemand,
-		CaddyTLSAskURL:       server.URL + "/v1/edge/tls/ask",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-		CacheWarmupEnabled:   false,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: server.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: server.URL, CaddyListenAddr: "127.0.0.1:18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyTLSAskURL: server.URL + "/v1/edge/tls/ask", CaddyProxyListenAddr: "127.0.0.1:7833", CacheWarmupEnabled: false}, log.New(ioDiscard{}, "", 0))
 	service = NewServiceWithRouteBundleSource(service.Config, newTestEdgeControlRouteSource(t, server.URL, groupID), service.Logger)
 	service.caddyWarmup = func(context.Context, string, string) error {
 		close(warmupStarted)
@@ -791,18 +714,7 @@ func TestSyncOnceDoesNotCancelEquivalentWarmupOnNotModified(t *testing.T) {
 	warmupCompleted := make(chan struct{})
 	var warmupStarts atomic.Int64
 	var warmupCancels atomic.Int64
-	service := NewService(config.EdgeConfig{
-		APIURL:               server.URL,
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        server.URL,
-		CaddyListenAddr:      "127.0.0.1:18443",
-		CaddyTLSMode:         caddyTLSModePublicOnDemand,
-		CaddyTLSAskURL:       server.URL + "/v1/edge/tls/ask",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-		CacheWarmupEnabled:   false,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: server.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: server.URL, CaddyListenAddr: "127.0.0.1:18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyTLSAskURL: server.URL + "/v1/edge/tls/ask", CaddyProxyListenAddr: "127.0.0.1:7833", CacheWarmupEnabled: false}, log.New(ioDiscard{}, "", 0))
 	service = NewServiceWithRouteBundleSource(service.Config, newTestEdgeControlRouteSource(t, server.URL, groupID), service.Logger)
 	service.caddyWarmup = func(ctx context.Context, _ string, _ string) error {
 		if warmupStarts.Add(1) == 1 {
@@ -863,19 +775,7 @@ func TestSyncOnceDoesNotPromoteBundleToLKGWhenCaddyApplyFails(t *testing.T) {
 	}))
 	defer server.Close()
 	var logs bytes.Buffer
-	service := NewServiceWithRouteBundleSource(config.EdgeConfig{
-		APIURL:                server.URL,
-		EdgeToken:             "edge-secret",
-		EdgeGroupID:           testCacheEdgeGroupID,
-		CachePath:             cachePath,
-		AutonomyWALPath:       walPath,
-		CaddyEnabled:          true,
-		CaddyAdminURL:         server.URL,
-		CaddyListenAddr:       "127.0.0.1:18080",
-		CaddyProxyListenAddr:  "127.0.0.1:7833",
-		CaddySharedTLSEnabled: false,
-		CacheWarmupEnabled:    false,
-	}, newTestEdgeControlRouteSource(t, server.URL, testCacheEdgeGroupID), log.New(&logs, "", 0))
+	service := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: server.URL, EdgeToken: "edge-secret", EdgeGroupID: testCacheEdgeGroupID, CachePath: cachePath, AutonomyWALPath: walPath, CaddyEnabled: true, CaddyAdminURL: server.URL, CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:7833", CaddySharedTLSEnabled: false, CacheWarmupEnabled: false}, newTestEdgeControlRouteSource(t, server.URL, testCacheEdgeGroupID), log.New(&logs, "", 0))
 	service.HTTPClient = server.Client()
 	mustNoErr(t, service.LoadCache())
 	testkit.Require(t, service.SyncOnce(context.Background()) != nil, "expected caddy apply failure")
@@ -889,8 +789,7 @@ func TestSyncOnceDoesNotPromoteBundleToLKGWhenCaddyApplyFails(t *testing.T) {
 	for _, record := range records {
 		testkit.Requiref(t, !(record.Action == "lkg_write" && record.Generation == newCached.Bundle.Generation), "new bundle should not be written as LKG after failed Caddy apply: %+v", records)
 	}
-	testkit.Requiref(t, !(!strings.Contains(logs.String(), "edge route bundle sync failed; error=apply caddy config") ||
-		!strings.Contains(logs.String(), "edge caddy cached config reapply failed; reason=route sync failed")), "expected Caddy failure with stale-cache replay, got %s", logs.String())
+	testkit.Requiref(t, !(!strings.Contains(logs.String(), "edge route bundle sync failed; error=apply caddy config") || !strings.Contains(logs.String(), "edge caddy cached config reapply failed; reason=route sync failed")), "expected Caddy failure with stale-cache replay, got %s", logs.String())
 }
 
 func TestSyncOnceRefreshesDynamicDesiredStateBeforeRoutes(t *testing.T) {
@@ -905,19 +804,7 @@ func TestSyncOnceRefreshesDynamicDesiredStateBeforeRoutes(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/edge/nodes/dynamic-edge-1/desired-state":
 			gotDesiredToken = r.URL.Query().Get("token")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"desired_state": map[string]any{
-					"edge_id":             "dynamic-edge-1",
-					"edge_group_id":       "edge-group-country-jp",
-					"workload_mode":       "dynamic",
-					"canary_state":        "canary",
-					"canary_weight":       1,
-					"public_probe_status": "passing",
-					"dns_eligible":        true,
-					"route_ready":         true,
-					"tls_ready":           true,
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"desired_state": map[string]any{"edge_id": "dynamic-edge-1", "edge_group_id": "edge-group-country-jp", "workload_mode": "dynamic", "canary_state": "canary", "canary_weight": 1, "public_probe_status": "passing", "dns_eligible": true, "route_ready": true, "tls_ready": true}})
 		case "/v1/edge/routes":
 			gotRoutesToken = r.Header.Get("Authorization")
 			gotRoutesEdgeID = r.URL.Query().Get("edge_id")
@@ -928,14 +815,7 @@ func TestSyncOnceRefreshesDynamicDesiredStateBeforeRoutes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	service := NewService(config.EdgeConfig{
-		APIURL:              server.URL,
-		EdgeDesiredStateURL: server.URL + "/v1/edge/nodes/dynamic-edge-1/desired-state",
-		EdgeToken:           "edge-secret",
-		EdgeID:              "dynamic-edge-1",
-		WorkloadMode:        "dynamic",
-		CachePath:           filepath.Join(t.TempDir(), "routes-cache.json"),
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: server.URL, EdgeDesiredStateURL: server.URL + "/v1/edge/nodes/dynamic-edge-1/desired-state", EdgeToken: "edge-secret", EdgeID: "dynamic-edge-1", WorkloadMode: "dynamic", CachePath: filepath.Join(t.TempDir(), "routes-cache.json")}, log.New(ioDiscard{}, "", 0))
 	service = NewServiceWithRouteBundleSource(service.Config, newTestEdgeControlRouteSource(t, server.URL, groupID), service.Logger)
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	testkit.Requiref(t, gotDesiredToken == "edge-secret", "expected desired-state token, got %q", gotDesiredToken)
@@ -981,20 +861,7 @@ func TestHeartbeatOnceReportsEdgeInventory(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "node": gotBody})
 	}))
 	defer server.Close()
-	service := NewService(config.EdgeConfig{
-		APIURL:            server.URL,
-		EdgeToken:         "edge-secret",
-		EdgeID:            "edge-us-1",
-		EdgeGroupID:       "edge-group-country-us",
-		EdgeSlot:          model.EdgeSlotB,
-		EdgeInstanceUID:   "pod-uid-b",
-		EdgeReleaseEpoch:  "pdp-release-b",
-		Region:            "us-east",
-		Country:           "US",
-		PublicIPv4:        "203.0.113.10",
-		MeshIP:            "100.64.0.10",
-		HeartbeatInterval: time.Minute,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: server.URL, EdgeToken: "edge-secret", EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us", EdgeSlot: model.EdgeSlotB, EdgeInstanceUID: "pod-uid-b", EdgeReleaseEpoch: "pdp-release-b", Region: "us-east", Country: "US", PublicIPv4: "203.0.113.10", MeshIP: "100.64.0.10", HeartbeatInterval: time.Minute}, log.New(ioDiscard{}, "", 0))
 	bundle := testBundle("routegen_heartbeat")
 	bundle.EdgeID = "edge-us-1"
 	bundle.EdgeGroupID = "edge-group-country-us"
@@ -1062,18 +929,7 @@ func TestHeartbeatOnceReportsPerformanceSamples(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true})
 	}))
 	defer server.Close()
-	service := NewService(config.EdgeConfig{
-		APIURL:            server.URL,
-		EdgeToken:         "edge-secret",
-		EdgeID:            "edge-us-1",
-		EdgeGroupID:       "edge-group-country-us",
-		EdgeSlot:          model.EdgeSlotB,
-		EdgeInstanceUID:   "pod-uid-b",
-		EdgeReleaseEpoch:  "pdp-release-b",
-		Region:            "us-east",
-		Country:           "US",
-		HeartbeatInterval: time.Minute,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: server.URL, EdgeToken: "edge-secret", EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us", EdgeSlot: model.EdgeSlotB, EdgeInstanceUID: "pod-uid-b", EdgeReleaseEpoch: "pdp-release-b", Region: "us-east", Country: "US", HeartbeatInterval: time.Minute}, log.New(ioDiscard{}, "", 0))
 	bundle := testBundle("routegen_perf")
 	bundle.EdgeID = "edge-us-1"
 	bundle.EdgeGroupID = "edge-group-country-us"
@@ -1111,19 +967,7 @@ func TestHeartbeatOnceReportsPerformanceSamples(t *testing.T) {
 		ClientRegion:         "us-east",
 		ClientASN:            "as123",
 	})
-	service.recordProxyObservation(edgeProxyObservation{
-		Host:          "demo.fugue.pro",
-		Route:         bundle.Routes[0],
-		Method:        http.MethodPost,
-		StatusCode:    http.StatusOK,
-		Duration:      10 * time.Millisecond,
-		TTFB:          10 * time.Millisecond,
-		Upload:        true,
-		CacheStatus:   edgeCacheStatusHit,
-		ClientCountry: "us",
-		ClientRegion:  "us-east",
-		ClientASN:     "as123",
-	})
+	service.recordProxyObservation(edgeProxyObservation{Host: "demo.fugue.pro", Route: bundle.Routes[0], Method: http.MethodPost, StatusCode: http.StatusOK, Duration: 10 * time.Millisecond, TTFB: 10 * time.Millisecond, Upload: true, CacheStatus: edgeCacheStatusHit, ClientCountry: "us", ClientRegion: "us-east", ClientASN: "as123"})
 	mustNoErr(t, service.HeartbeatOnce(context.Background()))
 	testkit.Requiref(t, len(gotBody.PerformanceSamples) == 1, "expected one performance sample, got %+v", gotBody.PerformanceSamples)
 	sample := gotBody.PerformanceSamples[0]
@@ -1201,12 +1045,7 @@ func TestSyncOnceNotModifiedKeepsExistingCacheFile(t *testing.T) {
 	status := service.Status()
 	testkit.Requiref(t, !(!status.Healthy || status.Status != "ok" || status.StaleCache), "unexpected status after 304: %+v", status)
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{
-		`fugue_edge_bundle_sync_total{result="success"} 1`,
-		`fugue_edge_bundle_sync_total{result="not_modified"} 1`,
-		`fugue_edge_bundle_sync_total{result="error"} 0`,
-		`fugue_edge_cache_write_total{result="success"} 1`,
-	} {
+	for _, want := range []string{`fugue_edge_bundle_sync_total{result="success"} 1`, `fugue_edge_bundle_sync_total{result="not_modified"} 1`, `fugue_edge_bundle_sync_total{result="error"} 0`, `fugue_edge_cache_write_total{result="success"} 1`} {
 		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
@@ -1241,8 +1080,7 @@ func TestSyncOnceUsesStaleCacheWhenAPIUnavailable(t *testing.T) {
 		!strings.Contains(metrics.Body.String(), `fugue_edge_bundle_sync_total{result="error"} 1`) ||
 		!strings.Contains(metrics.Body.String(), `fugue_edge_cache_load_total{result="success"} 1`)), "expected stale cache metrics, got %s", metrics.Body.String())
 	logOutput := logs.String()
-	testkit.Requiref(t, !(!strings.Contains(logOutput, "edge route cache loaded; version="+cached.Bundle.Version) ||
-		!strings.Contains(logOutput, "edge route bundle sync failed; using stale cache; version="+cached.Bundle.Version)), "expected cache loaded and stale fallback logs, got %s", logOutput)
+	testkit.Requiref(t, !(!strings.Contains(logOutput, "edge route cache loaded; version="+cached.Bundle.Version) || !strings.Contains(logOutput, "edge route bundle sync failed; using stale cache; version="+cached.Bundle.Version)), "expected cache loaded and stale fallback logs, got %s", logOutput)
 	records := testkit.Must(localwal.ReadAll(walPath))(t)
 	testkit.Requiref(t, len(records) == 2, "expected load_cache and control_plane_sync_failed serve_lkg WAL records, got %+v", records)
 	byReason := map[string]localwal.Record{}
@@ -1394,15 +1232,7 @@ func TestApplyCaddyConfigBuildsHostRoutesForBundle(t *testing.T) {
 	custom.RouteKind = model.EdgeRouteKindCustomDomain
 	custom.TLSPolicy = model.EdgeRouteTLSPolicyCustomDomain
 	bundle.Routes = append(bundle.Routes, custom)
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        admin.URL,
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyProxyListenAddr: ":7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: ":7833"}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
@@ -1430,8 +1260,7 @@ func TestApplyCaddyConfigBuildsHostRoutesForBundle(t *testing.T) {
 	status := service.Status()
 	testkit.Requiref(t, !(status.CaddyAppliedVersion != "routegen_caddy_equivalent" || status.CaddyTLSMode != caddyTLSModeOff || status.CaddyLastError != ""), "unexpected caddy status: %+v", status)
 	metrics := renderMetrics(t, service)
-	testkit.Requiref(t, !(!strings.Contains(metrics, `fugue_edge_caddy_config_apply_total{result="success"} 1`) ||
-		!strings.Contains(metrics, `fugue_edge_caddy_routes 2`)), "expected caddy apply metrics, got %s", metrics)
+	testkit.Requiref(t, !(!strings.Contains(metrics, `fugue_edge_caddy_config_apply_total{result="success"} 1`) || !strings.Contains(metrics, `fugue_edge_caddy_routes 2`)), "expected caddy apply metrics, got %s", metrics)
 }
 
 func TestCaddyConfigSignatureTracksHostsNotRouteGeneration(t *testing.T) {
@@ -1453,15 +1282,7 @@ func TestCaddyConfigSignatureTracksHostsNotRouteGeneration(t *testing.T) {
 
 func TestBuildCaddyConfigRedactsSensitiveAccessLogHeaders(t *testing.T) {
 	t.Parallel()
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://127.0.0.1:2019",
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: "http://127.0.0.1:2019", CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:7833"}, log.New(ioDiscard{}, "", 0))
 	configBody, _ := testkit.Must2(service.buildCaddyConfig(testBundle("routegen_caddy_redact")))(t)
 	var parsed map[string]any
 	mustNoErr(t, json.Unmarshal(configBody, &parsed))
@@ -1500,17 +1321,7 @@ func TestApplyCaddyConfigWarmsPlatformHost(t *testing.T) {
 	custom.TLSPolicy = model.EdgeRouteTLSPolicyCustomDomain
 	bundle.Routes = append(bundle.Routes, custom)
 	var warmups []string
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		ListenAddr:           "127.0.0.1:7832",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        admin.URL,
-		CaddyListenAddr:      ":18443",
-		CaddyTLSMode:         caddyTLSModePublicOnDemand,
-		CaddyProxyListenAddr: ":7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", ListenAddr: "127.0.0.1:7832", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: ":7833"}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	service.caddyWarmup = func(_ context.Context, addr, host string) error {
 		warmups = append(warmups, addr+"|"+host)
@@ -1524,8 +1335,7 @@ func TestApplyCaddyConfigWarmsPlatformHost(t *testing.T) {
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	testkit.Requiref(t, !(loads != 1 || len(warmups) != 3), "expected unchanged config not to reload or rewarm, got loads=%d warmups=%v", loads, warmups)
 	metrics := renderMetrics(t, service)
-	testkit.Requiref(t, !(!strings.Contains(metrics, `fugue_edge_caddy_tls_warmup_total{result="success"} 1`) ||
-		!strings.Contains(metrics, `fugue_edge_caddy_tls_warmup_total{result="error"} 0`)), "expected caddy warmup metrics, got %s", metrics)
+	testkit.Requiref(t, !(!strings.Contains(metrics, `fugue_edge_caddy_tls_warmup_total{result="success"} 1`) || !strings.Contains(metrics, `fugue_edge_caddy_tls_warmup_total{result="error"} 0`)), "expected caddy warmup metrics, got %s", metrics)
 }
 
 func TestCaddyWarmupOnlyTargetsCurrentEdgeGroup(t *testing.T) {
@@ -1578,19 +1388,7 @@ func TestApplyCaddyConfigMaintainsVerifiedDisabledCustomDomainTLS(t *testing.T) 
 	bundle.Routes = []model.EdgeRouteBinding{custom}
 	bundle.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: custom.Hostname, AppID: custom.AppID, TenantID: custom.TenantID, Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady}}
 	var warmups int
-	service := NewService(config.EdgeConfig{
-		APIURL:                api.URL,
-		EdgeToken:             "edge-secret",
-		EdgeGroupID:           "edge-group-default",
-		ListenAddr:            "127.0.0.1:7832",
-		CaddyEnabled:          true,
-		CaddyAdminURL:         admin.URL,
-		CaddyListenAddr:       ":18443",
-		CaddyTLSMode:          caddyTLSModePublicOnDemand,
-		CaddyProxyListenAddr:  ":7833",
-		CaddyDataDir:          t.TempDir(),
-		CaddySharedTLSEnabled: true,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: api.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", ListenAddr: "127.0.0.1:7832", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: ":7833", CaddyDataDir: t.TempDir(), CaddySharedTLSEnabled: true}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	cert, key := testCaddyTLSKeyPair(t, custom.Hostname)
 	service.caddyWarmup = func(_ context.Context, _ string, host string) error {
@@ -1622,19 +1420,7 @@ func TestApplyCaddyConfigDoesNotRepeatSharedTLSSyncForUnchangedBundle(t *testing
 	custom.RouteKind = model.EdgeRouteKindCustomDomain
 	custom.TLSPolicy = model.EdgeRouteTLSPolicyCustomDomain
 	bundle.Routes = []model.EdgeRouteBinding{custom}
-	service := NewService(config.EdgeConfig{
-		APIURL:                api.URL,
-		EdgeToken:             "edge-secret",
-		EdgeGroupID:           "edge-group-default",
-		ListenAddr:            "127.0.0.1:7832",
-		CaddyEnabled:          true,
-		CaddyAdminURL:         admin.URL,
-		CaddyListenAddr:       ":18443",
-		CaddyTLSMode:          caddyTLSModePublicOnDemand,
-		CaddyProxyListenAddr:  ":7833",
-		CaddyDataDir:          t.TempDir(),
-		CaddySharedTLSEnabled: true,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: api.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", ListenAddr: "127.0.0.1:7832", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: ":7833", CaddyDataDir: t.TempDir(), CaddySharedTLSEnabled: true}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	service.caddyWarmup = func(context.Context, string, string) error { return nil }
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
@@ -1681,19 +1467,7 @@ func TestApplyCaddyConfigWarmsPendingCustomDomainAndReportsReady(t *testing.T) {
 	bundle.Routes = []model.EdgeRouteBinding{custom}
 	bundle.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: "www.customer.com", AppID: "app_demo", TenantID: "tenant_demo", Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusPending}}
 	var warmups []string
-	service := NewService(config.EdgeConfig{
-		APIURL:                api.URL,
-		EdgeToken:             "edge-secret",
-		EdgeGroupID:           "edge-group-default",
-		ListenAddr:            "127.0.0.1:7832",
-		CaddyEnabled:          true,
-		CaddyAdminURL:         admin.URL,
-		CaddyListenAddr:       ":18443",
-		CaddyTLSMode:          caddyTLSModePublicOnDemand,
-		CaddyProxyListenAddr:  ":7833",
-		CaddyDataDir:          dataDir,
-		CaddySharedTLSEnabled: true,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: api.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", ListenAddr: "127.0.0.1:7832", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: ":7833", CaddyDataDir: dataDir, CaddySharedTLSEnabled: true}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	service.caddyWarmup = func(_ context.Context, addr, host string) error {
 		warmups = append(warmups, addr+"|"+host)
@@ -1745,19 +1519,7 @@ func TestApplyCaddyConfigBackfillsSharedCertificateForReadyCustomDomain(t *testi
 	bundle.Routes = []model.EdgeRouteBinding{custom}
 	bundle.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: "www.customer.com", AppID: "app_demo", TenantID: "tenant_demo", Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady}}
 	var warmups []string
-	service := NewService(config.EdgeConfig{
-		APIURL:                api.URL,
-		EdgeToken:             "edge-secret",
-		EdgeGroupID:           "edge-group-default",
-		ListenAddr:            "127.0.0.1:7832",
-		CaddyEnabled:          true,
-		CaddyAdminURL:         admin.URL,
-		CaddyListenAddr:       ":18443",
-		CaddyTLSMode:          caddyTLSModePublicOnDemand,
-		CaddyProxyListenAddr:  ":7833",
-		CaddyDataDir:          dataDir,
-		CaddySharedTLSEnabled: true,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: api.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", ListenAddr: "127.0.0.1:7832", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: ":7833", CaddyDataDir: dataDir, CaddySharedTLSEnabled: true}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	service.caddyWarmup = func(_ context.Context, addr, host string) error {
 		warmups = append(warmups, addr+"|"+host)
@@ -1796,17 +1558,7 @@ func TestApplyCaddyConfigDoesNotDowngradeReadyCustomDomainOnWarmupFailure(t *tes
 	custom.RouteGeneration = "routegen_custom_domain"
 	bundle.Routes = []model.EdgeRouteBinding{custom}
 	bundle.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: "www.customer.com", AppID: "app_demo", TenantID: "tenant_demo", Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady}}
-	service := NewService(config.EdgeConfig{
-		APIURL:               api.URL,
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		ListenAddr:           "127.0.0.1:7832",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        admin.URL,
-		CaddyListenAddr:      ":18443",
-		CaddyTLSMode:         caddyTLSModePublicOnDemand,
-		CaddyProxyListenAddr: ":7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: api.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", ListenAddr: "127.0.0.1:7832", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: ":7833"}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	service.caddyWarmup = func(context.Context, string, string) error {
 		return errors.New("warmup failed")
@@ -1826,9 +1578,7 @@ func TestApplyCaddyConfigInstallsSharedCustomDomainCertificate(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/edge/domains/www.customer.com/tls-bundle"), "unexpected API request %s %s", r.Method, r.URL.Path)
 		testkit.Equal(t, r.URL.Query().Get("token"), "edge-secret", "unexpected edge token")
-		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-			"certificate": caddyTLSCertificateBundle{CertificatePEM: certPEM, PrivateKeyPEM: keyPEM, MetadataJSON: `{"issuer":"shared"}`, IssuerStorage: defaultCaddyIssuerStorage},
-		}), "encode shared TLS bundle")
+		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"certificate": caddyTLSCertificateBundle{CertificatePEM: certPEM, PrivateKeyPEM: keyPEM, MetadataJSON: `{"issuer":"shared"}`, IssuerStorage: defaultCaddyIssuerStorage}}), "encode shared TLS bundle")
 	}))
 	defer api.Close()
 	bundle := testBundle("routegen_custom_tls_sync")
@@ -1841,19 +1591,7 @@ func TestApplyCaddyConfigInstallsSharedCustomDomainCertificate(t *testing.T) {
 	bundle.TLSAllowlist = nil
 	dataDir := t.TempDir()
 	var warmups []string
-	service := NewService(config.EdgeConfig{
-		APIURL:                api.URL,
-		EdgeToken:             "edge-secret",
-		EdgeGroupID:           "edge-group-default",
-		ListenAddr:            "127.0.0.1:7832",
-		CaddyEnabled:          true,
-		CaddyAdminURL:         admin.URL,
-		CaddyListenAddr:       ":18443",
-		CaddyTLSMode:          caddyTLSModePublicOnDemand,
-		CaddyProxyListenAddr:  ":7833",
-		CaddyDataDir:          dataDir,
-		CaddySharedTLSEnabled: true,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: api.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", ListenAddr: "127.0.0.1:7832", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: ":7833", CaddyDataDir: dataDir, CaddySharedTLSEnabled: true}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	service.caddyWarmup = func(_ context.Context, addr, host string) error {
 		warmups = append(warmups, addr+"|"+host)
@@ -1884,9 +1622,7 @@ func TestSyncSharedCaddyTLSCertificatesSkipsUnchangedInstall(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		apiCalls++
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/edge/domains/www.customer.com/tls-bundle"), "unexpected API request %s %s", r.Method, r.URL.Path)
-		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-			"certificate": caddyTLSCertificateBundle{CertificatePEM: certPEM, PrivateKeyPEM: keyPEM, MetadataJSON: `{"issuer":"shared"}`, IssuerStorage: defaultCaddyIssuerStorage},
-		}), "encode shared TLS bundle")
+		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"certificate": caddyTLSCertificateBundle{CertificatePEM: certPEM, PrivateKeyPEM: keyPEM, MetadataJSON: `{"issuer":"shared"}`, IssuerStorage: defaultCaddyIssuerStorage}}), "encode shared TLS bundle")
 	}))
 	defer api.Close()
 	var logs bytes.Buffer
@@ -2011,15 +1747,7 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 		}
 	}
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	wantRequests := []string{
-		"/|identity|1",
-		"/_next/static/chunks/app.css|identity|1",
-		"/|br, gzip|",
-		"/_next/static/chunks/app.css|br, gzip|",
-		"/_next/static/chunks/app.js|br, gzip|",
-		"/_next/static/media/font.woff2|br, gzip|",
-		"/_next/static/media/font2.woff2|br, gzip|",
-	}
+	wantRequests := []string{"/|identity|1", "/_next/static/chunks/app.css|identity|1", "/|br, gzip|", "/_next/static/chunks/app.css|br, gzip|", "/_next/static/chunks/app.js|br, gzip|", "/_next/static/media/font.woff2|br, gzip|", "/_next/static/media/font2.woff2|br, gzip|"}
 	for _, want := range wantRequests {
 		testkit.Requiref(t, countString(requests, want) != 0, "expected warmup request %q in %v", want, requests)
 	}
@@ -2033,8 +1761,7 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), newDeployment))
 	testkit.Equal(t, countString(requests, "/|identity|1"), 2, "expected new deployment to rerun cache warmup without requiring caddy route reload, root discovery count")
 	metrics := renderMetrics(t, service)
-	testkit.Requiref(t, !(!strings.Contains(metrics, `fugue_edge_http_cache_warmup_total{result="success"} 2`) ||
-		!strings.Contains(metrics, `fugue_edge_http_cache_warmup_total{result="error"} 0`)), "expected cache warmup metrics, got %s", metrics)
+	testkit.Requiref(t, !(!strings.Contains(metrics, `fugue_edge_http_cache_warmup_total{result="success"} 2`) || !strings.Contains(metrics, `fugue_edge_http_cache_warmup_total{result="error"} 0`)), "expected cache warmup metrics, got %s", metrics)
 }
 
 func TestInternalCacheWarmupDoesNotEnterBusinessQualityMetrics(t *testing.T) {
@@ -2094,19 +1821,7 @@ func TestApplyCaddyConfigReappliesWhenStaticTLSFilesChange(t *testing.T) {
 	mustNoErr(t, os.WriteFile(certFile, []byte("cert-one"), 0o600))
 	mustNoErr(t, os.WriteFile(keyFile, []byte("key-one"), 0o600))
 	var warmups int
-	service := NewService(config.EdgeConfig{
-		APIURL:                 "https://api.example.invalid",
-		EdgeToken:              "edge-secret",
-		EdgeGroupID:            "edge-group-default",
-		ListenAddr:             "127.0.0.1:7832",
-		CaddyEnabled:           true,
-		CaddyAdminURL:          admin.URL,
-		CaddyListenAddr:        ":18443",
-		CaddyTLSMode:           caddyTLSModePublicOnDemand,
-		CaddyProxyListenAddr:   ":7833",
-		CaddyStaticTLSCertFile: certFile,
-		CaddyStaticTLSKeyFile:  keyFile,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", ListenAddr: "127.0.0.1:7832", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: ":7833", CaddyStaticTLSCertFile: certFile, CaddyStaticTLSKeyFile: keyFile}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	service.caddyWarmup = func(_ context.Context, _, _ string) error {
 		warmups++
@@ -2135,15 +1850,7 @@ func TestSyncFailureReappliesCachedCaddyConfig(t *testing.T) {
 	}))
 	defer api.Close()
 	bundle := testBundle("routegen_cached_reapply")
-	service := NewService(config.EdgeConfig{
-		APIURL:               api.URL,
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        admin.URL,
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyProxyListenAddr: ":7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: api.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: ":7833"}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 	service.recordSyncSuccess(bundle, `"routegen_cached_reapply"`, time.Now().UTC(), false)
 	service.recordCaddyApply(bundle.Version, 0, "", errors.New("apply caddy config: connect: connection refused"))
@@ -2161,16 +1868,7 @@ func TestBuildCaddyConfigSupportsInternalTLSCanary(t *testing.T) {
 	custom.RouteKind = model.EdgeRouteKindCustomDomain
 	custom.TLSPolicy = model.EdgeRouteTLSPolicyCustomDomain
 	bundle.Routes = append(bundle.Routes, custom)
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://127.0.0.1:2019",
-		CaddyListenAddr:      ":18443",
-		CaddyTLSMode:         caddyTLSModeInternal,
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: "http://127.0.0.1:2019", CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModeInternal, CaddyProxyListenAddr: "127.0.0.1:7833"}, log.New(ioDiscard{}, "", 0))
 	configBody, routeCount := testkit.Must2(service.buildCaddyConfig(bundle))(t)
 	testkit.Requiref(t, routeCount == 2, "expected 2 caddy routes, got %d", routeCount)
 	testkit.Requiref(t, !strings.Contains(string(configBody), `"automatic_https":{"disable":true}`), "internal tls config should not disable automatic https:\n%s", configBody)
@@ -2233,15 +1931,7 @@ func TestBuildCaddyConfigSkipsRouteAOnlyHosts(t *testing.T) {
 	routeAOnly.RoutePolicy = model.EdgeRoutePolicyRouteAOnly
 	routeAOnly.RouteGeneration = "routegen_legacy"
 	bundle.Routes = append(bundle.Routes, routeAOnly)
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://127.0.0.1:2019",
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: "http://127.0.0.1:2019", CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:7833"}, log.New(ioDiscard{}, "", 0))
 	configBody, routeCount := testkit.Must2(service.buildCaddyConfig(bundle))(t)
 	testkit.Requiref(t, routeCount == 1, "expected only the opt-in route to be emitted, got %d", routeCount)
 	configText := string(configBody)
@@ -2267,15 +1957,7 @@ func TestBuildCaddyConfigIncludesDifferentEdgeGroupRoutes(t *testing.T) {
 	remoteRuntimeRoute.PolicyEdgeGroupID = "edge-group-country-us"
 	remoteRuntimeRoute.RouteGeneration = "routegen_remote_runtime"
 	bundle.Routes = append(bundle.Routes, hkRoute, remoteRuntimeRoute)
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-country-us",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://127.0.0.1:2019",
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-country-us", CaddyEnabled: true, CaddyAdminURL: "http://127.0.0.1:2019", CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:7833"}, log.New(ioDiscard{}, "", 0))
 	configBody, routeCount := testkit.Must2(service.buildCaddyConfig(bundle))(t)
 	testkit.Requiref(t, routeCount == 3, "expected all active host routes to be emitted, got %d", routeCount)
 	configText := string(configBody)
@@ -2287,21 +1969,11 @@ func TestBuildCaddyConfigIncludesDifferentEdgeGroupRoutes(t *testing.T) {
 func TestBuildCaddyConfigAddsNotFoundFallbackForUnmatchedHosts(t *testing.T) {
 	t.Parallel()
 	bundle := testBundle("routegen_fallback")
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://127.0.0.1:2019",
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: "http://127.0.0.1:2019", CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:7833"}, log.New(ioDiscard{}, "", 0))
 	configBody, routeCount := testkit.Must2(service.buildCaddyConfig(bundle))(t)
 	testkit.Requiref(t, routeCount == 1, "expected one emitted host route, got %d", routeCount)
 	configText := string(configBody)
-	testkit.Requiref(t, !(!strings.Contains(configText, `"handler":"static_response"`) ||
-		!strings.Contains(configText, `"status_code":404`) ||
-		!strings.Contains(configText, "fugue route not found")), "expected 404 fallback route in caddy config:\n%s", configText)
+	testkit.Requiref(t, !(!strings.Contains(configText, `"handler":"static_response"`) || !strings.Contains(configText, `"status_code":404`) || !strings.Contains(configText, "fugue route not found")), "expected 404 fallback route in caddy config:\n%s", configText)
 }
 
 func TestRouteForRequestPrefersLongestPathPrefix(t *testing.T) {
@@ -2367,29 +2039,14 @@ func TestBuildCaddyConfigSupportsPublicOnDemandTLSCanary(t *testing.T) {
 
 func TestCaddyAdminURLMustBeLoopback(t *testing.T) {
 	t.Parallel()
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://10.0.0.10:2019",
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: "http://10.0.0.10:2019", CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:7833"}, log.New(ioDiscard{}, "", 0))
 	err := service.validateConfig()
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "localhost")), "expected non-loopback caddy admin URL to be rejected, got %v", err)
 }
 
 func TestCaddyModeRequiresEdgeGroupID(t *testing.T) {
 	t.Parallel()
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://127.0.0.1:2019",
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", CaddyEnabled: true, CaddyAdminURL: "http://127.0.0.1:2019", CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:7833"}, log.New(ioDiscard{}, "", 0))
 	err := service.validateConfig()
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "FUGUE_EDGE_GROUP_ID")), "expected caddy mode without edge group to be rejected, got %v", err)
 }
@@ -2435,44 +2092,22 @@ func TestTLSAskOnlyAllowsActiveBundleHosts(t *testing.T) {
 
 func TestCaddyTLSModeMustBeKnown(t *testing.T) {
 	t.Parallel()
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://127.0.0.1:2019",
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyTLSMode:         "public",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: "http://127.0.0.1:2019", CaddyListenAddr: "127.0.0.1:18080", CaddyTLSMode: "public", CaddyProxyListenAddr: "127.0.0.1:7833"}, log.New(ioDiscard{}, "", 0))
 	err := service.validateConfig()
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "FUGUE_EDGE_CADDY_TLS_MODE")), "expected unknown caddy tls mode to be rejected, got %v", err)
 }
 
 func TestCaddyStaticTLSFilesMustBePairedAndRequireTLS(t *testing.T) {
 	t.Parallel()
-	base := config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://127.0.0.1:2019",
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyTLSMode:         caddyTLSModePublicOnDemand,
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}
+	base := config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: "http://127.0.0.1:2019", CaddyListenAddr: "127.0.0.1:18080", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: "127.0.0.1:7833"}
 	onlyCert := base
 	onlyCert.CaddyStaticTLSCertFile = "/etc/caddy/static-tls/tls.crt"
-	if err := NewService(onlyCert, log.New(ioDiscard{}, "", 0)).validateConfig(); err == nil || !strings.Contains(err.Error(), "must be configured together") {
-		t.Fatalf("expected unpaired static TLS file to be rejected, got %v", err)
-	}
+	testkit.ErrContains(t, NewService(onlyCert, log.New(ioDiscard{}, "", 0)).validateConfig(), "must be configured together", "expected unpaired static TLS file to be rejected")
 	offTLS := base
 	offTLS.CaddyTLSMode = caddyTLSModeOff
 	offTLS.CaddyStaticTLSCertFile = "/etc/caddy/static-tls/tls.crt"
 	offTLS.CaddyStaticTLSKeyFile = "/etc/caddy/static-tls/tls.key"
-	if err := NewService(offTLS, log.New(ioDiscard{}, "", 0)).validateConfig(); err == nil || !strings.Contains(err.Error(), "requires FUGUE_EDGE_CADDY_TLS_MODE") {
-		t.Fatalf("expected static TLS with TLS off to be rejected, got %v", err)
-	}
+	testkit.ErrContains(t, NewService(offTLS, log.New(ioDiscard{}, "", 0)).validateConfig(), "requires FUGUE_EDGE_CADDY_TLS_MODE", "expected static TLS with TLS off to be rejected")
 }
 
 func TestProxyHandlerRoutesPlatformAndCustomDomainsWithStreamingMetrics(t *testing.T) {
@@ -2520,13 +2155,7 @@ func TestProxyHandlerRoutesPlatformAndCustomDomainsWithStreamingMetrics(t *testi
 	service.ProxyHandler().ServeHTTP(events, eventsReq)
 	testkit.Requiref(t, !(events.Code != http.StatusOK || !strings.Contains(events.Body.String(), "data: ready")), "unexpected sse response status=%d body=%q", events.Code, events.Body.String())
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{
-		`fugue_edge_route_requests_total 2`,
-		`fugue_edge_route_upload_requests_total 2`,
-		`fugue_edge_route_sse_total 1`,
-		`fugue_edge_route_streaming_total 1`,
-		`fugue_edge_route_upstream_latency_seconds_count 2`,
-	} {
+	for _, want := range []string{`fugue_edge_route_requests_total 2`, `fugue_edge_route_upload_requests_total 2`, `fugue_edge_route_sse_total 1`, `fugue_edge_route_streaming_total 1`, `fugue_edge_route_upstream_latency_seconds_count 2`} {
 		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
@@ -2608,14 +2237,7 @@ func TestProxyHandlerCachesStaticAssets(t *testing.T) {
 	testkit.Requiref(t, upstreamHits.Load() == 1, "expected one upstream hit after cache hit, got %d", upstreamHits.Load())
 	testkit.Requiref(t, first.Body.String() == second.Body.String(), "cached response body changed: first=%q second=%q", first.Body.String(), second.Body.String())
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{
-		`fugue_edge_route_cache_total 2`,
-		`fugue_edge_route_cache_lookup_duration_seconds_count 2`,
-		`fugue_edge_route_origin_connect_duration_seconds_count 1`,
-		`fugue_edge_route_origin_ttfb_seconds_count 1`,
-		`fugue_edge_route_origin_total_duration_seconds_count 1`,
-		`fugue_edge_route_response_write_duration_seconds_count 2`,
-	} {
+	for _, want := range []string{`fugue_edge_route_cache_total 2`, `fugue_edge_route_cache_lookup_duration_seconds_count 2`, `fugue_edge_route_origin_connect_duration_seconds_count 1`, `fugue_edge_route_origin_ttfb_seconds_count 1`, `fugue_edge_route_origin_total_duration_seconds_count 1`, `fugue_edge_route_response_write_duration_seconds_count 2`} {
 		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
@@ -2651,11 +2273,7 @@ func TestProxyHandlerReusesMeshOriginConnections(t *testing.T) {
 	}
 	testkit.Requiref(t, upstreamHits.Load() == 2, "expected both uncached requests to reach upstream, got %d", upstreamHits.Load())
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{
-		`fugue_edge_route_origin_connect_duration_seconds_count 1`,
-		`fugue_edge_route_origin_ttfb_seconds_count 2`,
-		`fugue_edge_route_origin_total_duration_seconds_count 2`,
-	} {
+	for _, want := range []string{`fugue_edge_route_origin_connect_duration_seconds_count 1`, `fugue_edge_route_origin_ttfb_seconds_count 2`, `fugue_edge_route_origin_total_duration_seconds_count 2`} {
 		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
@@ -2929,17 +2547,7 @@ func TestProxyHandlerDoesNotCacheNoStoreHTMLDocuments(t *testing.T) {
 	bundle.Routes[0].CachePolicyID = "static-assets-immutable-v1"
 	bundle.Routes[0].CacheNamespace = "app_demo_deploy_1"
 	bundle.CachePolicies = []model.CachePolicy{
-		{
-			ID:                    "static-assets-immutable-v1",
-			Kind:                  model.CachePolicyKindStaticAssets,
-			PathPatterns:          []string{"/_next/static/*"},
-			MethodAllowlist:       []string{http.MethodGet, http.MethodHead},
-			StatusAllowlist:       []int{http.StatusOK},
-			TTLSeconds:            31536000,
-			BypassOnAuthorization: true,
-			VaryAllowlist:         []string{"Accept-Encoding"},
-			PurgeMode:             model.CachePolicyPurgeModeGeneration,
-		},
+		{ID: "static-assets-immutable-v1", Kind: model.CachePolicyKindStaticAssets, PathPatterns: []string{"/_next/static/*"}, MethodAllowlist: []string{http.MethodGet, http.MethodHead}, StatusAllowlist: []int{http.StatusOK}, TTLSeconds: 31536000, BypassOnAuthorization: true, VaryAllowlist: []string{"Accept-Encoding"}, PurgeMode: model.CachePolicyPurgeModeGeneration},
 		{
 			ID:                    "html-documents-short-v1",
 			Kind:                  model.CachePolicyKindHTMLDocuments,
@@ -3228,15 +2836,7 @@ func testCaddyTLSKeyPairAt(t *testing.T, hostname string, notBefore, notAfter ti
 	t.Helper()
 	privateKey := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	serialNumber := testkit.Must(rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62)))(t)
-	template := x509.Certificate{
-		SerialNumber: serialNumber,
-		Subject:      pkix.Name{CommonName: hostname},
-		DNSNames:     []string{hostname},
-		NotBefore:    notBefore,
-		NotAfter:     notAfter,
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
+	template := x509.Certificate{SerialNumber: serialNumber, Subject: pkix.Name{CommonName: hostname}, DNSNames: []string{hostname}, NotBefore: notBefore, NotAfter: notAfter, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey))(t)
 	keyBytes := testkit.Must(x509.MarshalECPrivateKey(privateKey))(t)
 	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
@@ -3266,15 +2866,7 @@ func testEdgeControlCacheFile(generation string, sequence, recoveryEpoch uint64,
 	bundle.Routes[0].EdgeGroupID = testCacheEdgeGroupID
 	bundle.Routes[0].RuntimeEdgeGroupID = testCacheEdgeGroupID
 	bundle = bundleauth.SignEdgeRouteBundle(bundle, testCacheKey, testCacheKeyID, validFor)
-	return cacheFile{
-		Version:             cacheFileVersion,
-		ETag:                quoteETag(bundle.Version),
-		CachedAt:            generatedAt,
-		RouteBundleSource:   edgeControlRouteSourceV1,
-		PublicationSequence: sequence,
-		RecoveryEpoch:       recoveryEpoch,
-		Bundle:              bundle,
-	}
+	return cacheFile{Version: cacheFileVersion, ETag: quoteETag(bundle.Version), CachedAt: generatedAt, RouteBundleSource: edgeControlRouteSourceV1, PublicationSequence: sequence, RecoveryEpoch: recoveryEpoch, Bundle: bundle}
 }
 
 func writeTestCache(t *testing.T, path string, cached cacheFile) {

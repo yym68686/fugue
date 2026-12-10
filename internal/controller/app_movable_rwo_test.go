@@ -18,23 +18,11 @@ func TestBuildMovableRWOCopyPlanConvertsDirectSharedProjectMount(t *testing.T) {
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Spec: model.AppSpec{
-			RuntimeID: "runtime_a",
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeSharedProjectRWX,
-				StorageClassName: "fugue-rwx",
-				SharedSubPath:    "sessions/demo",
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
-			},
-		},
+		Spec:      model.AppSpec{RuntimeID: "runtime_a", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeSharedProjectRWX, StorageClassName: "fugue-rwx", SharedSubPath: "sessions/demo", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}}}},
 	}
 	desired := current
 	desired.Spec.RuntimeID = "runtime_b"
-	desired.Spec.PersistentStorage = &model.AppPersistentStorageSpec{
-		Mode:             model.AppPersistentStorageModeMovableRWO,
-		StorageClassName: "fugue-local-rwo",
-		Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
-	}
+	desired.Spec.PersistentStorage = &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: "fugue-local-rwo", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}}}
 	svc := &Service{}
 	plan, prepared, changed := testkit.Must3(svc.buildMovableRWOCopyPlan(context.Background(), model.Operation{Type: model.OperationTypeDeploy, ID: "op_test"}, current, desired))(t)
 	testkit.Require(t, !changed, "shared-project conversion should not need a generated claim name")
@@ -53,23 +41,10 @@ func TestBuildMovableRWOCopyPlanClearsStaleSharedSubPath(t *testing.T) {
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Spec: model.AppSpec{
-			RuntimeID: "runtime_a",
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeSharedProjectRWX,
-				StorageClassName: "fugue-rwx",
-				SharedSubPath:    "sessions/demo",
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
-			},
-		},
+		Spec:      model.AppSpec{RuntimeID: "runtime_a", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeSharedProjectRWX, StorageClassName: "fugue-rwx", SharedSubPath: "sessions/demo", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}}}},
 	}
 	desired := current
-	desired.Spec.PersistentStorage = &model.AppPersistentStorageSpec{
-		Mode:             model.AppPersistentStorageModeMovableRWO,
-		StorageClassName: "fugue-local-rwo",
-		SharedSubPath:    "sessions/demo",
-		Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
-	}
+	desired.Spec.PersistentStorage = &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: "fugue-local-rwo", SharedSubPath: "sessions/demo", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}}}
 	svc := &Service{}
 	_, prepared, changed := testkit.Must3(svc.buildMovableRWOCopyPlan(context.Background(), model.Operation{Type: model.OperationTypeDeploy, ID: "op_test"}, current, desired))(t)
 	testkit.Require(t, changed, "expected stale shared subpath cleanup to mark desired spec changed")
@@ -113,11 +88,7 @@ func TestBuildMovableRWOCopyPlanGeneratedClaimMatchesRenderedWorkload(t *testing
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-	current := model.App{
-		ID:       "app_" + strings.Repeat("c", 32),
-		TenantID: "tenant_demo",
-		Spec:     model.AppSpec{RuntimeID: "runtime_source", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO}},
-	}
+	current := model.App{ID: "app_" + strings.Repeat("c", 32), TenantID: "tenant_demo", Spec: model.AppSpec{RuntimeID: "runtime_source", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO}}}
 	desired := current
 	desired.Spec.RuntimeID = "runtime_target"
 	desired.Spec.PersistentStorage = &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO}
@@ -132,14 +103,7 @@ func TestBuildMovableRWOCopyPlanGeneratedClaimMatchesRenderedWorkload(t *testing
 }
 
 func TestBuildMovableRWOCopyPodMountsSharedSourceAndTarget(t *testing.T) {
-	pod := buildMovableRWOCopyPod("tenant-a", "copy", map[string]string{"fugue.pro/volume-migration": "demo"}, movableRWOCopyPlan{
-		sourceClaimName:     "project-shared",
-		sourceMountSubPath:  "sessions/demo",
-		sourceCopyPath:      ".",
-		sourceSharedProject: true,
-		targetClaimName:     "app-workspace",
-		targetCopyPath:      "mounts/mount-demo",
-	}, runtimepkg.SchedulingConstraints{})
+	pod := buildMovableRWOCopyPod("tenant-a", "copy", map[string]string{"fugue.pro/volume-migration": "demo"}, movableRWOCopyPlan{sourceClaimName: "project-shared", sourceMountSubPath: "sessions/demo", sourceCopyPath: ".", sourceSharedProject: true, targetClaimName: "app-workspace", targetCopyPath: "mounts/mount-demo"}, runtimepkg.SchedulingConstraints{})
 	spec := pod["spec"].(map[string]any)
 	containers := spec["containers"].([]map[string]any)
 	mounts := containers[0]["volumeMounts"].([]map[string]any)
@@ -163,12 +127,7 @@ func TestBuildMovableRWOSourcePodChecksPipelineAndEmitsDigest(t *testing.T) {
 	containers := spec["containers"].([]map[string]any)
 	command := containers[0]["command"].([]string)
 	script := command[2]
-	for _, want := range []string{
-		`set -o pipefail`,
-		`tar -cpf - -C "$source" . | tee /tmp/fugue-digest/stream | nc "$target" 8730`,
-		`wait "$hash_pid"`,
-		`FUGUE_STREAM_SHA256=`,
-	} {
+	for _, want := range []string{`set -o pipefail`, `tar -cpf - -C "$source" . | tee /tmp/fugue-digest/stream | nc "$target" 8730`, `wait "$hash_pid"`, `FUGUE_STREAM_SHA256=`} {
 		testkit.Requiref(t, strings.Contains(script, want), "expected source pod script to contain %q, got:\n%s", want, script)
 	}
 	if got := command[len(command)-1]; got != "10.42.6.64" {
@@ -225,9 +184,7 @@ func TestMovableRWOTargetSchedulingRejectsRuntimeSelectorWithoutLonghornNode(t *
 	f.pvc.Status.Phase = "Pending"
 	f.ready = []string{"storage-ready"}
 	base := runtimepkg.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "compute-only"}}
-	if _, err := movableRWOTargetScheduling(context.Background(), f.client, "tenant", "data", f.class.Name, base); err == nil || !strings.Contains(err.Error(), "no eligible Longhorn attachment node") {
-		t.Fatalf("expected a clear error for incompatible runtime selector, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(movableRWOTargetScheduling(context.Background(), f.client, "tenant", "data", f.class.Name, base)), "no eligible Longhorn attachment node", "expected a clear error for incompatible runtime selector")
 }
 
 func TestMovableRWONeedsFreshClaimWhenMigratingRuntime(t *testing.T) {
@@ -238,17 +195,7 @@ func TestMovableRWONeedsFreshClaimWhenMigratingRuntime(t *testing.T) {
 }
 
 func TestMigrateDesiredSpecPreservesManagedPostgresRuntime(t *testing.T) {
-	current := model.App{
-		ID:   "app_demo",
-		Name: "demo",
-		Spec: model.AppSpec{
-			RuntimeID: "runtime_a",
-			Image:     "ghcr.io/example/demo:new",
-			Env:       map[string]string{"RIGHTSIZED": "current"},
-			Resources: &model.ResourceSpec{CPUMilliCores: 65},
-			Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", RuntimeID: "runtime_db_source"},
-		},
-	}
+	current := model.App{ID: "app_demo", Name: "demo", Spec: model.AppSpec{RuntimeID: "runtime_a", Image: "ghcr.io/example/demo:new", Env: map[string]string{"RIGHTSIZED": "current"}, Resources: &model.ResourceSpec{CPUMilliCores: 65}, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", RuntimeID: "runtime_db_source"}}}
 	desired := current.Spec
 	desired.RuntimeID = "runtime_b"
 	desired.Image = "ghcr.io/example/demo:stale"

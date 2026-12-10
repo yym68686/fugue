@@ -71,9 +71,7 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 		}()
 	}
 	wg.Wait()

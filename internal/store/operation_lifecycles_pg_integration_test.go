@@ -78,9 +78,7 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 	}()
 	testkit.NoErr(t, testkit.Err(db.Exec("GRANT USAGE ON SCHEMA "+schema+" TO "+role+"; GRANT SELECT (id,app_id,type,status,created_at,started_at,completed_at) ON "+schema+".fugue_operations TO "+role)))
 	testkit.NoErr(t, testkit.Err(isolated.Exec("SET ROLE "+role)))
-	if _, err := s.ListOperations("", true); err == nil || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("old reader did not require payload privileges: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(s.ListOperations("", true)), "permission denied", "old reader did not require payload privileges")
 	testkit.NoErr(t, testkit.Err(s.ListActiveOperationLifecycles()))
 	if got, err := s.ListOperationLifecycles(); err != nil || len(got) != len(all) {
 		t.Fatalf("retention reader depended on payloads: %d %v", len(got), err)

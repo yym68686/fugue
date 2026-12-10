@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -23,9 +22,7 @@ func TestDatabaseConcurrencyWaitsInsteadOfOpeningMoreConnections(t *testing.T) {
 	defer second.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := db.Conn(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("saturated pool should wait with caller deadline: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(db.Conn(ctx)), context.DeadlineExceeded, "saturated pool should wait with caller deadline")
 	if stats := db.Stats(); stats.OpenConnections != 2 || stats.WaitCount != 1 {
 		t.Fatalf("connection limit not enforced: %+v", stats)
 	}

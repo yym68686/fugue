@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
-	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -101,9 +100,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 		return nil
 	})
 	testkit.Requiref(t, !(err != nil || !acquired), "active worker failed to acquire and commit: %t, %v", acquired, err)
-	if _, err := old.CompareAndSwapAutomationShadowCursor(ctx, second, first); !errors.Is(err, sql.ErrConnDone) {
-		t.Fatalf("expired worker still accessed the write session: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(old.CompareAndSwapAutomationShadowCursor(ctx, second, first)), sql.ErrConnDone, "expired worker still accessed the write session")
 	acquired, err = scheduler.WithLeadership(ctx, func(replacement PostgresShadowSession) error {
 		if read, err := replacement.ReadAutomationShadowCursor(ctx); err != nil || string(read) != string(second) {
 			t.Fatalf("replacement did not recover committed cursor: %s, %v", read, err)

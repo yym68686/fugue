@@ -39,9 +39,7 @@ func TestPhysicalQualityCaptureOutputPreservesEmbeddedReceiptIntegrity(t *testin
 	receipt := testkit.Must(edgequality.Capture(edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: actual.ObservedAt, Hostname: "app.example.test", TrafficClass: "streaming", Scope: "global", Policy: edgequality.DefaultShadowPolicy(), ActualDNSReceipt: rawActual}))(t)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		testkit.Check(t, !(request.Method != http.MethodGet || request.URL.Query().Get("dns_node_id") != "dns-test"), "capture did not request exact DNS backend")
-		if err := json.NewEncoder(writer).Encode(receipt); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, json.NewEncoder(writer).Encode(receipt))
 	}))
 	defer server.Close()
 	var stdout, stderr bytes.Buffer

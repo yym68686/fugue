@@ -176,9 +176,7 @@ func testPhysicalWorkerTransport(t *testing.T, scenario, dsn string) {
 			return
 		}
 		testkit.Checkf(t, r.Method == "GET", "mutation %s", r.Method)
-		if err := json.NewEncoder(w).Encode(reply); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, json.NewEncoder(w).Encode(reply))
 	}))
 	defer k.Close()
 	s := &Server{controlPlaneNamespace: "system", newClusterNodeClient: func() (*clusterNodeClient, error) {

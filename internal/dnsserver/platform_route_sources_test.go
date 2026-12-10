@@ -123,8 +123,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 				return nil
 			})
 			if scenario == "selection-race" {
-				testkit.Require(t, !(!errors.Is(err, platformconsumer.ErrAssignmentChanged) || reads.Load() != 2 || evaluated.Load() ||
-					!reflect.DeepEqual(beforeRace, s.probeHistoryStore().values) || len(s.platformDNSRouteFacts) != 0), "an obsolete sweep affected recovery, cache or query evaluation", err)
+				testkit.Require(t, !(!errors.Is(err, platformconsumer.ErrAssignmentChanged) || reads.Load() != 2 || evaluated.Load() || !reflect.DeepEqual(beforeRace, s.probeHistoryStore().values) || len(s.platformDNSRouteFacts) != 0), "an obsolete sweep affected recovery, cache or query evaluation", err)
 				return
 			}
 			if scenario == "post-evaluation-selection-race" {
@@ -318,10 +317,7 @@ func TestDNSRouteSourceSchedulerPrioritizesAliasAcrossPublicationVariants(t *tes
 	deps := map[string][]string{alias: {}}
 	for i, address := range []string{"8.8.8.8", "2001:4860:4860::8888"} {
 		suffix := []string{"v4", "v6"}[i]
-		plan.Probes = append(plan.Probes,
-			platformconfig.DNSReadinessProbe{ID: "background-" + suffix, Hostname: background, Path: "/", Address: address},
-			platformconfig.DNSReadinessProbe{ID: "preceding-" + suffix, Hostname: host, Path: "/", Address: address, RouteDigest: "old"},
-			platformconfig.DNSReadinessProbe{ID: "current-" + suffix, Hostname: host, Path: "/", Address: address, RouteDigest: "new"})
+		plan.Probes = append(plan.Probes, platformconfig.DNSReadinessProbe{ID: "background-" + suffix, Hostname: background, Path: "/", Address: address}, platformconfig.DNSReadinessProbe{ID: "preceding-" + suffix, Hostname: host, Path: "/", Address: address, RouteDigest: "old"}, platformconfig.DNSReadinessProbe{ID: "current-" + suffix, Hostname: host, Path: "/", Address: address, RouteDigest: "new"})
 		// Only the current variant participates in the alias answer here.
 		// The physical scheduler still has to prioritize its representative.
 		deps[alias] = append(deps[alias], "current-"+suffix)

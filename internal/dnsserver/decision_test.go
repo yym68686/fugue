@@ -33,11 +33,8 @@ func decisionTestState(t *testing.T) (*dnsServingState, time.Time) {
 		model.EdgeDNSRecord{Name: "lease.example.test", Type: "TXT", Values: []string{"lease"}, ValueExpirations: map[string]time.Time{"lease": now.Add(time.Minute)}, TTL: 60},
 		model.EdgeDNSRecord{Name: "alias.example.test", Type: "CNAME", Values: []string{"static.example.test"}, TTL: 60},
 		model.EdgeDNSRecord{Name: "*.wild.example.test", Type: "TXT", Values: []string{"wild"}, TTL: 60})
-	payload := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &policy,
-		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60, RefreshSeconds: 300, RetrySeconds: 60, ExpireSeconds: 3600}},
-		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}}}
-	state := testkit.Must(buildDNSServingState(dnsServingCheckpoint{Positive: true, NodeID: "dns-a", GroupID: "edge-group-a", AppliedAt: now,
-		Candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact-a", ContentHash: "sha256:loaded", GenerationSequence: 12}}}, payload, "route", "dns-a", "edge-group-a", facts, now))(t)
+	payload := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &policy, DNSAuthorities: []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60, RefreshSeconds: 300, RetrySeconds: 60, ExpireSeconds: 3600}}, DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}}}
+	state := testkit.Must(buildDNSServingState(dnsServingCheckpoint{Positive: true, NodeID: "dns-a", GroupID: "edge-group-a", AppliedAt: now, Candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact-a", ContentHash: "sha256:loaded", GenerationSequence: 12}}}, payload, "route", "dns-a", "edge-group-a", facts, now))(t)
 	return state, now
 }
 

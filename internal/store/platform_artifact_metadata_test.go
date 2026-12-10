@@ -28,9 +28,7 @@ func verifyPlatformArtifactMetadata(t *testing.T, s *Store) {
 		artifact, created, err := s.EnsurePlatformArtifact(input)
 		testkit.Requiref(t, !(err != nil || !created), "create artifact: created=%v error=%v", created, err)
 		t.Cleanup(func() {
-			if _, err := s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, artifact.ID); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, artifact.ID)))
 		})
 	}
 	for _, limit := range []int{1, 10} {

@@ -19,9 +19,7 @@ func TestCleanupZombieBuildJobsRecoversReservationsAfterPodsStop(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		write := func(value any) {
-			if err := json.NewEncoder(w).Encode(value); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, json.NewEncoder(w).Encode(value))
 		}
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/jobs"):
@@ -53,9 +51,7 @@ func TestCleanupZombieBuildJobsRecoversReservationsAfterPodsStop(t *testing.T) {
 			var options struct {
 				Preconditions map[string]string `json:"preconditions"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&options); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&options))
 			testkit.Check(t, !(options.Preconditions["uid"] != "lease-uid" || options.Preconditions["resourceVersion"] != "7"), "reservation deletion was not fenced")
 			testkit.Check(t, !(jobPresent || podRunning), "released capacity before the workload stopped")
 			leasePresent = false

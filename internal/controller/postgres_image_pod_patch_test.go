@@ -32,8 +32,7 @@ func TestImageMigrationRecognizesOnlyDedicatedBootstrapCPUPodPatch(t *testing.T)
 	expected := migrationTestBootstrapPodPatch
 	w := postgresImageWitness{BootstrapPodPatch: &expected}
 	testkit.Require(t, !(validateImageMigrationPodPatch(w, expected, false) != nil || validateImageMigrationPodPatch(w, "", true) != nil), "failed to validate the before and after annotation states")
-	testkit.Require(t, !(validateImageMigrationPodPatch(w, "", false) == nil || validateImageMigrationPodPatch(w, strings.Replace(expected, "5m", "6m", 1), false) == nil ||
-		validateImageMigrationPodPatch(w, expected, true) == nil), "accepted drift or inconsistent cutover")
+	testkit.Require(t, !(validateImageMigrationPodPatch(w, "", false) == nil || validateImageMigrationPodPatch(w, strings.Replace(expected, "5m", "6m", 1), false) == nil || validateImageMigrationPodPatch(w, expected, true) == nil), "accepted drift or inconsistent cutover")
 }
 
 func TestLegacyImageMigrationPodPatchRecovery(t *testing.T) {
@@ -51,11 +50,7 @@ func TestLegacyImageMigrationPodPatchRecovery(t *testing.T) {
 				"spec":     map[string]any{"imageName": "baked", "storage": map[string]any{"size": "1Gi"}, "instances": float64(1), "affinity": map[string]any{"nodeSelector": map[string]any{runtime.RuntimeIDLabelKey: runtimeID}}},
 				"status":   map[string]any{"phase": "Primary instance is being restarted without a switchover", "currentPrimary": primary, "targetPrimary": primary, "danglingPVC": []any{primary}},
 			}
-			w := postgresImageWitness{
-				Namespace: namespace, Cluster: name, ClusterUID: "cluster-uid", Pod: primary, PodUID: "old-pod-uid", Node: node,
-				SourceImage: "legacy", TargetImage: "baked", SpecHash: imagePreservedSpecHash(cluster), SystemID: "123",
-				Volumes: map[string]string{"pgdata": identity},
-			}
+			w := postgresImageWitness{Namespace: namespace, Cluster: name, ClusterUID: "cluster-uid", Pod: primary, PodUID: "old-pod-uid", Node: node, SourceImage: "legacy", TargetImage: "baked", SpecHash: imagePreservedSpecHash(cluster), SystemID: "123", Volumes: map[string]string{"pgdata": identity}}
 			nodeObject := func(n string) map[string]any {
 				return map[string]any{"metadata": map[string]any{"name": n, "labels": map[string]string{runtime.RuntimeIDLabelKey: runtimeID}}, "status": map[string]any{"conditions": []any{map[string]string{"type": "Ready", "status": "True"}}}}
 			}

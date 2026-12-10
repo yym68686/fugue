@@ -268,9 +268,7 @@ func TestConsumerRetirementPostgresOrdinaryRole(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(db.Exec("CREATE ROLE "+quotedRole+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'")))
 	t.Cleanup(func() {
 		for _, q := range []string{"DROP OWNED BY " + quotedRole, "DROP ROLE " + quotedRole} {
-			if _, err := db.Exec(q); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(db.Exec(q)))
 		}
 	})
 	testkit.NoErr(t, testkit.Err(db.Exec("GRANT USAGE ON SCHEMA "+quotedSchema+" TO "+quotedRole+"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "+quotedSchema+" TO "+quotedRole)))

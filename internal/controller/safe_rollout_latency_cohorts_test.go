@@ -42,10 +42,7 @@ func TestMatchedSampleDeficitOnlyAdvancesToAnotherCanary(t *testing.T) {
 			svc.safeRolloutSleep = func(context.Context, time.Duration) error { return nil }
 			state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 			mustNoErr(t, err)
-			q := &matchedLatencyGateQuerier{rawPreferredReleaseMetricsQuerier: rawPreferredReleaseMetricsQuerier{raw: map[string]map[string]any{
-				state.Candidate.ID:     {"request_count": 35., "p95_ttfb_ms": 10000., "p99_duration_ms": 500.},
-				state.StableRelease.ID: {"request_count": 100., "p95_ttfb_ms": 10000., "p99_duration_ms": 500.},
-			}}}
+			q := &matchedLatencyGateQuerier{rawPreferredReleaseMetricsQuerier: rawPreferredReleaseMetricsQuerier{raw: map[string]map[string]any{state.Candidate.ID: {"request_count": 35., "p95_ttfb_ms": 10000., "p99_duration_ms": 500.}, state.StableRelease.ID: {"request_count": 100., "p95_ttfb_ms": 10000., "p99_duration_ms": 500.}}}}
 			first := []releaseflow.ReleaseGateLatencyCohort{{ReleaseID: state.Candidate.ID, Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, Requests: 15, P95TTFB: 10000}, {ReleaseID: state.StableRelease.ID, Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, Requests: 40, P95TTFB: 10000}}
 			second := append([]releaseflow.ReleaseGateLatencyCohort(nil), first...)
 			if enoughAtFinal {
@@ -77,14 +74,8 @@ func TestSafeRolloutMatchedLatencyRetainsAbsoluteErrorsAndEvidenceFailures(t *te
 	for _, scenario := range []string{"mixed_traffic", "cohort_regression", "absolute_latency", "absolute_error", "query_failure", "candidate_sample_deficit", "matched_sample_deficit"} {
 		t.Run(scenario, func(t *testing.T) {
 			policy := model.AppReleaseGatePolicy{MinCandidateRequests: 20, WindowSeconds: 600, Max5xxRate: 0.01, MaxP95TTFBMilliseconds: 60000, MaxP99DurationMilliseconds: 30000}
-			q := &matchedLatencyGateQuerier{rawPreferredReleaseMetricsQuerier: rawPreferredReleaseMetricsQuerier{raw: map[string]map[string]any{
-				"new": {"request_count": 110., "p95_ttfb_ms": 33000., "p99_duration_ms": 8000., "error_5xx_rate": 0.},
-				"old": {"request_count": 140., "p95_ttfb_ms": 11000., "p99_duration_ms": 250., "error_5xx_rate": 0.},
-			}}}
-			q.cohorts = []releaseflow.ReleaseGateLatencyCohort{
-				{ReleaseID: "new", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, Requests: 65, P95TTFB: 36000},
-				{ReleaseID: "old", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, Requests: 55, P95TTFB: 35000},
-			}
+			q := &matchedLatencyGateQuerier{rawPreferredReleaseMetricsQuerier: rawPreferredReleaseMetricsQuerier{raw: map[string]map[string]any{"new": {"request_count": 110., "p95_ttfb_ms": 33000., "p99_duration_ms": 8000., "error_5xx_rate": 0.}, "old": {"request_count": 140., "p95_ttfb_ms": 11000., "p99_duration_ms": 250., "error_5xx_rate": 0.}}}}
+			q.cohorts = []releaseflow.ReleaseGateLatencyCohort{{ReleaseID: "new", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, Requests: 65, P95TTFB: 36000}, {ReleaseID: "old", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, Requests: 55, P95TTFB: 35000}}
 			wantFailure := ""
 			switch scenario {
 			case "cohort_regression":

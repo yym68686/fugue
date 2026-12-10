@@ -84,11 +84,7 @@ func TestPodProbeKeepsEvidenceThroughPredecessorClassification(t *testing.T) {
 			defer server.Close()
 			host, portValue, _ := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
 			port, _ := strconv.Atoi(portValue)
-			pods := testkit.Must(json.Marshal(map[string]any{"items": []any{map[string]any{
-				"metadata": map[string]any{"name": "worker-one", "uid": "worker-uid-one"},
-				"spec":     map[string]any{"containers": []any{map[string]any{"name": "worker", "ports": []any{map[string]any{"name": "http", "containerPort": port}}}}},
-				"status":   map[string]any{"podIP": host, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}},
-			}}}))(t)
+			pods := testkit.Must(json.Marshal(map[string]any{"items": []any{map[string]any{"metadata": map[string]any{"name": "worker-one", "uid": "worker-uid-one"}, "spec": map[string]any{"containers": []any{map[string]any{"name": "worker", "ports": []any{map[string]any{"name": "http", "containerPort": port}}}}}, "status": map[string]any{"podIP": host, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}}}}))(t)
 			reads := 0
 			cluster := &kubectlCluster{readCommand: func(_ context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
 				reads++
@@ -130,8 +126,7 @@ func TestPodProbeKeepsEvidenceThroughPredecessorClassification(t *testing.T) {
 			typed := typedPrewritePredecessorHealth(ctx, release, target, probeErr)
 			var failure *podHTTPFailure
 			testkit.Requiref(t, !(proof != "" || !errors.Is(typed, errPodHTTPHealth) || !errors.Is(typed, declarativerelease.ErrDegradedPredecessorHealth) || !errors.As(typed, &failure)), "probe evidence or classification lost: %v", typed)
-			testkit.Requiref(t, !(failure.PodUID != "worker-uid-one" || failure.Phase != test.phase || failure.BodyComplete != test.complete || failure.ErrorClass != test.errorClass ||
-				strings.Contains(typed.Error(), "private-upstream-detail") || len(typed.Error()) > 1500), "incorrect or unbounded propagated evidence: %v", typed)
+			testkit.Requiref(t, !(failure.PodUID != "worker-uid-one" || failure.Phase != test.phase || failure.BodyComplete != test.complete || failure.ErrorClass != test.errorClass || strings.Contains(typed.Error(), "private-upstream-detail") || len(typed.Error()) > 1500), "incorrect or unbounded propagated evidence: %v", typed)
 			testkit.Requiref(t, !(test.cause != nil && !errors.Is(typed, test.cause)), "underlying cause lost: %v", typed)
 		})
 	}

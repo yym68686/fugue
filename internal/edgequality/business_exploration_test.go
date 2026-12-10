@@ -35,8 +35,7 @@ func businessInputFixture() BusinessExplorationInput {
 				client := &model.EdgeClientNetworkSample{ConnectionID: identity, Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: observed.Add(-time.Minute), ObservedAt: observed, TCPInfoAvailable: true, RTTMS: number(100),
 					DeliveryBaseline: &model.EdgeClientDeliveryCounters{ObservedAt: observed.Add(-time.Second), BytesAcked: 1000, BusyMicroseconds: 100000, DataSegmentsOut: 10},
 					Delivery:         &model.EdgeClientDeliveryCounters{ObservedAt: observed, BytesAcked: 1000 + acked, BusyMicroseconds: 600000, DataSegmentsOut: 110, DeliveryRateBytesPerSecond: rate}}
-				input.NetworkSamples = append(input.NetworkSamples, model.EdgeNetworkSample{ID: identity, EdgeID: edgeID, EdgeGroupID: "group-a", Hostname: input.Hostname, PathPrefix: "/", TrafficClass: input.TrafficClass,
-					RouteDigest: digest, BundleVersion: "bundle-a", Source: "public_front_tcp_info_v1", ObservedAt: observed, ClientNetwork: client})
+				input.NetworkSamples = append(input.NetworkSamples, model.EdgeNetworkSample{ID: identity, EdgeID: edgeID, EdgeGroupID: "group-a", Hostname: input.Hostname, PathPrefix: "/", TrafficClass: input.TrafficClass, RouteDigest: digest, BundleVersion: "bundle-a", Source: "public_front_tcp_info_v1", ObservedAt: observed, ClientNetwork: client})
 			}
 		}
 	}
@@ -91,9 +90,7 @@ func TestBusinessObserveHasFixedBudgetAndDeterministicReplay(t *testing.T) {
 	raw, _ := json.Marshal(receipt)
 	var decoded BusinessExplorationReceipt
 	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
-	if _, err := ReplayBusinessExploration(decoded); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ReplayBusinessExploration(decoded)))
 	decoded.Decision.State.BasisPoints["edge-b"]++
 	testkit.WantErr(t, testkit.Err(ReplayBusinessExploration(decoded)), "accepted mutated allocation")
 	input.Previous = priorBusinessState(t, input)
@@ -246,9 +243,7 @@ func TestBusinessEvaluationDoesNotMutateInputs(t *testing.T) {
 	input := businessInputFixture()
 	input.Previous = priorBusinessState(t, input)
 	before, _ := json.Marshal(input)
-	if _, err := EvaluateBusinessExploration(input); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(EvaluateBusinessExploration(input)))
 	after, _ := json.Marshal(input)
 	testkit.Require(t, reflect.DeepEqual(before, after), "mutated caller evidence")
 }

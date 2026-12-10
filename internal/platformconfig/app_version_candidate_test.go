@@ -2,7 +2,6 @@ package platformconfig
 
 import (
 	"encoding/json"
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -24,9 +23,7 @@ func TestAppVersionCandidateRejoinsSplitInput(t *testing.T) {
 	changed := quality.DNSSelections[0]
 	changed.ObservedAt = changed.ObservedAt.Add(time.Second)
 	for _, invalid := range [][]DNSSelectionObservation{nil, {changed, quality.DNSSelections[1]}, {quality.DNSSelections[0], quality.DNSSelections[0]}} {
-		if _, err := RestoreAppVersionQualityInput(compact, invalid, a); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
-			t.Fatalf("accepted duplicate, missing or altered quality evidence: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(RestoreAppVersionQualityInput(compact, invalid, a)), ErrAppVersionChangeNotIsolated, "accepted duplicate, missing or altered quality evidence")
 	}
 }
 
@@ -113,7 +110,5 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	candidate := testkit.Must(CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact, newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source))(t)
 	testkit.Require(t, !(!sameHostedFleetCustody(source.Inherited, candidate.InputSnapshot.HostedAddressReservations, pin) || !reflect.DeepEqual(candidate.DNSArtifact.Content["records"], withHold.DNSArtifact.Content["records"]) || !reflect.DeepEqual(candidate.DNSArtifact.Content["query_views"], withHold.DNSArtifact.Content["query_views"])), "application version edit changed hosted addresses or their selectors")
 	source.EffectiveHolds = nil
-	if _, err := CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact, newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
-		t.Fatalf("changed address holds were accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact, newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source)), ErrAppVersionChangeNotIsolated, "changed address holds were accepted")
 }

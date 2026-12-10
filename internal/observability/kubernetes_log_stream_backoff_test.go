@@ -59,8 +59,7 @@ func TestCursorBodyTransportFailureBacksOffNodeAndPreservesAdmittedProgress(t *t
 			collectStreamTarget(c, t.Context(), target)
 			cur := c.cursors[logTargetKey(target)]
 			state := c.nodeRetries["node"]
-			testkit.Requiref(t, !(p.kubernetesLogErrors.Load() != 1 || p.kubernetesLogLines.Load() != 1 || cur.Failures != 1 ||
-				!cur.Time.Equal(at) || cur.PendingAt.IsZero() || state.Failures != 1 || state.Probe || !state.NextAttempt.After(now)), "body failure lost cursor or node backoff: cursor=%+v node=%+v errors=%d lines=%d", cur, state, p.kubernetesLogErrors.Load(), p.kubernetesLogLines.Load())
+			testkit.Requiref(t, !(p.kubernetesLogErrors.Load() != 1 || p.kubernetesLogLines.Load() != 1 || cur.Failures != 1 || !cur.Time.Equal(at) || cur.PendingAt.IsZero() || state.Failures != 1 || state.Probe || !state.NextAttempt.After(now)), "body failure lost cursor or node backoff: cursor=%+v node=%+v errors=%d lines=%d", cur, state, p.kubernetesLogErrors.Load(), p.kubernetesLogLines.Load())
 			if _, _, ok := c.beginLogNodeRead("node", now); ok {
 				t.Fatal("sibling bypassed failed body node circuit")
 			}

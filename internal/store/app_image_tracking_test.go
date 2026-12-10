@@ -43,9 +43,7 @@ func TestAppImageTrackingImportPreservesComposeMetadataFromUploadSource(t *testi
 		DetectedProvider: "dockerfile",
 		DetectedStack:    "nextjs",
 	}
-	if _, err := s.UpdateAppOriginSource(app.ID, uploadSource); err != nil {
-		t.Fatalf("update source: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateAppOriginSource(app.ID, uploadSource)), "update source")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{AppID: app.ID, ImageRef: "ghcr.io/acme/frontend:main", Enabled: true}))(t)
 	op := testkit.Must(s.ImageTracking().QueueAppImageTrackingImport(app, tracking, model.ActorTypeBootstrap, model.OperationRequestedByImageTracking))(t)
@@ -83,9 +81,7 @@ func assertImageTrackingRecordsDeployDigest(t *testing.T, s *Store, tenant model
 	} else if !found || claimed.ID != deployOp.ID {
 		t.Fatalf("expected deploy operation %s, got %+v", deployOp.ID, claimed)
 	}
-	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/web.yaml", "deployed"); err != nil {
-		t.Fatalf("complete deploy operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/web.yaml", "deployed")), "complete deploy operation")
 	updated := testkit.Must(s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, updated.LastDeployedDigest == "sha256:abc123", "expected deployed digest to be recorded, got %q", updated.LastDeployedDigest)
 	testkit.Requiref(t, updated.LastOperationID == deployOp.ID, "expected last operation %s, got %s", deployOp.ID, updated.LastOperationID)
@@ -98,45 +94,23 @@ func TestAppImageTrackingClearsDeployDigestWhenDifferentSourceDeploys(t *testing
 	trackedSpec := app.Spec
 	trackedSpec.Image = "registry.fugue.local/acme/web@sha256:abc123"
 	trackedSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: tracking.ImageRef, ResolvedImageRef: "registry.fugue.local/acme/web@sha256:abc123"}
-	trackedDeployOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		RequestedByID: model.OperationRequestedByImageTracking,
-		AppID:         app.ID,
-		DesiredSpec:   &trackedSpec,
-		DesiredSource: &trackedSource,
-	}))(t)
+	trackedDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByImageTracking, AppID: app.ID, DesiredSpec: &trackedSpec, DesiredSource: &trackedSource}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim tracked deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected tracked deploy operation")
 	}
-	if _, err := s.CompleteManagedOperation(trackedDeployOp.ID, "/tmp/web.yaml", "deployed"); err != nil {
-		t.Fatalf("complete tracked deploy operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(trackedDeployOp.ID, "/tmp/web.yaml", "deployed")), "complete tracked deploy operation")
 	uploadSpec := trackedSpec
 	uploadSpec.Image = "registry.fugue.local/acme/web:upload-abc123"
-	uploadSource := model.AppSource{
-		Type:             model.AppSourceTypeUpload,
-		UploadID:         "upload_123",
-		UploadFilename:   "web.tgz",
-		ArchiveSHA256:    "abc123",
-		ArchiveSizeBytes: 128,
-		BuildStrategy:    model.AppBuildStrategyDockerfile,
-		DockerfilePath:   "Dockerfile",
-		BuildContextDir:  ".",
-		ImageNameSuffix:  "web",
-		ComposeService:   "web",
-	}
+	uploadSource := model.AppSource{Type: model.AppSourceTypeUpload, UploadID: "upload_123", UploadFilename: "web.tgz", ArchiveSHA256: "abc123", ArchiveSizeBytes: 128, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", BuildContextDir: ".", ImageNameSuffix: "web", ComposeService: "web"}
 	uploadDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByID: "manual-upload", AppID: app.ID, DesiredSpec: &uploadSpec, DesiredSource: &uploadSource}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim upload deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected upload deploy operation")
 	}
-	if _, err := s.CompleteManagedOperation(uploadDeployOp.ID, "/tmp/web-upload.yaml", "deployed"); err != nil {
-		t.Fatalf("complete upload deploy operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(uploadDeployOp.ID, "/tmp/web-upload.yaml", "deployed")), "complete upload deploy operation")
 	updated := testkit.Must(s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, updated.LastDeployedDigest == "", "expected deployed digest to be cleared after upload deploy, got %q", updated.LastDeployedDigest)
 	testkit.Requiref(t, updated.LastOperationID == uploadDeployOp.ID, "expected last operation %s, got %s", uploadDeployOp.ID, updated.LastOperationID)
@@ -146,17 +120,7 @@ func TestAppImageTrackingCheckHistoryRecordsAndFilters(t *testing.T) {
 	t.Parallel()
 	s, tenant, _, app := newAppImageTrackingTestStore(t)
 	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true}))(t)
-	check := testkit.Must(s.ImageTracking().CreateAppImageTrackingCheck(model.AppImageTrackingCheck{
-		TenantID:         tenant.ID,
-		AppID:            app.ID,
-		TrackingID:       tracking.ID,
-		ImageRef:         tracking.ImageRef,
-		ObservedDigest:   "sha256:abc123",
-		CurrentAppDigest: "sha256:def456",
-		Decision:         model.AppImageTrackingDecisionQueued,
-		OperationID:      "op_123",
-		Event:            "poll",
-	}))(t)
+	check := testkit.Must(s.ImageTracking().CreateAppImageTrackingCheck(model.AppImageTrackingCheck{TenantID: tenant.ID, AppID: app.ID, TrackingID: tracking.ID, ImageRef: tracking.ImageRef, ObservedDigest: "sha256:abc123", CurrentAppDigest: "sha256:def456", Decision: model.AppImageTrackingDecisionQueued, OperationID: "op_123", Event: "poll"}))(t)
 	testkit.Require(t, check.ID != "", "expected generated check id")
 	testkit.Requiref(t, !(check.TenantID != tenant.ID || check.AppID != app.ID || check.TrackingID != tracking.ID), "unexpected check scope: %+v", check)
 	checks := testkit.Must(s.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: tenant.ID, AppID: app.ID, Limit: 10}))(t)
@@ -173,15 +137,7 @@ func TestAppImageTrackingCheckRetentionKeepsBoundedRecentHistory(t *testing.T) {
 	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true}))(t)
 	now := time.Now().UTC()
 	for i := 0; i < appImageTrackingCheckRetentionLimit+5; i++ {
-		if _, err := s.ImageTracking().CreateAppImageTrackingCheck(model.AppImageTrackingCheck{
-			TenantID:   tenant.ID,
-			AppID:      app.ID,
-			TrackingID: tracking.ID,
-			ImageRef:   tracking.ImageRef,
-			Decision:   model.AppImageTrackingDecisionNoChange,
-			SkipReason: "test",
-			CheckedAt:  now.Add(-time.Duration(i) * time.Minute),
-		}); err != nil {
+		if _, err := s.ImageTracking().CreateAppImageTrackingCheck(model.AppImageTrackingCheck{TenantID: tenant.ID, AppID: app.ID, TrackingID: tracking.ID, ImageRef: tracking.ImageRef, Decision: model.AppImageTrackingDecisionNoChange, SkipReason: "test", CheckedAt: now.Add(-time.Duration(i) * time.Minute)}); err != nil {
 			t.Fatalf("create check %d: %v", i, err)
 		}
 	}
@@ -204,8 +160,6 @@ func seedAppImageTrackingTestStore(t *testing.T, s *Store, name string) (model.T
 	tenant := mustCreateTenant(t, s, name)
 	project := mustCreateProject(t, s, tenant.ID, "web", "web project")
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "web", "", model.AppSpec{Image: "registry.fugue.local/acme/web@sha256:old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}); err != nil {
-		t.Fatalf("raise billing cap: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024})), "raise billing cap")
 	return tenant, project, app
 }

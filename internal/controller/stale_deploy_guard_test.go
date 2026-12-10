@@ -23,14 +23,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 		pushBase = "registry.push.example"
 		pullBase = "registry.pull.example"
 	)
-	oldSource := model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		RepoBranch:       "main",
-		BuildStrategy:    model.AppBuildStrategyDockerfile,
-		CommitSHA:        "oldcommit",
-		ResolvedImageRef: pushBase + "/fugue-apps/demo:git-old",
-	}
+	oldSource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, CommitSHA: "oldcommit", ResolvedImageRef: pushBase + "/fugue-apps/demo:git-old"}
 	oldSpec := model.AppSpec{Image: pullBase + "/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 2, RuntimeID: "runtime_managed_shared"}
 	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", oldSpec, oldSource))(t)
 	newSource := oldSource
@@ -38,16 +31,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 	newSource.ResolvedImageRef = pushBase + "/fugue-apps/demo:git-new"
 	newSpec := oldSpec
 	newSpec.Image = pullBase + "/fugue-apps/demo:git-new"
-	newDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:            tenant.ID,
-		Type:                model.OperationTypeDeploy,
-		RequestedByType:     model.ActorTypeBootstrap,
-		RequestedByID:       model.OperationRequestedByGitHubSyncController,
-		AppID:               app.ID,
-		DesiredSpec:         &newSpec,
-		DesiredSource:       &newSource,
-		DesiredOriginSource: &newSource,
-	}))(t)
+	newDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &newSpec, DesiredSource: &newSource, DesiredOriginSource: &newSource}))(t)
 	if _, found, err := stateStore.TryClaimPendingOperation(newDeploy.ID); err != nil {
 		t.Fatalf("claim newer deploy operation: %v", err)
 	} else if !found {
@@ -55,19 +39,8 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 	}
 	staleSource := oldSource
 	staleSpec := oldSpec
-	staleDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:            tenant.ID,
-		Type:                model.OperationTypeDeploy,
-		RequestedByType:     model.ActorTypeBootstrap,
-		RequestedByID:       "bootstrap-admin",
-		AppID:               app.ID,
-		DesiredSpec:         &staleSpec,
-		DesiredSource:       &staleSource,
-		DesiredOriginSource: &staleSource,
-	}))(t)
-	if _, err := stateStore.CompleteManagedOperation(newDeploy.ID, "/tmp/new.yaml", "new deployed"); err != nil {
-		t.Fatalf("complete newer deploy operation: %v", err)
-	}
+	staleDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin", AppID: app.ID, DesiredSpec: &staleSpec, DesiredSource: &staleSource, DesiredOriginSource: &staleSource}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(newDeploy.ID, "/tmp/new.yaml", "new deployed")), "complete newer deploy operation")
 	claimedStale, found := testkit.Must2(stateStore.TryClaimPendingOperation(staleDeploy.ID))(t)
 	testkit.Require(t, found, "expected stale deploy operation to be claimable")
 	svc := &Service{
@@ -100,26 +73,10 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Noop Deploy")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	source := model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		RepoBranch:       "main",
-		BuildStrategy:    model.AppBuildStrategyDockerfile,
-		CommitSHA:        "currentcommit",
-		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-current",
-	}
+	source := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, CommitSHA: "currentcommit", ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-current"}
 	spec := model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-current", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", spec, source))(t)
-	op := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:            tenant.ID,
-		Type:                model.OperationTypeDeploy,
-		RequestedByType:     model.ActorTypeBootstrap,
-		RequestedByID:       "test-noop",
-		AppID:               app.ID,
-		DesiredSpec:         &spec,
-		DesiredSource:       &source,
-		DesiredOriginSource: &source,
-	}))(t)
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "test-noop", AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source, DesiredOriginSource: &source}))(t)
 	claimed, found := testkit.Must2(stateStore.TryClaimPendingOperation(op.ID))(t)
 	testkit.Require(t, found, "expected no-op deploy operation to be claimable")
 	renderFile := filepath.Join(t.TempDir(), "render-base-file")
@@ -156,32 +113,13 @@ func TestRightSizingDowntimeFailSafeRefusesOnlySystemRightSizing(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:             "ghcr.io/example/demo:latest",
-			Ports:             []int{8080},
-			Replicas:          1,
-			RuntimeID:         "runtime_demo",
-			PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml"}}},
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml"}}}},
 	}
 	svc := &Service{Renderer: runtime.Renderer{BaseDir: t.TempDir()}, Logger: log.New(io.Discard, "", 0)}
-	rightSizingOp := model.Operation{
-		ID:              "op_right_sizing",
-		TenantID:        app.TenantID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeSystem,
-		RequestedByID:   model.OperationRequestedByRightSizingDownscale,
-		AppID:           app.ID,
-		DesiredSpec:     &app.Spec,
-	}
+	rightSizingOp := model.Operation{ID: "op_right_sizing", TenantID: app.TenantID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByRightSizingDownscale, AppID: app.ID, DesiredSpec: &app.Spec}
 	app.Spec.PersistentStorage.StorageClassName = model.AppStorageClassFugueLonghornRWO
-	if err := svc.refuseRightSizingDowntimeIfNeeded(context.Background(), rightSizingOp, app, runtime.SchedulingConstraints{}, nil); err == nil || !strings.Contains(err.Error(), "requires in-place resource changes") {
-		t.Fatalf("automatic right-sizing must not use a rolling deploy on a same-node RWO claim: %v", err)
-	}
-	regressedDeployment := map[string]any{
-		"metadata": map[string]any{"annotations": map[string]string{"fugue.io/downtime-class": "downtime-required", "fugue.io/rollout-mode": "isolated-singleton"}},
-		"spec":     map[string]any{"strategy": map[string]any{"type": "Recreate"}},
-	}
+	testkit.ErrContains(t, svc.refuseRightSizingDowntimeIfNeeded(context.Background(), rightSizingOp, app, runtime.SchedulingConstraints{}, nil), "requires in-place resource changes", "automatic right-sizing must not use a rolling deploy on a same-node RWO claim")
+	regressedDeployment := map[string]any{"metadata": map[string]any{"annotations": map[string]string{"fugue.io/downtime-class": "downtime-required", "fugue.io/rollout-mode": "isolated-singleton"}}, "spec": map[string]any{"strategy": map[string]any{"type": "Recreate"}}}
 	if decision := rightSizingDeploymentDowntimeDecision(app, regressedDeployment); !decision.refused {
 		t.Fatalf("right-sizing fail-safe must still reject any regressed serving deployment that renders Recreate: %+v", decision)
 	}

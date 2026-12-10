@@ -24,9 +24,7 @@ func TestWaitForTerminalSurvivesTransportLossAfterPublication(t *testing.T) {
 	key := Key{Component: "api", Group: "global"}
 	expected := DesiredRelease{APIVersion: APIVersion, Kind: DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: testDigest, Generation: 2}
 	now := time.Now().UTC()
-	status, err := (ReleaseStatus{Component: key.Component, Group: key.Group, State: StateStable,
-		CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: testDigest,
-		Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), Reason: "healthy", ObservedAt: now.Format(time.RFC3339Nano)}).Seal()
+	status, err := (ReleaseStatus{Component: key.Component, Group: key.Group, State: StateStable, CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: testDigest, Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), Reason: "healthy", ObservedAt: now.Format(time.RFC3339Nano)}).Seal()
 	mustNoErr(t, err)
 	raw, err := declarativerelease.CanonicalJSON(status)
 	mustNoErr(t, err)
@@ -66,9 +64,7 @@ func TestWaitForTerminalCommittedTargetRequiresFreshHealthyEvidence(t *testing.T
 			now := time.Now().UTC()
 			key := Key{Component: "api", Group: "global"}
 			expected := DesiredRelease{APIVersion: APIVersion, Kind: DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: testDigest, Generation: 2}
-			initial := ReleaseStatus{Component: key.Component, Group: key.Group, State: StateRecoveryRequired,
-				CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: testDigest,
-				Health: testHealth(HealthDegraded, HealthHealthy, HealthUnknown, now), Reason: "health evidence is incomplete", ObservedAt: now.Format(time.RFC3339Nano)}
+			initial := ReleaseStatus{Component: key.Component, Group: key.Group, State: StateRecoveryRequired, CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: testDigest, Health: testHealth(HealthDegraded, HealthHealthy, HealthUnknown, now), Reason: "health evidence is incomplete", ObservedAt: now.Format(time.RFC3339Nano)}
 			if scenario == "candidate not committed" {
 				initial.CurrentRecordDigest = otherDigest
 			}
@@ -131,9 +127,7 @@ func TestWaitForTerminalRecognizesLKGAfterRollbackReceiptIsReplaced(t *testing.T
 			expected := DesiredRelease{APIVersion: APIVersion, Kind: DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: record.RecordDigest, Generation: 4}
 			desired := expected
 			desired.Generation, desired.RecordDigest = 5, otherDigest
-			status := ReleaseStatus{Component: key.Component, Group: key.Group, State: StateStable,
-				CurrentRecordDigest: otherDigest, TargetRecordDigest: otherDigest, LastSuccessfulLKG: otherDigest,
-				Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), Reason: "healthy LKG", ObservedAt: now.Format(time.RFC3339Nano)}
+			status := ReleaseStatus{Component: key.Component, Group: key.Group, State: StateStable, CurrentRecordDigest: otherDigest, TargetRecordDigest: otherDigest, LastSuccessfulLKG: otherDigest, Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), Reason: "healthy LKG", ObservedAt: now.Format(time.RFC3339Nano)}
 			immutable := true
 			switch scenario {
 			case "rollback LKG":
@@ -150,10 +144,7 @@ func TestWaitForTerminalRecognizesLKGAfterRollbackReceiptIsReplaced(t *testing.T
 			statusRaw, _ := declarativerelease.CanonicalJSON(sealed)
 			desiredRaw, _ := declarativerelease.CanonicalJSON(desired)
 			recordRaw, _ := declarativerelease.CanonicalJSON(record)
-			objects := []runtime.Object{
-				&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "system"}, Data: map[string]string{"status.json": string(statusRaw)}},
-				&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "system"}, Data: map[string]string{"desired.json": string(desiredRaw)}},
-			}
+			objects := []runtime.Object{&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "system"}, Data: map[string]string{"status.json": string(statusRaw)}}, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "system"}, Data: map[string]string{"desired.json": string(desiredRaw)}}}
 			if scenario != "missing candidate" {
 				objects = append(objects, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: releaseRecordName(key, record.RecordDigest), Namespace: "system"}, Immutable: &immutable, Data: map[string]string{"guardian-record.json": string(recordRaw)}})
 			}

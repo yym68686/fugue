@@ -55,9 +55,7 @@ VALUES
 		expectedUpdatedAt.Add(-time.Hour),
 	)), "seed Postgres image location collision")
 	t.Cleanup(func() {
-		if _, err := stateStore.db.ExecContext(context.Background(), `DELETE FROM fugue_image_locations WHERE id = ANY($1::text[])`, []string{legacyID, canonicalID}); err != nil {
-			t.Errorf("delete Postgres image locations: %v", err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(stateStore.db.ExecContext(context.Background(), `DELETE FROM fugue_image_locations WHERE id = ANY($1::text[])`, []string{legacyID, canonicalID})), "delete Postgres image locations")
 	})
 	const reason = "superseded by canonical-digest image location"
 	refreshedUpdatedAt := expectedUpdatedAt.Add(time.Second)

@@ -17,8 +17,7 @@ import (
 
 func qualityCapacityFixture(now time.Time) model.EdgeNetworkNodeCapacity {
 	observed := now.Add(-time.Second)
-	return model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-live", ObservedAt: observed, ValidUntil: observed.Add(2 * time.Minute),
-		CPUObservedAt: observed, MemoryObservedAt: observed, CPUUsageNanoCores: 10_000_000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 100, MemoryAllocatableBytes: 1000, Pressure: []string{}}
+	return model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-live", ObservedAt: observed, ValidUntil: observed.Add(2 * time.Minute), CPUObservedAt: observed, MemoryObservedAt: observed, CPUUsageNanoCores: 10_000_000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 100, MemoryAllocatableBytes: 1000, Pressure: []string{}}
 }
 
 func TestQualityCapacityTargetsRequireExactPhysicalDNSAndInventory(t *testing.T) {
@@ -27,8 +26,7 @@ func TestQualityCapacityTargetsRequireExactPhysicalDNSAndInventory(t *testing.T)
 	for _, scenario := range []string{"matching", "foreign_node", "foreign_group", "foreign_address", "missing_proof", "duplicate_proof", "foreign_host", "duplicate_address"} {
 		t.Run(scenario, func(t *testing.T) {
 			nodes := []model.EdgeNode{{ID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, PublicIPv4: "203.0.113.5"}}
-			evidence := dnsserver.QualityAnswerEvidence{Hostname: sample.Hostname, Candidates: []model.EdgeDNSAnswerCandidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, IP: "203.0.113.5"}},
-				Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: proof}}}
+			evidence := dnsserver.QualityAnswerEvidence{Hostname: sample.Hostname, Candidates: []model.EdgeDNSAnswerCandidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, IP: "203.0.113.5"}}, Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: proof}}}
 			switch scenario {
 			case "foreign_node":
 				nodes[0].ID = "other"
@@ -124,16 +122,11 @@ func TestQualityCapacityPublicationReconstructsExactFacts(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)
 	capacity := edgequality.NodeCapacitySample{ID: "capacity-a", EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Address: "203.0.113.5", Capacity: qualityCapacityFixture(now)}
-	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global",
-		Candidates: []model.EdgeDNSAnswerCandidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, IP: capacity.Address}},
-		Proofs:     []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: proof}}}
-	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultNetworkPolicy(),
-		Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NodeCapacitySamples: []edgequality.NodeCapacitySample{capacity}}
+	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global", Candidates: []model.EdgeDNSAnswerCandidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, IP: capacity.Address}}, Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: proof}}}
+	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NodeCapacitySamples: []edgequality.NodeCapacitySample{capacity}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
 	testkit.Require(t, !(len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil), "independent capacity did not bind or reconstruct", snapshot.Observations)
-	if _, err := edgequality.Capture(snapshot); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgequality.Capture(snapshot)))
 	changed := snapshot
 	changed.NodeCapacitySamples = append([]edgequality.NodeCapacitySample(nil), snapshot.NodeCapacitySamples...)
 	changed.NodeCapacitySamples[0].Address = "203.0.113.6"

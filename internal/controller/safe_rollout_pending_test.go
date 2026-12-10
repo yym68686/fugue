@@ -102,8 +102,7 @@ func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
 	testkit.Requiref(t, errors.Is(wait, errSafeRolloutCanonicalPending), "missing canonical wait: %v", wait)
 	mustNoErr(t, s.deferSafeRolloutPending(ctx, op, safeRolloutPendingResult(wait)))
 	pending, err := st.GetOperation(op.ID)
-	testkit.Require(t, !(err != nil || !model.OperationWaitingForCanonicalHandoff(pending) || pending.CompletedAt != nil ||
-		operationqueue.RetryReady(pending, pending.UpdatedAt) || !operationqueue.RetryReady(pending, pending.UpdatedAt.Add(30*time.Second))), "canonical wait did not remain pending with backoff", pending, err)
+	testkit.Require(t, !(err != nil || !model.OperationWaitingForCanonicalHandoff(pending) || pending.CompletedAt != nil || operationqueue.RetryReady(pending, pending.UpdatedAt) || !operationqueue.RetryReady(pending, pending.UpdatedAt.Add(30*time.Second))), "canonical wait did not remain pending with backoff", pending, err)
 	attempt, _, _ := st.FindReleaseAttemptForOperation(op.ID)
 	steps, _ := st.ListReleaseSteps(candidate.TenantID, true, attempt.ID)
 	waitRecorded := false
@@ -121,9 +120,7 @@ func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
 func TestSafeRolloutPendingDoesNotOverrideCancellation(t *testing.T) {
 	st, _, _, op := newSafeRolloutTestState(t)
 	op, _, _ = st.TryClaimPendingOperation(op.ID)
-	if _, err := cancelFixtureOperation(st, op, "operator canceled"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(cancelFixtureOperation(st, op, "operator canceled")))
 	s := &Service{Store: st}
 	mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, model.OperationResultCanonicalHandoffPending))
 	after, _ := st.GetOperation(op.ID)
@@ -150,10 +147,7 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			newService := func() *Service {
 				s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
 				s.safeRolloutSleep = func(context.Context, time.Duration) error { return nil }
-				s.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{
-					model.AppReleaseRoleCandidate: {"request_count": 20, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0},
-					model.AppReleaseRoleStable:    {"request_count": 200, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0},
-				}}
+				s.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{model.AppReleaseRoleCandidate: {"request_count": 20, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0}, model.AppReleaseRoleStable: {"request_count": 200, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0}}}
 				return s
 			}
 			s := newService()

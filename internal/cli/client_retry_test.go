@@ -81,18 +81,12 @@ func TestSourceUploadRequestsUseDedicatedTimeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(50 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{}); err != nil {
-			t.Errorf("encode response: %v", err)
-		}
+		testkit.CheckNoErr(t, json.NewEncoder(w).Encode(map[string]any{}), "encode response")
 	}))
 	defer server.Close()
 	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, RequestTimeout: 10 * time.Millisecond}))(t)
-	if _, err := client.InspectUploadTemplate(importUploadRequest{Name: "demo"}, "demo.tgz", []byte("archive")); err != nil {
-		t.Fatalf("inspect upload: %v", err)
-	}
-	if _, err := client.ImportUpload(importUploadRequest{Name: "demo"}, "demo.tgz", []byte("archive")); err != nil {
-		t.Fatalf("import upload: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(client.InspectUploadTemplate(importUploadRequest{Name: "demo"}, "demo.tgz", []byte("archive"))), "inspect upload")
+	testkit.NoErr(t, testkit.Err(client.ImportUpload(importUploadRequest{Name: "demo"}, "demo.tgz", []byte("archive"))), "import upload")
 	testkit.Requiref(t, client.httpClient.Timeout == 10*time.Millisecond, "source upload must not mutate the base client timeout, got %s", client.httpClient.Timeout)
 }
 
@@ -125,9 +119,7 @@ func TestSourceUploadChunkUsesConfigurableTimeout(t *testing.T) {
 				out := session
 				out.Chunks = map[int]string{0: digest}
 				w.Header().Set("Content-Type", "application/json")
-				if err := json.NewEncoder(w).Encode(uploadSessionResponse{Session: out}); err != nil {
-					t.Errorf("encode response: %v", err)
-				}
+				testkit.CheckNoErr(t, json.NewEncoder(w).Encode(uploadSessionResponse{Session: out}), "encode response")
 			}))
 			defer server.Close()
 			client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, RequestTimeout: tt.requestTimeout, SourceUploadChunkTimeout: tt.chunkTimeout})

@@ -45,9 +45,7 @@ func TestAuthorityReconcileObservationBoundsPrivacyAndCopies(t *testing.T) {
 	testkit.Require(t, authorityReconcileHash(strings.Repeat("x", 4097)) == "identity_exceeds_budget", "unbounded identity hashing")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := runtime.ReconcileObservationSnapshot(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
+	testkit.ErrIs(t, testkit.Err(runtime.ReconcileObservationSnapshot(ctx)), context.Canceled)
 }
 
 func TestAuthorityReconcileObservationActiveBudgetAndRace(t *testing.T) {

@@ -76,9 +76,7 @@ func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T
 						clusterPatches++
 						testkit.Check(t, r.Header.Get("Content-Type") == "application/json-patch+json", "not a guarded JSON patch")
 						var patch []map[string]any
-						if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-							t.Error(err)
-						}
+						testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
 						testkit.Checkf(t, !(len(patch) != 4 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" || patch[2]["path"] != "/spec/storage/size" || patch[3]["path"] != "/spec/storage/size" || patch[3]["op"] != "replace"), "unexpected patch: %+v", patch)
 						if scenario == "cluster-conflict" {
 							http.Error(w, "conflict", 409)

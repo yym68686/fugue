@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -85,12 +84,8 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		s.Config.EdgeInstanceUID = "pod-physical"
 		s.RouteBundleSource.ReporterImageRef = &ref
 		s.RouteBundleSource.RequireListenerPreparation = true
-		if _, _, err := s.newRoutesRequestWithSelection(t.Context()); !errors.Is(err, errWorkerListenerParked) {
-			t.Fatalf("parked Worker selected an unprepared route feed: %v", err)
-		}
-		if _, err := s.applyCaddyConfigOnly(t.Context(), current); !errors.Is(err, errWorkerListenerParked) {
-			t.Fatalf("parked Worker could restore a cached listener: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err2(s.newRoutesRequestWithSelection(t.Context())), errWorkerListenerParked, "parked Worker selected an unprepared route feed")
+		testkit.ErrIs(t, testkit.Err(s.applyCaddyConfigOnly(t.Context(), current)), errWorkerListenerParked, "parked Worker could restore a cached listener")
 	}
 	if physical {
 		s.Config.EdgeInstanceUID = "pod-physical"
@@ -181,9 +176,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		rollback.BundleGeneration, rollback.WorkerSourceCommit = "config-next.p6.r4", strings.Repeat("1", 40)
 		rollback.WorkerImageDigest, rollback.RequirePublicationPreparation = "sha256:"+strings.Repeat("b", 64), false
 		testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activation, rollback, now.Add(2*time.Second))))
-		if _, err := s.applyCaddyConfigOnly(t.Context(), current); !errors.Is(err, errWorkerListenerParked) {
-			t.Fatalf("demoted Worker could reopen its listener: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(s.applyCaddyConfigOnly(t.Context(), current)), errWorkerListenerParked, "demoted Worker could reopen its listener")
 	}
 }
 

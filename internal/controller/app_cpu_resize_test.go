@@ -177,9 +177,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 					evidence, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Types: []string{kind}})
 					testkit.Check(t, !(err != nil || len(evidence) < 1), "PATCH without durable preflight journal")
 					var patch kubeResizePodPatch
-					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
 					resources := patch.Spec.Containers[0].Resources
 					expectedCPU := "75m"
 					expectedMemory := "128Mi"

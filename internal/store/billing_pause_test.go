@@ -62,9 +62,7 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 		t.Fatalf("hold escaped its tenant: %v %v", held, err)
 	}
 	actor := model.Principal{TenantID: tenant.ID, Scopes: map[string]struct{}{"app.scale": {}}}
-	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor); !errors.Is(err, ErrConflict) {
-		t.Fatalf("unverified shutdown allowed: %v", err)
-	}
+	testkit.ErrIs(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor), ErrConflict, "unverified shutdown allowed")
 	observationErr := errors.New("runtime observation lost")
 	if ok, err := s.RunBillingPause(ctx, tenant.ID, app.ID, func(ev *BillingPauseEvidence) (bool, error) {
 		ev.Nodes = []string{"unverified-node"}
@@ -72,23 +70,17 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	}); !ok || !errors.Is(err, observationErr) {
 		t.Fatalf("failed observation result: %v %v", ok, err)
 	}
-	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor); !errors.Is(err, ErrConflict) {
-		t.Fatalf("failed observation recorded shutdown: %v", err)
-	}
+	testkit.ErrIs(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor), ErrConflict, "failed observation recorded shutdown")
 	if ok, err := s.RunBillingPause(ctx, tenant.ID, app.ID, func(ev *BillingPauseEvidence) (bool, error) {
 		testkit.Requiref(t, !(len(ev.Nodes) != 1 || ev.Nodes[0] != "node"), "shutdown lost node evidence: %v", ev.Nodes)
 		return true, nil
 	}); err != nil || !ok {
 		t.Fatalf("observe pause: %v %v", ok, err)
 	}
-	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor); !errors.Is(err, ErrBillingBalanceDepleted) {
-		t.Fatalf("resume during delinquency: %v", err)
-	}
+	testkit.ErrIs(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor), ErrBillingBalanceDepleted, "resume during delinquency")
 	testkit.NoErr(t, testkit.Err(s.SetTenantBillingBalance(tenant.ID, 100, nil)))
 	otherProject := model.Principal{TenantID: tenant.ID, ProjectID: "different", Scopes: actor.Scopes}
-	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, otherProject); !errors.Is(err, ErrBillingResumeForbidden) {
-		t.Fatalf("project isolation: %v", err)
-	}
+	testkit.ErrIs(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, otherProject), ErrBillingResumeForbidden, "project isolation")
 	pauses, err := s.BillingWorkloadPauses(ctx, tenant.ID, "", "")
 	testkit.Requiref(t, !(err != nil || len(pauses) != 1 || pauses[0].Phase != model.BillingWorkloadPaused), "top-up should keep verified pause: %+v %v", pauses, err)
 	mustNoErr(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor))

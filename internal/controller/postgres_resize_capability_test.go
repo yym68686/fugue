@@ -49,17 +49,8 @@ func TestInspectManagedPostgresResizeCapabilityDoesNotReviewUnavailableResource(
 		wantReason string
 		wantFound  bool
 	}{
-		{
-			name:       "subresource absent",
-			resource:   `{"groupVersion":"v1","resources":[{"name":"pods","namespaced":true,"kind":"Pod","verbs":["get"]}]}`,
-			wantReason: "resize_subresource_not_discovered",
-		},
-		{
-			name:       "patch verb absent",
-			resource:   `{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["get","update"]}]}`,
-			wantReason: "resize_patch_verb_not_discovered",
-			wantFound:  true,
-		},
+		{name: "subresource absent", resource: `{"groupVersion":"v1","resources":[{"name":"pods","namespaced":true,"kind":"Pod","verbs":["get"]}]}`, wantReason: "resize_subresource_not_discovered"},
+		{name: "patch verb absent", resource: `{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["get","update"]}]}`, wantReason: "resize_patch_verb_not_discovered", wantFound: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,16 +89,8 @@ func TestInspectManagedPostgresResizeCapabilityRejectsMalformedEvidence(t *testi
 		wantError string
 	}{
 		{name: "wrong discovery group version", discovery: `{"groupVersion":"v2","resources":[]}`, wantError: "groupVersion"},
-		{
-			name:      "invalid resize resource shape",
-			discovery: `{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":false,"kind":"Pod","verbs":["patch"]}]}`,
-			wantError: "discovery shape is invalid",
-		},
-		{
-			name:      "duplicate resize resources",
-			discovery: `{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["patch"]},{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["patch"]}]}`,
-			wantError: "duplicate pods/resize",
-		},
+		{name: "invalid resize resource shape", discovery: `{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":false,"kind":"Pod","verbs":["patch"]}]}`, wantError: "discovery shape is invalid"},
+		{name: "duplicate resize resources", discovery: `{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["patch"]},{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["patch"]}]}`, wantError: "duplicate pods/resize"},
 		{
 			name: "missing allowed decision",
 			mutate: func(review *kubeSelfSubjectAccessReview) {
@@ -162,11 +145,7 @@ func newManagedPostgresResizeCapabilityServer(
 	mutate func(*kubeSelfSubjectAccessReview),
 ) *httptest.Server {
 	t.Helper()
-	return newManagedPostgresResizeCapabilityServerWithDiscovery(
-		t,
-		`{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["get","patch","update"]}]}`,
-		mutate,
-	)
+	return newManagedPostgresResizeCapabilityServerWithDiscovery(t, `{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["get","patch","update"]}]}`, mutate)
 }
 
 func newManagedPostgresResizeCapabilityServerWithDiscovery(

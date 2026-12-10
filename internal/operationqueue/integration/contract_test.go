@@ -36,9 +36,7 @@ func TestImageReplicationRetryDoesNotStarveLaterOperation(t *testing.T) {
 	var q operationqueue.Queue
 	claimed, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != first.ID), "claim first operation: found=%v op=%s err=%v", found, claimed.ID, err)
-	if _, err := stateStore.RequeueManagedOperation(first.ID, model.OperationResultDeployImageReplicationPending+": image is being replicated"); err != nil {
-		t.Fatalf("requeue first operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.RequeueManagedOperation(first.ID, model.OperationResultDeployImageReplicationPending+": image is being replicated")), "requeue first operation")
 	second, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: secondApp.ID})
 	testkit.NoErrf(t, err, "create second operation: %v", err)
 	claimed, found, err = q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
@@ -79,9 +77,7 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 	} else if found {
 		t.Fatal("expected dependent deploy to stay blocked while dependency is running")
 	}
-	if _, err := stateStore.CompleteManagedOperation(redisDeploy.ID, "", "done"); err != nil {
-		t.Fatalf("complete dependency deploy: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(redisDeploy.ID, "", "done")), "complete dependency deploy")
 	claimed, found, err = q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
 	testkit.NoErrf(t, err, "claim dependent deploy after dependency ready: %v", err)
 	testkit.Require(t, found, "expected dependent deploy to become claimable")
@@ -134,9 +130,7 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 	} else if !found {
 		t.Fatal("expected redis import to be claimed")
 	}
-	if _, err := stateStore.FailOperation(redisImport.ID, "resolve image digest: MANIFEST_UNKNOWN"); err != nil {
-		t.Fatalf("fail redis import: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(redisImport.ID, "resolve image digest: MANIFEST_UNKNOWN")), "fail redis import")
 	appSpec := app.Spec
 	appSpec.Image = "registry.push.example/fugue-apps/demo-app:new"
 	appSource := *app.Source

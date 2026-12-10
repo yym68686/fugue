@@ -45,8 +45,7 @@ func TestNodeWorkerClaimWaitsOnlyForProvenPrewriteContention(t *testing.T) {
 					}
 					return releaseguardian.NodeWorkerComponentHold{}, nil
 				})
-			testkit.Requiref(t, !(calls != tc.calls || (tc.recent && !errors.Is(err, tc.want)) ||
-				(!tc.recent && (err == nil || !strings.Contains(err.Error(), "recent observations")))), "calls=%d err=%v", calls, err)
+			testkit.Requiref(t, !(calls != tc.calls || (tc.recent && !errors.Is(err, tc.want)) || (!tc.recent && (err == nil || !strings.Contains(err.Error(), "recent observations")))), "calls=%d err=%v", calls, err)
 		})
 	}
 }
@@ -81,11 +80,7 @@ func TestIndependentNodeWorkerClaimOnlyResumesExactJournal(t *testing.T) {
 		testkit.WantErrf(t, testkit.Err(readIndependentNodeWorkerClaim(ctx, store, journal, commit, digest("3"))), "changed declaration reused the %s journal", phase)
 	}
 	check("reserved")
-	testkit.NoErr(t, testkit.Err(store.ClaimPlannedNodeWorker(ctx, journal, releaseguardian.NodeWorkerPlan{
-		Schema: releaseguardian.NodeWorkerPlanSchema, JournalDigest: journal.Digest, SourceCommit: commit,
-		DeclarationDigest: declaration, Scope: releaseguardian.NodeWorkerScopeLocal, TransportDigest: digest("4"),
-		ProbeProtocol: releaseguardian.NodeWorkerProbeIndependent,
-	})))
+	testkit.NoErr(t, testkit.Err(store.ClaimPlannedNodeWorker(ctx, journal, releaseguardian.NodeWorkerPlan{Schema: releaseguardian.NodeWorkerPlanSchema, JournalDigest: journal.Digest, SourceCommit: commit, DeclarationDigest: declaration, Scope: releaseguardian.NodeWorkerScopeLocal, TransportDigest: digest("4"), ProbeProtocol: releaseguardian.NodeWorkerProbeIndependent})))
 	check("claimed")
 }
 

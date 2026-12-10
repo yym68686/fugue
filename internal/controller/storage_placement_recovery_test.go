@@ -71,9 +71,7 @@ func TestUnstartedStoragePlacementRecoveryRequiresExactUnusedWorkload(t *testing
 			ok, err := svc.unstartedStoragePlacementRecovery(context.Background(), f.client, managed.Metadata.Namespace, managed, live, app, desired, before, after)
 			if scenario == "pending-only" {
 				testkit.Requiref(t, !(err != nil || !ok), "unused invalid placement was not recoverable: ok=%t err=%v", ok, err)
-				if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), f.client, managed.Metadata.Namespace, managed, svc.Renderer.PrepareApp(desired), "", after); err != nil {
-					t.Fatalf("live guard blocked verified unstarted repair: %v", err)
-				}
+				testkit.NoErr(t, testkit.Err(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), f.client, managed.Metadata.Namespace, managed, svc.Renderer.PrepareApp(desired), "", after)), "live guard blocked verified unstarted repair")
 			} else if ok {
 				t.Fatalf("unsafe recovery accepted: %v", err)
 			}

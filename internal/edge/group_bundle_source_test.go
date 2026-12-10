@@ -147,9 +147,7 @@ func TestRouteBundleSourceFromEnvIsIndependentFromHeartbeatAPI(t *testing.T) {
 
 func TestProductionEdgeServiceRequiresEdgeControlRouteSource(t *testing.T) {
 	service := NewServiceWithEdgeSources(config.EdgeConfig{APIURL: "http://api.example.test", EdgeToken: "edge-heartbeat-token", EdgeGroupID: "edge-group-country-us"}, RouteBundleSourceConfig{}, InventoryProducerConfig{}, log.New(io.Discard, "", 0))
-	if err := service.validateConfig(); err == nil || !strings.Contains(err.Error(), "requires the Edge Control route bundle source") {
-		t.Fatalf("missing production Edge Control source was accepted: %v", err)
-	}
+	testkit.ErrContains(t, service.validateConfig(), "requires the Edge Control route bundle source", "missing production Edge Control source was accepted")
 }
 
 func TestInactiveWorkerLoadsCandidateWithoutChangingActiveWorkerOrAuthority(t *testing.T) {
@@ -345,9 +343,7 @@ func TestInactiveWorkerRejectsEmptyCandidateAfterActivationChanges(t *testing.T)
 	service := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-us-b", EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
 	current := signedEdgeControlTestBundle(groupID, "generation-current", 1, 0, keyID, key)
 	service.recordSyncSuccess(current, strconv.Quote(current.Version), now, false)
-	if err := service.SyncOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "authority changed") {
-		t.Fatalf("activation race accepted empty inactive candidate: %v", err)
-	}
+	testkit.ErrContains(t, service.SyncOnce(context.Background()), "authority changed", "activation race accepted empty inactive candidate")
 	if status := service.Status(); status.LastError == "" {
 		t.Fatalf("activation race was not retained in readiness evidence: %+v", status)
 	}

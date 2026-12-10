@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fugue/internal/model"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/testkit"
@@ -26,27 +25,17 @@ func TestColdTargetCommitLeaseCASAndStableEndpoint(t *testing.T) {
 	op, err := f.store.CreateOperation(model.Operation{TenantID: f.tenant.ID, AppID: f.app.ID, ServiceID: f.service.ID, Type: storagerecovery.OperationType, TargetRuntimeID: f.targetRuntime.ID, DesiredSpec: &desired})
 	mustNoErr(t, err)
 	hash := PostgresSpecFingerprint(current)
-	if _, err := f.store.CommitColdPostgresTarget(op.ID, hash, next); !errors.Is(err, ErrConflict) {
-		t.Fatalf("pending operation committed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(f.store.CommitColdPostgresTarget(op.ID, hash, next)), ErrConflict, "pending operation committed")
 	op, claimed, err := f.store.TryClaimPendingOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim: %v", err)
-	if _, err := f.store.UpdateBackingServiceSpec(f.service.ID, f.service.Spec); !errors.Is(err, ErrConflict) {
-		t.Fatalf("concurrent change permitted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(f.store.UpdateBackingServiceSpec(f.service.ID, f.service.Spec)), ErrConflict, "concurrent change permitted")
 	wrong := next
 	wrong.Password = "different"
-	if _, err := f.store.CommitColdPostgresTarget(op.ID, hash, wrong); !errors.Is(err, ErrConflict) {
-		t.Fatalf("credential changed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(f.store.CommitColdPostgresTarget(op.ID, hash, wrong)), ErrConflict, "credential changed")
 	wrong = next
 	wrong.EndpointServiceName = "another-host"
-	if _, err := f.store.CommitColdPostgresTarget(op.ID, hash, wrong); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stable endpoint changed: %v", err)
-	}
-	if _, err := f.store.CommitColdPostgresTarget(op.ID, "stale", next); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale configuration committed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(f.store.CommitColdPostgresTarget(op.ID, hash, wrong)), ErrConflict, "stable endpoint changed")
+	testkit.ErrIs(t, testkit.Err(f.store.CommitColdPostgresTarget(op.ID, "stale", next)), ErrConflict, "stale configuration committed")
 	for i := 0; i < 2; i++ {
 		if _, err := f.store.CommitColdPostgresTarget(op.ID, hash, next); err != nil {
 			t.Fatalf("commit/retry %d: %v", i, err)
@@ -57,7 +46,5 @@ func TestColdTargetCommitLeaseCASAndStableEndpoint(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(f.store.CompleteManagedOperationWithResult(op.ID, "", "verified", &app.Spec, nil)))
 	service := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	testkit.Require(t, !(service.Spec.Postgres.ServiceName != next.ServiceName || service.Spec.Postgres.EndpointServiceName != current.ServiceName), "completion reverted target")
-	if _, err := f.store.CommitColdPostgresTarget(op.ID, hash, next); !errors.Is(err, ErrConflict) {
-		t.Fatalf("completed lease reused: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(f.store.CommitColdPostgresTarget(op.ID, hash, next)), ErrConflict, "completed lease reused")
 }

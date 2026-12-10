@@ -71,9 +71,7 @@ func TestLightBuilderOOMUsesActualLimit(t *testing.T) {
 	limit := parseBuilderBytes(policy.Light.Resources.Limits["memory"])
 	testkit.WantErr(t, testkit.Err(builderPolicyAfterOOM(policy, builderWorkloadProfileLight, limit)), "equal light allocation admitted")
 	policy.Light.Resources.Limits["memory"] = formatBuilderMemoryBytes(limit + 1<<20)
-	if _, err := builderPolicyAfterOOM(policy, builderWorkloadProfileLight, limit); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(builderPolicyAfterOOM(policy, builderWorkloadProfileLight, limit)))
 }
 
 func TestOOMPersistenceFailureStopsBeforeNextAttempt(t *testing.T) {

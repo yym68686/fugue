@@ -46,12 +46,8 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 	// This historical compatibility fixture asserts exact full-input replay.
 	// Production compact-only compilations intentionally do not promise it.
 	server.compilerInputOmitOriginal = false
-	if _, _, err := state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a"})))
+	testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test"})))
 	count := 0
 	desired := "one"
 	available := false
@@ -64,9 +60,7 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 		t.Fatal("missing policy activated producer", err)
 	}
 	authority := activateTestProducer(t, server, "producer-one", "shadow")
-	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), capture); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(context.Background(), capture)))
 	parent, first, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 	testkit.Require(t, !(err != nil || !found || parent.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID), "no authorized shadow produced", err)
 	sets, err := state.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ArtifactReleaseID: first.ID})
@@ -76,33 +70,25 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 	}
 	server = NewServer(state, auth.New(state, ""), nil, ServerConfig{BundleSigningKey: server.bundleSigningKey, BundleSigningKeyID: server.bundleSigningKeyID})
 	server.compilerInputOmitOriginal = false
-	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), capture); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(context.Background(), capture)))
 	_, repeated, _, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 	testkit.Require(t, repeated.ID == first.ID, "timestamp-only recapture advanced shadow")
 	// With unchanged intent, an origin becoming ready must publish before the
 	// five-minute refresh. It must not mutate intent or promote serving/LKG.
 	available = true
-	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), capture); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(context.Background(), capture)))
 	readyParent, readyRelease, _, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 	testkit.Require(t, !(err != nil || readyRelease.ID == first.ID), "runtime recovery waited for periodic refresh", err)
 	route, err := server.consumerAssignmentChild(readyParent, model.PlatformArtifactKindEdgeRouteBundle)
 	mustNoErr(t, err)
 	projected, err := projectPlatformRouteArtifact(route)
 	testkit.Require(t, !(err != nil || len(projected.Routes) != 1 || projected.Routes[0].OriginStatus != "active"), "recovered route was not active", projected, err)
-	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), capture); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(context.Background(), capture)))
 	_, unchangedReady, _, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 	testkit.Require(t, unchangedReady.ID == readyRelease.ID, "heartbeat-only recapture republished recovered route")
 	first = readyRelease
 	desired = "two"
-	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), capture); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(context.Background(), capture)))
 	_, second, _, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 	testkit.Require(t, !(second.ID == first.ID || second.FencingToken != first.FencingToken+1), "business change was not published")
 	produced, err := state.GetPlatformArtifact(second.ArtifactID)

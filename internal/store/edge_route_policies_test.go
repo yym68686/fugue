@@ -14,12 +14,7 @@ import (
 
 func testExclusionPolicy() model.EdgeRoutePolicy {
 	now := time.Now().UTC()
-	return model.EdgeRoutePolicy{
-		Hostname: "api.example.test", AppID: "app-test", TenantID: "tenant-test",
-		ExcludedEdgeIDs: []string{"edge-de-1"}, ExclusionReason: "tls failure",
-		ExclusionOwnerDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ExclusionCreatedAt: &now,
-		MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled,
-	}
+	return model.EdgeRoutePolicy{Hostname: "api.example.test", AppID: "app-test", TenantID: "tenant-test", ExcludedEdgeIDs: []string{"edge-de-1"}, ExclusionReason: "tls failure", ExclusionOwnerDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ExclusionCreatedAt: &now, MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled}
 }
 
 func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
@@ -29,9 +24,7 @@ func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 	seedStoreTestIdentity(t, s, input.TenantID, "edge-test", input.AppID)
 	created := testkit.Must(s.PutEdgeRoutePolicyCAS(input, 0, ""))(t)
 	testkit.Requiref(t, !(created.ExclusionGeneration != 1 || created.ExclusionFence == "" || created.ExclusionScope != model.EdgeExclusionScopeEdge), "unexpected created CAS record: %+v", created)
-	if _, err := s.DeleteEdgeRoutePolicy(created.Hostname); !errors.Is(err, ErrConflict) {
-		t.Fatalf("generic delete bypassed exclusion fence: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.DeleteEdgeRoutePolicy(created.Hostname)), ErrConflict, "generic delete bypassed exclusion fence")
 	unsafeClear := created
 	unsafeClear.EdgeGroupID = "edge-group-country-us"
 	unsafeClear.ExcludedEdgeIDs = nil
@@ -122,18 +115,12 @@ func TestLegacyEdgeRoutePolicyExclusionMigratesToHold(t *testing.T) {
 	// exclusions, then rerun the real schema migration against it.
 	tx := testkit.Must(s.db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(t.Context(), `ALTER TABLE fugue_edge_route_policies DISABLE TRIGGER fugue_edge_route_policy_exclusion_cas_guard`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(t.Context(), `INSERT INTO fugue_edge_route_policies
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `ALTER TABLE fugue_edge_route_policies DISABLE TRIGGER fugue_edge_route_policy_exclusion_cas_guard`)))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `INSERT INTO fugue_edge_route_policies
 		(id,hostname,tenant_id,app_id,excluded_edge_ids,route_policy,enabled,created_at,updated_at)
 		VALUES ('legacy',$1,$2,$3,'["edge-de-1"]',$4,true,now(),now())`,
-		legacy.Hostname, legacy.TenantID, legacy.AppID, legacy.RoutePolicy); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(t.Context(), postgresSchemaBatch()); err != nil {
-		t.Fatal(err)
-	}
+		legacy.Hostname, legacy.TenantID, legacy.AppID, legacy.RoutePolicy)))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), postgresSchemaBatch())))
 	mustNoErr(t, tx.Commit())
 	reopened := newStoreTestDatabase(t, path)
 	stored := testkit.Must(reopened.GetEdgeRoutePolicy(legacy.Hostname))(t)

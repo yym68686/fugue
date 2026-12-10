@@ -102,15 +102,11 @@ func TestAlignedRevisionQuiescesOnlyAfterCanonicalPublicationAndDrain(t *testing
 				f.change = func(*drainWorkloadFixture) {
 					p, _ := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
 					p.StickyCookie = "changed-during-drain"
-					if _, err := s.Store.UpsertAppTrafficPolicy(p); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(p)))
 				}
 			case "changed_app":
 				f.change = func(*drainWorkloadFixture) {
-					if _, err := s.Store.UpdateAppRightSizing(app.ID, model.AppRightSizingSpec{Mode: "recommend"}); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, testkit.Err(s.Store.UpdateAppRightSizing(app.ID, model.AppRightSizingSpec{Mode: "recommend"})))
 				}
 			case "changed_canonical":
 				f.change = func(*drainWorkloadFixture) { objectMapField(canonical, "metadata")["uid"] = "replacement-canonical" }

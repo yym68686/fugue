@@ -18,9 +18,7 @@ func publicationPreparationFixture(t *testing.T, mode string) (*Store, *archiveT
 	s, _, pins := inputActivationFixture(t, 2)
 	first := lkgInputRelease(t, s, "activation-artifact-000")
 	if mode != "lkg" {
-		if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal()); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err4(s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal())))
 	}
 	publicationInputValidate(t, s, "activation-artifact-001")
 	if mode == "rollback" {

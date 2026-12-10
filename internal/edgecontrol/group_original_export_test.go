@@ -66,9 +66,7 @@ func TestGroupOriginalExportRetainsMissingHistoricalWitnessAndCurrentRevocation(
 	path := s.groupStatePath(group)
 	old, _ := s.readGroupState(path, group)
 	keys := originalExportKeys(t, group, old.Published.Bundle.KeyID, signer.keys[group])
-	if _, err := (GroupAuthorityPublisher{Store: s, Signer: signer}).RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err((GroupAuthorityPublisher{Store: s, Signer: signer}).RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour))))
 	state, _ := s.readGroupState(path, group)
 	state.Candidate = nil
 	state.CandidateHistory = nil

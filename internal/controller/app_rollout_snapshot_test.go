@@ -76,10 +76,7 @@ func TestManagedAppLiveGuardPreservesConfigFileUpdate(t *testing.T) {
 	managedAppLiveGuardMarkReady(&live, 1)
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1, CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey]}
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
-		context.Background(), client, managed.Metadata.Namespace, managed, desired,
-		model.OperationTypeDeploy, managed.Spec.Scheduling,
-	))(t)
+	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling))(t)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineConfigUpdate, "unexpected rollout intent %q", prepared.Spec.RolloutIntent)
 	testkit.Require(t, !(prepared.Spec.Files[0].Content != "mode=candidate\n" || current.Spec.Files[0].Content != "mode=stable\n"), "live preflight must preserve both serving and requested file contents")
 }

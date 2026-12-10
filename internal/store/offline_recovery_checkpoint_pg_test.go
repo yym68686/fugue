@@ -34,9 +34,7 @@ func TestCapacityRecoveryCheckpointPostgresReplicaIsolation(t *testing.T) {
 	}
 	defer func() {
 		close(release)
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, <-done)
 	}()
 	if locked, err := second.WithAdvisoryLock(ctx, platformproducer.Actor+"|offline-recovery", func() error { t.Error("second recovery replica entered"); return nil }); err != nil || locked {
 		t.Fatal("duplicate recovery election", locked, err)

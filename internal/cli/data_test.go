@@ -41,9 +41,7 @@ func TestDataAssetSelectorsMatchPathAndReportAmbiguity(t *testing.T) {
 	}
 	testkit.Requiref(t, strings.Join(got, ",") == "root-kernel,a-kernel,b-kernel", "unexpected selected assets: %v", got)
 	ambiguousCfg := dataConfig{Assets: normalizeConfigAssets([]model.DataAsset{{Name: "a-kernel", Path: "./a/kernel.pt", Required: true}, {Name: "b-kernel", Path: "./b/kernel.pt", Required: true}})}
-	if _, err := selectDataAssets(ambiguousCfg, []string{"kernel.pt"}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
-		t.Fatalf("expected ambiguous selector error, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(selectDataAssets(ambiguousCfg, []string{"kernel.pt"})), "ambiguous", "expected ambiguous selector error")
 }
 
 func TestDownloadDataBlobMultipartResume(t *testing.T) {
@@ -228,9 +226,7 @@ func TestDataManifestHashCachePreservesUnscannedAssets(t *testing.T) {
 	mustNoErr(t, os.Remove(kernelPath))
 	dataHashCacheNow = func() time.Time { return time.Unix(2000, 0) }
 	selectedCfg := dataConfig{Assets: []model.DataAsset{cfg.Assets[dataConfigAssetIndex(cfg, "kernel-pt")]}}
-	if _, _, _, err := scanDataManifestWithConcurrencyAllowMissing(root, selectedCfg, "", nil, 1); err != nil {
-		t.Fatalf("selected missing scan: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err3(scanDataManifestWithConcurrencyAllowMissing(root, selectedCfg, "", nil, 1)), "selected missing scan")
 	cache := testkit.Must(loadDataHashCache(root))(t)
 	for _, entry := range cache.Entries {
 		testkit.Requiref(t, entry.Path != "./kernel.pt", "expected evicted asset cache to be removed, got %+v", cache.Entries)

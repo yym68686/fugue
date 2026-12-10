@@ -82,7 +82,5 @@ func TestManagedAppLiveGuardRecoversCommittedSpecAfterPreApplyFailure(t *testing
 	live.Spec.Template.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = "unknown"
 	managed.Status.CurrentReleaseKey = "unknown"
 	client = managedAppLiveGuardClient(t, managed, live, true, true, nil)
-	if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling); err == nil || !strings.Contains(err.Error(), "matches neither") {
-		t.Fatalf("unverified committed baseline must fail closed: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling)), "matches neither", "unverified committed baseline must fail closed")
 }

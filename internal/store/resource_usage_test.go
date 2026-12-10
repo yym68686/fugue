@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -60,9 +59,7 @@ func TestCreateAppRejectsInvalidResourcePolicyFields(t *testing.T) {
 	}
 	for index, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := s.CreateApp(tenant.ID, project.ID, "demo-invalid-"+string(rune('a'+index)), "", tt.spec); !errors.Is(err, ErrInvalidInput) {
-				t.Fatalf("expected ErrInvalidInput, got %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(s.CreateApp(tenant.ID, project.ID, "demo-invalid-"+string(rune('a'+index)), "", tt.spec)), ErrInvalidInput, "expected ErrInvalidInput")
 		})
 	}
 }

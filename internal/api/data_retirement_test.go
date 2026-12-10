@@ -208,9 +208,7 @@ func TestRetirementRemoteDeleteReceiptsAndFreshObjectGrace(t *testing.T) {
 							Key string `xml:"Key"`
 						} `xml:"Object"`
 					}
-					if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, xml.NewDecoder(r.Body).Decode(&req))
 					testkit.Check(t, !(len(req.Objects) != 1 || req.Objects[0].Key != "archive/"+key), "unexpected deletion target", req.Objects)
 					deletes++
 					exists = false

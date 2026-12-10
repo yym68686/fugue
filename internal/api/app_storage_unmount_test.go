@@ -20,17 +20,13 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 	spec.Replicas = 1
 	spec.Ports = []int{8080}
 	spec.Env = map[string]string{"PROBE_TOKEN": "not-for-api-output"}
-	spec.PersistentStorage = &model.AppPersistentStorageSpec{
-		Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, StorageSize: "1Gi",
-		Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/etc/app.conf", Secret: true, Mode: 0o400, SeedContent: "do-not-expose"}, {Kind: "directory", Path: "/data", Mode: 0o755}},
-	}
+	spec.PersistentStorage = &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/etc/app.conf", Secret: true, Mode: 0o400, SeedContent: "do-not-expose"}, {Kind: "directory", Path: "/data", Mode: 0o755}}}
 	st, server, key, app := setupAppConfigTestServer(t, spec)
 	path := "/v1/apps/" + app.ID + "/storage/unmount"
 	rep := mustJSONRequest(t, server, http.MethodGet, path+"?path="+url.QueryEscape("/etc/app.conf"), key, nil, http.StatusOK)
 	var plan model.AppStorageUnmountPlan
 	mustNoErr(t, json.Unmarshal(rep.Body.Bytes(), &plan))
-	testkit.Requiref(t, !(!plan.Allowed || !plan.ReusePVC || plan.ClaimName == "" || plan.Path != "/etc/app.conf" ||
-		!reflect.DeepEqual(plan.RetainedMounts, []string{"/data"}) || strings.Contains(rep.Body.String(), "do-not-expose")), "unexpected plan: %s", rep.Body)
+	testkit.Requiref(t, !(!plan.Allowed || !plan.ReusePVC || plan.ClaimName == "" || plan.Path != "/etc/app.conf" || !reflect.DeepEqual(plan.RetainedMounts, []string{"/data"}) || strings.Contains(rep.Body.String(), "do-not-expose")), "unexpected plan: %s", rep.Body)
 	tag := rep.Header().Get("ETag")
 	testkit.Requiref(t, tag == `"`+plan.SpecSHA256+`"`, "ETag is not bound to the read-only spec plan: %q", tag)
 	if ops, err := st.ListOperationsByApp(app.TenantID, false, app.ID); err != nil || len(ops) != 0 {
@@ -72,8 +68,7 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 	op := queued[0]
 	expected := app.Spec.DeepCopy()
 	expected.PersistentStorage.Mounts = expected.PersistentStorage.Mounts[1:]
-	testkit.Requiref(t, !(op.Type != model.OperationTypeAppStorageUnmount || op.ExecutionMode != model.ExecutionModeManaged || op.StorageUnmount == nil ||
-		model.AppSpecSHA256(*op.DesiredSpec) != model.AppSpecSHA256(expected)), "unmount did not queue the exact managed storage mutation")
+	testkit.Requiref(t, !(op.Type != model.OperationTypeAppStorageUnmount || op.ExecutionMode != model.ExecutionModeManaged || op.StorageUnmount == nil || model.AppSpecSHA256(*op.DesiredSpec) != model.AppSpecSHA256(expected)), "unmount did not queue the exact managed storage mutation")
 	current, err := st.GetApp(app.ID)
 	testkit.Requiref(t, !(err != nil || model.AppSpecSHA256(current.Spec) != plan.SpecSHA256 || current.Status.Phase != app.Status.Phase), "queuing unmount changed committed app spec before verification: %v", err)
 }

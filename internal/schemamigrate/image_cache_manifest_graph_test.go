@@ -25,10 +25,8 @@ func TestApplyImageCacheManifestGraphIsLockedAndIdempotent(t *testing.T) {
 			database, mock := testkit.Must2(sqlmock.New())(t)
 			defer database.Close()
 			mock.ExpectBegin()
-			mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).
-				WithArgs(platformStateLockLimit.String()).WillReturnResult(sqlmock.NewResult(0, 1))
-			mock.ExpectExec(regexp.QuoteMeta(`SELECT pg_advisory_xact_lock($1)`)).
-				WithArgs(imageCacheManifestGraphLockID).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).WithArgs(platformStateLockLimit.String()).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectExec(regexp.QuoteMeta(`SELECT pg_advisory_xact_lock($1)`)).WithArgs(imageCacheManifestGraphLockID).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectQuery(imageCacheManifestGraphInspectPattern).WillReturnRows(tc.existing)
 			if tc.apply {
 				mock.ExpectExec(regexp.QuoteMeta(imageCacheManifestGraphSQL)).WillReturnResult(sqlmock.NewResult(0, 0))

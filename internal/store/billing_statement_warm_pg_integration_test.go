@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -92,9 +91,7 @@ func TestBillingStatementWarmDistinctConnectionsAndReplacement(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := warmStore.WarmBillingStatements(ctx, 3); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancellation lost: %v", err)
-	}
+	testkit.ErrIs(t, warmStore.WarmBillingStatements(ctx, 3), context.Canceled, "cancellation lost")
 	if stats := db.Stats(); stats.InUse != 0 {
 		t.Fatalf("connections leaked: %+v", stats)
 	}

@@ -16,11 +16,7 @@ func TestControlPlanePodTemplatesBindSourceCommitToExistingImageTags(t *testing.
 		annotation string
 	}{
 		{name: "api", template: "deployment.yaml", annotation: `fugue.pro/source-commit: {{ .Values.api.image.tag | quote }}`},
-		{
-			name:       "controller",
-			template:   "controller-deployment.yaml",
-			annotation: `fugue.pro/source-commit: {{ .Values.controller.image.tag | quote }}`,
-		},
+		{name: "controller", template: "controller-deployment.yaml", annotation: `fugue.pro/source-commit: {{ .Values.controller.image.tag | quote }}`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -32,8 +28,7 @@ func TestControlPlanePodTemplatesBindSourceCommitToExistingImageTags(t *testing.
 			testkit.Requiref(t, templateStart >= 0, "%s has no pod template", path)
 			podSpecStart := strings.Index(body[templateStart:], "    spec:\n")
 			annotationIndex := strings.Index(body, test.annotation)
-			testkit.Requiref(t, !(podSpecStart < 0 || annotationIndex < templateStart ||
-				annotationIndex >= templateStart+podSpecStart), "%s source-commit binding is not in pod template metadata", path)
+			testkit.Requiref(t, !(podSpecStart < 0 || annotationIndex < templateStart || annotationIndex >= templateStart+podSpecStart), "%s source-commit binding is not in pod template metadata", path)
 			testkit.Requiref(t, !(strings.Contains(test.annotation, "digest") || strings.Contains(test.annotation, "latest")), "%s source identity must remain bound to the formal image tag", path)
 		})
 	}

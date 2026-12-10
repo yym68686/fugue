@@ -1,7 +1,6 @@
 package edgeactivation
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -25,7 +24,5 @@ func TestEdgeInventoryFencesLateOldPodAndEnforcesGroupMinimum(t *testing.T) {
 	epoch.MinHealthyInstances = 2
 	nodes, groups, err = AggregateActiveNodes(rows, []model.EdgeActiveEpoch{epoch}, nil, epoch.EdgeGroupID)
 	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || len(groups) != 1 || nodes[0].Healthy || groups[0].HealthyNodeCount != 0), "physical replicas of one control identity must not satisfy a two-node minimum: nodes=%+v groups=%+v err=%v", nodes, groups, err)
-	if _, _, err := AggregateActiveNodes(rows, nil, nil, epoch.EdgeGroupID); !errors.Is(err, ErrNotReady) {
-		t.Fatalf("a missing active epoch must fail closed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(AggregateActiveNodes(rows, nil, nil, epoch.EdgeGroupID)), ErrNotReady, "a missing active epoch must fail closed")
 }

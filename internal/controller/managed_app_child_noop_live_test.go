@@ -41,9 +41,7 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if _, err := c.doJSON(ctx, "DELETE", "/api/v1/namespaces/"+ns, nil, nil); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(c.doJSON(ctx, "DELETE", "/api/v1/namespaces/"+ns, nil, nil)))
 	})
 	deploy, _ := managedAppChildFixture(true)
 	service, _ := managedAppChildFixture(false)

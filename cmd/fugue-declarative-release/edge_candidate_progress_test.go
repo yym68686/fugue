@@ -101,9 +101,7 @@ func TestCodeReleaseRestagesOnlySupersededConfigurationBeforeTrafficChanges(t *t
 			} else {
 				r.currentWaitErrors = []error{errEdgeCandidateConfigurationAdvanced}
 			}
-			if _, _, _, err := stageAndCommitEdgeGroupAuthority(context.Background(), r, release, transition, target, plan); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err3(stageAndCommitEdgeGroupAuthority(context.Background(), r, release, transition, target, plan)))
 			stages := 0
 			for _, call := range r.calls {
 				if call == "stage:b" {
@@ -176,9 +174,7 @@ func TestWaitCurrentAuthorityReadsSupersessionWithoutWritingTraffic(t *testing.T
 	defer server.Close()
 	r := kubectlEdgeGroupRuntime{client: client, cluster: &kubectlCluster{timeout: time.Second}, release: declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Namespace: "test-system"}}, transition: declarativerelease.EdgeGroupABTransition{GroupID: current.GroupID, CandidateStageURL: server.URL + edgeCandidateStagePath}}
 	stage := edgeCandidateStageReceipt{GroupID: current.GroupID, AuthoritySequence: 12, CurrentPublicationSequence: 10, CandidateEpoch: 13, CurrentRecoveryEpoch: 2, CandidateBundleGeneration: "old-config", CurrentWorkerSlot: "a", WorkerSlot: "b"}
-	if err := r.WaitCurrentAuthority(context.Background(), stage); !errors.Is(err, errEdgeCandidateConfigurationAdvanced) {
-		t.Fatalf("lost typed configuration progress: %v", err)
-	}
+	testkit.ErrIs(t, r.WaitCurrentAuthority(context.Background(), stage), errEdgeCandidateConfigurationAdvanced, "lost typed configuration progress")
 	for _, phase := range []string{"prepared", "activated", "unreadable", "committed while observing"} {
 		t.Run(phase, func(t *testing.T) {
 			c := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), object.DeepCopy())

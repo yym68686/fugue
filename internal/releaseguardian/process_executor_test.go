@@ -30,8 +30,7 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Rollout(context.Background(), snapshot)
-	testkit.Requiref(t, !(err != nil || receipt.Status != "failed-no-write" || receipt.FailureCode != noWrite.FailureClass ||
-		receipt.Reason != noWrite.Reason+": "+noWrite.FailureDetail || receipt.ReceiptDigest != noWrite.ReceiptDigest), "known no-write result was lost or reported as success: receipt=%+v err=%v", receipt, err)
+	testkit.Requiref(t, !(err != nil || receipt.Status != "failed-no-write" || receipt.FailureCode != noWrite.FailureClass || receipt.Reason != noWrite.Reason+": "+noWrite.FailureDetail || receipt.ReceiptDigest != noWrite.ReceiptDigest), "known no-write result was lost or reported as success: receipt=%+v err=%v", receipt, err)
 	compensated := processResult(t, "compensated", "continuous-health-threshold-lkg-restored")
 	binary = writeExecutorFixture(t, "restore-monitor", snapshot.Record.RecordDigest, compensated)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
@@ -58,8 +57,7 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Repair(context.Background(), snapshot)
-	testkit.Requiref(t, !(err != nil || receipt.Status != "recovery-required" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest ||
-		receipt.Reason != "continuous-repair-lkg-unproven: LKG route health: public canary failed"), "degraded LKG receipt=%+v err=%v", receipt, err)
+	testkit.Requiref(t, !(err != nil || receipt.Status != "recovery-required" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest || receipt.Reason != "continuous-repair-lkg-unproven: LKG route health: public canary failed"), "degraded LKG receipt=%+v err=%v", receipt, err)
 }
 
 func TestProcessExecutorRejectsACompensatedRepairWithUnprovenTerminalMetadata(t *testing.T) {
@@ -71,9 +69,7 @@ func TestProcessExecutorRejectsACompensatedRepairWithUnprovenTerminalMetadata(t 
 	script := fmt.Sprintf("#!/bin/sh\nset -eu\nprintf '%%s\\n' %q\nexit 1\n", string(raw))
 	mustNoErr(t, os.WriteFile(path, []byte(script), 0o700))
 	executor := testkit.Must(NewProcessExecutor(path, "pod-uid"))(t)
-	if _, err := executor.Repair(context.Background(), snapshot); err == nil || !strings.Contains(err.Error(), "terminal metadata is unproven") {
-		t.Fatalf("failed repair metadata transaction was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(executor.Repair(context.Background(), snapshot)), "terminal metadata is unproven", "failed repair metadata transaction was accepted")
 }
 
 func TestProcessExecutorFailsClosedOnMissingReceipt(t *testing.T) {
@@ -82,9 +78,7 @@ func TestProcessExecutorFailsClosedOnMissingReceipt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "executor")
 	mustNoErr(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 1\n"), 0o700))
 	executor := testkit.Must(NewProcessExecutor(path, "pod-uid"))(t)
-	if _, err := executor.Rollout(context.Background(), snapshot); err == nil || !strings.Contains(err.Error(), "result is unknown") {
-		t.Fatalf("unknown child result was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(executor.Rollout(context.Background(), snapshot)), "result is unknown", "unknown child result was accepted")
 }
 
 func TestProcessExecutorRejectsVerifiedRolloutWithUnprovenMonitor(t *testing.T) {
@@ -96,9 +90,7 @@ func TestProcessExecutorRejectsVerifiedRolloutWithUnprovenMonitor(t *testing.T) 
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\nprintf 'monitor activation failed\\n' >&2\nexit 1\n", string(raw))
 	mustNoErr(t, os.WriteFile(path, []byte(script), 0o700))
 	executor := testkit.Must(NewProcessExecutor(path, "pod-uid"))(t)
-	if _, err := executor.Rollout(t.Context(), snapshot); err == nil || !strings.Contains(err.Error(), "monitor activation failed") {
-		t.Fatalf("workload receipt was mistaken for stable metadata: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(executor.Rollout(t.Context(), snapshot)), "monitor activation failed", "workload receipt was mistaken for stable metadata")
 }
 
 func TestProcessExecutorRetainsTimeWindowNoWriteReceiptOnNonzeroExit(t *testing.T) {
@@ -132,8 +124,7 @@ func TestProcessExecutorPreservesStructuredFailureWithGenericStderr(t *testing.T
 	mustNoErr(t, err)
 	_, err = executor.Rollout(context.Background(), snapshot)
 	var failure *ExecutionFailureError
-	testkit.Requiref(t, !(!errors.As(err, &failure) || failure.Code != result.FailureClass ||
-		!strings.Contains(failure.Error(), result.FailureDetail) || !strings.Contains(failure.Error(), result.Reason)), "structured failure was lost behind process stderr: %v", err)
+	testkit.Requiref(t, !(!errors.As(err, &failure) || failure.Code != result.FailureClass || !strings.Contains(failure.Error(), result.FailureDetail) || !strings.Contains(failure.Error(), result.Reason)), "structured failure was lost behind process stderr: %v", err)
 }
 
 func TestProcessExecutorAllowsCancelledChildToEmitTerminalReceipt(t *testing.T) {
@@ -201,9 +192,7 @@ func TestProcessExecutorFailsClosedWithoutInClusterKubeconfigMaterial(t *testing
 	snapshot := processSnapshot(t)
 	binary := writeExecutorFixture(t, "execute", snapshot.Record.RecordDigest, processResult(t, "verified", "forward-verified"))
 	executor := testkit.Must(NewProcessExecutor(binary, "pod-uid"))(t)
-	if _, err := executor.Rollout(context.Background(), snapshot); err == nil || !strings.Contains(err.Error(), "host is invalid") {
-		t.Fatalf("invalid in-cluster identity was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(executor.Rollout(context.Background(), snapshot)), "host is invalid", "invalid in-cluster identity was accepted")
 }
 
 func TestWriteInClusterKubeconfigUsesAProtectedTokenFileReference(t *testing.T) {
@@ -239,11 +228,7 @@ func processSnapshot(t *testing.T) Snapshot {
 
 func processResult(t *testing.T, status, reason string) declarativerelease.ExecutionResult {
 	t.Helper()
-	result := declarativerelease.ExecutionResult{
-		APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind,
-		Component: "edge-control-de", ConfigSHA: testSHA, ExecutionPlanDigest: testDigest,
-		Status: status, Reason: reason,
-	}
+	result := declarativerelease.ExecutionResult{APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind, Component: "edge-control-de", ConfigSHA: testSHA, ExecutionPlanDigest: testDigest, Status: status, Reason: reason}
 	raw := testkit.Must(declarativerelease.CanonicalJSON(result))(t)
 	result.ReceiptDigest = digest(raw)
 	return result

@@ -172,14 +172,11 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	restarted, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
 	restartedState, err := restarted.ReadGroupAuthority(ctx, groupID)
-	testkit.Requiref(t, !(err != nil || !restartedState.PublishedExists || restartedState.Published.Digest == firstState.Published.Digest ||
-		restartedState.Published.Bundle.Generation != firstState.Published.Bundle.Generation || restartedState.Published.RecoveryEpoch != 1 ||
-		!restartedState.Published.Bundle.ValidUntil.After(now)), "restarted control lost its signed group LKG: %+v, %v", restartedState, err)
+	testkit.Requiref(t, !(err != nil || !restartedState.PublishedExists || restartedState.Published.Digest == firstState.Published.Digest || restartedState.Published.Bundle.Generation != firstState.Published.Bundle.Generation || restartedState.Published.RecoveryEpoch != 1 || !restartedState.Published.Bundle.ValidUntil.After(now)), "restarted control lost its signed group LKG: %+v, %v", restartedState, err)
 	statusHandler := testkit.Must(NewAuthorityStatusHandler(restarted, []string{groupID}, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now }))(t)
 	recorder := httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
-	testkit.Requiref(t, !(recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), `"status":"publication_ready"`) ||
-		!strings.Contains(recorder.Body.String(), `"ready":false`)), "refreshed LKG was confused with serving health: status=%d body=%s", recorder.Code, recorder.Body.String())
+	testkit.Requiref(t, !(recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), `"status":"publication_ready"`) || !strings.Contains(recorder.Body.String(), `"ready":false`)), "refreshed LKG was confused with serving health: status=%d body=%s", recorder.Code, recorder.Body.String())
 	serving = true
 	bootstrapInventory.Sequence = 4
 	bootstrapInventory.Generation = ProducerInventoryEnvelopeGeneration(4)
@@ -190,8 +187,7 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	mustNoErr(t, restarted.StoreGroupInventoryCAS(ctx, groupID, 3, bootstrapInventory))
 	recorder = httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
-	testkit.Requiref(t, !(recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"status":"ready"`) ||
-		!strings.Contains(recorder.Body.String(), `"ready":true`)), "worker bundle sync did not establish serving health: status=%d body=%s", recorder.Code, recorder.Body.String())
+	testkit.Requiref(t, !(recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"status":"ready"`) || !strings.Contains(recorder.Body.String(), `"ready":true`)), "worker bundle sync did not establish serving health: status=%d body=%s", recorder.Code, recorder.Body.String())
 }
 
 func TestGroupAuthorityReconcileIsIdempotentUntilSignatureRefreshWindow(t *testing.T) {
@@ -238,8 +234,7 @@ func TestGroupAuthorityConfigurationPublicationRetiresSupersededWorkerCandidate(
 	published, err := (GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now.Add(2 * time.Minute) }}).Publish(ctx, compiled)
 	testkit.Requiref(t, !(err != nil || published.Published != 1 || published.Failed != 0), "publish configuration successor: batch=%+v err=%v", published, err)
 	after, err := store.ReadGroupAuthority(ctx, groupID)
-	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation == before.Published.Bundle.Generation ||
-		after.Published.CandidateLedgerSequence != compiled.Results[0].LedgerSequence), "configuration authority did not advance: before=%+v after=%+v err=%v", before, after, err)
+	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation == before.Published.Bundle.Generation || after.Published.CandidateLedgerSequence != compiled.Results[0].LedgerSequence), "configuration authority did not advance: before=%+v after=%+v err=%v", before, after, err)
 	if _, exists, err := store.ReadGroupCandidate(ctx, groupID); err != nil || exists {
 		t.Fatalf("superseded Worker candidate still blocks configuration authority: exists=%t err=%v", exists, err)
 	}
@@ -408,8 +403,7 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	testkit.Requiref(t, !(results[groups[1]].Status != GroupAuthorityStatusFailed || results[groups[0]].Status != GroupAuthorityStatusPublished), "group failure contaminated publication: %+v", batch)
 	usAfter, _ := store.ReadGroupAuthority(ctx, groups[1])
 	deAfter, _ := store.ReadGroupAuthority(ctx, groups[0])
-	testkit.Requiref(t, !(!usAfter.PublishedExists || usAfter.Published.Digest != usBefore.Published.Digest || usAfter.LedgerHead.Status != GroupAuthorityStatusFailed ||
-		deAfter.Published.Digest == deBefore.Published.Digest || deAfter.LedgerHead.Status != GroupAuthorityStatusPublished), "group-local LKG transition: DE before=%+v after=%+v US before=%+v after=%+v", deBefore, deAfter, usBefore, usAfter)
+	testkit.Requiref(t, !(!usAfter.PublishedExists || usAfter.Published.Digest != usBefore.Published.Digest || usAfter.LedgerHead.Status != GroupAuthorityStatusFailed || deAfter.Published.Digest == deBefore.Published.Digest || deAfter.LedgerHead.Status != GroupAuthorityStatusPublished), "group-local LKG transition: DE before=%+v after=%+v US before=%+v after=%+v", deBefore, deAfter, usBefore, usAfter)
 	restarted := testkit.Must(OpenPersistentGroupStore(stateDir))(t)
 	runtimeState := NewAuthorityRuntimeState(func() time.Time { return now })
 	statusHandler := testkit.Must(NewAuthorityStatusHandler(restarted, groups, runtimeState, func() time.Time { return now }))(t)
@@ -419,8 +413,7 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	var status AuthorityStatusSnapshot
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &status))
 	statusByGroup := authorityStatusByGroup(status.Groups)
-	testkit.Requiref(t, !(status.Status != "degraded" || !status.Ready || !status.ServingReady || statusByGroup[groups[1]].Status != GroupAuthorityHealthServingLKG ||
-		statusByGroup[groups[1]].LKGState != GroupAuthorityLKGPreserved || statusByGroup[groups[0]].Status != GroupAuthorityHealthReady), "restart group-aware status = %+v", status)
+	testkit.Requiref(t, !(status.Status != "degraded" || !status.Ready || !status.ServingReady || statusByGroup[groups[1]].Status != GroupAuthorityHealthServingLKG || statusByGroup[groups[1]].LKGState != GroupAuthorityLKGPreserved || statusByGroup[groups[0]].Status != GroupAuthorityHealthReady), "restart group-aware status = %+v", status)
 }
 
 func TestGroupAuthorityRefreshesExpiredPublishedLKGWhenInventoryHeartbeatIsStale(t *testing.T) {
@@ -610,10 +603,7 @@ func TestGroupRecoveryRenewsCurrentPublishedBundleWithoutCandidateHistory(t *tes
 	handler.ServeHTTP(recorder, request)
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "current published recovery status=%d body=%s", recorder.Code, recorder.Body.String())
 	after, err := persistent.ReadGroupAuthority(ctx, groupID)
-	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != before.Published.Bundle.Generation ||
-		after.Published.PublicationSequence != before.LedgerHead.Sequence+1 ||
-		after.Published.RecoveryEpoch != before.Published.RecoveryEpoch+1 ||
-		after.LedgerHead.Sequence != before.LedgerHead.Sequence+1), "current published recovery did not advance exact bundle: before=%+v after=%+v err=%v", before, after, err)
+	testkit.Requiref(t, !(err != nil || after.Published.Bundle.Generation != before.Published.Bundle.Generation || after.Published.PublicationSequence != before.LedgerHead.Sequence+1 || after.Published.RecoveryEpoch != before.Published.RecoveryEpoch+1 || after.LedgerHead.Sequence != before.LedgerHead.Sequence+1), "current published recovery did not advance exact bundle: before=%+v after=%+v err=%v", before, after, err)
 }
 
 type fixtureGroupSigner struct {
@@ -705,10 +695,7 @@ func privateFixtureDir(t *testing.T) string {
 
 func writeGroupSigningFixture(t *testing.T, directory, groupID string, key []byte, _ time.Time) {
 	t.Helper()
-	value := groupBundleSigningKeyringFile{
-		Schema: GroupBundleSigningKeyringSchemaV1, Generation: 1,
-		Group: groupBundleSigningKey{GroupID: groupID, PrimaryKeyID: "signing-" + strings.TrimPrefix(groupID, "edge-group-country-") + "-1", PrimaryKey: base64.RawURLEncoding.EncodeToString(key)},
-	}
+	value := groupBundleSigningKeyringFile{Schema: GroupBundleSigningKeyringSchemaV1, Generation: 1, Group: groupBundleSigningKey{GroupID: groupID, PrimaryKeyID: "signing-" + strings.TrimPrefix(groupID, "edge-group-country-") + "-1", PrimaryKey: base64.RawURLEncoding.EncodeToString(key)}}
 	writePrivateJSONFixture(t, filepath.Join(directory, groupID+".json"), value)
 }
 
@@ -717,21 +704,14 @@ func writeGroupReaderFixture(t *testing.T, directory, groupID, token string, now
 	digest := sha256.Sum256([]byte(token))
 	value := groupBundleReaderKeyring{
 		Schema: GroupBundleReaderKeyringSchemaV1, Generation: 1, GroupID: groupID,
-		Credentials: []groupBundleReaderCredential{{
-			CredentialID: "reader-" + strings.TrimPrefix(groupID, "edge-group-country-") + "-1",
-			EdgeID:       "edge-" + strings.TrimPrefix(groupID, "edge-group-country-") + "-1",
-			TokenDigest:  "sha256:" + hex.EncodeToString(digest[:]), NotBeforeUnix: now.Add(-time.Minute).Unix(), NotAfterUnix: now.Add(time.Hour).Unix(),
-		}},
+		Credentials: []groupBundleReaderCredential{{CredentialID: "reader-" + strings.TrimPrefix(groupID, "edge-group-country-") + "-1", EdgeID: "edge-" + strings.TrimPrefix(groupID, "edge-group-country-") + "-1", TokenDigest: "sha256:" + hex.EncodeToString(digest[:]), NotBeforeUnix: now.Add(-time.Minute).Unix(), NotAfterUnix: now.Add(time.Hour).Unix()}},
 	}
 	writePrivateJSONFixture(t, filepath.Join(directory, groupID+".json"), value)
 }
 
 func writeGroupRecoveryFixture(t *testing.T, directory, groupID string, secret []byte, now time.Time) {
 	t.Helper()
-	value := groupRecoveryKeyring{
-		Schema: GroupRecoveryKeyringSchemaV1, Generation: 1, GroupID: groupID,
-		Keys: []groupRecoveryKey{{KeyID: "recovery-" + strings.TrimPrefix(groupID, "edge-group-country-") + "-1", Secret: base64.RawURLEncoding.EncodeToString(secret), NotBeforeUnix: now.Add(-time.Minute).Unix(), NotAfterUnix: now.Add(time.Hour).Unix()}},
-	}
+	value := groupRecoveryKeyring{Schema: GroupRecoveryKeyringSchemaV1, Generation: 1, GroupID: groupID, Keys: []groupRecoveryKey{{KeyID: "recovery-" + strings.TrimPrefix(groupID, "edge-group-country-") + "-1", Secret: base64.RawURLEncoding.EncodeToString(secret), NotBeforeUnix: now.Add(-time.Minute).Unix(), NotAfterUnix: now.Add(time.Hour).Unix()}}}
 	writePrivateJSONFixture(t, filepath.Join(directory, groupID+".json"), value)
 }
 

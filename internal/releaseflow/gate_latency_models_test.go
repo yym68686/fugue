@@ -17,10 +17,7 @@ func TestModelLatencyCohortsNeverCompareDifferentOrUnknownModels(t *testing.T) {
 	policy := model.AppReleaseGatePolicy{LatencyCohortModel: true, MinCandidateRequests: 20}
 	for _, scenario := range []string{"same_model", "different_model", "missing_candidate_model", "missing_stable_model", "unscoped", "too_few_baseline", "regression"} {
 		t.Run(scenario, func(t *testing.T) {
-			rows := []ReleaseGateLatencyCohort{
-				{ReleaseID: "new", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, ModelScoped: true, Model: "reasoning", Requests: 40, P95TTFB: 40000},
-				{ReleaseID: "old", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, ModelScoped: true, Model: "reasoning", Requests: 21, P95TTFB: 42000},
-			}
+			rows := []ReleaseGateLatencyCohort{{ReleaseID: "new", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, ModelScoped: true, Model: "reasoning", Requests: 40, P95TTFB: 40000}, {ReleaseID: "old", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, ModelScoped: true, Model: "reasoning", Requests: 21, P95TTFB: 42000}}
 			switch scenario {
 			case "different_model":
 				rows[1].Model, rows[1].P95TTFB = "fast", 5000

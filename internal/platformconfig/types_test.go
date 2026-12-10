@@ -166,11 +166,7 @@ func TestCompileRejectsConstraintGraphCyclesAndUnknownNodes(t *testing.T) {
 	base := CompileRequest{Intent: PlatformIntent{Generation: "intent-graph-0001"}, Policy: PolicySnapshot{Generation: "policy-graph-0001", ConstraintGraph: ConstraintGraph{Nodes: []string{"route", "tls", "dns"}, Edges: []ConstraintEdge{{From: "route", To: "tls", Relation: "requires"}, {From: "tls", To: "dns", Relation: "before"}}}}}
 	testkit.NoErr(t, testkit.Err(Compile(base)), "valid constraint graph rejected")
 	base.Policy.ConstraintGraph.Edges = append(base.Policy.ConstraintGraph.Edges, ConstraintEdge{From: "dns", To: "route", Relation: "requires"})
-	if _, err := Compile(base); err == nil || !strings.Contains(err.Error(), "cycle") {
-		t.Fatalf("expected graph cycle rejection, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(Compile(base)), "cycle", "expected graph cycle rejection")
 	base.Policy.ConstraintGraph.Edges = []ConstraintEdge{{From: "route", To: "unknown", Relation: "requires"}}
-	if _, err := Compile(base); err == nil || !strings.Contains(err.Error(), "unknown node") {
-		t.Fatalf("expected unknown node rejection, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(Compile(base)), "unknown node", "expected unknown node rejection")
 }

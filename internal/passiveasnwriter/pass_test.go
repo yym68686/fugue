@@ -85,9 +85,7 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 	policy := func(id string) platformconfig.DNSClientPolicy {
 		return platformconfig.DNSClientPolicy{NodeID: id, Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}
 	}
-	inputs := passTestInputs{ready: true, value: observationstorage.PassiveASNInputs{Owner: observationstorage.PassiveASNObservationWriter,
-		Nodes:    []evidence.RouteNode{node("edge-b", "192.0.2.2", true), node("edge-a", "192.0.2.1", true), node("edge-c", "192.0.2.3", false)},
-		Mappings: []platformconfig.DNSClientPolicy{policy("dns-a"), policy("dns-b"), policy("dns-c")}}}
+	inputs := passTestInputs{ready: true, value: observationstorage.PassiveASNInputs{Owner: observationstorage.PassiveASNObservationWriter, Nodes: []evidence.RouteNode{node("edge-b", "192.0.2.2", true), node("edge-a", "192.0.2.1", true), node("edge-c", "192.0.2.3", false)}, Mappings: []platformconfig.DNSClientPolicy{policy("dns-a"), policy("dns-b"), policy("dns-c")}}}
 	proof := checkpoint.DNSProof{Process: "old", PodUID: "pod", ScopeKey: "scope", Publication: dnsserver.DNSDecisionPublication{ArtifactID: "artifact"}}
 	verified := proof
 	verified.Verified = true
@@ -98,8 +96,7 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 			if n.ID != "edge-a" {
 				return backendreader.FrontResult{}, errors.New("front unavailable")
 			}
-			return backendreader.FrontResult{Identity: edgequality.PassiveFrontIdentity{Backend: *closed.ClientNetwork.Backend, ProcessStartedAt: at.Add(-time.Hour), IPv4: n.PublicIPv4}, Status: "ready", Stats: &frontnetwork.PassiveStats{},
-				Samples: []model.EdgeNetworkSample{closed, open}}, nil
+			return backendreader.FrontResult{Identity: edgequality.PassiveFrontIdentity{Backend: *closed.ClientNetwork.Backend, ProcessStartedAt: at.Add(-time.Hour), IPv4: n.PublicIPv4}, Status: "ready", Stats: &frontnetwork.PassiveStats{}, Samples: []model.EdgeNetworkSample{closed, open}}, nil
 		},
 		dns: func(node string, atRead time.Time) (backendproof.DNSObservation, error) {
 			testkit.Check(t, atRead.Equal(at), "DNS proof did not use the observation reference time")
@@ -125,8 +122,7 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 			return false, err
 		}
 		testkit.Requiref(t, reflect.DeepEqual(next.ExplorationHolds, []edgequality.PassiveEndpoint{{EdgeID: "edge-b", GroupID: "group-edge-b", Address: "192.0.2.2"}}), "wrong exploration holds: %v", next.ExplorationHolds)
-		testkit.Requiref(t, !(len(next.DNSProofs) != 2 || !next.DNSProofs["dns-a"].Verified || !next.DNSProofs["dns-a"].WireVerified ||
-			next.DNSProofs["dns-b"].Process != "new" || next.DNSProofs["dns-b"].Verified || next.DNSProofs["dns-b"].WireVerified), "DNS proof leaked across a process change or read failure: %+v", next.DNSProofs)
+		testkit.Requiref(t, !(len(next.DNSProofs) != 2 || !next.DNSProofs["dns-a"].Verified || !next.DNSProofs["dns-a"].WireVerified || next.DNSProofs["dns-b"].Process != "new" || next.DNSProofs["dns-b"].Verified || next.DNSProofs["dns-b"].WireVerified), "DNS proof leaked across a process change or read failure: %+v", next.DNSProofs)
 		return true, nil
 	})
 	if got, err := RunPass(t.Context(), at, inputs, backends, writer, nil); got != PassCommitted || err != nil {

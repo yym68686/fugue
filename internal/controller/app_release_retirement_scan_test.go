@@ -49,9 +49,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			stalled.Status = model.AppReleaseStatusFailed
 			stalled, err = s.Store.UpdateAppRelease(stalled)
 			mustNoErr(t, err)
-			if _, err := s.Store.FailOperation(failedOp.ID, "candidate observer unavailable"); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.Store.FailOperation(failedOp.ID, "candidate observer unavailable")))
 			s.safeRolloutDrainMetricsQuerier = retirementScanDrainFunc(func(ctx context.Context, app model.App, release model.AppRelease, since time.Time) (safeRolloutDrainMetrics, error) {
 				if release.ID == stalled.ID {
 					return safeRolloutDrainMetrics{}, errors.New("candidate observer unavailable")
@@ -75,9 +73,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			case "retention":
 				future := time.Now().Add(time.Hour)
 				previous.RetentionUntil = &future
-				if _, err := s.Store.UpdateAppRelease(previous); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.Store.UpdateAppRelease(previous)))
 			case "still_referenced":
 				policy.Mode, policy.CandidateReleaseID = model.AppTrafficModeCanary, previous.ID
 				policy.StableWeight, policy.CandidateWeight = 99, 1

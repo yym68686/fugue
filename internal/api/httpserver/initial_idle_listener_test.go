@@ -237,9 +237,7 @@ func TestInitialIdleShutdownStillClosesUnusedConnections(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	testkit.NoErr(t, server.Config.Shutdown(ctx))
-	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-		t.Fatalf("unused connection after shutdown: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(conn.Read(make([]byte, 1))), io.EOF, "unused connection after shutdown")
 }
 
 func TestInitialIdleExplicitDeadlineOverridesWaiting(t *testing.T) {

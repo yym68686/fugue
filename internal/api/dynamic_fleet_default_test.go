@@ -96,8 +96,7 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 			}
 			if tc.wantChallenger {
 				for _, fact := range p.RuntimeSnapshot.DNSSelections {
-					testkit.Require(t, !(fact.Reason != model.DNSFleetDefaultHistorical || fact.RankingVersion != model.DNSFleetDefaultRankingVersion ||
-						fleetDefaultEvidenceAt(fact.ShadowReason).IsZero() || fact.SourceDigest == ""), "missing reproducible fleet provenance", fact)
+					testkit.Require(t, !(fact.Reason != model.DNSFleetDefaultHistorical || fact.RankingVersion != model.DNSFleetDefaultRankingVersion || fleetDefaultEvidenceAt(fact.ShadowReason).IsZero() || fact.SourceDigest == ""), "missing reproducible fleet provenance", fact)
 				}
 				mustNoErr(t, platformconfig.ValidateDNSAnswerRules(p.Policy.DNSAnswerRules))
 			}
@@ -148,8 +147,7 @@ func TestGlobalFleetDefaultUsesSharedRankButRequiresEachHostsReadiness(t *testin
 		}
 	}
 	for _, fact := range p.RuntimeSnapshot.DNSSelections {
-		testkit.Checkf(t, !(fact.RankingVersion != model.DNSFleetDefaultRankingVersion ||
-			!fleetDefaultEvidenceAt(fact.ShadowReason).Equal(input.ranks["A"].historical.At)), "%s on %s did not use shared platform evidence", fact.Hostname, fact.NodeID)
+		testkit.Checkf(t, !(fact.RankingVersion != model.DNSFleetDefaultRankingVersion || !fleetDefaultEvidenceAt(fact.ShadowReason).Equal(input.ranks["A"].historical.At)), "%s on %s did not use shared platform evidence", fact.Hostname, fact.NodeID)
 	}
 }
 

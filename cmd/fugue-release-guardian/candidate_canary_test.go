@@ -56,9 +56,7 @@ func TestCandidateWorkerCohortBindsExactReadySlotRelease(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || cohort.Validate() != nil || cohort.GroupID != candidate.GroupID || cohort.WorkerSlot != candidate.WorkerSlot || cohort.WorkerSourceSHA != strings.Repeat("d", 40) || cohort.WorkerImageDigest != "sha256:"+strings.Repeat("c", 64) || len(cohort.Instances) != 1), "candidate cohort=%+v err=%v", cohort, err)
 	mixed := candidateWorkerPod("worker-b-2", "edge-node-b", "pod-uid-worker-b-2", string(candidate.WorkerSlot), strings.Repeat("e", 40), image)
 	testkit.NoErr(t, testkit.Err(client.CoreV1().Pods("fugue-system").Create(context.Background(), mixed, metav1.CreateOptions{})))
-	if _, err := observeCandidateWorkerCohort(context.Background(), client, "fugue-system", candidate); err == nil || !strings.Contains(err.Error(), "mixed") {
-		t.Fatalf("mixed source cohort was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(observeCandidateWorkerCohort(context.Background(), client, "fugue-system", candidate)), "mixed", "mixed source cohort was accepted")
 }
 
 func TestCandidateWorkerCohortRejectsRuntimeDigestAndRestartDrift(t *testing.T) {

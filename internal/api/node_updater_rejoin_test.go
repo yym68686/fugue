@@ -34,17 +34,7 @@ func TestValidKubernetesBootstrapTokenComponent(t *testing.T) {
 func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	_, nodeKeySecret := testkit.Must2(stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode))(t)
-	updater, updaterToken := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeKeySecret,
-		"worker-rejoin",
-		"198.51.100.10",
-		map[string]string{"fugue.io/public-ip": "198.51.100.10"},
-		"worker-rejoin",
-		"machine-fingerprint",
-		model.NodeUpdaterCurrentVersion,
-		"join-v1",
-		[]string{"heartbeat", model.NodeUpdaterCapabilityRejoinK3SNode, model.NodeUpdaterCapabilitySafeK3SNodeRejoin},
-	))(t)
+	updater, updaterToken := testkit.Must2(stateStore.EnrollNodeUpdater(nodeKeySecret, "worker-rejoin", "198.51.100.10", map[string]string{"fugue.io/public-ip": "198.51.100.10"}, "worker-rejoin", "machine-fingerprint", model.NodeUpdaterCurrentVersion, "join-v1", []string{"heartbeat", model.NodeUpdaterCapabilityRejoinK3SNode, model.NodeUpdaterCapabilitySafeK3SNodeRejoin}))(t)
 	_, principal := testkit.Must2(stateStore.AuthenticateNodeUpdater(updaterToken))(t)
 	var mu sync.Mutex
 	nodePresent := false
@@ -95,23 +85,13 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 		}
 	}))
 	defer kubeServer.Close()
-	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{
-		RegistryPullBase:             "registry.example.internal:5000",
-		ClusterJoinRegistryEndpoint:  "https://registry.example.internal:5000",
-		ClusterJoinServer:            "https://control-plane.example:6443",
-		ClusterJoinCAHash:            strings.Repeat("a", 64),
-		ClusterJoinBootstrapTokenTTL: 15 * time.Minute,
-	})
+	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{RegistryPullBase: "registry.example.internal:5000", ClusterJoinRegistryEndpoint: "https://registry.example.internal:5000", ClusterJoinServer: "https://control-plane.example:6443", ClusterJoinCAHash: strings.Repeat("a", 64), ClusterJoinBootstrapTokenTTL: 15 * time.Minute})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 	first, warnings := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
 	testkit.Requiref(t, len(warnings) == 0, "unexpected first rejoin warnings: %v", warnings)
-	testkit.Requiref(t, !(first.Status != model.NodeUpdaterClusterRejoinStatusCredentialReady ||
-		first.Reason != "kubernetes_node_not_found" ||
-		first.Credential == nil ||
-		first.Credential.Class != nodeUpdaterRejoinCredentialClass ||
-		!strings.HasPrefix(first.Credential.Token, "K10"+strings.Repeat("a", 64)+"::")), "unexpected first rejoin plan: %+v", first)
+	testkit.Requiref(t, !(first.Status != model.NodeUpdaterClusterRejoinStatusCredentialReady || first.Reason != "kubernetes_node_not_found" || first.Credential == nil || first.Credential.Class != nodeUpdaterRejoinCredentialClass || !strings.HasPrefix(first.Credential.Token, "K10"+strings.Repeat("a", 64)+"::")), "unexpected first rejoin plan: %+v", first)
 	testkit.Requiref(t, postCount == 1, "bootstrap Secret posts = %d, want 1", postCount)
 	if first.Credential.ExpiresAt.Nanosecond() != 0 {
 		t.Fatalf("first credential expiry has sub-second precision: %s", first.Credential.ExpiresAt.Format(time.RFC3339Nano))
@@ -154,26 +134,11 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutation(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	_, nodeKeySecret := testkit.Must2(stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode))(t)
-	updater, updaterToken := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeKeySecret,
-		"worker-mismatch",
-		"198.51.100.11",
-		nil,
-		"worker-mismatch",
-		"machine-fingerprint",
-		model.NodeUpdaterCurrentVersion,
-		"join-v1",
-		[]string{model.NodeUpdaterCapabilityRejoinK3SNode, model.NodeUpdaterCapabilitySafeK3SNodeRejoin},
-	))(t)
+	updater, updaterToken := testkit.Must2(stateStore.EnrollNodeUpdater(nodeKeySecret, "worker-mismatch", "198.51.100.11", nil, "worker-mismatch", "machine-fingerprint", model.NodeUpdaterCurrentVersion, "join-v1", []string{model.NodeUpdaterCapabilityRejoinK3SNode, model.NodeUpdaterCapabilitySafeK3SNodeRejoin}))(t)
 	_, principal := testkit.Must2(stateStore.AuthenticateNodeUpdater(updaterToken))(t)
 	updater.MachineID = "different-machine"
 	kubernetesClientCalls := 0
-	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{
-		RegistryPullBase:             "registry.example.internal:5000",
-		ClusterJoinRegistryEndpoint:  "https://registry.example.internal:5000",
-		ClusterJoinServer:            "https://control-plane.example:6443",
-		ClusterJoinBootstrapTokenTTL: 15 * time.Minute,
-	})
+	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{RegistryPullBase: "registry.example.internal:5000", ClusterJoinRegistryEndpoint: "https://registry.example.internal:5000", ClusterJoinServer: "https://control-plane.example:6443", ClusterJoinBootstrapTokenTTL: 15 * time.Minute})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		kubernetesClientCalls++
 		return nil, nil
@@ -186,17 +151,7 @@ func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutat
 func TestNodeUpdaterClusterRejoinSuppressesLegacyUpdaterBeforeKubernetesAccess(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	_, nodeKeySecret := testkit.Must2(stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode))(t)
-	updater, updaterToken := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeKeySecret,
-		"worker-legacy-rejoin",
-		"198.51.100.12",
-		nil,
-		"worker-legacy-rejoin",
-		"machine-fingerprint",
-		"v28",
-		"join-v1",
-		[]string{model.NodeUpdaterCapabilityRejoinK3SNode},
-	))(t)
+	updater, updaterToken := testkit.Must2(stateStore.EnrollNodeUpdater(nodeKeySecret, "worker-legacy-rejoin", "198.51.100.12", nil, "worker-legacy-rejoin", "machine-fingerprint", "v28", "join-v1", []string{model.NodeUpdaterCapabilityRejoinK3SNode}))(t)
 	_, principal := testkit.Must2(stateStore.AuthenticateNodeUpdater(updaterToken))(t)
 	kubernetesClientCalls := 0
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{ClusterJoinServer: "https://control-plane.example:6443", ClusterJoinBootstrapTokenTTL: 15 * time.Minute})
@@ -400,23 +355,13 @@ func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T)
 	defer kubeServer.Close()
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	principal := model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "operator-key"}
-	outcome := testkit.Must(server.deleteClusterNodeWithAudit(
-		context.Background(),
-		&clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"},
-		principal,
-		"worker-delete",
-		"tenant-1",
-		"test_explicit_deletion",
-		map[string]string{"runtime_id": "runtime-1"},
-	))(t)
+	outcome := testkit.Must(server.deleteClusterNodeWithAudit(context.Background(), &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, principal, "worker-delete", "tenant-1", "test_explicit_deletion", map[string]string{"runtime_id": "runtime-1"}))(t)
 	testkit.Requiref(t, outcome == clusterNodeDeleteOutcomeDeleted, "deletion outcome = %q", outcome)
 	events := testkit.Must(stateStore.ListAuditEvents("", true, 10))(t)
 	testkit.Requiref(t, len(events) == 2, "audit event count = %d, want 2: %+v", len(events), events)
 	var operationID string
 	for _, event := range events {
-		testkit.Requiref(t, !(event.ActorType != principal.ActorType || event.ActorID != principal.ActorID ||
-			event.Metadata["reason"] != "test_explicit_deletion" ||
-			event.Metadata["runtime_id"] != "runtime-1"), "incomplete deletion audit event: %+v", event)
+		testkit.Requiref(t, !(event.ActorType != principal.ActorType || event.ActorID != principal.ActorID || event.Metadata["reason"] != "test_explicit_deletion" || event.Metadata["runtime_id"] != "runtime-1"), "incomplete deletion audit event: %+v", event)
 		if operationID == "" {
 			operationID = event.Metadata["operation_id"]
 		} else if event.Metadata["operation_id"] != operationID {

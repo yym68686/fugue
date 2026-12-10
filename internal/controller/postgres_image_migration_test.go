@@ -60,9 +60,7 @@ func TestPostgresImageMigrationRecoveryReadFailurePreservesRunningOperation(t *t
 	state := newStoreTestDatabase(t, fixture)
 	tenant := mustCreateTenant(t, state, "image-migration")
 	project := mustCreateProject(t, state, tenant.ID, "image-migration", "")
-	app, err := state.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "client", "",
-		model.AppSpec{Image: "registry.example/client:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
-		model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/client", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile})
+	app, err := state.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "client", "", model.AppSpec{Image: "registry.example/client:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/client", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile})
 	mustNoErr(t, err)
 	db := openStoreTestSQL(t, fixture)
 	const operationID = "migration"
@@ -107,9 +105,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 			state := newStoreTestDatabase(t, stateFixture)
 			tenant := mustCreateTenant(t, state, "Image Migration")
 			project := mustCreateProject(t, state, tenant.ID, "database", "")
-			if _, err := state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})))
 			appSpec := model.AppSpec{Image: "registry.invalid/client:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Postgres: &model.AppPostgresSpec{Database: "example", User: "example", Password: "test-secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768}}}
 			shared := strings.HasPrefix(scenario, "shared-")
 			const country = "de"
@@ -140,9 +136,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 			mustNoErr(t, err)
 			if independent {
 				service := testkit.Must(state.CreateBackingService(tenant.ID, project.ID, "independent-postgres", "", model.BackingServiceSpec{Postgres: postgresSpec}))(t)
-				if _, err := state.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(state.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil)))
 				app = testkit.Must(state.GetApp(app.ID))(t)
 			}
 			service := app.BackingServices[0]
@@ -160,12 +154,8 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				next.RuntimeID = claimedRecovery.TargetRuntimeID
 				next.ServiceName = "restored-cluster"
 				next.EndpointServiceName = model.PostgresEndpointName(current)
-				if _, err := state.CommitColdPostgresTarget(recovery.ID, store.PostgresSpecFingerprint(current), next); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := state.CompleteManagedOperationWithResult(recovery.ID, "", "verified synthetic recovery", &app.Spec, nil); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(state.CommitColdPostgresTarget(recovery.ID, store.PostgresSpecFingerprint(current), next)))
+				testkit.NoErr(t, testkit.Err(state.CompleteManagedOperationWithResult(recovery.ID, "", "verified synthetic recovery", &app.Spec, nil)))
 				app = testkit.Must(state.GetApp(app.ID))(t)
 				service = app.BackingServices[0]
 			}
@@ -256,13 +246,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 					if scenario == "reverted-wrong-system" {
 						payload["system_id"] = "654321"
 					}
-					if _, err := state.RecordOperationEvidence(model.OperationEvidence{
-						TenantID: app.TenantID, AppID: app.ID, OperationID: resizeID, Type: model.OperationEvidenceTypePostgresResizeVerified,
-						SubjectKind: "Pod", SubjectNamespace: ns, SubjectName: "database-1", SubjectUID: "prior-pod-uid",
-						Source: model.OperationEvidenceSourceKubernetesAPI, PayloadVersion: managedPostgresResizeEvidencePayloadVersion, Payload: payload,
-					}); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: resizeID, Type: model.OperationEvidenceTypePostgresResizeVerified, SubjectKind: "Pod", SubjectNamespace: ns, SubjectName: "database-1", SubjectUID: "prior-pod-uid", Source: model.OperationEvidenceSourceKubernetesAPI, PayloadVersion: managedPostgresResizeEvidencePayloadVersion, Payload: payload})))
 				}
 			}
 			if scenario == "resized-extra-resource-drift" {
@@ -499,14 +483,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				return pgimage.DrainObservation{Status: "eligible", SampledAt: &at, LoadedMarker: marker, MarkerFromFile: marker != ""}
 			}}
 			err = s.executePostgresImageMigration(context.Background(), op, before)
-			sharedRejection := map[string]string{
-				"shared-wrong-location":        runtime.LocationCountryCodeLabelKey + " mismatch",
-				"shared-wrong-pool":            runtime.SharedPoolLabelKey + " mismatch",
-				"shared-duplicate-hostname":    "does not uniquely select",
-				"shared-affinity-alternative":  "requires existing hard affinity",
-				"shared-wrong-volume-node":     "node affinity excludes",
-				"shared-local-volume-unpinned": "is not pinned",
-			}
+			sharedRejection := map[string]string{"shared-wrong-location": runtime.LocationCountryCodeLabelKey + " mismatch", "shared-wrong-pool": runtime.SharedPoolLabelKey + " mismatch", "shared-duplicate-hostname": "does not uniquely select", "shared-affinity-alternative": "requires existing hard affinity", "shared-wrong-volume-node": "node affinity excludes", "shared-local-volume-unpinned": "is not pinned"}
 			if reason := sharedRejection[scenario]; reason != "" {
 				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), reason) || errors.Is(err, errPostgresImageMigrationUnsettled) || patches != 0 || probes != 0), "unsafe shared placement reached mutation intent: patches=%d probes=%d err=%v", patches, probes, err)
 				return

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -61,9 +60,7 @@ func TestPostgresShadowAppSummaryMatchesAPIAndInvalidatesOnWrite(t *testing.T) {
 	reader := PostgresApps{DB: worker}
 	assertMissing := func() {
 		t.Helper()
-		if _, err := reader.ReadApp(ctx, "app"); !errors.Is(err, contract.ErrNotFound) {
-			t.Fatalf("stale or unprojected app was readable: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(reader.ReadApp(ctx, "app")), contract.ErrNotFound, "stale or unprojected app was readable")
 	}
 	refreshAndCompare := func() AppObservation {
 		t.Helper()
@@ -154,9 +151,7 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 	appLock := testkit.Must(admin.BeginTx(ctx, nil))(t)
 	defer appLock.Rollback()
 	testkit.NoErr(t, testkit.Err(appLock.ExecContext(ctx, "UPDATE public.fugue_apps SET updated_at=now() WHERE id='app-02'")))
-	if err := state.ReconcileAutomationShadowApps(ctx); err == nil || !strings.Contains(err.Error(), "failed for 1 app(s)") {
-		t.Fatalf("projection should report just the invalid record: %v", err)
-	}
+	testkit.ErrContains(t, state.ReconcileAutomationShadowApps(ctx), "failed for 1 app(s)", "projection should report just the invalid record")
 	assertIDs(14, []string{"app-16"}, []string{"app-01", "app-02", "app-17"})
 	testkit.NoErr(t, appLock.Commit())
 	testkit.NoErr(t, peer.ReconcileAutomationShadowApps(ctx), "replacement did not start on the next page")

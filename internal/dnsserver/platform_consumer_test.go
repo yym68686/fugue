@@ -304,15 +304,11 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	overflow.Sequence = math.MaxInt64
 	overflowBytes, _ := json.Marshal(overflow)
 	mustNoErr(t, os.WriteFile(cfg.CachePath+".platform-shadow.json", overflowBytes, 0600))
-	if err := again.SyncPlatformShadowOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "cursor is corrupt") {
-		t.Fatalf("overflowed cursor reset: %v", err)
-	}
+	testkit.ErrContains(t, again.SyncPlatformShadowOnce(context.Background()), "cursor is corrupt", "overflowed cursor reset")
 	afterOverflow, _ := os.ReadFile(cfg.CachePath + ".platform-shadow.json")
 	testkit.Require(t, !(!bytes.Equal(afterOverflow, overflowBytes) || reports != 3), "overflow changed cursor or submitted heartbeat")
 	checkServing(again)
 	mustNoErr(t, os.WriteFile(cfg.CachePath+".platform-shadow.json", []byte("corrupt"), 0600))
-	if err := again.SyncPlatformShadowOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "cursor is corrupt") {
-		t.Fatalf("corrupt cursor was reset: %v", err)
-	}
+	testkit.ErrContains(t, again.SyncPlatformShadowOnce(context.Background()), "cursor is corrupt", "corrupt cursor was reset")
 	checkServing(again)
 }

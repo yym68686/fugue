@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 	"testing/quick"
@@ -19,21 +18,7 @@ func TestShadowAndGrayLedgerEntriesNeverClaimProductionServingProperty(t *testin
 		artifact := model.PlatformArtifact{ID: "artifact-test", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: "global", Generation: generation}
 		lane := model.PlatformReleaseLane{LaneKey: "test", FencingToken: 1, Version: 1, ReleaseChannel: model.PlatformArtifactReleaseChannelShadow}
 		for _, channel := range []string{model.PlatformArtifactReleaseChannelShadow, model.PlatformArtifactReleaseChannelGray} {
-			entry := buildPlatformArtifactReleaseLedgerEntry(
-				artifact,
-				channel,
-				"stable",
-				"edge=test",
-				"property test",
-				"",
-				model.PlatformReleaseMessageTypeRelease,
-				model.PlatformArtifactOverrideModeNone,
-				nil,
-				nil,
-				testPlatformPrincipal(),
-				lane,
-				time.Unix(int64(sequence)+1, 0).UTC(),
-			)
+			entry := buildPlatformArtifactReleaseLedgerEntry(artifact, channel, "stable", "edge=test", "property test", "", model.PlatformReleaseMessageTypeRelease, model.PlatformArtifactOverrideModeNone, nil, nil, testPlatformPrincipal(), lane, time.Unix(int64(sequence)+1, 0).UTC())
 			if entry.Release.ServingUnverifiedGeneration != "" {
 				return false
 			}
@@ -62,16 +47,9 @@ func TestPlatformOverrideAuditFailureAbortsReleaseTransaction(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
-	artifact := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
-		Generation:   "audit-signing-failure",
-		Content:      map[string]any{"min_healthy_edges": 1},
-	}))(t)
+	artifact := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Generation: "audit-signing-failure", Content: map[string]any{"min_healthy_edges": 1}}))(t)
 	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("", "", "platform-artifact-test-signing-key", "platform-artifact-test", nil))
-	if _, _, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, SoftOverride: true, Reason: "audit signing must remain transactional"}, testPlatformSoftOverridePrincipal()); !errors.Is(err, platformsafety.ErrPlatformSigningKeyUnavailable) {
-		t.Fatalf("expected audit signing failure to abort release, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err4(s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, SoftOverride: true, Reason: "audit signing must remain transactional"}, testPlatformSoftOverridePrincipal())), platformsafety.ErrPlatformSigningKeyUnavailable, "expected audit signing failure to abort release")
 	if _, _, found, err := s.GetActivePlatformArtifact(artifact.ArtifactKind, artifact.ScopeKey, model.PlatformArtifactReleaseChannelShadow); err != nil {
 		t.Fatalf("get active artifact after failed release: %v", err)
 	} else if found {
@@ -85,29 +63,14 @@ func TestPlatformOverrideAuthorizationIsEnforcedAtStoreBoundary(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
-	artifact := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
-		Generation:   "store-authorization-boundary",
-		Content:      map[string]any{"min_healthy_edges": 1},
-	}))(t)
-	if _, _, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, SoftOverride: true, Reason: "missing override permission"}, testPlatformPrincipal()); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("store accepted soft override without authorization: %v", err)
-	}
-	if _, _, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel:   model.PlatformArtifactReleaseChannelFull,
-		KernelBreakGlass: &model.PlatformKernelBreakGlassRequest{ExpiresAt: time.Now().UTC().Add(5 * time.Minute), Confirmation: platformsafety.KernelBreakGlassConfirmation, TargetConfirmation: artifact.ID},
-		Reason:           "missing explicit kernel permission",
-	}, testPlatformSoftOverridePrincipal()); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("store accepted kernel break-glass without explicit authorization: %v", err)
-	}
+	artifact := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Generation: "store-authorization-boundary", Content: map[string]any{"min_healthy_edges": 1}}))(t)
+	testkit.ErrIs(t, testkit.Err4(s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, SoftOverride: true, Reason: "missing override permission"}, testPlatformPrincipal())), ErrInvalidInput, "store accepted soft override without authorization")
+	testkit.ErrIs(t, testkit.Err4(s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, KernelBreakGlass: &model.PlatformKernelBreakGlassRequest{ExpiresAt: time.Now().UTC().Add(5 * time.Minute), Confirmation: platformsafety.KernelBreakGlassConfirmation, TargetConfirmation: artifact.ID}, Reason: "missing explicit kernel permission"}, testPlatformSoftOverridePrincipal())), ErrInvalidInput, "store accepted kernel break-glass without explicit authorization")
 }
 
 func TestOrdinaryAuditAppendCannotInjectPlatformSafetyChain(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.AppendAuditEvent(model.AuditEvent{Action: "forged", TargetType: "platform_artifact_release", ChainID: platformsafety.PlatformSafetyAuditChainID, ChainSequence: 1}); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("ordinary audit append accepted reserved chain fields: %v", err)
-	}
+	testkit.ErrIs(t, s.AppendAuditEvent(model.AuditEvent{Action: "forged", TargetType: "platform_artifact_release", ChainID: platformsafety.PlatformSafetyAuditChainID, ChainSequence: 1}), ErrInvalidInput, "ordinary audit append accepted reserved chain fields")
 	events := testkit.Must(s.ListAuditEvents("", true, 0))(t)
 	testkit.Requiref(t, len(events) == 0, "forged chain event was persisted: %+v", events)
 }

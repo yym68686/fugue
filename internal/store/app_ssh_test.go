@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"sync"
 	"testing"
 
@@ -19,9 +18,7 @@ func TestAppSSHKeyCRUDAndTenantIsolation(t *testing.T) {
 	tenantA := mustCreateTenant(t, s, "tenant-a")
 	tenantB := mustCreateTenant(t, s, "tenant-b")
 	keyA := testkit.Must(s.CreateSSHKey(tenantA.ID, "laptop", testSSHPublicKey))(t)
-	if _, err := s.CreateSSHKey(tenantA.ID, "duplicate", testSSHPublicKey); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected duplicate active key conflict, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateSSHKey(tenantA.ID, "duplicate", testSSHPublicKey)), ErrConflict, "expected duplicate active key conflict")
 	testkit.NoErr(t, testkit.Err(s.CreateSSHKey(tenantB.ID, "same-fingerprint-other-tenant", testSSHPublicKey)), "same key should be allowed in another tenant")
 	keysA := testkit.Must(s.ListSSHKeys(tenantA.ID, false))(t)
 	testkit.Requiref(t, !(len(keysA) != 1 || keysA[0].ID != keyA.ID), "expected only tenant a key, got %+v", keysA)

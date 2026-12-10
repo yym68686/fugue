@@ -310,9 +310,7 @@ func TestManagedStoragePlacementValidatesOwnedRuntimeAndPreservesServingNode(t *
 	pod.Status.Phase = "Running"
 	pod.Status.Conditions = []kubePodCondition{{Type: "Ready", Status: "True"}}
 	f.pods = []kubePod{pod}
-	if _, err := svc.managedSchedulingConstraintsForApp(context.Background(), app); err == nil || !strings.Contains(err.Error(), "preserving serving app") {
-		t.Fatalf("serving app was silently moved: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(svc.managedSchedulingConstraintsForApp(context.Background(), app)), "preserving serving app", "serving app was silently moved")
 	app.Spec.Replicas = 0
 	f.failPath = "/"
 	testkit.NoErr(t, testkit.Err(svc.managedSchedulingConstraintsForApp(context.Background(), app)), "stop cannot need eligible storage")

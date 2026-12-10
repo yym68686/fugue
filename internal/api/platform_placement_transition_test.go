@@ -52,9 +52,7 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 	if r := performJSONRequest(t, s, http.MethodGet, path, tenantKey, nil); r.Code != http.StatusForbidden {
 		t.Fatal("tenant obtained producer configuration")
 	}
-	if _, _, _, _, err := st.ReleasePlatformArtifact(policyArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err4(st.ReleasePlatformArtifact(policyArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())))
 	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(ctx, scope, nil)), "transitioned producer publication")
 	parent, release, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found), "transitioned output absent", err)

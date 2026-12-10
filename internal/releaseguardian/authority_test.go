@@ -2,7 +2,6 @@ package releaseguardian
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -126,14 +125,10 @@ func TestCandidateCanaryStoreScopesLookupAndPrunesOnlyExpiredValidResults(t *tes
 	testkit.Requiref(t, !(err != nil || latest.ResultDigest != result.ResultDigest), "latest result=%+v err=%v", latest, err)
 	authorizedCandidate := candidate
 	authorizedCandidate.AllowDegradedPrevious = true
-	if _, err := store.LoadLatestCandidateCanaryResult(ctx, authorizedCandidate, now); !errors.Is(err, ErrCandidateCanaryUnavailable) {
-		t.Fatalf("canary result with mismatched degraded previous authorization was selected: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(store.LoadLatestCandidateCanaryResult(ctx, authorizedCandidate, now)), ErrCandidateCanaryUnavailable, "canary result with mismatched degraded previous authorization was selected")
 	otherCandidate := candidate
 	otherCandidate.RecordDigest = otherDigest
-	if _, err := store.LoadLatestCandidateCanaryResult(ctx, otherCandidate, now); !errors.Is(err, ErrCandidateCanaryUnavailable) {
-		t.Fatalf("cross-candidate lookup err=%v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(store.LoadLatestCandidateCanaryResult(ctx, otherCandidate, now)), ErrCandidateCanaryUnavailable, "cross-candidate lookup err")
 	mustNoErr(t, store.PruneExpiredCandidateCanaryResults(ctx, candidate.GroupID, now.Add(31*time.Second)))
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, object.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("expired result remains: %v", err)
@@ -228,9 +223,7 @@ func TestAuthorityStoreKeepsGroupsImmutableAndCASIsolated(t *testing.T) {
 	testkit.WantErr(t, testkit.Err2(store.PutCandidate(ctx, verified, uid, "stale")), "stale candidate resourceVersion CAS was accepted")
 	crossGroup := verified
 	crossGroup.GroupID = b.GroupID
-	if _, _, err := store.PutCandidate(ctx, crossGroup, uid, rv); err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("cross-group candidate CAS was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err2(store.PutCandidate(ctx, crossGroup, uid, rv)), "not found", "cross-group candidate CAS was accepted")
 }
 
 func TestCurrentAuthorityCASRequiresExactPreviousAndSlotSwitch(t *testing.T) {
@@ -355,9 +348,7 @@ func TestAuthorityTransitionJournalAdvancesImmutablePhasesAndDeletesByCAS(t *tes
 	}
 	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps(namespace).Create(ctx, repair, metav1.CreateOptions{})), "repair could not claim the settled group")
 	testkit.Require(t, store.CreateTransitionJournal(ctx, prepared) != nil, "ordinary transition overwrote the repair claim")
-	if err := RequireNoFrontRepair(ctx, client, namespace, candidate.GroupID); !errors.Is(err, ErrFrontRepairInProgress) {
-		t.Fatalf("ordinary writer did not see the repair claim: %v", err)
-	}
+	testkit.ErrIs(t, RequireNoFrontRepair(ctx, client, namespace, candidate.GroupID), ErrFrontRepairInProgress, "ordinary writer did not see the repair claim")
 }
 
 func TestExpiredCanaryReferencedByActiveJournalIsNotPruned(t *testing.T) {

@@ -36,13 +36,10 @@ func TestPGAppCPUResizeFencesObservedBaselineAndPreservesVerifiedTarget(t *testi
 				mustNoErr(t, err)
 				mock.ExpectBegin()
 				mock.ExpectQuery(`(?s)FROM fugue_apps.*WHERE id = \$1.*FOR UPDATE`).WithArgs(appID).
-					WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).
-						AddRow(appID, "tenant_cpu", "project_cpu", "service", "", []byte("null"), []byte("null"), encoded, []byte(`{"phase":"ready","current_replicas":1}`), now, now))
+					WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(appID, "tenant_cpu", "project_cpu", "service", "", []byte("null"), []byte("null"), encoded, []byte(`{"phase":"ready","current_replicas":1}`), now, now))
 				expectPGLifecycleAppHydration(mock, appID)
 				expectPGManagedPostgresExclusiveMutation(mock, appID, "", false)
-				mock.ExpectQuery(regexp.QuoteMeta(`SELECT EXISTS(SELECT 1 FROM fugue_operations WHERE app_id=$1 AND type IN ($2,$3,$4) AND status IN ('pending','running','waiting-agent'))`)).
-					WithArgs(appID, model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize).
-					WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(active))
+				mock.ExpectQuery(regexp.QuoteMeta(`SELECT EXISTS(SELECT 1 FROM fugue_operations WHERE app_id=$1 AND type IN ($2,$3,$4) AND status IN ('pending','running','waiting-agent'))`)).WithArgs(appID, model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(active))
 				if active {
 					mock.ExpectRollback()
 				} else {

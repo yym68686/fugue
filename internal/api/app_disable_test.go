@@ -93,13 +93,7 @@ func cacheDisableAppObservation(t *testing.T, server *Server, app model.App, phy
 		ClusterID:   clusterID,
 		RefreshedAt: observedAt,
 		ExpiresAt:   time.Now().UTC().Add(time.Minute),
-		Evidence: managedAppRuntimeEvidence{
-			AppObservationKey:       managedAppRuntimeEvidenceObservationKey(app),
-			NamespacePresent:        &namespacePresent,
-			PhysicalReplicas:        intPointerForDisableAppTest(physical),
-			PhysicalDesiredReplicas: intPointerForDisableAppTest(physicalDesired),
-			EvidenceSources:         []string{runtime.AppObservationSourceKubernetesAPI},
-		},
+		Evidence:    managedAppRuntimeEvidence{AppObservationKey: managedAppRuntimeEvidenceObservationKey(app), NamespacePresent: &namespacePresent, PhysicalReplicas: intPointerForDisableAppTest(physical), PhysicalDesiredReplicas: intPointerForDisableAppTest(physicalDesired), EvidenceSources: []string{runtime.AppObservationSourceKubernetesAPI}},
 	})
 }
 
@@ -119,11 +113,7 @@ func TestContinuityDoesNotRequireReadyEndpointForStoppedApp(t *testing.T) {
 		yes, no := true, false
 		entry.Evidence.ServicePresent, entry.Evidence.EndpointPresent = &yes, &yes
 		entry.Evidence.EndpointReady = &no
-		server.managedAppStatusCache.SetList(managedAppStatusListData{
-			Items:    map[string]runtime.ManagedAppObject{app.ID: entry.Managed},
-			Evidence: map[string]managedAppRuntimeEvidence{app.ID: entry.Evidence},
-			OK:       true, ClusterID: "cluster-test", RefreshedAt: now, ExpiresAt: now.Add(time.Minute),
-		})
+		server.managedAppStatusCache.SetList(managedAppStatusListData{Items: map[string]runtime.ManagedAppObject{app.ID: entry.Managed}, Evidence: map[string]managedAppRuntimeEvidence{app.ID: entry.Evidence}, OK: true, ClusterID: "cluster-test", RefreshedAt: now, ExpiresAt: now.Add(time.Minute)})
 		statuses := testkit.Must(server.buildRuntimeContinuityStatuses())(t)
 		testkit.Requiref(t, len(statuses) == 1, "expected one status, got %d", len(statuses))
 		hasEndpointBlocker := strings.Contains(strings.Join(statuses[0].Blockers, ";"), "endpoint not ready")

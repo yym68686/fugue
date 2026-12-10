@@ -70,8 +70,7 @@ exit %d
 				return
 			}
 			var exit *exec.ExitError
-			testkit.Requiref(t, !(!errors.As(err, &exit) || exit.ExitCode() != tc.wantExit || strings.Contains(string(output), "/var/lib/fixture") ||
-				(tc.lock != 0 && !strings.Contains(string(output), "another disk scan is already running"))), "got exit=%v output=%q, want status %d and no path rows", err, output, tc.wantExit)
+			testkit.Requiref(t, !(!errors.As(err, &exit) || exit.ExitCode() != tc.wantExit || strings.Contains(string(output), "/var/lib/fixture") || (tc.lock != 0 && !strings.Contains(string(output), "another disk scan is already running"))), "got exit=%v output=%q, want status %d and no path rows", err, output, tc.wantExit)
 		})
 	}
 }

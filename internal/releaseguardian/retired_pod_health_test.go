@@ -27,11 +27,8 @@ func TestDaemonSetHealthSeparatesRetiredPlacementWithoutIgnoringRequiredPods(t *
 			}
 			workload := &appsv1.DaemonSet{
 				ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "system", UID: "workload-uid", Generation: 1, Annotations: map[string]string{"fugue.pro/production-config-sha": testSHA}},
-				Spec: appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "worker"}}, Template: corev1.PodTemplateSpec{
-					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "worker"}, Annotations: map[string]string{"fugue.pro/oci-revision": testSHA}},
-					Spec:       corev1.PodSpec{NodeSelector: map[string]string{"pool": "enabled"}, Containers: []corev1.Container{{Name: "worker", Image: image}}},
-				}},
-				Status: appsv1.DaemonSetStatus{ObservedGeneration: 1, DesiredNumberScheduled: 1, CurrentNumberScheduled: 1, UpdatedNumberScheduled: 1, NumberReady: 1, NumberAvailable: 1},
+				Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "worker"}}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "worker"}, Annotations: map[string]string{"fugue.pro/oci-revision": testSHA}}, Spec: corev1.PodSpec{NodeSelector: map[string]string{"pool": "enabled"}, Containers: []corev1.Container{{Name: "worker", Image: image}}}}},
+				Status:     appsv1.DaemonSetStatus{ObservedGeneration: 1, DesiredNumberScheduled: 1, CurrentNumberScheduled: 1, UpdatedNumberScheduled: 1, NumberReady: 1, NumberAvailable: 1},
 			}
 			ready := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "ready", Namespace: "system", UID: "ready-uid", Labels: map[string]string{"app": "worker"}},
 				Spec: corev1.PodSpec{NodeName: "current-node"}, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "worker", ImageID: image, Ready: true}}}}

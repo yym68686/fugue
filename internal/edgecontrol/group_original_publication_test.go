@@ -117,8 +117,7 @@ func TestGroupOriginalPublicationSecondaryCannotRescueRevokedIssuance(t *testing
 	body = bundleauth.SignEdgeRouteBundleWithKeyring(body, bundleauth.NewKeyring(oldKey, "old-key", newKey, "new-key", nil), time.Hour)
 	current := bundleauth.NewKeyring(newKey, "new-key", oldKey, "old-key", []string{"old-key"})
 	mustNoErr(t, bundleauth.VerifyEdgeRouteBundleWithKeyring(body, current, now))
-	policy := groupBundleSigningKey{GroupID: group, generation: 9, PrimaryKeyID: "new-key", PrimaryKey: base64.RawURLEncoding.EncodeToString([]byte(newKey)),
-		PreviousKeyID: "old-key", PreviousKey: base64.RawURLEncoding.EncodeToString([]byte(oldKey)), RevokedKeyIDs: []string{"old-key"}}
+	policy := groupBundleSigningKey{GroupID: group, generation: 9, PrimaryKeyID: "new-key", PrimaryKey: base64.RawURLEncoding.EncodeToString([]byte(newKey)), PreviousKeyID: "old-key", PreviousKey: base64.RawURLEncoding.EncodeToString([]byte(oldKey)), RevokedKeyIDs: []string{"old-key"}}
 	testkit.Require(t, !verifyGroupOriginalIssuance(group, body, policy), "new secondary signature authenticated revoked original issuance")
 	policy.RevokedKeyIDs = nil
 	testkit.Require(t, verifyGroupOriginalIssuance(group, body, policy), "still-trusted previous original signature was rejected")
@@ -127,9 +126,7 @@ func TestGroupOriginalPublicationSecondaryCannotRescueRevokedIssuance(t *testing
 
 func TestGroupOriginalPublicationInheritsRecoveryEpochAfterNativeRefresh(t *testing.T) {
 	s, signer, group, keyDir, now := publicationInputFixture(t, false)
-	if _, err := (GroupAuthorityPublisher{Store: s, Signer: signer}).RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err((GroupAuthorityPublisher{Store: s, Signer: signer}).RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour))))
 	state, _ := s.readGroupState(s.groupStatePath(group), group)
 	inventory := *state.Inventory
 	inventory.Sequence++

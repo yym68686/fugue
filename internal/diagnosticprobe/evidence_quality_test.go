@@ -88,12 +88,7 @@ func TestProcessFaultWindowExcludesReusedAndRegressedCounters(t *testing.T) {
 		return livediagnostics.Evidence{Source: source, ObservedAt: at, Data: data}
 	}
 	before := []processFact{{PID: 1, StartTicks: "10", UserTicks: 10, MinorFaults: 100, MajorFaults: 20}, {PID: 2, StartTicks: "20", UserTicks: 10, MinorFaults: 100, MajorFaults: 20}, {PID: 3, StartTicks: "30", UserTicks: 10, MinorFaults: 100, MajorFaults: 20}}
-	after := []processFact{
-		{PID: 1, StartTicks: "10", UserTicks: 20, MinorFaults: 150, MajorFaults: 23},
-		{PID: 2, StartTicks: "21", UserTicks: 30, MinorFaults: 150, MajorFaults: 23},
-		{PID: 3, StartTicks: "30", UserTicks: 30, MinorFaults: 150, MajorFaults: 19},
-		{PID: 4, StartTicks: "40", UserTicks: 30, MinorFaults: 150, MajorFaults: 23},
-	}
+	after := []processFact{{PID: 1, StartTicks: "10", UserTicks: 20, MinorFaults: 150, MajorFaults: 23}, {PID: 2, StartTicks: "21", UserTicks: 30, MinorFaults: 150, MajorFaults: 23}, {PID: 3, StartTicks: "30", UserTicks: 30, MinorFaults: 150, MajorFaults: 19}, {PID: 4, StartTicks: "40", UserTicks: 30, MinorFaults: 150, MajorFaults: 23}}
 	report := livediagnostics.ProbeReport{Evidence: []livediagnostics.Evidence{
 		encode("node-snapshot", start, nodeWindow{Sources: map[string]string{"sys/kernel/random/boot_id": "same", "stat": "cpu 100 0 0 100 0 0 0 0\ncpu0 0\n"}}),
 		encode("process-scheduling", start, processWindow{Processes: before}),

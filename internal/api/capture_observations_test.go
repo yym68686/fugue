@@ -34,8 +34,7 @@ func TestAgentPublicationRecheckDoesNotFabricateObservedBinding(t *testing.T) {
 		errorClass string
 	}{{true, context.Canceled, "selection_read_error", "canceled"}, {false, nil, "selection_missing", ""}} {
 		event := agentPublicationRecheckFailure("edge-a", source, source.parent, source.release, tc.found, tc.err)
-		testkit.Require(t, !(event.Stage != "cell_publication_changed" || event.Rejection != tc.rejection || event.ErrorClass != tc.errorClass ||
-			event.Publication == nil || event.Publication.Observed != nil || event.Publication.Expected.FencingToken != 9), "incorrect unsuccessful selection receipt", event)
+		testkit.Require(t, !(event.Stage != "cell_publication_changed" || event.Rejection != tc.rejection || event.ErrorClass != tc.errorClass || event.Publication == nil || event.Publication.Observed != nil || event.Publication.Expected.FencingToken != 9), "incorrect unsuccessful selection receipt", event)
 		raw, err := json.Marshal(event)
 		testkit.Require(t, !(err != nil || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), captureIdentityHash(source.parent.ContentHash))), "selection receipt leaked raw input or lost the exact digest fingerprint", string(raw), err)
 	}
@@ -44,11 +43,8 @@ func TestAgentPublicationRecheckDoesNotFabricateObservedBinding(t *testing.T) {
 func TestDNSCaptureFailuresSurviveSuccessfulReadsWithDetachedBoundedEvidence(t *testing.T) {
 	s := &Server{}
 	now := time.Now().UTC()
-	a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "private-expectation", ReleaseSetID: "private-parent",
-		ArtifactReleaseID: "private-release", ArtifactID: "private-artifact", ReleaseChannel: "full", Revision: 8,
-		GenerationSequence: 20, FencingToken: 7, HeartbeatDeadline: now.Add(time.Minute), ConvergenceDeadline: now.Add(2 * time.Minute)}
-	fact := model.PlatformConsumerInstance{ExpectedConsumerSetID: "private-old-expectation", ReleaseSetID: a.ReleaseSetID,
-		GenerationSequence: 19, FencingToken: 6, LastHeartbeatAt: now, CredentialID: "private-credential", Nonce: "private-nonce", LastError: "private-error"}
+	a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "private-expectation", ReleaseSetID: "private-parent", ArtifactReleaseID: "private-release", ArtifactID: "private-artifact", ReleaseChannel: "full", Revision: 8, GenerationSequence: 20, FencingToken: 7, HeartbeatDeadline: now.Add(time.Minute), ConvergenceDeadline: now.Add(2 * time.Minute)}
+	fact := model.PlatformConsumerInstance{ExpectedConsumerSetID: "private-old-expectation", ReleaseSetID: a.ReleaseSetID, GenerationSequence: 19, FencingToken: 6, LastHeartbeatAt: now, CredentialID: "private-credential", Nonce: "private-nonce", LastError: "private-error"}
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Add(1)
@@ -78,8 +74,7 @@ func TestDNSCaptureFailuresSurviveSuccessfulReadsWithDetachedBoundedEvidence(t *
 	testkit.Require(t, !(failures["total"] != uint64(4*dnsCaptureFailureLimit) || failures["evicted"] != uint64(3*dnsCaptureFailureLimit) || len(rows) != dnsCaptureFailureLimit), "DNS failure retention lost accounting or bounds", failures)
 	for _, row := range rows {
 		pair := row.Events[0].DNSAuthority
-		testkit.Require(t, !(pair.Expected != captureDNSAssignmentReference(a) || pair.Heartbeat.ExpectedSetHash != captureIdentityHash(fact.ExpectedConsumerSetID) ||
-			pair.Heartbeat.FencingToken != 6 || !pair.Heartbeat.LastHeartbeatAt.Equal(now) || pair.Snapshot == nil || pair.Snapshot.FencingToken != 6), "failed comparison evidence changed after capture", pair)
+		testkit.Require(t, !(pair.Expected != captureDNSAssignmentReference(a) || pair.Heartbeat.ExpectedSetHash != captureIdentityHash(fact.ExpectedConsumerSetID) || pair.Heartbeat.FencingToken != 6 || !pair.Heartbeat.LastHeartbeatAt.Equal(now) || pair.Snapshot == nil || pair.Snapshot.FencingToken != 6), "failed comparison evidence changed after capture", pair)
 	}
 	for _, row := range snapshot["receipts"].([]captureReceipt) {
 		testkit.Require(t, row.ErrorClass == "", "successful reads failed to exercise ordinary-ring eviction")
@@ -103,8 +98,7 @@ func TestCaptureReceiptsBoundedDetachedAndConcurrent(t *testing.T) {
 				ctx, trace := s.beginCaptureTrace(context.Background(), "agent-request")
 				for range captureEventLimit + 2 {
 					capacity := &captureCapacity{NodeUID: strings.Repeat("x", 129), CPUNanoCores: 123}
-					publication := &capturePublicationPair{Expected: capturePublicationReference("expected-set", "expected-route", "expected-release", "full", 9),
-						Observed: &capturePublication{ReleaseHash: captureIdentityHash("observed-release"), Channel: "gray", FencingToken: 8}}
+					publication := &capturePublicationPair{Expected: capturePublicationReference("expected-set", "expected-route", "expected-release", "full", 9), Observed: &capturePublication{ReleaseHash: captureIdentityHash("observed-release"), Channel: "gray", FencingToken: 8}}
 					observeCapture(ctx, captureEvent{Stage: "synthetic", Node: strings.Repeat("n", 254), Capacity: capacity, Publication: publication})
 					capacity.CPUNanoCores = 999
 					publication.Expected.FencingToken, publication.Observed.FencingToken = 999, 999
@@ -183,9 +177,7 @@ func TestAgentRejectedProofRetainsSameReadPublicationPairWithoutChangingDecision
 					continue
 				}
 				observed := event.Publication.Observed
-				testkit.Require(t, !(observed == nil || observed.ReleaseSetHash != captureIdentityHash("private-set-identity") ||
-					observed.RouteArtifactHash != captureIdentityHash("private-route-identity") || observed.ReleaseHash != captureIdentityHash("private-release-identity") ||
-					observed.Channel != "full" || observed.FencingToken != 123), "observed evidence is not the rejected proof", observed)
+				testkit.Require(t, !(observed == nil || observed.ReleaseSetHash != captureIdentityHash("private-set-identity") || observed.RouteArtifactHash != captureIdentityHash("private-route-identity") || observed.ReleaseHash != captureIdentityHash("private-release-identity") || observed.Channel != "full" || observed.FencingToken != 123), "observed evidence is not the rejected proof", observed)
 			}
 			testkit.Require(t, !(scenario == "ok" && rejected != 0 || scenario != "ok" && rejected == 0), "rejection evidence coverage changed", rejected)
 			raw, _ := json.Marshal(rows)
@@ -249,8 +241,7 @@ func TestCapacityReceiptIncludesOriginalSampleAndUnchangedRejection(t *testing.T
 	s.finishCaptureTrace(trace, "capacity", err, 0, 1)
 	rows := captureReceipts(t, s)
 	event := rows[0].Events[0]
-	testkit.Require(t, !(err == nil || event.Stage != "agent-capacity-pressure" || event.Node != "edge-a" || event.Capacity.CPUNanoCores != 1_900_000_000 ||
-		event.Capacity.CPUMilliCores != 2000 || event.Capacity.MaxCPUPercent != 85 || !event.Capacity.CPUTime.Equal(now.Add(-2*time.Second)) || !event.Capacity.ValidUntil.Equal(now.Add(115*time.Second))), "rejection lost authenticated original capacity", err, event)
+	testkit.Require(t, !(err == nil || event.Stage != "agent-capacity-pressure" || event.Node != "edge-a" || event.Capacity.CPUNanoCores != 1_900_000_000 || event.Capacity.CPUMilliCores != 2000 || event.Capacity.MaxCPUPercent != 85 || !event.Capacity.CPUTime.Equal(now.Add(-2*time.Second)) || !event.Capacity.ValidUntil.Equal(now.Add(115*time.Second))), "rejection lost authenticated original capacity", err, event)
 }
 
 func TestDNSObservationReadFailurePreservesSafeStageWithoutBody(t *testing.T) {

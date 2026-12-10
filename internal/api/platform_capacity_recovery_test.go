@@ -137,12 +137,7 @@ func TestCapacityRecoveryRoundRequiresBothSignaturesFullElapsedAndPhysicalIdenti
 			e, reason := s.evaluateCapacityRound(h, "edge-b", report, code, time.Now().UTC())
 			testkit.Require(t, (e != nil && reason == "capacity_verified") == (scenario == "valid" || scenario == "bounded_clock_skew"), scenario, e, reason)
 			testkit.Require(t, !(e != nil && e.ElapsedMilliseconds != 2000), "used body-only time for capacity", e)
-			want := map[string]string{
-				"valid": "capacity_verified", "held_slow_headers": "capacity_below_policy",
-				"reference_slow_headers": "reference_unavailable", "reference_failed": "reference_unavailable",
-				"subject_failed": "capacity_unavailable", "subject_rejected": "capacity_unavailable",
-				"subject_slow_reference_rejected": "reference_unavailable",
-			}[scenario]
+			want := map[string]string{"valid": "capacity_verified", "held_slow_headers": "capacity_below_policy", "reference_slow_headers": "reference_unavailable", "reference_failed": "reference_unavailable", "subject_failed": "capacity_unavailable", "subject_rejected": "capacity_unavailable", "subject_slow_reference_rejected": "reference_unavailable"}[scenario]
 			testkit.Requiref(t, !(want != "" && reason != want), "capacity classification: got %s, want %s", reason, want)
 		})
 	}
@@ -155,9 +150,7 @@ func TestCapacityRecoveryPersistsSignedRoundBeforeAdmittingAndRejectsCodeChange(
 			code := testCapacityCode()
 			now := time.Now().UTC()
 			previous := platformproducer.OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(h), LastAttempt: now.Add(-6 * time.Minute), LastSuccess: now.Add(-6 * time.Minute), FirstSuccess: now.Add(-12 * time.Minute), ProofValidUntil: now.Add(time.Hour), Successes: 2, Capacity: &platformproducer.CapacityRecoveryEvidence{CheckedAt: now.Add(-6 * time.Minute), ReportDigest: "sha256:" + strings.Repeat("b", 64), ReferenceEdgeID: "edge-b", Bytes: 1 << 20, ElapsedMilliseconds: 2000, BytesPerSecond: 524288, Code: code, RouteDigest: "sha256:" + strings.Repeat("a", 64)}}
-			if _, err := s.store.UpdateObservationCheckpoint(context.Background(), platformproducer.OfflineRecoveryKey(h), func([]byte) ([]byte, error) { return json.Marshal(previous) }); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.store.UpdateObservationCheckpoint(context.Background(), platformproducer.OfflineRecoveryKey(h), func([]byte) ([]byte, error) { return json.Marshal(previous) })))
 			calls, measureCalls := 0, 0
 			s.offlineCapacityCode = func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) {
 				calls++

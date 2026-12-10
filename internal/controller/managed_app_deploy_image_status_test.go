@@ -43,9 +43,7 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 		}
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: managed.Metadata.Namespace}
-	if err := patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); !errors.Is(err, cause) {
-		t.Fatalf("expected original image guard error, got %v", err)
-	}
+	testkit.ErrIs(t, patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause), cause, "expected original image guard error")
 	testkit.Requiref(t, patched.ReadyReplicas == app.Spec.Replicas, "expected live verified replicas %d, got %d", app.Spec.Replicas, patched.ReadyReplicas)
 	testkit.Requiref(t, !(patched.CurrentReleaseKey != managed.Status.CurrentReleaseKey || patched.CurrentReleaseStartedAt != managed.Status.CurrentReleaseStartedAt || patched.CurrentReleaseReadyAt != managed.Status.CurrentReleaseReadyAt || patched.PendingReleaseKey != managed.Status.PendingReleaseKey || patched.PendingReleaseStartedAt != managed.Status.PendingReleaseStartedAt), "image preflight failure lost release state: %+v", patched)
 	testkit.Requiref(t, !(len(patched.BackingServices) != 1 || !managedAppConditionTrue(patched.Conditions, managedAppDeployImageBlockedConditionType)), "image preflight failure lost serving evidence: %+v", patched)
@@ -111,9 +109,7 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 				}
 			})
 			client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: managed.Metadata.Namespace}
-			if err := patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); !errors.Is(err, cause) {
-				t.Fatalf("expected original image guard error, got %v", err)
-			}
+			testkit.ErrIs(t, patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause), cause, "expected original image guard error")
 			testkit.Requiref(t, !(patchCount != 1 || patched.ReadyReplicas != 0), "expected stale serving signal to be withdrawn, got patches=%d status=%+v", patchCount, patched)
 		})
 	}

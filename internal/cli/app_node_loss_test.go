@@ -19,9 +19,7 @@ func TestAppNodeLossSetRequiresExplicitPolicyAndDoesNotEnableHA(t *testing.T) {
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_example":
 			patches++
 			var body map[string]json.RawMessage
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			var policy struct {
 				Mode    string `json:"mode"`
 				Seconds *int64 `json:"toleration_seconds"`

@@ -37,9 +37,7 @@ func TestAdminOrphanManifestAdoptionUsesBothPreviewVersions(t *testing.T) {
 				calls++
 				testkit.Checkf(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/admin/storage/orphan-manifests/adopt"), "unexpected request %s %s", r.Method, r.URL)
 				var body map[string]any
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-					t.Error(err)
-				}
+				testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 				execute, _ := body["execute"].(bool)
 				testkit.Check(t, !(calls == 1 && execute), "first request must preview")
 				testkit.Check(t, !(calls == 2 && (!execute || body["expected_etag"] != "manifest-version" || body["expected_config_etag"] != "config-version")), "execution omitted preview identity")
@@ -90,9 +88,7 @@ func TestAdminOrphanManifestCleanupPreviewsAndRechecksBeforeDelete(t *testing.T)
 					Execute      bool   `json:"execute"`
 					ExpectedETag string `json:"expected_etag"`
 				}
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-					t.Errorf("decode request: %v", err)
-				}
+				testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&req), "decode request")
 				testkit.Checkf(t, !(req.RunID != "backup_run_1" || req.ObjectKey != "backup-root/control-plane/backup_run_1/manifest.json"), "unexpected cleanup request: %+v", req)
 				testkit.Check(t, !(requests == 1 && req.Execute), "first call must be a preview")
 				testkit.Check(t, !(requests == 2 && !req.Execute), "second call must request server-side execution")

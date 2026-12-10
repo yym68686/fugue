@@ -31,12 +31,7 @@ func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const primary = "synthetic-primary"
 	const previous = "synthetic-previous"
-	unsigned := model.DiscoveryBundle{
-		SchemaVersion: "1.0", Issuer: "test-issuer", Generation: "test-generation",
-		GeneratedAt: now, ValidUntil: now.Add(time.Hour), KeyID: "active",
-		APIEndpoints: []model.DiscoveryEndpoint{{Name: "public", URL: "https://api.example.test"}},
-		Kubernetes:   []model.DiscoveryKubernetesEndpoint{{Name: "cluster-join", Server: "https://cluster.example.test", CAHash: "test-hash"}},
-	}
+	unsigned := model.DiscoveryBundle{SchemaVersion: "1.0", Issuer: "test-issuer", Generation: "test-generation", GeneratedAt: now, ValidUntil: now.Add(time.Hour), KeyID: "active", APIEndpoints: []model.DiscoveryEndpoint{{Name: "public", URL: "https://api.example.test"}}, Kubernetes: []model.DiscoveryKubernetesEndpoint{{Name: "cluster-join", Server: "https://cluster.example.test", CAHash: "test-hash"}}}
 	signed := unsigned
 	signed.Signature = signInstallerDiscoveryFixture(t, unsigned, "active", primary)
 	signed.Signatures = []model.BundleSignature{{KeyID: "retiring", Signature: signInstallerDiscoveryFixture(t, unsigned, "retiring", previous), ValidUntil: unsigned.ValidUntil}}
@@ -60,14 +55,7 @@ func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
 					mustNoErr(t, err)
 					mustNoErr(t, os.WriteFile(path, data, 0600))
 					cmd := exec.Command("bash", "-eu", "-c", start+body+"\n}\nrender_discovery_env \"$1\"\n", "bash", path)
-					cmd.Env = []string{
-						"PATH=" + os.Getenv("PATH"),
-						"FUGUE_BUNDLE_SIGNING_KEY=" + tc.key,
-						"FUGUE_BUNDLE_SIGNING_KEY_ID=active",
-						"FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY=" + previous,
-						"FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY_ID=retiring",
-						"FUGUE_BUNDLE_REVOKED_KEY_IDS=" + tc.revoked,
-					}
+					cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "FUGUE_BUNDLE_SIGNING_KEY=" + tc.key, "FUGUE_BUNDLE_SIGNING_KEY_ID=active", "FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY=" + previous, "FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY_ID=retiring", "FUGUE_BUNDLE_REVOKED_KEY_IDS=" + tc.revoked}
 					out, err := cmd.CombinedOutput()
 					if !tc.wantOK {
 						testkit.Requiref(t, !(err == nil || !strings.Contains(string(out), "signature verification failed") || strings.Contains(string(out), "FUGUE_DISCOVERY_GENERATION=")), "expected rejection without emitted state: %v %s", err, out)

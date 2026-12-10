@@ -3,7 +3,6 @@ package releaseflow
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -111,9 +110,7 @@ CREATE TRIGGER fail_traffic_update BEFORE UPDATE ON fugue_app_traffic_policies F
 		}},
 	} {
 		t.Run(command.name, func(t *testing.T) {
-			if _, err := command.run(); err == nil || !strings.Contains(err.Error(), "fixture rejects traffic update") {
-				t.Fatalf("traffic write must fail after release changes: %v", err)
-			}
+			testkit.ErrContains(t, testkit.Err(command.run()), "fixture rejects traffic update", "traffic write must fail after release changes")
 			gotPolicy, err := state.GetAppTrafficPolicy(app.TenantID, false, app.ID)
 			testkit.Requiref(t, !(err != nil || gotPolicy.StableReleaseID != policy.StableReleaseID || gotPolicy.CandidateReleaseID != ""), "traffic policy changed: %+v %v", gotPolicy, err)
 			gotCandidate, err := state.GetAppRelease(app.TenantID, false, candidate.ID)
@@ -136,15 +133,11 @@ func TestReleaseAbortRejectsStaleCandidateAndPreservesActiveTraffic(t *testing.T
 	}
 	stale, active := create(), create()
 	testkit.NoErr(t, testkit.Err(service.PromoteRelease(t.Context(), actor, app, active, 25)))
-	if _, err := service.AbortRelease(t.Context(), actor, app, stale, true, "stale abort"); !errors.Is(err, storecontract.ErrConflict) {
-		t.Fatalf("unexpected stale abort outcome: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(service.AbortRelease(t.Context(), actor, app, stale, true, "stale abort")), storecontract.ErrConflict, "unexpected stale abort outcome")
 	got, err := state.GetAppTrafficPolicy(app.TenantID, false, app.ID)
 	testkit.Requiref(t, !(err != nil || got.CandidateReleaseID != active.ID || got.CandidateWeight != 25), "stale abort changed active traffic: %+v %v", got, err)
 	testkit.NoErr(t, testkit.Err(service.PromoteRelease(t.Context(), actor, app, active, 100)))
-	if _, err := service.AbortRelease(t.Context(), actor, app, active, true, "late abort"); !errors.Is(err, storecontract.ErrConflict) {
-		t.Fatalf("unexpected abort outcome after promotion: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(service.AbortRelease(t.Context(), actor, app, active, true, "late abort")), storecontract.ErrConflict, "unexpected abort outcome after promotion")
 	stable, err := state.GetAppRelease(app.TenantID, false, active.ID)
 	testkit.Requiref(t, !(err != nil || stable.Role != model.AppReleaseRoleStable || stable.Status != model.AppReleaseStatusServing), "late abort changed stable release: %+v %v", stable, err)
 }
@@ -256,9 +249,7 @@ func TestRolloutReadinessResultError(t *testing.T) {
 	ready := RolloutReadinessResult{Ready: true, Message: "ok"}
 	testkit.NoErr(t, ready.Error(), "expected ready result to have no error")
 	failed := RolloutReadinessResult{Ready: false, Phase: "pod_failure", Message: "image pull failed"}
-	if err := failed.Error(); err == nil || !strings.Contains(err.Error(), "image pull failed") {
-		t.Fatalf("expected failed result error, got %v", err)
-	}
+	testkit.ErrContains(t, failed.Error(), "image pull failed", "expected failed result error")
 }
 
 type staticMetricsQuerier struct {

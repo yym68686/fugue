@@ -194,7 +194,5 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 		t.Fatalf("backup queue changed: %q, %v", status, err)
 	}
 	// The migration cannot silently adopt unrecognized runtime grants.
-	if err := MigrateWorkspaceMaintenanceQueue(ctx, migratorDSN.String()); err == nil || !strings.Contains(err.Error(), "unexpected workspace maintenance standby objects or privileges") {
-		t.Fatalf("expected an ACL refusal, got %v", err)
-	}
+	testkit.ErrContains(t, MigrateWorkspaceMaintenanceQueue(ctx, migratorDSN.String()), "unexpected workspace maintenance standby objects or privileges", "expected an ACL refusal")
 }

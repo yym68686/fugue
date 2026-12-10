@@ -28,12 +28,8 @@ func TestEnvelopeRejectsCorruptionAndExpiry(t *testing.T) {
 	body, err := json.Marshal(envelope)
 	testkit.NoErrf(t, err, "marshal envelope: %v", err)
 	corrupt := strings.Replace(string(body), `"records":[]`, `"records":[1]`, 1)
-	if _, err := DecodeEnvelope([]byte(corrupt), ReadEnvelopeOptions{Now: now}); err == nil || !strings.Contains(err.Error(), "content hash mismatch") {
-		t.Fatalf("expected content hash mismatch, got %v", err)
-	}
-	if _, err := DecodeEnvelope(body, ReadEnvelopeOptions{Now: now.Add(2 * time.Minute)}); err == nil || !strings.Contains(err.Error(), "expired") {
-		t.Fatalf("expected expired envelope, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(DecodeEnvelope([]byte(corrupt), ReadEnvelopeOptions{Now: now})), "content hash mismatch", "expected content hash mismatch")
+	testkit.ErrContains(t, testkit.Err(DecodeEnvelope(body, ReadEnvelopeOptions{Now: now.Add(2 * time.Minute)})), "expired", "expected expired envelope")
 }
 
 func TestEnvelopeSignatureHook(t *testing.T) {
@@ -42,9 +38,7 @@ func TestEnvelopeSignatureHook(t *testing.T) {
 	testkit.NoErrf(t, err, "new envelope: %v", err)
 	body, err := json.Marshal(envelope)
 	testkit.NoErrf(t, err, "marshal envelope: %v", err)
-	if _, err := DecodeEnvelope(body, ReadEnvelopeOptions{Now: now, RequireSignature: true}); err == nil || !strings.Contains(err.Error(), "signature is required") {
-		t.Fatalf("expected signature requirement error, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(DecodeEnvelope(body, ReadEnvelopeOptions{Now: now, RequireSignature: true})), "signature is required", "expected signature requirement error")
 	called := false
 	testkit.NoErr(t, testkit.Err(DecodeEnvelope(body, ReadEnvelopeOptions{Now: now, VerifySignature: func(Envelope) error {
 		called = true

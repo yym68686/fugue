@@ -60,10 +60,7 @@ func TestImageMigrationAcceptsOnlyCompletedServingColdTarget(t *testing.T) {
 				svc.Spec.Selector[cloudNativePGClusterLabel] = source
 			}
 			ready, serving, terminating := true, true, false
-			slice := discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{
-				Name: "postgres-stable-abc", Namespace: namespace, Labels: map[string]string{discoveryv1.LabelServiceName: endpoint},
-				OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: endpoint, UID: svc.UID}},
-			}, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{podIP}, Conditions: discoveryv1.EndpointConditions{Ready: &ready, Serving: &serving, Terminating: &terminating}, TargetRef: &corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Namespace: namespace, Name: podName, UID: podUID}}}}
+			slice := discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "postgres-stable-abc", Namespace: namespace, Labels: map[string]string{discoveryv1.LabelServiceName: endpoint}, OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: endpoint, UID: svc.UID}}}, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{podIP}, Conditions: discoveryv1.EndpointConditions{Ready: &ready, Serving: &serving, Terminating: &terminating}, TargetRef: &corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Namespace: namespace, Name: podName, UID: podUID}}}}
 			slices := discoveryv1.EndpointSliceList{Items: []discoveryv1.EndpointSlice{slice}}
 			switch scenario {
 			case "wrong-endpoint-pod":

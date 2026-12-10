@@ -24,9 +24,7 @@ func TestUnclaimedBackupExecutionQueueFiltersBeforeLimit(t *testing.T) {
 			t.Fatalf("limit %d: %v", limit, err)
 		}
 	}
-	if _, err := s.ListUnclaimedBackupExecutionIDs(context.Background(), time.Time{}, 1); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("missing due cutoff: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.ListUnclaimedBackupExecutionIDs(context.Background(), time.Time{}, 1)), ErrInvalidInput, "missing due cutoff")
 	mock.ExpectQuery(`(?s)SELECT id FROM fugue_backup_runs WHERE status = 'pending'.*trigger <> 'retry'.*lease_owner = ''.*locked_until IS NULL.*started_at IS NULL.*target_type <> \$1.*target_json->>'engine' IS DISTINCT FROM \$2.*next_retry_at <= \$3.*ORDER BY created_at, id LIMIT \$4`).WithArgs(model.BackupTargetControlPlaneDatabase, model.BackupEngineLonghornSnapshot, now.UTC(), 1).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("durably-requested"))
 	ids, err := s.ListUnclaimedBackupExecutionIDs(context.Background(), now, 1)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(ids, []string{"durably-requested"})), "unexpected initial queue: %v (%v)", ids, err)

@@ -148,9 +148,7 @@ func TestNodeLogInventoryUsesOneListForMultipleCycles(t *testing.T) {
 	})
 	for range 20 {
 		targets, inventory, ok := c.kubernetesLogTargets(ctx, "fixture=managed")
-		testkit.Require(t, !(!ok || inventory.matchedPods != 1 || len(targets) != 1 || targets[0].pod.UID != "first" ||
-			len(targets[0].pod.Spec.Containers[0].Env) != 0 ||
-			targets[0].pod.Labels[kubernetesLabelFugueTenantID] != "tenant" || targets[0].pod.Labels["discard"] != ""), "watch changed source coverage, identity, or retained unnecessary Pod metadata")
+		testkit.Require(t, !(!ok || inventory.matchedPods != 1 || len(targets) != 1 || targets[0].pod.UID != "first" || len(targets[0].pod.Spec.Containers[0].Env) != 0 || targets[0].pod.Labels[kubernetesLabelFugueTenantID] != "tenant" || targets[0].pod.Labels["discard"] != ""), "watch changed source coverage, identity, or retained unnecessary Pod metadata")
 	}
 	testkit.Requiref(t, !(lists.Load() != 1 || watches.Load() != 1), "cycles repeated discovery: lists=%d watches=%d", lists.Load(), watches.Load())
 	close(send)

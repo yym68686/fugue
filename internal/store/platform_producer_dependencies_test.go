@@ -81,9 +81,7 @@ func testProducerDependencyRefresh(t *testing.T, address string) {
 	}
 	t.Run("route writes fail before persistence", func(t *testing.T) {
 		f := dependencyFixture(t, address)
-		if _, err := f.release(); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(f.release()))
 		rule := f.policy.RoutePlacementTransition.Constraints[0].Source
 		policy := model.EdgeRoutePolicy{ID: rule.ID, Hostname: rule.Hostname, AppID: rule.AppID, TenantID: rule.TenantID, EdgeGroupID: rule.EdgeGroupID, RoutePolicy: rule.RoutePolicy, Enabled: rule.Enabled}
 		// The fixture pin is app-scoped; a normal tenant route projects explicit
@@ -168,9 +166,7 @@ func dnsDependencyFixture(t *testing.T, address string) reconfigurationFixture {
 	previousPin := pin
 	for i, a := range policies {
 		if a.ID == pin.ArtifactID {
-			if _, _, err := f.s.EnsurePlatformArtifact(a); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err2(f.s.EnsurePlatformArtifact(a)))
 			seedDNSRouteRelease(t, f.s, releases[i])
 			// The previous producer must reference a real, signed historical
 			// authority rather than a nonexistent placeholder. It is retained
@@ -188,9 +184,7 @@ func dnsDependencyFixture(t *testing.T, address string) reconfigurationFixture {
 			r.ID, r.ArtifactID, r.Generation = "previous-approved-release", previous.ID, previous.Generation
 			r.Status, r.Version = model.PlatformArtifactReleaseStatusSuperseded, 1
 			r.CreatedAt, r.UpdatedAt = r.ReleasedAt, r.ReleasedAt
-			if _, err := pgInsertPlatformArtifactRelease(t.Context(), f.s.db, r); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifactRelease(t.Context(), f.s.db, r)))
 			previousPin = model.PlatformPublicationPrecondition{ArtifactID: previous.ID, ContentHash: previous.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 		}
 	}
@@ -203,9 +197,7 @@ func dnsDependencyFixture(t *testing.T, address string) reconfigurationFixture {
 	mustNoErr(t, err)
 	compiled := celldns.Compile(t, req)
 	prepareCompiledInputPin(t, f.s, compiled)
-	if _, _, err := f.s.EnsurePlatformArtifact(compiled.PolicyArtifact); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(f.s.EnsurePlatformArtifact(compiled.PolicyArtifact)))
 	child, _, err := f.s.EnsurePlatformArtifact(compiled.DNSArtifact)
 	mustNoErr(t, err)
 	parent := platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{child.ID}, time.Now().UTC())

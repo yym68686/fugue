@@ -72,9 +72,7 @@ func TestProbeReferencesAndParametersArePinned(t *testing.T) {
 	for _, params := range []map[string]string{{}, {"resource": "secrets"}, {"resource": "pods", "image": "untrusted"}} {
 		testkit.WantErrf(t, testkit.Err2(c.Resolve(probe.ID, params)), "accepted unauthorized parameters: %v", params)
 	}
-	if _, _, err := c.Resolve(probe.ID+"@"+probe.Digest(), map[string]string{"resource": "pods"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(c.Resolve(probe.ID+"@"+probe.Digest(), map[string]string{"resource": "pods"})))
 }
 func TestProbeCapabilityProfilesCannotEscalateViaParameters(t *testing.T) {
 	c := VerifiedCatalog{Catalog: testProbeCatalog(), Digest: "catalog"}

@@ -37,8 +37,7 @@ func TestReleaseSetPostgresCommitWitness(t *testing.T) {
 		testkit.Requiref(t, len(rows) == 1, "want one committed publication, got %d", len(rows))
 		p := rows[0]
 		wantSet := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(r.ArtifactID)))
-		testkit.Require(t, !(p.ReleaseSetHash != wantSet || p.Channel != r.ReleaseChannel || p.FencingToken != r.FencingToken ||
-			p.CommitStarted.Before(r.ReleasedAt) || p.CommitReturned.Before(p.CommitStarted) || p.CommitReturned.After(returned)), "wrong committed publication receipt", p)
+		testkit.Require(t, !(p.ReleaseSetHash != wantSet || p.Channel != r.ReleaseChannel || p.FencingToken != r.FencingToken || p.CommitStarted.Before(r.ReleasedAt) || p.CommitReturned.Before(p.CommitStarted) || p.CommitReturned.After(returned)), "wrong committed publication receipt", p)
 		return p
 	}
 	check(f.release, time.Now()) // The later LKG verification must not count as a second commit witness.
@@ -99,19 +98,13 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 			waitBlocked(t)
 			switch scenario {
 			case "probe fails while queued":
-				if _, err := tx.Exec(`UPDATE fugue_platform_consumer_instances SET probe_status='failed' WHERE consumer_id=$1 AND artifact_kind=$2 AND scope_key=$3`, f.consumers[0].ConsumerID, f.consumers[0].ArtifactKind, scope); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_platform_consumer_instances SET probe_status='failed' WHERE consumer_id=$1 AND artifact_kind=$2 AND scope_key=$3`, f.consumers[0].ConsumerID, f.consumers[0].ArtifactKind, scope)))
 			case "expires while queued":
-				if _, err := tx.Exec(`UPDATE fugue_platform_consumer_instances SET last_heartbeat_at=$1 WHERE scope_key=$2`, time.Now().Add(-time.Hour), scope); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_platform_consumer_instances SET last_heartbeat_at=$1 WHERE scope_key=$2`, time.Now().Add(-time.Hour), scope)))
 			case "topology changes while queued":
 				// Emulate the immutable newer revision being committed by the owner of
 				// the scope lock, exactly as CreatePlatformExpectedConsumerSet serializes.
-				if _, err := tx.Exec(`INSERT INTO fugue_platform_expected_consumer_sets SELECT id||'-new',release_set_id,artifact_release_id,artifact_kind,scope_key,scope_json,expected_generation,topology_revision||'-new',revision+100,requires_consumers,required_cardinality,optional_cardinality,heartbeat_deadline,convergence_deadline,consumers_json,created_at,updated_at FROM fugue_platform_expected_consumer_sets WHERE id=$1`, f.sets[0].ID); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(tx.Exec(`INSERT INTO fugue_platform_expected_consumer_sets SELECT id||'-new',release_set_id,artifact_release_id,artifact_kind,scope_key,scope_json,expected_generation,topology_revision||'-new',revision+100,requires_consumers,required_cardinality,optional_cardinality,heartbeat_deadline,convergence_deadline,consumers_json,created_at,updated_at FROM fugue_platform_expected_consumer_sets WHERE id=$1`, f.sets[0].ID)))
 			}
 			mustNoErr(t, tx.Commit())
 			select {

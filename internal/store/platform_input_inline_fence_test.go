@@ -28,9 +28,7 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	password := postgresFixturePassword()
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE ROLE `+role+` LOGIN PASSWORD '`+password+`'; GRANT SELECT,INSERT,UPDATE,DELETE ON fugue_platform_artifact_contents,fugue_platform_input_chunks TO `+role)))
 	t.Cleanup(func() {
-		if _, err := s.db.Exec(`REVOKE ALL ON fugue_platform_artifact_contents,fugue_platform_input_chunks FROM ` + role + `; DROP ROLE ` + role); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`REVOKE ALL ON fugue_platform_artifact_contents,fugue_platform_input_chunks FROM `+role+`; DROP ROLE `+role)))
 	})
 	u, err := url.Parse(s.databaseURL)
 	mustNoErr(t, err)
@@ -140,9 +138,7 @@ func TestCompilerInputInlineFenceRejectsAlteredDefinitionAndUpgradesLegacyFence(
 			s := archiveTestStore(t)
 			resetArchiveFenceFixture(t, s)
 			defer func() {
-				if _, err := s.db.Exec(`ALTER TABLE fugue_platform_artifact_contents ALTER COLUMN content_kind SET DEFAULT ''`); err != nil {
-					t.Error(err)
-				}
+				testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_platform_artifact_contents ALTER COLUMN content_kind SET DEFAULT ''`)))
 			}()
 			testkit.NoErr(t, testkit.Err(RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)))
 			testkit.NoErr(t, testkit.Err(s.db.Exec(mutate)))

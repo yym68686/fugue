@@ -39,8 +39,7 @@ healthcheck:
 	}
 	deploy := TopologyDeployment{ServiceHosts: map[string]string{"api": "project-api", "cache": "project-cache"}, ServicePorts: map[string]int{"api": 9000, "cache": 6379}}
 	checks, err := ResolveTopologyServiceRuntime(plan, web, deploy)
-	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(checks.HealthyServices, []string{"api"}) ||
-		!reflect.DeepEqual(checks.StartupEndpoints, []model.AppStartupTCPDependency{{Host: "project-api", Port: 9000}})), "runtime dependency: %#v, %v", checks, err)
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(checks.HealthyServices, []string{"api"}) || !reflect.DeepEqual(checks.StartupEndpoints, []model.AppStartupTCPDependency{{Host: "project-api", Port: 9000}})), "runtime dependency: %#v, %v", checks, err)
 	checks, err = ResolveTopologyServiceRuntime(plan, api, deploy)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(checks.Readiness, &model.AppExecReadiness{Command: []string{"/bin/sh", "-c", "check ${PORT}"}, PeriodSeconds: 2, TimeoutSeconds: 3, FailureThreshold: 5})), "readiness: %#v, %v", checks, err)
 }
@@ -64,9 +63,7 @@ func TestComposeHealthDependencyRejectsUnsupportedIntent(t *testing.T) {
 	}
 	a := ComposeService{Name: "a", Kind: ComposeServiceKindApp, DependsOn: []string{"b"}}
 	b := ComposeService{Name: "b", Kind: ComposeServiceKindApp, DependsOn: []string{"a"}}
-	if _, err := AnalyzeNormalizedTopology(NormalizedTopology{Services: []ComposeService{a, b}}, ""); err == nil || !strings.Contains(err.Error(), "cyclic") {
-		t.Fatalf("dependency cycle was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(AnalyzeNormalizedTopology(NormalizedTopology{Services: []ComposeService{a, b}}, "")), "cyclic", "dependency cycle was accepted")
 }
 
 func TestComposeHealthManagedPostgresUsesManagedEndpoint(t *testing.T) {

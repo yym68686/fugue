@@ -157,9 +157,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 	var ignoredState string
 	var ignoredRows int64
 	var ignoredAt sql.NullTime
-	if err := worker.QueryRowContext(ctx, invoke, true, 7).Scan(&ignoredState, &ignoredRows, &ignoredAt); err == nil || !strings.Contains(err.Error(), "fence is missing") {
-		t.Fatalf("worker must refuse to delete without the durable fence: %v", err)
-	}
+	testkit.ErrContains(t, worker.QueryRowContext(ctx, invoke, true, 7).Scan(&ignoredState, &ignoredRows, &ignoredAt), "fence is missing", "worker must refuse to delete without the durable fence")
 	adminExec(`DELETE FROM public.fugue_meta WHERE key=$1`, key)
 	activation, err := db.Conn(ctx)
 	mustNoErr(t, err)

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fugue/internal/testkit"
 	"net/http"
 	"strings"
@@ -18,9 +17,7 @@ func TestTypedObservationPreservesCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	c := &managedAppStatusClient{baseURL: "https://cluster", client: &http.Client{Transport: observationRoundTripper(func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() })}}
-	if err := c.doJSON(ctx, "/api/v1/namespaces", &kubeTypedResourceList[kubeMetadataEvidence]{}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancel lost: %v", err)
-	}
+	testkit.ErrIs(t, c.doJSON(ctx, "/api/v1/namespaces", &kubeTypedResourceList[kubeMetadataEvidence]{}), context.Canceled, "cancel lost")
 }
 
 func BenchmarkRuntimeObservationDecode(b *testing.B) {

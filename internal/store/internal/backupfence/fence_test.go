@@ -29,18 +29,15 @@ func TestRecoveryRequiresBothFencesInTheCallerTransaction(t *testing.T) {
 			mock.ExpectBegin()
 			tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 			defer tx.Rollback()
-			mock.ExpectQuery(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`).
-				WithArgs("backup-execution/owner/v1").WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(test.handoffHeld))
+			mock.ExpectQuery(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`).WithArgs("backup-execution/owner/v1").WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(test.handoffHeld))
 			if test.handoffHeld {
 				rows := sqlmock.NewRows([]string{"value"})
 				if test.owner != "" {
 					rows.AddRow(test.owner)
 				}
-				mock.ExpectQuery(`SELECT value FROM fugue_meta WHERE key = $1`).
-					WithArgs("backup-execution/owner/v1").WillReturnRows(rows)
+				mock.ExpectQuery(`SELECT value FROM fugue_meta WHERE key = $1`).WithArgs("backup-execution/owner/v1").WillReturnRows(rows)
 				if test.owner != "worker" {
-					mock.ExpectQuery(`SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`).
-						WithArgs("backup-execution/attempt/run-a").WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(test.attemptHeld))
+					mock.ExpectQuery(`SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`).WithArgs("backup-execution/attempt/run-a").WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(test.attemptHeld))
 				}
 			}
 			mock.ExpectRollback()

@@ -155,9 +155,7 @@ func TestPostgresSchemaIncludesPlatformLKGHistoryRetention(t *testing.T) {
 func TestPostgresSchemaAppliesToLiveTestDatabase(t *testing.T) {
 	s := New(testpostgres.Database(t, "store-startup"))
 	t.Cleanup(func() {
-		if err := s.Close(); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, s.Close())
 	})
 	mustNoErr(t, s.Init())
 }

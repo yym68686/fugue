@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -44,9 +43,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	commitment := testkit.Must(s.GetTenantResourceCommitment(tenant.ID))(t)
 	testkit.Requiref(t, !(commitment.CPUMilliCores != 0 || commitment.MemoryMebibytes != 0), "suspended database must not reserve compute, got %+v", commitment)
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{StorageGibibytes: 1})), "lower cap to retained storage")
-	if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseResume, AppID: app.ID, ServiceID: serviceID}); !errors.Is(err, ErrBillingCapExceeded) {
-		t.Fatalf("expected resume projection to enforce compute cap, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseResume, AppID: app.ID, ServiceID: serviceID})), ErrBillingCapExceeded, "expected resume projection to enforce compute cap")
 	assertPostgresSuspended(t, s, serviceID, true)
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048, StorageGibibytes: 1})), "raise cap for resume")
 	resume := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseResume, AppID: app.ID, ServiceID: serviceID}))(t)
@@ -67,33 +64,19 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	snapshot.BackingServices[0].RuntimeStatus = &model.BackingServiceRuntimeStatus{Phase: "active", ReadyInstances: 1, DesiredInstances: 1}
 	snapshot.BackingServices[0].CurrentRuntimeStartedAt = &observed
 	snapshot.BackingServices[0].CurrentRuntimeReadyAt = &observed
-	if _, _, err := s.AdoptOrphanManagedApp(snapshot); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected active app takeover to be rejected, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(s.AdoptOrphanManagedApp(snapshot)), ErrConflict, "expected active app takeover to be rejected")
 	deleteOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: original.ID}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deleteOp.ID, "", "deleted")), "complete delete operation")
-	if _, err := s.GetApp(original.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("expected deleted app to be absent, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.GetApp(original.ID)), ErrNotFound, "expected deleted app to be absent")
 	invisible := cloneOrphanAdoptedApp(snapshot)
 	invisible.Spec.RuntimeID = "runtime_missing"
 	invisible.BackingServices[0].Spec.Postgres.RuntimeID = "runtime_missing"
-	if _, _, err := s.AdoptOrphanManagedApp(invisible); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("expected invisible runtime takeover to be rejected, got %v", err)
-	}
-	if _, err := s.GetBackingService(original.BackingServices[0].ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("failed takeover must not partially restore service, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(s.AdoptOrphanManagedApp(invisible)), ErrNotFound, "expected invisible runtime takeover to be rejected")
+	testkit.ErrIs(t, testkit.Err(s.GetBackingService(original.BackingServices[0].ID)), ErrNotFound, "failed takeover must not partially restore service")
 	nameConflict := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, original.BackingServices[0].Name, "name conflict", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "conflict", User: "conflict", Password: "conflict-secret", RuntimeID: model.DefaultManagedRuntimeID}}))(t)
-	if _, _, err := s.AdoptOrphanManagedApp(snapshot); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected backing service conflict to reject takeover, got %v", err)
-	}
-	if _, err := s.GetApp(original.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("conflicting takeover must roll back tombstone restoration, got %v", err)
-	}
-	if _, err := s.GetBackingService(original.BackingServices[0].ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("conflicting takeover must not partially restore service, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(s.AdoptOrphanManagedApp(snapshot)), ErrConflict, "expected backing service conflict to reject takeover")
+	testkit.ErrIs(t, testkit.Err(s.GetApp(original.ID)), ErrNotFound, "conflicting takeover must roll back tombstone restoration")
+	testkit.ErrIs(t, testkit.Err(s.GetBackingService(original.BackingServices[0].ID)), ErrNotFound, "conflicting takeover must not partially restore service")
 	testkit.NoErr(t, testkit.Err(s.DeleteBackingService(nameConflict.ID)), "remove test name conflict")
 	adopted, already := testkit.Must2(s.AdoptOrphanManagedApp(snapshot))(t)
 	testkit.Require(t, !already, "first adoption must not report already adopted")
@@ -111,12 +94,8 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	testkit.Requiref(t, !(verified.ID != adopted.ID || len(verified.BackingServices) != 1 || len(verified.Bindings) != 1), "unexpected verified orphan state: %+v", verified)
 	conflicting := cloneOrphanAdoptedApp(snapshot)
 	conflicting.BackingServices[0].Spec.Postgres.Password = "different-secret"
-	if _, err := s.VerifyAdoptedOrphanManagedApp(conflicting); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected conflicting verification to fail without writes, got %v", err)
-	}
-	if _, _, err := s.AdoptOrphanManagedApp(conflicting); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected conflicting takeover to be rejected, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.VerifyAdoptedOrphanManagedApp(conflicting)), ErrConflict, "expected conflicting verification to fail without writes")
+	testkit.ErrIs(t, testkit.Err2(s.AdoptOrphanManagedApp(conflicting)), ErrConflict, "expected conflicting takeover to be rejected")
 }
 
 func TestPrepareOrphanManagedAppAdoptionRejectsUnsafeSnapshots(t *testing.T) {
@@ -147,9 +126,7 @@ func TestPrepareOrphanManagedAppAdoptionRejectsUnsafeSnapshots(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			snapshot := cloneOrphanAdoptedApp(base)
 			test.mutate(&snapshot)
-			if _, err := prepareOrphanManagedAppAdoption(snapshot, time.Now().UTC()); !errors.Is(err, ErrInvalidInput) {
-				t.Fatalf("expected unsafe snapshot to be rejected, got %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(prepareOrphanManagedAppAdoption(snapshot, time.Now().UTC())), ErrInvalidInput, "expected unsafe snapshot to be rejected")
 		})
 	}
 	standalone := cloneOrphanAdoptedApp(base)

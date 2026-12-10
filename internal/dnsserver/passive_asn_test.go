@@ -31,10 +31,7 @@ func passiveASNTestRuntime(t *testing.T, mode string, wins bool) (*dnsServingSta
 		ObservedAt:        now.Add(-time.Second), ExpiresAt: now.Add(18 * time.Second), ResolverSourceAt: now.Add(-time.Hour),
 		Bindings: []passiveasn.Binding{{Prefix: prefix, ASN: 64496}}, Resolvers: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}
 	if wins {
-		p.Pairs = []edgequality.PassiveASNComparison{{ASN: 64496, Family: 4,
-			Left:      edgequality.PassiveEndpoint{EdgeID: "edge-a", GroupID: "edge-group-a", Address: "8.8.8.8"},
-			Right:     edgequality.PassiveEndpoint{EdgeID: "edge-b", GroupID: "edge-group-b", Address: "9.9.9.9"},
-			Preferred: "edge-b", SharedWindows: 3, RightWinWindows: 3, ObservedAt: now.Add(-time.Hour), Prefixes: []netip.Prefix{prefix}}}
+		p.Pairs = []edgequality.PassiveASNComparison{{ASN: 64496, Family: 4, Left: edgequality.PassiveEndpoint{EdgeID: "edge-a", GroupID: "edge-group-a", Address: "8.8.8.8"}, Right: edgequality.PassiveEndpoint{EdgeID: "edge-b", GroupID: "edge-group-b", Address: "9.9.9.9"}, Preferred: "edge-b", SharedWindows: 3, RightWinWindows: 3, ObservedAt: now.Add(-time.Hour), Prefixes: []netip.Prefix{prefix}}}
 	}
 	keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
 	signed := testkit.Must(passiveasn.Sign(p, keys))(t)
@@ -298,9 +295,7 @@ func TestPassiveASNAggregateFallbackOnWire(t *testing.T) {
 			testkit.Require(t, !(decision == nil || decision.Reason != test.why), "wrong decision", decision)
 			if test.why == "passive_aggregate_preferred" {
 				opt := decoded.IsEdns0()
-				testkit.Require(t, !(decision.AggregateASNs != 4 || decision.AggregateSupportingASNs != 3 || decision.ASN != 0 ||
-					decision.EvidenceKind != "historical" || test.subnet == "" && opt != nil ||
-					test.subnet != "" && (opt == nil || opt.Option[0].(*dns.EDNS0_SUBNET).SourceScope != 24)), "lost aggregate evidence or unsafe scope", decision, opt)
+				testkit.Require(t, !(decision.AggregateASNs != 4 || decision.AggregateSupportingASNs != 3 || decision.ASN != 0 || decision.EvidenceKind != "historical" || test.subnet == "" && opt != nil || test.subnet != "" && (opt == nil || opt.Option[0].(*dns.EDNS0_SUBNET).SourceScope != 24)), "lost aggregate evidence or unsafe scope", decision, opt)
 			}
 			if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched {
 				t.Fatal("receipt did not replay", err)

@@ -83,9 +83,7 @@ func TestMonitorStorePersistsImmutableRecordAndCASState(t *testing.T) {
 	changed := testkit.Must(client.CoreV1().ConfigMaps(release.Workload.Namespace).Get(context.Background(), loaded.StateName, metav1.GetOptions{}))(t)
 	changed.SetResourceVersion("2")
 	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps(release.Workload.Namespace).Update(context.Background(), changed, metav1.UpdateOptions{})))
-	if _, err := store.updateState(context.Background(), loaded, next); err == nil || !strings.Contains(err.Error(), "changed before") {
-		t.Fatalf("stale monitor state resourceVersion was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(store.updateState(context.Background(), loaded, next)), "changed before", "stale monitor state resourceVersion was accepted")
 }
 
 func TestMonitorActivationCannotReplaceChangedPredecessorPointer(t *testing.T) {

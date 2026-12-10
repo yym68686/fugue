@@ -47,8 +47,7 @@ func TestClassifySeparatesLocalDependencyAndRouteFailures(t *testing.T) {
 	rollout := Classify(testDigest, otherDigest, testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now))
 	testkit.Requiref(t, !(rollout.State != StateRolloutPending || !rollout.RolloutEligible || rollout.RollbackEligible), "rollout decision=%+v", rollout)
 	waiting := Classify(testDigest, otherDigest, testHealth(HealthHealthy, HealthHealthy, HealthUnknown, now))
-	testkit.Requiref(t, !(waiting.State != StateRolloutPending || waiting.RolloutEligible || waiting.RollbackEligible ||
-		!strings.Contains(waiting.Reason, "waiting for complete health evidence")), "waiting decision=%+v", waiting)
+	testkit.Requiref(t, !(waiting.State != StateRolloutPending || waiting.RolloutEligible || waiting.RollbackEligible || !strings.Contains(waiting.Reason, "waiting for complete health evidence")), "waiting decision=%+v", waiting)
 	for _, test := range []struct {
 		name   string
 		health HealthSnapshot
@@ -63,15 +62,9 @@ func TestClassifySeparatesLocalDependencyAndRouteFailures(t *testing.T) {
 			testkit.Requiref(t, !(decision.State != test.state || decision.RolloutEligible || decision.RollbackEligible), "decision=%+v", decision)
 		})
 	}
-	settledInactive := Classify(testDigest, testDigest, HealthSnapshot{
-		Local:      testLayer(HealthDegraded, "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0", now),
-		Dependency: testLayer(HealthHealthy, "", now), Route: testLayer(HealthHealthy, "", now),
-	})
+	settledInactive := Classify(testDigest, testDigest, HealthSnapshot{Local: testLayer(HealthDegraded, "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0", now), Dependency: testLayer(HealthHealthy, "", now), Route: testLayer(HealthHealthy, "", now)})
 	testkit.Requiref(t, settledInactive.State == StateStable, "healthy serving LKG with inactive candidate was not settled: %+v", settledInactive)
-	degradedInactive := Classify(testDigest, testDigest, HealthSnapshot{
-		Local:      testLayer(HealthDegraded, "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0", now),
-		Dependency: testLayer(HealthHealthy, "", now), Route: testLayer(HealthDegraded, "public route is degraded", now),
-	})
+	degradedInactive := Classify(testDigest, testDigest, HealthSnapshot{Local: testLayer(HealthDegraded, "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0", now), Dependency: testLayer(HealthHealthy, "", now), Route: testLayer(HealthDegraded, "public route is degraded", now)})
 	testkit.Requiref(t, !(degradedInactive.State != StateDegraded || degradedInactive.RollbackEligible), "degraded route with inactive candidate incorrectly enabled rollback: %+v", degradedInactive)
 }
 
@@ -147,21 +140,14 @@ func TestShadowNeverExecutesProductionMutation(t *testing.T) {
 func TestWriteModeReconcilesUnprovenLKGBeforeRetryingCandidate(t *testing.T) {
 	now := time.Unix(25, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), otherDigest)
-	previous := testkit.Must((ReleaseStatus{
-		Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired,
-		CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest,
-		LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven: service probe failed",
-		RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano),
-	}).Seal())(t)
+	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven: service probe failed", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	testkit.Requiref(t, !(executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
-		store.status.CurrentRecordDigest != otherDigest || store.status.TargetRecordDigest != otherDigest ||
-		store.status.RolloutReceiptDigest != testDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
+	testkit.Requiref(t, !(executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable || store.status.CurrentRecordDigest != otherDigest || store.status.TargetRecordDigest != otherDigest || store.status.RolloutReceiptDigest != testDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestWriteModeRollsOutExactDegradedPredecessorRepair(t *testing.T) {
@@ -173,22 +159,15 @@ func TestWriteModeRollsOutExactDegradedPredecessorRepair(t *testing.T) {
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	testkit.Requiref(t, !(executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 ||
-		store.status.State != StateVerifying || store.status.CurrentRecordDigest != snapshot.Record.RecordDigest), "degraded predecessor repair was not rolled out: executor=%+v store=%+v status=%+v", executor, store, store.status)
+	testkit.Requiref(t, !(executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateVerifying || store.status.CurrentRecordDigest != snapshot.Record.RecordDigest), "degraded predecessor repair was not rolled out: executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestWriteModeAllowsControlledDegradedEdgeRouteRecovery(t *testing.T) {
 	now := time.Unix(23, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthDegraded, now), otherDigest)
 	snapshot.Desired.RecordDigest = snapshot.Record.RecordDigest
-	snapshot.Bundle.Prepared = declarativerelease.ExecutionPlan{
-		Component: snapshot.Key.Component, ConfigSHA: snapshot.Record.ConfigSHA, DegradedPredecessor: true, DegradedRoute: true,
-		Forward: declarativerelease.TargetIdentity{ConfigSHA: snapshot.Record.ConfigSHA},
-	}
-	snapshot.Bundle.Release = declarativerelease.PlanRelease{
-		SupersedesFailedConfigSHA: strings.Repeat("f", 40),
-		Transition:                &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de"}},
-	}
+	snapshot.Bundle.Prepared = declarativerelease.ExecutionPlan{Component: snapshot.Key.Component, ConfigSHA: snapshot.Record.ConfigSHA, DegradedPredecessor: true, DegradedRoute: true, Forward: declarativerelease.TargetIdentity{ConfigSHA: snapshot.Record.ConfigSHA}}
+	snapshot.Bundle.Release = declarativerelease.PlanRelease{SupersedesFailedConfigSHA: strings.Repeat("f", 40), Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de"}}}
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
@@ -205,8 +184,7 @@ func TestWriteModeStopsAfterKnownRolloutTerminalBeforeRollbackDecision(t *testin
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	testkit.Requiref(t, !(executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
-		store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest), "known rollout terminal was followed by an invalid rollback: executor=%+v store=%+v status=%+v", executor, store, store.status)
+	testkit.Requiref(t, !(executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable || store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest), "known rollout terminal was followed by an invalid rollback: executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestDegradedPredecessorRolloutRequiresExactRecordBindings(t *testing.T) {
@@ -234,20 +212,14 @@ func TestWriteModeKeepsVerifiedRolloutPendingUntilTargetCanaryArrives(t *testing
 	now := time.Unix(24, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthHealthy, HealthHealthy, HealthUnknown, now), "")
 	snapshot.CurrentRecordDigest = snapshot.Record.RecordDigest
-	previous := testkit.Must((ReleaseStatus{
-		Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateVerifying,
-		CurrentRecordDigest: snapshot.Record.RecordDigest, TargetRecordDigest: snapshot.Record.RecordDigest,
-		LastSuccessfulLKG: snapshot.LastSuccessfulLKG, Health: snapshot.Health, Reason: "rollout verified",
-		RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano),
-	}).Seal())(t)
+	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateVerifying, CurrentRecordDigest: snapshot.Record.RecordDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: snapshot.LastSuccessfulLKG, Health: snapshot.Health, Reason: "rollout verified", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	testkit.Requiref(t, !(executor.rollouts != 0 || executor.repairs != 0 || executor.rollbacks != 0 || store.status.State != StateVerifying ||
-		store.status.RolloutReceiptDigest != testDigest || !strings.Contains(store.status.Reason, "target-bound route evidence")), "executor=%+v status=%+v", executor, store.status)
+	testkit.Requiref(t, !(executor.rollouts != 0 || executor.repairs != 0 || executor.rollbacks != 0 || store.status.State != StateVerifying || store.status.RolloutReceiptDigest != testDigest || !strings.Contains(store.status.Reason, "target-bound route evidence")), "executor=%+v status=%+v", executor, store.status)
 	snapshot.PreviousStatus = &store.status
 	snapshot.Health.Route = testLayer(HealthHealthy, "", now)
 	store.snapshot = snapshot
@@ -270,20 +242,14 @@ func TestWriteModeDoesNotTreatUnrelatedUnknownRouteAsVerification(t *testing.T) 
 func TestWriteModeFencesUnprovenLKGUntilFreshHealth(t *testing.T) {
 	now := time.Unix(26, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), otherDigest)
-	previous := testkit.Must((ReleaseStatus{
-		Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired,
-		CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest,
-		LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven",
-		RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano),
-	}).Seal())(t)
+	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	testkit.Requiref(t, !(executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateRecoveryRequired ||
-		!strings.HasPrefix(store.status.Reason, "lkg-unproven: ") || !strings.Contains(store.status.Reason, "fenced")), "executor=%+v store=%+v status=%+v", executor, store, store.status)
+	testkit.Requiref(t, !(executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateRecoveryRequired || !strings.HasPrefix(store.status.Reason, "lkg-unproven: ") || !strings.Contains(store.status.Reason, "fenced")), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 	snapshot.PreviousStatus = &store.status
 	store.snapshot = snapshot
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
@@ -298,12 +264,7 @@ func TestWriteModeRetriesRecoveredImmutablePredecessorOnce(t *testing.T) {
 	snapshot.Bundle.Prepared.Component = snapshot.Key.Component
 	snapshot.Bundle.Prepared.ConfigSHA = snapshot.Record.ConfigSHA
 	snapshot.Bundle.Prepared.Forward.ConfigSHA = snapshot.Record.ConfigSHA
-	previous := testkit.Must((ReleaseStatus{
-		Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired,
-		CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest,
-		LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven: failed candidate is fenced",
-		RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano),
-	}).Seal())(t)
+	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven: failed candidate is fenced", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{rollout: &ExecutionReceipt{Status: "recovery-required", Reason: "retry still blocked", RecordDigest: otherDigest, ReceiptDigest: testDigest}}
@@ -314,28 +275,21 @@ func TestWriteModeRetriesRecoveredImmutablePredecessorOnce(t *testing.T) {
 	snapshot.PreviousStatus = &store.status
 	store.snapshot = snapshot
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	testkit.Requiref(t, !(executor.rollouts != 1 || store.status.State != StateRecoveryRequired || store.status.RecoveryRetryCount != 1 ||
-		!strings.Contains(store.status.Reason, "fenced")), "second recovered predecessor retry was not fenced: executor=%+v status=%+v", executor, store.status)
+	testkit.Requiref(t, !(executor.rollouts != 1 || store.status.State != StateRecoveryRequired || store.status.RecoveryRetryCount != 1 || !strings.Contains(store.status.Reason, "fenced")), "second recovered predecessor retry was not fenced: executor=%+v status=%+v", executor, store.status)
 }
 
 func TestWriteModeRestoresFencedLKGWhenCandidateRolloutIsIncomplete(t *testing.T) {
 	now := time.Unix(28, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), otherDigest)
 	snapshot.Health.Local.Reason = "health daemonset/edge-worker-a rollout is incomplete desired=1 updated=1 ready=0 available=0 generation=7 observed=7"
-	previous := testkit.Must((ReleaseStatus{
-		Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired,
-		CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest,
-		LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "rollout result is unknown: stale execution plan",
-		ObservedAt: now.Format(time.RFC3339Nano),
-	}).Seal())(t)
+	previous := testkit.Must((ReleaseStatus{Component: snapshot.Key.Component, Group: snapshot.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: otherDigest, TargetRecordDigest: snapshot.Record.RecordDigest, LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "rollout result is unknown: stale execution plan", ObservedAt: now.Format(time.RFC3339Nano)}).Seal())(t)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	testkit.Requiref(t, !(executor.rollbacks != 1 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
-		store.status.TargetRecordDigest != snapshot.CurrentRecordDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
+	testkit.Requiref(t, !(executor.rollbacks != 1 || store.lkgCAS != 1 || store.status.State != StateLKGStable || store.status.TargetRecordDigest != snapshot.CurrentRecordDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestWriteModeRollsBackOnlyLocalFailure(t *testing.T) {
@@ -361,8 +315,7 @@ func TestWriteModeRepairsCurrentStableRecordInsteadOfWalkingItsOlderLKG(t *testi
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	testkit.Requiref(t, !(executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable ||
-		store.status.CurrentRecordDigest != snapshot.Record.RecordDigest || store.status.TargetRecordDigest != snapshot.Record.RecordDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
+	testkit.Requiref(t, !(executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable || store.status.CurrentRecordDigest != snapshot.Record.RecordDigest || store.status.TargetRecordDigest != snapshot.Record.RecordDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestStableSecondaryIdentityDriftRepairsOnlyExactCurrentRecord(t *testing.T) {
@@ -407,8 +360,7 @@ func TestWriteModeRecordsAnExactButDegradedLKGAsCurrentRecoveryState(t *testing.
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
-	testkit.Requiref(t, !(executor.repairs != 1 || store.lkgCAS != 1 || store.status.State != StateRecoveryRequired ||
-		store.status.CurrentRecordDigest != snapshot.Record.LKGRecordDigest || store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
+	testkit.Requiref(t, !(executor.repairs != 1 || store.lkgCAS != 1 || store.status.State != StateRecoveryRequired || store.status.CurrentRecordDigest != snapshot.Record.LKGRecordDigest || store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest), "executor=%+v store=%+v status=%+v", executor, store, store.status)
 }
 
 func TestDependencyFailureCannotRollbackHealthyComponent(t *testing.T) {

@@ -106,8 +106,7 @@ func TestEdgeActivationSigningProjectionIsDefaultOffAndAPIScoped(t *testing.T) {
 	disabled := render("--set", "edgeActivation.enabled=false", "--set-string", "edgeActivation.signingSecretName=")
 	testkit.Require(t, baseline == disabled, "explicit default-off edge activation changed the rendered chart")
 	baselineAPI := manifestDocumentForKindAndName(baseline, "Deployment", "fugue-fugue-api")
-	testkit.Requiref(t, !(strings.Contains(baselineAPI, "edge-activation-plan-signing-key") ||
-		strings.Contains(baselineAPI, "FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_PROJECTION_DIR")), "edge activation signing projection must default off:\n%s", baselineAPI)
+	testkit.Requiref(t, !(strings.Contains(baselineAPI, "edge-activation-plan-signing-key") || strings.Contains(baselineAPI, "FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_PROJECTION_DIR")), "edge activation signing projection must default off:\n%s", baselineAPI)
 	const secretName = "fugue-fugue-edge-activation-signing-v1"
 	enabled := render("--set", "edgeActivation.enabled=true", "--set-string", "edgeActivation.signingSecretName="+secretName)
 	enabledAPI := manifestDocumentForKindAndName(enabled, "Deployment", "fugue-fugue-api")
@@ -208,13 +207,7 @@ func TestDedicatedControlPlaneServiceAccountIsolatesSecretRBAC(t *testing.T) {
 	testkit.Requiref(t, serviceAccount != "", "rendered manifest missing dedicated control-plane service account:\n%s", manifest)
 	role := manifestDocumentForKindAndName(manifest, "ClusterRole", "fugue-fugue-control-plane")
 	testkit.Requiref(t, role != "", "rendered manifest missing dedicated control-plane role:\n%s", manifest)
-	for _, want := range []string{
-		`resources: ["namespaces", "services", "secrets", "pods", "endpoints", "persistentvolumeclaims", "persistentvolumes"]`,
-		`verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]`,
-		`apiGroups: ["discovery.k8s.io"]`,
-		`resources: ["endpointslices"]`,
-		`verbs: ["get", "list", "watch"]`,
-	} {
+	for _, want := range []string{`resources: ["namespaces", "services", "secrets", "pods", "endpoints", "persistentvolumeclaims", "persistentvolumes"]`, `verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]`, `apiGroups: ["discovery.k8s.io"]`, `resources: ["endpointslices"]`, `verbs: ["get", "list", "watch"]`} {
 		testkit.Requiref(t, strings.Contains(role, want), "dedicated control-plane role missing %q:\n%s", want, role)
 	}
 	sharedRole := manifestDocumentForKindAndName(manifest, "ClusterRole", "fugue-fugue")
@@ -286,12 +279,7 @@ func TestPlatformComponentIdentitySecretIsIndependentAndRetained(t *testing.T) {
 }
 
 func TestPlatformComponentIdentityMissingManagedSecretBootstrapsOneKey(t *testing.T) {
-	output := helmTemplate(t,
-		"--set-string", "workloadIdentity.signingKey=workload-test-key",
-		"--set-string", "bundle.signingKey=bundle-test-key",
-		"--set-string", "postgres.password=postgres-test-password",
-		"--set-string", "api.edgeTLSAskToken=edge-test-token",
-	)
+	output := helmTemplate(t, "--set-string", "workloadIdentity.signingKey=workload-test-key", "--set-string", "bundle.signingKey=bundle-test-key", "--set-string", "postgres.password=postgres-test-password", "--set-string", "api.edgeTLSAskToken=edge-test-token")
 	secret := manifestDocumentForKindAndName(string(output), "Secret", "fugue-fugue-platform-component-identity")
 	testkit.Requiref(t, secret != "", "rendered manifest missing managed platform component identity secret:\n%s", output)
 	signingKey, ok := manifestStringDataValue(secret, "FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY")
@@ -321,22 +309,11 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 	firstUpgrade := renderPlatformComponentIdentityResolution(t, testChartDir, v1Settings...)
 	secondUpgrade := renderPlatformComponentIdentityResolution(t, testChartDir, v1Settings...)
 	testkit.Requiref(t, firstUpgrade == secondUpgrade, "unchanged upgrade generated different component identity data:\nfirst:\n%s\nsecond:\n%s", firstUpgrade, secondUpgrade)
-	for _, want := range []string{
-		`signingKey: "component-current-v1"`,
-		`signingKeyID: "component-v1"`,
-		`previousSigningKey: "component-previous-v0"`,
-		`previousSigningKeyID: "component-v0"`,
-		`revokedKeyIDs: "component-revoked-v0"`,
-	} {
+	for _, want := range []string{`signingKey: "component-current-v1"`, `signingKeyID: "component-v1"`, `previousSigningKey: "component-previous-v0"`, `previousSigningKeyID: "component-v0"`, `revokedKeyIDs: "component-revoked-v0"`} {
 		testkit.Requiref(t, strings.Contains(firstUpgrade, want), "unchanged upgrade did not retain %q:\n%s", want, firstUpgrade)
 	}
 	rotated := renderPlatformComponentIdentityResolution(t, testChartDir, append(v1Settings, "platformComponentIdentity.signingKey=component-current-v2", "platformComponentIdentity.signingKeyID=component-v2")...)
-	for _, want := range []string{
-		`signingKey: "component-current-v2"`,
-		`signingKeyID: "component-v2"`,
-		`previousSigningKey: "component-current-v1"`,
-		`previousSigningKeyID: "component-v1"`,
-	} {
+	for _, want := range []string{`signingKey: "component-current-v2"`, `signingKeyID: "component-v2"`, `previousSigningKey: "component-current-v1"`, `previousSigningKeyID: "component-v1"`} {
 		testkit.Requiref(t, strings.Contains(rotated, want), "explicit rotation did not produce %q:\n%s", want, rotated)
 	}
 	rollbackSettings := []string{
@@ -347,13 +324,7 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 		"platformComponentIdentityResolutionTest.existingRevokedKeyIDs=component-revoked-v0",
 	}
 	rollback := renderPlatformComponentIdentityResolution(t, testChartDir, rollbackSettings...)
-	for _, want := range []string{
-		`signingKey: "component-current-v2"`,
-		`signingKeyID: "component-v2"`,
-		`previousSigningKey: "component-current-v1"`,
-		`previousSigningKeyID: "component-v1"`,
-		`revokedKeyIDs: "component-revoked-v0"`,
-	} {
+	for _, want := range []string{`signingKey: "component-current-v2"`, `signingKeyID: "component-v2"`, `previousSigningKey: "component-current-v1"`, `previousSigningKeyID: "component-v1"`, `revokedKeyIDs: "component-revoked-v0"`} {
 		testkit.Requiref(t, strings.Contains(rollback, want), "rollback with historical empty values rotated retained key %q:\n%s", want, rollback)
 	}
 }
@@ -487,12 +458,7 @@ meshRecovery:
     tag: mesh-recovery-child
     digest: ""
 `)
-		for name, image := range map[string]string{
-			"fugue-fugue-node-janitor":     "registry.example/node-janitor:node-janitor-child",
-			"fugue-fugue-topology-labeler": "registry.example/topology-labeler:topology-labeler-child",
-			"fugue-fugue-image-prepull":    "registry.example/image-prepull:image-prepull-child",
-			"fugue-fugue-mesh-recovery":    "registry.example/mesh-recovery:mesh-recovery-child",
-		} {
+		for name, image := range map[string]string{"fugue-fugue-node-janitor": "registry.example/node-janitor:node-janitor-child", "fugue-fugue-topology-labeler": "registry.example/topology-labeler:topology-labeler-child", "fugue-fugue-image-prepull": "registry.example/image-prepull:image-prepull-child", "fugue-fugue-mesh-recovery": "registry.example/mesh-recovery:mesh-recovery-child"} {
 			assertDaemonSetImage(t, manifest, name, image)
 		}
 	})
@@ -547,17 +513,7 @@ func TestTopologyLabelerUsesNarrowInternalTolerations(t *testing.T) {
 	manifest := helmTemplate(t)
 	doc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-topology-labeler")
 	testkit.Requiref(t, doc != "", "rendered manifest missing topology-labeler daemonset:\n%s", manifest)
-	for _, want := range []string{
-		"tolerations:",
-		"key: node-role.kubernetes.io/control-plane",
-		"key: node-role.kubernetes.io/master",
-		"key: fugue.io/dedicated",
-		"key: fugue.io/schedulable",
-		"value: internal",
-		`- "true"`,
-		"operator: Equal",
-		"effect: NoSchedule",
-	} {
+	for _, want := range []string{"tolerations:", "key: node-role.kubernetes.io/control-plane", "key: node-role.kubernetes.io/master", "key: fugue.io/dedicated", "key: fugue.io/schedulable", "value: internal", `- "true"`, "operator: Equal", "effect: NoSchedule"} {
 		testkit.Requiref(t, strings.Contains(doc, want), "topology-labeler manifest missing narrow toleration fragment %q:\n%s", want, doc)
 	}
 	tolerationsBlock := manifestTolerationsBlock(doc)
@@ -593,17 +549,7 @@ func TestDefaultControlPlaneResourceEnvelopeKeepsK3SHeadroom(t *testing.T) {
 	}
 	controllerDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
-	controllerContract := []string{
-		"replicas: 2",
-		"maxUnavailable: 0",
-		"maxSurge: 2",
-		"cpu: 100m",
-		"memory: 256Mi",
-		`cpu: "1"`,
-		"memory: 768Mi",
-		"name: GOMEMLIMIT",
-		"value: 512MiB",
-	}
+	controllerContract := []string{"replicas: 2", "maxUnavailable: 0", "maxSurge: 2", "cpu: 100m", "memory: 256Mi", `cpu: "1"`, "memory: 768Mi", "name: GOMEMLIMIT", "value: 512MiB"}
 	controllerMatchesContract := func(doc string) bool {
 		if strings.Contains(doc, "memory: 512Mi") {
 			return false
@@ -743,37 +689,16 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	controllerDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
-	for _, want := range []string{
-		"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL",
-		"key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"",
-		"name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN",
-		"name: \"fugue-observability-exporters\"",
-		"key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\"",
-	} {
+	for _, want := range []string{"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "name: \"fugue-observability-exporters\"", "key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\""} {
 		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing exporter secret env %q:\n%s", want, apiDoc)
 	}
-	for _, want := range []string{
-		"name: FUGUE_APP_OBSERVABILITY_ENDPOINT",
-		"value: \"http://fugue-fugue-telemetry-agent.default.svc.cluster.local:7834\"",
-		"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL",
-		"key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"",
-		"name: FUGUE_OBSERVABILITY_LOKI_URL",
-		"key: \"FUGUE_OBSERVABILITY_LOKI_URL\"",
-		"name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN",
-		"key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\"",
-	} {
+	for _, want := range []string{"name: FUGUE_APP_OBSERVABILITY_ENDPOINT", "value: \"http://fugue-fugue-telemetry-agent.default.svc.cluster.local:7834\"", "name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "key: \"FUGUE_OBSERVABILITY_LOKI_URL\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\""} {
 		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing app observability endpoint %q:\n%s", want, controllerDoc)
 	}
 	t.Run("ownership handoff is keep then omit", func(t *testing.T) {
 		chartDir := requireHelm(t)
 		render := func(ownership string) string {
-			args := []string{
-				"template", "fugue", chartDir,
-				"--set", "observability.enabled=true",
-				"--set", "observability.agent.enabled=true",
-				"--set-string", "configSecret.existingSecretName=fugue-config-existing",
-				"--set-string", "platformComponentIdentity.existingSecretName=fugue-platform-identity-existing",
-			}
+			args := []string{"template", "fugue", chartDir, "--set", "observability.enabled=true", "--set", "observability.agent.enabled=true", "--set-string", "configSecret.existingSecretName=fugue-config-existing", "--set-string", "platformComponentIdentity.existingSecretName=fugue-platform-identity-existing"}
 			if ownership != "" {
 				args = append(args, "--set-string", "observability.agent.ownership="+ownership)
 			}
@@ -785,9 +710,7 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 		}
 		helmOwned := render("")
 		deployment := manifestDocumentForKindAndName(helmOwned, "Deployment", "fugue-fugue-telemetry-agent")
-		testkit.Requiref(t, !(deployment == "" ||
-			!strings.Contains(deployment, "helm.sh/resource-policy: keep") ||
-			!strings.Contains(deployment, "fugue.pro/telemetry-ownership: helm")), "Helm-owned Telemetry must be retained before handoff:\n%s", deployment)
+		testkit.Requiref(t, !(deployment == "" || !strings.Contains(deployment, "helm.sh/resource-policy: keep") || !strings.Contains(deployment, "fugue.pro/telemetry-ownership: helm")), "Helm-owned Telemetry must be retained before handoff:\n%s", deployment)
 		declarative := render("declarative")
 		testkit.Equal(t, manifestDocumentForKindAndName(declarative, "Deployment", "fugue-fugue-telemetry-agent"), "")
 		if got := manifestDocumentForKindAndName(declarative, "Service", "fugue-fugue-telemetry-agent"); got == "" {
@@ -808,11 +731,7 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 			return strings.Join(kept, "\n---\n")
 		}
 		testkit.Require(t, withoutTelemetryDeployment(helmOwned) == withoutTelemetryDeployment(declarative), "ownership handoff changed a Helm object other than the Telemetry Deployment")
-		cmd := exec.Command(
-			"helm", "template", "fugue", chartDir,
-			"--set", "observability.agent.enabled=true",
-			"--set-string", "observability.agent.ownership=shared",
-		)
+		cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "observability.agent.enabled=true", "--set-string", "observability.agent.ownership=shared")
 		cmd.Dir = chartDir
 		if output, err := cmd.CombinedOutput(); err == nil ||
 			!strings.Contains(string(output), "observability.agent.ownership must be helm or declarative") {
@@ -822,22 +741,10 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 }
 
 func TestControllerReceivesInternalObservabilityQueryEnv(t *testing.T) {
-	output := helmTemplate(t,
-		"--set", "observability.enabled=true",
-		"--set", "observability.metrics.enabled=true",
-		"--set", "observability.logs.enabled=true",
-		"--set", "observability.analytics.enabled=true",
-	)
+	output := helmTemplate(t, "--set", "observability.enabled=true", "--set", "observability.metrics.enabled=true", "--set", "observability.logs.enabled=true", "--set", "observability.analytics.enabled=true")
 	controllerDoc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", output)
-	for _, want := range []string{
-		"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL",
-		"value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"",
-		"name: FUGUE_OBSERVABILITY_LOKI_URL",
-		"value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"",
-		"name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN",
-		"value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\"",
-	} {
+	for _, want := range []string{"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\""} {
 		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing internal observability query env %q:\n%s", want, controllerDoc)
 	}
 }
@@ -857,9 +764,7 @@ func TestControllerOwnershipHandoffIsKeepThenOmit(t *testing.T) {
 	}
 	helmOwned := render("")
 	deployment := manifestDocumentForKindAndName(helmOwned, "Deployment", "fugue-fugue-controller")
-	testkit.Requiref(t, !(deployment == "" ||
-		!strings.Contains(deployment, "helm.sh/resource-policy: keep") ||
-		!strings.Contains(deployment, "fugue.pro/controller-ownership: helm")), "Helm-owned Controller must be retained before handoff:\n%s", deployment)
+	testkit.Requiref(t, !(deployment == "" || !strings.Contains(deployment, "helm.sh/resource-policy: keep") || !strings.Contains(deployment, "fugue.pro/controller-ownership: helm")), "Helm-owned Controller must be retained before handoff:\n%s", deployment)
 	declarative := render("declarative")
 	testkit.Equal(t, manifestDocumentForKindAndName(declarative, "Deployment", "fugue-fugue-controller"), "")
 	withoutControllerDeployment := func(manifest string) string {
@@ -893,12 +798,7 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 	}{{"Deployment", "fugue-fugue-observability-prometheus"}, {"Service", "fugue-fugue-observability-prometheus"}, {"ConfigMap", "fugue-fugue-observability-prometheus"}} {
 		testkit.Equal(t, manifestDocumentForKindAndName(manifest, tc.kind, tc.name), "")
 	}
-	manifest = helmTemplate(t,
-		"--set", "observability.metrics.enabled=true",
-		"--set", "observability.agent.enabled=true",
-		"--set-string", "observability.metrics.image.repository=prom/prometheus",
-		"--set-string", "observability.metrics.image.tag=test",
-	)
+	manifest = helmTemplate(t, "--set", "observability.metrics.enabled=true", "--set", "observability.agent.enabled=true", "--set-string", "observability.metrics.image.repository=prom/prometheus", "--set-string", "observability.metrics.image.tag=test")
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-prometheus")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-prometheus")
 	configDoc := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-prometheus")
@@ -906,14 +806,7 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 	for name, doc := range map[string]string{"prometheus deployment": deploymentDoc, "prometheus service": serviceDoc, "prometheus config": configDoc, "agent service": agentServiceDoc} {
 		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
-	for _, want := range []string{
-		`image: "prom/prometheus:test"`,
-		"--storage.tsdb.retention.time=24h",
-		"--web.enable-remote-write-receiver",
-		"checksum/prometheus-config:",
-		"path: /-/ready",
-		"path: /-/healthy",
-	} {
+	for _, want := range []string{`image: "prom/prometheus:test"`, "--storage.tsdb.retention.time=24h", "--web.enable-remote-write-receiver", "checksum/prometheus-config:", "path: /-/ready", "path: /-/healthy"} {
 		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "prometheus deployment missing %q:\n%s", want, deploymentDoc)
 	}
 	for _, want := range []string{
@@ -977,28 +870,13 @@ func TestControlPlaneMetricsPortsRender(t *testing.T) {
 }
 
 func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
-	manifest := helmTemplate(t,
-		"--set", "observability.enabled=true",
-		"--set", "observability.agent.enabled=true",
-		"--set-string", "observability.agent.image.repository=ghcr.io/example/fugue-telemetry-agent",
-		"--set-string", "observability.agent.image.tag=agent-test",
-		"--set", "observability.metrics.enabled=true",
-		"--set", "observability.logs.enabled=true",
-		"--set", "observability.analytics.enabled=true",
-	)
+	manifest := helmTemplate(t, "--set", "observability.enabled=true", "--set", "observability.agent.enabled=true", "--set-string", "observability.agent.image.repository=ghcr.io/example/fugue-telemetry-agent", "--set-string", "observability.agent.image.tag=agent-test", "--set", "observability.metrics.enabled=true", "--set", "observability.logs.enabled=true", "--set", "observability.analytics.enabled=true")
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	agentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-telemetry-agent")
 	for name, doc := range map[string]string{"api": apiDoc, "telemetry-agent": agentDoc} {
 		testkit.Requiref(t, doc != "", "rendered manifest missing %s deployment:\n%s", name, manifest)
 	}
-	for _, want := range []string{
-		"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL",
-		"value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"",
-		"name: FUGUE_OBSERVABILITY_LOKI_URL",
-		"value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"",
-		"name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN",
-		"value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\"",
-	} {
+	for _, want := range []string{"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\""} {
 		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing local observability endpoint %q:\n%s", want, apiDoc)
 	}
 	for _, want := range []string{
@@ -1023,13 +901,7 @@ func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) 
 	}{{"Deployment", "fugue-fugue-observability-alertmanager"}, {"Service", "fugue-fugue-observability-alertmanager"}, {"ConfigMap", "fugue-fugue-observability-alertmanager"}} {
 		testkit.Equal(t, manifestDocumentForKindAndName(manifest, tc.kind, tc.name), "")
 	}
-	manifest = helmTemplate(t,
-		"--set", "observability.metrics.enabled=true",
-		"--set", "observability.alerts.enabled=true",
-		"--set-string", "observability.alerts.image.repository=prom/alertmanager",
-		"--set-string", "observability.alerts.image.tag=test",
-		"--set-string", "observability.alerts.webhookURL=https://alerts.example.test/hook",
-	)
+	manifest = helmTemplate(t, "--set", "observability.metrics.enabled=true", "--set", "observability.alerts.enabled=true", "--set-string", "observability.alerts.image.repository=prom/alertmanager", "--set-string", "observability.alerts.image.tag=test", "--set-string", "observability.alerts.webhookURL=https://alerts.example.test/hook")
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-alertmanager")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-alertmanager")
 	configDoc := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-alertmanager")
@@ -1052,11 +924,7 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 	}{{"Deployment", "fugue-fugue-observability-loki"}, {"Service", "fugue-fugue-observability-loki"}, {"Service", "fugue-loki"}, {"ConfigMap", "fugue-fugue-observability-loki"}} {
 		testkit.Equal(t, manifestDocumentForKindAndName(manifest, tc.kind, tc.name), "")
 	}
-	manifest = helmTemplate(t,
-		"--set", "observability.logs.enabled=true",
-		"--set-string", "observability.logs.image.repository=grafana/loki",
-		"--set-string", "observability.logs.image.tag=test",
-	)
+	manifest = helmTemplate(t, "--set", "observability.logs.enabled=true", "--set-string", "observability.logs.image.repository=grafana/loki", "--set-string", "observability.logs.image.tag=test")
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-loki")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-loki")
 	openEBSAliasServiceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-loki")
@@ -1085,29 +953,14 @@ func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
 	}{{"Deployment", "fugue-fugue-observability-clickhouse"}, {"Service", "fugue-fugue-observability-clickhouse"}, {"ConfigMap", "fugue-fugue-observability-clickhouse"}} {
 		testkit.Equal(t, manifestDocumentForKindAndName(manifest, tc.kind, tc.name), "")
 	}
-	manifest = helmTemplate(t,
-		"--set", "observability.analytics.enabled=true",
-		"--set-string", "observability.analytics.image.repository=clickhouse/clickhouse-server",
-		"--set-string", "observability.analytics.image.tag=test",
-	)
+	manifest = helmTemplate(t, "--set", "observability.analytics.enabled=true", "--set-string", "observability.analytics.image.repository=clickhouse/clickhouse-server", "--set-string", "observability.analytics.image.tag=test")
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-observability-clickhouse")
 	serviceDoc := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-observability-clickhouse")
 	configDoc := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-clickhouse")
 	for name, doc := range map[string]string{"clickhouse deployment": deploymentDoc, "clickhouse service": serviceDoc, "clickhouse config": configDoc} {
 		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
-	for _, want := range []string{
-		`image: "clickhouse/clickhouse-server:test"`,
-		"name: CLICKHOUSE_DB",
-		"value: fugue_observability",
-		"path: /ping",
-		"name: native",
-		"containerPort: 9000",
-		"mountPath: /docker-entrypoint-initdb.d/init-observability.sql",
-		"mountPath: /etc/clickhouse-server/users.d/fugue-observability.xml",
-		"subPath: fugue-observability-users.xml",
-		"checksum/clickhouse-config:",
-	} {
+	for _, want := range []string{`image: "clickhouse/clickhouse-server:test"`, "name: CLICKHOUSE_DB", "value: fugue_observability", "path: /ping", "name: native", "containerPort: 9000", "mountPath: /docker-entrypoint-initdb.d/init-observability.sql", "mountPath: /etc/clickhouse-server/users.d/fugue-observability.xml", "subPath: fugue-observability-users.xml", "checksum/clickhouse-config:"} {
 		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "clickhouse deployment missing %q:\n%s", want, deploymentDoc)
 	}
 	for _, want := range []string{
@@ -1172,23 +1025,10 @@ func TestStatelessControlPlaneTopologySpreadAllowsFailover(t *testing.T) {
 }
 
 func TestControllerRendersStrictDrainConfiguration(t *testing.T) {
-	output := helmTemplate(t,
-		"--set-string", "runtime.strictDrain.agent.image.repository=ghcr.io/example/fugue-drain-agent",
-		"--set-string", "runtime.strictDrain.agent.image.tag=test-sha",
-		"--set", "runtime.strictDrain.minReadySeconds=12",
-	)
+	output := helmTemplate(t, "--set-string", "runtime.strictDrain.agent.image.repository=ghcr.io/example/fugue-drain-agent", "--set-string", "runtime.strictDrain.agent.image.tag=test-sha", "--set", "runtime.strictDrain.minReadySeconds=12")
 	doc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, doc != "", "rendered manifest missing controller deployment:\n%s", output)
-	for _, want := range []string{
-		"name: FUGUE_STRICT_DRAIN_MODE",
-		"value: \"connection-aware\"",
-		"name: FUGUE_STRICT_DRAIN_MIN_READY_SECONDS",
-		"value: \"12\"",
-		"name: FUGUE_DRAIN_AGENT_IMAGE_REPOSITORY",
-		"value: \"ghcr.io/example/fugue-drain-agent\"",
-		"name: FUGUE_DRAIN_AGENT_IMAGE_TAG",
-		"value: \"test-sha\"",
-	} {
+	for _, want := range []string{"name: FUGUE_STRICT_DRAIN_MODE", "value: \"connection-aware\"", "name: FUGUE_STRICT_DRAIN_MIN_READY_SECONDS", "value: \"12\"", "name: FUGUE_DRAIN_AGENT_IMAGE_REPOSITORY", "value: \"ghcr.io/example/fugue-drain-agent\"", "name: FUGUE_DRAIN_AGENT_IMAGE_TAG", "value: \"test-sha\""} {
 		testkit.Requiref(t, strings.Contains(doc, want), "controller deployment missing strict drain fragment %q:\n%s", want, doc)
 	}
 }
@@ -1374,18 +1214,7 @@ func TestRegistryHostPathRequiresUnsafeOptIn(t *testing.T) {
 	output, err := cmd.CombinedOutput()
 	testkit.Requiref(t, err != nil, "expected unsafe hostPath registry render to fail:\n%s", output)
 	testkit.Requiref(t, strings.Contains(string(output), "registry.persistence.mode=hostPath is unsafe"), "hostPath failure should explain the unsafe mode:\n%s", output)
-	cmd = exec.Command(
-		"helm",
-		"template",
-		"fugue",
-		chartDir,
-		"--set",
-		"registry.persistence.mode=hostPath",
-		"--set",
-		"registry.unsafeHostPath.enabled=true",
-		"--set",
-		"registry.unsafeHostPath.reason=single-node development",
-	)
+	cmd = exec.Command("helm", "template", "fugue", chartDir, "--set", "registry.persistence.mode=hostPath", "--set", "registry.unsafeHostPath.enabled=true", "--set", "registry.unsafeHostPath.reason=single-node development")
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
 	testkit.NoErrf(t, err, "unsafe hostPath opt-in should render: %v\n%s", err, output)
@@ -1410,36 +1239,12 @@ func TestHeadscaleDefaultsToPVCStorage(t *testing.T) {
 
 func TestHeadscaleHostPathRequiresStableNodeSelector(t *testing.T) {
 	chartDir := requireHelm(t)
-	cmd := exec.Command(
-		"helm",
-		"template",
-		"fugue",
-		chartDir,
-		"--set",
-		"headscale.enabled=true",
-		"--set-string",
-		"headscale.domain=mesh.example.com",
-		"--set",
-		"headscale.persistence.mode=hostPath",
-	)
+	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "headscale.enabled=true", "--set-string", "headscale.domain=mesh.example.com", "--set", "headscale.persistence.mode=hostPath")
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
 	testkit.Requiref(t, err != nil, "expected headscale hostPath render to fail without selector:\n%s", output)
 	testkit.Requiref(t, strings.Contains(string(output), "headscale.persistence.mode=hostPath requires"), "hostPath failure should explain the missing selector:\n%s", output)
-	cmd = exec.Command(
-		"helm",
-		"template",
-		"fugue",
-		chartDir,
-		"--set",
-		"headscale.enabled=true",
-		"--set-string",
-		"headscale.domain=mesh.example.com",
-		"--set",
-		"headscale.persistence.mode=hostPath",
-		"--set-string",
-		"headscale.nodeSelector.kubernetes\\.io/hostname=control-1",
-	)
+	cmd = exec.Command("helm", "template", "fugue", chartDir, "--set", "headscale.enabled=true", "--set-string", "headscale.domain=mesh.example.com", "--set", "headscale.persistence.mode=hostPath", "--set-string", "headscale.nodeSelector.kubernetes\\.io/hostname=control-1")
 	cmd.Dir = chartDir
 	output, err = cmd.CombinedOutput()
 	testkit.NoErrf(t, err, "headscale hostPath with selector should render: %v\n%s", err, output)
@@ -1451,18 +1256,7 @@ func TestHeadscaleHostPathRequiresStableNodeSelector(t *testing.T) {
 }
 
 func TestMeshRecoveryDaemonSetCanBeEnabled(t *testing.T) {
-	manifest := helmTemplate(t,
-		"--set",
-		"meshRecovery.enabled=true",
-		"--set",
-		"meshRecovery.tokenSecret.name=fugue-mesh-recovery-secret",
-		"--set",
-		"meshRecovery.signingKeySecret.name=fugue-mesh-recovery-secret",
-		"--set",
-		"meshRecovery.generation=meshgen-20260525",
-		"--set",
-		"meshRecovery.loginServer=https://mesh.fugue.pro",
-	)
+	manifest := helmTemplate(t, "--set", "meshRecovery.enabled=true", "--set", "meshRecovery.tokenSecret.name=fugue-mesh-recovery-secret", "--set", "meshRecovery.signingKeySecret.name=fugue-mesh-recovery-secret", "--set", "meshRecovery.generation=meshgen-20260525", "--set", "meshRecovery.loginServer=https://mesh.fugue.pro")
 	doc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-mesh-recovery")
 	testkit.Requiref(t, doc != "", "rendered manifest missing mesh recovery daemonset:\n%s", manifest)
 	for _, want := range []string{
@@ -1508,20 +1302,7 @@ dns:
 	manifest := helmTemplateValues(t, values)
 	doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, doc != "", "rendered manifest missing api deployment:\n%s", manifest)
-	for _, want := range []string{
-		`name: FUGUE_DNS_STATIC_RECORDS_JSON`,
-		`name: FUGUE_EDGE_AUTHORITY_SERVICES_JSON`,
-		`edge-group-country-de`,
-		`edge-control-us`,
-		`name: FUGUE_PLATFORM_ROUTES_JSON`,
-		`name: FUGUE_DNS_NAMESERVERS`,
-		`ns1.dns.fugue.pro,ns2.dns.fugue.pro`,
-		`api.fugue.pro`,
-		`control-plane-api`,
-		`fugue.pro`,
-		`mail.fugue.pro`,
-		`protected`,
-	} {
+	for _, want := range []string{`name: FUGUE_DNS_STATIC_RECORDS_JSON`, `name: FUGUE_EDGE_AUTHORITY_SERVICES_JSON`, `edge-group-country-de`, `edge-control-us`, `name: FUGUE_PLATFORM_ROUTES_JSON`, `name: FUGUE_DNS_NAMESERVERS`, `ns1.dns.fugue.pro,ns2.dns.fugue.pro`, `api.fugue.pro`, `control-plane-api`, `fugue.pro`, `mail.fugue.pro`, `protected`} {
 		testkit.Requiref(t, strings.Contains(doc, want), "api deployment missing %q:\n%s", want, doc)
 	}
 }
@@ -1534,13 +1315,7 @@ func TestNodeLocalDNSDefaultsDisabled(t *testing.T) {
 }
 
 func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.T) {
-	manifest := helmTemplate(t,
-		"--set", "nodeLocalDNS.enabled=true",
-		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10",
-		"--set-string", `nodeLocalDNS.targetNodes[0]=vps-84c8f0a9`,
-		"--set-string", `nodeLocalDNS.targetNodes[1]=vps-d6d20fa1`,
-		"--set", "observability.metrics.enabled=true",
-	)
+	manifest := helmTemplate(t, "--set", "nodeLocalDNS.enabled=true", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10", "--set-string", `nodeLocalDNS.targetNodes[0]=vps-84c8f0a9`, "--set-string", `nodeLocalDNS.targetNodes[1]=vps-d6d20fa1`, "--set", "observability.metrics.enabled=true")
 	name := "fugue-fugue-node-local-dns"
 	for _, resource := range []struct {
 		kind string
@@ -1581,13 +1356,7 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 		testkit.Requiref(t, strings.Contains(metricsService, want), "node-local DNS metrics Service missing %q:\n%s", want, metricsService)
 	}
 	prometheusConfig := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-prometheus")
-	for _, want := range []string{
-		"job_name: fugue-node-local-dns",
-		"role: endpoints",
-		"__meta_kubernetes_service_label_app_kubernetes_io_component",
-		"__meta_kubernetes_endpoint_port_name",
-		`regex: "metrics|setup-metrics"`,
-	} {
+	for _, want := range []string{"job_name: fugue-node-local-dns", "role: endpoints", "__meta_kubernetes_service_label_app_kubernetes_io_component", "__meta_kubernetes_endpoint_port_name", `regex: "metrics|setup-metrics"`} {
 		testkit.Requiref(t, strings.Contains(prometheusConfig, want), "node-local DNS Prometheus endpoint discovery missing %q after removing container ports:\n%s", want, prometheusConfig)
 	}
 	nodeLocalJob := prometheusConfig[strings.Index(prometheusConfig, "job_name: fugue-node-local-dns"):]
@@ -1625,12 +1394,7 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 }
 
 func TestNodeLocalDNSIPTablesModeInterceptsTheExistingKubeDNSServiceIP(t *testing.T) {
-	manifest := helmTemplate(t,
-		"--set", "nodeLocalDNS.enabled=true",
-		"--set", "nodeLocalDNS.mode=iptables",
-		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10",
-		"--set-string", `nodeLocalDNS.targetNodes[0]=node-a`,
-	)
+	manifest := helmTemplate(t, "--set", "nodeLocalDNS.enabled=true", "--set", "nodeLocalDNS.mode=iptables", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10", "--set-string", `nodeLocalDNS.targetNodes[0]=node-a`)
 	config := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-node-local-dns")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
 	legacyStart := strings.Index(config, "  Corefile: |")
@@ -1638,25 +1402,13 @@ func TestNodeLocalDNSIPTablesModeInterceptsTheExistingKubeDNSServiceIP(t *testin
 	testkit.Equal(t, strings.Count(config[ipTablesStart:legacyStart], "bind 169.254.20.10 10.44.0.10"), 4, "stable iptables Corefile must bind the local and existing kube-dns service IP in every zone; got")
 	testkit.Equal(t, strings.Count(config[legacyStart:], "bind 169.254.20.10 10.44.0.10"), 4, "selected compatibility Corefile must match iptables mode in every zone; got")
 	daemonSet := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-node-local-dns")
-	for _, want := range []string{
-		`fugue.io/node-local-dns-mode: "iptables"`,
-		`- "169.254.20.10,10.44.0.10"`,
-		"type: OnDelete",
-		"key: Corefile.iptables",
-		"minReadySeconds: 10",
-	} {
+	for _, want := range []string{`fugue.io/node-local-dns-mode: "iptables"`, `- "169.254.20.10,10.44.0.10"`, "type: OnDelete", "key: Corefile.iptables", "minReadySeconds: 10"} {
 		testkit.Requiref(t, strings.Contains(daemonSet, want), "iptables node-local DNS daemonset missing %q:\n%s", want, daemonSet)
 	}
 }
 
 func TestNodeLocalDNSLegacyCorefileCanRemainIPTablesWhileNewPodsUseShadow(t *testing.T) {
-	manifest := helmTemplate(t,
-		"--set", "nodeLocalDNS.enabled=true",
-		"--set", "nodeLocalDNS.mode=shadow",
-		"--set", "nodeLocalDNS.legacyMode=iptables",
-		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10",
-		"--set-string", `nodeLocalDNS.targetNodes[0]=node-a`,
-	)
+	manifest := helmTemplate(t, "--set", "nodeLocalDNS.enabled=true", "--set", "nodeLocalDNS.mode=shadow", "--set", "nodeLocalDNS.legacyMode=iptables", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10", "--set-string", `nodeLocalDNS.targetNodes[0]=node-a`)
 	config := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-node-local-dns")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
 	legacyStart := strings.Index(config, "  Corefile: |")
@@ -1704,49 +1456,16 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 	testkit.Requiref(t, nodeLocalDaemonSetCount == 2, "split node-local DNS render must contain exactly two cohort DaemonSets, got %d", nodeLocalDaemonSetCount)
 	testkit.Equal(t, strings.Count(preservedDaemonSet, "app.kubernetes.io/component: node-local-dns\n"), 3, "preserved DaemonSet metadata, selector, and Pod template must share one component source; got")
 	testkit.Equal(t, strings.Count(activeDaemonSet, "app.kubernetes.io/component: node-local-dns-active\n"), 3, "active DaemonSet metadata, selector, and Pod template must share one component source; got")
-	for _, want := range []string{
-		"app.kubernetes.io/component: node-local-dns",
-		`fugue.io/node-local-dns-cohort: "preserved"`,
-		`fugue.io/node-local-dns-mode: "iptables"`,
-		"type: OnDelete",
-		`- "169.254.20.10,10.44.0.10"`,
-		"key: Corefile.iptables",
-		"key: kubernetes.io/hostname",
-		"operator: In",
-		`- "dmit"`,
-	} {
+	for _, want := range []string{"app.kubernetes.io/component: node-local-dns", `fugue.io/node-local-dns-cohort: "preserved"`, `fugue.io/node-local-dns-mode: "iptables"`, "type: OnDelete", `- "169.254.20.10,10.44.0.10"`, "key: Corefile.iptables", "key: kubernetes.io/hostname", "operator: In", `- "dmit"`} {
 		testkit.Requiref(t, strings.Contains(preservedDaemonSet, want), "preserved node-local DNS DaemonSet missing %q:\n%s", want, preservedDaemonSet)
 	}
-	for _, unwanted := range []string{
-		"app.kubernetes.io/component: node-local-dns-active",
-		`fugue.io/node-local-dns-mode: "shadow"`,
-		"key: Corefile.shadow",
-		`- "online-a"`,
-		`- "online-b"`,
-	} {
+	for _, unwanted := range []string{"app.kubernetes.io/component: node-local-dns-active", `fugue.io/node-local-dns-mode: "shadow"`, "key: Corefile.shadow", `- "online-a"`, `- "online-b"`} {
 		testkit.Requiref(t, !strings.Contains(preservedDaemonSet, unwanted), "preserved node-local DNS DaemonSet must not contain %q:\n%s", unwanted, preservedDaemonSet)
 	}
-	for _, want := range []string{
-		"app.kubernetes.io/component: node-local-dns-active",
-		`fugue.io/node-local-dns-cohort: "active"`,
-		`fugue.io/node-local-dns-mode: "shadow"`,
-		"type: OnDelete",
-		`- "169.254.20.10"`,
-		"key: Corefile.shadow",
-		"key: kubernetes.io/hostname",
-		"operator: In",
-		`- "online-a"`,
-		`- "online-b"`,
-	} {
+	for _, want := range []string{"app.kubernetes.io/component: node-local-dns-active", `fugue.io/node-local-dns-cohort: "active"`, `fugue.io/node-local-dns-mode: "shadow"`, "type: OnDelete", `- "169.254.20.10"`, "key: Corefile.shadow", "key: kubernetes.io/hostname", "operator: In", `- "online-a"`, `- "online-b"`} {
 		testkit.Requiref(t, strings.Contains(activeDaemonSet, want), "active node-local DNS DaemonSet missing %q:\n%s", want, activeDaemonSet)
 	}
-	for _, unwanted := range []string{
-		`fugue.io/node-local-dns-cohort: "preserved"`,
-		`fugue.io/node-local-dns-mode: "iptables"`,
-		`- "169.254.20.10,10.44.0.10"`,
-		"key: Corefile.iptables",
-		`- "dmit"`,
-	} {
+	for _, unwanted := range []string{`fugue.io/node-local-dns-cohort: "preserved"`, `fugue.io/node-local-dns-mode: "iptables"`, `- "169.254.20.10,10.44.0.10"`, "key: Corefile.iptables", `- "dmit"`} {
 		testkit.Requiref(t, !strings.Contains(activeDaemonSet, unwanted), "active node-local DNS DaemonSet must not contain %q:\n%s", unwanted, activeDaemonSet)
 	}
 	preservedService := manifestDocumentForKindAndName(manifest, "Service", preservedName)
@@ -1759,12 +1478,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 		cohort    string
 	}{{name: "preserved", document: preservedService, component: "node-local-dns", cohort: "preserved"}, {name: "active", document: activeService, component: "node-local-dns-active", cohort: "active"}} {
 		testkit.Equal(t, strings.Count(test.document, "app.kubernetes.io/component: "+test.component), 2)
-		for _, want := range []string{
-			"app.kubernetes.io/component: " + test.component,
-			`fugue.io/node-local-dns-cohort: "` + test.cohort + `"`,
-			"targetPort: 9253",
-			"targetPort: 9353",
-		} {
+		for _, want := range []string{"app.kubernetes.io/component: " + test.component, `fugue.io/node-local-dns-cohort: "` + test.cohort + `"`, "targetPort: 9253", "targetPort: 9353"} {
 			testkit.Requiref(t, strings.Contains(test.document, want), "%s node-local DNS metrics Service missing %q:\n%s", test.name, want, test.document)
 		}
 	}
@@ -1781,11 +1495,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 		testkit.Equal(t, strings.Count(corefile, "bind 169.254.20.10 10.44.0.10"), 4, entryName)
 	}
 	prometheusConfig := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-prometheus")
-	for _, want := range []string{
-		`regex: "node-local-dns|node-local-dns-active"`,
-		"__meta_kubernetes_service_label_fugue_io_node_local_dns_cohort",
-		`expr: up{job="fugue-node-local-dns",cohort="active"} == 0 or absent(up{job="fugue-node-local-dns",cohort="active"})`,
-	} {
+	for _, want := range []string{`regex: "node-local-dns|node-local-dns-active"`, "__meta_kubernetes_service_label_fugue_io_node_local_dns_cohort", `expr: up{job="fugue-node-local-dns",cohort="active"} == 0 or absent(up{job="fugue-node-local-dns",cohort="active"})`} {
 		testkit.Requiref(t, strings.Contains(prometheusConfig, want), "split node-local DNS Prometheus config missing %q:\n%s", want, prometheusConfig)
 	}
 }
@@ -1793,15 +1503,7 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 func TestNodeLocalDNSSplitCohortNamesRemainDistinctForLongReleaseNames(t *testing.T) {
 	chartDir := requireHelm(t)
 	releaseName := strings.Repeat("r", 53)
-	cmd := exec.Command(
-		"helm", "template", releaseName, chartDir,
-		"--set", "nodeLocalDNS.enabled=true",
-		"--set", "nodeLocalDNS.mode=shadow",
-		"--set", "nodeLocalDNS.legacyMode=iptables",
-		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10",
-		"--set-string", `nodeLocalDNS.targetNodes[0]=online-a`,
-		"--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=dmit`,
-	)
+	cmd := exec.Command("helm", "template", releaseName, chartDir, "--set", "nodeLocalDNS.enabled=true", "--set", "nodeLocalDNS.mode=shadow", "--set", "nodeLocalDNS.legacyMode=iptables", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10", "--set-string", `nodeLocalDNS.targetNodes[0]=online-a`, "--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=dmit`)
 	cmd.Dir = chartDir
 	output, err := cmd.CombinedOutput()
 	testkit.NoErrf(t, err, "helm template failed: %v\n%s", err, output)
@@ -1837,50 +1539,15 @@ func TestNodeLocalDNSSplitCohortsRejectUnsafeMembershipAndStrategy(t *testing.T)
 		args []string
 		want string
 	}{
-		{
-			name: "overlapping active and preserved membership",
-			args: []string{"--set", "nodeLocalDNS.legacyMode=iptables", "--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=online-a`},
-			want: "nodeLocalDNS.targetNodes and nodeLocalDNS.preservedOfflineNodes must be disjoint",
-		},
-		{
-			name: "duplicate active membership",
-			args: []string{"--set-string", `nodeLocalDNS.targetNodes[1]=online-a`},
-			want: "nodeLocalDNS.targetNodes must not contain duplicate hostnames",
-		},
-		{
-			name: "duplicate preserved membership",
-			args: []string{
-				"--set", "nodeLocalDNS.legacyMode=iptables",
-				"--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=dmit`,
-				"--set-string", `nodeLocalDNS.preservedOfflineNodes[1]=dmit`,
-			},
-			want: "nodeLocalDNS.preservedOfflineNodes must not contain duplicate hostnames",
-		},
-		{
-			name: "missing explicit legacy mode",
-			args: []string{"--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=dmit`},
-			want: "nodeLocalDNS.legacyMode must be explicit when preservedOfflineNodes is non-empty",
-		},
-		{
-			name: "rolling update with preserved cohort",
-			args: []string{
-				"--set", "nodeLocalDNS.legacyMode=iptables",
-				"--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=dmit`,
-				"--set", "nodeLocalDNS.updateStrategy.type=RollingUpdate",
-				"--set", "nodeLocalDNS.updateStrategy.maxUnavailable=1",
-			},
-			want: "nodeLocalDNS.updateStrategy.type must be OnDelete when preservedOfflineNodes is non-empty",
-		},
+		{name: "overlapping active and preserved membership", args: []string{"--set", "nodeLocalDNS.legacyMode=iptables", "--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=online-a`}, want: "nodeLocalDNS.targetNodes and nodeLocalDNS.preservedOfflineNodes must be disjoint"},
+		{name: "duplicate active membership", args: []string{"--set-string", `nodeLocalDNS.targetNodes[1]=online-a`}, want: "nodeLocalDNS.targetNodes must not contain duplicate hostnames"},
+		{name: "duplicate preserved membership", args: []string{"--set", "nodeLocalDNS.legacyMode=iptables", "--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=dmit`, "--set-string", `nodeLocalDNS.preservedOfflineNodes[1]=dmit`}, want: "nodeLocalDNS.preservedOfflineNodes must not contain duplicate hostnames"},
+		{name: "missing explicit legacy mode", args: []string{"--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=dmit`}, want: "nodeLocalDNS.legacyMode must be explicit when preservedOfflineNodes is non-empty"},
+		{name: "rolling update with preserved cohort", args: []string{"--set", "nodeLocalDNS.legacyMode=iptables", "--set-string", `nodeLocalDNS.preservedOfflineNodes[0]=dmit`, "--set", "nodeLocalDNS.updateStrategy.type=RollingUpdate", "--set", "nodeLocalDNS.updateStrategy.maxUnavailable=1"}, want: "nodeLocalDNS.updateStrategy.type must be OnDelete when preservedOfflineNodes is non-empty"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			args := []string{
-				"template", "fugue", chartDir,
-				"--set", "nodeLocalDNS.enabled=true",
-				"--set", "nodeLocalDNS.mode=shadow",
-				"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10",
-				"--set-string", `nodeLocalDNS.targetNodes[0]=online-a`,
-			}
+			args := []string{"template", "fugue", chartDir, "--set", "nodeLocalDNS.enabled=true", "--set", "nodeLocalDNS.mode=shadow", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.44.0.10", "--set-string", `nodeLocalDNS.targetNodes[0]=online-a`}
 			args = append(args, test.args...)
 			cmd := exec.Command("helm", args...)
 			cmd.Dir = chartDir
@@ -1892,13 +1559,7 @@ func TestNodeLocalDNSSplitCohortsRejectUnsafeMembershipAndStrategy(t *testing.T)
 }
 
 func TestNodeLocalDNSRollingUpdateMustBeExplicit(t *testing.T) {
-	output := helmTemplate(t,
-		"--set", "nodeLocalDNS.enabled=true",
-		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10",
-		"--set-string", `nodeLocalDNS.targetNodes[0]=node-a`,
-		"--set", "nodeLocalDNS.updateStrategy.type=RollingUpdate",
-		"--set", "nodeLocalDNS.updateStrategy.maxUnavailable=1",
-	)
+	output := helmTemplate(t, "--set", "nodeLocalDNS.enabled=true", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10", "--set-string", `nodeLocalDNS.targetNodes[0]=node-a`, "--set", "nodeLocalDNS.updateStrategy.type=RollingUpdate", "--set", "nodeLocalDNS.updateStrategy.maxUnavailable=1")
 	daemonSet := manifestDocumentForKindAndName(string(output), "DaemonSet", "fugue-fugue-node-local-dns")
 	for _, want := range []string{"type: RollingUpdate", "rollingUpdate:", "maxUnavailable: 1"} {
 		testkit.Requiref(t, strings.Contains(daemonSet, want), "explicit rolling update strategy missing %q:\n%s", want, daemonSet)
@@ -1908,12 +1569,7 @@ func TestNodeLocalDNSRollingUpdateMustBeExplicit(t *testing.T) {
 func TestNodeLocalDNSChecksumTracksOnlyTheSelectedCorefile(t *testing.T) {
 	render := func(t *testing.T, mode string, serviceIP string) (string, string) {
 		t.Helper()
-		manifest := helmTemplate(t,
-			"--set", "nodeLocalDNS.enabled=true",
-			"--set", "nodeLocalDNS.mode="+mode,
-			"--set-string", "nodeLocalDNS.kubeDNSServiceIP="+serviceIP,
-			"--set-string", `nodeLocalDNS.targetNodes[0]=node-a`,
-		)
+		manifest := helmTemplate(t, "--set", "nodeLocalDNS.enabled=true", "--set", "nodeLocalDNS.mode="+mode, "--set-string", "nodeLocalDNS.kubeDNSServiceIP="+serviceIP, "--set-string", `nodeLocalDNS.targetNodes[0]=node-a`)
 		return manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-node-local-dns"),
 			manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-node-local-dns")
 	}
@@ -1944,11 +1600,7 @@ func TestNodeLocalDNSChecksumTracksOnlyTheSelectedCorefile(t *testing.T) {
 
 func TestNodeLocalDNSRejectsUnsafeAddressingAndModes(t *testing.T) {
 	chartDir := requireHelm(t)
-	missingTargets := exec.Command(
-		"helm", "template", "fugue", chartDir,
-		"--set", "nodeLocalDNS.enabled=true",
-		"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10",
-	)
+	missingTargets := exec.Command("helm", "template", "fugue", chartDir, "--set", "nodeLocalDNS.enabled=true", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10")
 	missingTargets.Dir = chartDir
 	missingTargetOutput, missingTargetErr := missingTargets.CombinedOutput()
 	testkit.Requiref(t, missingTargetErr != nil, "expected helm template to reject an empty node-local DNS target cohort:\n%s", missingTargetOutput)
@@ -1967,25 +1619,12 @@ func TestNodeLocalDNSRejectsUnsafeAddressingAndModes(t *testing.T) {
 		{name: "same cache and service address", args: []string{"--set-string", "nodeLocalDNS.localIP=169.254.20.10", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=169.254.20.10"}, want: "nodeLocalDNS.localIP and nodeLocalDNS.kubeDNSServiceIP must be different"},
 		{name: "unknown update strategy", args: []string{"--set", "nodeLocalDNS.updateStrategy.type=Recreate"}, want: "nodeLocalDNS.updateStrategy.type must be OnDelete or RollingUpdate"},
 		{name: "invalid rolling update availability", args: []string{"--set", "nodeLocalDNS.updateStrategy.type=RollingUpdate", "--set", "nodeLocalDNS.updateStrategy.maxUnavailable=0"}, want: "nodeLocalDNS.updateStrategy.maxUnavailable must be an integer >= 1"},
-		{
-			name: "legacy hostname node selector",
-			args: []string{"--set-string", `nodeLocalDNS.nodeSelector.kubernetes\.io/hostname=node-a`},
-			want: "nodeLocalDNS.nodeSelector must not set kubernetes.io/hostname; use nodeLocalDNS.targetNodes",
-		},
-		{
-			name: "nonempty legacy hostname migration sentinel",
-			args: []string{"--set-string", `nodeLocalDNS.nodeSelector.kubernetes\.io/hostname= `},
-			want: "nodeLocalDNS.nodeSelector must not set kubernetes.io/hostname; use nodeLocalDNS.targetNodes",
-		},
+		{name: "legacy hostname node selector", args: []string{"--set-string", `nodeLocalDNS.nodeSelector.kubernetes\.io/hostname=node-a`}, want: "nodeLocalDNS.nodeSelector must not set kubernetes.io/hostname; use nodeLocalDNS.targetNodes"},
+		{name: "nonempty legacy hostname migration sentinel", args: []string{"--set-string", `nodeLocalDNS.nodeSelector.kubernetes\.io/hostname= `}, want: "nodeLocalDNS.nodeSelector must not set kubernetes.io/hostname; use nodeLocalDNS.targetNodes"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			args := []string{
-				"template", "fugue", chartDir,
-				"--set", "nodeLocalDNS.enabled=true",
-				"--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10",
-				"--set-string", `nodeLocalDNS.targetNodes[0]=node-a`,
-			}
+			args := []string{"template", "fugue", chartDir, "--set", "nodeLocalDNS.enabled=true", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10", "--set-string", `nodeLocalDNS.targetNodes[0]=node-a`}
 			args = append(args, test.args...)
 			cmd := exec.Command("helm", args...)
 			cmd.Dir = chartDir
@@ -2025,10 +1664,7 @@ sharedWorkspaceStorage:
 	}
 	releaseSafety := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-release-safety")
 	testkit.Requiref(t, releaseSafety != "", "rendered manifest missing release safety catalog:\n%s", manifest)
-	for _, want := range []string{
-		`public-data-plane: "isolated; node-local front plus worker a/b blue-green required for edge image/template changes"`,
-		`shared-workspace-storage: "downtime-required; single NFS writer"`,
-	} {
+	for _, want := range []string{`public-data-plane: "isolated; node-local front plus worker a/b blue-green required for edge image/template changes"`, `shared-workspace-storage: "downtime-required; single NFS writer"`} {
 		testkit.Requiref(t, strings.Contains(releaseSafety, want), "release safety catalog missing %q:\n%s", want, releaseSafety)
 	}
 }
@@ -2117,13 +1753,7 @@ data:
 
 func renderPlatformComponentIdentityResolution(t *testing.T, chartDir string, settings ...string) string {
 	t.Helper()
-	args := []string{
-		"template", "fugue", chartDir,
-		"--set-string", "workloadIdentity.signingKey=workload-test-key",
-		"--set-string", "bundle.signingKey=bundle-test-key",
-		"--set-string", "postgres.password=postgres-test-password",
-		"--set-string", "api.edgeTLSAskToken=edge-test-token",
-	}
+	args := []string{"template", "fugue", chartDir, "--set-string", "workloadIdentity.signingKey=workload-test-key", "--set-string", "bundle.signingKey=bundle-test-key", "--set-string", "postgres.password=postgres-test-password", "--set-string", "api.edgeTLSAskToken=edge-test-token"}
 	for _, setting := range settings {
 		args = append(args, "--set-string", setting)
 	}
@@ -2151,28 +1781,14 @@ func manifestTolerationsBlock(doc string) string {
 }
 
 func TestControlPlanePostgresCNPGCanDriveAPI(t *testing.T) {
-	manifest := helmTemplate(t,
-		"--set", "controlPlanePostgres.enabled=true",
-		"--set", "controlPlanePostgres.useForAPI=true",
-		"--set", "controlPlanePostgres.password=test-password",
-		"--set", "postgres.enabled=false",
-	)
+	manifest := helmTemplate(t, "--set", "controlPlanePostgres.enabled=true", "--set", "controlPlanePostgres.useForAPI=true", "--set", "controlPlanePostgres.password=test-password", "--set", "postgres.enabled=false")
 	cluster := manifestDocumentForKindAndName(manifest, "Cluster", "fugue-fugue-control-plane-postgres")
 	testkit.Requiref(t, cluster != "", "rendered manifest missing control-plane CNPG cluster:\n%s", manifest)
-	for _, want := range []string{
-		"instances: 1",
-		"kind: Cluster",
-		"app.kubernetes.io/component: control-plane-postgres",
-		`storageClass: "fugue-postgres-rwo"`,
-		"name: fugue-fugue-control-plane-postgres-app",
-		"node-role.kubernetes.io/control-plane",
-		"podAntiAffinityType: \"preferred\"",
-	} {
+	for _, want := range []string{"instances: 1", "kind: Cluster", "app.kubernetes.io/component: control-plane-postgres", `storageClass: "fugue-postgres-rwo"`, "name: fugue-fugue-control-plane-postgres-app", "node-role.kubernetes.io/control-plane", "podAntiAffinityType: \"preferred\""} {
 		testkit.Requiref(t, strings.Contains(cluster, want), "control-plane CNPG cluster missing %q:\n%s", want, cluster)
 	}
 	testkit.Requiref(t, !(strings.Contains(cluster, "synchronizeReplicas:") || strings.Contains(cluster, "synchronous:")), "single-instance control-plane cluster must not render synchronous replication: %s", cluster)
-	testkit.Requiref(t, !(!strings.Contains(manifest, "FUGUE_DATABASE_URL: \"postgres://fugue:") ||
-		!strings.Contains(manifest, "@fugue-fugue-control-plane-postgres-rw.default.svc.cluster.local:5432/fugue?sslmode=disable\"")), "config secret should point API at control-plane CNPG rw service:\n%s", manifest)
+	testkit.Requiref(t, !(!strings.Contains(manifest, "FUGUE_DATABASE_URL: \"postgres://fugue:") || !strings.Contains(manifest, "@fugue-fugue-control-plane-postgres-rw.default.svc.cluster.local:5432/fugue?sslmode=disable\"")), "config secret should point API at control-plane CNPG rw service:\n%s", manifest)
 	testkit.Requiref(t, !strings.Contains(manifest, "name: fugue-fugue-postgres\n"), "legacy postgres deployment should not render when postgres.enabled=false:\n%s", manifest)
 }
 

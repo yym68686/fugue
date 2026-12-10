@@ -59,9 +59,7 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 		specSnapshot.RuntimeID = "runtime-old"
 		specSnapshot.Replicas = 2
 	}
-	old, err := st.CreateAppRelease(model.AppRelease{ID: "release-old", TenantID: app.TenantID, AppID: app.ID,
-		RuntimeID: "runtime-old", ResolvedImageRef: app.Spec.Image, DeploymentName: "workload-old", ServiceName: "service-old",
-		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: specSnapshot})
+	old, err := st.CreateAppRelease(model.AppRelease{ID: "release-old", TenantID: app.TenantID, AppID: app.ID, RuntimeID: "runtime-old", ResolvedImageRef: app.Spec.Image, DeploymentName: "workload-old", ServiceName: "service-old", Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: specSnapshot})
 	mustNoErr(t, err)
 	unbound := len(historical) > 0 && historical[0]
 	if !unbound {
@@ -97,34 +95,24 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 	}
 	mustNoErr(t, err)
 	old = testkit.Must(st.GetAppRelease(app.TenantID, false, old.ID))(t)
-	stable := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "release-current", TenantID: app.TenantID, AppID: app.ID,
-		RuntimeID: "runtime-current", ResolvedImageRef: "ghcr.io/example/api:v2", DeploymentName: "workload-current",
-		Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing}))(t)
-	if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100}); err != nil {
-		t.Fatal(err)
-	}
+	stable := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "release-current", TenantID: app.TenantID, AppID: app.ID, RuntimeID: "runtime-current", ResolvedImageRef: "ghcr.io/example/api:v2", DeploymentName: "workload-current", Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing}))(t)
+	testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})))
 	labels := map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppReleaseID: old.ID, runtime.FugueLabelAppWorkload: old.DeploymentName}
 	metadata := func(name, uid, ownerKind, ownerName, ownerUID string) map[string]any {
 		return map[string]any{"name": name, "namespace": runtime.NamespaceForTenant(app.TenantID), "creationTimestamp": op.CreatedAt.Truncate(time.Second).Format(time.RFC3339), "uid": uid, "resourceVersion": "1", "labels": labels, "generation": 1, "annotations": map[string]any{runtime.FugueAnnotationReleaseKey: "release-key"},
 			"ownerReferences": []map[string]any{{"kind": ownerKind, "name": ownerName, "uid": ownerUID, "controller": true}}}
 	}
 	application := map[string]any{"name": "application", "image": app.Spec.Image, "ports": []map[string]any{{"containerPort": 8080}}}
-	agent := map[string]any{"name": "fugue-drain-agent", "image": "ghcr.io/example/drain@sha256:" + strings.Repeat("a", 64),
-		"ports": []map[string]any{{"name": "drain-agent", "containerPort": 19090}},
-		"env":   []map[string]any{{"name": "FUGUE_DRAIN_FAIL_CLOSED", "value": "true"}, {"name": "FUGUE_DRAIN_QUIET_PERIOD_SECONDS", "value": "1"}}}
+	agent := map[string]any{"name": "fugue-drain-agent", "image": "ghcr.io/example/drain@sha256:" + strings.Repeat("a", 64), "ports": []map[string]any{{"name": "drain-agent", "containerPort": 19090}}, "env": []map[string]any{{"name": "FUGUE_DRAIN_FAIL_CLOSED", "value": "true"}, {"name": "FUGUE_DRAIN_QUIET_PERIOD_SECONDS", "value": "1"}}}
 	spec := map[string]any{"containers": []map[string]any{application}, "initContainers": []map[string]any{agent}}
-	f := &drainWorkloadFixture{deployment: map[string]any{"metadata": metadata(old.DeploymentName, "deployment-uid", "", "", ""),
-		"spec":   map[string]any{"replicas": 2, "template": map[string]any{"metadata": metadata("", "", "", "", ""), "spec": spec}},
-		"status": map[string]any{"observedGeneration": 1, "replicas": 2, "updatedReplicas": 2, "readyReplicas": 2, "availableReplicas": 2}},
+	f := &drainWorkloadFixture{deployment: map[string]any{"metadata": metadata(old.DeploymentName, "deployment-uid", "", "", ""), "spec": map[string]any{"replicas": 2, "template": map[string]any{"metadata": metadata("", "", "", "", ""), "spec": spec}}, "status": map[string]any{"observedGeneration": 1, "replicas": 2, "updatedReplicas": 2, "readyReplicas": 2, "availableReplicas": 2}},
 		replicas: []map[string]any{{"metadata": metadata("revision", "replica-uid", "Deployment", old.DeploymentName, "deployment-uid")}}}
 	f.service = map[string]any{"metadata": metadata(old.ServiceName, "service-uid", "", "", ""), "spec": map[string]any{"selector": labels}}
 	for i := 0; i < 2; i++ {
 		status := func(name string) map[string]any {
-			return map[string]any{"name": name, "ready": true, "imageID": "sha256:" + strings.Repeat("a", 64),
-				"containerID": fmt.Sprintf("containerd://%s-%d", name, i), "restartCount": 0, "state": map[string]any{"running": map[string]any{"startedAt": "2026-01-01T00:00:00Z"}}}
+			return map[string]any{"name": name, "ready": true, "imageID": "sha256:" + strings.Repeat("a", 64), "containerID": fmt.Sprintf("containerd://%s-%d", name, i), "restartCount": 0, "state": map[string]any{"running": map[string]any{"startedAt": "2026-01-01T00:00:00Z"}}}
 		}
-		f.pods = append(f.pods, map[string]any{"metadata": metadata(fmt.Sprintf("pod-%d", i), fmt.Sprintf("pod-uid-%d", i), "ReplicaSet", "revision", "replica-uid"),
-			"spec": spec, "status": map[string]any{"containerStatuses": []map[string]any{status("application")}, "initContainerStatuses": []map[string]any{status("fugue-drain-agent")}}})
+		f.pods = append(f.pods, map[string]any{"metadata": metadata(fmt.Sprintf("pod-%d", i), fmt.Sprintf("pod-uid-%d", i), "ReplicaSet", "revision", "replica-uid"), "spec": spec, "status": map[string]any{"containerStatuses": []map[string]any{status("application")}, "initContainerStatuses": []map[string]any{status("fugue-drain-agent")}}})
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.extra != nil && f.extra(w, r) {
@@ -135,9 +123,7 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 			var body struct {
 				Preconditions map[string]string `json:"preconditions"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			uid := "deployment-uid"
 			if strings.Contains(r.URL.Path, "/services/") {
 				uid = "service-uid"
@@ -319,14 +305,10 @@ func TestBoundRetirementRetainsResourcesWhenPostDrainStateChanges(t *testing.T) 
 				switch change {
 				case "policy":
 					p.StickyCookie = "changed"
-					if _, err := s.Store.UpsertAppTrafficPolicy(p); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(p)))
 				case "stable":
 					stable.ServiceName = "different"
-					if _, err := s.Store.UpdateAppRelease(stable); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.Store.UpdateAppRelease(stable)))
 				case "workload":
 					objectMapField(f.deployment, "metadata")["uid"] = "replacement"
 				case "cancel":
@@ -334,9 +316,7 @@ func TestBoundRetirementRetainsResourcesWhenPostDrainStateChanges(t *testing.T) 
 				case "retention":
 					future := time.Now().Add(time.Hour)
 					old.RetentionUntil = &future
-					if _, err := s.Store.UpdateAppRelease(old); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.Store.UpdateAppRelease(old)))
 				case "canonical_reference":
 					f.extra = func(w http.ResponseWriter, r *http.Request) bool {
 						if strings.HasSuffix(r.URL.Path, "/services/"+runtime.RuntimeAppServiceName(app)) {
@@ -485,9 +465,7 @@ func TestReleaseDrainRequiresCompleteStablePodSet(t *testing.T) {
 				// Executable intent is immutable after binding. Change a
 				// mutable target to exercise the observation's version fence.
 				changed.ServiceName = "replacement"
-				if _, err := s.Store.UpdateAppRelease(changed); err != nil {
-					t.Error(err)
-				}
+				testkit.CheckNoErr(t, testkit.Err(s.Store.UpdateAppRelease(changed)))
 			}
 		}},
 	} {

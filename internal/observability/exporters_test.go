@@ -17,13 +17,7 @@ import (
 )
 
 func TestNewConfiguredExporterUsesConfiguredExporters(t *testing.T) {
-	cfg := Config{
-		Enabled:               true,
-		MetricsRemoteWriteURL: "https://metrics.example.test/api/v1/write",
-		LokiURL:               "https://loki.example.test",
-		ClickHouseDSN:         "http://clickhouse.example.test:8123?database=fugue_observability",
-		OTLPEndpoint:          "otel.example.test:4317",
-	}.Normalize()
+	cfg := Config{Enabled: true, MetricsRemoteWriteURL: "https://metrics.example.test/api/v1/write", LokiURL: "https://loki.example.test", ClickHouseDSN: "http://clickhouse.example.test:8123?database=fugue_observability", OTLPEndpoint: "otel.example.test:4317"}.Normalize()
 	exporters := cfg.Exporters()
 	testkit.Requiref(t, strings.Join(exporters, ",") == "analytics,logs,metrics", "expected configured exporters to be active, got %+v", exporters)
 	testkit.Equal(t, NewConfiguredExporter(cfg, nil).Name(), "analytics,logs,metrics", "unexpected configured exporter name")
@@ -42,23 +36,7 @@ func TestPrometheusRemoteWriteExporterPushesMetricEventsWithAllowedLabels(t *tes
 	defer server.Close()
 	exporter := PrometheusRemoteWriteExporter{Client: server.Client(), RemoteWriteURL: server.URL + "/api/v1/write"}
 	testkit.NoErr(t, exporter.Export(context.Background(), []Event{
-		{
-			Timestamp: time.Unix(10, 20).UTC(),
-			Kind:      EventKindMetric,
-			Source:    "scrape",
-			Attributes: map[string]string{
-				"metric":       "fugue_telemetry_scrape_samples",
-				"sample_count": "2",
-				"tenant_id":    "tenant_123",
-				"project_id":   "project_123",
-				"app_id":       "app_123",
-				"runtime_id":   "runtime_123",
-				"component":    "runtime",
-				"status_class": "2xx",
-				"trace_id":     "trace-high-cardinality",
-				"user_id":      "user-secret",
-			},
-		},
+		{Timestamp: time.Unix(10, 20).UTC(), Kind: EventKindMetric, Source: "scrape", Attributes: map[string]string{"metric": "fugue_telemetry_scrape_samples", "sample_count": "2", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "runtime_id": "runtime_123", "component": "runtime", "status_class": "2xx", "trace_id": "trace-high-cardinality", "user_id": "user-secret"}},
 		{Timestamp: time.Unix(11, 0).UTC(), Kind: EventKindLog, Message: "ignored by metrics"},
 	}))
 	decoded := testkit.Must(snappy.Decode(nil, compressed))(t)
@@ -126,13 +104,7 @@ func TestLokiExporterPushesLogEventsWithAllowedLabels(t *testing.T) {
 	defer server.Close()
 	exporter := LokiExporter{Client: server.Client(), PushURL: normalizeLokiPushURL(server.URL)}
 	testkit.NoErr(t, exporter.Export(context.Background(), []Event{
-		{
-			Timestamp:  time.Unix(10, 20).UTC(),
-			Kind:       EventKindLog,
-			Source:     "runtime",
-			Message:    "request finished",
-			Attributes: map[string]string{"tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "runtime_id": "runtime_123", "namespace": "fg-tenant", "component": "runtime", "level": "info", "trace_id": "trace-high-cardinality"},
-		},
+		{Timestamp: time.Unix(10, 20).UTC(), Kind: EventKindLog, Source: "runtime", Message: "request finished", Attributes: map[string]string{"tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "runtime_id": "runtime_123", "namespace": "fg-tenant", "component": "runtime", "level": "info", "trace_id": "trace-high-cardinality"}},
 		{Timestamp: time.Unix(11, 0).UTC(), Kind: EventKindSpan, Message: "ignored by Loki"},
 	}))
 	testkit.Requiref(t, !(len(payload.Streams) != 1 || len(payload.Streams[0].Values) != 1), "unexpected Loki streams: %+v", payload)
@@ -163,64 +135,15 @@ func TestClickHouseExporterRoutesStructuredEvents(t *testing.T) {
 	testkit.NoErr(t, exporter.Export(context.Background(), []Event{
 		{Timestamp: time.Unix(100, 0).UTC(), Kind: EventKindLog, Message: "plain stdout should stay out of ClickHouse"},
 		{
-			Timestamp: time.Unix(101, 0).UTC(),
-			Kind:      EventKindLog,
-			Message:   "request summary",
-			Attributes: map[string]string{
-				"event_type":       "request_summary",
-				"tenant_id":        "tenant_123",
-				"project_id":       "project_123",
-				"app_id":           "app_123",
-				"trace_id":         "trace_123",
-				"request_id":       "request_123",
-				"path_template":    "/v1/tasks",
-				"status_code":      "200",
-				"duration_ms":      "42",
-				"model":            "gpt-5.5",
-				"provider":         "primary",
-				"role":             "reader",
-				"summary.category": "demo",
-			},
-		},
-		{
-			Timestamp:  time.Unix(102, 0).UTC(),
-			Kind:       EventKindSpan,
-			Message:    "stage finished",
-			Attributes: map[string]string{"tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "trace_id": "trace_123", "span_id": "span_123", "stage": "dependency_wait", "stage_ms": "17"},
-		},
-		{
-			Timestamp: time.Unix(103, 0).UTC(),
-			Kind:      EventKindLog,
-			Message:   "deployment finished",
-			Attributes: map[string]string{
-				"event_type":      "deploy_event",
-				"tenant_id":       "tenant_123",
-				"project_id":      "project_123",
-				"app_id":          "app_123",
-				"severity":        "info",
-				"attributes_json": `{"phase":"rollout"}`,
-			},
-		},
-		{
-			Timestamp: time.Unix(104, 0).UTC(),
-			Kind:      EventKindLog,
-			Message:   "edge body read is slow",
-			Attributes: map[string]string{
-				"event_type":      "edge_request_body_buffer_slow",
-				"tenant_id":       "tenant_123",
-				"app_id":          "app_123",
-				"runtime_id":      "runtime_123",
-				"severity":        "warning",
-				"edge_request_id": "edge_req_123",
-				"elapsed_ms":      "30000",
-			},
-		},
-		{
-			Timestamp:  time.Unix(105, 0).UTC(),
+			Timestamp:  time.Unix(101, 0).UTC(),
 			Kind:       EventKindLog,
-			Message:    "edge front tcp connection",
-			Attributes: map[string]string{"event_type": "edge_front_tcp_connection", "edge_id": "edge_123", "severity": "info", "downstream_remote": "203.0.113.10:45678"},
+			Message:    "request summary",
+			Attributes: map[string]string{"event_type": "request_summary", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "trace_id": "trace_123", "request_id": "request_123", "path_template": "/v1/tasks", "status_code": "200", "duration_ms": "42", "model": "gpt-5.5", "provider": "primary", "role": "reader", "summary.category": "demo"},
 		},
+		{Timestamp: time.Unix(102, 0).UTC(), Kind: EventKindSpan, Message: "stage finished", Attributes: map[string]string{"tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "trace_id": "trace_123", "span_id": "span_123", "stage": "dependency_wait", "stage_ms": "17"}},
+		{Timestamp: time.Unix(103, 0).UTC(), Kind: EventKindLog, Message: "deployment finished", Attributes: map[string]string{"event_type": "deploy_event", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "severity": "info", "attributes_json": `{"phase":"rollout"}`}},
+		{Timestamp: time.Unix(104, 0).UTC(), Kind: EventKindLog, Message: "edge body read is slow", Attributes: map[string]string{"event_type": "edge_request_body_buffer_slow", "tenant_id": "tenant_123", "app_id": "app_123", "runtime_id": "runtime_123", "severity": "warning", "edge_request_id": "edge_req_123", "elapsed_ms": "30000"}},
+		{Timestamp: time.Unix(105, 0).UTC(), Kind: EventKindLog, Message: "edge front tcp connection", Attributes: map[string]string{"event_type": "edge_front_tcp_connection", "edge_id": "edge_123", "severity": "info", "downstream_remote": "203.0.113.10:45678"}},
 	}))
 	testkit.Requiref(t, len(inserts) == 3, "expected three ClickHouse inserts, got %+v", inserts)
 	joined := inserts[0].table + "\n" + inserts[1].table + "\n" + inserts[2].table + "\n" + inserts[0].body + inserts[1].body + inserts[2].body
@@ -262,11 +185,7 @@ func TestClickHouseExporterPersistsRouteDecisionAndCorrelationMaterial(t *testin
 		"final_reason": "runtime invariant violation: image_missing", "invariant_violations_json": `["image_missing"]`,
 		"durable_revision_digest": "sha256:abc", "managed_image_digest": "sha256:def", "deployment_image_digest": "sha256:ghi",
 	}}
-	request := Event{Timestamp: time.Unix(107, 0).UTC(), Kind: EventKindLog, Attributes: map[string]string{
-		"event_type": "request_fact", "tenant_id": "tenant_123", "app_id": "app_123", "request_id": "req_123", "path_template": "/",
-		"status_code": "503", "decision_id": "decision_123", "bundle_version": "bundle_123", "route_generation": "route_123",
-		"correlation_key": `["decision_123","bundle_123","route_123"]`, "status_reason": "runtime invariant violation: image_missing",
-	}}
+	request := Event{Timestamp: time.Unix(107, 0).UTC(), Kind: EventKindLog, Attributes: map[string]string{"event_type": "request_fact", "tenant_id": "tenant_123", "app_id": "app_123", "request_id": "req_123", "path_template": "/", "status_code": "503", "decision_id": "decision_123", "bundle_version": "bundle_123", "route_generation": "route_123", "correlation_key": `["decision_123","bundle_123","route_123"]`, "status_reason": "runtime invariant violation: image_missing"}}
 	mustNoErr(t, exporter.Export(context.Background(), []Event{decision, request}))
 	testkit.Requiref(t, len(inserts) == 2, "expected decision and request inserts, got %+v", inserts)
 	joined := inserts[0].table + inserts[0].body + inserts[1].table + inserts[1].body
@@ -322,20 +241,10 @@ func TestClickHouseExporterReroutesIncompleteRequestFact(t *testing.T) {
 	}))
 	defer server.Close()
 	exporter := NewClickHouseExporter(server.URL+"?database=fugue_observability", server.Client())
-	testkit.NoErr(t, exporter.Export(context.Background(), []Event{{
-		Timestamp:  time.Unix(200, 0).UTC(),
-		Kind:       EventKindLog,
-		Message:    "request summary missing core fields",
-		Attributes: map[string]string{"event_type": "request_summary", "request_id": "request_missing_fields"},
-	}}))
+	testkit.NoErr(t, exporter.Export(context.Background(), []Event{{Timestamp: time.Unix(200, 0).UTC(), Kind: EventKindLog, Message: "request summary missing core fields", Attributes: map[string]string{"event_type": "request_summary", "request_id": "request_missing_fields"}}}))
 	testkit.Requiref(t, len(inserts) == 1, "expected one ClickHouse insert, got %+v", inserts)
 	testkit.Requiref(t, strings.Contains(inserts[0].table, ".app_events "), "expected incomplete request fact to be routed to app_events, got %s", inserts[0].table)
-	for _, want := range []string{
-		`"event_type":"request_fact_incomplete"`,
-		`"severity":"warning"`,
-		`\"missing_fields\":\"app_id,path,status_code\"`,
-		`\"original_event_type\":\"request_summary\"`,
-	} {
+	for _, want := range []string{`"event_type":"request_fact_incomplete"`, `"severity":"warning"`, `\"missing_fields\":\"app_id,path,status_code\"`, `\"original_event_type\":\"request_summary\"`} {
 		testkit.Requiref(t, strings.Contains(inserts[0].body, want), "incomplete request fact export missing %q in:\n%s", want, inserts[0].body)
 	}
 }
@@ -383,23 +292,7 @@ func TestStructuredLogCanBecomeSpanEvent(t *testing.T) {
 }
 
 func prometheusMetricEvent(timestamp time.Time, value string) Event {
-	return Event{
-		Timestamp: timestamp,
-		Kind:      EventKindMetric,
-		Source:    "unit",
-		Attributes: map[string]string{
-			"metric":       "app_request_duration_ms",
-			"value":        value,
-			"tenant_id":    "tenant_123",
-			"project_id":   "project_123",
-			"app_id":       "app_123",
-			"runtime_id":   "runtime_123",
-			"component":    "api",
-			"method":       "POST",
-			"route_id":     "/v1/tasks",
-			"status_class": "2xx",
-		},
-	}
+	return Event{Timestamp: timestamp, Kind: EventKindMetric, Source: "unit", Attributes: map[string]string{"metric": "app_request_duration_ms", "value": value, "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "runtime_id": "runtime_123", "component": "api", "method": "POST", "route_id": "/v1/tasks", "status_class": "2xx"}}
 }
 
 type recordingExporter struct {

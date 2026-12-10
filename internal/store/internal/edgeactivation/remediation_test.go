@@ -1,7 +1,6 @@
 package edgeactivation
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -26,13 +25,9 @@ func TestRemediationRequiresHealthyActiveEpochAndInactiveTarget(t *testing.T) {
 	}
 	activeTarget := advance
 	activeTarget.Target.Slot, activeTarget.Target.ReleaseEpoch = epoch.Slot, epoch.ReleaseEpoch
-	if _, err := NextRemediation(state, activeTarget, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, now); !errors.Is(err, contract.ErrConflict) {
-		t.Fatalf("active target must conflict, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(NextRemediation(state, activeTarget, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, now)), contract.ErrConflict, "active target must conflict")
 	instance.LastHeartbeatAt = now.Add(-time.Minute - time.Second)
-	if _, err := NextRemediation(state, advance, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, now); !errors.Is(err, ErrNotReady) {
-		t.Fatalf("stale active evidence must not let remediation expand, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(NextRemediation(state, advance, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, now)), ErrNotReady, "stale active evidence must not let remediation expand")
 	commit := advance
 	commit.ExpectedActionSequence = 1
 	commit.ToPhase = model.EdgeRemediationPhaseCommitted

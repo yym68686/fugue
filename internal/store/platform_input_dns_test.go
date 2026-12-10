@@ -70,9 +70,7 @@ func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := state.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-2.example.test" }); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(state.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-2.example.test" })))
 		}()
 	}
 	wg.Wait()

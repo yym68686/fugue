@@ -433,9 +433,7 @@ func TestSafeZeroDowntimeRolloutWaitsForEdgeBundleBeforeStableAlignment(t *testi
 		safeRolloutEdgeBundleObserver: staticSafeRolloutEdgeObserver{observation: safeRolloutEdgeBundleObservation{Ready: false, RequiredNodes: 2, ReadyNodes: 1, Summary: map[string]any{"waiting_nodes": []string{"edge-de-1:serving_lkg"}}}},
 	}
 	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
-	if err := svc.completeSafeZeroDowntimeRollout(context.Background(), op, state); !errors.Is(err, errSafeRolloutTrafficPending) {
-		t.Fatalf("expected pending traffic confirmation, got %v", err)
-	}
+	testkit.ErrIs(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state), errSafeRolloutTrafficPending, "expected pending traffic confirmation")
 	testkit.Require(t, !(state.StableAlignmentAllowed || state.ServingVerified), "unconfirmed traffic permitted stable alignment or claimed serving")
 	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, !(!releaseStepsContainPhase(steps, "edge_bundle_wait", model.ReleaseStepStatusRunning) || releaseStepsContainPhase(steps, "stable_alignment", model.ReleaseStepStatusCompleted)), "expected pending edge bundle wait and no completed alignment step, got %+v", steps)

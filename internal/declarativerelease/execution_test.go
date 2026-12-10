@@ -394,9 +394,7 @@ func TestPrepareRejectsAnLKGRestartDuringPrewriteValidation(t *testing.T) {
 	changed := lkg
 	changed.HealthDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	fake := &fakeCluster{observations: []Observation{lkg, changed}, health: []Observation{lkg}}
-	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)); err == nil || !strings.Contains(err.Error(), "health changed") {
-		t.Fatalf("changing LKG health witness was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))), "health changed", "changing LKG health witness was accepted")
 }
 
 func TestPrepareComparesPodHealthUsingTheSameObservationSemantics(t *testing.T) {
@@ -475,9 +473,7 @@ func TestExecutionPlanRejectsUnprovenDegradedRoute(t *testing.T) {
 	prepared.PlanDigest = ""
 	unsigned := testkit.Must(CanonicalJSON(prepared))(t)
 	prepared.PlanDigest = digestOf(unsigned)
-	if err := prepared.Validate(plan, rendered.Forward, rendered.LKG); err == nil || !strings.Contains(err.Error(), "degraded route recovery is not authorized") {
-		t.Fatalf("execution plan accepted route recovery without a public route probe: %v", err)
-	}
+	testkit.ErrContains(t, prepared.Validate(plan, rendered.Forward, rendered.LKG), "degraded route recovery is not authorized", "execution plan accepted route recovery without a public route probe")
 }
 
 func TestPrepareFailedAtomSuccessorUsesTypedPredecessorWaitAfterObservationError(t *testing.T) {
@@ -576,18 +572,14 @@ func TestPrepareOrdinarySuccessorRejectsOwnedManifestDriftFromHealthyLKG(t *test
 	owned.TemplateDigest = lkg.TemplateDigest
 	owned.FieldManagers = append([]string(nil), lkg.FieldManagers...)
 	fake := &fakeCluster{observations: []Observation{lkg}, health: []Observation{lkg}, degraded: []Observation{owned, owned}, convergedErrors: []error{errors.New("declared predecessor manifest has not converged")}}
-	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC()); err == nil || !strings.Contains(err.Error(), "has not converged") {
-		t.Fatalf("ordinary successor accepted healthy predecessor manifest drift: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())), "has not converged", "ordinary successor accepted healthy predecessor manifest drift")
 	testkit.Requiref(t, !(len(fake.degraded) != 2 || fake.dryRuns != 0), "ordinary successor entered owned recovery: degraded_remaining=%d dryRuns=%d", len(fake.degraded), fake.dryRuns)
 }
 
 func TestPrepareFailedAtomSuccessorRejectsUntypedReadyCountMismatch(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg}, healthErrors: []error{errors.New("ready workload pod count mismatch: got=0 want=1")}}
-	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)); err == nil || !strings.Contains(err.Error(), "ready workload pod count mismatch") {
-		t.Fatalf("untyped predecessor error was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))), "ready workload pod count mismatch", "untyped predecessor error was accepted")
 	testkit.Requiref(t, !(len(fake.verifiedTargets) != 0 || len(fake.casManifests) != 0 || fake.dryRuns != 0), "untyped predecessor error entered degraded recovery: verified=%d cas=%d dryRuns=%d", len(fake.verifiedTargets), len(fake.casManifests), fake.dryRuns)
 }
 
@@ -650,17 +642,13 @@ func TestPrepareOwnedDegradedPriorAttemptRejectsOwnershipAndSpecDrift(t *testing
 	prior.OCIRevision = prior.ConfigSHA
 	prior.TemplateDigest = "sha256:" + strings.Repeat("8", 64)
 	fake := &fakeCluster{cas: []Observation{legacyCAS}, degraded: []Observation{prior}, convergedErrors: []error{errors.New("live is not the declared LKG")}}
-	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)); err == nil || !strings.Contains(err.Error(), "field manager") {
-		t.Fatalf("unowned degraded predecessor was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))), "field manager", "unowned degraded predecessor was accepted")
 	prior.FieldManagers = []string{plan.Releases[0].Workload.FieldManager}
 	drift := prior
 	drift.Resources = append([]ResourceObservation(nil), prior.Resources...)
 	drift.Resources[0].ObjectDigest = "sha256:" + strings.Repeat("7", 64)
 	fake = &fakeCluster{cas: []Observation{legacyCAS}, degraded: []Observation{prior, drift}, convergedErrors: []error{errors.New("live is not the declared LKG"), nil}}
-	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)); err == nil || !strings.Contains(err.Error(), "identity changed") {
-		t.Fatalf("changing owned predecessor was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))), "identity changed", "changing owned predecessor was accepted")
 }
 
 func TestPrepareDegradedPredecessorFailsClosedOnArtifactOrSpecDrift(t *testing.T) {

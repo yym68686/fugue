@@ -249,9 +249,7 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 	tenant := testkit.Must(s.Store.CreateTenant("retained tenant"))(t)
 	project := testkit.Must(s.Store.CreateProject(tenant.ID, "retained project", ""))(t)
 	live := testkit.Must(s.Store.CreateApp(tenant.ID, project.ID, "restored", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}}))(t)
-	if err := s.verifyOrphanPostgresHasNoStoreConsumers(live, deployments); err == nil || !strings.Contains(err.Error(), "restored") {
-		t.Fatalf("restored app must prevent hibernation: %v", err)
-	}
+	testkit.ErrContains(t, s.verifyOrphanPostgresHasNoStoreConsumers(live, deployments), "restored", "restored app must prevent hibernation")
 	restored := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(live, runtime.SchedulingConstraints{})))(t)
 	restored.Metadata.UID, restored.Metadata.ResourceVersion = "restored-uid", "30"
 	restored.Metadata.Annotations = map[string]string{runtime.FugueAnnotationOrphanPostgresLifecycle: runtime.OrphanPostgresLifecycleExplicit, "unrelated.example/annotation": "preserved"}
@@ -271,13 +269,9 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 	testkit.Require(t, cleared, "adoption must reset the orphan lifecycle episode")
 	service := testkit.Must(s.Store.CreateBackingService(tenant.ID, project.ID, "shared", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"}}))(t)
 	app.TenantID, deployments[0].ServiceID = tenant.ID, service.ID
-	if err := s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments); err == nil || !strings.Contains(err.Error(), "exists in store") {
-		t.Fatalf("standalone service must prevent hibernation: %v", err)
-	}
+	testkit.ErrContains(t, s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments), "exists in store", "standalone service must prevent hibernation")
 	testkit.NoErr(t, testkit.Err(s.Store.BindBackingService(tenant.ID, live.ID, service.ID, "postgres", nil)))
-	if err := s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments); err == nil || !strings.Contains(err.Error(), "consumer") {
-		t.Fatalf("bound consumer must prevent hibernation: %v", err)
-	}
+	testkit.ErrContains(t, s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments), "consumer", "bound consumer must prevent hibernation")
 }
 
 func TestOrphanPostgresLifecycleIntentPatchPreservesAnnotationsAndFencesConflicts(t *testing.T) {

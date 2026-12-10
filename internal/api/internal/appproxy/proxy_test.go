@@ -203,9 +203,7 @@ func TestRootedAppProxyKubernetesServiceDialContextChangesOnlyDialAddress(t *tes
 		gotAddress = address
 		return nil, sentinel
 	})
-	if _, err := dial(context.Background(), "tcp", originalAddress); !errors.Is(err, sentinel) {
-		t.Fatalf("expected wrapped dial error, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(dial(context.Background(), "tcp", originalAddress)), sentinel, "expected wrapped dial error")
 	testkit.Requiref(t, !(gotNetwork != "tcp" || gotAddress != rootedAddress), "unexpected dial call network=%q address=%q", gotNetwork, gotAddress)
 }
 

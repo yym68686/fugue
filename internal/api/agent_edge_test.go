@@ -75,20 +75,14 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 	topology := edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion,
 		Cells: []edgetopology.AuthorityCell{{ID: "cell-a", LegacyGroupID: "edge-group-a"}, {ID: "cell-b", LegacyGroupID: "edge-group-b"}},
 		Pools: []edgetopology.ServingPool{{ID: "pool-public"}},
-		Edges: []edgetopology.Edge{
-			{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}},
-			{ID: "edge-b", AuthorityCellID: "cell-b", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-b"}},
-		}}
+		Edges: []edgetopology.Edge{{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}}, {ID: "edge-b", AuthorityCellID: "cell-b", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-b"}}}}
 	addresses := map[string]string{"edge-a": "8.8.8.8", "edge-b": "9.9.9.9"}
 	for i, edge := range topology.Edges {
 		testkit.NoErr(t, testkit.Err2(st.UpdateEdgeHeartbeat(model.EdgeNode{ID: edge.ID, EdgeGroupID: topology.Cells[i].ServingGroupID(), PublicIPv4: addresses[edge.ID], Healthy: true, Status: model.EdgeHealthHealthy, CaddyRouteCount: 2})))
 	}
 	intent := platformconfig.PlatformIntent{Scope: "global", Generation: "agent-traffic-input", EdgeTopology: &topology,
-		Routes: []platformconfig.RouteIntent{
-			{Hostname: "api.example.test", PathPrefix: "/", Kind: model.EdgeRouteKindControlPlaneAPI, UpstreamURL: "http://origin:8080", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled},
-			{Hostname: "api.example.test", PathPrefix: "/v1", Kind: model.EdgeRouteKindControlPlaneAPI, UpstreamURL: "http://origin:8081", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled},
-		},
-		DNS: []platformconfig.DNSIntent{{Hostname: "api.example.test", Type: "FUGUE_ROUTE", TTL: 60, Values: []string{}, Route: &platformconfig.DNSRouteIntent{Hostnames: []string{"api.example.test"}, DNSApplicationIntent: platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}},
+		Routes: []platformconfig.RouteIntent{{Hostname: "api.example.test", PathPrefix: "/", Kind: model.EdgeRouteKindControlPlaneAPI, UpstreamURL: "http://origin:8080", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled}, {Hostname: "api.example.test", PathPrefix: "/v1", Kind: model.EdgeRouteKindControlPlaneAPI, UpstreamURL: "http://origin:8081", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled}},
+		DNS:    []platformconfig.DNSIntent{{Hostname: "api.example.test", Type: "FUGUE_ROUTE", TTL: 60, Values: []string{}, Route: &platformconfig.DNSRouteIntent{Hostnames: []string{"api.example.test"}, DNSApplicationIntent: platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}},
 	}
 	policy := platformconfig.PolicySnapshot{Scope: "global", Generation: "traffic-policy", MinimumHealthyEdges: 1, MaxStaleSeconds: 120,
 		DNSReadiness:          &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 10, ProbeTimeoutSeconds: 2, FactFreshnessSeconds: 120, MaxConcurrency: 4, MaxProbes: 64},
@@ -119,10 +113,7 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 		_, release, _, _, err := st.ReleasePlatformArtifact(c.ReleaseArtifact.ID, request, platformProducerPrincipal())
 		mustNoErr(t, err)
 		for i, child := range []model.PlatformArtifact{c.RouteArtifact, c.DNSArtifact, c.TLSArtifact} {
-			set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: c.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(phase*3 + i + 1), Topology: platformcontrol.ExpectedConsumerTopology{
-				EdgeNodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a"}, {ID: "edge-b", EdgeGroupID: "edge-group-b"}},
-				DNSNodes:  []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test"}, {ID: "dns-b", PhysicalNodeID: "dns-b", EdgeGroupID: "edge-group-b", Zone: "example.test"}},
-			}}))(t)
+			set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: c.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(phase*3 + i + 1), Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a"}, {ID: "edge-b", EdgeGroupID: "edge-group-b"}}, DNSNodes: []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test"}, {ID: "dns-b", PhysicalNodeID: "dns-b", EdgeGroupID: "edge-group-b", Zone: "example.test"}}}}))(t)
 			testkit.NoErr(t, testkit.Err(st.CreatePlatformExpectedConsumerSet(set)))
 			for _, member := range platformcontrol.ProjectExpectedConsumerOwners(set).Consumers {
 				keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-agent-edge-capability"}}

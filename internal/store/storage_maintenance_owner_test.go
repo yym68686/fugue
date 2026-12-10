@@ -72,9 +72,7 @@ func TestPostgresWorkspaceRetirementCannotCommitAfterMaintenanceSessionDies(t *t
 			final.WorkspaceRetirement = &retirement
 			// Simulate a finalizer already inside the callback when the
 			// PostgreSQL session vanished.
-			if err := q.FinalizeDataWorkspaceRetirementLocked(final); !errors.Is(err, sql.ErrConnDone) {
-				t.Fatalf("stale API attempted finalization on another session: %v", err)
-			}
+			testkit.ErrIs(t, q.FinalizeDataWorkspaceRetirementLocked(final), sql.ErrConnDone, "stale API attempted finalization on another session")
 			return nil
 		}); err != nil || !locked {
 			t.Fatalf("replacement cannot acquire the election: held=%v err=%v", locked, err)
@@ -114,16 +112,10 @@ func TestPostgresWorkspaceIdleCleanupOnlyAdvancesTheObservedTransfer(t *testing.
 	stillAuthorized := create("upload", "planned", &activeAuthorization)
 	testkit.NoErr(t, api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error {
 		for _, id := range []string{notUpload.ID, terminal.ID, stillAuthorized.ID} {
-			if _, err := q.CancelIdleDataTransfer(id, old, before, now); !errors.Is(err, ErrConflict) {
-				t.Fatalf("ineligible transfer was accepted: %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(q.CancelIdleDataTransfer(id, old, before, now)), ErrConflict, "ineligible transfer was accepted")
 		}
-		if _, err := q.CancelIdleDataTransfer(eligible.ID, old.Add(-time.Second), before, now); !errors.Is(err, ErrConflict) {
-			t.Fatalf("stale observation was accepted: %v", err)
-		}
-		if err := q.ClearIdleDataTransferPlan(terminal.ID, old); !errors.Is(err, ErrConflict) {
-			t.Fatalf("plan from a different cancellation was cleared: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(q.CancelIdleDataTransfer(eligible.ID, old.Add(-time.Second), before, now)), ErrConflict, "stale observation was accepted")
+		testkit.ErrIs(t, q.ClearIdleDataTransferPlan(terminal.ID, old), ErrConflict, "plan from a different cancellation was cleared")
 		retired, err := q.CancelIdleDataTransfer(eligible.ID, old, before, now)
 		testkit.Requiref(t, !(err != nil || retired.Status != "canceled" || retired.ErrorCode != "idle_retired" || len(retired.PlanBlobs) != 1), "cancellation lost the cleanup handle: %+v, %v", retired, err)
 		var pid int
@@ -135,9 +127,7 @@ func TestPostgresWorkspaceIdleCleanupOnlyAdvancesTheObservedTransfer(t *testing.
 			return err
 		}
 		testkit.Require(t, ended, "the fixture did not terminate the election session")
-		if err := q.ClearIdleDataTransferPlan(retired.ID, retired.UpdatedAt); err == nil {
-			t.Fatalf("stale executor could clear a plan: %v", err)
-		}
+		testkit.WantErr(t, q.ClearIdleDataTransferPlan(retired.ID, retired.UpdatedAt), "stale executor could clear a plan")
 		return nil
 	}))
 	testkit.NoErr(t, api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error {
@@ -235,12 +225,8 @@ func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing
 		job.Status, job.Attempts = "running", 1
 		testkit.Require(t, queue.SaveStorageMaintenanceJob(job, job.UpdatedAt) != nil, "old API claim succeeded after the lock session died")
 		testkit.WantErr(t, testkit.Err(queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention", Execute: true})), "old API scheduled another job after the lock session died")
-		if err := reconcileRetentionCandidates(ctx, queue.conn, model.BackupPolicy{ID: "unused"}, false); !errors.Is(err, sql.ErrConnDone) {
-			t.Fatalf("old API attempted a retention transaction without its lock session: %v", err)
-		}
-		if _, err := createBackupArtifactTransaction(ctx, queue.conn, model.BackupArtifact{}, "", nil); !errors.Is(err, sql.ErrConnDone) {
-			t.Fatalf("old API attempted a recovery transaction without its lock session: %v", err)
-		}
+		testkit.ErrIs(t, reconcileRetentionCandidates(ctx, queue.conn, model.BackupPolicy{ID: "unused"}, false), sql.ErrConnDone, "old API attempted a retention transaction without its lock session")
+		testkit.ErrIs(t, testkit.Err(createBackupArtifactTransaction(ctx, queue.conn, model.BackupArtifact{}, "", nil)), sql.ErrConnDone, "old API attempted a recovery transaction without its lock session")
 		return nil
 	}))
 	testkit.NoErr(t, api.WithAPIStorageMaintenance(ctx, func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
@@ -258,17 +244,11 @@ func TestPostgresAPIWorkspaceQueueCannotAdvanceBackupMaintenance(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.NoErr(t, api.WithAPIWorkspaceMaintenance(t.Context(), func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
 		testkit.Require(t, !includeBackup, "workspace-only executor was admitted to the backup queue")
-		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "longhorn-reconcile", Execute: true}); !errors.Is(err, ErrConflict) {
-			t.Fatalf("workspace queue could schedule Longhorn reconciliation: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "longhorn-reconcile", Execute: true})), ErrConflict, "workspace queue could schedule Longhorn reconciliation")
 		job.Status, job.Attempts = "running", 1
-		if err := queue.SaveStorageMaintenanceJob(job, job.UpdatedAt); !errors.Is(err, ErrConflict) {
-			t.Fatalf("workspace queue could claim backup retention: %v", err)
-		}
+		testkit.ErrIs(t, queue.SaveStorageMaintenanceJob(job, job.UpdatedAt), ErrConflict, "workspace queue could claim backup retention")
 		job.Kind = "transfer-expiry"
-		if err := queue.SaveStorageMaintenanceJob(job, job.UpdatedAt); !errors.Is(err, ErrConflict) {
-			t.Fatalf("workspace queue could change the kind of a backup job: %v", err)
-		}
+		testkit.ErrIs(t, queue.SaveStorageMaintenanceJob(job, job.UpdatedAt), ErrConflict, "workspace queue could change the kind of a backup job")
 		_, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "transfer-expiry", Execute: true})
 		return err
 	}))

@@ -124,9 +124,7 @@ func TestOfflineRecoveryProbeBudgetAndConcurrentReplicas(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		if err := s.reconcileOfflineEdgeRecovery(context.Background(), policy); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, s.reconcileOfflineEdgeRecovery(context.Background(), policy))
 	}()
 	select {
 	case <-entered:

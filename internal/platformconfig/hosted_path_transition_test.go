@@ -186,8 +186,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		changedOwner.Records[0].TTL++
 		testkit.WantErr(t, testkit.Err(ComposeHostedDNSPhase(stage.base, changedOwner, stage.direction)), "borrowed a different DNS record", stage.direction)
 	}
-	testkit.Require(t, !(len(proposal.Physical) != 2 || len(proposal.Eligible) != 1 || len(proposal.Before.Routes) != 1 || len(proposal.After.Routes) != 2 ||
-		len(proposal.BaseProbes) != 2 || len(proposal.PathProbes) != 2 || proposal.After.Owner != proposal.Before.Owner || proposal.Base != src.Publication), "wrong physical, route, TLS or probe coverage")
+	testkit.Require(t, !(len(proposal.Physical) != 2 || len(proposal.Eligible) != 1 || len(proposal.Before.Routes) != 1 || len(proposal.After.Routes) != 2 || len(proposal.BaseProbes) != 2 || len(proposal.PathProbes) != 2 || proposal.After.Owner != proposal.Before.Owner || proposal.Base != src.Publication), "wrong physical, route, TLS or probe coverage")
 	foreign := *capture
 	foreign.Desired.RouteArtifact.Scope.Key = AuthorityCellScope("cell-example")
 	if _, e := BuildHostedScopeProposals(src, intermediate, &foreign); e == nil {

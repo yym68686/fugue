@@ -46,11 +46,7 @@ func TestAutomaticHostedPathChangeRequiresTheRollbackDNSCheck(t *testing.T) {
 
 func TestProducedHostedDNSDeclarationRestoreReachesLockedAdmission(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	ref := platformconfig.PreviousTrafficPublicationReference{
-		ReleaseSetID: "full-parent", ReleaseSetDigest: digest, ReleaseID: "full-release", FencingToken: 20,
-		RouteArtifactID: "full-route", RouteArtifactDigest: digest, TLSArtifactID: "full-tls", TLSArtifactDigest: digest,
-		DNSArtifactID: "full-dns", DNSArtifactDigest: digest,
-	}
+	ref := platformconfig.PreviousTrafficPublicationReference{ReleaseSetID: "full-parent", ReleaseSetDigest: digest, ReleaseID: "full-release", FencingToken: 20, RouteArtifactID: "full-route", RouteArtifactDigest: digest, TLSArtifactID: "full-tls", TLSArtifactDigest: digest, DNSArtifactID: "full-dns", DNSArtifactDigest: digest}
 	history := ref
 	history.ReleaseSetID, history.ReleaseID, history.FencingToken = "history-parent", "history-release", 19
 	plan := platformconfig.HostedDeclarationRestorePlan{History: history, Target: "shared.example.test", Family: "A", Held: platformconfig.HostedAddressHold{EdgeID: "held", EdgeGroupID: "edge-group-test", Address: "93.184.216.36"}}
@@ -68,13 +64,7 @@ func TestProducedHostedDNSDeclarationRestoreReachesLockedAdmission(t *testing.T)
 		for _, path := range managedPaths {
 			p.Probes = append(p.Probes, platformconfig.DNSReadinessProbe{Hostname: managed, Path: path})
 		}
-		return map[string]any{
-			"records": []any{
-				platformconfig.DNSIntent{Hostname: managed, Type: "A", TTL: 60, RecordKind: "hosted", AppID: "app", TenantID: "tenant", Values: []string{"93.184.216.33"}},
-				platformconfig.DNSIntent{Hostname: plan.Target, Type: "A", TTL: 60, RecordKind: "custom-domain-target", AppID: "app", TenantID: "tenant", Values: values},
-			},
-			"readiness_plan": p,
-		}
+		return map[string]any{"records": []any{platformconfig.DNSIntent{Hostname: managed, Type: "A", TTL: 60, RecordKind: "hosted", AppID: "app", TenantID: "tenant", Values: []string{"93.184.216.33"}}, platformconfig.DNSIntent{Hostname: plan.Target, Type: "A", TTL: 60, RecordKind: "custom-domain-target", AppID: "app", TenantID: "tenant", Values: values}}, "readiness_plan": p}
 	}
 	eligible := []string{"93.184.216.33", "93.184.216.34"}
 	declared := append([]string{plan.Held.Address}, eligible...)
@@ -116,10 +106,7 @@ func TestProjectHostDNSContinuityRequiresAllLiveConsumers(t *testing.T) {
 	for _, name := range []string{"both_ready", "old_binary", "legacy_continuity", "stale", "no_receipt", "unexpected", "missing"} {
 		t.Run(name, func(t *testing.T) {
 			fact := &model.PlatformConsumerInstance{CompatibilityCapabilities: []string{platformconfig.DNSManagedHostContinuityCapabilityV1}}
-			status := model.PlatformConsumerConvergenceStatus{Pass: true, RequiredExpected: 2, RequiredPassing: 2, Assessments: []model.PlatformConsumerEvidenceAssessment{
-				{Required: true, State: model.InvariantEvidenceStatePass, Observed: fact},
-				{Required: true, State: model.InvariantEvidenceStatePass, Observed: fact},
-			}}
+			status := model.PlatformConsumerConvergenceStatus{Pass: true, RequiredExpected: 2, RequiredPassing: 2, Assessments: []model.PlatformConsumerEvidenceAssessment{{Required: true, State: model.InvariantEvidenceStatePass, Observed: fact}, {Required: true, State: model.InvariantEvidenceStatePass, Observed: fact}}}
 			switch name {
 			case "old_binary":
 				status.Assessments[1].Observed = &model.PlatformConsumerInstance{}

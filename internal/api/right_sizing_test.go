@@ -41,14 +41,7 @@ func TestApplyAppRightSizingRecommendationQueuesDeployForAppAndPostgres(t *testi
 	tenant := mustCreateTenant(t, stateStore, "Right Size Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512},
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}},
-	}))(t)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512}, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}}}))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %+v", app.BackingServices)
 	postgresService := app.BackingServices[0]
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 80}, {cpuMilli: 50, memoryMiB: 100}})
@@ -111,23 +104,10 @@ func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Auto Right Size Active Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024},
-	}))(t)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024}}))(t)
 	desired := app.Spec
 	desired.Resources = &model.ResourceSpec{CPUMilliCores: 375, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024}
-	activeOp, outcome := testkit.Must2(stateStore.CreateAutoscalingDeployOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeSystem,
-		RequestedByID:   model.OperationRequestedByRightSizingDownscale,
-		AppID:           app.ID,
-		DesiredSpec:     &desired,
-	}))(t)
+	activeOp, outcome := testkit.Must2(stateStore.CreateAutoscalingDeployOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByRightSizingDownscale, AppID: app.ID, DesiredSpec: &desired}))(t)
 	testkit.Requiref(t, outcome.Decision == store.AutoscalingDeployDecisionQueued, "expected active operation queued, outcome=%+v", outcome)
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 80}, {cpuMilli: 50, memoryMiB: 100}})
 	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
@@ -145,13 +125,7 @@ func TestAutoRightSizingAlreadyCurrentReturnsBenignSkipWithoutOperation(t *testi
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 	source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest", ResolvedImageRef: "ghcr.io/example/demo:latest"}
-	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024},
-	}, source))(t)
+	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024}}, source))(t)
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 80}, {cpuMilli: 50, memoryMiB: 100}})
 	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
@@ -172,13 +146,7 @@ func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *
 	tenant := mustCreateTenant(t, stateStore, "Auto Right Size OOM Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Resources: &model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048, MemoryLimitMebibytes: 4096},
-	}))(t)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Resources: &model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048, MemoryLimitMebibytes: 4096}}))(t)
 	mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, _ = stateStore.GetApp(app.ID)
 	oomOp := testkit.Must(stateStore.EnqueueOOMRightSizingDeploy(app, model.OperationRequestedByOOMRightSizing+"/0123456789abcdef01234567", app.Spec, nil))(t)
@@ -233,14 +201,7 @@ func TestAutoRightSizingAdmissionBlocksUnsupportedRWO(t *testing.T) {
 }
 
 func TestAutoRightSizingAdmissionRequiresInPlaceForMountableRWO(t *testing.T) {
-	desired := model.AppSpec{
-		Ports: []int{8080}, Replicas: 1,
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode:             model.AppPersistentStorageModeMovableRWO,
-			StorageClassName: model.AppStorageClassFugueLonghornRWO,
-			Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/work"}},
-		},
-	}
+	desired := model.AppSpec{Ports: []int{8080}, Replicas: 1, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLonghornRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/work"}}}}
 	for _, policy := range []string{"", model.AppStorageWriterPolicyExclusive} {
 		desired.PersistentStorage.WriterPolicy = policy
 		reason, err := (&Server{}).autoRightSizingAdmission(model.App{}, desired, nil)
@@ -253,15 +214,7 @@ func TestAutoRightSizingAdmissionRequiresInPlaceForMountableRWO(t *testing.T) {
 }
 
 func TestAutoRightSizingAdmissionAllowsSharedRWX(t *testing.T) {
-	desired := model.AppSpec{
-		Ports:    []int{8080},
-		Replicas: 1,
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode:             model.AppPersistentStorageModeSharedProjectRWX,
-			StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
-			Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-		},
-	}
+	desired := model.AppSpec{Ports: []int{8080}, Replicas: 1, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeSharedProjectRWX, StorageClassName: model.AppStorageClassFugueWorkspaceRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}
 	reason, err := (&Server{}).autoRightSizingAdmission(model.App{}, desired, nil)
 	testkit.Requiref(t, !(err != nil || reason != ""), "expected shared RWX admission to pass, reason=%q err=%v", reason, err)
 }
@@ -274,9 +227,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.
 		},
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(800), int64(512*1024*1024)
-	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
-		node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}},
-	}})
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}}}})
 	desired := model.AppSpec{Ports: []int{8080}, Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 256}}
 	reason, err := server.autoRightSizingAdmission(model.App{}, desired, &model.ResourceSpec{CPUMilliCores: 200})
 	testkit.Requiref(t, !(err == nil || reason != "" || !strings.Contains(err.Error(), "actual CPU headroom")), "expected actual CPU headroom rejection, reason=%q err=%v", reason, err)
@@ -290,13 +241,7 @@ func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
 		},
 	}
 	allocatableCPU, usedCPU, schedulableCPU, freeMemory := int64(1000), int64(100), int64(0), int64(512*1024*1024)
-	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
-		node: model.ClusterNode{
-			Status: "ready",
-			CPU:    &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU, SchedulableFreeMilliCores: &schedulableCPU},
-			Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory},
-		},
-	}})
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU, SchedulableFreeMilliCores: &schedulableCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}}}})
 	desired := model.AppSpec{Ports: []int{8080}, Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 256}}
 	reason, err := server.autoRightSizingAdmission(model.App{}, desired, &model.ResourceSpec{CPUMilliCores: 500})
 	testkit.Requiref(t, !(err != nil || reason != ""), "expected request pressure to be ignored when actual CPU and memory are safe, reason=%q err=%v", reason, err)
@@ -310,9 +255,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientMemory(t *testing.T) {
 		},
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(100), int64(128*1024*1024)
-	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
-		node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}},
-	}})
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}}}})
 	desired := model.AppSpec{Ports: []int{8080}, Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 256}}
 	reason, err := server.autoRightSizingAdmission(model.App{}, desired, &model.ResourceSpec{CPUMilliCores: 200})
 	testkit.Requiref(t, !(err == nil || reason != "" || !strings.Contains(err.Error(), "schedulable memory")), "expected memory rejection, reason=%q err=%v", reason, err)
@@ -326,11 +269,7 @@ func TestAutoRightSizingFailureBackoffMatchesTargetResources(t *testing.T) {
 	mustNoErr(t, err)
 	desired := app.Spec
 	desired.Resources = &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 256}
-	op, _, err := stateStore.CreateAutoscalingDeployOperation(model.Operation{
-		TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByRightSizing,
-		DesiredSpec: &desired,
-	})
+	op, _, err := stateStore.CreateAutoscalingDeployOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByRightSizing, DesiredSpec: &desired})
 	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim operation: found=%t err=%v", found, err)
@@ -353,11 +292,7 @@ func TestAutoRightSizingQueuesMemoryOnlyDownscaleBelowCreationDefault(t *testing
 			tenant := mustCreateTenant(t, stateStore, "Memory Resize Tenant")
 			project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 			raiseManagedTestCap(t, stateStore, tenant.ID)
-			app, err := stateStore.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
-				Image: "ghcr.io/example/worker:latest", Ports: []int{8080}, Replicas: 1,
-				RuntimeID: "runtime_managed_shared",
-				Resources: &model.ResourceSpec{CPUMilliCores: 20, MemoryMebibytes: test.current, MemoryLimitMebibytes: 2 * test.current},
-			})
+			app, err := stateStore.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "ghcr.io/example/worker:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Resources: &model.ResourceSpec{CPUMilliCores: 20, MemoryMebibytes: test.current, MemoryLimitMebibytes: 2 * test.current}})
 			mustNoErr(t, err)
 			samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: test.usage}, {cpuMilli: 20, memoryMiB: test.usage}, {cpuMilli: 20, memoryMiB: test.usage}})
 			mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))

@@ -571,9 +571,7 @@ func TestManagedAppInventoryRejectsIncompleteIdentity(t *testing.T) {
 	}))
 	defer server.Close()
 	client := &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
-	if _, err := client.listObservedManagedAppsByAppID(context.Background()); err == nil || !strings.Contains(err.Error(), "identity is incomplete") {
-		t.Fatalf("malformed inventory must fail closed instead of proving app absence: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(client.listObservedManagedAppsByAppID(context.Background())), "identity is incomplete", "malformed inventory must fail closed instead of proving app absence")
 }
 
 func TestOverlayManagedAppStatusDoesNotTreatCRD404AsAuthoritativeAbsence(t *testing.T) {

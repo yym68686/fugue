@@ -69,12 +69,7 @@ func TestLoadCachedBundleReconcilesLastKnownGoodRoutes(t *testing.T) {
 	targetPort, err := strconv.Atoi(targetPortText)
 	testkit.NoErrf(t, err, "parse target port: %v", err)
 	cachePath := filepath.Join(t.TempDir(), "ssh-routes.json")
-	bundle := model.EdgeSSHRouteBundle{
-		Version:     "test",
-		GeneratedAt: time.Now().UTC(),
-		ValidUntil:  time.Now().UTC().Add(time.Hour),
-		Routes:      []model.EdgeSSHRoute{{AppID: "app_demo", TenantID: "tenant_demo", PublicPort: publicPort, TargetHost: targetHost, TargetPort: targetPort, Status: model.AppSSHEndpointStatusReady}},
-	}
+	bundle := model.EdgeSSHRouteBundle{Version: "test", GeneratedAt: time.Now().UTC(), ValidUntil: time.Now().UTC().Add(time.Hour), Routes: []model.EdgeSSHRoute{{AppID: "app_demo", TenantID: "tenant_demo", PublicPort: publicPort, TargetHost: targetHost, TargetPort: targetPort, Status: model.AppSSHEndpointStatusReady}}}
 	cfg := Config{CachePath: cachePath, ListenHost: "127.0.0.1", PublicPortStart: publicPort, PublicPortEnd: publicPort, DialTimeout: time.Second}
 	testkit.NoErr(t, writeCachedBundle(cfg, bundle), "write cache")
 	service := NewService(Config{}, log.New(io.Discard, "", 0))

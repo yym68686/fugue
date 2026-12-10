@@ -127,9 +127,7 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	runGit(t, "add", "README.md")
 	runGit(t, "commit", "-m", "second pushed commit")
 	multiHead := runGit(t, "rev-parse", "HEAD")
-	if err := run([]string{"plan", "deploy/releases/components.json", base, multiHead, "changed.txt"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "one direct-child commit") {
-		t.Fatalf("multi-commit runtime push was accepted: %v", err)
-	}
+	testkit.ErrContains(t, run([]string{"plan", "deploy/releases/components.json", base, multiHead, "changed.txt"}, &bytes.Buffer{}), "one direct-child commit", "multi-commit runtime push was accepted")
 }
 
 func TestComponentDependencyGraphIncludesTransitiveRepositoryPackages(t *testing.T) {

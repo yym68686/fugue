@@ -77,9 +77,7 @@ func TestCompilePlatformConfigFailurePreservesPreviousImmutableArtifacts(t *test
 
 func TestPolicyArtifactValidationUsesTypedPolicySchema(t *testing.T) {
 	artifact := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Content: map[string]any{"generation": "policy-invalid", "dependency_order": []any{"route", "route"}}, Metadata: map[string]string{}}
-	if err := validatePlatformPolicyArtifact(artifact); err == nil || !strings.Contains(err.Error(), "policy snapshot is invalid") {
-		t.Fatalf("expected typed policy validation failure, got %v", err)
-	}
+	testkit.ErrContains(t, validatePlatformPolicyArtifact(artifact), "policy snapshot is invalid", "expected typed policy validation failure")
 }
 
 func TestPlatformPolicyLKGBindsVerifiedTypedArtifact(t *testing.T) {
@@ -160,9 +158,7 @@ func TestCompilePlatformConfigFromValidatedArtifactsOnly(t *testing.T) {
 
 func TestPlatformIntentArtifactValidationUsesTypedIntentSchema(t *testing.T) {
 	artifact := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Content: map[string]any{"generation": "intent-invalid", "routes": []any{map[string]any{"hostname": "duplicate", "upstream_url": "http://one"}, map[string]any{"hostname": "duplicate", "upstream_url": "http://two"}}}, Metadata: map[string]string{}}
-	if err := validatePlatformIntentArtifact(artifact); err == nil || !strings.Contains(err.Error(), "platform intent is invalid") {
-		t.Fatalf("expected typed intent validation failure, got %v", err)
-	}
+	testkit.ErrContains(t, validatePlatformIntentArtifact(artifact), "platform intent is invalid", "expected typed intent validation failure")
 }
 
 func TestReleaseSetConvergenceBlocksRequiredConsumers(t *testing.T) {

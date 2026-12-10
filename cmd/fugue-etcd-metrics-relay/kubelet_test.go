@@ -46,8 +46,7 @@ func TestKubeletMetricsRelayFixedRoutesAndTokenRotation(t *testing.T) {
 	check("GET", "/kubelet-cadvisor", 200)
 	writeToken(strings.Repeat("x", 8193))
 	check("GET", "/kubelet-cadvisor", 502)
-	testkit.Require(t, !(strings.Join(paths, ",") != "GET /metrics,GET /metrics/cadvisor" ||
-		strings.Join(authorities, ",") != "Bearer old.projection,Bearer fresh.projection"), "the relay did not use exactly the allowed upstream paths and current per-scrape credentials")
+	testkit.Require(t, !(strings.Join(paths, ",") != "GET /metrics,GET /metrics/cadvisor" || strings.Join(authorities, ",") != "Bearer old.projection,Bearer fresh.projection"), "the relay did not use exactly the allowed upstream paths and current per-scrape credentials")
 }
 
 func TestWorkerCADvisorPreservesLargeScrapeWithoutRemovingBounds(t *testing.T) {

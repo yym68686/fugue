@@ -72,9 +72,7 @@ func TestCompilerInputWriterDiagnosticComponentDeadline(t *testing.T) {
 	// Delay actual component INSERT work, after the writer has acquired its lock.
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE FUNCTION fugue_test_writer_component_delay() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$; CREATE TRIGGER fugue_test_writer_component_delay BEFORE INSERT ON fugue_platform_input_components FOR EACH ROW EXECUTE FUNCTION fugue_test_writer_component_delay()`)))
 	t.Cleanup(func() {
-		if _, err := s.db.Exec(`DROP TRIGGER fugue_test_writer_component_delay ON fugue_platform_input_components; DROP FUNCTION fugue_test_writer_component_delay()`); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DROP TRIGGER fugue_test_writer_component_delay ON fugue_platform_input_components; DROP FUNCTION fugue_test_writer_component_delay()`)))
 	})
 	snapshot := separatedFixture(t)
 	// Distinct canonical evidence forces an INSERT rather than reusing a fixture.

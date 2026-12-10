@@ -45,10 +45,8 @@ func TestPostgresTLSWorkerResumesFencedIssuance(t *testing.T) {
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.fugue_meta TO fugue_test_tls_legacy_api;`)
 	run(`ALTER DATABASE ` + quotedDatabase + ` OWNER TO ` + runtimeRole)
 	defer func() {
-		if _, err := admin.Exec(`ALTER DATABASE ` + quotedDatabase + ` OWNER TO postgres;
-DROP OWNED BY fugue_test_tls_legacy_api; DROP ROLE fugue_test_tls_legacy_api;`); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(admin.Exec(`ALTER DATABASE `+quotedDatabase+` OWNER TO postgres;
+DROP OWNED BY fugue_test_tls_legacy_api; DROP ROLE fugue_test_tls_legacy_api;`)))
 	}()
 	run(`REVOKE CREATE ON SCHEMA public FROM PUBLIC`)
 	render := func(mode string) []byte {
@@ -84,9 +82,7 @@ else:
 	}
 	install()
 	defer func() {
-		if _, err := admin.Exec(`DROP OWNED BY fugue_tls_issuer_worker; DROP ROLE fugue_tls_issuer_worker`); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(admin.Exec(`DROP OWNED BY fugue_tls_issuer_worker; DROP ROLE fugue_tls_issuer_worker`)))
 	}()
 	install()
 	workerURL, err := url.Parse(dsn)
@@ -116,9 +112,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	if p, err := worker.ReadTLSIssuancePolicy(ctx); err != nil || p.Generation != policy.Generation {
 		t.Fatalf("standby policy: generation %d, error %v", p.Generation, err)
 	}
-	if _, err := worker.ReadTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, "account"); !errors.Is(err, tlsissuance.ErrDeferred) {
-		t.Fatalf("standby read private account state: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(worker.ReadTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, "account")), tlsissuance.ErrDeferred, "standby read private account state")
 	recordOrder := func(s *tlsissuance.State) error {
 		s.Order = &tlsissuance.OrderProgress{URI: "https://ca.example.test/orders/1", AppID: app, TenantID: tenant, Generation: 1}
 		return nil
@@ -173,12 +167,8 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	if state, err := replacement.ReadTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host); err != nil || state.Order == nil || state.Owner != "worker-attempt" {
 		t.Fatalf("restart lost order or owner: %v", err)
 	}
-	if err := api.UpdateTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host, recordOrder); !errors.Is(err, tlsissuance.ErrDeferred) {
-		t.Fatalf("old API admitted: %v", err)
-	}
-	if _, err := replacement.ReadTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, "other.example.test"); !errors.Is(err, tlsissuance.ErrDeferred) {
-		t.Fatalf("unconfigured domain admitted: %v", err)
-	}
+	testkit.ErrIs(t, api.UpdateTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, host, recordOrder), tlsissuance.ErrDeferred, "old API admitted")
+	testkit.ErrIs(t, testkit.Err(replacement.ReadTLSIssuanceState(ctx, policy.IssuerID, policy.DirectoryURL, "other.example.test")), tlsissuance.ErrDeferred, "unconfigured domain admitted")
 	if got, err := replacement.ReadTLSIssuanceProject(ctx, domain); err != nil || got != project {
 		t.Fatalf("project: %q, %v", got, err)
 	}
@@ -188,15 +178,11 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	testkit.Requiref(t, !(err != nil || !strings.HasPrefix(proof.ID, "dnsacme_")), "present proof: %q, %v", proof.ID, err)
 	newer, err := replacement.PresentIssuerDNSChallenge(ctx, challenge, effect)
 	testkit.Requiref(t, !(err != nil || !newer.UpdatedAt.After(proof.UpdatedAt)), "refresh proof: %v", err)
-	if _, err := replacement.RemoveIssuerDNSChallenge(ctx, proof, effect); !errors.Is(err, tlsissuance.ErrLeaseLost) {
-		t.Fatalf("stale proof removed current proof: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(replacement.RemoveIssuerDNSChallenge(ctx, proof, effect)), tlsissuance.ErrLeaseLost, "stale proof removed current proof")
 	testkit.NoErr(t, testkit.Err(replacement.RemoveIssuerDNSChallenge(ctx, newer, effect)))
 	end := now.Add(90 * 24 * time.Hour)
 	cert := model.EdgeTLSCertificate{Hostname: host, AppID: app, TenantID: tenant, CertificatePEM: "fixture-chain", PrivateKeyPEM: "fixture-key", CertificateSHA256: "fixture-sha", NotAfter: &end}
-	if _, err := replacement.PublishIssuedAppDomainCertificate(ctx, cert, project, "foreign-fingerprint", effect); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("wrong CAS allowed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(replacement.PublishIssuedAppDomainCertificate(ctx, cert, project, "foreign-fingerprint", effect)), store.ErrConflict, "wrong CAS allowed")
 	testkit.NoErr(t, testkit.Err(replacement.PublishIssuedAppDomainCertificate(ctx, cert, project, "", effect)))
 	if got, err := api.GetEdgeTLSCertificate(host); err != nil || got.CertificateSHA256 != cert.CertificateSHA256 {
 		t.Fatalf("serving API read: %v", err)
@@ -206,7 +192,5 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	}
 	policy.Generation++
 	testkit.NoErr(t, api.PutTLSIssuancePolicy(ctx, policy))
-	if _, err := replacement.PresentIssuerDNSChallenge(ctx, challenge, effect); !errors.Is(err, tlsissuance.ErrLeaseLost) {
-		t.Fatalf("old policy published a proof: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(replacement.PresentIssuerDNSChallenge(ctx, challenge, effect)), tlsissuance.ErrLeaseLost, "old policy published a proof")
 }

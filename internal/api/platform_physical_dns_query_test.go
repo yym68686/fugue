@@ -21,8 +21,7 @@ func physicalQueryProjectionFixture(t *testing.T) (platformIntentProjectionRespo
 	policy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}}
 	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	digest := "sha256:" + strings.Repeat("a", 64)
-	selection := &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion, PrimaryEdgeID: "edge-b", OrderedEdgeIDs: []string{"edge-b", "edge-a"},
-		EvidenceDigest: digest, DNSReceiptID: "actual-answer-a", LoadedDigest: digest, PolicyDigest: digest, Scope: "global", CapturedAt: now, PrimarySince: &now}
+	selection := &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion, PrimaryEdgeID: "edge-b", OrderedEdgeIDs: []string{"edge-b", "edge-a"}, EvidenceDigest: digest, DNSReceiptID: "actual-answer-a", LoadedDigest: digest, PolicyDigest: digest, Scope: "global", CapturedAt: now, PrimarySince: &now}
 	return projection, policy, map[string]compiledPhysicalDNSSelection{"dns-a\x00app.example.test": {Selection: selection, Evidence: json.RawMessage(`{"schema":"synthetic-preverified-evidence"}`)}}, now
 }
 

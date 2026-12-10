@@ -3,7 +3,6 @@ package edgegroupfront
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fugue/internal/testkit"
 	"os"
 	"strings"
@@ -91,9 +90,7 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 	legacy.WorkerTransport = strings.Replace(legacy.WorkerTransport, fixedWorkerRotationSchema, "fugue.worker-transport-fixed/v1", 1)
 	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, legacy, first, "prepare", first.CreatedAt)), "legacy Front accepted a rotation journal")
 	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, first, "prepare", first.CreatedAt)))
-	if _, err := os.Stat(cfg.fixedWorkerBindingsPath()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("prepare updated listener bindings: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(os.Stat(cfg.fixedWorkerBindingsPath())), os.ErrNotExist, "prepare updated listener bindings")
 	// Commit's first rename succeeds; inject loss before the activation CAS.
 	wire, err := json.Marshal(first)
 	testkit.NoErr(t, err)

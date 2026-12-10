@@ -22,9 +22,7 @@ func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {
 	now := time.Date(2026, time.September, 1, 0, 0, 0, 0, time.UTC)
 	columns := strings.Split("id,tenant_id,type,status,execution_mode,requested_by_type,requested_by_id,app_id,service_id,source_runtime_id,target_runtime_id,desired_replicas,desired_spec_json,desired_source_json,result_message,manifest_path,assigned_runtime_id,error_message,created_at,updated_at,started_at,completed_at", ",")
 	mock.ExpectBegin()
-	mock.ExpectQuery("(?s)SELECT .* FROM fugue_operations.*FOR UPDATE").WithArgs("op-demo").WillReturnRows(sqlmock.NewRows(columns).AddRow(
-		"op-demo", "tenant-demo", model.OperationTypeDatabaseLocalize, model.OperationStatusRunning, model.ExecutionModeManaged, "system", "controller", "app-demo", "", "runtime-demo", "runtime-demo", nil, nil, nil, "database localize in progress", "", "", "", now, now, now, nil,
-	))
+	mock.ExpectQuery("(?s)SELECT .* FROM fugue_operations.*FOR UPDATE").WithArgs("op-demo").WillReturnRows(sqlmock.NewRows(columns).AddRow("op-demo", "tenant-demo", model.OperationTypeDatabaseLocalize, model.OperationStatusRunning, model.ExecutionModeManaged, "system", "controller", "app-demo", "", "runtime-demo", "runtime-demo", nil, nil, nil, "database localize in progress", "", "", "", now, now, now, nil))
 	mock.ExpectQuery("(?s)SELECT .* FROM fugue_apps.*FOR UPDATE").WithArgs("app-demo").WillReturnRows(sqlmock.NewRows(strings.Split("id,tenant_id,project_id,name,description,source_json,route_json,spec_json,status_json,created_at,updated_at", ",")).AddRow("app-demo", "tenant-demo", "project-demo", "demo", "", []byte("null"), []byte("null"), []byte(`{"replicas":1}`), []byte(`{"phase":"deploying"}`), now, now))
 	mock.ExpectQuery("(?s)SELECT .* FROM fugue_service_bindings AS b.*").WithArgs("app-demo").WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	args := make([]driver.Value, 22)
@@ -47,20 +45,11 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.July, 28, 9, 0, 0, 0, time.UTC)
 	op := model.Operation{ID: "op_agent_refused", TenantID: "tenant_123", AppID: "app_123", Type: model.OperationTypeDeploy, AssignedRuntimeID: "runtime_123"}
-	attemptValues := []driver.Value{
-		"rel_123", op.TenantID, "project_123", op.AppID,
-		model.ReleaseAttemptTriggerManualDeploy, model.ReleaseAttemptActorUser, "user_123",
-		op.ID, op.ID, "registry.example/demo:v2", "", "",
-		[]byte(`{}`), model.ReleaseAttemptStatusDeploying, model.OperationEvidenceConfidenceEvidenceBacked,
-		"", "", "deploying", now.Add(-time.Minute), nil, now.Add(-time.Minute), now.Add(-time.Minute),
-	}
+	attemptValues := []driver.Value{"rel_123", op.TenantID, "project_123", op.AppID, model.ReleaseAttemptTriggerManualDeploy, model.ReleaseAttemptActorUser, "user_123", op.ID, op.ID, "registry.example/demo:v2", "", "", []byte(`{}`), model.ReleaseAttemptStatusDeploying, model.OperationEvidenceConfidenceEvidenceBacked, "", "", "deploying", now.Add(-time.Minute), nil, now.Add(-time.Minute), now.Add(-time.Minute)}
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
-	mock.ExpectQuery("(?s)SELECT .* FROM fugue_release_attempts ra .* FOR UPDATE").
-		WithArgs(op.ID).
-		WillReturnRows(sqlmock.NewRows(strings.Split(releaseAttemptSelectColumns, ", ")).AddRow(attemptValues...))
-	mock.ExpectExec("(?s)INSERT INTO fugue_operation_evidence .* VALUES").
-		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("(?s)SELECT .* FROM fugue_release_attempts ra .* FOR UPDATE").WithArgs(op.ID).WillReturnRows(sqlmock.NewRows(strings.Split(releaseAttemptSelectColumns, ", ")).AddRow(attemptValues...))
+	mock.ExpectExec("(?s)INSERT INTO fugue_operation_evidence .* VALUES").WillReturnResult(sqlmock.NewResult(0, 1))
 	for _, scope := range []struct {
 		value string
 		limit int
@@ -68,23 +57,11 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 		// Migration ledgers have a 90-day retention boundary and must be
 		// pruned independently from ordinary 30-day operation evidence, even
 		// when both writes happen inside this atomic release-failure path.
-		mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type IN \(\$3, \$4, \$5\)`).
-			WithArgs(scope.value, sqlmock.AnyArg(),
-				model.OperationEvidenceTypeMigrationStarted,
-				model.OperationEvidenceTypeMigrationCompleted,
-				model.OperationEvidenceTypeMigrationFailed).
-			WillReturnResult(sqlmock.NewResult(0, 0))
-		mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type NOT IN`).
-			WithArgs(scope.value, sqlmock.AnyArg(), scope.limit,
-				model.OperationEvidenceTypeMigrationStarted,
-				model.OperationEvidenceTypeMigrationCompleted,
-				model.OperationEvidenceTypeMigrationFailed).
-			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type IN \(\$3, \$4, \$5\)`).WithArgs(scope.value, sqlmock.AnyArg(), model.OperationEvidenceTypeMigrationStarted, model.OperationEvidenceTypeMigrationCompleted, model.OperationEvidenceTypeMigrationFailed).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type NOT IN`).WithArgs(scope.value, sqlmock.AnyArg(), scope.limit, model.OperationEvidenceTypeMigrationStarted, model.OperationEvidenceTypeMigrationCompleted, model.OperationEvidenceTypeMigrationFailed).WillReturnResult(sqlmock.NewResult(0, 0))
 	}
-	mock.ExpectExec("(?s)UPDATE fugue_release_attempts.*status").
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("(?s)INSERT INTO fugue_release_steps .* VALUES").
-		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("(?s)UPDATE fugue_release_attempts.*status").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("(?s)INSERT INTO fugue_release_steps .* VALUES").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	mustNoErr(t, s.pgFinalizeAssignedAgentReleaseFailureTx(context.Background(), tx, op, now, "zero-downtime deploy refused"))
 	mustNoErr(t, tx.Commit())
@@ -117,19 +94,7 @@ FROM fugue_apps
 WHERE id = $1
  FOR UPDATE`)).
 		WithArgs(appID).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
-			appID,
-			tenantID,
-			projectID,
-			"demo",
-			"",
-			[]byte("null"),
-			[]byte("null"),
-			[]byte(appSpecJSON),
-			[]byte(appStatusJSON),
-			now,
-			now,
-		))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(appID, tenantID, projectID, "demo", "", []byte("null"), []byte("null"), []byte(appSpecJSON), []byte(appStatusJSON), now, now))
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT b.id, b.tenant_id, b.app_id, b.service_id, b.alias, b.env_json, b.created_at, b.updated_at,
        s.id, s.tenant_id, s.project_id, s.owner_app_id, s.name, s.description, s.type, s.provisioner, s.status, s.spec_json, s.current_runtime_started_at, s.current_runtime_ready_at, s.created_at, s.updated_at
@@ -233,19 +198,7 @@ FROM fugue_apps
 WHERE id = $1
  FOR UPDATE`)).
 		WithArgs(appID).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
-			appID,
-			tenantID,
-			projectID,
-			"demo",
-			"",
-			[]byte("null"),
-			[]byte("null"),
-			[]byte(appSpecJSON),
-			[]byte(appStatusJSON),
-			createdAt,
-			updatedAt,
-		))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(appID, tenantID, projectID, "demo", "", []byte("null"), []byte("null"), []byte(appSpecJSON), []byte(appStatusJSON), createdAt, updatedAt))
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT b.id, b.tenant_id, b.app_id, b.service_id, b.alias, b.env_json, b.created_at, b.updated_at,
        s.id, s.tenant_id, s.project_id, s.owner_app_id, s.name, s.description, s.type, s.provisioner, s.status, s.spec_json, s.current_runtime_started_at, s.current_runtime_ready_at, s.created_at, s.updated_at
@@ -319,11 +272,6 @@ WHERE id = $1
 		WithArgs(serviceID, &serviceStartedAt, &serviceReadyAt, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	testkit.NoErr(t, s.pgSyncManagedAppRuntimeStatus(
-		appID,
-		&releaseStartedAt,
-		&releaseReadyAt,
-		[]ManagedBackingServiceRuntimeStatus{{ServiceID: serviceID, CurrentRuntimeStartedAt: &serviceStartedAt, CurrentRuntimeReadyAt: &serviceReadyAt}},
-	))
+	testkit.NoErr(t, s.pgSyncManagedAppRuntimeStatus(appID, &releaseStartedAt, &releaseReadyAt, []ManagedBackingServiceRuntimeStatus{{ServiceID: serviceID, CurrentRuntimeStartedAt: &serviceStartedAt, CurrentRuntimeReadyAt: &serviceReadyAt}}))
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

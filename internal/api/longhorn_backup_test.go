@@ -112,8 +112,6 @@ func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T
 	mustNoErr(t, deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour))
 	object["status"].(map[string]any)["url"] = "s3://bucket?backup=backup-error&volume=volume-1"
 	deleteOptions = nil
-	if err := deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "no longer eligible") {
-		t.Fatalf("remote URL must block cleanup, got %v", err)
-	}
+	testkit.ErrContains(t, deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour), "no longer eligible", "remote URL must block cleanup")
 	testkit.Requiref(t, deleteOptions == nil, "unsafe object unexpectedly reached DELETE: %#v", deleteOptions)
 }

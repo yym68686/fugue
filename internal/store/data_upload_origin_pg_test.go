@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -22,9 +21,7 @@ func TestWorkspaceUploadOriginUpdateIsAtomic(t *testing.T) {
 	origin := DataMultipartUploadOrigin{ObjectKey: object, UploadID: upload, PlacementSHA256: strings.Repeat("a", 64)}
 	unrelated := origin
 	unrelated.UploadID = "not-in-plan"
-	if _, err := s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin, unrelated}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("invalid batch: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin, unrelated})), ErrConflict, "invalid batch")
 	assertUnchanged := func(want model.DataTransfer, expectedCount int) {
 		t.Helper()
 		got, err := s.GetDataTransfer(want.ID)
@@ -36,16 +33,12 @@ func TestWorkspaceUploadOriginUpdateIsAtomic(t *testing.T) {
 	}
 	assertUnchanged(transfer, 0)
 	committed := testkit.Must(s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin}))(t)
-	if _, err := s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale plan was not fenced: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin})), ErrConflict, "stale plan was not fenced")
 	conflicting := origin
 	conflicting.PlacementSHA256 = strings.Repeat("b", 64)
 	changed := committed
 	changed.Message = "must roll back"
-	if _, err := s.UpdateDataTransferUploadOrigins(changed, []DataMultipartUploadOrigin{conflicting}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("changed origin was not fenced: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.UpdateDataTransferUploadOrigins(changed, []DataMultipartUploadOrigin{conflicting})), ErrConflict, "changed origin was not fenced")
 	assertUnchanged(committed, 1)
 	var placement string
 	if err := s.db.QueryRowContext(t.Context(), `SELECT placement_sha256 FROM fugue_workspace_upload_origin.uploads WHERE transfer_id=$1`, committed.ID).Scan(&placement); err != nil || placement != origin.PlacementSHA256 {

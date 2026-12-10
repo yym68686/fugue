@@ -12,15 +12,9 @@ import (
 func dnsViewRequest() CompileRequest {
 	now := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	return CompileRequest{
-		Intent: PlatformIntent{Generation: "intent-1", Scope: "global", DNSConsumers: []DNSConsumerIntent{
-			{NodeID: "dns-a", EdgeGroupID: "group-a", Zones: []string{"child.example.test", "example.test"}, ProbeLabel: "probe", ProbeTTL: 60},
-			{NodeID: "dns-b", EdgeGroupID: "group-b", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60},
-		}, DNS: []DNSIntent{{Hostname: "app.example.test", Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}, {Hostname: "app.child.example.test", Type: "A", Values: []string{"192.0.2.2"}, TTL: 60}}},
-		Policy: PolicySnapshot{Generation: "policy-1", Scope: "global", MinimumHealthyEdges: 1, MaxStaleSeconds: 3600},
-		RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &now, DNSConsumers: []DNSConsumerObservation{
-			{NodeID: "dns-a", EdgeGroupID: "group-a", ObservedAt: now, A: []string{"8.8.8.8", "8.8.4.4"}},
-			{NodeID: "dns-b", EdgeGroupID: "group-b", ObservedAt: now, A: []string{"9.9.9.9"}},
-		}}, CreatedAt: now,
+		Intent:          PlatformIntent{Generation: "intent-1", Scope: "global", DNSConsumers: []DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "group-a", Zones: []string{"child.example.test", "example.test"}, ProbeLabel: "probe", ProbeTTL: 60}, {NodeID: "dns-b", EdgeGroupID: "group-b", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}, DNS: []DNSIntent{{Hostname: "app.example.test", Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}, {Hostname: "app.child.example.test", Type: "A", Values: []string{"192.0.2.2"}, TTL: 60}}},
+		Policy:          PolicySnapshot{Generation: "policy-1", Scope: "global", MinimumHealthyEdges: 1, MaxStaleSeconds: 3600},
+		RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &now, DNSConsumers: []DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "group-a", ObservedAt: now, A: []string{"8.8.8.8", "8.8.4.4"}}, {NodeID: "dns-b", EdgeGroupID: "group-b", ObservedAt: now, A: []string{"9.9.9.9"}}}}, CreatedAt: now,
 	}
 }
 

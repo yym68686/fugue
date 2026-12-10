@@ -53,12 +53,8 @@ func startOriginDNSTestServer(t *testing.T, network string, handler dns.HandlerF
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if err := server.ShutdownContext(ctx); err != nil {
-			t.Error(err)
-		}
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, server.ShutdownContext(ctx))
+		testkit.CheckNoErr(t, <-done)
 	})
 	return address
 }
@@ -72,9 +68,7 @@ func answerOriginDNSTestQuery(t *testing.T, w dns.ResponseWriter, q *dns.Msg) {
 	} else if question := q.Question[0]; question.Qtype == dns.TypeA {
 		m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: question.Name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(127, 0, 0, 1)}}
 	}
-	if err := w.WriteMsg(m); err != nil {
-		t.Error(err)
-	}
+	testkit.CheckNoErr(t, w.WriteMsg(m))
 }
 
 func newOriginDNSTestResolver(t *testing.T, udp, tcp dns.HandlerFunc, delay time.Duration) *net.Resolver {
@@ -197,9 +191,7 @@ func TestEdgeOriginDNSRejectsUnrelatedTCPAnswer(t *testing.T) {
 	}, func(w dns.ResponseWriter, q *dns.Msg) {
 		response := new(dns.Msg).SetReply(q)
 		response.Question[0].Name = "unrelated.default.svc.cluster.local."
-		if err := w.WriteMsg(response); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, w.WriteMsg(response))
 	}, 10*time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

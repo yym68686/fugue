@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -28,9 +27,7 @@ func TestDeleteRuntimeRemovesOwnedOfflineRuntime(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Require(t, response.Deleted, "expected runtime delete response to be marked deleted")
 	testkit.Requiref(t, response.Runtime.ID == runtimeObj.ID, "expected deleted runtime %q, got %q", runtimeObj.ID, response.Runtime.ID)
-	if _, err := s.GetRuntime(runtimeObj.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("expected runtime to be deleted, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.GetRuntime(runtimeObj.ID)), store.ErrNotFound, "expected runtime to be deleted")
 	events := testkit.Must(s.ListAuditEvents(tenant.ID, false, 0))(t)
 	testkit.Requiref(t, len(events) == 1, "expected one audit event, got %+v", events)
 	testkit.Requiref(t, events[0].Action == "runtime.delete", "expected runtime.delete audit event, got %q", events[0].Action)

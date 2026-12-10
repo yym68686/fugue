@@ -100,9 +100,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 	state, db, received := controllerProjectionPostgres(t)
 	tenant := mustCreateTenant(t, state, model.NewID("release_projection"))
 	t.Cleanup(func() {
-		if _, err := db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID)))
 	})
 	project := mustCreateProject(t, state, tenant.ID, "projection", "")
 	app, err := state.CreateApp(tenant.ID, project.ID, "projection", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
@@ -118,13 +116,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 		{model.AppReleaseRoleCandidate, model.AppReleaseStatusCreating},
 		{model.AppReleaseRoleRetired, model.AppReleaseStatusRetired},
 	} {
-		release := testkit.Must(state.CreateAppRelease(model.AppRelease{
-			TenantID: tenant.ID, AppID: app.ID, Role: kind.role, Status: kind.status,
-			RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image,
-			DeploymentName: model.NewID("deployment"), ServiceName: model.NewID("service"),
-			UpstreamURL:  "http://revision.example.test:8080",
-			SpecSnapshot: &model.AppSpec{Image: app.Spec.Image, Env: map[string]string{"LARGE_CONFIG": large}},
-		}))(t)
+		release := testkit.Must(state.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: kind.role, Status: kind.status, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, DeploymentName: model.NewID("deployment"), ServiceName: model.NewID("service"), UpstreamURL: "http://revision.example.test:8080", SpecSnapshot: &model.AppSpec{Image: app.Spec.Image, Env: map[string]string{"LARGE_CONFIG": large}}}))(t)
 		releases = append(releases, release)
 	}
 	stable, candidate := releases[0], releases[1]

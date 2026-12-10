@@ -86,9 +86,7 @@ func TestSchemaHealthEndpointIsExactAndBounded(t *testing.T) {
 		testkit.Requiref(t, !(response.Code != tc.status || response.Body.String() != tc.body), "%s %s = status %d body %q", tc.method, tc.path, response.Code, response.Body.String())
 	}
 	server := newHealthServer(healthListenAddress)
-	testkit.Requiref(t, !(server.ReadHeaderTimeout != 2*time.Second || server.ReadTimeout != 3*time.Second ||
-		server.WriteTimeout != 3*time.Second || server.IdleTimeout != 15*time.Second ||
-		server.MaxHeaderBytes != 8<<10), "health server limits drifted: %+v", server)
+	testkit.Requiref(t, !(server.ReadHeaderTimeout != 2*time.Second || server.ReadTimeout != 3*time.Second || server.WriteTimeout != 3*time.Second || server.IdleTimeout != 15*time.Second || server.MaxHeaderBytes != 8<<10), "health server limits drifted: %+v", server)
 }
 
 func TestSchemaHealthServerRunsUntilBoundedShutdown(t *testing.T) {

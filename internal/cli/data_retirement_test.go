@@ -22,9 +22,7 @@ func TestWorkspaceRetireCLIPreviewsBeforeConfirmation(t *testing.T) {
 				}
 				calls++
 				var body map[string]any
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-					t.Error(err)
-				}
+				testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 				execute, _ := body["execute"].(bool)
 				if execute {
 					executed = true

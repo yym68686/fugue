@@ -17,9 +17,7 @@ func importBuildFixture(t *testing.T, s *Store) (model.App, model.Operation) {
 	tenant := mustCreateTenant(t, s, model.NewID("build_result_tenant"))
 	if s.db != nil {
 		t.Cleanup(func() {
-			if _, err := s.db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID)))
 		})
 	}
 	project := mustCreateProject(t, s, tenant.ID, "release", "")

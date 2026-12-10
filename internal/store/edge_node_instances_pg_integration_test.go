@@ -56,9 +56,7 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 	legacyEdgeID, legacyGroupID := "edge-legacy-"+suffix, "edge-group-legacy-"+suffix
 	t.Cleanup(func() {
 		resetPostgresEdgeActivationTestState(t, s, activeGroupID)
-		if _, err := s.db.Exec(`DELETE FROM fugue_edge_groups WHERE id=$1`, legacyGroupID); err != nil {
-			t.Errorf("clear legacy test edge group: %v", err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_edge_groups WHERE id=$1`, legacyGroupID)), "clear legacy test edge group")
 	})
 	legacyNode, _ := testkit.Must2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: legacyEdgeID, EdgeGroupID: legacyGroupID, Status: model.EdgeHealthHealthy, Healthy: true}))(t)
 	legacyJSON := testkit.Must(json.Marshal(legacyNode))(t)
@@ -326,9 +324,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || state.Remediation.Phase != model.EdgeRemediationPhaseVerified), "verify action: %+v err=%v", state.Remediation, err)
 	replay := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhasePrepared, target)
 	replay.Nonce = prepare.Nonce
-	if _, err := s.AdvanceEdgeRemediation(replay); !errors.Is(err, ErrConflict) {
-		t.Fatalf("action nonce replay did not fail closed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.AdvanceEdgeRemediation(replay)), ErrConflict, "action nonce replay did not fail closed")
 	second := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhasePrepared, target)
 	state, err = s.AdvanceEdgeRemediation(second)
 	mustNoErr(t, err)
@@ -355,16 +351,8 @@ func resetPostgresEdgeActivationTestState(t *testing.T, s *Store, groupID string
 		t.Errorf("encode activation cleanup: %v", err)
 		return
 	}
-	if _, err := s.db.Exec(`DELETE FROM fugue_meta WHERE key=$1`, edgeactivationpg.FlatWriteFenceMetaKey); err != nil {
-		t.Errorf("clear flat fence: %v", err)
-	}
-	if _, err := s.db.Exec(`DELETE FROM fugue_edge_groups WHERE id=$1`, groupID); err != nil {
-		t.Errorf("clear test edge group: %v", err)
-	}
-	if _, err := s.db.Exec(`DELETE FROM fugue_edge_active_epochs`); err != nil {
-		t.Errorf("clear active epochs: %v", err)
-	}
-	if _, err := s.db.Exec(`UPDATE fugue_edge_activation SET phase=$1,generation=$2,state_json=$3,created_at=$4,updated_at=$4 WHERE singleton=true`, activation.Phase, activation.Generation, payload, now); err != nil {
-		t.Errorf("reset activation: %v", err)
-	}
+	testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_meta WHERE key=$1`, edgeactivationpg.FlatWriteFenceMetaKey)), "clear flat fence")
+	testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_edge_groups WHERE id=$1`, groupID)), "clear test edge group")
+	testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_edge_active_epochs`)), "clear active epochs")
+	testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_edge_activation SET phase=$1,generation=$2,state_json=$3,created_at=$4,updated_at=$4 WHERE singleton=true`, activation.Phase, activation.Generation, payload, now)), "reset activation")
 }

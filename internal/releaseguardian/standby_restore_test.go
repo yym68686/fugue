@@ -44,16 +44,12 @@ func TestCompletedStandbyRollbackStillRequiresExactAuthorityIdentity(t *testing.
 				CurrentBundleGeneration: "candidate.p23.r7", CurrentWorkerSourceSHA: strings.Repeat("2", 40), CurrentWorkerImageDigest: otherDigest,
 				PreviousRecordDigest: testDigest, PreviousWorkerSlot: AuthoritySlotB, PreviousFrontGeneration: 10,
 				PreviousBundleGeneration: "previous.p20.r7", PreviousWorkerSourceSHA: testSHA, PreviousWorkerImageDigest: testDigest, AuthorityEpoch: 5}
-			if _, _, err := store.SwitchCurrent(ctx, current, "", ""); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(ctx, current, "", "")))
 			// fake clients do not assign Kubernetes UID/resourceVersion themselves.
 			cm, err := client.CoreV1().ConfigMaps("control").Get(ctx, currentAuthorityName(group), metav1.GetOptions{})
 			mustNoErr(t, err)
 			cm.UID, cm.ResourceVersion = "restore-current", "30"
-			if _, err := client.CoreV1().ConfigMaps("control").Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("control").Update(ctx, cm, metav1.UpdateOptions{})))
 			tx := &testFrontTransaction{receipt: FrontAuthorityReceipt{GroupID: group,
 				PreviousSlot: current.CurrentWorkerSlot, PreviousGeneration: 11, PreviousBundleGeneration: current.CurrentBundleGeneration,
 				PreviousWorkerSourceSHA: current.CurrentWorkerSourceSHA, PreviousWorkerImageDigest: current.CurrentWorkerImageDigest,
@@ -62,9 +58,7 @@ func TestCompletedStandbyRollbackStillRequiresExactAuthorityIdentity(t *testing.
 			if test.change != nil {
 				test.change(&tx.receipt)
 			}
-			controller := testkit.Must(NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store},
-				map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}},
-				map[string]FrontAuthorityActivator{group: standbyRestoreActivator{restore: tx}}))(t)
+			controller := testkit.Must(NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store}, map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}}, map[string]FrontAuthorityActivator{group: standbyRestoreActivator{restore: tx}}))(t)
 			receipt, restoreErr := controller.Revert(ctx, group, current.CurrentRecordDigest, testDigest)
 			live, _, _ := testkit.Must3(store.LoadCurrent(ctx, group))(t)
 			if test.change == nil {

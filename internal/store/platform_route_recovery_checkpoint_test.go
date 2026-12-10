@@ -51,9 +51,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 		role := quotePostgresIntegrationIdentifier(t, name)
 		exec(admin, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEROLE NOINHERIT PASSWORD '"+routeHandoffFixturePassword+"'")
 		t.Cleanup(func() {
-			if _, err := admin.ExecContext(context.Background(), "DROP OWNED BY "+role+"; DROP ROLE "+role); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(admin.ExecContext(context.Background(), "DROP OWNED BY "+role+"; DROP ROLE "+role)))
 		})
 	}
 	apiRole := quotePostgresIntegrationIdentifier(t, apiName)
@@ -221,7 +219,5 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 		testkit.NoErr(t, testkit.Err(hosted.ExecContext(ctx, statement)))
 	}
 	mustNoErr(t, pgCheckHostedPhysicalWithRecovery(ctx, hosted, proposal, []platformproducer.OfflineEdge{hold}, now, true))
-	if err := pgCheckHostedPhysicalWithRecovery(ctx, hosted, proposal, []platformproducer.OfflineEdge{hold}, now, false); !errors.Is(err, ErrConflict) {
-		t.Fatalf("legacy reader treated the tombstone as recovery evidence: %v", err)
-	}
+	testkit.ErrIs(t, pgCheckHostedPhysicalWithRecovery(ctx, hosted, proposal, []platformproducer.OfflineEdge{hold}, now, false), ErrConflict, "legacy reader treated the tombstone as recovery evidence")
 }

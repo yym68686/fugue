@@ -29,10 +29,7 @@ func TestTrafficRouteEndpointNeverBootstrapsFromBusinessOrStandaloneLKG(t *testi
 		testkit.Require(t, !(r.Code != http.StatusServiceUnavailable || strings.Contains(r.Body.String(), app.Route.Hostname) || strings.Contains(r.Body.String(), "ambient.example.test") || r.Header().Get("X-Fugue-Route-Intent-Generation") != ""), "serving endpoint synthesized fallback routes", r.Code, r.Body.String())
 	}
 	check()
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "standalone", Routes: []platformconfig.RouteIntent{{Hostname: "standalone.example.test", Enabled: true, UpstreamURL: "http://standalone"}}},
-		Policy: platformconfig.PolicySnapshot{Generation: "policy"},
-	})
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "standalone", Routes: []platformconfig.RouteIntent{{Hostname: "standalone.example.test", Enabled: true, UpstreamURL: "http://standalone"}}}, Policy: platformconfig.PolicySnapshot{Generation: "policy"}})
 	if response.Code != 201 {
 		t.Fatal(response.Body.String())
 	}

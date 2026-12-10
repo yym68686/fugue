@@ -59,8 +59,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		t.Run(entry.id, func(t *testing.T) { assertParkedWorker(t, byID[entry.id], entry.authority) })
 	}
 	schema := byID["schema"]
-	testkit.Requiref(t, !(schema.ManifestPath != "deploy/releases/schema/deployment.json" || schema.Workload.Kind != "Deployment" ||
-		schema.Workload.Name != "fugue-schema-migrator" || schema.Workload.Replicas != 1 || schema.Workload.RolloutMode != "rolling"), "schema lane is not a repeatable declarative Deployment: %+v", schema)
+	testkit.Requiref(t, !(schema.ManifestPath != "deploy/releases/schema/deployment.json" || schema.Workload.Kind != "Deployment" || schema.Workload.Name != "fugue-schema-migrator" || schema.Workload.Replicas != 1 || schema.Workload.RolloutMode != "rolling"), "schema lane is not a repeatable declarative Deployment: %+v", schema)
 	imageCache := byID["image-cache"]
 	testkit.Requiref(t, imageCache.Workload.PreservedUnavailable == 0, "image-cache lane still preserves an unavailable node after the cluster returned to full readiness: %+v", imageCache)
 	for filename, contract := range map[string]struct {
@@ -147,19 +146,9 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	testkit.Require(t, bytes.Equal(raw, append(canonical, '\n')), "production component registry is not canonical JSON")
 	edgeCanonical, err := CanonicalJSON(edgeRegistry)
 	testkit.Require(t, !(err != nil || !bytes.Equal(edgeRaw, append(edgeCanonical, '\n'))), "edge group registry is not canonical JSON")
-	toolingPlan, err := BuildPlan(
-		registry,
-		"1111111111111111111111111111111111111111",
-		"2222222222222222222222222222222222222222",
-		[]string{".github/workflows/ci.yml"},
-	)
+	toolingPlan, err := BuildPlan(registry, "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222", []string{".github/workflows/ci.yml"})
 	testkit.Requiref(t, !(err != nil || len(toolingPlan.Releases) != 0), "registry activated a tooling-only migration commit: plan=%+v err=%v", toolingPlan, err)
-	guardianPlan, err := BuildPlan(
-		registry,
-		"1111111111111111111111111111111111111111",
-		"2222222222222222222222222222222222222222",
-		[]string{"cmd/fugue-declarative-release/main.go", "internal/declarativerelease/spec.go", "deploy/releases/guardian/intent.json"},
-	)
+	guardianPlan, err := BuildPlan(registry, "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222", []string{"cmd/fugue-declarative-release/main.go", "internal/declarativerelease/spec.go", "deploy/releases/guardian/intent.json"})
 	testkit.Requiref(t, !(err != nil || len(guardianPlan.Releases) != 1 || guardianPlan.Releases[0].ComponentID != "release-guardian"), "Guardian runtime dependencies are not release-bound: plan=%+v err=%v", guardianPlan, err)
 	for _, component := range registry.Components {
 		manifestRaw, err := os.ReadFile(filepath.Join("../..", component.ManifestPath))
@@ -184,8 +173,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 
 func assertParkedWorker(t *testing.T, parked Component, authority string) {
 	t.Helper()
-	testkit.Requiref(t, !(parked.Workload.Kind != "Deployment" || parked.Transition != nil ||
-		len(parked.Health) != 1 || parked.Health[0].Type != "deployment" || parked.Health[0].Name != parked.Workload.Name), "parked Worker release must only verify its Deployment: %+v", parked)
+	testkit.Requiref(t, !(parked.Workload.Kind != "Deployment" || parked.Transition != nil || len(parked.Health) != 1 || parked.Health[0].Type != "deployment" || parked.Health[0].Name != parked.Workload.Name), "parked Worker release must only verify its Deployment: %+v", parked)
 	probeExists, preparationRequired := false, false
 	for _, item := range materializedResourceSetItems(t, parked.ManifestPath, parked.ManifestVariables) {
 		testkit.Require(t, item["kind"] != "Service", "parked Worker must not create a serving Service")
@@ -350,8 +338,7 @@ func requireIndependentFrontMounts(t *testing.T, pod, container, labels, selecto
 		expected, ok := want[path]
 		cm, _ := objectField(v, "configMap")
 		items, _ := cm["items"].([]any)
-		testkit.Require(t, !(!ok || m["readOnly"] != true || cm["name"] != expected[0] || cm["optional"] != true ||
-			len(items) != 1 || !reflect.DeepEqual(items[0], map[string]any{"key": expected[1], "path": expected[1]})), "Front may only read the exact Guardian journal and grant ConfigMaps")
+		testkit.Require(t, !(!ok || m["readOnly"] != true || cm["name"] != expected[0] || cm["optional"] != true || len(items) != 1 || !reflect.DeepEqual(items[0], map[string]any{"key": expected[1], "path": expected[1]})), "Front may only read the exact Guardian journal and grant ConfigMaps")
 	}
 }
 

@@ -185,9 +185,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 					testkit.Require(t, !time.Now().After(deadline), "rollback failed to serialize")
 					time.Sleep(10 * time.Millisecond)
 				}
-				if _, err := tx.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, rollback.LaneKey); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, rollback.LaneKey)))
 				mustNoErr(t, tx.Commit())
 				select {
 				case err = <-done:

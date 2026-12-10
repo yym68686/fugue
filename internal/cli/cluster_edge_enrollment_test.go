@@ -61,9 +61,7 @@ func TestEdgeEnrollmentCommandWaitsForRuntimeAndRetriesWithoutTokenRotation(t *t
 			value = edgeNodeResponse{Node: model.EdgeNode{ID: "node-new", EdgeGroupID: "edge-group-fixture", WorkloadMode: "dynamic", Healthy: true, LastHeartbeatAt: &seen}}
 		case "PATCH /v1/cluster/nodes/node-new/policy":
 			var body setClusterNodePolicyRequest
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			if body.EdgeAdmissionID != nil {
 				testkit.Check(t, !(*body.EdgeAdmissionID != "fixture-admission" || body.AllowEdge != nil || body.EdgeGroupID != nil), "admission changed unrelated policy")
 				admissions++

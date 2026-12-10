@@ -109,35 +109,13 @@ func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 	disabledApp := model.App{ID: "app_disabled", TenantID: "tenant_demo", Name: "disabled", Route: &model.AppRoute{Hostname: "disabled.fugue.pro", ServicePort: 8080}, Spec: model.AppSpec{Replicas: 0, RuntimeID: model.DefaultManagedRuntimeID}}
 	disabled := server.compileTrafficEpochRouteBinding(ctx, disabledApp, "disabled.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
 	testkit.Requiref(t, !(disabled.Status != model.EdgeRouteStatusDisabled || disabled.UpstreamURL != ""), "expected disabled route without upstream, got %+v", disabled)
-	missingRuntimeApp := model.App{
-		ID:       "app_missing_runtime",
-		TenantID: "tenant_demo",
-		Name:     "missing-runtime",
-		Route:    &model.AppRoute{Hostname: "missing-runtime.fugue.pro", ServicePort: 8080},
-		Spec:     model.AppSpec{Replicas: 1, RuntimeID: "runtime_missing"},
-		Status:   model.AppStatus{CurrentReplicas: 1},
-	}
+	missingRuntimeApp := model.App{ID: "app_missing_runtime", TenantID: "tenant_demo", Name: "missing-runtime", Route: &model.AppRoute{Hostname: "missing-runtime.fugue.pro", ServicePort: 8080}, Spec: model.AppSpec{Replicas: 1, RuntimeID: "runtime_missing"}, Status: model.AppStatus{CurrentReplicas: 1}}
 	missingRuntime := server.compileTrafficEpochRouteBinding(ctx, missingRuntimeApp, "missing-runtime.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
 	testkit.Requiref(t, !(missingRuntime.Status != model.EdgeRouteStatusRuntimeMissing || missingRuntime.UpstreamURL != ""), "expected runtime-missing route without upstream, got %+v", missingRuntime)
-	unavailableApp := model.App{
-		ID:       "app_unavailable",
-		TenantID: "tenant_demo",
-		Name:     "unavailable",
-		Route:    &model.AppRoute{Hostname: "unavailable.fugue.pro", ServicePort: 8080},
-		Spec:     model.AppSpec{Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
-		Status:   model.AppStatus{CurrentReplicas: 0},
-	}
+	unavailableApp := model.App{ID: "app_unavailable", TenantID: "tenant_demo", Name: "unavailable", Route: &model.AppRoute{Hostname: "unavailable.fugue.pro", ServicePort: 8080}, Spec: model.AppSpec{Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{CurrentReplicas: 0}}
 	unavailable := server.compileTrafficEpochRouteBinding(ctx, unavailableApp, "unavailable.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
 	testkit.Requiref(t, !(unavailable.Status != model.EdgeRouteStatusUnavailable || unavailable.UpstreamURL != ""), "expected unavailable route without upstream, got %+v", unavailable)
-	nonHTTPApp := model.App{
-		ID:       "app_redis",
-		TenantID: "tenant_demo",
-		Name:     "redis",
-		Route:    &model.AppRoute{Hostname: "redis.fugue.pro", ServicePort: 6379},
-		Source:   &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "redis:8-alpine"},
-		Spec:     model.AppSpec{Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
-		Status:   model.AppStatus{CurrentReplicas: 1},
-	}
+	nonHTTPApp := model.App{ID: "app_redis", TenantID: "tenant_demo", Name: "redis", Route: &model.AppRoute{Hostname: "redis.fugue.pro", ServicePort: 6379}, Source: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "redis:8-alpine"}, Spec: model.AppSpec{Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{CurrentReplicas: 1}}
 	nonHTTP := server.compileTrafficEpochRouteBinding(ctx, nonHTTPApp, "redis.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
 	testkit.Requiref(t, !(nonHTTP.Status != model.EdgeRouteStatusUnavailable || nonHTTP.UpstreamURL != "" || !strings.Contains(nonHTTP.StatusReason, "non-HTTP")), "expected known non-HTTP app route to be unavailable, got %+v", nonHTTP)
 }
@@ -145,15 +123,7 @@ func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 func deployAppForEdgeRouteTest(t *testing.T, storeState edgeRouteTestStore, app model.App) model.App {
 	t.Helper()
 	specCopy := app.Spec
-	deployOp := testkit.Must(storeState.CreateOperation(model.Operation{
-		TenantID:        app.TenantID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "test-key",
-		AppID:           app.ID,
-		DesiredSpec:     &specCopy,
-		ExecutionMode:   model.ExecutionModeManaged,
-	}))(t)
+	deployOp := testkit.Must(storeState.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredSpec: &specCopy, ExecutionMode: model.ExecutionModeManaged}))(t)
 	testkit.NoErr(t, testkit.Err(storeState.CompleteManagedOperationWithResult(deployOp.ID, "", "deployed", &specCopy, nil)), "complete deploy operation")
 	reloaded := testkit.Must(storeState.GetApp(app.ID))(t)
 	return reloaded

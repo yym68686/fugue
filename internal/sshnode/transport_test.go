@@ -137,8 +137,7 @@ func TestNodeAdmissionAndExistingStreamAreIndependent(t *testing.T) {
 
 func TestCRIExecIsExactAndLocal(t *testing.T) {
 	target := managedssh.Target{PodUID: "uid", PodName: "app", Namespace: "tenant", Container: "main"}
-	status := &cri.ContainerStatus{Id: strings.Repeat("a", 64), State: cri.ContainerState_CONTAINER_RUNNING, Metadata: &cri.ContainerMetadata{Name: "main"},
-		Labels: map[string]string{"io.kubernetes.pod.uid": "uid", "io.kubernetes.pod.name": "app", "io.kubernetes.pod.namespace": "tenant"}}
+	status := &cri.ContainerStatus{Id: strings.Repeat("a", 64), State: cri.ContainerState_CONTAINER_RUNNING, Metadata: &cri.ContainerMetadata{Name: "main"}, Labels: map[string]string{"io.kubernetes.pod.uid": "uid", "io.kubernetes.pod.name": "app", "io.kubernetes.pod.namespace": "tenant"}}
 	testkit.Require(t, !(!boundContainer(status, target, status.Id) || boundContainer(status, target, strings.Repeat("b", 64))), "container ID check is not exact")
 	status.Labels["io.kubernetes.pod.uid"] = "otra"
 	testkit.Require(t, !(boundContainer(status, target, status.Id) || boundContainer(nil, target, status.Id)), "replacement or invalid CRI status accepted")

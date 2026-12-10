@@ -18,20 +18,7 @@ import (
 func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *testing.T) {
 	t.Parallel()
 	s, tenant, _, app := newImageTrackingSyncTestStore(t)
-	uploadSource := model.AppSource{
-		Type:             model.AppSourceTypeUpload,
-		UploadID:         "upload_123",
-		UploadFilename:   "api.tgz",
-		ArchiveSHA256:    "abc123",
-		ArchiveSizeBytes: 128,
-		BuildStrategy:    model.AppBuildStrategyDockerfile,
-		DockerfilePath:   "Dockerfile",
-		BuildContextDir:  ".",
-		ImageNameSuffix:  "api",
-		ComposeService:   "api",
-		DetectedProvider: "dockerfile",
-		DetectedStack:    "python",
-	}
+	uploadSource := model.AppSource{Type: model.AppSourceTypeUpload, UploadID: "upload_123", UploadFilename: "api.tgz", ArchiveSHA256: "abc123", ArchiveSizeBytes: 128, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", BuildContextDir: ".", ImageNameSuffix: "api", ComposeService: "api", DetectedProvider: "dockerfile", DetectedStack: "python"}
 	app = testkit.Must(s.UpdateAppOriginSource(app.ID, uploadSource))(t)
 	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true, LastDeployedDigest: "sha256:abc123"}))(t)
 	svc := &Service{
@@ -73,20 +60,8 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 	s, tenant, project, _ := newImageTrackingSyncTestStore(t)
 	trackingImageRef := "ghcr.io/acme/api:main"
 	fullDigest := "sha256:2fb05ebe4e3768bd79206ee4c3cd768fc4270f0d881f648f75b13f2889cdd1d0"
-	trackedSource := model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         trackingImageRef,
-		ResolvedImageRef: "fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/index-docker-io-acme-api:image-2fb05ebe4e37",
-		ImageNameSuffix:  "api",
-		ComposeService:   "api",
-		DetectedProvider: "docker-image",
-	}
-	app := testkit.Must(s.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "tracked-api", "", model.AppSpec{
-		Image:     "registry.fugue.internal:5000/fugue-apps/index-docker-io-acme-api:image-2fb05ebe4e37",
-		Ports:     []int{8000},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, trackedSource))(t)
+	trackedSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: trackingImageRef, ResolvedImageRef: "fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/index-docker-io-acme-api:image-2fb05ebe4e37", ImageNameSuffix: "api", ComposeService: "api", DetectedProvider: "docker-image"}
+	app := testkit.Must(s.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "tracked-api", "", model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/index-docker-io-acme-api:image-2fb05ebe4e37", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, trackedSource))(t)
 	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: trackingImageRef, Enabled: true, LastQueuedDigest: fullDigest}))(t)
 	svc := &Service{
 		Store:  s,
@@ -115,9 +90,7 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 func TestSyncTrackedAppImagesRecordsActiveOperationSkip(t *testing.T) {
 	t.Parallel()
 	s, tenant, _, app := newImageTrackingSyncTestStore(t)
-	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true}); err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true})), "upsert tracking")
 	desiredSpec := app.Spec
 	activeOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "test", DesiredSpec: &desiredSpec}))(t)
 	svc := newImageTrackingSyncTestService(s, "sha256:new")
@@ -130,9 +103,7 @@ func TestSyncTrackedAppImagesRecordsActiveOperationSkip(t *testing.T) {
 func TestSyncTrackedAppImagesRecordsResolverError(t *testing.T) {
 	t.Parallel()
 	s, tenant, _, app := newImageTrackingSyncTestStore(t)
-	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true}); err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true})), "upsert tracking")
 	svc := newImageTrackingSyncTestService(s, "")
 	svc.resolveRemoteImageDigest = func(context.Context, string) (string, error) {
 		return "", errors.New("registry timeout")
@@ -154,14 +125,10 @@ func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected scale operation")
 	}
-	if _, err := s.CompleteManagedOperation(scaleOp.ID, "/tmp/api.yaml", "scaled to zero"); err != nil {
-		t.Fatalf("complete scale operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(scaleOp.ID, "/tmp/api.yaml", "scaled to zero")), "complete scale operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Spec.Replicas == 0, "expected replicas=0 after scale, got %d", app.Spec.Replicas)
-	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true}); err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true})), "upsert tracking")
 	svc := newImageTrackingSyncTestService(s, "sha256:new")
 	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
@@ -172,16 +139,7 @@ func TestSyncTrackedAppImagesRecordsRetrySuppressed(t *testing.T) {
 	t.Parallel()
 	s, tenant, _, app := newImageTrackingSyncTestStore(t)
 	lastTriggered := time.Now().UTC()
-	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
-		TenantID:         tenant.ID,
-		AppID:            app.ID,
-		ImageRef:         "ghcr.io/acme/api:main",
-		Enabled:          true,
-		LastQueuedDigest: "sha256:abc123",
-		LastTriggeredAt:  &lastTriggered,
-	}); err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true, LastQueuedDigest: "sha256:abc123", LastTriggeredAt: &lastTriggered})), "upsert tracking")
 	svc := newImageTrackingSyncTestService(s, "sha256:abc123")
 	svc.now = func() time.Time {
 		return lastTriggered.Add(time.Minute)
@@ -226,9 +184,7 @@ func newImageTrackingSyncTestStore(t *testing.T) (*store.Store, model.Tenant, mo
 	tenant := mustCreateTenant(t, s, "Acme")
 	project := mustCreateProject(t, s, tenant.ID, "api", "api project")
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{Image: "registry.fugue.local/acme/api:upload-abc123", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}); err != nil {
-		t.Fatalf("raise billing cap: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024})), "raise billing cap")
 	return s, tenant, project, app
 }
 

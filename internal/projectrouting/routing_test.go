@@ -1,7 +1,6 @@
 package projectrouting
 
 import (
-	"errors"
 	"testing"
 
 	"fugue/internal/model"
@@ -14,17 +13,13 @@ func TestHostProjectionKeepsAliasesAndIgnoresOtherHosts(t *testing.T) {
 	scoped, err := ForHost(table, "a.example.test")
 	testkit.Requiref(t, !(err != nil || len(scoped.Domains) != 1 || len(scoped.Entrypoints) != 1 || scoped.Entrypoints[0].Domain != "a.example.test"), "unexpected hostname projection: %+v, %v", scoped, err)
 	table.Domains[1].Name = "web"
-	if _, err := ForHost(table, "a.example.test"); !errors.Is(err, contract.ErrConflict) {
-		t.Fatalf("ambiguous hostname alias: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(ForHost(table, "a.example.test")), contract.ErrConflict, "ambiguous hostname alias")
 }
 
 func TestLookupKeepsProjectAndPathBoundary(t *testing.T) {
 	apps := []model.App{{ID: "web", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8080}}}, {ID: "api", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8081}}}, {ID: "foreign", ProjectID: "project-b", Spec: model.AppSpec{Ports: []int{8082}}}}
 	table := model.ProjectRouteTable{ProjectID: "project-a", Entrypoints: []model.ProjectRouteEntrypoint{{Domain: "a.example.test", Routes: []model.ProjectRouteEntrypointRoute{{AppID: "web", PathPrefix: "/"}, {AppID: "api", PathPrefix: "/api"}, {AppID: "foreign", PathPrefix: "/api/private"}}}}}
-	if _, err := CompileBindings(table, apps); !errors.Is(err, contract.ErrNotFound) {
-		t.Fatalf("expected foreign app to be rejected, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(CompileBindings(table, apps)), contract.ErrNotFound, "expected foreign app to be rejected")
 	for path, expected := range map[string]string{"/api/private/items": "api", "/apiv2": "web"} {
 		app, ok := FindApp(apps, []model.ProjectRouteTable{table}, "A.EXAMPLE.TEST.", path, false)
 		testkit.Checkf(t, !(!ok || app.ID != expected), "path %s resolved to %q, want %q", path, app.ID, expected)

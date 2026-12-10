@@ -18,8 +18,7 @@ func TestCompactOnlyCompileNeverStoresFullInputAndReportsNotRetained(t *testing.
 	st, server, tenant, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	testkit.Require(t, server.compilerInputOmitOriginal, "production server did not default to compact-only compilation")
 	at := time.Now().UTC().Add(-time.Minute)
-	req := platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "compact-intent"}, Policy: platformconfig.PolicySnapshot{Generation: "compact-policy"},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"raw": "never persist this full snapshot"}}}
+	req := platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "compact-intent"}, Policy: platformconfig.PolicySnapshot{Generation: "compact-policy"}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"raw": "never persist this full snapshot"}}}
 	r := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, req, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, r, &compiled)
@@ -116,9 +115,7 @@ func TestCompilerInputIsFrozenReplayableAndAdminOnly(t *testing.T) {
 func TestDNSConfigurationProjectionRetainsSelectionAndDoesNotMutateReplay(t *testing.T) {
 	now := time.Now().UTC()
 	selection := &model.DNSPhysicalSelection{PrimaryEdgeID: "edge-a", CapturedAt: now}
-	original := platformconfig.RuntimeSnapshot{CapturedAt: &now, IntentGeneration: "intent", PolicyGeneration: "policy",
-		Facts:         map[string]any{"bulky_replay": "kept in full snapshot"},
-		DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", ObservedAt: now, PhysicalSelection: selection, PhysicalEvidence: []byte(`{"replay":"retained"}`)}}}
+	original := platformconfig.RuntimeSnapshot{CapturedAt: &now, IntentGeneration: "intent", PolicyGeneration: "policy", Facts: map[string]any{"bulky_replay": "kept in full snapshot"}, DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", ObservedAt: now, PhysicalSelection: selection, PhysicalEvidence: []byte(`{"replay":"retained"}`)}}}
 	projected := dnsConfigurationInput(original)
 	testkit.Require(t, !(len(original.DNSSelections[0].PhysicalEvidence) == 0 || len(projected.DNSSelections[0].PhysicalEvidence) != 0 || projected.Facts != nil || projected.DNSSelections[0].PhysicalSelection != selection || !projected.DNSSelections[0].ObservedAt.Equal(now)), "projection changed authority, observation time or stored replay")
 }
@@ -128,9 +125,7 @@ func TestCompilerInputViewUsesExplicitSignedRuntimeContract(t *testing.T) {
 	// Exercise the retained v37 signed read contract, not writer selection.
 	server.compilerInputOmitOriginal = false
 	at := time.Now().UTC().Add(-time.Minute)
-	req := platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "independent-intent"},
-		Policy:          platformconfig.PolicySnapshot{Generation: "independent-policy", RuntimeInputMode: platformconfig.RuntimeInputConfigurationV1},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"audit": "full-only"}}}
+	req := platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "independent-intent"}, Policy: platformconfig.PolicySnapshot{Generation: "independent-policy", RuntimeInputMode: platformconfig.RuntimeInputConfigurationV1}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"audit": "full-only"}}}
 	r := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, req, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, r, &compiled)

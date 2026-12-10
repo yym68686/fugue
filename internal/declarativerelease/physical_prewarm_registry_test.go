@@ -65,12 +65,7 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 	testkit.Require(t, !(name == "" || address == ""), "expected exact origin bootstrap declaration for the Job group")
 	const caPath = "/var/run/secrets/fugue-edge/authority-ca"
 	base := "https://" + name + ".fugue-system.svc:8443"
-	boot := map[string]string{
-		"FUGUE_EDGE_ROUTE_BUNDLE_URL":               base + "/v1/edge/routes",
-		"FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL":     base + "/v1/edge/candidate-routes",
-		"FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP":      address,
-		"FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE": caPath + "/ca.crt",
-	}
+	boot := map[string]string{"FUGUE_EDGE_ROUTE_BUNDLE_URL": base + "/v1/edge/routes", "FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL": base + "/v1/edge/candidate-routes", "FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP": address, "FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE": caPath + "/ca.crt"}
 	for _, e := range c.Env {
 		if want, ok := boot[e.Name]; ok {
 			if e.Value != want || e.ValueFrom != nil {
@@ -114,8 +109,7 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 				t.Fatal("unbounded scratch", v.Name)
 			}
 		case v.ConfigMap != nil:
-			testkit.Require(t, !(v.Name != "authority-ca" || !mounts[v.Name] || v.ConfigMap.Name != name+"-worker-tls-"+trust.Generation ||
-				len(v.ConfigMap.Items) != 1 || v.ConfigMap.Items[0].Key != "ca.crt" || v.ConfigMap.Items[0].Path != "ca.crt"), "unexpected authority CA projection")
+			testkit.Require(t, !(v.Name != "authority-ca" || !mounts[v.Name] || v.ConfigMap.Name != name+"-worker-tls-"+trust.Generation || len(v.ConfigMap.Items) != 1 || v.ConfigMap.Items[0].Key != "ca.crt" || v.ConfigMap.Items[0].Path != "ca.crt"), "unexpected authority CA projection")
 			found := false
 			for _, mount := range c.VolumeMounts {
 				if mount.Name == v.Name && mount.MountPath == caPath && mount.ReadOnly {

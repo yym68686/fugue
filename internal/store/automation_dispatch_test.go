@@ -18,17 +18,14 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 	intent, _ = testkit.Must2(stateStore.CreateAutomationActionIntent(intent))(t)
 	dispatch := testAutomationActionDispatch(intent, now)
 	created, wasCreated := testkit.Must2(stateStore.CreateAutomationActionDispatch(dispatch))(t)
-	testkit.Requiref(t, !(!wasCreated || created.FencingToken != 1 ||
-		created.Version != 1 ||
-		created.Status != model.AutomationActionDispatchStatusReady), "unexpected dispatch create: %+v created=%t", created, wasCreated)
+	testkit.Requiref(t, !(!wasCreated || created.FencingToken != 1 || created.Version != 1 || created.Status != model.AutomationActionDispatchStatusReady), "unexpected dispatch create: %+v created=%t", created, wasCreated)
 	reused, wasCreated := testkit.Must2(stateStore.CreateAutomationActionDispatch(dispatch))(t)
 	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID || reused.FencingToken != created.FencingToken), "dispatch was not idempotently reused: first=%+v second=%+v created=%t", created, reused, wasCreated)
 	// Database provisioning and test scheduling take real time. Anchor the
 	// simulated execution clock on the created record, not the input fixture.
 	now = created.CreatedAt
 	claimed, didClaim := testkit.Must2(stateStore.ClaimAutomationActionDispatch(created.ID, "executor-a", now.Add(time.Second), 10*time.Second))(t)
-	testkit.Requiref(t, !(!didClaim || claimed.Status != model.AutomationActionDispatchStatusClaimed ||
-		claimed.FencingToken != 2 || claimed.Version != 2), "unexpected claimed dispatch: %+v claimed=%t", claimed, didClaim)
+	testkit.Requiref(t, !(!didClaim || claimed.Status != model.AutomationActionDispatchStatusClaimed || claimed.FencingToken != 2 || claimed.Version != 2), "unexpected claimed dispatch: %+v claimed=%t", claimed, didClaim)
 	if _, didClaim, err := stateStore.ClaimAutomationActionDispatch(created.ID, "executor-b", now.Add(2*time.Second), 10*time.Second); err != nil {
 		t.Fatalf("active lease claim: %v", err)
 	} else if didClaim {
@@ -69,9 +66,7 @@ func TestAutomationActionDispatchPostgresRejectsStaleIntentAndExpires(t *testing
 		t.Fatal("expired dispatch was claimed")
 	}
 	got := testkit.Must(stateStore.GetAutomationActionDispatch(created.ID, intent.TenantID, false))(t)
-	testkit.Requiref(t, !(got.Status != model.AutomationActionDispatchStatusExpired ||
-		got.CompletedAt == nil ||
-		!got.CompletedAt.Equal(expiryCheck)), "expired dispatch state=%+v, want terminal timestamp", got)
+	testkit.Requiref(t, !(got.Status != model.AutomationActionDispatchStatusExpired || got.CompletedAt == nil || !got.CompletedAt.Equal(expiryCheck)), "expired dispatch state=%+v, want terminal timestamp", got)
 }
 
 func TestAutomationActionDispatchCreateRejectsUnsafeReadyOverrideAndKeepsFirstDecision(t *testing.T) {
@@ -97,8 +92,7 @@ func TestAutomationActionDispatchCreateRejectsUnsafeReadyOverrideAndKeepsFirstDe
 	replay.SafetyDecision.GeneratedAt = now.Add(time.Second)
 	replay.SafetyDecision.ExpiresAt = automationDispatchTestTimePtr(now.Add(2 * time.Minute))
 	reused, reusedNew := testkit.Must2(stateStore.CreateAutomationActionDispatch(replay))(t)
-	testkit.Requiref(t, !(reusedNew || reused.ID != created.ID ||
-		!reused.SafetyDecision.GeneratedAt.Equal(created.SafetyDecision.GeneratedAt)), "first durable decision was not retained: created=%+v reused=%+v new=%t", created, reused, reusedNew)
+	testkit.Requiref(t, !(reusedNew || reused.ID != created.ID || !reused.SafetyDecision.GeneratedAt.Equal(created.SafetyDecision.GeneratedAt)), "first durable decision was not retained: created=%+v reused=%+v new=%t", created, reused, reusedNew)
 }
 
 func TestAutomationActionDispatchCreateRejectsUnknownStateAndUnboundedSafetyTTL(t *testing.T) {
@@ -124,23 +118,14 @@ func TestAutomationActionDispatchCreateRejectsUnknownStateAndUnboundedSafetyTTL(
 
 func TestCloneActionSafetyDecisionPreservesIndependentMaps(t *testing.T) {
 	t.Parallel()
-	original := model.ActionSafetyDecision{
-		EvidenceStates: map[string]string{"app_readiness": model.InvariantEvidenceStatePass},
-		BlastRadius:    model.BlastRadiusEvaluation{Before: map[string]int{"app-a": 2}, After: map[string]int{"app-a": 1}, Violations: map[string]string{"app-a": "preserve one healthy replica"}},
-	}
+	original := model.ActionSafetyDecision{EvidenceStates: map[string]string{"app_readiness": model.InvariantEvidenceStatePass}, BlastRadius: model.BlastRadiusEvaluation{Before: map[string]int{"app-a": 2}, After: map[string]int{"app-a": 1}, Violations: map[string]string{"app-a": "preserve one healthy replica"}}}
 	cloned := cloneActionSafetyDecision(original)
-	testkit.Requiref(t, !(cloned.EvidenceStates["app_readiness"] != model.InvariantEvidenceStatePass ||
-		cloned.BlastRadius.Before["app-a"] != 2 ||
-		cloned.BlastRadius.After["app-a"] != 1 ||
-		cloned.BlastRadius.Violations["app-a"] != "preserve one healthy replica"), "cloned safety decision lost map content: %+v", cloned)
+	testkit.Requiref(t, !(cloned.EvidenceStates["app_readiness"] != model.InvariantEvidenceStatePass || cloned.BlastRadius.Before["app-a"] != 2 || cloned.BlastRadius.After["app-a"] != 1 || cloned.BlastRadius.Violations["app-a"] != "preserve one healthy replica"), "cloned safety decision lost map content: %+v", cloned)
 	cloned.EvidenceStates["app_readiness"] = model.InvariantEvidenceStateFail
 	cloned.BlastRadius.Before["app-a"] = 99
 	cloned.BlastRadius.After["app-a"] = 98
 	cloned.BlastRadius.Violations["app-a"] = "changed"
-	testkit.Requiref(t, !(original.EvidenceStates["app_readiness"] != model.InvariantEvidenceStatePass ||
-		original.BlastRadius.Before["app-a"] != 2 ||
-		original.BlastRadius.After["app-a"] != 1 ||
-		original.BlastRadius.Violations["app-a"] != "preserve one healthy replica"), "mutating cloned safety decision changed the source: %+v", original)
+	testkit.Requiref(t, !(original.EvidenceStates["app_readiness"] != model.InvariantEvidenceStatePass || original.BlastRadius.Before["app-a"] != 2 || original.BlastRadius.After["app-a"] != 1 || original.BlastRadius.Violations["app-a"] != "preserve one healthy replica"), "mutating cloned safety decision changed the source: %+v", original)
 }
 
 func testAutomationActionDispatch(
@@ -162,18 +147,9 @@ func testAutomationActionDispatch(
 		SourceGeneration: intent.Evidence.AppRevision,
 		RollbackTarget:   intent.RollbackTarget,
 		IdempotencyKey:   intent.IdempotencyKey,
-		SafetyDecision: model.ActionSafetyDecision{
-			Pass:                      true,
-			Allowed:                   true,
-			ProductionMutationAllowed: true,
-			EffectiveMode:             model.GatePolicyModeEnforced,
-			ContractID:                "app.restart",
-			GatePolicyID:              "automation.app-restart",
-			Subject:                   intent.Scope.ID,
-			GeneratedAt:               now,
-		},
-		Status:    model.AutomationActionDispatchStatusReady,
-		ExpiresAt: intent.ExpiresAt,
+		SafetyDecision:   model.ActionSafetyDecision{Pass: true, Allowed: true, ProductionMutationAllowed: true, EffectiveMode: model.GatePolicyModeEnforced, ContractID: "app.restart", GatePolicyID: "automation.app-restart", Subject: intent.Scope.ID, GeneratedAt: now},
+		Status:           model.AutomationActionDispatchStatusReady,
+		ExpiresAt:        intent.ExpiresAt,
 	}
 }
 

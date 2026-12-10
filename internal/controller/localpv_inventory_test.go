@@ -16,17 +16,7 @@ func TestScheduleLocalPVInventoryReportsRequiresCapabilityAndDeduplicates(t *tes
 		node         string
 		capabilities []string
 	}{{"worker-1", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReportLocalPV}}, {"worker-2", []string{"heartbeat", "tasks"}}} {
-		if _, _, err := stateStore.EnrollNodeUpdater(
-			nodeSecret,
-			item.node,
-			"https://"+item.node+".example.com",
-			nil,
-			item.node,
-			"fingerprint-"+item.node,
-			"v10",
-			"join-v10",
-			item.capabilities,
-		); err != nil {
+		if _, _, err := stateStore.EnrollNodeUpdater(nodeSecret, item.node, "https://"+item.node+".example.com", nil, item.node, "fingerprint-"+item.node, "v10", "join-v10", item.capabilities); err != nil {
 			t.Fatalf("enroll updater %s: %v", item.node, err)
 		}
 	}
@@ -45,12 +35,7 @@ func TestScheduleLocalPVInventoryReportsRequiresCapabilityAndDeduplicates(t *tes
 
 func TestControllerLocalPVInventoryHasStorageDoesNotInventVolumeGroup(t *testing.T) {
 	t.Parallel()
-	testkit.Require(t, !controllerLocalPVInventoryHasStorage(model.LocalPVInventory{
-		VGName:         "fugue-vg",
-		ImagePath:      "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		ImageSizeBytes: 32 << 30,
-		UnsafeReasons:  []string{"loop_device_missing", "lvm_tools_unavailable_or_vg_missing"},
-	}), "an unattached backing file without observed storage must not emit capacity metrics")
+	testkit.Require(t, !controllerLocalPVInventoryHasStorage(model.LocalPVInventory{VGName: "fugue-vg", ImagePath: "/var/lib/fugue/lvm-localpv/fugue-vg.img", ImageSizeBytes: 32 << 30, UnsafeReasons: []string{"loop_device_missing", "lvm_tools_unavailable_or_vg_missing"}}), "an unattached backing file without observed storage must not emit capacity metrics")
 	testkit.Require(t, controllerLocalPVInventoryHasStorage(model.LocalPVInventory{VGName: "fugue-vg", PVSizeBytes: 96 << 30}), "an observed LocalPV physical-volume size must emit capacity metrics")
 	testkit.Require(t, controllerLocalPVInventoryHasStorage(model.LocalPVInventory{VGName: "fugue-vg", LoopDevice: "/dev/loop0"}), "an attached LocalPV backing device with unavailable volume-group capacity must emit fail-closed capacity metrics")
 }

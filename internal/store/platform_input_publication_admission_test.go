@@ -35,9 +35,7 @@ func publicationInputCounts(t *testing.T, s *Store) [3]int64 {
 
 func publicationInputValidate(t *testing.T, s *Store, id string) {
 	t.Helper()
-	if _, err := s.ValidatePlatformArtifact(id, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact(id, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}})))
 }
 
 func TestPublicationInputPostgresCommitBudget(t *testing.T) {
@@ -48,13 +46,11 @@ func TestPublicationInputPostgresCommitBudget(t *testing.T) {
 	publicationInputValidate(t, s, "activation-root")
 	ordinary, err := s.prepareCompilerInputActivation(t.Context(), roots)
 	mustNoErr(t, err)
-	if err := s.withPreparedCompilerInputActivation(t.Context(), ordinary, nil, func(ctx context.Context, _ *sql.Tx) error {
+	testkit.NoErr(t, s.withPreparedCompilerInputActivation(t.Context(), ordinary, nil, func(ctx context.Context, _ *sql.Tx) error {
 		deadline, ok := ctx.Deadline()
 		testkit.Require(t, !(!ok || time.Until(deadline) > 10*time.Second), "ordinary admission lost its short deadline")
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	for _, cancelEarly := range []bool{false, true} {
 		proof, pins, err := s.prepareCompilerInputPublication(t.Context(), "activation-root", "", nil)
 		mustNoErr(t, err)
@@ -89,35 +85,23 @@ func TestPublicationInputPostgresCommitBudget(t *testing.T) {
 func TestPublicationInputPostgresReleaseAndRollbackWithoutOldChunks(t *testing.T) {
 	s, _, pins := inputActivationFixture(t, 2)
 	first := lkgInputRelease(t, s, "activation-artifact-000")
-	if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err4(s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal())))
 	publicationInputValidate(t, s, "activation-artifact-001")
-	if _, err := s.db.Exec(`DROP TABLE fugue_platform_input_chunks`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks`)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key)))
 	before := publicationInputCounts(t, s)
 	req := model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}
 	if _, _, _, _, err := s.ReleasePlatformArtifact("activation-artifact-001", req, testPlatformPrincipal()); !errors.Is(err, ErrConflict) || publicationInputCounts(t, s) != before {
 		t.Fatal("cold rollback baseline permitted publication or changed lane", err)
 	}
 	for _, index := range []int{0, 1} {
-		if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[index].Key, Digest: pins[index].Digest, MaxRawBytes: 1024, Apply: true}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[index].Key, Digest: pins[index].Digest, MaxRawBytes: 1024, Apply: true})))
 	}
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[1].Key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[1].Key)))
 	if _, _, _, _, err := s.ReleasePlatformArtifact("activation-artifact-001", req, testPlatformPrincipal()); !errors.Is(err, ErrConflict) || publicationInputCounts(t, s) != before {
 		t.Fatal("cold candidate permitted publication or changed lane", err)
 	}
-	if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[1].Key, Digest: pins[1].Digest, MaxRawBytes: 1024, Apply: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[1].Key, Digest: pins[1].Digest, MaxRawBytes: 1024, Apply: true})))
 	db, err := openPostgresDatabase(s.databaseURL)
 	mustNoErr(t, err)
 	defer db.Close()
@@ -126,24 +110,16 @@ func TestPublicationInputPostgresReleaseAndRollbackWithoutOldChunks(t *testing.T
 	_, second, _, baseline, err := fresh.ReleasePlatformArtifact("activation-artifact-001", req, testPlatformPrincipal())
 	testkit.Require(t, !(err != nil || baseline == nil || second.PinnedRollbackGeneration != "activation-artifact-000"), "prepared release unavailable from fresh pool", second, baseline, err)
 	rollback := model.PlatformArtifactRollbackRequest{ReleaseChannel: "shadow", ToGeneration: "activation-artifact-000", Reason: "neutral recovery"}
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key)))
 	before = publicationInputCounts(t, s)
 	if _, _, _, _, err := fresh.RollbackPlatformArtifact("activation-artifact-001", rollback, testPlatformPrincipal()); !errors.Is(err, ErrConflict) || publicationInputCounts(t, s) != before {
 		t.Fatal("cold exact rollback target changed lane", err)
 	}
-	if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[0].Key, Digest: pins[0].Digest, MaxRawBytes: 1024, Apply: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[0].Key, Digest: pins[0].Digest, MaxRawBytes: 1024, Apply: true})))
 	// The failed candidate is not being reactivated. Its corrupt signature
 	// and unavailable input must not prevent recovery to the independent LKG.
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[1].Key); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json='{"damaged":true}' WHERE id='activation-artifact-001'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[1].Key)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json='{"damaged":true}' WHERE id='activation-artifact-001'`)))
 	target, recovered, _, _, err := fresh.RollbackPlatformArtifact("activation-artifact-001", rollback, testPlatformPrincipal())
 	testkit.Require(t, !(err != nil || target.ID != "activation-artifact-000" || recovered.RollbackTargetGeneration != target.Generation), "prepared rollback unavailable without old table", target, recovered, err)
 }
@@ -174,9 +150,7 @@ func TestPublicationInputPostgresRequestBaselineIsIndependentlyPrepared(t *testi
 			if _, _, _, _, err := s.pgReleasePreparedPlatformArtifact(ctx, "activation-artifact-001", req, testPlatformPrincipal(), nil, plain, prepared, trace); !errors.Is(err, ErrInvalidInput) || publicationInputCounts(t, s) != before {
 				t.Fatal("request consumed an unrelated candidate-only proof", err)
 			}
-			if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key)))
 			if _, _, err := s.prepareCompilerInputPublication(t.Context(), "activation-artifact-001", "", nil, req); !errors.Is(err, ErrConflict) || publicationInputCounts(t, s) != before {
 				t.Fatal("cold serving baseline was hidden by candidate pins", err)
 			}
@@ -189,9 +163,7 @@ func TestPublicationInputPostgresRequestBindsOtherScopeLKG(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			s, _, _ := inputActivationFixture(t, 2)
 			first := lkgInputRelease(t, s, "activation-artifact-000")
-			if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal()); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err4(s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal())))
 			baseline, err := s.GetPlatformArtifact(first.ArtifactID)
 			mustNoErr(t, err)
 			// The release-set candidate and serving edge-route publication
@@ -211,14 +183,8 @@ func TestPublicationInputPostgresRequestBindsOtherScopeLKG(t *testing.T) {
 				}
 			}
 			testkit.Require(t, !(selectors != 2 || present != 1), "serving scope selector omitted", selectors, present)
-			query := map[string]string{
-				"update":    `UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`,
-				"delete":    `DELETE FROM fugue_platform_lkg_snapshots`,
-				"signature": `UPDATE fugue_platform_lkg_snapshots SET snapshot_provenance_json='{}'::jsonb`,
-			}[change]
-			if _, err := s.db.Exec(query); err != nil {
-				t.Fatal(err)
-			}
+			query := map[string]string{"update": `UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`, "delete": `DELETE FROM fugue_platform_lkg_snapshots`, "signature": `UPDATE fugue_platform_lkg_snapshots SET snapshot_provenance_json='{}'::jsonb`}[change]
+			testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 			before := publicationInputCounts(t, s)
 			called := false
 			err = s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(context.Context, *sql.Tx) error { called = true; return nil })
@@ -238,9 +204,7 @@ func TestPublicationInputPostgresRechecksSelectionAndDependencies(t *testing.T) 
 			t.Run(action+"/"+change, func(t *testing.T) {
 				s, _, _ := inputActivationFixture(t, 2)
 				first := lkgInputRelease(t, s, "activation-artifact-000")
-				if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal()); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err4(s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal())))
 				publicationInputValidate(t, s, "activation-artifact-001")
 				rollback := ""
 				if action == "rollback" {
@@ -356,9 +320,7 @@ func TestPublicationInputPostgresScopeLocksPrecedeDependencyRows(t *testing.T) {
 			}
 			var id string
 			mustNoErr(t, publisher.QueryRowContext(ctx, `SELECT id FROM fugue_platform_artifacts WHERE id='activation-artifact-001' FOR UPDATE NOWAIT`).Scan(&id))
-			if _, err := publisher.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id='activation-artifact-001'`); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(publisher.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id='activation-artifact-001'`)))
 			mustNoErr(t, publisher.Commit())
 			if err := <-done; !errors.Is(err, ErrConflict) {
 				t.Fatal("queued mutation did not invalidate preparation", err)

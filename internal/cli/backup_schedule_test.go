@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fugue/internal/testkit"
-	"strings"
 	"testing"
 )
 
@@ -12,9 +11,7 @@ func TestBackupPolicyRequestMapValidatesSchedule(t *testing.T) {
 	if got := req["schedule"]; got != "0 */6 * * *" {
 		t.Fatalf("expected schedule to be preserved, got %v", got)
 	}
-	if _, err := backupPolicyRequestMap(backupPolicyOptions{Schedule: "not cron"}, true); err == nil || !strings.Contains(err.Error(), "invalid backup schedule") {
-		t.Fatalf("expected invalid schedule error, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(backupPolicyRequestMap(backupPolicyOptions{Schedule: "not cron"}, true)), "invalid backup schedule", "expected invalid schedule error")
 }
 
 func TestBackupRunRequestMapOmitsDefaultTargetWhenPolicyIsSet(t *testing.T) {

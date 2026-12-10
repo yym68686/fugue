@@ -41,19 +41,13 @@ func TestDNSRouteSourceCheckReusesOnlyUnchangedContent(t *testing.T) {
 	}
 	changedKey := keys
 	changedKey.PrimaryKey = "different material with same key identifier"
-	if err := cache.check(a, changedKey); !errors.Is(err, ErrDNSRouteSourceArtifactIntegrity) {
-		t.Fatalf("cached outer signature ignored active key material: %v", err)
-	}
+	testkit.ErrIs(t, cache.check(a, changedKey), ErrDNSRouteSourceArtifactIntegrity, "cached outer signature ignored active key material")
 	ineligible := a
 	ineligible.CompatibilityFloor = "changed"
-	if err := cache.check(ineligible, keys); !errors.Is(err, ErrDNSRouteSourceArtifactIntegrity) {
-		t.Fatalf("envelope changed with an unchanged declared digest: %v", err)
-	}
+	testkit.ErrIs(t, cache.check(ineligible, keys), ErrDNSRouteSourceArtifactIntegrity, "envelope changed with an unchanged declared digest")
 	saved := a.Content["diagnostic_fixture"]
 	a.Content["diagnostic_fixture"] = "changed actual content, same declared digest"
-	if err := cache.check(a, keys); !errors.Is(err, ErrDNSRouteSourceArtifactIntegrity) {
-		t.Fatalf("body changed with an unchanged declared digest: %v", err)
-	}
+	testkit.ErrIs(t, cache.check(a, keys), ErrDNSRouteSourceArtifactIntegrity, "body changed with an unchanged declared digest")
 	a.Content["diagnostic_fixture"] = saved
 	testkit.NoErr(t, cache.check(a, keys), "a failed current trust check poisoned reusable material")
 	if got := cache.hits.Load(); got != 4 || cache.misses.Load()+cache.bypasses.Load() != 3 {

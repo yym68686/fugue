@@ -32,9 +32,7 @@ func TestDisableEnableAndDeleteAPIKey(t *testing.T) {
 	testkit.NoErrf(t, err, "disable api key: %v", err)
 	testkit.Requiref(t, disabled.Status == model.APIKeyStatusDisabled, "expected disabled status, got %q", disabled.Status)
 	testkit.Require(t, disabled.DisabledAt != nil, "expected disabled_at to be set")
-	if _, err := s.AuthenticateAPIKey(secret); !errors.Is(err, contract.ErrNotFound) {
-		t.Fatalf("expected ErrNotFound for disabled key auth, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.AuthenticateAPIKey(secret)), contract.ErrNotFound, "expected ErrNotFound for disabled key auth")
 	enabled, err := s.EnableAPIKey(key.ID)
 	testkit.NoErrf(t, err, "enable api key: %v", err)
 	testkit.Requiref(t, enabled.Status == model.APIKeyStatusActive, "expected active status after enable, got %q", enabled.Status)
@@ -43,10 +41,6 @@ func TestDisableEnableAndDeleteAPIKey(t *testing.T) {
 	deleted, err := s.DeleteAPIKey(key.ID)
 	testkit.NoErrf(t, err, "delete api key: %v", err)
 	testkit.Requiref(t, deleted.ID == key.ID, "expected deleted key id %q, got %q", key.ID, deleted.ID)
-	if _, err := s.AuthenticateAPIKey(secret); !errors.Is(err, contract.ErrNotFound) {
-		t.Fatalf("expected ErrNotFound for deleted key auth, got %v", err)
-	}
-	if _, err := s.GetAPIKey(key.ID); !errors.Is(err, contract.ErrNotFound) {
-		t.Fatalf("expected ErrNotFound for deleted key lookup, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.AuthenticateAPIKey(secret)), contract.ErrNotFound, "expected ErrNotFound for deleted key auth")
+	testkit.ErrIs(t, testkit.Err(s.GetAPIKey(key.ID)), contract.ErrNotFound, "expected ErrNotFound for deleted key lookup")
 }

@@ -28,12 +28,7 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
 	archiveBytes := mustTarGz(t, map[string]string{"index.html": "<h1>demo</h1>\n"})
 	startupCommand := "npm run preview"
-	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{
-		Name:              "demo-app",
-		BuildStrategy:     model.AppBuildStrategyStaticSite,
-		StartupCommand:    &startupCommand,
-		PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/var/lib/data"}, {Kind: "file", Path: "/srv/config.json", SeedContent: "{\"demo\":true}"}}},
-	}, "demo-app.tgz", archiveBytes)
+	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "demo-app", BuildStrategy: model.AppBuildStrategyStaticSite, StartupCommand: &startupCommand, PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/var/lib/data"}, {Kind: "file", Path: "/srv/config.json", SeedContent: "{\"demo\":true}"}}}}, "demo-app.tgz", archiveBytes)
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
@@ -88,11 +83,7 @@ func TestImportUploadAppPreservesManagedPostgresStorageOverride(t *testing.T) {
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
 	archiveBytes := mustTarGz(t, map[string]string{"Dockerfile": "FROM nginx:alpine\n"})
-	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{
-		Name:          "demo-api",
-		BuildStrategy: model.AppBuildStrategyDockerfile,
-		Postgres:      &model.AppPostgresSpec{Database: "appdb", User: "app_user", Password: "secret", StorageSize: "5Gi", StorageClassName: "fast-rwo"},
-	}, "demo-api.tgz", archiveBytes)
+	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "demo-api", BuildStrategy: model.AppBuildStrategyDockerfile, Postgres: &model.AppPostgresSpec{Database: "appdb", User: "app_user", Password: "secret", StorageSize: "5Gi", StorageClassName: "fast-rwo"}}, "demo-api.tgz", archiveBytes)
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
@@ -266,11 +257,7 @@ services:
 `,
 		"web/Dockerfile": "FROM node:22-alpine\nEXPOSE 3000\n",
 	})
-	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{
-		Name:       "demo-stack",
-		Postgres:   &model.AppPostgresSpec{StorageSize: "5Gi", StorageClassName: "fast-rwo"},
-		ServiceEnv: map[string]map[string]string{"web": {"GATEWAY_ONLY": "1", "WORKER_URL": "http://override.internal:9000"}, "worker": {"WORKER_ONLY": "1"}},
-	}, "demo-stack.tgz", archiveBytes)
+	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "demo-stack", Postgres: &model.AppPostgresSpec{StorageSize: "5Gi", StorageClassName: "fast-rwo"}, ServiceEnv: map[string]map[string]string{"web": {"GATEWAY_ONLY": "1", "WORKER_URL": "http://override.internal:9000"}, "worker": {"WORKER_ONLY": "1"}}}, "demo-stack.tgz", archiveBytes)
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
@@ -454,18 +441,7 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 			tenant := mustCreateTenant(t, s, "Upload Override Tenant")
 			project := mustCreateProject(t, s, tenant.ID, "web", "")
 			_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-			app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-current", Replicas: 1, RuntimeID: "runtime_managed_shared", RestartToken: "restart_old"}, model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				RepoURL:          "https://github.com/example/demo",
-				RepoBranch:       "main",
-				BuildStrategy:    model.AppBuildStrategyDockerfile,
-				CommitSHA:        "git-current",
-				DockerfilePath:   "Dockerfile",
-				BuildContextDir:  ".",
-				ImageNameSuffix:  "gateway",
-				ComposeService:   "gateway",
-				ComposeDependsOn: []string{"runtime"},
-			}, model.AppRoute{}))(t)
+			app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-current", Replicas: 1, RuntimeID: "runtime_managed_shared", RestartToken: "restart_old"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, CommitSHA: "git-current", DockerfilePath: "Dockerfile", BuildContextDir: ".", ImageNameSuffix: "gateway", ComposeService: "gateway", ComposeDependsOn: []string{"runtime"}}, model.AppRoute{}))(t)
 			server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
 			archiveBytes := mustTarGz(t, map[string]string{"Dockerfile": "FROM nginx:alpine\n"})
 			body, contentType := newImportUploadMultipartBody(t, importUploadRequest{AppID: app.ID, ReplaceSource: tc.replaceSource}, "demo-override.tgz", archiveBytes)
@@ -510,12 +486,7 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "clear-files", request: importUploadRequest{ClearFiles: true}, wantFiles: nil, wantStatus: http.StatusAccepted},
-		{
-			name:       "replace-files",
-			request:    importUploadRequest{Files: []model.AppFile{{Path: "/app/current.js", Content: "console.log('current')", Mode: 0o644}}},
-			wantFiles:  []model.AppFile{{Path: "/app/current.js", Content: "console.log('current')", Mode: 0o644}},
-			wantStatus: http.StatusAccepted,
-		},
+		{name: "replace-files", request: importUploadRequest{Files: []model.AppFile{{Path: "/app/current.js", Content: "console.log('current')", Mode: 0o644}}}, wantFiles: []model.AppFile{{Path: "/app/current.js", Content: "console.log('current')", Mode: 0o644}}, wantStatus: http.StatusAccepted},
 		{name: "clear-and-files-conflict", request: importUploadRequest{ClearFiles: true, Files: []model.AppFile{{Path: "/app/current.js", Content: "console.log('current')", Mode: 0o644}}}, wantStatus: http.StatusBadRequest},
 	}
 	for _, tc := range tests {
@@ -525,12 +496,7 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 			tenant := mustCreateTenant(t, s, "Upload Files Tenant")
 			project := mustCreateProject(t, s, tenant.ID, "web", "")
 			_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.deploy"})
-			app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-				Image:     "registry.pull.example/fugue-apps/demo:git-current",
-				Replicas:  1,
-				RuntimeID: "runtime_managed_shared",
-				Files:     []model.AppFile{{Path: "/app/old.js", Content: "console.log('old')", Mode: 0o644}},
-			}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile}, model.AppRoute{}))(t)
+			app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-current", Replicas: 1, RuntimeID: "runtime_managed_shared", Files: []model.AppFile{{Path: "/app/old.js", Content: "console.log('old')", Mode: 0o644}}}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile}, model.AppRoute{}))(t)
 			server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
 			archiveBytes := mustTarGz(t, map[string]string{"Dockerfile": "FROM nginx:alpine\n"})
 			reqBody := tc.request

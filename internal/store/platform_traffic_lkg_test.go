@@ -114,9 +114,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 				}
 			}
 			if scenario == "new publication" {
-				if _, _, _, _, err := s.ReleasePlatformArtifact(f.parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal()); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err4(s.ReleasePlatformArtifact(f.parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())))
 			}
 			if scenario == "new topology" {
 				changed := clonePlatformExpectedConsumerSet(f.sets[0])

@@ -117,7 +117,5 @@ func TestSynchronizerRejectsUntrustedAndPrivateTokenFile(t *testing.T) {
 	s := Synchronizer{Config: Config{APIURL: "https://api.example.test", APITokenFile: token, AppID: "app-test", Hostnames: []string{host}, CaddyDataDir: root, MinimumDaysLeft: 21}}
 	testkit.WantErr(t, testkit.Err(s.Run(t.Context())), "world-readable API token accepted")
 	testkit.NoErr(t, os.Chmod(token, 0o600))
-	if _, err := s.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "trusted") {
-		t.Fatalf("untrusted source accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(s.Run(t.Context())), "trusted", "untrusted source accepted")
 }

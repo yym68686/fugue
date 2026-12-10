@@ -37,11 +37,7 @@ type platformRouteMigrationDifference struct {
 // field names only, so upstream URLs and tenant metadata are not duplicated in
 // diagnostic evidence. Route ordering is immaterial; nested rule order is not.
 func comparePlatformRouteSnapshots(source, artifact model.EdgeRouteIntentSnapshot) (platformRouteMigrationComparison, error) {
-	result := platformRouteMigrationComparison{
-		SourceGeneration: source.Generation, CapturedAt: source.GeneratedAt,
-		SourceRouteCount: len(source.Routes), ArtifactRouteCount: len(artifact.Routes),
-		Differences: []platformRouteMigrationDifference{}, SnapshotDifferences: []string{},
-	}
+	result := platformRouteMigrationComparison{SourceGeneration: source.Generation, CapturedAt: source.GeneratedAt, SourceRouteCount: len(source.Routes), ArtifactRouteCount: len(artifact.Routes), Differences: []platformRouteMigrationDifference{}, SnapshotDifferences: []string{}}
 	left, err := routeMigrationIndex(source.Routes)
 	if err != nil {
 		return result, err

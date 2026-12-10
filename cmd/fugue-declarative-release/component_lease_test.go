@@ -78,9 +78,7 @@ func TestComponentLeaseCASRejectsActiveForeignHolderAndReclaimsExpiredLease(t *t
 	t.Setenv("GITHUB_REPOSITORY", "example/fugue")
 	t.Setenv("GITHUB_RUN_ID", "42")
 	t.Setenv("GITHUB_RUN_ATTEMPT", "1")
-	if _, err := coordinator.acquire(context.Background(), release, strings.Repeat("b", 40)); err == nil || !strings.Contains(err.Error(), "held by another release") {
-		t.Fatalf("active foreign holder was not rejected: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(coordinator.acquire(context.Background(), release, strings.Repeat("b", 40))), "held by another release", "active foreign holder was not rejected")
 	expired := testLeaseObject(release, "github:other/repo:1:1:"+strings.Repeat("a", 40)+":controller", now.Add(-20*time.Minute))
 	client = kubernetesfake.NewSimpleClientset(expired)
 	coordinator.client = client.CoordinationV1()
@@ -158,9 +156,7 @@ func TestComponentLeaseReclaimsOnlyAnAbsentGuardianPodWithExactCAS(t *testing.T)
 	t.Setenv("FUGUE_COMPONENT_LEASE_OWNER", "guardian")
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_POD_UID", newUID)
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_RECORD_DIGEST", "sha256:"+strings.Repeat("b", 64))
-	if _, err := coordinator.acquire(context.Background(), release, strings.Repeat("c", 40)); err == nil || !strings.Contains(err.Error(), "held by another release") {
-		t.Fatalf("live Guardian holder was reclaimed: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(coordinator.acquire(context.Background(), release, strings.Repeat("c", 40))), "held by another release", "live Guardian holder was reclaimed")
 	testkit.NoErr(t, client.CoreV1().Pods(release.Workload.Namespace).Delete(context.Background(), oldPod.Name, metav1.DeleteOptions{}))
 	held, err := coordinator.acquire(context.Background(), release, strings.Repeat("c", 40))
 	testkit.NoErrf(t, err, "reclaim absent Guardian holder: %v", err)
@@ -181,9 +177,7 @@ func TestComponentLeaseGuardianOrphanProofFailsClosed(t *testing.T) {
 	t.Setenv("FUGUE_COMPONENT_LEASE_OWNER", "guardian")
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_POD_UID", "new-pod")
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_RECORD_DIGEST", "sha256:"+strings.Repeat("b", 64))
-	if _, err := coordinator.acquire(context.Background(), release, strings.Repeat("c", 40)); err == nil || !strings.Contains(err.Error(), "prove Guardian lease holder Pod liveness") {
-		t.Fatalf("unknown Pod liveness was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(coordinator.acquire(context.Background(), release, strings.Repeat("c", 40))), "prove Guardian lease holder Pod liveness", "unknown Pod liveness was accepted")
 }
 
 func TestComponentLeaseCoversLongestBoundedExecution(t *testing.T) {

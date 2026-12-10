@@ -27,9 +27,7 @@ func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
 func TestPlanManagedPostgresResizeStagesRejectsMissingMemoryLimit(t *testing.T) {
 	current := kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"}, Limits: map[string]string{"cpu": "200m"}}
 	target := kubeResourceRequirements{Requests: map[string]string{"cpu": "200m", "memory": "1024Mi"}, Limits: map[string]string{"cpu": "300m", "memory": "1536Mi"}}
-	if _, err := planManagedPostgresResizeStages(current, target); err == nil || !strings.Contains(err.Error(), "limits.memory") {
-		t.Fatalf("expected missing memory limit to fail closed, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(planManagedPostgresResizeStages(current, target)), "limits.memory", "expected missing memory limit to fail closed")
 }
 
 func TestManagedPostgresResizeResourcesEqualOmittedCPULimit(t *testing.T) {
@@ -107,17 +105,13 @@ func TestManagedPostgresResizeInvariantAdvancesOnlyForOneAuthenticatedResizeGene
 	mustNoErr(t, advanceManagedPostgresResizeInvariantBaseline(&baseline, cluster, accepted))
 	testkit.Requiref(t, baseline.PodGeneration == accepted.Generation, "baseline generation = %d, want %d", baseline.PodGeneration, accepted.Generation)
 	mustNoErr(t, validateManagedPostgresResizeInvariantDuringResize(baseline, cluster, accepted))
-	if err := validateManagedPostgresResizeInvariantBaseline(baseline, cluster, accepted); err == nil || !strings.Contains(err.Error(), "observed Pod identity") {
-		t.Fatalf("expected terminal validation to reject observedGeneration lag, got %v", err)
-	}
+	testkit.ErrContains(t, validateManagedPostgresResizeInvariantBaseline(baseline, cluster, accepted), "observed Pod identity", "expected terminal validation to reject observedGeneration lag")
 	converged := accepted
 	converged.ObservedGeneration = converged.Generation
 	mustNoErr(t, validateManagedPostgresResizeInvariantBaseline(baseline, cluster, converged))
 	ahead := converged
 	ahead.ObservedGeneration++
-	if err := validateManagedPostgresResizeInvariantDuringResize(baseline, cluster, ahead); err == nil || !strings.Contains(err.Error(), "observed Pod identity") {
-		t.Fatalf("expected impossible observedGeneration lead to fail closed, got %v", err)
-	}
+	testkit.ErrContains(t, validateManagedPostgresResizeInvariantDuringResize(baseline, cluster, ahead), "observed Pod identity", "expected impossible observedGeneration lead to fail closed")
 }
 
 func TestManagedPostgresResizeInvariantRejectsUnattributedGenerationMovement(t *testing.T) {
@@ -126,16 +120,12 @@ func TestManagedPostgresResizeInvariantRejectsUnattributedGenerationMovement(t *
 	jumped := observation
 	jumped.Generation += 2
 	jumped.ObservedGeneration = jumped.Generation
-	if err := advanceManagedPostgresResizeInvariantBaseline(&baseline, cluster, jumped); err == nil || !strings.Contains(err.Error(), "expected 4, got 5") {
-		t.Fatalf("expected multi-generation jump to fail closed, got %v", err)
-	}
+	testkit.ErrContains(t, advanceManagedPostgresResizeInvariantBaseline(&baseline, cluster, jumped), "expected 4, got 5", "expected multi-generation jump to fail closed")
 	testkit.Requiref(t, baseline.PodGeneration == observation.Generation, "failed generation advance mutated baseline to %d", baseline.PodGeneration)
 	drifted := observation
 	drifted.Generation++
 	drifted.ObservedGeneration = drifted.Generation
-	if err := validateManagedPostgresResizeInvariantDuringResize(baseline, cluster, drifted); err == nil || !strings.Contains(err.Error(), "Pod generation") {
-		t.Fatalf("expected unaccepted generation drift to fail closed, got %v", err)
-	}
+	testkit.ErrContains(t, validateManagedPostgresResizeInvariantDuringResize(baseline, cluster, drifted), "Pod generation", "expected unaccepted generation drift to fail closed")
 }
 
 func managedPostgresResizeInvariantFixture(t *testing.T) (kubeCloudNativePGCluster, managedPostgresResizeObservation) {
@@ -178,7 +168,5 @@ func TestPlanManagedPostgresResizeRejectsRemovingCPULimit(t *testing.T) {
 	current := kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"}, Limits: map[string]string{"cpu": "200m", "memory": "1536Mi"}}
 	target := cloneKubeResourceRequirements(current)
 	delete(target.Limits, "cpu")
-	if _, err := planManagedPostgresResizeStages(current, target); err == nil || !strings.Contains(err.Error(), "removing an existing CPU limit") {
-		t.Fatalf("limit removal did not fail closed: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(planManagedPostgresResizeStages(current, target)), "removing an existing CPU limit", "limit removal did not fail closed")
 }

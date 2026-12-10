@@ -114,9 +114,7 @@ func TestCompilerSourceVerificationPostgresReadOnlyAndMissingSource(t *testing.T
 	testkit.NoErr(t, testkit.Err(db.Exec("CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'")))
 	t.Cleanup(func() {
 		for _, q := range []string{"DROP OWNED BY " + role, "DROP ROLE " + role} {
-			if _, err := db.Exec(q); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(db.Exec(q)))
 		}
 	})
 	testkit.NoErr(t, testkit.Err(db.Exec("GRANT USAGE ON SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role+"; GRANT SELECT ON ALL TABLES IN SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role)))

@@ -82,14 +82,7 @@ func TestRecordImportedDistributedImageStrictRejectsIncompleteDestinationCacheGr
 				},
 			}
 			app := model.App{ID: "app_1", TenantID: "tenant_1"}
-			err := svc.recordImportedDistributedImage(
-				context.Background(),
-				app,
-				model.Operation{ID: "op_1", AppID: app.ID, TenantID: app.TenantID},
-				managedRef,
-				managedRef,
-				importImageDestination{CacheEndpoint: cacheEndpoint},
-			)
+			err := svc.recordImportedDistributedImage(context.Background(), app, model.Operation{ID: "op_1", AppID: app.ID, TenantID: app.TenantID}, managedRef, managedRef, importImageDestination{CacheEndpoint: cacheEndpoint})
 			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "destination image-cache")), "expected incomplete graph rejection, got %v", err)
 			images, listErr := stateStore.ListImages(model.ImageFilter{PlatformAdmin: true})
 			testkit.Requiref(t, listErr == nil, "list images: %v", listErr)
@@ -103,14 +96,7 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		RepoBranch:       "main",
-		BuildStrategy:    model.AppBuildStrategyDockerfile,
-		CommitSHA:        "oldcommit",
-		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old",
-	}, model.AppRoute{}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, CommitSHA: "oldcommit", ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old"}, model.AppRoute{}))(t)
 	desiredSpec := app.Spec
 	desiredSpec.Image = "registry.pull.example/fugue-apps/demo:git-newcommit"
 	desiredSource := *app.Source
@@ -150,11 +136,7 @@ func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
 	project, _ := stateStore.CreateProject(tenant.ID, "apps", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/demo:old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", BuildStrategy: model.AppBuildStrategyDockerfile}, model.AppRoute{})
 	mustNoErr(t, err)
-	failedRebuild, err := stateStore.CreateOperation(model.Operation{
-		TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport,
-		RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByImageRebuild,
-		DesiredSpec: &app.Spec, DesiredSource: model.AppBuildSource(app),
-	})
+	failedRebuild, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByImageRebuild, DesiredSpec: &app.Spec, DesiredSource: model.AppBuildSource(app)})
 	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim rebuild: found=%t err=%v", found, err)
@@ -166,9 +148,7 @@ func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
 		t.Fatalf("claim deploy: found=%t err=%v", found, err)
 	}
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), now: time.Now}
-	if err := svc.handleMissingDeployImage(context.Background(), deploy, app, deployImageTarget{}, app.Spec.Image, "managed image"); !errors.Is(err, errOperationNoLongerActive) {
-		t.Fatalf("expected deferred deploy completion, got %v", err)
-	}
+	testkit.ErrIs(t, svc.handleMissingDeployImage(context.Background(), deploy, app, deployImageTarget{}, app.Spec.Image, "managed image"), errOperationNoLongerActive, "expected deferred deploy completion")
 	ops, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
 	mustNoErr(t, err)
 	rebuilds := 0
@@ -224,14 +204,7 @@ func TestHandleClaimedOperationFailsDeployWhenRuntimeImageIsMissingFromRegistry(
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		RepoBranch:       "main",
-		BuildStrategy:    model.AppBuildStrategyDockerfile,
-		CommitSHA:        "oldcommit",
-		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old",
-	}, model.AppRoute{}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, CommitSHA: "oldcommit", ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old"}, model.AppRoute{}))(t)
 	desiredSpec := app.Spec
 	desiredSpec.Image = "ghcr.io/example/runtime:missing"
 	desiredSource := *app.Source
@@ -269,14 +242,7 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	targetRuntime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil))(t)
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		RepoBranch:       "main",
-		BuildStrategy:    model.AppBuildStrategyDockerfile,
-		CommitSHA:        "oldcommit",
-		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old",
-	}, model.AppRoute{}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, CommitSHA: "oldcommit", ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old"}, model.AppRoute{}))(t)
 	desiredSpec := app.Spec
 	desiredSpec.RuntimeID = targetRuntime.ID
 	desiredSource := *app.Source
@@ -382,12 +348,7 @@ func TestEnsureManagedDeployImageReadyAllowsRuntimeDigestWhenManagedSourceTagIsS
 	managedRef := "registry.push.example/fugue-apps/demo:git-old"
 	runtimePullRef := "registry.pull.example/fugue-apps/demo@sha256:abc123"
 	runtimePushRef := "registry.push.example/fugue-apps/demo@sha256:abc123"
-	app := model.App{
-		ID:       "app_1",
-		TenantID: "tenant_1",
-		Spec:     model.AppSpec{Image: runtimePullRef, Replicas: 1, RuntimeID: "runtime_1"},
-		Source:   &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", CommitSHA: "old", ResolvedImageRef: managedRef},
-	}
+	app := model.App{ID: "app_1", TenantID: "tenant_1", Spec: model.AppSpec{Image: runtimePullRef, Replicas: 1, RuntimeID: "runtime_1"}, Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", CommitSHA: "old", ResolvedImageRef: managedRef}}
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: runtimePullRef, RuntimeID: app.Spec.RuntimeID, Status: model.ImageLocationStatusPresent})), "record runtime digest location")
 	inspected := make([]string, 0, 2)
 	svc := &Service{
@@ -414,13 +375,7 @@ func TestEnsureManagedDeployImageReadyAllowsRuntimeDigestWhenManagedSourceTagIsS
 
 func TestManagedReconcileImageGuardTrustsMatchingServingDeployment(t *testing.T) {
 	t.Parallel()
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/demo:git-current", Replicas: 1, RuntimeID: "runtime_demo"},
-		Source:   &model.AppSource{ResolvedImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-current"},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/demo:git-current", Replicas: 1, RuntimeID: "runtime_demo"}, Source: &model.AppSource{ResolvedImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-current"}}
 	scheduling := runtimepkg.SchedulingConstraints{}
 	svc := &Service{
 		Config: config.ControllerConfig{ImageStoreMode: "distributed"},
@@ -445,13 +400,7 @@ func TestManagedReconcileImageGuardTrustsMatchingServingDeployment(t *testing.T)
 
 func TestManagedReconcileImageGuardChecksChangedRelease(t *testing.T) {
 	t.Parallel()
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/demo:git-next", Replicas: 1, RuntimeID: "runtime_demo"},
-		Source:   &model.AppSource{ResolvedImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-next"},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/demo:git-next", Replicas: 1, RuntimeID: "runtime_demo"}, Source: &model.AppSource{ResolvedImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-next"}}
 	svc := &Service{Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 	deployment := readyKubeDeployment(runtimepkg.RuntimeAppResourceName(app), app.Spec.Replicas)
 	setKubeDeploymentPrimaryImage(&deployment, app.Name, "registry.fugue.internal:5000/fugue-apps/demo:git-current")
@@ -501,25 +450,10 @@ func TestStrictDistributedDeploySchedulesTargetReplicaInsteadOfRegistryFallback(
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-source", "https://worker-source.example.com", nil, "worker-source", "machine-source", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})), "enroll source updater")
 	targetUpdater, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-target", "https://worker-target.example.com", nil, "worker-target", "machine-target", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})
 	mustNoErr(t, err)
-	image, err := stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:git-abc",
-		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		LifecycleState:  model.ImageLifecycleAvailable,
-	})
+	image, err := stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-abc", CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", LifecycleState: model.ImageLifecycleAvailable})
 	mustNoErr(t, err)
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        tenant.ID,
-		AppID:           image.AppID,
-		NodeID:          "machine-source",
-		ClusterNodeName: "worker-source",
-		CacheEndpoint:   "http://worker-source.example.com:5000",
-		Status:          model.ImageReplicaStatusPresent,
-		LastVerifiedAt:  &now,
-	})), "upsert source replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: tenant.ID, AppID: image.AppID, NodeID: "machine-source", ClusterNodeName: "worker-source", CacheEndpoint: "http://worker-source.example.com:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now})), "upsert source replica")
 	app := model.App{ID: image.AppID, TenantID: tenant.ID, Spec: model.AppSpec{Image: image.ImageRef, Replicas: 1, RuntimeID: targetUpdater.RuntimeID}, Source: &model.AppSource{ResolvedImageRef: image.ImageRef}}
 	svc := &Service{
 		Store:            stateStore,
@@ -546,49 +480,12 @@ func TestStrictDistributedDeployUsesTargetLocationWhenReplicaLeaseExpired(t *tes
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-source", "https://worker-source.example.com", nil, "worker-source", "machine-source", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})), "enroll source updater")
 	targetUpdater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-target", "https://worker-target.example.com", nil, "worker-target", "machine-target", "v6", "join-v1", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages}))(t)
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:git-abc",
-		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-abc", CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", LifecycleState: model.ImageLifecycleAvailable}))(t)
 	now := time.Now().UTC()
 	expired := now.Add(-time.Hour)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        tenant.ID,
-		AppID:           image.AppID,
-		NodeID:          "machine-source",
-		ClusterNodeName: "worker-source",
-		CacheEndpoint:   "http://worker-source.example.com:5000",
-		Status:          model.ImageReplicaStatusPresent,
-		LastVerifiedAt:  &now,
-	})), "upsert source replica")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        tenant.ID,
-		AppID:           image.AppID,
-		NodeID:          targetUpdater.MachineID,
-		RuntimeID:       targetUpdater.RuntimeID,
-		ClusterNodeName: targetUpdater.ClusterNodeName,
-		CacheEndpoint:   "http://worker-target.example.com:5000",
-		Status:          model.ImageReplicaStatusPresent,
-		LastVerifiedAt:  &expired,
-		LeaseExpiresAt:  &expired,
-	})), "upsert expired target replica")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        tenant.ID,
-		AppID:           image.AppID,
-		ImageRef:        image.ImageRef,
-		Digest:          image.CanonicalDigest,
-		NodeID:          targetUpdater.MachineID,
-		RuntimeID:       targetUpdater.RuntimeID,
-		ClusterNodeName: targetUpdater.ClusterNodeName,
-		CacheEndpoint:   "http://worker-target.example.com:5000",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &now,
-	})), "upsert target image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: tenant.ID, AppID: image.AppID, NodeID: "machine-source", ClusterNodeName: "worker-source", CacheEndpoint: "http://worker-source.example.com:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now})), "upsert source replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: tenant.ID, AppID: image.AppID, NodeID: targetUpdater.MachineID, RuntimeID: targetUpdater.RuntimeID, ClusterNodeName: targetUpdater.ClusterNodeName, CacheEndpoint: "http://worker-target.example.com:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &expired, LeaseExpiresAt: &expired})), "upsert expired target replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: tenant.ID, AppID: image.AppID, ImageRef: image.ImageRef, Digest: image.CanonicalDigest, NodeID: targetUpdater.MachineID, RuntimeID: targetUpdater.RuntimeID, ClusterNodeName: targetUpdater.ClusterNodeName, CacheEndpoint: "http://worker-target.example.com:5000", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "upsert target image location")
 	app := model.App{ID: image.AppID, TenantID: tenant.ID, Spec: model.AppSpec{Image: image.ImageRef, Replicas: 1, RuntimeID: targetUpdater.RuntimeID}, Source: &model.AppSource{ResolvedImageRef: image.ImageRef}}
 	svc := &Service{
 		Store:            stateStore,
@@ -613,44 +510,12 @@ func TestStrictDistributedDeployReportsStaleInventoryInsteadOfRebuildWhenLocatio
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Distributed Stale Inventory Tenant")
 	imageRef := "registry.fugue.internal:5000/fugue-apps/demo:git-abc"
-	app := model.App{
-		ID:       "app_1",
-		TenantID: tenant.ID,
-		Spec:     model.AppSpec{Image: imageRef, Replicas: 1, RuntimeID: "runtime_abstract_shared"},
-		Source:   &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: imageRef, ResolvedImageRef: imageRef},
-	}
-	image, err := stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		ImageRef:        imageRef,
-		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		LifecycleState:  model.ImageLifecycleLost,
-	})
+	app := model.App{ID: "app_1", TenantID: tenant.ID, Spec: model.AppSpec{Image: imageRef, Replicas: 1, RuntimeID: "runtime_abstract_shared"}, Source: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: imageRef, ResolvedImageRef: imageRef}}
+	image, err := stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: app.ID, ImageRef: imageRef, CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", LifecycleState: model.ImageLifecycleLost})
 	mustNoErr(t, err)
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		NodeID:          "machine-target",
-		RuntimeID:       "runtime_physical",
-		ClusterNodeName: "worker-target",
-		CacheEndpoint:   "http://worker-target.example.com:5000",
-		Status:          model.ImageReplicaStatusStale,
-		LastVerifiedAt:  &now,
-	})), "upsert stale target replica")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		ImageRef:        imageRef,
-		Digest:          image.CanonicalDigest,
-		NodeID:          "machine-target",
-		RuntimeID:       "runtime_physical",
-		ClusterNodeName: "worker-target",
-		CacheEndpoint:   "http://worker-target.example.com:5000",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &now,
-	})), "upsert target image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: tenant.ID, AppID: app.ID, NodeID: "machine-target", RuntimeID: "runtime_physical", ClusterNodeName: "worker-target", CacheEndpoint: "http://worker-target.example.com:5000", Status: model.ImageReplicaStatusStale, LastVerifiedAt: &now})), "upsert stale target replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: tenant.ID, AppID: app.ID, ImageRef: imageRef, Digest: image.CanonicalDigest, NodeID: "machine-target", RuntimeID: "runtime_physical", ClusterNodeName: "worker-target", CacheEndpoint: "http://worker-target.example.com:5000", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "upsert target image location")
 	svc := &Service{
 		Store:            stateStore,
 		Config:           config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 2, ImageStoreTargetReplicas: 2},
@@ -673,37 +538,10 @@ func TestImageReplicaPolicyRestoresLostImageWhenLocationEvidenceExists(t *testin
 	t.Parallel()
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Replica Policy Location Tenant")
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:git-abc",
-		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		LifecycleState:  model.ImageLifecycleLost,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-abc", CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", LifecycleState: model.ImageLifecycleLost}))(t)
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        tenant.ID,
-		AppID:           image.AppID,
-		NodeID:          "machine-target",
-		RuntimeID:       "runtime_physical",
-		ClusterNodeName: "worker-target",
-		CacheEndpoint:   "http://worker-target.example.com:5000",
-		Status:          model.ImageReplicaStatusStale,
-		LastVerifiedAt:  &now,
-	})), "upsert stale replica")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        tenant.ID,
-		AppID:           image.AppID,
-		ImageRef:        image.ImageRef,
-		Digest:          image.CanonicalDigest,
-		NodeID:          "machine-target",
-		RuntimeID:       "runtime_physical",
-		ClusterNodeName: "worker-target",
-		CacheEndpoint:   "http://worker-target.example.com:5000",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &now,
-	})), "upsert image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: tenant.ID, AppID: image.AppID, NodeID: "machine-target", RuntimeID: "runtime_physical", ClusterNodeName: "worker-target", CacheEndpoint: "http://worker-target.example.com:5000", Status: model.ImageReplicaStatusStale, LastVerifiedAt: &now})), "upsert stale replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: tenant.ID, AppID: image.AppID, ImageRef: image.ImageRef, Digest: image.CanonicalDigest, NodeID: "machine-target", RuntimeID: "runtime_physical", ClusterNodeName: "worker-target", CacheEndpoint: "http://worker-target.example.com:5000", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "upsert image location")
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 2, ImageStoreTargetReplicas: 2}}
 	mustNoErr(t, svc.ensureImageReplicaPolicy(context.Background(), image))
 	refreshedImage := testkit.Must(stateStore.GetImage(image.ID, tenant.ID, false))(t)
@@ -719,25 +557,10 @@ func TestStrictDistributedDeployPinnedManagedSharedTargetUsesClusterNode(t *test
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-source", "https://worker-source.example.com", nil, "worker-source", "machine-source", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})), "enroll source updater")
 	targetUpdater, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-target", "https://worker-target.example.com", nil, "worker-target", "machine-target", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})
 	mustNoErr(t, err)
-	image, err := stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:git-abc",
-		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		LifecycleState:  model.ImageLifecycleAvailable,
-	})
+	image, err := stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-abc", CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", LifecycleState: model.ImageLifecycleAvailable})
 	mustNoErr(t, err)
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        tenant.ID,
-		AppID:           image.AppID,
-		NodeID:          "machine-source",
-		ClusterNodeName: "worker-source",
-		CacheEndpoint:   "http://worker-source.example.com:5000",
-		Status:          model.ImageReplicaStatusPresent,
-		LastVerifiedAt:  &now,
-	})), "upsert source replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: tenant.ID, AppID: image.AppID, NodeID: "machine-source", ClusterNodeName: "worker-source", CacheEndpoint: "http://worker-source.example.com:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now})), "upsert source replica")
 	app := model.App{ID: image.AppID, TenantID: tenant.ID, Spec: model.AppSpec{Image: image.ImageRef, Replicas: 1, RuntimeID: "runtime_managed_shared"}, Source: &model.AppSource{ResolvedImageRef: image.ImageRef}}
 	svc := &Service{
 		Store:            stateStore,
@@ -764,25 +587,9 @@ func TestStrictDistributedDeployAllowsAbstractManagedSharedTargetWithHealthyRepl
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
 	sourceUpdater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-source", "https://worker-source.example.com", nil, "worker-source", "machine-source", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage}))(t)
 	sharedRuntime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "managed-shared-abstract", model.RuntimeTypeManagedShared, "", nil))(t)
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:git-abc",
-		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-abc", CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", LifecycleState: model.ImageLifecycleAvailable}))(t)
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        tenant.ID,
-		AppID:           image.AppID,
-		NodeID:          sourceUpdater.MachineID,
-		RuntimeID:       sourceUpdater.RuntimeID,
-		ClusterNodeName: sourceUpdater.ClusterNodeName,
-		CacheEndpoint:   "http://worker-source.example.com:5000",
-		Status:          model.ImageReplicaStatusPresent,
-		LastVerifiedAt:  &now,
-	})), "upsert source replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: tenant.ID, AppID: image.AppID, NodeID: sourceUpdater.MachineID, RuntimeID: sourceUpdater.RuntimeID, ClusterNodeName: sourceUpdater.ClusterNodeName, CacheEndpoint: "http://worker-source.example.com:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now})), "upsert source replica")
 	app := model.App{ID: image.AppID, TenantID: tenant.ID, Spec: model.AppSpec{Image: image.ImageRef, Replicas: 1, RuntimeID: sharedRuntime.ID}, Source: &model.AppSource{ResolvedImageRef: image.ImageRef}}
 	svc := &Service{
 		Store:            stateStore,
@@ -827,16 +634,7 @@ func TestStrictDistributedDeployUsesLegacyLocationEvidenceWithoutRegistryFallbac
 	imageRef := "registry.fugue.internal:5000/fugue-apps/legacy:git-abc"
 	app := model.App{ID: "app_1", TenantID: tenant.ID, Spec: model.AppSpec{Image: imageRef, Replicas: 1, RuntimeID: "runtime_1"}, Source: &model.AppSource{ResolvedImageRef: imageRef}}
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		ImageRef:        imageRef,
-		RuntimeID:       "runtime_1",
-		ClusterNodeName: "worker-1",
-		CacheEndpoint:   "http://worker-1.example.com:5000",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &now,
-	})), "upsert legacy image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: tenant.ID, AppID: app.ID, ImageRef: imageRef, RuntimeID: "runtime_1", ClusterNodeName: "worker-1", CacheEndpoint: "http://worker-1.example.com:5000", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "upsert legacy image location")
 	svc := &Service{
 		Store:            stateStore,
 		Config:           config.ControllerConfig{ImageStoreMode: "distributed"},
@@ -858,16 +656,7 @@ func TestStrictDistributedDeployIgnoresExpiredLegacyLocationEvidence(t *testing.
 	imageRef := "registry.fugue.internal:5000/fugue-apps/legacy:git-abc"
 	app := model.App{ID: "app_1", TenantID: tenant.ID, Spec: model.AppSpec{Image: imageRef, Replicas: 1, RuntimeID: "runtime_1"}, Source: &model.AppSource{ResolvedImageRef: imageRef}}
 	reportedAt := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		ImageRef:        imageRef,
-		RuntimeID:       "runtime_1",
-		ClusterNodeName: "worker-1",
-		CacheEndpoint:   "http://worker-1.example.com:5000",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &reportedAt,
-	})), "upsert legacy image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: tenant.ID, AppID: app.ID, ImageRef: imageRef, RuntimeID: "runtime_1", ClusterNodeName: "worker-1", CacheEndpoint: "http://worker-1.example.com:5000", Status: model.ImageLocationStatusPresent, LastSeenAt: &reportedAt})), "upsert legacy image location")
 	svc := &Service{
 		Store:            stateStore,
 		Config:           config.ControllerConfig{ImageStoreMode: "distributed", ImageCacheInventoryTTL: 2 * time.Hour},
@@ -884,17 +673,7 @@ func TestScheduleImageHydrationSkipsLegacyUpdaterWithoutWarning(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
-	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-1",
-		"https://worker-1.example.com",
-		nil,
-		"worker-1",
-		"machine-1",
-		"v1",
-		"join-v1",
-		nil,
-	))(t)
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "worker-1", "machine-1", "v1", "join-v1", nil))(t)
 	var logs bytes.Buffer
 	svc := &Service{Store: stateStore, Logger: log.New(&logs, "", 0)}
 	app := model.App{ID: "app_1", TenantID: tenant.ID}
@@ -912,17 +691,7 @@ func TestScheduleImageHydrationCreatesTaskForCapableUpdater(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
-	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-1",
-		"https://worker-1.example.com",
-		nil,
-		"worker-1",
-		"machine-1",
-		"v2",
-		"join-v2",
-		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
-	))(t)
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "worker-1", "machine-1", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages}))(t)
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	app := model.App{ID: "app_1", TenantID: tenant.ID}
 	imageRef := "registry.example/app@sha256:abc"
@@ -937,25 +706,8 @@ func TestScheduleImageHydrationSkipsFilesystemPressureTarget(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
-	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-pressure",
-		"https://worker-pressure.example.com",
-		nil,
-		"worker-pressure",
-		"machine-pressure",
-		"v2",
-		"join-v2",
-		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
-	))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
-		NodeID:                updater.MachineID,
-		RuntimeID:             updater.RuntimeID,
-		ClusterNodeName:       updater.ClusterNodeName,
-		FilesystemUsedPercent: 90,
-		ObservedAt:            time.Now().UTC(),
-		Status:                "pressure",
-	}, nil)), "upsert pressure inventory")
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-pressure", "https://worker-pressure.example.com", nil, "worker-pressure", "machine-pressure", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: updater.MachineID, RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName, FilesystemUsedPercent: 90, ObservedAt: time.Now().UTC(), Status: "pressure"}, nil)), "upsert pressure inventory")
 	var logs bytes.Buffer
 	svc := &Service{Store: stateStore, Logger: log.New(&logs, "", 0)}
 	app := model.App{ID: "app_1", TenantID: tenant.ID}
@@ -972,30 +724,12 @@ func TestScheduleImageHydrationSkipsRecentlyMissingImageLocation(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	reportTenant := mustCreateTenant(t, stateStore, "Image Reporter Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
-	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-1",
-		"https://worker-1.example.com",
-		nil,
-		"worker-1",
-		"machine-1",
-		"v2",
-		"join-v2",
-		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
-	))(t)
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "worker-1", "machine-1", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages}))(t)
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	app := model.App{ID: "app_1", TenantID: tenant.ID}
 	imageRef := "registry.example/app@sha256:abc"
 	seenAt := time.Now().UTC().Add(-imageHydrationMissingRetryAfter - time.Minute)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        reportTenant.ID,
-		AppID:           "app_reporter",
-		ImageRef:        imageRef,
-		RuntimeID:       updater.RuntimeID,
-		ClusterNodeName: updater.ClusterNodeName,
-		Status:          model.ImageLocationStatusMissing,
-		LastSeenAt:      &seenAt,
-	})), "upsert missing image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: reportTenant.ID, AppID: "app_reporter", ImageRef: imageRef, RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName, Status: model.ImageLocationStatusMissing, LastSeenAt: &seenAt})), "upsert missing image location")
 	svc.scheduleImageHydration(context.Background(), app, deployImageTarget{RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName}, imageRef)
 	tasks := testkit.Must(stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, ""))(t)
 	testkit.Requiref(t, len(tasks) == 0, "expected recent missing location to suppress hydrate task, got %+v", tasks)
@@ -1007,30 +741,12 @@ func TestScheduleImageHydrationRetriesOldMissingImageLocation(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, storePath)
 	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
-	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-1",
-		"https://worker-1.example.com",
-		nil,
-		"worker-1",
-		"machine-1",
-		"v2",
-		"join-v2",
-		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
-	))(t)
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "worker-1", "machine-1", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages}))(t)
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	app := model.App{ID: "app_1", TenantID: tenant.ID}
 	imageRef := "registry.example/app@sha256:abc"
 	seenAt := time.Now().UTC().Add(-imageHydrationMissingRetryAfter - time.Minute)
-	location := testkit.Must(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		ImageRef:        imageRef,
-		RuntimeID:       updater.RuntimeID,
-		ClusterNodeName: updater.ClusterNodeName,
-		Status:          model.ImageLocationStatusMissing,
-		LastSeenAt:      &seenAt,
-	}))(t)
+	location := testkit.Must(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: tenant.ID, AppID: app.ID, ImageRef: imageRef, RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName, Status: model.ImageLocationStatusMissing, LastSeenAt: &seenAt}))(t)
 	result := testkit.Must(openStoreTestSQL(t, storePath).Exec(`UPDATE fugue_image_locations SET updated_at = $2 WHERE id = $1`, location.ID, seenAt))(t)
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("age image location: updated %d records: %v", n, err)
@@ -1046,17 +762,7 @@ func TestScheduleImageHydrationNormalizesLegacyManagedRegistryRef(t *testing.T) 
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
-	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-1",
-		"https://worker-1.example.com",
-		nil,
-		"worker-1",
-		"machine-1",
-		"v2",
-		"join-v2",
-		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
-	))(t)
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "worker-1", "machine-1", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages}))(t)
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), registryPushBase: "fugue-fugue-registry.fugue-system.svc.cluster.local:5000", registryPullBase: "registry.fugue.internal:5000"}
 	app := model.App{ID: "app_1", TenantID: tenant.ID}
 	legacyRef := "fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc"

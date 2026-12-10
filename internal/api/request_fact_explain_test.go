@@ -131,10 +131,7 @@ func TestRequestExplainTraceAndApplicationIDsDoNotInventMissingMeasurements(t *t
 			_, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 			at := time.Now().UTC().Add(-time.Minute)
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"ts": at.Format(time.RFC3339Nano), "evidence_source": "request_facts", "trace_id": "trace_example", "request_id": "req_example", "status_code": tc.status,
-					"summary_json": `{"edge_request_id":"edge_abcd_1234","origin_dns_ms":8,"origin_connect_ms":12,"request_content_length":40000}`,
-				})
+				_ = json.NewEncoder(w).Encode(map[string]any{"ts": at.Format(time.RFC3339Nano), "evidence_source": "request_facts", "trace_id": "trace_example", "request_id": "req_example", "status_code": tc.status, "summary_json": `{"edge_request_id":"edge_abcd_1234","origin_dns_ms":8,"origin_connect_ms":12,"request_content_length":40000}`})
 			}))
 			defer backend.Close()
 			server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: backend.URL}.Normalize()

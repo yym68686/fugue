@@ -79,11 +79,7 @@ func TestShadowRecoveryCarriesOnlyExactSourcesIntoServing(t *testing.T) {
 	recovery := &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{probe.EdgeID}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 	at := now.Add(-90 * time.Second)
 	makeFact := func() dnsReadinessFact {
-		return dnsReadinessFact{ProbeID: probe.ID, Ready: true, Proof: routeprobe.Proof{
-			EdgeID: probe.EdgeID, GroupID: probe.EdgeGroupID, Digest: probe.RouteDigest, State: probe.State,
-			Version: "observed", TrafficRelease: plans.Bindings[probe.CellPublicationDigest],
-			CheckedAt: at, ValidUntil: at.Add(2 * time.Minute),
-		}}
+		return dnsReadinessFact{ProbeID: probe.ID, Ready: true, Proof: routeprobe.Proof{EdgeID: probe.EdgeID, GroupID: probe.EdgeGroupID, Digest: probe.RouteDigest, State: probe.State, Version: "observed", TrafficRelease: plans.Bindings[probe.CellPublicationDigest], CheckedAt: at, ValidUntil: at.Add(2 * time.Minute)}}
 	}
 	observe := func(worker *Service, artifact model.PlatformArtifact, f dnsReadinessFact) dnsReadinessFact {
 		t.Helper()

@@ -42,8 +42,7 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 		p.RouteDigest = after
 		p.ID, _ = DNSReadinessProbeID(*p)
 	}
-	testkit.Requiref(t, !(p4.ID == v4.ID || p6.ID == v6.ID || p4.RouteDigest != after || p6.RouteDigest != after ||
-		!slices.Contains(got.Probes, p4) || !slices.Contains(got.Probes, p6) || !slices.Contains(got.Probes, sibling)), "not an exact version-only substitution: %+v", got.Probes)
+	testkit.Requiref(t, !(p4.ID == v4.ID || p6.ID == v6.ID || p4.RouteDigest != after || p6.RouteDigest != after || !slices.Contains(got.Probes, p4) || !slices.Contains(got.Probes, p6) || !slices.Contains(got.Probes, sibling)), "not an exact version-only substitution: %+v", got.Probes)
 	testkit.Requiref(t, !(!slices.Equal(got.Records[0].Targets[0].ProbeIDs, uniqueSorted([]string{sibling.ID, p4.ID})) ||
 		!slices.Equal(got.Records[0].Targets[1].ProbeIDs, []string{p6.ID}) ||
 		!slices.Equal(got.Records[1].Targets[0].ProbeIDs, uniqueSorted([]string{sibling.ID, p4.ID})) ||
@@ -51,8 +50,7 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 	planned, delta, err := planAppVersionDNSDelta(base, policy, []AppVersionReadinessEdit{edit})
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(planned, got)), err)
 	replayed, scope, err := ApplyAppVersionDNSDelta(base, policy, *delta)
-	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(replayed, got) || len(scope.Records) != 2 || len(scope.Probes) != 3 ||
-		!slices.Contains(scope.Probes, sibling)), "replay lost an alias, address family or unchanged quorum sibling: %+v (%v)", scope, err)
+	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(replayed, got) || len(scope.Records) != 2 || len(scope.Probes) != 3 || !slices.Contains(scope.Probes, sibling)), "replay lost an alias, address family or unchanged quorum sibling: %+v (%v)", scope, err)
 	for _, alter := range []struct {
 		name string
 		edit func(*DNSReadinessPlan)
@@ -103,14 +101,7 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 	got.Records[0].Targets[0].FailureDomains["provider"] = "different"
 	got.Records[1].Targets[0].ProbeIDs[0] = "different"
 	testkit.Require(t, reflect.DeepEqual(base.Records, records()), "mutating the result altered the signed baseline")
-	for name, edits := range map[string][]AppVersionReadinessEdit{
-		"wrong predecessor": {{host, "/api", group, after, before}},
-		"extra group":       {edit, {host, "/api", "edge-group-b", before, after}},
-		"wrong group":       {{host, "/api", "edge-group-b", before, after}},
-		"unknown path":      {{host, "/missing", group, before, after}},
-		"duplicate":         {edit, edit},
-		"no-op":             {{host, "/api", group, before, before}},
-	} {
+	for name, edits := range map[string][]AppVersionReadinessEdit{"wrong predecessor": {{host, "/api", group, after, before}}, "extra group": {edit, {host, "/api", "edge-group-b", before, after}}, "wrong group": {{host, "/api", "edge-group-b", before, after}}, "unknown path": {{host, "/missing", group, before, after}}, "duplicate": {edit, edit}, "no-op": {{host, "/api", group, before, before}}} {
 		t.Run(name, func(t *testing.T) {
 			if out, err := ComposeAppVersionReadiness(base, policy, edits); out != nil || !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatalf("unsafe predecessor accepted: %v %v", out, err)
@@ -159,9 +150,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 	req.Intent.DNS[0].Application.IPv4Policy = "dual_stack_required"
 	req.Intent.DNS[0].Application.IPv6Policy = "dual_stack_required"
 	rec := req.Intent.DNS[0]
-	alias := DNSIntent{Hostname: "alias.example.test", Type: "FUGUE_ROUTE", TTL: rec.TTL, AppID: rec.AppID, TenantID: rec.TenantID,
-		Route: &DNSRouteIntent{DNSApplicationIntent: *rec.Application, Hostnames: []string{route.Hostname},
-			Bindings: []DNSRouteBinding{{Hostname: route.Hostname, PathPrefix: "/api", AppID: route.AppID}, {Hostname: route.Hostname, PathPrefix: "/", AppID: sibling.AppID}}}}
+	alias := DNSIntent{Hostname: "alias.example.test", Type: "FUGUE_ROUTE", TTL: rec.TTL, AppID: rec.AppID, TenantID: rec.TenantID, Route: &DNSRouteIntent{DNSApplicationIntent: *rec.Application, Hostnames: []string{route.Hostname}, Bindings: []DNSRouteBinding{{Hostname: route.Hostname, PathPrefix: "/api", AppID: route.AppID}, {Hostname: route.Hostname, PathPrefix: "/", AppID: sibling.AppID}}}}
 	primary := alias
 	primary.Hostname = route.Hostname
 	req.Intent.DNS = []DNSIntent{primary, alias}
@@ -223,8 +212,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			var want []CompiledRoute
 			testkit.Requiref(t, !(err != nil || marshalErr != nil || json.Unmarshal(wantRoutes, &want) != nil || !reflect.DeepEqual(proofs.Route, want)), "scoped routes differ from full compiler: %s", routes)
 			testkit.Require(t, reflect.DeepEqual(proofs.Policy, next.Policy), "scoped policy differs from full compiler")
-			testkit.Require(t, !(!reflect.DeepEqual(prior.Records, next.Records) || !reflect.DeepEqual(prior.QueryViews, next.QueryViews) ||
-				!reflect.DeepEqual(prior.ConsumerViews, next.ConsumerViews)), "version edit changed DNS wire records or query selection")
+			testkit.Require(t, !(!reflect.DeepEqual(prior.Records, next.Records) || !reflect.DeepEqual(prior.QueryViews, next.QueryViews) || !reflect.DeepEqual(prior.ConsumerViews, next.ConsumerViews)), "version edit changed DNS wire records or query selection")
 			testkit.Require(t, !reflect.DeepEqual(plan, delta), "DNS readiness still expects the predecessor's route")
 			if _, err := PlanAppVersionProofs(priorIntent, successor.RouteArtifact, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("route from a different publication was accepted", err)
@@ -250,31 +238,25 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			for i := range facts {
 				facts[i].ObservedAt = at
 			}
-			candidate := testkit.Must(CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
-				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at))(t)
-			testkit.Require(t, !(!reflect.DeepEqual(candidate.InputSnapshot.DNSEdgeEndpoints, baseline.InputSnapshot.DNSEdgeEndpoints) ||
-				!reflect.DeepEqual(candidate.InputSnapshot.DNSSelections, baseline.InputSnapshot.DNSSelections)), "app compile renewed unrelated observation evidence")
+			candidate := testkit.Must(CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at))(t)
+			testkit.Require(t, !(!reflect.DeepEqual(candidate.InputSnapshot.DNSEdgeEndpoints, baseline.InputSnapshot.DNSEdgeEndpoints) || !reflect.DeepEqual(candidate.InputSnapshot.DNSSelections, baseline.InputSnapshot.DNSSelections)), "app compile renewed unrelated observation evidence")
 			expiry := now.Add(time.Duration(prior.Policy.MaxStaleSeconds) * time.Second)
-			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
-				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, expiry); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, expiry); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("app compile accepted expired global inputs", err)
 			}
 			foreignFacts := slices.Clone(facts)
 			foreignFacts[0].DeploymentGeneration = "different-workload"
-			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
-				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, foreignFacts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, foreignFacts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("app compile accepted evidence for another workload", err)
 			}
 			missingQuality := baseline.DNSArtifact
 			missingQuality.Metadata = maps.Clone(missingQuality.Metadata)
 			missingQuality.Metadata[QualityEvidenceDigestMetadata] = "sha256:" + strings.Repeat("e", 64)
-			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, missingQuality, baseline.TLSArtifact,
-				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, missingQuality, baseline.TLSArtifact, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("app compile dropped signed predecessor quality evidence", err)
 			}
 			baseRequest.RuntimeSnapshot.DNSEdgeEndpoints = nil
-			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
-				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("app compile accepted unbound observations", err)
 			}
 			plan, rows, prior, baseline = full, nextRows, next, successor

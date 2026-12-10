@@ -3,7 +3,6 @@ package edgegroupfront
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"fugue/internal/testkit"
 	"os"
@@ -104,9 +103,7 @@ func TestNodeWorkerAdvancesOnlyObservedMemberAndRecoversLostResponse(t *testing.
 		state, found, err := ReadActivationState(cfg.ActiveSlotFile)
 		testkit.Requiref(t, !(err != nil || !found || !sameRepairActivation(state, want)), "CAS changed a different member: %+v err=%v", state, err)
 	}
-	if _, err := testNodeWorkerWrite(t, primary, plan, "commit", now.Add(3*time.Second)); !errors.Is(err, ErrActivationCASConflict) {
-		t.Fatalf("blind replay did not conflict: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(testNodeWorkerWrite(t, primary, plan, "commit", now.Add(3*time.Second))), ErrActivationCASConflict, "blind replay did not conflict")
 	state.Reason = "a separate actor changed the activation"
 	testkit.Require(t, plan.Progress(state) == NodeWorkerConflict, "mistook a different write at the same generation for this journal")
 	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, primary, plan, "rollback", now.Add(3*time.Second))))
@@ -114,9 +111,7 @@ func TestNodeWorkerAdvancesOnlyObservedMemberAndRecoversLostResponse(t *testing.
 	testkit.Requiref(t, !(err != nil || !found || state.Generation != 914 || state.RollbackOfGeneration != 913 || plan.Progress(state) != NodeWorkerReverted), "fresh observations cannot recover a lost compensation reply: %+v err=%v", state, err)
 	_, _, targets, selected = (&Service{}).selectedWorker(primary)
 	testkit.Requiref(t, !(!selected || targets.HTTPSAddress != "127.0.0.1:28443"), "compensation did not reselect the retained B listener: %+v", targets)
-	if _, err := testNodeWorkerWrite(t, primary, plan, "commit", now.Add(4*time.Second)); !errors.Is(err, ErrActivationCASConflict) {
-		t.Fatalf("stale commit after compensation did not conflict: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(testNodeWorkerWrite(t, primary, plan, "commit", now.Add(4*time.Second))), ErrActivationCASConflict, "stale commit after compensation did not conflict")
 }
 
 func TestNodeWorkerFixedTransportPromotesAndRevertsExactRetainedWorker(t *testing.T) {
@@ -231,9 +226,7 @@ func TestNodeWorkerRejectsWrongJournalRecipientDeadlineOrPin(t *testing.T) {
 			testkit.WantErr(t, testkit.Err(executeNodeWorkerWrite(c, id, projection, write, func() time.Time { return now })), "accepted malformed or unbound request")
 		})
 	}
-	if _, err := os.Stat(cfg.ActiveSlotFile + ".prepared"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("rejected request changed preparation: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(os.Stat(cfg.ActiveSlotFile+".prepared")), os.ErrNotExist, "rejected request changed preparation")
 	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, plan, "prepare", now)))
 	w.Operation = "commit"
 	n := 0

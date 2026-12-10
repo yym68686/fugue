@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fugue/internal/testkit"
 	"io"
 	"strings"
@@ -48,9 +47,7 @@ type shortSnapshotWriter struct{}
 
 func (shortSnapshotWriter) Write(b []byte) (int, error) { return 0, nil }
 func TestRuntimeSnapshotStreamRejectsWriteAndEncodingFailures(t *testing.T) {
-	if err := WriteRuntimeSnapshot(shortSnapshotWriter{}, RuntimeSnapshot{}); !errors.Is(err, io.ErrShortWrite) {
-		t.Fatal(err)
-	}
+	testkit.ErrIs(t, WriteRuntimeSnapshot(shortSnapshotWriter{}, RuntimeSnapshot{}), io.ErrShortWrite)
 	for _, s := range []RuntimeSnapshot{{Facts: map[string]any{"invalid": make(chan int)}}, {DNSSelections: []DNSSelectionObservation{{PhysicalEvidence: json.RawMessage("{")}}}, {DNSSelections: []DNSSelectionObservation{{RetainedPhysicalEvidence: json.RawMessage("{")}}}} {
 		testkit.Require(t, WriteRuntimeSnapshot(io.Discard, s) != nil, "invalid value accepted")
 	}

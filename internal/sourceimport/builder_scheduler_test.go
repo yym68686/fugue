@@ -43,10 +43,7 @@ func TestSelectBuilderCandidatesLightPrefersHigherOverallHeadroom(t *testing.T) 
 	t.Parallel()
 	policy := defaultBuilderPodPolicy()
 	demand := testkit.Must(builderDemandForProfile(policy, builderWorkloadProfileLight))(t)
-	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{
-		builderTestNode("higher-headroom", "higher-headroom", policy, "4000m", "16Gi", "20Gi", "200m", "12Gi", "2Gi"),
-		builderTestNode("lower-headroom", "lower-headroom", policy, "2000m", "8Gi", "10Gi", "200m", "1Gi", "1Gi"),
-	}, nil, nil)
+	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{builderTestNode("higher-headroom", "higher-headroom", policy, "4000m", "16Gi", "20Gi", "200m", "12Gi", "2Gi"), builderTestNode("lower-headroom", "lower-headroom", policy, "2000m", "8Gi", "10Gi", "200m", "1Gi", "1Gi")}, nil, nil)
 	testkit.Requiref(t, len(candidates) == 2, "expected 2 candidates, got %d", len(candidates))
 	testkit.Equal(t, candidates[0].Node.Name, "higher-headroom", "expected highest overall headroom node to rank first for light build, got")
 }
@@ -55,10 +52,7 @@ func TestSelectBuilderCandidatesHeavyPrefersHigherOverallHeadroom(t *testing.T) 
 	t.Parallel()
 	policy := defaultBuilderPodPolicy()
 	demand := testkit.Must(builderDemandForProfile(policy, builderWorkloadProfileHeavy))(t)
-	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{
-		builderTestNode("higher-headroom", "higher-headroom", policy, "4000m", "16Gi", "20Gi", "200m", "11Gi", "2Gi"),
-		builderTestNode("lower-headroom", "lower-headroom", policy, "2000m", "8Gi", "10Gi", "200m", "2Gi", "1Gi"),
-	}, nil, nil)
+	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{builderTestNode("higher-headroom", "higher-headroom", policy, "4000m", "16Gi", "20Gi", "200m", "11Gi", "2Gi"), builderTestNode("lower-headroom", "lower-headroom", policy, "2000m", "8Gi", "10Gi", "200m", "2Gi", "1Gi")}, nil, nil)
 	testkit.Requiref(t, len(candidates) == 2, "expected 2 heavy candidates, got %d", len(candidates))
 	testkit.Equal(t, candidates[0].Node.Name, "lower-headroom", "expected node with highest available memory to rank first for heavy build, got")
 }
@@ -123,10 +117,7 @@ func TestSelectBuilderCandidatesExcludesNodesBelowReservedDemand(t *testing.T) {
 	policy := builderPodPolicyForRetryCounts(defaultBuilderPodPolicy(), builderWorkloadProfileHeavy, 1, 0)
 	policy.HeavyMemoryMinimum = "8Gi"
 	demand := testkit.Must(builderDemandForProfile(policy, builderWorkloadProfileHeavy))(t)
-	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{
-		builderTestNode("too-small", "too-small", policy, "4000m", "10Gi", "20Gi", "0", "1Gi", "0"),
-		builderTestNode("fits", "fits", policy, "4000m", "16Gi", "20Gi", "0", "1Gi", "0"),
-	}, nil, nil)
+	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{builderTestNode("too-small", "too-small", policy, "4000m", "10Gi", "20Gi", "0", "1Gi", "0"), builderTestNode("fits", "fits", policy, "4000m", "16Gi", "20Gi", "0", "1Gi", "0")}, nil, nil)
 	candidates = builderFittingCandidates(candidates, demand)
 	testkit.Requiref(t, !(len(candidates) != 1 || candidates[0].Node.Name != "fits"), "expected only node with 8Gi plus safety headroom, got %+v", candidates)
 }
@@ -135,10 +126,7 @@ func TestSelectBuilderCandidatesReservationsReduceHeadroom(t *testing.T) {
 	t.Parallel()
 	policy := defaultBuilderPodPolicy()
 	demand := testkit.Must(builderDemandForProfile(policy, builderWorkloadProfileLight))(t)
-	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{
-		builderTestNode("medium-a", "medium-a", policy, "3000m", "8Gi", "8Gi", "0", "0", "0"),
-		builderTestNode("medium-b", "medium-b", policy, "3000m", "8Gi", "8Gi", "0", "0", "0"),
-	}, []builderReservation{{Name: "reservation-a", NodeName: "medium-a", Demand: builderResourceDemand{EphemeralBytes: parseBuilderBytes("6Gi")}}}, nil)
+	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{builderTestNode("medium-a", "medium-a", policy, "3000m", "8Gi", "8Gi", "0", "0", "0"), builderTestNode("medium-b", "medium-b", policy, "3000m", "8Gi", "8Gi", "0", "0", "0")}, []builderReservation{{Name: "reservation-a", NodeName: "medium-a", Demand: builderResourceDemand{EphemeralBytes: parseBuilderBytes("6Gi")}}}, nil)
 	testkit.Requiref(t, len(candidates) == 2, "expected both nodes to remain candidates after reservation, got %d candidates", len(candidates))
 	testkit.Equal(t, candidates[0].Node.Name, "medium-b", "expected medium-b to rank ahead after reservation reduces medium-a headroom, got")
 }
@@ -149,13 +137,7 @@ func TestSelectBuilderCandidatesFallsBackWhenNoBuildPoolLabelsExist(t *testing.T
 	demand := testkit.Must(builderDemandForProfile(policy, builderWorkloadProfileLight))(t)
 	snapshots := []builderNodeSnapshot{
 		{Name: "node-a", Hostname: "node-a", Labels: map[string]string{}, Ready: true, Allocatable: builderResourceDemand{CPUMilli: parseBuilderCPUMilli("2000m"), MemoryBytes: parseBuilderBytes("8Gi"), EphemeralBytes: parseBuilderBytes("10Gi")}},
-		{
-			Name:        "node-b",
-			Hostname:    "node-b",
-			Labels:      map[string]string{},
-			Ready:       true,
-			Allocatable: builderResourceDemand{CPUMilli: parseBuilderCPUMilli("3000m"), MemoryBytes: parseBuilderBytes("12Gi"), EphemeralBytes: parseBuilderBytes("20Gi")},
-		},
+		{Name: "node-b", Hostname: "node-b", Labels: map[string]string{}, Ready: true, Allocatable: builderResourceDemand{CPUMilli: parseBuilderCPUMilli("3000m"), MemoryBytes: parseBuilderBytes("12Gi"), EphemeralBytes: parseBuilderBytes("20Gi")}},
 	}
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, snapshots, nil, nil)
 	testkit.Requiref(t, len(candidates) == 2, "expected unlabeled healthy nodes to remain eligible, got %d", len(candidates))
@@ -230,14 +212,7 @@ func TestSelectBuilderCandidatesFiltersByRequiredNodeLabels(t *testing.T) {
 	tokyo.Labels[runtime.RegionLabelKey] = "ap-northeast-1"
 	hk := builderTestNode("hongkong-a", "hongkong-a", policy, "2000m", "8Gi", "10Gi", "0", "0", "0")
 	hk.Labels[runtime.RegionLabelKey] = "ap-east-1"
-	candidates := selectBuilderCandidates(
-		policy,
-		builderWorkloadProfileLight,
-		demand,
-		[]builderNodeSnapshot{tokyo, hk},
-		nil,
-		map[string]string{runtime.RegionLabelKey: "ap-east-1"},
-	)
+	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{tokyo, hk}, nil, map[string]string{runtime.RegionLabelKey: "ap-east-1"})
 	testkit.Requiref(t, len(candidates) == 1, "expected 1 region-matched candidate, got %d", len(candidates))
 	testkit.Equal(t, candidates[0].Node.Name, "hongkong-a", "expected hongkong-a to match required region, got")
 }
@@ -267,10 +242,7 @@ func TestSelectBuilderCandidatesUsesFilesystemAvailabilityForEphemeralHeadroom(t
 	t.Parallel()
 	policy := defaultBuilderPodPolicy()
 	demand := testkit.Must(builderDemandForProfile(policy, builderWorkloadProfileLight))(t)
-	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{
-		builderTestNodeWithFS("gcp1", "gcp1", policy, "2000m", "4Gi", "9140Mi", "18Gi", "484m", "1500Mi", "20Mi"),
-		builderTestNodeWithFS("gcp3", "gcp3", policy, "2000m", "4Gi", "9140Mi", "2500Mi", "103m", "1200Mi", "56Ki"),
-	}, nil, nil)
+	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{builderTestNodeWithFS("gcp1", "gcp1", policy, "2000m", "4Gi", "9140Mi", "18Gi", "484m", "1500Mi", "20Mi"), builderTestNodeWithFS("gcp3", "gcp3", policy, "2000m", "4Gi", "9140Mi", "2500Mi", "103m", "1200Mi", "56Ki")}, nil, nil)
 	testkit.Requiref(t, len(candidates) == 2, "expected low-disk node to stay in ranking instead of being filtered, got %d candidates", len(candidates))
 	testkit.Equal(t, candidates[0].Node.Name, "gcp1", "expected node with enough ephemeral headroom to rank first, got")
 }
@@ -278,10 +250,7 @@ func TestSelectBuilderCandidatesUsesFilesystemAvailabilityForEphemeralHeadroom(t
 func TestBuilderUsedResourcesUsesPodEphemeralUsage(t *testing.T) {
 	t.Parallel()
 	used := builderUsedResources(&builderKubeNodeSummary{
-		Node: builderKubeSummaryNode{
-			Memory: builderKubeSummaryMem{WorkingSetBytes: builderUint64Ptr(uint64(parseBuilderBytes("1536Mi")))},
-			FS:     builderKubeSummaryFS{CapacityBytes: builderUint64Ptr(uint64(parseBuilderBytes("30Gi"))), AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes("18Gi"))), UsedBytes: builderUint64Ptr(uint64(parseBuilderBytes("11Gi")))},
-		},
+		Node: builderKubeSummaryNode{Memory: builderKubeSummaryMem{WorkingSetBytes: builderUint64Ptr(uint64(parseBuilderBytes("1536Mi")))}, FS: builderKubeSummaryFS{CapacityBytes: builderUint64Ptr(uint64(parseBuilderBytes("30Gi"))), AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes("18Gi"))), UsedBytes: builderUint64Ptr(uint64(parseBuilderBytes("11Gi")))}},
 		Pods: []builderKubeSummaryPod{{EphemeralStorage: builderKubeSummaryFS{UsedBytes: builderUint64Ptr(uint64(parseBuilderBytes("18Mi")))}}, {EphemeralStorage: builderKubeSummaryFS{UsedBytes: builderUint64Ptr(uint64(parseBuilderBytes("2Mi")))}}},
 	}, parseBuilderBytes("4Gi"))
 	if got := used.EphemeralBytes; got != parseBuilderBytes("20Mi") {
@@ -292,11 +261,7 @@ func TestBuilderUsedResourcesUsesPodEphemeralUsage(t *testing.T) {
 func TestBuilderUsedResourcesPrefersAvailableBytesForMemoryHeadroom(t *testing.T) {
 	t.Parallel()
 	capacity := parseBuilderBytes("4Gi")
-	used := builderUsedResources(&builderKubeNodeSummary{
-		Node: builderKubeSummaryNode{
-			Memory: builderKubeSummaryMem{WorkingSetBytes: builderUint64Ptr(uint64(parseBuilderBytes("3Gi"))), UsageBytes: builderUint64Ptr(uint64(parseBuilderBytes("3Gi"))), AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes("2Gi")))},
-		},
-	}, capacity)
+	used := builderUsedResources(&builderKubeNodeSummary{Node: builderKubeSummaryNode{Memory: builderKubeSummaryMem{WorkingSetBytes: builderUint64Ptr(uint64(parseBuilderBytes("3Gi"))), UsageBytes: builderUint64Ptr(uint64(parseBuilderBytes("3Gi"))), AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes("2Gi")))}}}, capacity)
 	if got := used.MemoryBytes; got != parseBuilderBytes("2Gi") {
 		t.Fatalf("expected memory used to be derived from available bytes, got %d", got)
 	}
@@ -304,11 +269,7 @@ func TestBuilderUsedResourcesPrefersAvailableBytesForMemoryHeadroom(t *testing.T
 
 func TestBuilderNodeFilesystemAvailableBytesUsesNodeSummaryAvailability(t *testing.T) {
 	t.Parallel()
-	available := builderNodeFilesystemAvailableBytes(&builderKubeNodeSummary{
-		Node: builderKubeSummaryNode{
-			FS: builderKubeSummaryFS{CapacityBytes: builderUint64Ptr(uint64(parseBuilderBytes("30Gi"))), AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes("18Gi"))), UsedBytes: builderUint64Ptr(uint64(parseBuilderBytes("11Gi")))},
-		},
-	})
+	available := builderNodeFilesystemAvailableBytes(&builderKubeNodeSummary{Node: builderKubeSummaryNode{FS: builderKubeSummaryFS{CapacityBytes: builderUint64Ptr(uint64(parseBuilderBytes("30Gi"))), AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes("18Gi"))), UsedBytes: builderUint64Ptr(uint64(parseBuilderBytes("11Gi")))}}})
 	testkit.Requiref(t, available == parseBuilderBytes("18Gi"), "expected filesystem available bytes for 18Gi, got %d", available)
 }
 
@@ -333,24 +294,14 @@ func TestSelectBuilderCandidatesHeavyAllowsSharedFourGiNodesWithModerateHeadroom
 	t.Parallel()
 	policy := defaultBuilderPodPolicy()
 	demand := testkit.Must(builderDemandForProfile(policy, builderWorkloadProfileHeavy))(t)
-	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{
-		builderTestNode("fortedrape8", "fortedrape8", policy, "2", "16Gi", "40Gi", "162m", "2Gi", "0"),
-		builderTestNode("gcp2", "instance-20260322-112431", policy, "2", "12Gi", "30Gi", "608m", "2Gi", "0"),
-		builderTestNode("gcp3", "instance-20260322-112657", policy, "2", "10Gi", "20Gi", "298m", "2Gi", "0"),
-	}, nil, nil)
+	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{builderTestNode("fortedrape8", "fortedrape8", policy, "2", "16Gi", "40Gi", "162m", "2Gi", "0"), builderTestNode("gcp2", "instance-20260322-112431", policy, "2", "12Gi", "30Gi", "608m", "2Gi", "0"), builderTestNode("gcp3", "instance-20260322-112657", policy, "2", "10Gi", "20Gi", "298m", "2Gi", "0")}, nil, nil)
 	testkit.Requiref(t, len(candidates) >= 2, "expected at least two eligible heavy builder nodes, got %d", len(candidates))
 	testkit.Equal(t, candidates[0].Node.Name, "fortedrape8", "expected fortedrape8-like node to rank first, got")
 }
 
 func TestBuildBuildpacksJobObjectPlacementOverridesGenericAffinity(t *testing.T) {
 	t.Parallel()
-	jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
-		ArchiveDownloadURL: "https://example.com/archive.tar.gz",
-		SourceDir:          ".",
-		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
-		WorkloadProfile:    builderWorkloadProfileHeavy,
-		Placement:          builderJobPlacement{CandidateHostnames: []string{"host-b", "host-a"}, PreferredHostname: "host-b"},
-	}))(t)
+	jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{ArchiveDownloadURL: "https://example.com/archive.tar.gz", SourceDir: ".", ImageRef: "10.128.0.2:30500/fugue-apps/demo:git-abc123", WorkloadProfile: builderWorkloadProfileHeavy, Placement: builderJobPlacement{CandidateHostnames: []string{"host-b", "host-a"}, PreferredHostname: "host-b"}}))(t)
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	nodeAffinity := podSpec["affinity"].(map[string]any)["nodeAffinity"].(map[string]any)
 	required := nodeAffinity["requiredDuringSchedulingIgnoredDuringExecution"].(map[string]any)
@@ -530,11 +481,7 @@ func TestInspectPlacementReportsReservationsLocksAndNodeReasons(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes/node-f/proxy/stats/summary":
 			writeBuilderTestJSON(t, w, builderTestNodeSummary("18Gi"))
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/coordination.k8s.io/v1/namespaces/fugue-system/leases" && r.URL.Query().Get("labelSelector") == builderReservationLabelSelector:
-			writeBuilderTestJSON(t, w, builderKubeLeaseList{
-				Items: []builderKubeLease{
-					builderTestLease("reservation-a", builderReservationComponentValue, "reservation-a", "node-a", reservationRenewedAt, 120, map[string]string{builderAnnotationCPUMilli: "750", builderAnnotationMemoryBytes: "1073741824", builderAnnotationEphemeralBytes: "3221225472"}),
-				},
-			})
+			writeBuilderTestJSON(t, w, builderKubeLeaseList{Items: []builderKubeLease{builderTestLease("reservation-a", builderReservationComponentValue, "reservation-a", "node-a", reservationRenewedAt, 120, map[string]string{builderAnnotationCPUMilli: "750", builderAnnotationMemoryBytes: "1073741824", builderAnnotationEphemeralBytes: "3221225472"})}})
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/coordination.k8s.io/v1/namespaces/fugue-system/leases" && r.URL.Query().Get("labelSelector") == builderNodeLockLabelSelector:
 			writeBuilderTestJSON(t, w, builderKubeLeaseList{Items: []builderKubeLease{builderTestLease("lock-node-a", builderNodeLockComponentValue, "build-demo", "node-a", lockRenewedAt, 20, nil)}})
 		default:
@@ -633,11 +580,7 @@ func TestUpsertReservationUpdateUsesMicrosecondPrecision(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	scheduler := &builderScheduler{
-		client:                   &builderKubeClient{client: server.Client(), baseURL: server.URL, namespace: "fugue-system"},
-		demand:                   builderResourceDemand{CPUMilli: 750, MemoryBytes: parseBuilderBytes("1Gi"), EphemeralBytes: parseBuilderBytes("3Gi")},
-		reservationLeaseDuration: 2 * time.Minute,
-	}
+	scheduler := &builderScheduler{client: &builderKubeClient{client: server.Client(), baseURL: server.URL, namespace: "fugue-system"}, demand: builderResourceDemand{CPUMilli: 750, MemoryBytes: parseBuilderBytes("1Gi"), EphemeralBytes: parseBuilderBytes("3Gi")}, reservationLeaseDuration: 2 * time.Minute}
 	mustNoErr(t, scheduler.upsertReservation(context.Background(), "reservation-a", "node-a", scheduler.demand))
 	assertMicrosecondKubeTimestamp(t, updated.Spec.AcquireTime)
 	assertMicrosecondKubeTimestamp(t, updated.Spec.RenewTime)
@@ -667,12 +610,7 @@ func builderTestKubeNode(name, hostname string, policy BuilderPodPolicy) builder
 }
 
 func builderTestNodeSummary(filesystemAvailable string) builderKubeNodeSummary {
-	return builderKubeNodeSummary{
-		Node: builderKubeSummaryNode{
-			Memory: builderKubeSummaryMem{WorkingSetBytes: builderUint64Ptr(uint64(parseBuilderBytes("1Gi")))},
-			FS:     builderKubeSummaryFS{AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes(filesystemAvailable))), CapacityBytes: builderUint64Ptr(uint64(parseBuilderBytes("30Gi")))},
-		},
-	}
+	return builderKubeNodeSummary{Node: builderKubeSummaryNode{Memory: builderKubeSummaryMem{WorkingSetBytes: builderUint64Ptr(uint64(parseBuilderBytes("1Gi")))}, FS: builderKubeSummaryFS{AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes(filesystemAvailable))), CapacityBytes: builderUint64Ptr(uint64(parseBuilderBytes("30Gi")))}}}
 }
 
 func builderTestNodeWithFS(name, hostname string, policy BuilderPodPolicy, cpu, memory, ephemeral, filesystemAvailable, usedCPU, usedMemory, usedEphemeral string) builderNodeSnapshot {

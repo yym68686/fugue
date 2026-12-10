@@ -39,9 +39,7 @@ func TestLogSpoolAcknowledgesDurableFIFOAndReplaysAfterRestart(t *testing.T) {
 	defer spool.close()
 	receipt, payload, err := spool.head()
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(payload, first)), "first durable batch: %q %v", payload, err)
-	if err := spool.ack("another-batch.batch"); !errors.Is(err, errLogSpoolReceipt) {
-		t.Fatalf("wrong receipt advanced journal: %v", err)
-	}
+	testkit.ErrIs(t, spool.ack("another-batch.batch"), errLogSpoolReceipt, "wrong receipt advanced journal")
 	mustNoErr(t, spool.ack(receipt))
 	receipt, payload, err = spool.head()
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(payload, second)), "second durable batch: %q %v", payload, err)
@@ -59,9 +57,7 @@ func TestLogSpoolFullNeverEvictsAndAcknowledgementReleasesExactCapacity(t *testi
 	defer spool.close()
 	mustNoErr(t, spool.append(payload))
 	mustNoErr(t, spool.append(payload))
-	if err := spool.append(payload); !errors.Is(err, errLogSpoolFull) {
-		t.Fatalf("full spool did not apply backpressure: %v", err)
-	}
+	testkit.ErrIs(t, spool.append(payload), errLogSpoolFull, "full spool did not apply backpressure")
 	head, _ := testkit.Must2(spool.head())(t)
 	mustNoErr(t, spool.ack(head))
 	mustNoErr(t, spool.append(payload))
@@ -117,9 +113,7 @@ func TestLogSpoolRejectsInvalidPayloadAndByteBudget(t *testing.T) {
 	spool := testkit.Must(openLogSpool(dir, logSpoolFrameOverhead+4))(t)
 	defer spool.close()
 	testkit.Require(t, spool.append([]byte("not JSON")) != nil, "invalid JSON entered the durable queue")
-	if err := spool.append([]byte(`{"line":"long"}`)); !errors.Is(err, errLogSpoolFull) {
-		t.Fatalf("byte cap was not enforced: %v", err)
-	}
+	testkit.ErrIs(t, spool.append([]byte(`{"line":"long"}`)), errLogSpoolFull, "byte cap was not enforced")
 	testkit.Require(t, !(len(spool.batch) != 0 || spool.bytes != 0), "rejected batch changed the spool frontier")
 }
 
@@ -157,9 +151,7 @@ func TestDrainOnlyDoesNotCreateMissingJournal(t *testing.T) {
 	if err := p.acquireLogSpool(); err == nil || p.logSpool.Load() != nil {
 		t.Fatal("drain-only mode acquired a missing journal")
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("drain-only mode created a missing journal: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(os.Stat(path)), os.ErrNotExist, "drain-only mode created a missing journal")
 }
 
 func TestLogSpoolFencedCollectorReleasesJournalToSuccessor(t *testing.T) {

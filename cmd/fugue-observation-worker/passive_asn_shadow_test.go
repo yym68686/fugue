@@ -100,9 +100,7 @@ func TestPassiveASNShadowEnrollmentStatusDoesNotRequireDataGrants(t *testing.T) 
 	testkit.Requiref(t, !(checks != 1 || state.status != "input_unavailable" || !state.credentialUsable || state.credentialCheckedAt != now.Unix()), "missing data privilege obscured independent enrollment: %+v", state)
 	var out strings.Builder
 	writePassiveShadowMetrics(&out, &state)
-	testkit.Requiref(t, !(!strings.Contains(out.String(), "fugue_passive_asn_shadow_credential_usable 1.000000\n") ||
-		!strings.Contains(out.String(), fmt.Sprintf("fugue_passive_asn_shadow_credential_checked_timestamp_seconds %d.000000\n", now.Unix())) ||
-		strings.Contains(out.String(), "grant absent")), "incorrect or unsafe enrollment metrics: %s", out.String())
+	testkit.Requiref(t, !(!strings.Contains(out.String(), "fugue_passive_asn_shadow_credential_usable 1.000000\n") || !strings.Contains(out.String(), fmt.Sprintf("fugue_passive_asn_shadow_credential_checked_timestamp_seconds %d.000000\n", now.Unix())) || strings.Contains(out.String(), "grant absent")), "incorrect or unsafe enrollment metrics: %s", out.String())
 }
 
 func TestPassiveASNEnrollmentOnlyDoesNotRequireAnyDataPorts(t *testing.T) {
@@ -202,16 +200,12 @@ func TestPassiveASNShadowBoundsConcurrentReads(t *testing.T) {
 
 func TestPassiveASNShadowClassifiesAlignedClosedWindowsWithoutWriting(t *testing.T) {
 	observed := time.Date(2026, 12, 3, 0, 20, 0, 0, time.UTC)
-	inputs := observationstorage.PassiveASNInputs{Owner: observationstorage.PassiveASNAPIWriter,
-		Nodes:    []evidence.RouteNode{shadowRoute(observed, "private-front-a"), shadowRoute(observed, "private-front-b")},
-		Mappings: []platformconfig.DNSClientPolicy{{NodeID: "private-dns", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "AS15169"}}}},
-	}
+	inputs := observationstorage.PassiveASNInputs{Owner: observationstorage.PassiveASNAPIWriter, Nodes: []evidence.RouteNode{shadowRoute(observed, "private-front-a"), shadowRoute(observed, "private-front-b")}, Mappings: []platformconfig.DNSClientPolicy{{NodeID: "private-dns", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "AS15169"}}}}}
 	inputs.Nodes[1].IPv4 = "192.0.2.11"
 	windows := evidence.ClosedWindows{CurrentEnd: observed, PriorEnd: observed.Add(-30 * time.Minute)}
 	identities := map[string]edgequality.PassiveEdgeIdentity{}
 	for i, node := range inputs.Nodes {
-		identities[node.ID] = edgequality.PassiveEdgeIdentity{GroupID: node.GroupID, IPv4: node.IPv4, Bundle: node.RouteBundleVersion,
-			Front: &edgequality.PassiveFrontIdentity{ProcessStartedAt: observed.Add(-time.Hour), IPv4: node.IPv4, Backend: model.EdgeClientNetworkBackend{PodUID: node.ID, PodVersion: "17"}}}
+		identities[node.ID] = edgequality.PassiveEdgeIdentity{GroupID: node.GroupID, IPv4: node.IPv4, Bundle: node.RouteBundleVersion, Front: &edgequality.PassiveFrontIdentity{ProcessStartedAt: observed.Add(-time.Hour), IPv4: node.IPv4, Backend: model.EdgeClientNetworkBackend{PodUID: node.ID, PodVersion: "17"}}}
 		for bucket := 1; bucket <= 3; bucket++ {
 			for c := range 3 {
 				at := observed.Add(-time.Duration(bucket) * 5 * time.Minute).Add(time.Second)

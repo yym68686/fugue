@@ -38,9 +38,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 			s = platformStatePostgresFixture(t)
 			testkit.Require(t, historyPhase(t, s) == "capability", "producer business guard fixture must exercise the capability phase")
 			configureTestPlatformArtifactSigning(s)
-			if _, err := s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=false WHERE scope_key IN ('global','platform-config-producer')`); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=false WHERE scope_key IN ('global','platform-config-producer')`)))
 			since := time.Now().UTC()
 			principal := model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: platformproducer.Actor, Scopes: map[string]struct{}{"platform.admin": {}}}
 			var static, dnsInput model.PlatformArtifact
@@ -138,9 +136,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: gen, Scope: "global"}, Policy: platformconfig.PolicySnapshot{Generation: gen, Scope: "global"}})
 			mustNoErr(t, err)
 			prepareCompiledInputPin(t, s, compiled)
-			if _, _, err := s.EnsurePlatformArtifact(compiled.PolicyArtifact); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err2(s.EnsurePlatformArtifact(compiled.PolicyArtifact)))
 			ids := []string{}
 			for i, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 				if scenario == "member lineage" && i == 1 {
@@ -185,27 +181,17 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				if scope == platformproducer.Scope {
 					key = platformsafety.ReleaseLaneKey(model.PlatformArtifactKindPolicySnapshot, scope, "shadow")
 				}
-				if _, err := s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, key); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, key)))
 			}
 			switch scenario {
 			case "dns invalidated":
-				if _, err := s.ValidatePlatformArtifact(dnsInput.ID, []model.PlatformArtifactValidationResult{{Name: "invalid", Pass: false, Severity: model.RobustnessSeverityBlockPublish}}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact(dnsInput.ID, []model.PlatformArtifactValidationResult{{Name: "invalid", Pass: false, Severity: model.RobustnessSeverityBlockPublish}})))
 			case "dns tampered":
-				if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json || '{"tampered":true}'::jsonb WHERE id=$1`, dnsInput.ID); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json || '{"tampered":true}'::jsonb WHERE id=$1`, dnsInput.ID)))
 			case "static revoked validation":
-				if _, err := s.ValidatePlatformArtifact(static.ID, []model.PlatformArtifactValidationResult{{Name: "invalidated", Pass: false, Severity: model.RobustnessSeverityBlockPublish}}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact(static.ID, []model.PlatformArtifactValidationResult{{Name: "invalidated", Pass: false, Severity: model.RobustnessSeverityBlockPublish}})))
 			case "static tampered":
-				if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json || '{"tampered":true}'::jsonb WHERE id=$1`, static.ID); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json || '{"tampered":true}'::jsonb WHERE id=$1`, static.ID)))
 			case "paused":
 				makePolicy("paused")
 			case "superseded":
@@ -215,13 +201,9 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 			case "target frozen":
 				freeze("global")
 			case "target changed":
-				if _, _, _, _, err := s.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: model.NewID("manual-replacement")}, principal); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err4(s.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: model.NewID("manual-replacement")}, principal)))
 			case "tampered member":
-				if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json || '{"tampered":true}'::jsonb WHERE id=$1`, ids[1]); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json || '{"tampered":true}'::jsonb WHERE id=$1`, ids[1])))
 			case "wrong actor":
 				principal.ActorID = "another-producer"
 			}
@@ -309,9 +291,7 @@ func testProducerPublicationSessionReplacement(t *testing.T, s *Store, parent mo
 	}
 	otherScope := platformproducer.Scope + ":cell-other"
 	if held, err := s.WithPlatformProducerScope(ctx, otherScope, func(wrong context.Context, _ func() error) error {
-		if _, err := publish(wrong); !errors.Is(err, ErrConflict) {
-			t.Fatalf("wrong-scope lock permitted publication: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(publish(wrong)), ErrConflict, "wrong-scope lock permitted publication")
 		return nil
 	}); !held || err != nil {
 		t.Fatalf("wrong-scope test election failed: held=%t err=%v", held, err)

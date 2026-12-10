@@ -20,11 +20,7 @@ func (f containerStatusFunc) ContainerStatus(ctx context.Context, req *cri.Conta
 
 func TestObserveCRIMountRejectsUnprovenRuntimeMount(t *testing.T) {
 	id := strings.Repeat("a", 64)
-	admission := VolumeAdmission{
-		Target:  Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod-uid", ContainerID: "containerd://" + id, ContainerName: "app"},
-		MountID: "business-data", PodName: "pod", VolumeID: "bound-pv-uid", ContainerPath: "/data",
-		VolumeName: "bound-pv", CSIDriver: "volume.example", VolumeHandle: "fixture/handle",
-	}
+	admission := VolumeAdmission{Target: Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod-uid", ContainerID: "containerd://" + id, ContainerName: "app"}, MountID: "business-data", PodName: "pod", VolumeID: "bound-pv-uid", ContainerPath: "/data", VolumeName: "bound-pv", CSIDriver: "volume.example", VolumeHandle: "fixture/handle"}
 	for _, tc := range []struct {
 		name   string
 		change func(*cri.ContainerStatus)
@@ -49,11 +45,7 @@ func TestObserveCRIMountRejectsUnprovenRuntimeMount(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status := &cri.ContainerStatus{Id: id, State: cri.ContainerState_CONTAINER_RUNNING,
-				Metadata: &cri.ContainerMetadata{Name: "app"},
-				Labels:   map[string]string{"io.kubernetes.pod.uid": "pod-uid", "io.kubernetes.pod.namespace": "ns", "io.kubernetes.pod.name": "pod"},
-				Mounts:   []*cri.Mount{{ContainerPath: "/data", HostPath: "/volumes/data"}, {ContainerPath: "/data-sibling", HostPath: "/volumes/sibling"}},
-			}
+			status := &cri.ContainerStatus{Id: id, State: cri.ContainerState_CONTAINER_RUNNING, Metadata: &cri.ContainerMetadata{Name: "app"}, Labels: map[string]string{"io.kubernetes.pod.uid": "pod-uid", "io.kubernetes.pod.namespace": "ns", "io.kubernetes.pod.name": "pod"}, Mounts: []*cri.Mount{{ContainerPath: "/data", HostPath: "/volumes/data"}, {ContainerPath: "/data-sibling", HostPath: "/volumes/sibling"}}}
 			if tc.change != nil {
 				tc.change(status)
 			}

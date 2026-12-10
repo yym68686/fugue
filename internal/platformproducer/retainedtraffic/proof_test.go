@@ -64,12 +64,7 @@ func TestReadBoundRechecksPredecessorAfterCompleteProof(t *testing.T) {
 			}
 			check := func(_ context.Context, got []store.PlatformInputReadSelection) error {
 				steps = append(steps, "proof")
-				want := []store.PlatformInputReadSelection{
-					{ArtifactID: "parent", ContentHash: "parent-hash", ReleaseID: "release", LKGKind: "release_set", LKGScope: "global", LKG: &first.LKG},
-					{ArtifactID: "route", ContentHash: "route-hash"},
-					{ArtifactID: "intent", ContentHash: "intent-hash"},
-					{ArtifactID: "policy", ContentHash: "policy-hash"},
-				}
+				want := []store.PlatformInputReadSelection{{ArtifactID: "parent", ContentHash: "parent-hash", ReleaseID: "release", LKGKind: "release_set", LKGScope: "global", LKG: &first.LKG}, {ArtifactID: "route", ContentHash: "route-hash"}, {ArtifactID: "intent", ContentHash: "intent-hash"}, {ArtifactID: "policy", ContentHash: "policy-hash"}}
 				testkit.Requiref(t, reflect.DeepEqual(got, want), "input selection = %+v, want %+v", got, want)
 				return tc.proofErr
 			}

@@ -21,8 +21,7 @@ func TestAPIandContendedWorkerDoNotClaim(t *testing.T) {
 			defer db.Close()
 			mock.ExpectQuery(ownerQuery).WillReturnRows(sqlmock.NewRows([]string{"owner"}).AddRow(owner))
 			if owner == "worker" {
-				mock.ExpectQuery(lockQuery).WithArgs(maintenanceLock).
-					WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(false))
+				mock.ExpectQuery(lockQuery).WithArgs(maintenanceLock).WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(false))
 			}
 			ran, err := RunTransferExpiryPass(t.Context(), db, func(context.Context, TransferClaim) (TransferExpiryEvidence, error) {
 				t.Fatal("callback ran without owner and fence")
@@ -55,14 +54,10 @@ func TestTransferExpiryCompletesOnlyExactClaim(t *testing.T) {
 			testkit.NoErr(t, err)
 			defer db.Close()
 			mock.ExpectQuery(ownerQuery).WillReturnRows(sqlmock.NewRows([]string{"owner"}).AddRow("worker"))
-			mock.ExpectQuery(lockQuery).WithArgs(maintenanceLock).
-				WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(true))
-			mock.ExpectQuery(claimQuery).WithArgs(sqlmock.AnyArg()).
-				WillReturnRows(sqlmock.NewRows([]string{"claim"}).AddRow(raw))
-			mock.ExpectQuery(finishQuery).WithArgs(jobID, now, token, tc.status, tc.message, `{"transfer_ids":[],"idle_days":30,"preview":true,"retired":0}`).
-				WillReturnRows(sqlmock.NewRows([]string{"accepted"}).AddRow(tc.accepted))
-			mock.ExpectQuery(unlockQuery).WithArgs(maintenanceLock).
-				WillReturnRows(sqlmock.NewRows([]string{"released"}).AddRow(true))
+			mock.ExpectQuery(lockQuery).WithArgs(maintenanceLock).WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(true))
+			mock.ExpectQuery(claimQuery).WithArgs(sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"claim"}).AddRow(raw))
+			mock.ExpectQuery(finishQuery).WithArgs(jobID, now, token, tc.status, tc.message, `{"transfer_ids":[],"idle_days":30,"preview":true,"retired":0}`).WillReturnRows(sqlmock.NewRows([]string{"accepted"}).AddRow(tc.accepted))
+			mock.ExpectQuery(unlockQuery).WithArgs(maintenanceLock).WillReturnRows(sqlmock.NewRows([]string{"released"}).AddRow(true))
 			ran, err := RunTransferExpiryPass(t.Context(), db, func(_ context.Context, claim TransferClaim) (TransferExpiryEvidence, error) {
 				if claim.Job.ID != jobID || claim.Job.Execute || claim.conn == nil || claim.token != token {
 					t.Fatalf("callback received wrong claim: id=%s, execute=%v", claim.Job.ID, claim.Job.Execute)

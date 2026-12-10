@@ -143,8 +143,6 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 		}()
 	}
 	for i := 0; i < cap(errors); i++ {
-		if err := <-errors; err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, <-errors)
 	}
 }

@@ -49,9 +49,7 @@ func TestSyncRetriesFailedWritesAndDeduplicatesConcurrentInventory(t *testing.T)
 	var pending sync.WaitGroup
 	for i := 0; i < 12; i++ {
 		pending.Go(func() {
-			if err := syncer.Apply([]Node{two, one, {RuntimeID: "runtime_dedicated", CountryCode: "de"}}, writer); err != nil {
-				t.Errorf("retry write: %v", err)
-			}
+			testkit.CheckNoErr(t, syncer.Apply([]Node{two, one, {RuntimeID: "runtime_dedicated", CountryCode: "de"}}, writer), "retry write")
 		})
 	}
 	pending.Wait()

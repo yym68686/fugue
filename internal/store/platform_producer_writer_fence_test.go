@@ -38,9 +38,7 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 		role := quotePostgresIntegrationIdentifier(t, name)
 		exec(`CREATE ROLE ` + role + ` LOGIN NOSUPERUSER NOCREATEROLE NOINHERIT PASSWORD '` + routeHandoffFixturePassword + "'")
 		t.Cleanup(func() {
-			if _, err := admin.ExecContext(context.Background(), `DROP OWNED BY `+role+`; DROP ROLE `+role); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(admin.ExecContext(context.Background(), `DROP OWNED BY `+role+`; DROP ROLE `+role)))
 		})
 	}
 	mustNoErr(t, schemamigrate.MigratePlatformRecoveryStandby(ctx, address))
@@ -97,9 +95,7 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 			return err
 		}
 		roll("offline-recovery", "api", "guardian", "a", 1, result(2))
-		if err := check(); !errors.Is(err, writerfence.ErrNotAdmitted) {
-			t.Fatalf("old session still elected after transfer: %v", err)
-		}
+		testkit.ErrIs(t, check(), writerfence.ErrNotAdmitted, "old session still elected after transfer")
 		if ok, err := write(api, context.WithoutCancel(old), "claimed", "stale"); ok || !errors.Is(err, writerfence.ErrNotAdmitted) {
 			t.Fatalf("old session wrote after transfer = %t, %v", ok, err)
 		}

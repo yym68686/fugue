@@ -38,9 +38,7 @@ func hotInventoryTestDatabase(t *testing.T) (*sql.DB, string, string) {
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
 	testkit.NoErr(t, testkit.Err(base.Exec("CREATE SCHEMA "+quoted)))
 	t.Cleanup(func() {
-		if _, err := base.Exec("DROP SCHEMA " + quoted + " CASCADE"); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(base.Exec("DROP SCHEMA "+quoted+" CASCADE")))
 	})
 	address := postgresIntegrationURLWithSearchPath(t, dsn, schema)
 	db := testkit.Must(sql.Open("pgx", address))(t)
@@ -398,9 +396,7 @@ func TestHotInventoryPostgresWorksWithReadOnlyOrdinaryRole(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(db.Exec("CREATE ROLE "+quotedRole+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'")))
 	t.Cleanup(func() {
 		for _, statement := range []string{"DROP OWNED BY " + quotedRole, "DROP ROLE " + quotedRole} {
-			if _, err := db.Exec(statement); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(db.Exec(statement)))
 		}
 	})
 	testkit.NoErr(t, testkit.Err(db.Exec("GRANT USAGE ON SCHEMA "+quotedSchema+" TO "+quotedRole+"; GRANT SELECT ON ALL TABLES IN SCHEMA "+quotedSchema+" TO "+quotedRole)))

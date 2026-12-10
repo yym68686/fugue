@@ -1,7 +1,6 @@
 package automation
 
 import (
-	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -50,9 +49,7 @@ func TestEvaluatePolicyDisabledAndInsufficientEvidenceDoNotCreateIntent(t *testi
 	result, err := EvaluatePolicy(disabled)
 	testkit.NoErrf(t, err, "evaluate disabled policy: %v", err)
 	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction || !reflect.DeepEqual(result.Decision.ReasonCodes, []string{"policy.disabled"})), "disabled policy unexpectedly matched: %+v", result.Decision)
-	if _, err := NewObservedActionIntent(disabled.Policy, result); !errors.Is(err, ErrInvalidEvaluation) {
-		t.Fatalf("disabled policy created intent: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(NewObservedActionIntent(disabled.Policy, result)), ErrInvalidEvaluation, "disabled policy created intent")
 	insufficient := evaluationFixture(now)
 	insufficient.Policy.Rules[0].Trigger.MinimumSamples = 4
 	insufficient.Policy.Rules[0].Trigger.MinimumFailureDomains = 2
@@ -73,19 +70,13 @@ func TestEvaluatePolicyAcceptsTrustedControlLoopNoDataAndRejectsTrustConfusion(t
 	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction || result.Decision.MatchingSamples != 0 || !reflect.DeepEqual(result.Decision.ReasonCodes, []string{"trigger.minimum_failure_domains", "trigger.minimum_samples"})), "empty trusted evidence did not fail closed: %+v", result.Decision)
 	untrustedControlLoop := controlLoop
 	untrustedControlLoop.Evidence.Trusted = false
-	if _, err := EvaluatePolicy(untrustedControlLoop); !errors.Is(err, ErrInvalidEvaluation) {
-		t.Fatalf("untrusted control-loop evidence was accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(EvaluatePolicy(untrustedControlLoop)), ErrInvalidEvaluation, "untrusted control-loop evidence was accepted")
 	trustedReplay := evaluationFixture(now)
 	trustedReplay.Evidence.Trusted = true
-	if _, err := EvaluatePolicy(trustedReplay); !errors.Is(err, ErrInvalidEvaluation) {
-		t.Fatalf("trusted admin replay evidence was accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(EvaluatePolicy(trustedReplay)), ErrInvalidEvaluation, "trusted admin replay evidence was accepted")
 	emptyReplay := evaluationFixture(now)
 	emptyReplay.Evidence.RequestOutcomes = nil
-	if _, err := EvaluatePolicy(emptyReplay); !errors.Is(err, ErrInvalidEvaluation) {
-		t.Fatalf("empty admin replay evidence was accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(EvaluatePolicy(emptyReplay)), ErrInvalidEvaluation, "empty admin replay evidence was accepted")
 }
 
 func TestEvaluationEvidenceHashIsOrderAndAggregationStable(t *testing.T) {
@@ -139,9 +130,7 @@ func TestEvaluatePolicyRejectsMalformedOrFutureEvidence(t *testing.T) {
 			t.Parallel()
 			input := evaluationFixture(now)
 			test.mutate(&input)
-			if _, err := EvaluatePolicy(input); !errors.Is(err, ErrInvalidEvaluation) {
-				t.Fatalf("expected invalid evaluation, got %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(EvaluatePolicy(input)), ErrInvalidEvaluation, "expected invalid evaluation")
 		})
 	}
 }
@@ -198,9 +187,7 @@ func TestNormalizeObservedIntentRejectsTrustMutationAndIdentityTampering(t *test
 			candidate.Decision = cloneEvaluationDecision(intent.Decision)
 			candidate.RuleSnapshot = cloneAutomationRule(intent.RuleSnapshot)
 			test.mutate(&candidate)
-			if _, err := NormalizeObservedIntent(candidate); !errors.Is(err, ErrInvalidEvaluation) {
-				t.Fatalf("expected tampered intent rejection, got %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(NormalizeObservedIntent(candidate)), ErrInvalidEvaluation, "expected tampered intent rejection")
 		})
 	}
 }

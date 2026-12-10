@@ -69,9 +69,7 @@ print(activation_sql(provision, uid))
 	}
 	testkit.NoErr(t, apply(installationSQL))
 	defer func() {
-		if _, err := admin.Exec(`DROP OWNED BY fugue_backup_inventory_worker; DROP ROLE fugue_backup_inventory_worker;`); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(admin.Exec(`DROP OWNED BY fugue_backup_inventory_worker; DROP ROLE fugue_backup_inventory_worker;`)))
 	}()
 	testkit.NoErr(t, apply(installationSQL))
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32))

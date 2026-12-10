@@ -213,9 +213,7 @@ func TestPGCreateScheduledBackupRunRechecksPolicyDueUnderLock(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)SELECT .* FROM fugue_backup_policies WHERE id = \$1 FOR UPDATE`).WithArgs(policy.ID).WillReturnRows(backupSchedulePolicyRows(policy))
 	mock.ExpectRollback()
-	if _, err := s.CreateBackupRun(run); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected scheduled run with future next_run_at to conflict, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateBackupRun(run)), ErrConflict, "expected scheduled run with future next_run_at to conflict")
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -252,9 +250,7 @@ func TestPGClaimBackupRunIsAtomicAndDueAware(t *testing.T) {
 		expectPGDatabaseMutationForBackup(mock, target.AppID, target.ServiceName, "")
 		mock.ExpectQuery(`(?s)UPDATE fugue_backup_runs.*WHERE id = \$1 AND status = 'pending' AND \(next_retry_at IS NULL OR next_retry_at <= \$4\).*RETURNING`).WithArgs("backup_run_claimed", "worker-b", now.Add(leaseTTL), now).WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
 		mock.ExpectRollback()
-		if _, err := s.ClaimBackupRun("backup_run_claimed", "worker-b", now, leaseTTL); !errors.Is(err, ErrConflict) {
-			t.Fatalf("expected losing claimant to receive conflict, got %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(s.ClaimBackupRun("backup_run_claimed", "worker-b", now, leaseTTL)), ErrConflict, "expected losing claimant to receive conflict")
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 }
@@ -267,9 +263,7 @@ func TestPGCreateDatabaseBackupRunLocksAppAndRejectsActiveSuspend(t *testing.T) 
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM fugue_apps WHERE id = $1 FOR UPDATE`)).WithArgs(run.AppID).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(run.AppID))
 	expectPGDatabaseMutationForBackup(mock, run.AppID, run.Target.ServiceName, model.OperationTypeDatabaseSuspend)
 	mock.ExpectRollback()
-	if _, err := s.CreateBackupRun(run); !errors.Is(err, ErrManagedPostgresSuspendBackupConflict) {
-		t.Fatalf("expected active suspend to reject backup create under app lock, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateBackupRun(run)), ErrManagedPostgresSuspendBackupConflict, "expected active suspend to reject backup create under app lock")
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -305,9 +299,7 @@ func TestPGClaimDatabaseBackupRunPersistsTerminalFailureDuringSuspend(t *testing
 	expectCandidateAndSuspend()
 	mock.ExpectQuery(`(?s)UPDATE fugue_backup_runs.*SET status = \$2.*WHERE id = \$1.*AND status = \$6.*RETURNING`).WithArgs(pending.ID, model.BackupRunStatusFailed, ManagedPostgresSuspendBackupConflictCode, ManagedPostgresSuspendBackupConflictMessage, now, model.BackupRunStatusPending).WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
 	mock.ExpectRollback()
-	if _, err := s.ClaimBackupRun(pending.ID, "second-worker", now, 2*time.Minute); !errors.Is(err, ErrConflict) {
-		t.Fatalf("terminal failed run must not be claimable again, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.ClaimBackupRun(pending.ID, "second-worker", now, 2*time.Minute)), ErrConflict, "terminal failed run must not be claimable again")
 	assertBackupSchedulePGExpectations(t, mock)
 }
 
@@ -357,9 +349,7 @@ func TestPGBackupRunHeartbeatAndFinishAreLeaseFenced(t *testing.T) {
 	expectAPIBackupExecutionOwner(mock)
 	mock.ExpectQuery(finishPattern).WithArgs(run.ID, "worker-stale", finish.Status, finishedAt, finish.BytesWritten, finish.ArtifactCount, "", "").WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
 	mock.ExpectRollback()
-	if _, err := s.FinishBackupRun(run.ID, "worker-stale", finish); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected stale finish to conflict, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.FinishBackupRun(run.ID, "worker-stale", finish)), ErrConflict, "expected stale finish to conflict")
 	finishedRun := run
 	finishedRun.Status = model.BackupRunStatusSucceeded
 	finishedRun.LockedUntil = nil
@@ -414,9 +404,7 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 		expectBackupRecoveryAttemptLock(mock, observed.ID)
 		mock.ExpectQuery(recoveryPattern).WithArgs(observed.ID, observed.Status, observed.LeaseOwner, observed.UpdatedAt, staleLock, staleHeartbeat, nil, recoveredAt, backupRunLostErrorCode, backupRunLostErrorMessage).WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
 		mock.ExpectRollback()
-		if _, err := s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute); !errors.Is(err, ErrConflict) {
-			t.Fatalf("expected heartbeat race to conflict, got %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute)), ErrConflict, "expected heartbeat race to conflict")
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 	t.Run("pending claim after scan causes conflict", func(t *testing.T) {
@@ -428,9 +416,7 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 		expectBackupRecoveryAttemptLock(mock, observed.ID)
 		mock.ExpectQuery(recoveryPattern).WithArgs(observed.ID, observed.Status, "", observed.UpdatedAt, nil, nil, nil, recoveredAt, backupRunLostErrorCode, backupRunLostErrorMessage).WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
 		mock.ExpectRollback()
-		if _, err := s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute); !errors.Is(err, ErrConflict) {
-			t.Fatalf("expected pending claim race to conflict, got %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute)), ErrConflict, "expected pending claim race to conflict")
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 }
@@ -456,9 +442,7 @@ func TestPGCreateBackupArtifactForRunFencesLeaseInTransaction(t *testing.T) {
 		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectQuery(`(?s)SELECT policy_id.*FROM fugue_backup_runs.*WHERE id = \$1 AND status = 'running' AND lease_owner = \$2 AND locked_until IS NOT NULL AND locked_until >= \$3.*FOR UPDATE`).WithArgs(artifact.RunID, "worker-stale", sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"policy_id"}))
 		mock.ExpectRollback()
-		if _, err := s.CreateBackupArtifactForRun(artifact, "worker-stale"); !errors.Is(err, ErrConflict) {
-			t.Fatalf("expected stale artifact owner to conflict, got %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(s.CreateBackupArtifactForRun(artifact, "worker-stale")), ErrConflict, "expected stale artifact owner to conflict")
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 }
@@ -490,9 +474,7 @@ func TestPGSetBackupPolicyEnabledInvalidScheduleKillSwitch(t *testing.T) {
 		policy.Schedule = "not cron"
 		policy.NextRunAt = nil
 		expectGetBackupSchedulePolicy(mock, policy)
-		if _, err := s.SetBackupPolicyEnabled(policy.ID, "", true, true, ""); !errors.Is(err, ErrInvalidInput) {
-			t.Fatalf("expected invalid enable to return ErrInvalidInput, got %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(s.SetBackupPolicyEnabled(policy.ID, "", true, true, "")), ErrInvalidInput, "expected invalid enable to return ErrInvalidInput")
 		assertBackupSchedulePGExpectations(t, mock)
 	})
 	t.Run("disable remains a kill switch", func(t *testing.T) {

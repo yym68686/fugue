@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"testing"
 
@@ -92,9 +91,7 @@ func TestPatchAppRouteUpdatesHostnameAndIsIdempotent(t *testing.T) {
 	testkit.Requiref(t, !(!patchResponse.Availability.Valid || !patchResponse.Availability.Available), "expected patched hostname availability to be valid and available, got %+v", patchResponse.Availability)
 	found := testkit.Must(s.GetAppByHostname("fresh-name.apps.example.com"))(t)
 	testkit.Requiref(t, found.ID == app.ID, "expected patched hostname to resolve to app %s, got %s", app.ID, found.ID)
-	if _, err := s.GetAppByHostname("demo.apps.example.com"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("expected previous hostname to be released, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.GetAppByHostname("demo.apps.example.com")), store.ErrNotFound, "expected previous hostname to be released")
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/route", apiKey, map[string]any{"hostname": "fresh-name.apps.example.com"})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)

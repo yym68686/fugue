@@ -86,12 +86,8 @@ func TestQueueOOMAppMemoryLimitResizeDeduplicatesEventAcrossServers(t *testing.T
 	duplicate := operations[0]
 	desired := *duplicate.DesiredSpec.Resources
 	testkit.Requiref(t, !(duplicate.Type != model.OperationTypeAppMemoryLimitResize || desired.MemoryLimitMebibytes != 768 || desired.MemoryMebibytes != 512 || desired.CPUMilliCores != 500), "operation changed more than the limit: %s %+v", duplicate.Type, desired)
-	if _, err := stateStore.CreateOperation(duplicate); !errors.Is(err, store.ErrInvalidInput) {
-		t.Fatalf("generic operation writer accepted OOM actor, got %v", err)
-	}
-	if _, err := stateStore.EnqueueOOMAppMemoryLimitResize(app, duplicate.RequestedByID); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("expected durable event fingerprint conflict through scoped admission, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(stateStore.CreateOperation(duplicate)), store.ErrInvalidInput, "generic operation writer accepted OOM actor")
+	testkit.ErrIs(t, testkit.Err(stateStore.EnqueueOOMAppMemoryLimitResize(app, duplicate.RequestedByID)), store.ErrConflict, "expected durable event fingerprint conflict through scoped admission")
 }
 
 func TestLatestAppOOMLimitEventRequiresHealthyMainContainerAndExactTime(t *testing.T) {

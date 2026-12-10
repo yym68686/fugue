@@ -2,6 +2,7 @@ package platformconfig
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/model"
@@ -59,7 +60,5 @@ func TestValidateAppVersionRouteEdit(t *testing.T) {
 	}
 	second := stable
 	second.PathPrefix = "/api"
-	if err := ValidateAppVersionRouteEdit("tenant", "app", "local", "next", []CompiledRoute{stable, second}, []CompiledRoute{canary, canary}); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
-		t.Fatalf("duplicate paths omitted one route: %v", err)
-	}
+	testkit.ErrIs(t, ValidateAppVersionRouteEdit("tenant", "app", "local", "next", []CompiledRoute{stable, second}, []CompiledRoute{canary, canary}), ErrAppVersionChangeNotIsolated, "duplicate paths omitted one route")
 }

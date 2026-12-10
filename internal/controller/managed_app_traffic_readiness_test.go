@@ -71,14 +71,7 @@ func trafficReadinessFixture(t *testing.T, stored ...model.App) (model.App, map[
 	slice.Endpoints = []releaseproof.Endpoint{ep}
 	var namespace releaseproof.MetadataEvidence
 	namespace.Metadata.Name, namespace.Metadata.UID = ns, "ns-uid"
-	return app, map[string]any{
-		"/api/v1/namespaces/" + ns:                                            namespace,
-		deploymentAPIPath(ns, dn):                                             dep,
-		"/api/v1/namespaces/" + ns + "/services/" + sn:                        svc,
-		"/api/v1/namespaces/" + ns + "/pods/" + pod.Metadata.Name:             pod,
-		"/apis/apps/v1/namespaces/" + ns + "/replicasets/" + rs.Metadata.Name: rs,
-		"/apis/discovery.k8s.io/v1/namespaces/" + ns + "/endpointslices":      map[string]any{"items": []releaseproof.EndpointSlice{slice}},
-	}
+	return app, map[string]any{"/api/v1/namespaces/" + ns: namespace, deploymentAPIPath(ns, dn): dep, "/api/v1/namespaces/" + ns + "/services/" + sn: svc, "/api/v1/namespaces/" + ns + "/pods/" + pod.Metadata.Name: pod, "/apis/apps/v1/namespaces/" + ns + "/replicasets/" + rs.Metadata.Name: rs, "/apis/discovery.k8s.io/v1/namespaces/" + ns + "/endpointslices": map[string]any{"items": []releaseproof.EndpointSlice{slice}}}
 }
 
 func TestOrdinaryRolloutWaitsForTrafficProofBeforeCompleting(t *testing.T) {

@@ -31,9 +31,7 @@ func TestAppCPUResizePreservesServingStateAndFencesOtherOperations(t *testing.T)
 	op, err := s.CreateAppRequestResizeOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppCPUResize, DesiredSpec: &desired}, app.Spec)
 	mustNoErr(t, err)
 	testkit.Require(t, !(op.DesiredSpec.Image != app.Spec.Image || op.DesiredSpec.Resources.MemoryMebibytes != 128 || len(op.DesiredSpec.Env) != 0), "resize accepted unrelated changes")
-	if _, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("concurrent deploy: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})), ErrConflict, "concurrent deploy")
 	op, claimed, err := s.TryClaimPendingOperation(op.ID)
 	testkit.Require(t, !(err != nil || !claimed), err)
 	if _, err := cancelOperationForTest(s, op, "stop"); !errors.Is(err, ErrConflict) {
@@ -104,9 +102,7 @@ func TestAppCPUResizeSurvivesStaleObservedBaseline(t *testing.T) {
 				}
 				return s.SyncObservedManagedAppBaseline(app.ID, app.Spec, nil)
 			}
-			if _, err := sync(); !errors.Is(err, ErrConflict) {
-				t.Fatalf("active resize accepted observed baseline: %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(sync()), ErrConflict, "active resize accepted observed baseline")
 			op, claimed, err := s.TryClaimPendingOperation(op.ID)
 			testkit.Require(t, !(err != nil || !claimed), err)
 			testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil)))

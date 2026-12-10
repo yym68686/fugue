@@ -116,10 +116,7 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 		// Publish a new immutable snapshot like the production serving loop.
 		// A listener goroutine may still be reading the previous snapshot.
 		next := *parent
-		next.zones = map[string]dnsServingZone{view.Zone: {
-			authority: pc.DNSAuthorityPolicy{Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60},
-			records:   map[string][]dnsServingRecord{name: {{record: rec, plan: base.DNS.Plan, facts: slices.Clone(fs)}}},
-		}}
+		next.zones = map[string]dnsServingZone{view.Zone: {authority: pc.DNSAuthorityPolicy{Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}, records: map[string][]dnsServingRecord{name: {{record: rec, plan: base.DNS.Plan, facts: slices.Clone(fs)}}}}}
 		parent = &next
 		s.platformServing.Store(parent)
 	}

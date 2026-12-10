@@ -57,8 +57,7 @@ func TestExternalPathReadinessConcurrentSharedTarget(t *testing.T) {
 		live.Policy.DNSPlacementMode = DNSPlacementConsumerReadiness
 		live.Policy.DNSReadiness = policy
 		sum := "sha256:" + strings.Repeat("1", 64)
-		ref := PreviousTrafficPublicationReference{ReleaseSetID: "parent", ReleaseSetDigest: sum, ReleaseID: "release", FencingToken: 1,
-			RouteArtifactID: "routes", RouteArtifactDigest: sum, TLSArtifactID: "certs", TLSArtifactDigest: sum, DNSArtifactID: "records", DNSArtifactDigest: sum}
+		ref := PreviousTrafficPublicationReference{ReleaseSetID: "parent", ReleaseSetDigest: sum, ReleaseID: "release", FencingToken: 1, RouteArtifactID: "routes", RouteArtifactDigest: sum, TLSArtifactID: "certs", TLSArtifactDigest: sum, DNSArtifactID: "records", DNSArtifactDigest: sum}
 		offer := func(who ExternalPathTarget, paths []string, desired *DNSReadinessPlan) HostedScopeProposal {
 			t.Helper()
 			shape, members, e := externalPathShape(who, live)
@@ -75,9 +74,7 @@ func TestExternalPathReadinessConcurrentSharedTarget(t *testing.T) {
 			own := func(plan *DNSReadinessPlan) []DNSReadinessProbe {
 				return slices.DeleteFunc(slices.Clone(plan.Probes), func(pr DNSReadinessProbe) bool { return pr.Hostname != who.Hostname })
 			}
-			p := HostedScopeProposal{Schema: ExternalPathProposalSchema, Host: who.Hostname, Base: ref, Before: rows(root), Prepared: rows(root), After: rows(paths),
-				Records: records, Physical: members, Eligible: members, BaseProbes: own(original), HoldProbes: own(original), PathProbes: own(desired),
-				ExternalPath: &ExternalPathAnchor{Target: who, Shape: shape}, Changes: delta.Edits}
+			p := HostedScopeProposal{Schema: ExternalPathProposalSchema, Host: who.Hostname, Base: ref, Before: rows(root), Prepared: rows(root), After: rows(paths), Records: records, Physical: members, Eligible: members, BaseProbes: own(original), HoldProbes: own(original), PathProbes: own(desired), ExternalPath: &ExternalPathAnchor{Target: who, Shape: shape}, Changes: delta.Edits}
 			raw, e := json.Marshal(p)
 			var saved HostedScopeProposal
 			testkit.Require(t, !(e != nil || json.Unmarshal(raw, &saved) != nil), "cannot round-trip offer", e)

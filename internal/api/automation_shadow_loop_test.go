@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -85,9 +84,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 	testkit.Requiref(t, !(err != nil || len(resumed) != 1), "reload completed shadow cursor: %v, %v", resumed, err)
 	afterRestart, _, err := fixture.server.runAutomationShadowLoopOnce(t.Context(), now, resumed)
 	testkit.Requiref(t, !(err != nil || afterRestart.Evaluations != 0 || queryCount != 1), "replacement reprocessed a committed window: summary=%+v queries=%d err=%v", afterRestart, queryCount, err)
-	if _, err := automationshadow.SaveCursor(t.Context(), fixture.server.store, automationShadowLoopCursor{}, nil); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("stale leader replaced the committed automation cursor: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(automationshadow.SaveCursor(t.Context(), fixture.server.store, automationShadowLoopCursor{}, nil)), store.ErrConflict, "stale leader replaced the committed automation cursor")
 	failover, _ := testkit.Must2(fixture.server.runAutomationShadowLoopOnce(context.Background(), now, automationShadowLoopCursor{}))(t)
 	testkit.Requiref(t, !(failover.Evaluations != 1 || failover.Matches != 1 || failover.IntentsCreated != 0 || failover.IntentsReused != 1 || failover.DispatchesCreated != 0 || failover.DispatchesReused != 1 || queryCount != 2), "leader replay was not idempotent: summary=%+v queries=%d", failover, queryCount)
 	intents := testkit.Must(fixture.server.store.ListAutomationActionIntents(automationIntentFilterForTest(policy, fixture.app)))(t)

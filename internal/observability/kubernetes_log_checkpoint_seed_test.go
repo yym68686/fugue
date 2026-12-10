@@ -79,9 +79,7 @@ func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
 	path := filepath.Join(owner.directory, cohortSeedFilename(binding))
 	owner.client = advancingSeedLease{checkpointLeaseAPI: lease, gets: new(int), after: 2}
 	testkit.Require(t, owner.stageCohortSeed(t.Context(), binding) != nil, "published after the release changed during disk staging")
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("failed staging has a visible seed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(os.Stat(path)), os.ErrNotExist, "failed staging has a visible seed")
 	owner.client = lease
 	for range 2 {
 		mustNoErr(t, owner.stageCohortSeed(t.Context(), binding))
@@ -112,15 +110,11 @@ func TestLogCheckpointSeedRequiresDrainedRetainedJournal(t *testing.T) {
 		t.Helper()
 		err := owner.stageDrainedCohortSeed(ctx, binding, dir, budget)
 		testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), want)), "staging should fail with %q: %v", want, err)
-		if _, err := os.Stat(seed); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("rejected staging left a visible seed: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(os.Stat(seed)), os.ErrNotExist, "rejected staging left a visible seed")
 	}
 	assertNoSeed(owner.directory, "original retained journal")
 	assertNoSeed(journal, "verify predecessor journal drain")
-	if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("staging fabricated an empty journal: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(os.Stat(journal)), os.ErrNotExist, "staging fabricated an empty journal")
 	mustNoErr(t, os.Mkdir(journal, 0700))
 	spool, err := openLogSpool(journal, budget)
 	mustNoErr(t, err)

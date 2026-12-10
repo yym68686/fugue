@@ -79,9 +79,7 @@ func TestRetirementReadSlotsReleasedWithoutCachingEvidence(t *testing.T) {
 			release = append(release, unlock)
 		}
 		blocked, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
-		if _, err := acquireReleaseRetirementRead(blocked); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("saturated read slots: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(acquireReleaseRetirementRead(blocked)), context.DeadlineExceeded, "saturated read slots")
 		cancel()
 		for _, unlock := range release {
 			unlock()

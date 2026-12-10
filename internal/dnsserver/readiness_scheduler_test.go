@@ -340,11 +340,7 @@ func TestDNSReadinessBackoffIsConnectionScopedAndAssignmentBound(t *testing.T) {
 }
 
 func TestDNSReadinessRefreshPrioritizesExpiryWithoutStarvingUnobservedOrAgedWork(t *testing.T) {
-	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{
-		{ID: "comfortable", Hostname: "comfortable.example.test", Address: "192.0.2.1"},
-		{ID: "expiring", Hostname: "expiring.example.test", Address: "192.0.2.1"},
-		{ID: "waiting", Hostname: "waiting.example.test", Address: "192.0.2.1"},
-	}}
+	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{{ID: "comfortable", Hostname: "comfortable.example.test", Address: "192.0.2.1"}, {ID: "expiring", Hostname: "expiring.example.test", Address: "192.0.2.1"}, {ID: "waiting", Hostname: "waiting.example.test", Address: "192.0.2.1"}}}
 	policy := &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, MaxConcurrency: 1}
 	for _, scenario := range []string{"expiry", "never observed", "aged"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -384,11 +380,7 @@ func TestDNSReadinessRefreshPrioritizesExpiryWithoutStarvingUnobservedOrAgedWork
 
 func TestDNSReadinessRefreshesProofNearExpiryBeforeUnobservedRoutes(t *testing.T) {
 	started := time.Now().UTC()
-	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{
-		{ID: "unobserved", Hostname: "unobserved.example.test", Address: "192.0.2.1"},
-		{ID: "primary", Hostname: "primary.example.test", Address: "192.0.2.1"},
-		{ID: "comfortable", Hostname: "comfortable.example.test", Address: "192.0.2.1"},
-	}}
+	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{{ID: "unobserved", Hostname: "unobserved.example.test", Address: "192.0.2.1"}, {ID: "primary", Hostname: "primary.example.test", Address: "192.0.2.1"}, {ID: "comfortable", Hostname: "comfortable.example.test", Address: "192.0.2.1"}}}
 	policy := &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, MaxConcurrency: 1}
 	scheduler := &dnsReadinessScheduler{targets: map[string]dnsProbeTargetState{}}
 	scheduler.digest, _ = platformconfig.Digest(struct {

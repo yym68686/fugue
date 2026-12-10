@@ -39,29 +39,21 @@ func TestStaticEdgeRegistrationPostgresLifecycle(t *testing.T) {
 	in := model.StaticEdgeRegistration{TenantID: "owner", ProjectID: "project", Name: "Sample", EdgeID: "edge-one", Transport: "mtls", SigningKeyID: "key", PossessionProofDigest: "sha256:" + strings.Repeat("a", 64)}
 	bad := in
 	bad.ProjectID = "foreign"
-	if _, err := s.CreateStaticEdgeRegistration(bad); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("cross-tenant project accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateStaticEdgeRegistration(bad)), ErrNotFound, "cross-tenant project accepted")
 	created, err := s.CreateStaticEdgeRegistration(in)
 	mustNoErr(t, err)
 	duplicate := in
 	duplicate.Name, duplicate.EdgeID = "sample", "edge-two"
-	if _, err := s.CreateStaticEdgeRegistration(duplicate); !errors.Is(err, ErrConflict) {
-		t.Fatalf("case-insensitive duplicate accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateStaticEdgeRegistration(duplicate)), ErrConflict, "case-insensitive duplicate accepted")
 	updated, err := s.UpdateStaticEdgeRegistrationProof(created.ID, "owner", in.PossessionProofDigest, "key-two", true)
 	testkit.Requiref(t, !(err != nil || updated.Status != model.StaticEdgeStatusReady || updated.LastProofAt == nil), "ready update: %+v %v", updated, err)
-	if _, err := s.UpdateStaticEdgeRegistrationProof(created.ID, "other", in.PossessionProofDigest, "key", true); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("foreign proof accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.UpdateStaticEdgeRegistrationProof(created.ID, "other", in.PossessionProofDigest, "key", true)), ErrNotFound, "foreign proof accepted")
 	// Whichever concurrent writer wins first, revoke is terminal.
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		if _, err := s.RevokeStaticEdgeRegistration(created.ID, "owner", false); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(s.RevokeStaticEdgeRegistration(created.ID, "owner", false)))
 	}()
 	go func() {
 		defer wg.Done()
@@ -70,9 +62,7 @@ func TestStaticEdgeRegistrationPostgresLifecycle(t *testing.T) {
 		}
 	}()
 	wg.Wait()
-	if _, err := s.UpdateStaticEdgeRegistrationProof(created.ID, "owner", in.PossessionProofDigest, "key", true); !errors.Is(err, ErrConflict) {
-		t.Fatalf("revoked proof must conflict: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.UpdateStaticEdgeRegistrationProof(created.ID, "owner", in.PossessionProofDigest, "key", true)), ErrConflict, "revoked proof must conflict")
 	final, err := s.GetStaticEdgeRegistration(created.ID, "owner", false)
 	testkit.Requiref(t, !(err != nil || final.Status != model.StaticEdgeStatusRevoked), "revoke lost: %+v %v", final, err)
 }

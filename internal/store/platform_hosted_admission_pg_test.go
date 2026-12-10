@@ -37,9 +37,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	t.Run("recent refusal is exact and cannot outlive a newer capture", func(t *testing.T) {
 		s := &Store{db: db, databaseURL: "fixture"}
 		source := pc.HostedAddressSource{Publication: base, Authority: pc.HostedProposalAuthority{ExpiresAt: until}}
-		refused := &pc.HostedExternalCompileRefusal{Host: host, TenantID: "tenant", AppID: "app", DesiredPathsDigest: d,
-			Conflict: &pc.ExternalTargetConflict{Target: "shared.example.test", RecordType: "A", Field: "addresses", ExpectedAddresses: 3, CandidateAddresses: 2},
-			Cause:    errors.New("fixture refusal")}
+		refused := &pc.HostedExternalCompileRefusal{Host: host, TenantID: "tenant", AppID: "app", DesiredPathsDigest: d, Conflict: &pc.ExternalTargetConflict{Target: "shared.example.test", RecordType: "A", Field: "addresses", ExpectedAddresses: 3, CandidateAddresses: 2}, Cause: errors.New("fixture refusal")}
 		refs := hostedExternalRefusals(errors.Join(fmt.Errorf("compiled host: %w", refused), errors.New("other")))
 		testkit.Requiref(t, !(len(refs) != 1 || refs[0] != refused), "wrong structured refusals: %+v", refs)
 		at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Second)
@@ -56,9 +54,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 		mustNoErr(t, json.Unmarshal([]byte(raw), &report))
 		_, scope := NormalizePlatformArtifactScope(model.PlatformArtifactScope{ScopeType: "hosted-path", Hostname: host, TenantID: "tenant", AppID: "app"})
 		got := matchingHostedCompileDiagnostic(report, scope, d, observed)
-		testkit.Requiref(t, !(got == nil || got.CandidateAddresses != 2 || got.ExpectedAddresses != 3 ||
-			matchingHostedCompileDiagnostic(report, scope, digest("new paths"), observed) != nil ||
-			matchingHostedCompileDiagnostic(report, "other hostname", d, observed) != nil), "refusal escaped its exact domain intent: %+v", got)
+		testkit.Requiref(t, !(got == nil || got.CandidateAddresses != 2 || got.ExpectedAddresses != 3 || matchingHostedCompileDiagnostic(report, scope, digest("new paths"), observed) != nil || matchingHostedCompileDiagnostic(report, "other hostname", d, observed) != nil), "refusal escaped its exact domain intent: %+v", got)
 		mustNoErr(t, s.rememberHostedExternalRefusals(t.Context(), source, at.Add(time.Millisecond), nil))
 		mustNoErr(t, s.rememberHostedExternalRefusals(t.Context(), source, at, refs))
 		if raw, _ := read(); raw != "" {
@@ -77,8 +73,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	p.Prepared = pc.HostedDispatchRows{Owner: owner, Routes: []model.EdgeRouteIntent{{Hostname: host, PathPrefix: "/", AppID: "app"}}}
 	stage := routeartifact.HostedPhase{Groups: map[string]routeartifact.HostedGroupContent{group: {Routes: []model.EdgeRouteBinding{{Hostname: host, TenantID: "tenant", AppID: "app", EdgeGroupID: group, PathPrefix: "/"}}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{owner}}}, DNS: pc.HostedDNSContent{
 		Withheld: []pc.HostedAddressHold{held},
-		Plan: pc.DNSReadinessPlan{Records: []pc.DNSReadinessRecord{{Hostname: host, Targets: []pc.DNSReadinessTarget{{Family: "A", Address: eligible.Address, ProbeIDs: []string{"root"}}, {Family: "A", Address: peer.Address, ProbeIDs: []string{"peer-root"}}}}},
-			Probes: []pc.DNSReadinessProbe{{ID: "root", Hostname: host, Path: "/"}, {ID: "peer-root", Hostname: host, Path: "/"}}}}}
+		Plan:     pc.DNSReadinessPlan{Records: []pc.DNSReadinessRecord{{Hostname: host, Targets: []pc.DNSReadinessTarget{{Family: "A", Address: eligible.Address, ProbeIDs: []string{"root"}}, {Family: "A", Address: peer.Address, ProbeIDs: []string{"peer-root"}}}}}, Probes: []pc.DNSReadinessProbe{{ID: "root", Hostname: host, Path: "/"}, {ID: "peer-root", Hostname: host, Path: "/"}}}}}
 	for _, dns := range []string{"charlie", "echo"} {
 		stage.DNS.Views = append(stage.DNS.Views, pc.DNSQueryView{NodeID: dns, EdgeGroupID: group, Zone: "example.test", Records: []model.EdgeDNSRecord{{Name: host, Type: "A", TenantID: "tenant", AppID: "app"}}})
 		stage.DNS.Rules = append(stage.DNS.Rules, pc.DNSAnswerRule{NodeID: dns, Hostname: host, Type: "A"})
@@ -193,17 +188,11 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 			testkit.Requiref(t, !(e != nil || got != expected), "draft: got %s, want %s: %v", got, expected, e)
 		}
 		want(pc.HostedProposalSchema)
-		if _, err := tx.Exec(`UPDATE fugue_platform_consumer_instances SET compatibility_capabilities_json=compatibility_capabilities_json::jsonb || jsonb_build_array($1::text) WHERE node_id<>$2`, routeartifact.HostedContinuationCapability, held.EdgeID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_platform_consumer_instances SET compatibility_capabilities_json=compatibility_capabilities_json::jsonb || jsonb_build_array($1::text) WHERE node_id<>$2`, routeartifact.HostedContinuationCapability, held.EdgeID)))
 		want(pc.HostedProposalSchema)
-		if _, err := tx.Exec(`UPDATE fugue_platform_consumer_instances SET compatibility_capabilities_json=compatibility_capabilities_json::jsonb || jsonb_build_array($1::text) WHERE node_id=$2`, routeartifact.HostedContinuationCapability, held.EdgeID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_platform_consumer_instances SET compatibility_capabilities_json=compatibility_capabilities_json::jsonb || jsonb_build_array($1::text) WHERE node_id=$2`, routeartifact.HostedContinuationCapability, held.EdgeID)))
 		want(pc.HostedMembershipProposalSchema)
-		if _, err := tx.Exec(`UPDATE fugue_platform_consumer_instances SET identity_verified=false WHERE artifact_kind=$1 AND node_id=$2`, kinds[1], held.EdgeID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_platform_consumer_instances SET identity_verified=false WHERE artifact_kind=$1 AND node_id=$2`, kinds[1], held.EdgeID)))
 		want(pc.HostedProposalSchema)
 	})
 	const required = 8

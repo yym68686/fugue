@@ -243,9 +243,7 @@ func TestBackupUsageReconciliationDoesNotCompareNewMetadataToOlderInventory(t *t
 	disableBackupUsageCache(server)
 	// Prime only the shared physical inventory. A later tenant reconciliation
 	// must not claim an artifact created after this snapshot is missing.
-	if _, err := loadBackupUsageAfterScan(t, server, t.Context(), "", true); err != nil {
-		t.Fatalf("prime platform inventory: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(loadBackupUsageAfterScan(t, server, t.Context(), "", true)), "prime platform inventory")
 	createBackupUsageArtifact(t, stateStore, model.BackupArtifact{
 		ID:                "artifact-after-inventory",
 		RunID:             "backup_run_after_inventory",
@@ -285,9 +283,7 @@ func TestBackupUsageReconciliationDoesNotReportCleanupNewerThanCachedInventoryAs
 	})
 	fake.put("backup-root/"+artifact.ObjectKey, 100, now.Add(-time.Hour))
 	fake.put("backup-root/"+artifact.ManifestObjectKey, 17, now.Add(-time.Hour))
-	if _, err := loadBackupUsageAfterScan(t, server, t.Context(), "", true); err != nil {
-		t.Fatalf("prime platform inventory: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(loadBackupUsageAfterScan(t, server, t.Context(), "", true)), "prime platform inventory")
 	mustNoErr(t, stateStore.MarkBackupArtifactPhysicalDeleted(artifact.ID, time.Now().UTC().Add(time.Millisecond)))
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false))(t)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusComplete || usage.Reconciliation.LingeringDeletedObjectCount != 0 || usage.Reconciliation.PendingDeletionObjectCount != 2 {
@@ -446,15 +442,7 @@ func TestBackupUsageEndpointAndMetricsExposeCompletePhysicalInventory(t *testing
 	metrics := httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	for _, want := range []string{
-		"fugue_backup_physical_bytes 117.000000",
-		"fugue_backup_physical_objects 2.000000",
-		`fugue_backup_reconciliation_status{status="complete"} 1.000000`,
-		"fugue_backup_lingering_deleted_objects 0.000000",
-		"fugue_backup_size_mismatches 0.000000",
-		"fugue_backup_unresolved_backends 0.000000",
-		"fugue_backup_reconciliation_drift 0.000000",
-	} {
+	for _, want := range []string{"fugue_backup_physical_bytes 117.000000", "fugue_backup_physical_objects 2.000000", `fugue_backup_reconciliation_status{status="complete"} 1.000000`, "fugue_backup_lingering_deleted_objects 0.000000", "fugue_backup_size_mismatches 0.000000", "fugue_backup_unresolved_backends 0.000000", "fugue_backup_reconciliation_drift 0.000000"} {
 		if !strings.Contains(metrics.Body.String(), want) {
 			t.Fatalf("metrics missing %q:\n%s", want, metrics.Body.String())
 		}
@@ -476,18 +464,7 @@ func TestBackupUsageEndpointAndMetricsExposeCompletePhysicalInventory(t *testing
 
 func clearBackupUsageSeedEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{
-		"FUGUE_DATA_BACKEND_PROVIDER",
-		"FUGUE_DATA_BACKEND_BUCKET",
-		"FUGUE_DATA_BACKEND_ACCESS_KEY_ID",
-		"FUGUE_DATA_BACKEND_SECRET_ACCESS_KEY",
-		"FUGUE_DATA_BACKEND_SESSION_TOKEN",
-		"FUGUE_DATA_BACKEND_ENDPOINT",
-		"FUGUE_DATA_R2_ACCOUNT_ID",
-		"FUGUE_DATA_BACKEND_REGION",
-		"FUGUE_DATA_BACKEND_PREFIX",
-		"FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY",
-	} {
+	for _, key := range []string{"FUGUE_DATA_BACKEND_PROVIDER", "FUGUE_DATA_BACKEND_BUCKET", "FUGUE_DATA_BACKEND_ACCESS_KEY_ID", "FUGUE_DATA_BACKEND_SECRET_ACCESS_KEY", "FUGUE_DATA_BACKEND_SESSION_TOKEN", "FUGUE_DATA_BACKEND_ENDPOINT", "FUGUE_DATA_R2_ACCOUNT_ID", "FUGUE_DATA_BACKEND_REGION", "FUGUE_DATA_BACKEND_PREFIX", "FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY"} {
 		t.Setenv(key, "")
 	}
 }

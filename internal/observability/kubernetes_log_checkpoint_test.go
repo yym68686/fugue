@@ -136,8 +136,7 @@ func TestLogCheckpointDiscoveryFailureDoesNotReportFreshCoverageOrWriteProgress(
 	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err != nil || outcome != "discovery_unavailable" {
 		t.Fatalf("failed discovery: outcome=%s err=%v", outcome, err)
 	}
-	testkit.Requiref(t, !(lease.revision != revision || !p.sourceCheckpoint.LastSavedAt.Equal(previous) ||
-		p.sourceCheckpoint.State != "discovery_unavailable" || p.kubernetesLogDiscoveryComplete.Load() != 0), "failed discovery changed coverage proof or committed positions: state=%+v revision=%d", p.sourceCheckpoint, lease.revision)
+	testkit.Requiref(t, !(lease.revision != revision || !p.sourceCheckpoint.LastSavedAt.Equal(previous) || p.sourceCheckpoint.State != "discovery_unavailable" || p.kubernetesLogDiscoveryComplete.Load() != 0), "failed discovery changed coverage proof or committed positions: state=%+v revision=%d", p.sourceCheckpoint, lease.revision)
 	// The same outage must not stop time-due ownership renewal. This is one
 	// renewal, not an additional cursor write or evidence of coverage.
 	now = now.Add(30 * time.Second)
@@ -177,9 +176,7 @@ func TestLogCheckpointReusesLeaseOnlyWithSufficientTimeBeforePreReadSave(t *test
 	if _, acquired, err := checkpointStore(t, api).acquire(ctx, now.Add(121*time.Second)); err != nil || !acquired {
 		t.Fatalf("successor failed to acquire after expiry: acquired=%v err=%v", acquired, err)
 	}
-	if err := store.save(ctx, state, now.Add(122*time.Second), false); !errors.Is(err, errLogCheckpointOwnership) {
-		t.Fatalf("skipping the first write must not let the previous writer commit: %v", err)
-	}
+	testkit.ErrIs(t, store.save(ctx, state, now.Add(122*time.Second), false), errLogCheckpointOwnership, "skipping the first write must not let the previous writer commit")
 }
 
 func TestLogCheckpointFencesPausedPredecessorAndPreservesStateOnTakeover(t *testing.T) {
@@ -462,10 +459,7 @@ func TestLogCheckpointEnforcesByteBoundAndRetainsUndiscoveredSources(t *testing.
 	testkit.Require(t, len(raw) > logCheckpointLimit, "fixture did not exceed byte bound")
 	testkit.WantErr(t, testkit.Err(decodeLogCheckpoint(string(raw))), "unbounded boundary accepted")
 	fresh, expired := logCheckpointKey("fresh"), logCheckpointKey("expired")
-	c := &kubernetesLogCollector{clock: func() time.Time { return now }, restored: map[string]logCheckpointPosition{
-		fresh:   {Time: now.Add(-20 * time.Minute).UnixNano(), Visited: now.Unix()},
-		expired: {Time: now.Add(-2 * time.Hour).UnixNano(), Visited: now.Add(-2 * time.Hour).Unix()},
-	}}
+	c := &kubernetesLogCollector{clock: func() time.Time { return now }, restored: map[string]logCheckpointPosition{fresh: {Time: now.Add(-20 * time.Minute).UnixNano(), Visited: now.Unix()}, expired: {Time: now.Add(-2 * time.Hour).UnixNano(), Visited: now.Add(-2 * time.Hour).Unix()}}}
 	saved, err := c.checkpointState()
 	testkit.Require(t, !(err != nil || len(saved.Sources) != 2 || saved.Sources[fresh].Time != c.restored[fresh].Time || saved.Sources[expired].Time != c.restored[expired].Time), "discovery failure discarded unread positions", saved, err)
 }
@@ -531,11 +525,7 @@ func TestLogCheckpointPrunesCompleteSourcesBeforeAdmissionSave(t *testing.T) {
 	if _, ok, err := store.acquire(t.Context(), now); err != nil || !ok {
 		t.Fatal(err)
 	}
-	c := &kubernetesLogCollector{pipeline: p, checkpoint: store, deliveries: &logDeliveryTracker{}, clock: func() time.Time { return now }, cursors: map[string]kubernetesLogCursor{
-		"complete": {Time: now, Visited: now.Add(-2 * time.Hour), Complete: true},
-		"pending":  {Time: now, Visited: now.Add(-2 * time.Hour), Complete: true},
-		"unread":   {Time: now.Add(-3 * time.Hour), Visited: now.Add(-2 * time.Hour)},
-	}, restored: map[string]logCheckpointPosition{logCheckpointKey("restored-complete"): {Time: now.UnixNano(), Visited: now.Add(-2 * time.Hour).Unix(), Complete: true}}}
+	c := &kubernetesLogCollector{pipeline: p, checkpoint: store, deliveries: &logDeliveryTracker{}, clock: func() time.Time { return now }, cursors: map[string]kubernetesLogCursor{"complete": {Time: now, Visited: now.Add(-2 * time.Hour), Complete: true}, "pending": {Time: now, Visited: now.Add(-2 * time.Hour), Complete: true}, "unread": {Time: now.Add(-3 * time.Hour), Visited: now.Add(-2 * time.Hour)}}, restored: map[string]logCheckpointPosition{logCheckpointKey("restored-complete"): {Time: now.UnixNano(), Visited: now.Add(-2 * time.Hour).Unix(), Complete: true}}}
 	c.deliveries.begin("pending", now)
 	c.pruneInactiveLogCursors()
 	if _, ok := c.cursors["complete"]; ok || len(c.restored) != 0 || len(c.cursors) != 2 {
@@ -555,9 +545,7 @@ func BenchmarkLogCheckpointCompaction(b *testing.B) {
 		for i := range 3000 {
 			state.Sources[logCheckpointKey(fmt.Sprint(i))] = logCheckpointPosition{Time: now.Add(-time.Duration(i) * time.Second).UnixNano(), Visited: now.Unix()}
 		}
-		if _, err := compactLogCheckpoint(state); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, testkit.Err(compactLogCheckpoint(state)))
 	}
 }
 

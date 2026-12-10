@@ -128,9 +128,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			testkit.Require(t, cancel() != nil, "cancelled a receiver after its grant")
 			// The source's original resourceVersion is now stale and the
 			// old process cannot renew its unscoped ownership.
-			if err := source.save(ctx, seedState, now, false); !errors.Is(err, errLogCheckpointOwnership) {
-				t.Fatalf("stale predecessor could revise the checkpoint: %v", err)
-			}
+			testkit.ErrIs(t, source.save(ctx, seedState, now, false), errLogCheckpointOwnership, "stale predecessor could revise the checkpoint")
 			if !strings.HasSuffix(scenario, "handback") {
 				return
 			}

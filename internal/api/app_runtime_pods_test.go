@@ -46,26 +46,14 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 	newReplicas := int32(1)
 	fake.setReplicaSets(selector, []appsv1.ReplicaSet{
 		{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:              "demo-7b7d9f8c5d",
-				Namespace:         namespace,
-				CreationTimestamp: metav1.NewTime(time.Date(2026, 4, 15, 0, 55, 0, 0, time.UTC)),
-				Annotations:       map[string]string{"deployment.kubernetes.io/revision": "12"},
-				OwnerReferences:   []metav1.OwnerReference{{Kind: "Deployment", Name: runtime.RuntimeResourceName(app.Name)}},
-			},
-			Spec:   appsv1.ReplicaSetSpec{Replicas: &oldReplicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v1"}}}}},
-			Status: appsv1.ReplicaSetStatus{Replicas: 0, ReadyReplicas: 0, AvailableReplicas: 0},
+			ObjectMeta: metav1.ObjectMeta{Name: "demo-7b7d9f8c5d", Namespace: namespace, CreationTimestamp: metav1.NewTime(time.Date(2026, 4, 15, 0, 55, 0, 0, time.UTC)), Annotations: map[string]string{"deployment.kubernetes.io/revision": "12"}, OwnerReferences: []metav1.OwnerReference{{Kind: "Deployment", Name: runtime.RuntimeResourceName(app.Name)}}},
+			Spec:       appsv1.ReplicaSetSpec{Replicas: &oldReplicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v1"}}}}},
+			Status:     appsv1.ReplicaSetStatus{Replicas: 0, ReadyReplicas: 0, AvailableReplicas: 0},
 		},
 		{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:              "demo-8c9f6d74f7",
-				Namespace:         namespace,
-				CreationTimestamp: metav1.NewTime(time.Date(2026, 4, 15, 1, 5, 0, 0, time.UTC)),
-				Annotations:       map[string]string{"deployment.kubernetes.io/revision": "13"},
-				OwnerReferences:   []metav1.OwnerReference{{Kind: "Deployment", Name: runtime.RuntimeResourceName(app.Name)}},
-			},
-			Spec:   appsv1.ReplicaSetSpec{Replicas: &newReplicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v2"}}}}},
-			Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
+			ObjectMeta: metav1.ObjectMeta{Name: "demo-8c9f6d74f7", Namespace: namespace, CreationTimestamp: metav1.NewTime(time.Date(2026, 4, 15, 1, 5, 0, 0, time.UTC)), Annotations: map[string]string{"deployment.kubernetes.io/revision": "13"}, OwnerReferences: []metav1.OwnerReference{{Kind: "Deployment", Name: runtime.RuntimeResourceName(app.Name)}}},
+			Spec:       appsv1.ReplicaSetSpec{Replicas: &newReplicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v2"}}}}},
+			Status:     appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 		},
 	})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {

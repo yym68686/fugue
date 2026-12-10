@@ -19,11 +19,7 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, st, "Database CPU policy")
 	project := mustCreateProject(t, st, tenant.ID, "database", "")
-	app, err := st.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{
-		Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-		RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeDisabled},
-		Postgres:    &model.AppPostgresSpec{Database: "app", User: "app", Password: "test", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512, MemoryLimitMebibytes: 768}},
-	})
+	app, err := st.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeDisabled}, Postgres: &model.AppPostgresSpec{Database: "app", User: "app", Password: "test", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512, MemoryLimitMebibytes: 768}}})
 	mustNoErr(t, err)
 	service := app.BackingServices[0]
 	namespace := runtime.NamespaceForTenant(tenant.ID)
@@ -55,19 +51,12 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(cluster)
 		case "/api/v1/namespaces/" + namespace + "/pods/" + observation.PodName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name": observation.PodName, "namespace": namespace, "uid": observation.PodUID, "resourceVersion": observation.ResourceVersion,
-					"generation": observation.Generation, "labels": observation.Labels, "ownerReferences": observation.OwnerReferences,
-				},
-				"spec": map[string]any{"nodeName": observation.NodeName, "containers": []kubeResizeContainerSpec{{Name: observation.ContainerName, Resources: observation.DesiredResources}}},
+				"metadata": map[string]any{"name": observation.PodName, "namespace": namespace, "uid": observation.PodUID, "resourceVersion": observation.ResourceVersion, "generation": observation.Generation, "labels": observation.Labels, "ownerReferences": observation.OwnerReferences},
+				"spec":     map[string]any{"nodeName": observation.NodeName, "containers": []kubeResizeContainerSpec{{Name: observation.ContainerName, Resources: observation.DesiredResources}}},
 				"status": map[string]any{
 					"phase": observation.Phase, "observedGeneration": observation.Generation,
-					"conditions": []kubePodCondition{{Type: "Ready", Status: "True"}},
-					"containerStatuses": []map[string]any{{
-						"name": observation.ContainerName, "ready": true, "restartCount": observation.RestartCount,
-						"state":     map[string]any{"running": map[string]string{"startedAt": observation.ContainerStartedAt}},
-						"resources": observation.DesiredResources,
-					}},
+					"conditions":        []kubePodCondition{{Type: "Ready", Status: "True"}},
+					"containerStatuses": []map[string]any{{"name": observation.ContainerName, "ready": true, "restartCount": observation.RestartCount, "state": map[string]any{"running": map[string]string{"startedAt": observation.ContainerStartedAt}}, "resources": observation.DesiredResources}},
 				},
 			})
 		default:

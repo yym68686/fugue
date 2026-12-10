@@ -40,13 +40,9 @@ func TestWorkerRetirementCountsRetiredFrontSocketsAndIgnoresTimeWait(t *testing.
 func TestWorkerRetirementKeepsEveryUnrelatedPlacementAndRequiresReceipt(t *testing.T) {
 	original := corev1.PodSpec{NodeSelector: map[string]string{"country": "us"},
 		Affinity: &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
-			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{
-				{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "pool", Operator: corev1.NodeSelectorOpIn, Values: []string{"primary"}}}},
-				{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"peer"}}}},
-			}}}}}
+			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "pool", Operator: corev1.NodeSelectorOpIn, Values: []string{"primary"}}}}, {MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"peer"}}}}}}}}}
 	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", UID: "daemon-a", ResourceVersion: "71", Generation: 9},
-		Spec: appsv1.DaemonSetSpec{UpdateStrategy: appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType},
-			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"fugue.io/edge-slot": "a", "fugue.io/edge-group-id": "edge-group-test"}}, Spec: original}}}
+		Spec: appsv1.DaemonSetSpec{UpdateStrategy: appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"fugue.io/edge-slot": "a", "fugue.io/edge-group-id": "edge-group-test"}}, Spec: original}}}
 	j := edgegroupfront.NodeWorkerJournal{Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "target"}, Expected: edgegroupfront.ActivationState{ActiveSlot: "a"}, PredecessorWorkerUID: "old-pod", Digest: "sha256:" + strings.Repeat("a", 64)}
 	p := workerRetirementPlan{workerRetirementSchema, j.Digest, ds.Name, ds.UID, ds.Generation}
 	deadline := time.Unix(900, 0).UTC()

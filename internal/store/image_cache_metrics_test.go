@@ -36,9 +36,7 @@ func metricsProjectionTestDB(tb testing.TB) *Store {
 		`CREATE TEMPORARY TABLE fugue_image_cache_prune_plans (
 		 id text primary key,node_id text,cluster_node_name text,runtime_id text,mode text,candidate_manifest_count integer,protected_manifest_count integer,candidate_blob_count integer,candidate_blob_bytes bigint,protected_blob_count integer default 0,planned_delete_bytes bigint,max_delete_bytes bigint default 0,min_manifest_age text default '',protection_summary_json jsonb,candidate_summary_json jsonb default '{}',candidates_json jsonb default '[]',protected_manifests_json jsonb default '[]',skipped_manifests_json jsonb default '[]',unreferenced_blobs_json jsonb default '[]',node_pressure bool default false,budget_exhausted bool default false,created_at timestamptz,executed_at timestamptz,status text,error text default '')`,
 	} {
-		if _, err := db.Exec(ddl); err != nil {
-			tb.Fatal(err)
-		}
+		testkit.NoErr(tb, testkit.Err(db.Exec(ddl)))
 	}
 	// Exercise the actual additive bootstrap against the predecessor's table
 	// shape, including an idempotent second pass. The temp table isolates this
@@ -46,9 +44,7 @@ func metricsProjectionTestDB(tb testing.TB) *Store {
 	for pass := 0; pass < 2; pass++ {
 		for _, ddl := range postgresSchemaStatements {
 			if strings.HasPrefix(ddl, "ALTER TABLE fugue_image_cache_prune_plans ADD COLUMN IF NOT EXISTS policy_version ") || strings.HasPrefix(ddl, "ALTER TABLE fugue_image_cache_prune_plans ADD COLUMN IF NOT EXISTS plan_hash ") {
-				if _, err := db.Exec(ddl); err != nil {
-					tb.Fatal(err)
-				}
+				testkit.NoErr(tb, testkit.Err(db.Exec(ddl)))
 			}
 		}
 	}

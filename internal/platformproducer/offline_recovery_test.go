@@ -32,8 +32,7 @@ func recoveryHold() OfflineEdge {
 func TestOfflineWorkerTargetIsBoundToCurrentProofAndSignedReplay(t *testing.T) {
 	h := recoveryHold()
 	old := OfflineRecoveryDigest(h)
-	target := OfflineWorkerTarget{NodeUID: "11111111-1111-1111-1111-111111111111", ServiceUID: "22222222-2222-2222-2222-222222222222",
-		ReleaseDigest: "sha256:" + strings.Repeat("c", 64), WorkerSourceSHA: strings.Repeat("d", 40), WorkerImage: "sha256:" + strings.Repeat("e", 64)}
+	target := OfflineWorkerTarget{NodeUID: "11111111-1111-1111-1111-111111111111", ServiceUID: "22222222-2222-2222-2222-222222222222", ReleaseDigest: "sha256:" + strings.Repeat("c", 64), WorkerSourceSHA: strings.Repeat("d", 40), WorkerImage: "sha256:" + strings.Repeat("e", 64)}
 	h.Recovery.WorkerTarget = &target
 	testkit.NoErr(t, ValidateOfflineEdges([]OfflineEdge{h}))
 	digest := OfflineRecoveryDigest(h)
@@ -92,13 +91,11 @@ func TestOfflineRecoveryDeclarationWireDigestMatchesConfigurationPublisher(t *te
 
 func TestIndependentWorkerGrantDoesNotChangeDNSRecoveryIdentity(t *testing.T) {
 	h := recoveryHold()
-	h.WorkerEnrollment = &OfflineWorkerEnrollment{ID: strings.Repeat("a", 32), NodeUID: "11111111-1111-1111-1111-111111111111",
-		ServiceAccount: "worker-account", DaemonSetUIDs: []string{"22222222-2222-2222-2222-222222222222"}, PodCreatedAfter: "2030-01-01T00:00:00Z"}
+	h.WorkerEnrollment = &OfflineWorkerEnrollment{ID: strings.Repeat("a", 32), NodeUID: "11111111-1111-1111-1111-111111111111", ServiceAccount: "worker-account", DaemonSetUIDs: []string{"22222222-2222-2222-2222-222222222222"}, PodCreatedAfter: "2030-01-01T00:00:00Z"}
 	const oldDigest = "sha256:29db956b07289dc7761a3421444a3b9df04a2af3156a944f6b6590f541958f02"
 	digest, key := OfflineRecoveryDigest(h), OfflineRecoveryKey(h)
 	testkit.Requiref(t, digest == oldDigest, "unexpected wire digest: %s", digest)
-	h.WorkerEnrollment.IndependentDeployment = &OfflineWorkerDeployment{Name: "local-worker", UID: "33333333-3333-3333-3333-333333333333",
-		EdgeImage: "registry.example/system/edge@sha256:" + strings.Repeat("a", 64), CaddyImage: "registry.example/system/caddy@sha256:" + strings.Repeat("b", 64)}
+	h.WorkerEnrollment.IndependentDeployment = &OfflineWorkerDeployment{Name: "local-worker", UID: "33333333-3333-3333-3333-333333333333", EdgeImage: "registry.example/system/edge@sha256:" + strings.Repeat("a", 64), CaddyImage: "registry.example/system/caddy@sha256:" + strings.Repeat("b", 64)}
 	testkit.NoErr(t, ValidateOfflineEdges([]OfflineEdge{h}))
 	testkit.Require(t, !(OfflineRecoveryDigest(h) != digest || OfflineRecoveryKey(h) != key || h.WorkerEnrollment.IndependentDeployment == nil), "an additive deployment grant changed the DNS recovery identity or mutated the input")
 	h.WorkerEnrollment.IndependentDeployment.EdgeImage = "registry.example/system/edge:latest"

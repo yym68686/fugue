@@ -32,10 +32,7 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 	immutable := true
 	state := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "fugue-release-monitor-" + key.Component, Namespace: "fugue-system"}, Data: map[string]string{"recordName": recordName}}
 	recordMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: recordName, Namespace: "fugue-system"}, Immutable: &immutable, Data: data}
-	client := fake.NewSimpleClientset(state, recordMap,
-		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "fugue-system"}, Data: map[string]string{"desired.json": "broken candidate"}},
-		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "fugue-system"}, Data: map[string]string{"status.json": "broken status"}},
-	)
+	client := fake.NewSimpleClientset(state, recordMap, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "fugue-system"}, Data: map[string]string{"desired.json": "broken candidate"}}, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "fugue-system"}, Data: map[string]string{"status.json": "broken status"}})
 	store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "service"}})
 	mustNoErr(t, err)
 	candidate := guardianCandidateFixture(t, key, target, artifact.TopDigest, []byte(data["forward.json"]), now)
@@ -79,9 +76,7 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Create(context.Background(), recordMap, metav1.CreateOptions{})))
 	state.Data["recordName"] = wrongName
 	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), state, metav1.UpdateOptions{})))
-	if _, err := store.LoadStableLKG(context.Background(), key, release); err == nil || !strings.Contains(err.Error(), "pointer does not match") {
-		t.Fatalf("mismatched stable record pointer was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(store.LoadStableLKG(context.Background(), key, release)), "pointer does not match", "mismatched stable record pointer was accepted")
 }
 
 func TestStableLKGReadTransportClassification(t *testing.T) {
@@ -256,10 +251,7 @@ func TestLocalHealthCoversEveryDeclaredDaemonSetArtifact(t *testing.T) {
 				Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: labels}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: map[string]string{"fugue.pro/oci-revision": testSHA}}, Spec: corev1.PodSpec{Containers: containers, InitContainers: initContainers}}},
 				Status:     appsv1.DaemonSetStatus{ObservedGeneration: 1, DesiredNumberScheduled: 1, CurrentNumberScheduled: 1, UpdatedNumberScheduled: 1, NumberReady: 1, NumberAvailable: 1},
 			},
-			&corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: fixture.name + "-pod", Namespace: "fugue-system", Labels: labels},
-				Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: statuses, InitContainerStatuses: initStatuses},
-			},
+			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: fixture.name + "-pod", Namespace: "fugue-system", Labels: labels}, Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: statuses, InitContainerStatuses: initStatuses}},
 		)
 	}
 	workerBPod := objects[len(objects)-1].(*corev1.Pod)
@@ -280,19 +272,12 @@ func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T
 	now := time.Unix(600, 0).UTC()
 	image := "ghcr.io/example/fugue-api@" + testDigest
 	target := declarativerelease.TargetIdentity{ConfigSHA: testSHA, ManifestSHA: testSHA, OCIRevision: testSHA, ImageRef: image}
-	release := declarativerelease.PlanRelease{
-		ComponentID: "api",
-		Workload:    declarativerelease.Workload{Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api"},
-		Health:      []declarativerelease.HealthProbe{{Type: "deployment", Name: "fugue-fugue-api"}},
-	}
+	release := declarativerelease.PlanRelease{ComponentID: "api", Workload: declarativerelease.Workload{Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api"}, Health: []declarativerelease.HealthProbe{{Type: "deployment", Name: "fugue-fugue-api"}}}
 	broad := map[string]string{"app.kubernetes.io/instance": "fugue", "app.kubernetes.io/name": "fugue"}
 	apiLabels := map[string]string{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue", "app.kubernetes.io/name": "fugue"}
 	controllerLabels := map[string]string{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue", "app.kubernetes.io/name": "fugue"}
 	readyPod := func(name string, podLabels map[string]string, container string) *corev1.Pod {
-		return &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "fugue-system", Labels: podLabels},
-			Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: container, ImageID: image, Ready: true}}},
-		}
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "fugue-system", Labels: podLabels}, Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: container, ImageID: image, Ready: true}}}}
 	}
 	replicas := int32(2)
 	apiOne := readyPod("api-1", apiLabels, "api")
@@ -300,11 +285,8 @@ func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T
 	client := fake.NewSimpleClientset(
 		&appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{Name: "fugue-fugue-api", Namespace: "fugue-system", Generation: 1, Annotations: map[string]string{"fugue.pro/production-config-sha": testSHA}},
-			Spec: appsv1.DeploymentSpec{
-				Replicas: &replicas, Selector: &metav1.LabelSelector{MatchLabels: broad},
-				Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: apiLabels, Annotations: map[string]string{"fugue.pro/oci-revision": testSHA}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "api", Image: image}}}},
-			},
-			Status: appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 2, UpdatedReplicas: 2, ReadyReplicas: 2, AvailableReplicas: 2},
+			Spec:       appsv1.DeploymentSpec{Replicas: &replicas, Selector: &metav1.LabelSelector{MatchLabels: broad}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: apiLabels, Annotations: map[string]string{"fugue.pro/oci-revision": testSHA}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "api", Image: image}}}}},
+			Status:     appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 2, UpdatedReplicas: 2, ReadyReplicas: 2, AvailableReplicas: 2},
 		},
 		apiOne,
 		readyPod("api-2", apiLabels, "api"),

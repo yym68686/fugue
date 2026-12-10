@@ -39,9 +39,7 @@ func TestArtifactReceiptRejectsWrongRevisionAndRepository(t *testing.T) {
 func TestBoundPlanRejectsRepeatedComponent(t *testing.T) {
 	plan := boundAPIPlan(t)
 	plan.Releases = append(plan.Releases, plan.Releases[0])
-	if err := plan.ValidateBound(); err == nil || !strings.Contains(err.Error(), "repeats component") {
-		t.Fatalf("repeated component was accepted: %v", err)
-	}
+	testkit.ErrContains(t, plan.ValidateBound(), "repeats component", "repeated component was accepted")
 }
 
 func TestBoundPlanAllowsIndependentlyBuiltComponentArtifacts(t *testing.T) {

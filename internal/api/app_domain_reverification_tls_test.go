@@ -21,9 +21,7 @@ func TestDomainReverificationRestoresOnlyUsableOwnedSharedTLS(t *testing.T) {
 			// positive, owner-bound certificate remains available for recovery.
 			domain.Status = model.AppDomainStatusPending
 			domain.DNSStatus = model.AppDomainDNSStatusPending
-			if _, err := state.PutAppDomain(domain); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(state.PutAppDomain(domain)))
 			if mode != "missing" {
 				now := time.Now().UTC()
 				from, to := now.Add(-time.Hour), now.Add(time.Hour)
@@ -41,9 +39,7 @@ func TestDomainReverificationRestoresOnlyUsableOwnedSharedTLS(t *testing.T) {
 				if mode == "wrong owner" {
 					stored.TenantID = "foreign"
 				}
-				if _, err := state.PutEdgeTLSCertificate(stored); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(state.PutEdgeTLSCertificate(stored)))
 			}
 			if mode == "dns unverified" {
 				delete(resolver.cname, host)

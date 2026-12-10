@@ -172,9 +172,7 @@ func assertProducerRejectsRetiredDNSBackend(t *testing.T, s *Server, fixture str
 		s.newClusterNodeClient = factory
 		s.controlPlaneNamespace = namespace
 		for id, credential := range credentials {
-			if _, err := db.Exec(`UPDATE fugue_platform_consumer_instances SET credential_id=$2 WHERE id=$1`, id, credential); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_consumer_instances SET credential_id=$2 WHERE id=$1`, id, credential)))
 		}
 	}()
 	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_consumer_instances SET credential_id=$2 WHERE component=$1`, model.PlatformConsumerComponentDNSServer, f.claims.CredentialID)))

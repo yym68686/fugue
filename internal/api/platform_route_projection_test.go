@@ -21,11 +21,7 @@ import (
 func TestCompiledPlatformArtifactFeedsEdgeControl(t *testing.T) {
 	_, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "intent-projection", Routes: []platformconfig.RouteIntent{
-			{Hostname: "active.example.test", UpstreamURL: "http://active:8080", Enabled: true},
-			{Hostname: "disabled.example.test", UpstreamURL: "http://disabled:8080", Enabled: false},
-			{Hostname: "pinned.example.test", UpstreamURL: "http://pinned:8080", Enabled: true, EdgeGroupID: "edge-group-test-a"},
-		}},
+		Intent: platformconfig.PlatformIntent{Generation: "intent-projection", Routes: []platformconfig.RouteIntent{{Hostname: "active.example.test", UpstreamURL: "http://active:8080", Enabled: true}, {Hostname: "disabled.example.test", UpstreamURL: "http://disabled:8080", Enabled: false}, {Hostname: "pinned.example.test", UpstreamURL: "http://pinned:8080", Enabled: true, EdgeGroupID: "edge-group-test-a"}}},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy-projection", MinimumHealthyEdges: 2},
 	})
 	mustStatus(t, response, http.StatusCreated)
@@ -103,10 +99,7 @@ func TestPlatformRouteProjectionRejectsAmbiguousPayload(t *testing.T) {
 
 func TestInvalidRouteLKGDoesNotFallBackToBusinessProjection(t *testing.T) {
 	_, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "intent-invalid-lkg", Routes: []platformconfig.RouteIntent{{Hostname: "route.example.test", Enabled: true, UpstreamURL: "http://origin"}}},
-		Policy: platformconfig.PolicySnapshot{Generation: "policy-invalid-lkg"},
-	})
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent-invalid-lkg", Routes: []platformconfig.RouteIntent{{Hostname: "route.example.test", Enabled: true, UpstreamURL: "http://origin"}}}, Policy: platformconfig.PolicySnapshot{Generation: "policy-invalid-lkg"}})
 	mustStatus(t, response, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
@@ -123,10 +116,7 @@ func TestCompiledRoutePathsPreservePortAndExplicitStreaming(t *testing.T) {
 	_, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	streaming := false
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "route-paths", Routes: []platformconfig.RouteIntent{
-			{Hostname: "app.example.test", PathPrefix: "/api", UpstreamURL: "http://api:9000", ServicePort: 9000, Enabled: true, Streaming: &streaming},
-			{Hostname: "app.example.test", UpstreamURL: "http://web:8080", Enabled: true},
-		}}, Policy: platformconfig.PolicySnapshot{Generation: "route-path-policy"},
+		Intent: platformconfig.PlatformIntent{Generation: "route-paths", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", PathPrefix: "/api", UpstreamURL: "http://api:9000", ServicePort: 9000, Enabled: true, Streaming: &streaming}, {Hostname: "app.example.test", UpstreamURL: "http://web:8080", Enabled: true}}}, Policy: platformconfig.PolicySnapshot{Generation: "route-path-policy"},
 	})
 	mustStatus(t, response, http.StatusCreated)
 	var compiled platformConfigCompileResponse
@@ -155,13 +145,7 @@ func TestCompiledRoutePathsPreservePortAndExplicitStreaming(t *testing.T) {
 func TestCompiledWeightedUpstreamsProjectWithoutRuntimeFacts(t *testing.T) {
 	_, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "weighted-route", Routes: []platformconfig.RouteIntent{{
-			Hostname: "weighted.example.test", UpstreamURL: "http://stable:8080", Enabled: true,
-			Upstreams: []platformconfig.UpstreamIntent{
-				{Role: "stable", ReleaseID: "release-stable", Weight: 80, UpstreamURL: "http://stable:8080", ServicePort: 8080},
-				{Role: "canary", ReleaseID: "release-canary", Weight: 20, UpstreamURL: "http://canary:8080", ServicePort: 8080},
-			},
-		}}},
+		Intent: platformconfig.PlatformIntent{Generation: "weighted-route", Routes: []platformconfig.RouteIntent{{Hostname: "weighted.example.test", UpstreamURL: "http://stable:8080", Enabled: true, Upstreams: []platformconfig.UpstreamIntent{{Role: "stable", ReleaseID: "release-stable", Weight: 80, UpstreamURL: "http://stable:8080", ServicePort: 8080}, {Role: "canary", ReleaseID: "release-canary", Weight: 20, UpstreamURL: "http://canary:8080", ServicePort: 8080}}}}},
 		Policy: platformconfig.PolicySnapshot{Generation: "weighted-route-policy"},
 	})
 	mustStatus(t, response, http.StatusCreated)
@@ -179,15 +163,9 @@ func TestCompiledOriginObservationPreservesDisabledTrafficAndIdentity(t *testing
 	for _, status := range []string{model.EdgeRouteStatusActive, model.EdgeRouteStatusUnavailable, model.EdgeRouteStatusDisabled} {
 		t.Run(status, func(t *testing.T) {
 			response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
-				Intent: platformconfig.PlatformIntent{Generation: "origin-test-intent", Routes: []platformconfig.RouteIntent{{
-					Hostname: "origin.example.test", AppID: "app-test", TenantID: "tenant-test", RuntimeID: "runtime-test", OriginRef: "origin-test",
-					UpstreamURL: "http://service:8080", Enabled: true,
-					Upstreams: []platformconfig.UpstreamIntent{{Weight: 100, UpstreamURL: "http://service:8080"}},
-				}}},
-				Policy: platformconfig.PolicySnapshot{Generation: "origin-test-policy", MaxStaleSeconds: 60},
-				RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &captured, Origins: []platformconfig.OriginObservation{{
-					Ref: "origin-test", ObservedAt: captured, Status: status, RuntimeID: "runtime-test", RuntimeType: "managed", RuntimeEdgeGroupID: "edge-group-test", RuntimeClusterNode: "node-test",
-				}}},
+				Intent:          platformconfig.PlatformIntent{Generation: "origin-test-intent", Routes: []platformconfig.RouteIntent{{Hostname: "origin.example.test", AppID: "app-test", TenantID: "tenant-test", RuntimeID: "runtime-test", OriginRef: "origin-test", UpstreamURL: "http://service:8080", Enabled: true, Upstreams: []platformconfig.UpstreamIntent{{Weight: 100, UpstreamURL: "http://service:8080"}}}}},
+				Policy:          platformconfig.PolicySnapshot{Generation: "origin-test-policy", MaxStaleSeconds: 60},
+				RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &captured, Origins: []platformconfig.OriginObservation{{Ref: "origin-test", ObservedAt: captured, Status: status, RuntimeID: "runtime-test", RuntimeType: "managed", RuntimeEdgeGroupID: "edge-group-test", RuntimeClusterNode: "node-test"}}},
 			})
 			mustStatus(t, response, http.StatusCreated)
 			var compiled platformConfigCompileResponse

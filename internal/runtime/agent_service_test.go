@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -50,9 +49,7 @@ func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {
 	cfg := config.AgentConfig{ServerURL: "http://agent-fixture.invalid", StateFile: statePath, CellStorePath: cellPath, WorkDir: filepath.Join(dir, "work"), HeartbeatEvery: time.Hour, PollInterval: time.Hour}
 	service := NewAgentService(cfg, log.New(io.Discard, "", 0))
 	service.HTTPClient = &http.Client{Transport: transport}
-	if err := service.Run(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("restart did not reach the authenticated poll: %v", err)
-	}
+	testkit.ErrIs(t, service.Run(ctx), context.Canceled, "restart did not reach the authenticated poll")
 	testkit.Require(t, !(service.Config.RuntimeID != runtimeID || service.Config.RuntimeKey != runtimeKey || !heartbeat || !poll), "agent did not restore its runtime identity before sending requests")
 	testkit.NoErr(t, testkit.Err(os.Stat(cellPath)), "agent did not persist its separate cell store")
 }

@@ -33,21 +33,12 @@ func (f sampleRetentionFixture) ReadObservationSampleRetentionProgress(context.C
 func TestSampleRetentionMetricsAndReadinessAreReadOnly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "observation-retention.json")
 	testkit.NoErr(t, os.WriteFile(path, []byte(sampleRetentionFixturePolicy), 0600))
-	storage := sampleRetentionFixture{progress: []observationstorage.ObservationSampleRetentionProgress{
-		{Target: "network", Owner: "worker", CompletedAt: time.Unix(1700000000, 0), CompletedPasses: 2, TotalDeleted: 501},
-		{Target: "performance", Owner: "worker", CompletedPasses: 0},
-	}}
+	storage := sampleRetentionFixture{progress: []observationstorage.ObservationSampleRetentionProgress{{Target: "network", Owner: "worker", CompletedAt: time.Unix(1700000000, 0), CompletedPasses: 2, TotalDeleted: 501}, {Target: "performance", Owner: "worker", CompletedPasses: 0}}}
 	testkit.Require(t, !(!sampleRetentionReady(t.Context(), storage, path) || sampleRetentionReady(t.Context(), storage, path+".missing")), "readiness did not validate the policy projection")
 	recorder := httptest.NewRecorder()
 	sampleRetentionMetrics(storage, path).ServeHTTP(recorder, httptest.NewRequest("GET", "/sample-retention/metrics", nil))
 	body := recorder.Body.String()
-	for _, want := range []string{
-		"fugue_observation_sample_retention_policy_valid 1",
-		"fugue_observation_sample_retention_storage_available 1",
-		`fugue_observation_sample_retention_writer_owner{owner="worker",target="network"} 1`,
-		`fugue_observation_sample_retention_deleted_rows{target="network"} 501`,
-		`fugue_observation_sample_retention_completed_timestamp_seconds{target="network"}`,
-	} {
+	for _, want := range []string{"fugue_observation_sample_retention_policy_valid 1", "fugue_observation_sample_retention_storage_available 1", `fugue_observation_sample_retention_writer_owner{owner="worker",target="network"} 1`, `fugue_observation_sample_retention_deleted_rows{target="network"} 501`, `fugue_observation_sample_retention_completed_timestamp_seconds{target="network"}`} {
 		testkit.Requiref(t, strings.Contains(body, want), "missing metric %q from %q", want, body)
 	}
 	testkit.Require(t, !strings.Contains(body, `fugue_observation_sample_retention_completed_timestamp_seconds{target="performance"}`), "metrics claimed uncommitted progress")

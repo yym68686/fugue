@@ -6,7 +6,6 @@ import (
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 )
@@ -62,9 +61,7 @@ func TestVolumeBlockGraceResetsAfterRecoveryOrReplacement(t *testing.T) {
 	mustNoErr(t, tracker.observe(now.Add(3*time.Minute), "pod-a/uid-a", "new failure"))
 	mustNoErr(t, tracker.observe(now.Add(4*time.Minute), "pod-a/uid-b", "replacement pod"))
 	mustNoErr(t, tracker.observe(now.Add(5*time.Minute), "pod-a/uid-b", "replacement pod"))
-	if err := tracker.observe(now.Add(6*time.Minute), "pod-a/uid-b", "replacement pod"); err == nil || !strings.Contains(err.Error(), "replacement pod") {
-		t.Fatalf("expected bounded failure: %v", err)
-	}
+	testkit.ErrContains(t, tracker.observe(now.Add(6*time.Minute), "pod-a/uid-b", "replacement pod"), "replacement pod", "expected bounded failure")
 }
 
 func TestDeploymentVolumeBlockReadsEventsOnlyForCurrentPendingPods(t *testing.T) {

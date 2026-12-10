@@ -106,9 +106,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 		expired := evidence
 		expired.WindowStartedAt = expired.WindowStartedAt.Add(-10 * time.Minute)
 		expired.WindowEndedAt = expired.WindowEndedAt.Add(-10 * time.Minute)
-		if _, _, err := session.AppendIntent(ctx, policy, candidate(expired), "app"); !errors.Is(err, contract.ErrAutomationObservationExpired) {
-			t.Fatalf("expired catch-up evidence should let the evaluator continue: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err2(session.AppendIntent(ctx, policy, candidate(expired), "app")), contract.ErrAutomationObservationExpired, "expired catch-up evidence should let the evaluator continue")
 		first, created, err := session.AppendIntent(ctx, policy, intent, "app")
 		testkit.Requiref(t, !(err != nil || !created || first.ID == "" || first.ProductionMutationAllowed), "append = id:%s created:%t err:%v", first.ID, created, err)
 		dispatcher := Dispatcher{

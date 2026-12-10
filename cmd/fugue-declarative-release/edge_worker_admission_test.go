@@ -30,8 +30,7 @@ func TestInactiveWorkersCanStartFromMixedSlots(t *testing.T) {
 				}
 				return tc.secondError
 			})
-			testkit.Requiref(t, !(calls != tc.wantChecks || (err != nil) != (tc.wantFailure || tc.wantWait) ||
-				errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) != tc.wantWait), "calls %d, error %v", calls, err)
+			testkit.Requiref(t, !(calls != tc.wantChecks || (err != nil) != (tc.wantFailure || tc.wantWait) || errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) != tc.wantWait), "calls %d, error %v", calls, err)
 		})
 	}
 }

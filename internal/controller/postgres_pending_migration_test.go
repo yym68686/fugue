@@ -38,10 +38,7 @@ func TestRecoverUnboundPostgresMigrationReplicasProtectsDataAndObjectIdentity(t 
 			if tc.selected {
 				annotations["volume.kubernetes.io/selected-node"] = "node-target"
 			}
-			pvc := map[string]any{
-				"metadata": map[string]any{"name": "sample-db-2", "uid": "claim-id", "resourceVersion": "12", "labels": map[string]string{"cnpg.io/cluster": "sample-db", "cnpg.io/pvcRole": "PG_DATA"}, "annotations": annotations},
-				"spec":     map[string]any{"storageClassName": "source-storage"}, "status": map[string]any{"phase": "Pending"},
-			}
+			pvc := map[string]any{"metadata": map[string]any{"name": "sample-db-2", "uid": "claim-id", "resourceVersion": "12", "labels": map[string]string{"cnpg.io/cluster": "sample-db", "cnpg.io/pvcRole": "PG_DATA"}, "annotations": annotations}, "spec": map[string]any{"storageClassName": "source-storage"}, "status": map[string]any{"phase": "Pending"}}
 			if tc.bound {
 				pvc["spec"].(map[string]any)["volumeName"] = "data-pv"
 				pvc["status"].(map[string]any)["phase"] = "Bound"
@@ -56,9 +53,7 @@ func TestRecoverUnboundPostgresMigrationReplicasProtectsDataAndObjectIdentity(t 
 					var body struct {
 						Preconditions map[string]string `json:"preconditions"`
 					}
-					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 					if strings.Contains(r.URL.Path, "/persistentvolumeclaims/") {
 						deletes = append(deletes, "claim")
 						testkit.Checkf(t, !(body.Preconditions["uid"] != "claim-id" || body.Preconditions["resourceVersion"] != "12"), "unsafe claim deletion: %#v", body)

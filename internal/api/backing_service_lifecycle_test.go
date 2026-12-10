@@ -199,12 +199,7 @@ func TestBackingServiceLifecycleRefreshesStaleTransitionToTerminal(t *testing.T)
 				APIVersion: runtime.ManagedAppAPIVersion,
 				Kind:       runtime.ManagedAppKind,
 				Spec:       runtime.ManagedAppSpec{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Name: app.Name},
-				Status: runtime.ManagedAppStatus{
-					Phase:           runtime.ManagedAppPhaseDisabled,
-					DesiredReplicas: 0,
-					ReadyReplicas:   0,
-					BackingServices: []runtime.ManagedBackingServiceStatus{{ServiceID: service.ID, Phase: test.terminalPhase, ReadyInstances: test.terminalReady, DesiredInstances: 1}},
-				},
+				Status:     runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseDisabled, DesiredReplicas: 0, ReadyReplicas: 0, BackingServices: []runtime.ManagedBackingServiceStatus{{ServiceID: service.ID, Phase: test.terminalPhase, ReadyInstances: test.terminalReady, DesiredInstances: 1}}},
 			}})
 			getResponse := mustJSONRequest(t, server, http.MethodGet, "/v1/backing-services/"+service.ID, apiKey, nil, http.StatusOK)
 			var getPayload struct {
@@ -235,13 +230,7 @@ func TestBackingServiceLifecycleEnforcesProjectScopedPrincipal(t *testing.T) {
 	projectA := mustCreateProject(t, stateStore, tenant.ID, "project-a", "")
 	projectB := mustCreateProject(t, stateStore, tenant.ID, "project-b", "")
 	createDisabled := func(project model.Project, name string) (model.App, model.BackingService) {
-		app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: model.DefaultManagedRuntimeID,
-			Postgres:  &model.AppPostgresSpec{Database: name, User: name, Password: name + "-secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512}},
-		}))(t)
+		app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Postgres: &model.AppPostgresSpec{Database: name, User: name, Password: name + "-secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512}}}))(t)
 		zero := 0
 		scale := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
 		if _, err := stateStore.CompleteManagedOperation(scale.ID, "", "disabled"); err != nil {
@@ -286,13 +275,7 @@ func managedPostgresLifecycleFixture(t *testing.T, replicas int) (*store.Store, 
 	tenant := mustCreateTenant(t, stateStore, "Lifecycle Tenant")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 	project := mustCreateProject(t, stateStore, tenant.ID, "database", "")
-	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "postgres-owner", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "lifecycle-secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1024}},
-	}))(t)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "postgres-owner", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "lifecycle-secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1024}}}))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned backing service, got %+v", app.BackingServices)
 	if replicas == 0 {
 		zero := 0
@@ -311,12 +294,7 @@ func managedPostgresLifecycleFixture(t *testing.T, replicas int) (*store.Store, 
 		Kind:       runtime.ManagedAppKind,
 		Metadata:   runtime.ManagedAppMeta{Name: runtime.ManagedAppResourceName(app), Namespace: runtime.NamespaceForTenant(app.TenantID)},
 		Spec:       runtime.ManagedAppSpec{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Name: app.Name},
-		Status: runtime.ManagedAppStatus{
-			Phase:           phase,
-			DesiredReplicas: replicas,
-			ReadyReplicas:   replicas,
-			BackingServices: []runtime.ManagedBackingServiceStatus{{ServiceID: app.BackingServices[0].ID, Phase: model.ManagedPostgresRuntimePhaseActive, ReadyInstances: 1, DesiredInstances: 1}},
-		},
+		Status:     runtime.ManagedAppStatus{Phase: phase, DesiredReplicas: replicas, ReadyReplicas: replicas, BackingServices: []runtime.ManagedBackingServiceStatus{{ServiceID: app.BackingServices[0].ID, Phase: model.ManagedPostgresRuntimePhaseActive, ReadyInstances: 1, DesiredInstances: 1}}},
 	}})
 	return stateStore, server, apiKey, app, app.BackingServices[0]
 }
@@ -325,9 +303,7 @@ func installManagedAppInventoryServer(t *testing.T, server *Server, items []runt
 	t.Helper()
 	kubeAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{"items": items}); err != nil {
-			t.Errorf("encode managed app inventory: %v", err)
-		}
+		testkit.CheckNoErr(t, json.NewEncoder(w).Encode(map[string]any{"items": items}), "encode managed app inventory")
 	}))
 	t.Cleanup(kubeAPI.Close)
 	server.newManagedAppStatusClient = func() (*managedAppStatusClient, error) {
@@ -337,12 +313,7 @@ func installManagedAppInventoryServer(t *testing.T, server *Server, items []runt
 
 func cacheManagedPostgresStatus(server *Server, appID string, status runtime.ManagedBackingServiceStatus) {
 	now := time.Now()
-	server.managedAppStatusCache.SetList(managedAppStatusListData{
-		Items:       map[string]runtime.ManagedAppObject{appID: {Spec: runtime.ManagedAppSpec{AppID: appID}, Status: runtime.ManagedAppStatus{BackingServices: []runtime.ManagedBackingServiceStatus{status}}}},
-		OK:          true,
-		RefreshedAt: now,
-		ExpiresAt:   now.Add(time.Minute),
-	})
+	server.managedAppStatusCache.SetList(managedAppStatusListData{Items: map[string]runtime.ManagedAppObject{appID: {Spec: runtime.ManagedAppSpec{AppID: appID}, Status: runtime.ManagedAppStatus{BackingServices: []runtime.ManagedBackingServiceStatus{status}}}}, OK: true, RefreshedAt: now, ExpiresAt: now.Add(time.Minute)})
 }
 
 func assertBackingServiceLifecycleAudit(t *testing.T, stateStore *store.Store, tenantID, action, result string) {
@@ -397,22 +368,16 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 		if r.URL.Path == exactManagedAppPath {
 			if r.Method == http.MethodPatch {
 				var patch []map[string]any
-				if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-					t.Errorf("decode managed app lifecycle patch: %v", err)
-				}
+				testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&patch), "decode managed app lifecycle patch")
 				lifecyclePatches = append(lifecyclePatches, patch)
 				_ = json.NewEncoder(w).Encode(managed)
 				return
 			}
-			if err := json.NewEncoder(w).Encode(managed); err != nil {
-				t.Errorf("encode exact managed app: %v", err)
-			}
+			testkit.CheckNoErr(t, json.NewEncoder(w).Encode(managed), "encode exact managed app")
 			return
 		}
 		if r.URL.Path == "/apis/"+runtime.ManagedAppAPIGroup+"/v1alpha1/"+runtime.ManagedAppPlural {
-			if err := json.NewEncoder(w).Encode(map[string]any{"items": []runtime.ManagedAppObject{managed}}); err != nil {
-				t.Errorf("encode managed app list: %v", err)
-			}
+			testkit.CheckNoErr(t, json.NewEncoder(w).Encode(map[string]any{"items": []runtime.ManagedAppObject{managed}}), "encode managed app list")
 			return
 		}
 		deployments := runtime.ManagedBackingServiceDeployments(runtime.AppFromManagedApp(managed), managed.Spec.Scheduling)
@@ -436,26 +401,16 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 				deletionTimestamp = time.Now().UTC().Format(time.RFC3339)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name":              runtime.RuntimeAppResourceName(runtime.AppFromManagedApp(managed)),
-					"uid":               "app-deployment-orphan-api-test-uid",
-					"generation":        9,
-					"deletionTimestamp": deletionTimestamp,
-					"ownerReferences":   []map[string]any{{"uid": managed.Metadata.UID}},
-				},
-				"spec":   map[string]any{"replicas": replicas},
-				"status": map[string]any{"observedGeneration": 9, "replicas": replicas, "updatedReplicas": replicas, "readyReplicas": replicas, "availableReplicas": replicas, "unavailableReplicas": 0},
+				"metadata": map[string]any{"name": runtime.RuntimeAppResourceName(runtime.AppFromManagedApp(managed)), "uid": "app-deployment-orphan-api-test-uid", "generation": 9, "deletionTimestamp": deletionTimestamp, "ownerReferences": []map[string]any{{"uid": managed.Metadata.UID}}},
+				"spec":     map[string]any{"replicas": replicas},
+				"status":   map[string]any{"observedGeneration": 9, "replicas": replicas, "updatedReplicas": replicas, "readyReplicas": replicas, "availableReplicas": replicas, "unavailableReplicas": 0},
 			})
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/pods") {
 			items := []map[string]any{}
 			if storageMode == "terminating-pod" {
-				items = append(items, map[string]any{"metadata": map[string]any{
-					"name":              "terminating-orphan-app-pod",
-					"deletionTimestamp": time.Now().UTC().Format(time.RFC3339),
-					"labels":            map[string]string{runtime.FugueLabelAppID: managed.Spec.AppID},
-				}})
+				items = append(items, map[string]any{"metadata": map[string]any{"name": "terminating-orphan-app-pod", "deletionTimestamp": time.Now().UTC().Format(time.RFC3339), "labels": map[string]string{runtime.FugueLabelAppID: managed.Spec.AppID}}})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
 			return
@@ -478,15 +433,9 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 				ownerUID = "different-managed-app-uid"
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name":              clusterName,
-					"uid":               "cnpg-cluster-orphan-api-test-uid",
-					"deletionTimestamp": deletionTimestamp,
-					"annotations":       map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOff},
-					"ownerReferences":   []map[string]any{{"uid": ownerUID}},
-				},
-				"spec":   map[string]any{"instances": 1},
-				"status": map[string]any{"readyInstances": 1, "currentPrimary": "orphan-postgres-1"},
+				"metadata": map[string]any{"name": clusterName, "uid": "cnpg-cluster-orphan-api-test-uid", "deletionTimestamp": deletionTimestamp, "annotations": map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOff}, "ownerReferences": []map[string]any{{"uid": ownerUID}}},
+				"spec":     map[string]any{"instances": 1},
+				"status":   map[string]any{"readyInstances": 1, "currentPrimary": "orphan-postgres-1"},
 			})
 			return
 		}
@@ -497,10 +446,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 				if storageMode == "deleting-pvc" {
 					deletionTimestamp = time.Now().UTC().Format(time.RFC3339)
 				}
-				items = append(items, map[string]any{
-					"metadata": map[string]any{"name": clusterName + "-1", "deletionTimestamp": deletionTimestamp, "labels": map[string]string{"cnpg.io/cluster": clusterName}},
-					"status":   map[string]any{"phase": "Bound"},
-				})
+				items = append(items, map[string]any{"metadata": map[string]any{"name": clusterName + "-1", "deletionTimestamp": deletionTimestamp, "labels": map[string]string{"cnpg.io/cluster": clusterName}}, "status": map[string]any{"phase": "Bound"}})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
 			return
@@ -569,9 +515,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 	orphanMessage := managed.Status.Message
 	managed.Status.Message = "managed app disabled without orphan evidence"
 	mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/adopt", bootstrapKey, nil, http.StatusConflict)
-	if _, err := stateStore.GetApp(managed.Spec.AppID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("non-orphan snapshot must not create an app, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(stateStore.GetApp(managed.Spec.AppID)), store.ErrNotFound, "non-orphan snapshot must not create an app")
 	managed.Status.Message = orphanMessage
 	adopt := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/adopt", bootstrapKey, nil, http.StatusCreated)
 	assertResponseOmitsSecrets(t, adopt.Body.String(), databasePassword, databaseURL, repositoryToken)
@@ -623,9 +567,7 @@ func TestManagedAppInventoryRejectsDuplicateAppID(t *testing.T) {
 	}))
 	t.Cleanup(kubeAPI.Close)
 	client := &managedAppStatusClient{client: kubeAPI.Client(), baseURL: kubeAPI.URL, bearerToken: "test"}
-	if _, err := client.listManagedAppsByAppID(context.Background()); err == nil || !strings.Contains(err.Error(), "duplicate appID") {
-		t.Fatalf("expected duplicate appID inventory rejection, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(client.listManagedAppsByAppID(context.Background())), "duplicate appID", "expected duplicate appID inventory rejection")
 }
 
 func TestManagedPostgresOrphanCandidateRequiresCanonicalResourceIdentity(t *testing.T) {
@@ -702,16 +644,7 @@ func retainedManagedPostgresOrphan(tenantID, projectID, password, databaseURL, r
 			Name:      "orphan-api-test",
 			Source:    &model.AppSource{RepoURL: "https://github.com/example/private", RepoAuthToken: repositoryToken},
 			AppSpec:   model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 3, RuntimeID: "runtime_managed_shared"},
-			Bindings: []model.ServiceBinding{{
-				ID:        "binding_orphan_api_test",
-				TenantID:  tenantID,
-				AppID:     appID,
-				ServiceID: "service_orphan_api_test",
-				Alias:     "postgres",
-				Env:       map[string]string{"DATABASE_URL": databaseURL, "DB_PASSWORD": password},
-				CreatedAt: now,
-				UpdatedAt: now,
-			}},
+			Bindings:  []model.ServiceBinding{{ID: "binding_orphan_api_test", TenantID: tenantID, AppID: appID, ServiceID: "service_orphan_api_test", Alias: "postgres", Env: map[string]string{"DATABASE_URL": databaseURL, "DB_PASSWORD": password}, CreatedAt: now, UpdatedAt: now}},
 			BackingServices: []model.BackingService{{
 				ID:          "service_orphan_api_test",
 				TenantID:    tenantID,
@@ -726,12 +659,7 @@ func retainedManagedPostgresOrphan(tenantID, projectID, password, databaseURL, r
 				UpdatedAt:   now,
 			}},
 		},
-		Status: runtime.ManagedAppStatus{
-			Phase:              runtime.ManagedAppPhaseDisabled,
-			Message:            "orphaned managed app: app not found in store; disabled workload and retained storage for audit",
-			ObservedGeneration: 7,
-			Conditions:         []runtime.ManagedAppCondition{{Type: "OrphanWorkloadZero", Status: "True", Reason: "Verified"}},
-		},
+		Status: runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseDisabled, Message: "orphaned managed app: app not found in store; disabled workload and retained storage for audit", ObservedGeneration: 7, Conditions: []runtime.ManagedAppCondition{{Type: "OrphanWorkloadZero", Status: "True", Reason: "Verified"}}},
 	}
 }
 

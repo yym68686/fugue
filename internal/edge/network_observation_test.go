@@ -20,8 +20,7 @@ import (
 )
 
 func networkTestObservation() edgeProxyObservation {
-	return edgeProxyObservation{BundleVersion: "bundle-one", Duration: time.Hour, TTFB: time.Minute,
-		Route: model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/", Streaming: true, UpstreamKind: "kubernetes-service", UpstreamScope: "local-service", UpstreamURL: "http://app.tenant.svc.cluster.local:3000"}}
+	return edgeProxyObservation{BundleVersion: "bundle-one", Duration: time.Hour, TTFB: time.Minute, Route: model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/", Streaming: true, UpstreamKind: "kubernetes-service", UpstreamScope: "local-service", UpstreamURL: "http://app.tenant.svc.cluster.local:3000"}}
 }
 
 func TestUniversalSamplerRetainsOneFullHeartbeatProbeWindow(t *testing.T) {
@@ -128,8 +127,7 @@ func TestOriginNetworkSampleRetainsLoadedProofAcrossUpstreamSelection(t *testing
 	observed := networkTestObservation()
 	loaded := observed.Route
 	loaded.RuntimeID, loaded.DeploymentGeneration = "declared-runtime", "declared-generation"
-	loaded.Upstreams = []model.EdgeRouteUpstream{{UpstreamURL: loaded.UpstreamURL, UpstreamKind: loaded.UpstreamKind, UpstreamScope: loaded.UpstreamScope,
-		RuntimeID: "selected-runtime", DeploymentGeneration: "selected-generation", ServicePort: 3000, Weight: 100, Status: model.EdgeRouteStatusActive}}
+	loaded.Upstreams = []model.EdgeRouteUpstream{{UpstreamURL: loaded.UpstreamURL, UpstreamKind: loaded.UpstreamKind, UpstreamScope: loaded.UpstreamScope, RuntimeID: "selected-runtime", DeploymentGeneration: "selected-generation", ServicePort: 3000, Weight: 100, Status: model.EdgeRouteStatusActive}}
 	observed.NetworkRoute = &loaded
 	observed.Route = edgeRouteWithUpstream(loaded, loaded.Upstreams[0])
 	loadedDigest, err := routeproof.Digest(loaded)
@@ -167,9 +165,7 @@ func TestNetworkExtensionDoesNotBreakHeartbeatAgainstOldAPI(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		attempts++
 		var body map[string]json.RawMessage
-		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, json.NewDecoder(request.Body).Decode(&body))
 		testkit.Check(t, !(string(body["edge_id"]) != `"edge-a"` || string(body["performance_samples"]) != `[{"id":"ordinary-sample"}]` || request.Header.Get(edgeServingActiveHeader) != "true" || request.URL.Query().Get("token") != "test-token"), "normal heartbeat identity or performance data changed", body)
 		if _, exists := body["network_samples"]; exists {
 			writer.WriteHeader(http.StatusBadRequest)
@@ -246,9 +242,7 @@ func TestClientNetworkExtensionDoesNotBreakHeartbeatAgainstOriginOnlyAPI(t *test
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				attempts++
 				var fields map[string]json.RawMessage
-				if err := json.NewDecoder(request.Body).Decode(&fields); err != nil {
-					t.Error(err)
-				}
+				testkit.CheckNoErr(t, json.NewDecoder(request.Body).Decode(&fields))
 				testkit.Check(t, !(string(fields["edge_id"]) != `"edge-a"` || string(fields["performance_samples"]) != `[{"id":"ordinary-sample"}]`), "normal heartbeat fields changed")
 				if _, exists := fields["network_samples"]; exists {
 					writer.WriteHeader(http.StatusBadRequest)

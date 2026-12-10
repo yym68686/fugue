@@ -346,9 +346,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	testkit.Require(t, reports == 3, "inactive worker reported")
 	s.Config.EdgeSlot = "b"
 	onDownload = func() {
-		if err := os.WriteFile(activation, []byte("corrupt"), 0600); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, os.WriteFile(activation, []byte("corrupt"), 0600))
 	}
 	testkit.Require(t, s.SyncPlatformShadowOnce(ctx) != nil, "activation changed during download accepted")
 	testkit.Require(t, reports == 3, "displaced worker reported")

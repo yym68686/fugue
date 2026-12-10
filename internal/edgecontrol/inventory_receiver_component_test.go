@@ -193,19 +193,11 @@ func TestInventoryReceiverCandidateSelectsOneControlArtifactAndPhysicallyIsolate
 
 func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, country string) {
 	t.Helper()
-	testkit.Requiref(t, !(bytes.Contains(raw, []byte("fugue-artifact://edge-worker")) || bytes.Contains(raw, []byte("registry.invalid")) ||
-		bytes.Contains(raw, []byte("@@"))), "%s resource set crosses its control artifact/group boundary", groupID)
+	testkit.Requiref(t, !(bytes.Contains(raw, []byte("fugue-artifact://edge-worker")) || bytes.Contains(raw, []byte("registry.invalid")) || bytes.Contains(raw, []byte("@@"))), "%s resource set crosses its control artifact/group boundary", groupID)
 	var set inventoryReceiverResourceSet
 	mustNoErr(t, json.Unmarshal(raw, &set))
 	testkit.Requiref(t, !(set.APIVersion != "release.fugue.dev/v2" || set.Kind != "ComponentResourceSet" || len(set.Items) != 6), "%s resource set header/items=%+v", groupID, set)
-	expectedNames := map[string]bool{
-		"Deployment/edge-control-" + country:                       false,
-		"NetworkPolicy/edge-control-" + country:                    false,
-		"PodDisruptionBudget/edge-control-" + country:              false,
-		"PersistentVolumeClaim/edge-control-" + country + "-state": false,
-		"Service/edge-control-" + country:                          false,
-		"ServiceAccount/edge-control-" + country:                   false,
-	}
+	expectedNames := map[string]bool{"Deployment/edge-control-" + country: false, "NetworkPolicy/edge-control-" + country: false, "PodDisruptionBudget/edge-control-" + country: false, "PersistentVolumeClaim/edge-control-" + country + "-state": false, "Service/edge-control-" + country: false, "ServiceAccount/edge-control-" + country: false}
 	for _, object := range set.Items {
 		identity := object.Kind + "/" + object.Metadata.Name
 		if _, exists := expectedNames[identity]; !exists || expectedNames[identity] || object.Metadata.Namespace != "fugue-system" {
@@ -251,9 +243,7 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 			const target = "worker-authority-tls"
 			testkit.Requiref(t, !(len(inits) != 2 || inits[1].Name != "worker-tls-projection"), "%s Worker TLS must not extend the authority state initializer", groupID)
 			mounts := inits[1].VolumeMounts
-			testkit.Requiref(t, !(len(mounts) != 2 || mounts[0].Name != source || !mounts[0].ReadOnly ||
-				mounts[1].Name != target || mounts[1].MountPath != tlsDir || mounts[1].ReadOnly ||
-				mounts[0].MountPath == "" || mounts[0].MountPath == tlsDir), "%s Worker TLS initializer crossed its declared volume boundary", groupID)
+			testkit.Requiref(t, !(len(mounts) != 2 || mounts[0].Name != source || !mounts[0].ReadOnly || mounts[1].Name != target || mounts[1].MountPath != tlsDir || mounts[1].ReadOnly || mounts[0].MountPath == "" || mounts[0].MountPath == tlsDir), "%s Worker TLS initializer crossed its declared volume boundary", groupID)
 			projected := 0
 			for _, mount := range container.VolumeMounts {
 				testkit.Requiref(t, mount.Name != source, "%s Worker TLS source was mounted into the server", groupID)

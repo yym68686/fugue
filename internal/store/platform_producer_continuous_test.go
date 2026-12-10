@@ -74,9 +74,7 @@ func testProducerContinuousServing(t *testing.T, address string) {
 					other := p
 					other.Generation = "other-producer"
 					a := f.save(t, other)
-					if _, _, _, _, err := f.s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal()); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err4(f.s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())))
 					testkit.WantErr(t, testkit.Err(f.release()), "superseded continuous request replayed")
 				}
 				if scenario == "continuous predecessor" {

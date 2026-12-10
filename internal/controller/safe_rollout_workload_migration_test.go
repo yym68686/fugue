@@ -157,9 +157,7 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 					}
 					if req.Method == http.MethodPatch {
 						var patch map[string]any
-						if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-							t.Error(err)
-						}
+						testkit.CheckNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 						for _, key := range []string{"uid", "resourceVersion"} {
 							testkit.Check(t, objectMapField(patch, "metadata")[key] == objectMapField(obj, "metadata")[key], "unguarded migration", key)
 						}

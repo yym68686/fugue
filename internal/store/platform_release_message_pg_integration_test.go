@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fugue/internal/testkit"
 	"strings"
 	"testing"
@@ -34,9 +33,7 @@ VALUES
 	}
 	message, err := pgGetLatestPlatformReleaseMessage(ctx, db, "release-target")
 	testkit.Requiref(t, !(err != nil || message.ID != "target-a"), "latest message must preserve release isolation, timestamp and ID tie-break: id=%q err=%v", message.ID, err)
-	if _, err := pgGetLatestPlatformReleaseMessage(ctx, db, "release-missing"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("missing release must remain not found: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(pgGetLatestPlatformReleaseMessage(ctx, db, "release-missing")), ErrNotFound, "missing release must remain not found")
 	// Explain the actual production query without disabling sequential scans:
 	// both filtering and ordering must be satisfied by the bounded lookup.
 	rows := testkit.Must(db.QueryContext(ctx, "EXPLAIN (COSTS OFF) "+pgLatestPlatformReleaseMessageSQL, "release-target"))(t)

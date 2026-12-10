@@ -74,9 +74,7 @@ func testProducerServingRefresh(t *testing.T, address string) {
 					other := p
 					other.Generation = "operator-replaced-policy"
 					a := f.save(t, other)
-					if _, _, _, _, err := f.s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal()); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err4(f.s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())))
 					testkit.WantErr(t, testkit.Err(f.release()), "stale successful refresh replayed")
 				}
 			} else if err == nil {

@@ -220,9 +220,7 @@ VALUES
 
 func deletePostgresImagePair(t *testing.T, stateStore *Store, legacyID, peerID string) {
 	t.Helper()
-	if _, err := stateStore.db.ExecContext(context.Background(), `DELETE FROM fugue_images WHERE id = ANY($1::text[])`, []string{legacyID, peerID}); err != nil {
-		t.Errorf("delete Postgres image pair: %v", err)
-	}
+	testkit.CheckNoErr(t, testkit.Err(stateStore.db.ExecContext(context.Background(), `DELETE FROM fugue_images WHERE id = ANY($1::text[])`, []string{legacyID, peerID})), "delete Postgres image pair")
 }
 
 func assertPostgresImageLifecycle(t *testing.T, stateStore *Store, imageID, want string) {

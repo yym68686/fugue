@@ -24,8 +24,7 @@ func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTa
 		Operation      model.Operation      `json:"operation"`
 	}
 	mustDecodeJSON(t, response, &payload)
-	testkit.Requiref(t, !(payload.Operation.Type != model.OperationTypeDatabaseResize ||
-		payload.Operation.AppID != app.ID || payload.Operation.ServiceID != service.ID), "unexpected resize operation: %+v", payload.Operation)
+	testkit.Requiref(t, !(payload.Operation.Type != model.OperationTypeDatabaseResize || payload.Operation.AppID != app.ID || payload.Operation.ServiceID != service.ID), "unexpected resize operation: %+v", payload.Operation)
 	if payload.Operation.DesiredSpec == nil || payload.Operation.DesiredSpec.Postgres == nil ||
 		payload.Operation.DesiredSpec.Postgres.RuntimeResources == nil ||
 		*payload.Operation.DesiredSpec.Postgres.RuntimeResources != target {
@@ -82,9 +81,7 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 func TestResizeBackingServiceRequiresPlatformAdministrator(t *testing.T) {
 	t.Parallel()
 	stateStore, server, tenantKey, app, service := managedPostgresLifecycleFixture(t, 0)
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", tenantKey, map[string]any{
-		"runtime_resources": model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 1536, CPULimitMilliCores: 1500, MemoryLimitMebibytes: 2048},
-	})
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", tenantKey, map[string]any{"runtime_resources": model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 1536, CPULimitMilliCores: 1500, MemoryLimitMebibytes: 2048}})
 	mustStatus(t, response, http.StatusForbidden)
 	operations := testkit.Must(stateStore.ListOperationsByApp(app.TenantID, false, app.ID))(t)
 	for _, operation := range operations {
@@ -145,9 +142,7 @@ func TestResizeBackingServiceAcceptsExplicitUnlimitedCPU(t *testing.T) {
 	t.Parallel()
 	stateStore, server, _, _, service := managedPostgresLifecycleFixture(t, 0)
 	apiKey := resourceAdministratorTestKey(t, stateStore)
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
-		"runtime_resources": map[string]int64{"cpu_millicores": 750, "memory_mebibytes": 1536, "cpu_limit_millicores": 0, "memory_limit_mebibytes": 2048},
-	})
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{"runtime_resources": map[string]int64{"cpu_millicores": 750, "memory_mebibytes": 1536, "cpu_limit_millicores": 0, "memory_limit_mebibytes": 2048}})
 	mustStatus(t, response, http.StatusAccepted)
 	var payload struct {
 		Operation model.Operation `json:"operation"`

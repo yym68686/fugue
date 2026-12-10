@@ -59,9 +59,7 @@ func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {
 	}()
 	defer func() {
 		close(release)
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, <-done)
 	}()
 	select {
 	case <-entered:

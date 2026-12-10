@@ -46,11 +46,7 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 	payload := dnsServingPayload{
 		Plan: &shared, Queries: []platformconfig.DNSQueryView{view},
 		Records: []platformconfig.DNSIntent{{Hostname: host, Type: "A", RecordKind: "hosted", AppID: row.AppID, TenantID: row.TenantID, TTL: row.TTL, Values: row.Values}},
-		Policy: platformconfig.PolicySnapshot{
-			MaxStaleSeconds: 3600, DNSReadiness: &policy,
-			DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-			DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}},
-		},
+		Policy:  platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &policy, DNSAuthorities: []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}}, DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}}},
 	}
 	single := shared
 	single.Probes = slices.DeleteFunc(slices.Clone(shared.Probes), func(p platformconfig.DNSReadinessProbe) bool { return p.Path != "/" })
@@ -144,8 +140,7 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 				s.platformServing.Store(&active)
 				for network, address := range map[string]string{"udp": udp.LocalAddr().String(), "tcp": tcp.Addr().String()} {
 					response, _, err := (&dns.Client{Net: network, Timeout: time.Second}).Exchange(q, address)
-					testkit.Requiref(t, !(err != nil || !response.Authoritative || (incomplete && response.Rcode != dns.RcodeServerFailure) ||
-						(!incomplete && (response.Rcode != dns.RcodeSuccess || len(response.Answer) != 1 || response.Answer[0].Header().Ttl > 30))), "unexpected %s successor response with incomplete=%t: %v %v", network, incomplete, response, err)
+					testkit.Requiref(t, !(err != nil || !response.Authoritative || (incomplete && response.Rcode != dns.RcodeServerFailure) || (!incomplete && (response.Rcode != dns.RcodeSuccess || len(response.Answer) != 1 || response.Answer[0].Header().Ttl > 30))), "unexpected %s successor response with incomplete=%t: %v %v", network, incomplete, response, err)
 				}
 			}
 		})
@@ -155,11 +150,7 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 func TestDNSRecordTransitionPreservesAuthorizationAndCompleteQuorum(t *testing.T) {
 	view, plan, readiness, facts, now := queryExecutionFixture()
 	view.Records[0].AppID, view.Records[0].TenantID = "application", "tenant"
-	payload := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{
-		MaxStaleSeconds: 3600, DNSReadiness: &readiness,
-		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}},
-	}}
+	payload := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness, DNSAuthorities: []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}}, DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}}}}
 	raw := mustDNSJSON(t, payload)
 	for _, scenario := range []string{"deployment", "quorum", "fault domain", "path", "state", "edge", "address", "tenant", "app", "client policy", "freshness", "cell publication", "traffic constraint", "same release", "older release"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -342,9 +333,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			r.Intent.Routes[0].DeploymentGeneration = generation
 			r.Intent.Routes[0].CacheNamespace = generation
 			if phase == "start" || phase == "replace-stable" {
-				constraint := platformconfig.TrafficPolicyConstraint{ID: "policy-a", AppID: r.Intent.Routes[0].AppID,
-					TenantID: r.Intent.Routes[0].TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: "stable-a",
-					StableWeight: 100, UnavailableCandidate: "stable", StickyCookie: "Fugue-Release-Stickiness"}
+				constraint := platformconfig.TrafficPolicyConstraint{ID: "policy-a", AppID: r.Intent.Routes[0].AppID, TenantID: r.Intent.Routes[0].TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: "stable-a", StableWeight: 100, UnavailableCandidate: "stable", StickyCookie: "Fugue-Release-Stickiness"}
 				if generation == "deploy-after" && phase == "start" {
 					constraint.Mode, constraint.CandidateReleaseID = model.AppTrafficModeCanary, "candidate-a"
 					constraint.StableWeight, constraint.CandidateWeight = 99, 1
@@ -369,8 +358,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			rule.Hostname = other.Hostname
 			r.Policy.DNSAnswerRules = append(r.Policy.DNSAnswerRules, rule)
 			if phase == "abort" || phase == "promote" || phase == "replace" {
-				traffic := platformconfig.TrafficPolicyConstraint{ID: "app-traffic", AppID: r.Intent.Routes[0].AppID, TenantID: r.Intent.Routes[0].TenantID,
-					Mode: model.AppTrafficModeCanary, StableReleaseID: "stable-code", CandidateReleaseID: "candidate-code", StableWeight: 75, CandidateWeight: 25, UnavailableCandidate: "stable"}
+				traffic := platformconfig.TrafficPolicyConstraint{ID: "app-traffic", AppID: r.Intent.Routes[0].AppID, TenantID: r.Intent.Routes[0].TenantID, Mode: model.AppTrafficModeCanary, StableReleaseID: "stable-code", CandidateReleaseID: "candidate-code", StableWeight: 75, CandidateWeight: 25, UnavailableCandidate: "stable"}
 				if phase == "replace" && generation == "deploy-after" {
 					traffic.CandidateReleaseID, traffic.StableWeight, traffic.CandidateWeight = "successor-code", 99, 1
 				}
@@ -382,8 +370,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 				}
 				r.Policy.TrafficConstraints = []platformconfig.TrafficPolicyConstraint{traffic}
 				for _, id := range []string{"stable-code", "candidate-code", "successor-code"} {
-					r.RuntimeSnapshot.Releases = append(r.RuntimeSnapshot.Releases, platformconfig.ReleaseObservation{ID: id, AppID: traffic.AppID, TenantID: traffic.TenantID,
-						ObservedAt: stamp, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://" + id + ":8080", DeploymentGeneration: id})
+					r.RuntimeSnapshot.Releases = append(r.RuntimeSnapshot.Releases, platformconfig.ReleaseObservation{ID: id, AppID: traffic.AppID, TenantID: traffic.TenantID, ObservedAt: stamp, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://" + id + ":8080", DeploymentGeneration: id})
 				}
 			}
 			r.RuntimeSnapshot.CapturedAt = &stamp
@@ -396,11 +383,9 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 			if phase == "wire-rejection" {
 				// Both hosts have a one-edge quorum. The second host's signed
 				// selector permits only edge-b, which changes publication later.
-				r.RuntimeSnapshot.DNSEdgeEndpoints = append(r.RuntimeSnapshot.DNSEdgeEndpoints,
-					platformconfig.DNSEdgeEndpoint{EdgeID: "edge-b", EdgeGroupID: "edge-group-a", ObservedAt: stamp, A: []string{"9.9.9.9"}})
+				r.RuntimeSnapshot.DNSEdgeEndpoints = append(r.RuntimeSnapshot.DNSEdgeEndpoints, platformconfig.DNSEdgeEndpoint{EdgeID: "edge-b", EdgeGroupID: "edge-group-a", ObservedAt: stamp, A: []string{"9.9.9.9"}})
 				for i := range r.RuntimeSnapshot.DNSSelections {
-					r.RuntimeSnapshot.DNSSelections[i].Candidates = append(r.RuntimeSnapshot.DNSSelections[i].Candidates,
-						platformconfig.DNSSelectionCandidate{IP: "9.9.9.9", EdgeID: "edge-b", EdgeGroupID: "edge-group-a"})
+					r.RuntimeSnapshot.DNSSelections[i].Candidates = append(r.RuntimeSnapshot.DNSSelections[i].Candidates, platformconfig.DNSSelectionCandidate{IP: "9.9.9.9", EdgeID: "edge-b", EdgeGroupID: "edge-group-a"})
 				}
 				r.Policy.DNSAnswerRules[0].PhysicalOrder = &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}
 				r.Policy.DNSAnswerRules[1].PhysicalOrder = &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-b"}}
@@ -533,8 +518,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 		raceAssignment.Store(false)
 		testkit.Require(t, s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener) != nil, "wire-incomplete candidate promoted")
 		scope, err := platformconfig.Digest(candidate.Assignment)
-		testkit.Require(t, !(err != nil || s.servingDNSProbes.blockerScope != scope ||
-			len(s.servingDNSProbes.blockers) != 1 || s.servingDNSProbes.blockers["other.example.test"].IsZero()), "global DNS lost exact wire blocker for the next sweep", err, s.servingDNSProbes.blockers)
+		testkit.Require(t, !(err != nil || s.servingDNSProbes.blockerScope != scope || len(s.servingDNSProbes.blockers) != 1 || s.servingDNSProbes.blockers["other.example.test"].IsZero()), "global DNS lost exact wire blocker for the next sweep", err, s.servingDNSProbes.blockers)
 		active := s.platformServing.Load()
 		testkit.Require(t, !(!reflect.DeepEqual(active.record, checkpoint) || reports.Load() != 0), "wire rejection changed positive checkpoint or emitted success")
 		for _, network := range []string{"udp", "tcp"} {
@@ -649,9 +633,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	}
 	restarted := NewService(cfg, nil)
 	restarted.PlatformTokenFile = s.PlatformTokenFile
-	if _, err := restarted.loadDNSServingCache(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(restarted.loadDNSServingCache()))
 	if got := restarted.platformServing.Load().answer(q, "", time.Now()); got.Rcode != dns.RcodeServerFailure {
 		t.Fatal("restart recovered volatile transition facts")
 	}

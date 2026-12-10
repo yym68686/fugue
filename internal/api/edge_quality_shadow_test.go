@@ -24,9 +24,7 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 	server := NewServer(state, auth.New(state, "shadow-admin"), nil, ServerConfig{})
 	now := time.Now().UTC()
 	for _, nodeID := range []string{"edge-a", "edge-b"} {
-		if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{ID: nodeID, EdgeGroupID: "shared", Healthy: true, CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err2(state.UpdateEdgeHeartbeat(model.EdgeNode{ID: nodeID, EdgeGroupID: "shared", Healthy: true, CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady})))
 	}
 	testkit.NoErr(t, state.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{ID: "observation-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", TrafficClass: "streaming", SampleCount: 100, TTFBMS: 90000, OriginConnectMS: 1, ClientTCPRTTMS: 2, ActiveRequests: 12, SampledAt: now}, {ID: "other-class", EdgeID: "edge-b", EdgeGroupID: "shared", Hostname: "app.example.test", TrafficClass: "static_cacheable", SampleCount: 100, SampledAt: now}}, now.Add(-time.Hour)))
 	rtt := 2.5
@@ -45,9 +43,7 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 	for _, candidate := range receipt.Result.Candidates {
 		testkit.Require(t, !(candidate.Ready || candidate.Metrics["client_network_ms"].State != "unknown" || candidate.Metrics["service_network_ms"].State != "unknown"), candidate)
 	}
-	if _, err := edgequality.Replay(receipt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgequality.Replay(receipt)))
 	receipt.Snapshot.NetworkSamples[0].ID = "tampered-network-record"
 	testkit.WantErr(t, testkit.Err(edgequality.Replay(receipt)), "network evidence was not covered by the receipt digest")
 	var after int64
@@ -168,9 +164,7 @@ func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 	bindPhysicalQualityEvidence(&snapshot, evidence)
 	testkit.Require(t, !(len(snapshot.Observations) != 1 || snapshot.Observations[0].CapacityUtilization == nil || *snapshot.Observations[0].CapacityUtilization != 0.25 || !snapshot.Observations[0].ObservedAt.Equal(witness.RouteWitness.NodeCapacity.ObservedAt)), "capacity denominator or metric time lost", snapshot.Observations)
 	receipt := testkit.Must(edgequality.Capture(snapshot))(t)
-	if _, err := edgequality.Replay(receipt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgequality.Replay(receipt)))
 	for _, edit := range []func(*edgequality.Snapshot){
 		func(value *edgequality.Snapshot) { value.NetworkSamples = nil },
 		func(value *edgequality.Snapshot) {
@@ -202,9 +196,7 @@ func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing
 	const fixture = "quality-batch-snapshot"
 	state := newStoreTestDatabase(t, fixture)
 	server := NewServer(state, auth.New(state, "shadow-admin"), nil, ServerConfig{})
-	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-a", EdgeGroupID: "shared", Healthy: true, CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(state.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-a", EdgeGroupID: "shared", Healthy: true, CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady})))
 	batchNoAdm := server.withPhysicalQualityBatchSnapshot(context.Background(), false)
 	snapNoAdm, _ := batchNoAdm.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
 	testkit.Requiref(t, !(snapNoAdm == nil || len(snapNoAdm.nodes) != 1 || snapNoAdm.hasAdmission), "unexpected non-continuity batch snapshot: %+v", snapNoAdm)
@@ -212,9 +204,7 @@ func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing
 	snapWithAdm, _ := batchWithAdm.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
 	testkit.Requiref(t, !(snapWithAdm == nil || len(snapWithAdm.nodes) != 1 || !snapWithAdm.hasAdmission), "unexpected continuity batch snapshot: %+v", snapWithAdm)
 	// Add a second active edge AFTER capturing the batch snapshots.
-	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-b", EdgeGroupID: "shared", Healthy: true, CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(state.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-b", EdgeGroupID: "shared", Healthy: true, CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady})))
 	// Capture using batch context reuses the captured snapshot (only edge-a).
 	batchReceipt := testkit.Must(server.capturePhysicalQualityPathForDNS(batchWithAdm, "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil))(t)
 	testkit.Requiref(t, !(len(batchReceipt.Snapshot.Candidates) != 1 || batchReceipt.Snapshot.Candidates[0].EdgeID != "edge-a"), "expected batch snapshot candidates [edge-a], got %+v", batchReceipt.Snapshot.Candidates)

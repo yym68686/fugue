@@ -3,7 +3,6 @@ package store
 import (
 	"errors"
 	"fugue/internal/testkit"
-	"strings"
 	"testing"
 
 	"fugue/internal/model"
@@ -52,9 +51,7 @@ SAVEPOINT missing_import_index_probe; SET LOCAL ROLE ` + role)
 	exec(`ROLLBACK TO SAVEPOINT missing_import_index_probe; RESET ROLE;
 CREATE INDEX idx_fugue_app_database_import_jobs_status_created
     ON public.fugue_app_database_import_jobs (created_at, status)`)
-	if _, err := tx.ExecContext(ctx, appDatabaseImportIndexesSQL); err == nil || !strings.Contains(err.Error(), "is not usable or has a different definition") {
-		t.Fatalf("bootstrap accepted a different index definition: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(tx.ExecContext(ctx, appDatabaseImportIndexesSQL)), "is not usable or has a different definition", "bootstrap accepted a different index definition")
 }
 
 func TestPostgresSchemaReplayWithSeparateImportQueueOwner(t *testing.T) {

@@ -225,9 +225,7 @@ func TestCaptureParticipantConcurrentDynamicScopes(t *testing.T) {
 				t.Errorf("dynamic admission: %t %v", deferred, err)
 				return
 			}
-			if err := finish(t.Context()); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, finish(t.Context()))
 		})
 	}
 	wg.Wait()

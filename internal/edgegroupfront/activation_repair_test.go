@@ -56,28 +56,20 @@ func TestActivationRepairRecordsSameTargetOnKeptAndRolledBackMembers(t *testing.
 		kept.Current.Generation != 4 || !stable.MatchesActivation(kept.Current) || !repair.MatchesActivation(recovered.Current) ||
 		activationWithoutTime(kept.Current) != activationWithoutTime(recovered.Current) ||
 		kept.StateDigest == "" || recovered.StateDigest == ""), "different group target: kept=%+v repaired=%+v err=%v", kept, recovered, err)
-	if _, err := applyTestRepairAt(rolledBackPath, repair, now.Add(2*time.Second)); !errors.Is(err, ErrActivationCASConflict) {
-		t.Fatalf("replay did not preserve the newer generation: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(applyTestRepairAt(rolledBackPath, repair, now.Add(2*time.Second))), ErrActivationCASConflict, "replay did not preserve the newer generation")
 	wrongJournal := repair
 	wrongJournal.JournalDigest = "sha256:" + strings.Repeat("e", 64)
 	testkit.Require(t, !wrongJournal.MatchesActivation(recovered.Current), "a different journal recognized the successful write")
-	if _, err := ApplyActivationCAS(stablePath, rollback, now); !errors.Is(err, ErrActivationCASConflict) {
-		t.Fatalf("legacy stale CAS was not fenced: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(ApplyActivationCAS(stablePath, rollback, now)), ErrActivationCASConflict, "legacy stale CAS was not fenced")
 	rollback.ExpectedGeneration, rollback.RollbackOfGeneration = 4, 4
-	if _, err := ApplyActivationCAS(stablePath, rollback, now.Add(time.Second)); err != nil {
-		t.Fatalf("ordinary v1 CAS could not continue after convergence: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(stablePath, rollback, now.Add(time.Second))), "ordinary v1 CAS could not continue after convergence")
 }
 
 func TestActivationRepairCASMatchesCompletePredecessorAndFencesConcurrentWriters(t *testing.T) {
 	path, input, current, now := seedPartialRepair(t)
 	incorrect := input
 	incorrect.Expected.Reason = "another otherwise valid audit marker"
-	if _, err := applyTestRepairAt(path, incorrect, now); !errors.Is(err, ErrActivationCASConflict) {
-		t.Fatalf("changed predecessor did not conflict: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(applyTestRepairAt(path, incorrect, now)), ErrActivationCASConflict, "changed predecessor did not conflict")
 	incorrect = input
 	incorrect.Committed.BundleGeneration = "unproven-bundle"
 	testkit.WantErr(t, testkit.Err(applyTestRepairAt(path, incorrect, now)), "same-slot repair would change the serving bundle")
@@ -108,9 +100,7 @@ func TestActivationRepairCASMatchesCompletePredecessorAndFencesConcurrentWriters
 func TestActivationRepairDeadlineSurvivesContentionAndDelayBeforeReplace(t *testing.T) {
 	path, request, current, now := seedPartialRepair(t)
 	lock := testkit.Must(acquireActivationLock(path))(t)
-	if _, err := applyTestRepairAt(path, request, now); !errors.Is(err, ErrActivationCASConflict) {
-		t.Fatalf("repair did not immediately reject a busy lock: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(applyTestRepairAt(path, request, now)), ErrActivationCASConflict, "repair did not immediately reject a busy lock")
 	testkit.NoErr(t, lock.Close())
 	for _, deadline := range []time.Time{now, now.Add(time.Minute)} {
 		testkit.WantErr(t, testkit.Err(applyActivationRepairCAS(path, request, deadline, func() time.Time { return now })), "invalid write deadline was accepted")
@@ -143,9 +133,7 @@ func TestActivationRepairPreparationHasBoundedExactLocalWrite(t *testing.T) {
 	request.Expected = phase.Current
 	changed := request
 	changed.Expected.Reason = "not the journal predecessor"
-	if _, err := prepareActivationRepairPublication(path, changed, deadline, clock); !errors.Is(err, ErrActivationCASConflict) {
-		t.Fatalf("preparation did not fence complete predecessor: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(prepareActivationRepairPublication(path, changed, deadline, clock)), ErrActivationCASConflict, "preparation did not fence complete predecessor")
 	lock, err := acquireActivationLock(path)
 	testkit.NoErr(t, err)
 	_, busyErr := prepareActivationRepairPublication(path, request, deadline, clock)
@@ -174,9 +162,5 @@ func TestActivationRepairPreparationHasBoundedExactLocalWrite(t *testing.T) {
 }
 
 func repairFixtureActivationRequest(operation string, expectedGeneration uint64, expectedSlot, targetSlot, bundle string, rollbackOf uint64) ActivationCASRequest {
-	return ActivationCASRequest{
-		GroupID: "edge-group-fixture", ExpectedGeneration: expectedGeneration, ExpectedSlot: expectedSlot, TargetSlot: targetSlot,
-		BundleGeneration: bundle, WorkerSourceCommit: strings.Repeat("a", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64),
-		Operation: operation, RollbackOfGeneration: rollbackOf, Reason: "edge group activation test",
-	}
+	return ActivationCASRequest{GroupID: "edge-group-fixture", ExpectedGeneration: expectedGeneration, ExpectedSlot: expectedSlot, TargetSlot: targetSlot, BundleGeneration: bundle, WorkerSourceCommit: strings.Repeat("a", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64), Operation: operation, RollbackOfGeneration: rollbackOf, Reason: "edge group activation test"}
 }

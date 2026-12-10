@@ -98,7 +98,5 @@ func TestMigrationKeepsDistinctHistoricalKeysAndRejectsConflictingObjects(t *tes
 	conflicting := alias
 	conflicting.SHA256 = "dcba"
 	snapshots[0].Manifest.Entries = append(snapshots[0].Manifest.Entries, conflicting)
-	if _, err := uniqueFiles(snapshots); !errors.Is(err, storecontract.ErrConflict) {
-		t.Fatalf("migration accepted two contents for the same target key: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(uniqueFiles(snapshots)), storecontract.ErrConflict, "migration accepted two contents for the same target key")
 }

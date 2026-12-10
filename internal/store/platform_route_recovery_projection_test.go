@@ -38,9 +38,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	const password = "disposable-route-projection-test"
 	exec("CREATE ROLE " + quoted + " LOGIN NOSUPERUSER NOCREATEROLE NOINHERIT PASSWORD '" + password + "'")
 	defer func() {
-		if _, err := admin.ExecContext(context.Background(), "DROP OWNED BY "+quoted+"; DROP ROLE "+quoted); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(admin.ExecContext(context.Background(), "DROP OWNED BY "+quoted+"; DROP ROLE "+quoted)))
 	}()
 	u, err := url.Parse(dsn)
 	mustNoErr(t, err)
@@ -52,9 +50,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	// Rehearse a first install in this test's private clone.
 	exec("DROP SCHEMA IF EXISTS fugue_platform_ownership CASCADE")
 	exec("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO " + quoted)
-	if err := schemamigrate.MigratePlatformRecoveryStandby(ctx, dsn); err == nil || !strings.Contains(err.Error(), "default database privileges") {
-		t.Fatalf("installer accepted implicit runtime grants: %v", err)
-	}
+	testkit.ErrContains(t, schemamigrate.MigratePlatformRecoveryStandby(ctx, dsn), "default database privileges", "installer accepted implicit runtime grants")
 	exec("ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM " + quoted)
 	for range 2 {
 		mustNoErr(t, schemamigrate.MigratePlatformRecoveryStandby(ctx, dsn))
@@ -133,17 +129,11 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 			t.Fatalf("new snapshot did not see the concurrent attempt: %v, %v", got, err)
 		}
 	}()
-	if _, err := preview(foreignKey); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("unreferenced checkpoint was readable: %v", err)
-	}
-	if _, err := checkpointpg.PreviewLastAttempt(ctx, guardian, "edge-offline-recovery/"+namedKey); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("checkpoint was readable without a read-only repeatable-read snapshot: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(preview(foreignKey)), sql.ErrNoRows, "unreferenced checkpoint was readable")
+	testkit.ErrIs(t, testkit.Err(checkpointpg.PreviewLastAttempt(ctx, guardian, "edge-offline-recovery/"+namedKey)), sql.ErrNoRows, "checkpoint was readable without a read-only repeatable-read snapshot")
 	for _, invalid := range []string{`invalid private json`, `{"last_attempt":"private"}`} {
 		exec(`UPDATE public.fugue_meta SET value=$2 WHERE key=`+storageKey, namedKey, invalid)
-		if _, err := preview(namedKey); !errors.Is(err, sql.ErrNoRows) {
-			t.Fatalf("invalid checkpoint leaked data or looked absent: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(preview(namedKey)), sql.ErrNoRows, "invalid checkpoint leaked data or looked absent")
 	}
 	exec(`INSERT INTO fugue_platform_ownership.recovery_checkpoint (declaration, legacy_key, payload, revision)
 		VALUES ($1,`+storageKey+`,$2,1)`, namedKey, `{"last_attempt":"2030-01-02T04:04:05Z"}`)
@@ -161,17 +151,13 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	if n, err := checkpointpg.ReadNode(ctx, guardian, "named"); err != nil || n.ID != "named" || n.TokenHash != "" || n.CaddyLastError != "error" || n.LastHeartbeatAt == nil {
 		t.Fatalf("narrow read delivered wrong fields: %+v, %v", n, err)
 	}
-	if _, err := checkpointpg.ReadNode(ctx, guardian, "foreign"); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("unprojected node was readable: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(checkpointpg.ReadNode(ctx, guardian, "foreign")), sql.ErrNoRows, "unprojected node was readable")
 	for _, q := range []string{`SELECT token_hash FROM public.fugue_edge_nodes`, `SELECT content_json FROM public.fugue_platform_artifacts`, `SELECT value FROM public.fugue_meta`, `SELECT fugue_platform_ownership.read_route_checkpoint_v1('sha256:')`, `UPDATE fugue_platform_ownership.route_projection SET release_version=4`} {
 		testkit.WantErrf(t, testkit.Err(guardian.ExecContext(ctx, q)), "Guardian received a base table capability: %s", q)
 	}
 	exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, lane)
 	verifyCurrent(false)
-	if _, err := preview(namedKey); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("frozen projection still authorized checkpoint reads: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(preview(namedKey)), sql.ErrNoRows, "frozen projection still authorized checkpoint reads")
 	exec(`UPDATE fugue_platform_release_lanes SET frozen=false WHERE lane_key=$1`, lane)
 	verifyCurrent(true)
 	exec(`UPDATE fugue_platform_artifacts SET provenance_json='{"changed":true}' WHERE id='dns'`)
@@ -180,7 +166,5 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	verifyCurrent(true)
 	exec(`UPDATE fugue_platform_artifact_releases SET version=4 WHERE id='active'`)
 	verifyCurrent(false)
-	if _, err := checkpointpg.ReadNode(ctx, guardian, "named"); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("superseded input still authorized node reads: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(checkpointpg.ReadNode(ctx, guardian, "named")), sql.ErrNoRows, "superseded input still authorized node reads")
 }

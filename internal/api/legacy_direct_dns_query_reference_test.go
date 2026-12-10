@@ -184,8 +184,7 @@ func projectLegacyDNSQueries(result *platformIntentProjectionResponse, strategy 
 					}
 					if physicalHosts[record.Hostname] && physicalHosts[owner.Hostname] {
 						ttl := max(strategy.MinimumTTLSeconds, min(strategy.MaximumTTLSeconds, record.TTL))
-						value := model.EdgeDNSRecord{Name: record.Hostname, Type: family, Values: memberIPs, TTL: ttl, RecordKind: record.RecordKind, Status: record.Status,
-							AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalQuality, TTLSeconds: ttl}}
+						value := model.EdgeDNSRecord{Name: record.Hostname, Type: family, Values: memberIPs, TTL: ttl, RecordKind: record.RecordKind, Status: record.Status, AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalQuality, TTLSeconds: ttl}}
 						for _, address := range memberIPs {
 							candidate := candidates[address]
 							value.Candidates = append(value.Candidates, model.EdgeDNSAnswerCandidate{IP: address, EdgeID: candidate.EdgeID, EdgeGroupID: candidate.EdgeGroupID})

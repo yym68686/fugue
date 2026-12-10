@@ -174,9 +174,7 @@ func TestLogCheckpointExternalizesWithoutLosingPriorProgress(t *testing.T) {
 	successor.directory = directory
 	got, ok, err := successor.acquire(ctx, now.Add(70*time.Second))
 	testkit.Requiref(t, !(err != nil || !ok || got.Sources[key].Time != now.UnixNano()), "restart must see last committed position, got %v %v %v", got, ok, err)
-	if err := owner.save(ctx, restored, now.Add(71*time.Second), false); !errors.Is(err, errLogCheckpointOwnership) {
-		t.Fatalf("stale writer was not fenced before touching disk: %v", err)
-	}
+	testkit.ErrIs(t, owner.save(ctx, restored, now.Add(71*time.Second), false), errLogCheckpointOwnership, "stale writer was not fenced before touching disk")
 	mustNoErr(t, successor.save(ctx, restored, now.Add(71*time.Second), true))
 	latest, _ := api.Get(ctx, successor.name, metav1.GetOptions{})
 	slot, _ := testkit.Must2(logCheckpointSlot(latest.Annotations[logCheckpointPointerAnnotation]))(t)
@@ -239,9 +237,7 @@ func TestLogCheckpointRestoreFencesWriterAndHandsExactProgressToLegacy(t *testin
 	restore.client = api
 	mustNoErr(t, restore.restoreToLease(ctx, later))
 	mustNoErr(t, restore.restoreToLease(ctx, later))
-	if err := owner.save(ctx, state, later, false); !errors.Is(err, errLogCheckpointOwnership) {
-		t.Fatalf("paused predecessor was not fenced: %v", err)
-	}
+	testkit.ErrIs(t, owner.save(ctx, state, later, false), errLogCheckpointOwnership, "paused predecessor was not fenced")
 	got, ok, err := checkpointStore(t, api).acquire(ctx, later)
 	testkit.Requiref(t, !(err != nil || !ok || got.Sources[key].Time != now.UnixNano() || got.Sources[key].Visited != now.Unix()), "legacy collector lost committed progress: %v %v %v", got, ok, err)
 }

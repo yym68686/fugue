@@ -33,9 +33,7 @@ func TestReadAllRejectsEvidenceHashMismatch(t *testing.T) {
 	body := mustReadFile(t, path)
 	body = strings.Replace(body, `"edge-a"`, `"edge-b"`, 1)
 	testkit.NoErr(t, writeFile(path, body), "write corrupt wal")
-	if _, err := ReadAll(path); err == nil || !strings.Contains(err.Error(), "evidence hash mismatch") {
-		t.Fatalf("expected evidence hash mismatch, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(ReadAll(path)), "evidence hash mismatch", "expected evidence hash mismatch")
 }
 
 func TestSignAndVerifyRecord(t *testing.T) {

@@ -26,18 +26,9 @@ func retainedTrafficAPIFixture(t *testing.T, configure ...func(*platformconfig.C
 	testkit.NoErr(t, testkit.Err(st.UpdateDNSHeartbeat(nodes[0])))
 	now := time.Now().UTC()
 	r := platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "intent-old", Routes: []platformconfig.RouteIntent{
-			{AppID: "app-a", TenantID: "tenant-a", Hostname: "a.example.test", Enabled: true, UpstreamURL: "http://a:8080", ServicePort: 8080},
-			{AppID: "app-b", TenantID: "tenant-a", Hostname: "b.example.test", Enabled: true, UpstreamURL: "http://b:8080", ServicePort: 8080},
-		}},
-		Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: "policy-old", MaxStaleSeconds: 3600, TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "complete", EdgeGroupIDs: []string{"edge-group-a"}}}, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{
-			{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100},
-			{ID: "traffic-b", AppID: "app-b", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-b", StableWeight: 100},
-		}},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{IsolateTrafficAvailability: true, CapturedAt: &now, Releases: []platformconfig.ReleaseObservation{
-			{ID: "release-a", AppID: "app-a", TenantID: "tenant-a", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://a:8080"},
-			{ID: "release-b", AppID: "app-b", TenantID: "tenant-a", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://b:8080"},
-		}},
+		Intent:          platformconfig.PlatformIntent{Scope: "global", Generation: "intent-old", Routes: []platformconfig.RouteIntent{{AppID: "app-a", TenantID: "tenant-a", Hostname: "a.example.test", Enabled: true, UpstreamURL: "http://a:8080", ServicePort: 8080}, {AppID: "app-b", TenantID: "tenant-a", Hostname: "b.example.test", Enabled: true, UpstreamURL: "http://b:8080", ServicePort: 8080}}},
+		Policy:          platformconfig.PolicySnapshot{Scope: "global", Generation: "policy-old", MaxStaleSeconds: 3600, TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "complete", EdgeGroupIDs: []string{"edge-group-a"}}}, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100}, {ID: "traffic-b", AppID: "app-b", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-b", StableWeight: 100}}},
+		RuntimeSnapshot: platformconfig.RuntimeSnapshot{IsolateTrafficAvailability: true, CapturedAt: &now, Releases: []platformconfig.ReleaseObservation{{ID: "release-a", AppID: "app-a", TenantID: "tenant-a", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://a:8080"}, {ID: "release-b", AppID: "app-b", TenantID: "tenant-a", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://b:8080"}}},
 	}
 	r.Intent.DNSConsumers = consumers
 	r.RuntimeSnapshot.DNSConsumers = []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"8.8.8.8"}}}
@@ -73,14 +64,8 @@ func TestRetainedTrafficHostnameProjectionPreservesMultiHostAndSharedPaths(t *te
 			{TenantID: "tenant-a", AppID: "app-a", Hostname: "alias.example.test", Enabled: true, UpstreamURL: "http://a:8080"},
 			{TenantID: "tenant-a", AppID: "app-b", Hostname: "shared.example.test", PathPrefix: "/b", Enabled: true, UpstreamURL: "http://b:8080"},
 		}},
-		Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: "policy", MaxStaleSeconds: 60, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{
-			{ID: "traffic-a", TenantID: "tenant-a", AppID: "app-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100},
-			{ID: "traffic-b", TenantID: "tenant-a", AppID: "app-b", Mode: "single", StableReleaseID: "release-b", StableWeight: 100},
-		}},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{IsolateTrafficAvailability: true, CapturedAt: &now, Releases: []platformconfig.ReleaseObservation{
-			{ID: "release-a", TenantID: "tenant-a", AppID: "app-a", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: "http://a:8080"},
-			{ID: "release-b", TenantID: "tenant-a", AppID: "app-b", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: "http://b:8080"},
-		}},
+		Policy:          platformconfig.PolicySnapshot{Scope: "global", Generation: "policy", MaxStaleSeconds: 60, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "traffic-a", TenantID: "tenant-a", AppID: "app-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100}, {ID: "traffic-b", TenantID: "tenant-a", AppID: "app-b", Mode: "single", StableReleaseID: "release-b", StableWeight: 100}}},
+		RuntimeSnapshot: platformconfig.RuntimeSnapshot{IsolateTrafficAvailability: true, CapturedAt: &now, Releases: []platformconfig.ReleaseObservation{{ID: "release-a", TenantID: "tenant-a", AppID: "app-a", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: "http://a:8080"}, {ID: "release-b", TenantID: "tenant-a", AppID: "app-b", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: "http://b:8080"}}},
 	}
 	old, err := platformconfig.Compile(r)
 	mustNoErr(t, err)
@@ -120,18 +105,9 @@ func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
 	const canonical = "http://canonical.tenant-ns.svc.cluster.local:8080"
 	const peer = "http://peer.tenant-ns.svc.cluster.local:8080"
 	r := platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "intent", Routes: []platformconfig.RouteIntent{
-			{TenantID: "tenant", AppID: "app", Hostname: "app.example.test", Enabled: true, UpstreamURL: canonical},
-			{TenantID: "tenant", AppID: "peer", Hostname: "peer.example.test", Enabled: true, UpstreamURL: peer},
-		}},
-		Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: "policy", MaxStaleSeconds: 3600, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{
-			{ID: "app-traffic", TenantID: "tenant", AppID: "app", Mode: "single", StableReleaseID: "release", StableWeight: 100},
-			{ID: "peer-traffic", TenantID: "tenant", AppID: "peer", Mode: "single", StableReleaseID: "peer-release", StableWeight: 100},
-		}},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, IsolateTrafficAvailability: true, Releases: []platformconfig.ReleaseObservation{
-			{ID: "release", TenantID: "tenant", AppID: "app", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: candidate},
-			{ID: "peer-release", TenantID: "tenant", AppID: "peer", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: peer},
-		}},
+		Intent:          platformconfig.PlatformIntent{Scope: "global", Generation: "intent", Routes: []platformconfig.RouteIntent{{TenantID: "tenant", AppID: "app", Hostname: "app.example.test", Enabled: true, UpstreamURL: canonical}, {TenantID: "tenant", AppID: "peer", Hostname: "peer.example.test", Enabled: true, UpstreamURL: peer}}},
+		Policy:          platformconfig.PolicySnapshot{Scope: "global", Generation: "policy", MaxStaleSeconds: 3600, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "app-traffic", TenantID: "tenant", AppID: "app", Mode: "single", StableReleaseID: "release", StableWeight: 100}, {ID: "peer-traffic", TenantID: "tenant", AppID: "peer", Mode: "single", StableReleaseID: "peer-release", StableWeight: 100}}},
+		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, IsolateTrafficAvailability: true, Releases: []platformconfig.ReleaseObservation{{ID: "release", TenantID: "tenant", AppID: "app", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: candidate}, {ID: "peer-release", TenantID: "tenant", AppID: "peer", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: peer}}},
 	}
 	decodeRoutes := func(result platformconfig.CompileResult) []platformconfig.CompiledRoute {
 		t.Helper()

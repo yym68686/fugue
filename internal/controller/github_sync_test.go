@@ -19,16 +19,7 @@ func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		RepoBranch:       "main",
-		BuildStrategy:    model.AppBuildStrategyStaticSite,
-		CommitSHA:        "oldcommit",
-		ImageNameSuffix:  "web",
-		ComposeService:   "app",
-		ComposeDependsOn: []string{"redis"},
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit", ImageNameSuffix: "web", ComposeService: "app", ComposeDependsOn: []string{"redis"}}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second},
@@ -58,13 +49,7 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "oldcommit",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	now := time.Date(2026, 6, 30, 1, 0, 0, 0, time.UTC)
 	attempts := 0
 	svc := &Service{
@@ -129,27 +114,10 @@ func TestSyncGitHubAppsRecordsDiscoveryRecovery(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "oldcommit",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	failedAt := time.Date(2026, 6, 30, 1, 0, 0, 0, time.UTC)
 	nextCheckAt := failedAt.Add(5 * time.Minute)
-	if _, err := stateStore.UpdateAppSourceSyncStatus(app.ID, &model.AppSourceSyncStatus{
-		Provider:            model.AppSourceSyncProviderGitHub,
-		Phase:               model.AppSourceSyncPhaseDegraded,
-		ConsecutiveFailures: 1,
-		LastCheckedAt:       &failedAt,
-		LastErrorAt:         &failedAt,
-		LastErrorCode:       "network",
-		LastErrorMessage:    "temporary network failure",
-		NextCheckAt:         &nextCheckAt,
-	}); err != nil {
-		t.Fatalf("seed source sync status: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.UpdateAppSourceSyncStatus(app.ID, &model.AppSourceSyncStatus{Provider: model.AppSourceSyncProviderGitHub, Phase: model.AppSourceSyncPhaseDegraded, ConsecutiveFailures: 1, LastCheckedAt: &failedAt, LastErrorAt: &failedAt, LastErrorCode: "network", LastErrorMessage: "temporary network failure", NextCheckAt: &nextCheckAt})), "seed source sync status")
 	now := nextCheckAt.Add(time.Second)
 	svc := &Service{
 		Store:  stateStore,
@@ -186,13 +154,7 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 	hiddenRuntime = testkit.Must(stateStore.SetRuntimePoolMode(hiddenRuntime.ID, model.RuntimePoolModeInternalShared))(t)
 	visible := testkit.Must(stateStore.RuntimeVisibleToTenant(hiddenRuntime.ID, tenant.ID, false))(t)
 	testkit.Require(t, visible, "expected internal runtime to be visible to every app tenant")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "oldcommit",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	liveSpec := app.Spec
 	liveSpec.RuntimeID = hiddenRuntime.ID
 	app = testkit.Must(stateStore.SyncObservedManagedAppBaseline(app.ID, liveSpec, app.Source))(t)
@@ -221,18 +183,10 @@ func TestSyncGitHubAppsSkipsAppsWithInFlightOperations(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "oldcommit",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	spec := app.Spec
 	spec.Image = "registry.example.com/demo:git-current"
-	if _, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}); err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec})), "create deploy operation")
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second},
@@ -251,25 +205,11 @@ func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "oldcommit",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	spec := app.Spec
 	source := *app.Source
 	source.CommitSHA = "newcommit"
-	op := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           app.ID,
-		DesiredSpec:     &spec,
-		DesiredSource:   &source,
-	}))(t)
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed github sync import: %v", err)
 	} else if !found {
@@ -297,25 +237,11 @@ func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "oldcommit",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	spec := app.Spec
 	source := *app.Source
 	source.CommitSHA = "newcommit"
-	op := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           app.ID,
-		DesiredSpec:     &spec,
-		DesiredSource:   &source,
-	}))(t)
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed github sync import: %v", err)
 	} else if !found {
@@ -347,25 +273,11 @@ func TestSyncGitHubAppsRetriesTransientControlPlaneFailureQuickly(t *testing.T) 
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "oldcommit",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	spec := app.Spec
 	source := *app.Source
 	source.CommitSHA = "newcommit"
-	op := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           app.ID,
-		DesiredSpec:     &spec,
-		DesiredSource:   &source,
-	}))(t)
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed github sync deploy: %v", err)
 	} else if !found {
@@ -397,43 +309,23 @@ func TestSyncGitHubAppsSkipsDeletedTombstoneAfterLaterFailure(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:            model.AppSourceTypeGitHubPublic,
-		RepoURL:         "https://github.com/example/demo",
-		RepoBranch:      "main",
-		BuildStrategy:   model.AppBuildStrategyStaticSite,
-		CommitSHA:       "oldcommit",
-		ImageNameSuffix: "web",
-		ComposeService:  "app",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit", ImageNameSuffix: "web", ComposeService: "app"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	deleteOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
 		t.Fatal("expected delete operation")
 	}
-	if _, err := stateStore.CompleteManagedOperation(deleteOp.ID, "/tmp/demo-delete.yaml", "deleted"); err != nil {
-		t.Fatalf("complete delete operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(deleteOp.ID, "/tmp/demo-delete.yaml", "deleted")), "complete delete operation")
 	deploySpec := model.AppSpec{Image: "registry.example.com/demo:git-next", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
-	deploySource := model.AppSource{
-		Type:            model.AppSourceTypeGitHubPublic,
-		RepoURL:         "https://github.com/example/demo",
-		RepoBranch:      "main",
-		BuildStrategy:   model.AppBuildStrategyStaticSite,
-		CommitSHA:       "newcommit",
-		ImageNameSuffix: "web",
-		ComposeService:  "app",
-	}
+	deploySource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "newcommit", ImageNameSuffix: "web", ComposeService: "app"}
 	failedDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec, DesiredSource: &deploySource}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy on tombstone: %v", err)
 	} else if !found {
 		t.Fatal("expected deploy on tombstone")
 	}
-	if _, err := stateStore.FailOperation(failedDeploy.ID, "registry missing"); err != nil {
-		t.Fatalf("fail deploy on tombstone: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(failedDeploy.ID, "registry missing")), "fail deploy on tombstone")
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second},
@@ -452,42 +344,18 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "oldcommit",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	spec := app.Spec
 	source := *app.Source
 	source.CommitSHA = "newcommit"
-	op1 := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           app.ID,
-		DesiredSpec:     &spec,
-		DesiredSource:   &source,
-	}))(t)
+	op1 := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim first failed github sync import: %v", err)
 	} else if !found {
 		t.Fatal("expected first failed github sync import")
 	}
-	if _, err := stateStore.FailOperation(op1.ID, "builder unavailable"); err != nil {
-		t.Fatalf("fail first github sync import: %v", err)
-	}
-	op2 := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           app.ID,
-		DesiredSpec:     &spec,
-		DesiredSource:   &source,
-	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(op1.ID, "builder unavailable")), "fail first github sync import")
+	op2 := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim second failed github sync import: %v", err)
 	} else if !found {
@@ -515,28 +383,14 @@ func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "oldcommit",
-	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80})
+	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80})
 	mustNoErr(t, err)
 	spec := app.Spec
 	source := *app.Source
 	source.CommitSHA = "newcommit"
 	var failedOp model.Operation
 	for attempt := 0; attempt < 3; attempt++ {
-		failedOp, err = stateStore.CreateOperation(model.Operation{
-			TenantID:        tenant.ID,
-			Type:            model.OperationTypeImport,
-			RequestedByType: model.ActorTypeBootstrap,
-			RequestedByID:   model.OperationRequestedByGitHubSyncController,
-			AppID:           app.ID,
-			DesiredSpec:     &spec,
-			DesiredSource:   &source,
-		})
+		failedOp, err = stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source})
 		mustNoErr(t, err)
 		if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 			t.Fatalf("claim failed github sync import %d: %v", attempt+1, err)
@@ -579,15 +433,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 	source := *app.Source
 	source.CommitSHA = "newcommit"
 	for attempt := 0; attempt < 3; attempt++ {
-		autoOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-			TenantID:        tenant.ID,
-			Type:            model.OperationTypeImport,
-			RequestedByType: model.ActorTypeBootstrap,
-			RequestedByID:   model.OperationRequestedByGitHubSyncController,
-			AppID:           app.ID,
-			DesiredSpec:     &spec,
-			DesiredSource:   &source,
-		}))(t)
+		autoOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
 		if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 			t.Fatalf("claim failed github sync import %d: %v", attempt+1, err)
 		} else if !found {
@@ -600,15 +446,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 	manualSpec := spec
 	manualSpec.Env = map[string]string{"TELEGRAM_DELIVERY_MODE": "webhook"}
 	manualSpec.PersistentStorage = nil
-	manualOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "test-key",
-		AppID:           app.ID,
-		DesiredSpec:     &manualSpec,
-		DesiredSource:   &source,
-	}))(t)
+	manualOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredSpec: &manualSpec, DesiredSource: &source}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim manual import: %v", err)
 	} else if !found {

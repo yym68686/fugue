@@ -85,9 +85,7 @@ func TestPhysicalHistoryDefaultsToPreviewAndBindsReceiptToJob(t *testing.T) {
 	testkit.Requiref(t, !(env["HISTORY_EXECUTE"]["value"] != "false" || env["POLICY_NAME"]["value"] != opts.policy || env["AWS_ACCESS_KEY_ID"]["valueFrom"] == nil || env["HISTORY_JOB_UID"]["valueFrom"] == nil), "unsafe Job environment: %+v", env)
 	f, opts = physicalHistoryFixture(t)
 	f.stale = true
-	if _, err := startPhysicalHistory(context.Background(), f.kube, opts, physicalHistoryOptions{wait: true}); err == nil || !strings.Contains(err.Error(), "matching receipt") {
-		t.Fatalf("stale receipt accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(startPhysicalHistory(context.Background(), f.kube, opts, physicalHistoryOptions{wait: true})), "matching receipt", "stale receipt accepted")
 }
 
 func TestPhysicalHistoryRefusesOldExecutorIncompleteShutdownAndStalePreview(t *testing.T) {

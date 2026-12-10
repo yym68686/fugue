@@ -22,14 +22,7 @@ func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {
 	create := mustJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, createRequest, http.StatusCreated)
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &policyResponse)
-	promote := performJSONRequest(
-		t,
-		fixture.server,
-		http.MethodPost,
-		"/v1/admin/gates/automation.app-restart/promote",
-		fixture.platformAdminKey,
-		model.GatePolicyPromoteRequest{Mode: model.GatePolicyModeEnforced, Reason: "verify user policy mode ceiling"},
-	)
+	promote := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/admin/gates/automation.app-restart/promote", fixture.platformAdminKey, model.GatePolicyPromoteRequest{Mode: model.GatePolicyModeEnforced, Reason: "verify user policy mode ceiling"})
 	mustStatus(t, promote, http.StatusOK)
 	var promotion model.GatePolicyPromotionResponse
 	mustDecodeJSON(t, promote, &promotion)
@@ -54,9 +47,7 @@ func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {
 	intent := intents[0]
 	testkit.Requiref(t, intent.Mode == model.GatePolicyModeShadow, "intent mode=%q, want immutable shadow policy mode", intent.Mode)
 	dispatch := testkit.Must(fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID))(t)
-	testkit.Requiref(t, !(dispatch.SafetyDecision.EffectiveMode != model.GatePolicyModeShadow ||
-		dispatch.SafetyDecision.ProductionMutationAllowed ||
-		dispatch.Status != model.AutomationActionDispatchStatusHeld), "platform promotion elevated user policy intent: %+v", dispatch)
+	testkit.Requiref(t, !(dispatch.SafetyDecision.EffectiveMode != model.GatePolicyModeShadow || dispatch.SafetyDecision.ProductionMutationAllowed || dispatch.Status != model.AutomationActionDispatchStatusHeld), "platform promotion elevated user policy intent: %+v", dispatch)
 }
 
 func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
@@ -88,8 +79,7 @@ func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
 	mustStatus(t, list, http.StatusOK)
 	var listResponse model.AutomationActionDispatchListResponse
 	mustDecodeJSON(t, list, &listResponse)
-	testkit.Requiref(t, !(len(listResponse.Dispatches) != 1 || listResponse.Dispatches[0].ID != dispatch.ID ||
-		listResponse.Dispatches[0].Status != model.AutomationActionDispatchStatusHeld), "unexpected dispatch list: %+v", listResponse.Dispatches)
+	testkit.Requiref(t, !(len(listResponse.Dispatches) != 1 || listResponse.Dispatches[0].ID != dispatch.ID || listResponse.Dispatches[0].Status != model.AutomationActionDispatchStatusHeld), "unexpected dispatch list: %+v", listResponse.Dispatches)
 	show := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-dispatches/"+dispatch.ID, fixture.readKey, nil)
 	mustStatus(t, show, http.StatusOK)
 	var showResponse model.AutomationActionDispatchResponse

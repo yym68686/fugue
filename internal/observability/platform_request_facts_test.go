@@ -20,9 +20,7 @@ func TestPlatformRequestFactRetainsErrorsWithoutInventingTenantOwnership(t *test
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query = r.URL.Query().Get("query")
 		body, _ := io.ReadAll(r.Body)
-		if err := json.Unmarshal(body, &row); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, json.Unmarshal(body, &row))
 	}))
 	defer server.Close()
 	event := Event{Timestamp: time.Now().UTC(), Kind: EventKindLog, Attributes: map[string]string{"event_type": "request_fact", "trace_id": "trace-platform", "edge_id": "edge-a", "route_id": "platform-route-a", "hostname": "api.example.test", "path_template": "/healthz", "status_code": "503", "summary_json": `{"route_kind":"control-plane-api"}`}}

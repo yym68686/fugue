@@ -17,21 +17,12 @@ import (
 
 func raiseManagedTestCap(t *testing.T, s *store.Store, tenantID string) {
 	t.Helper()
-	if _, err := s.UpdateTenantBilling(tenantID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 30}); err != nil {
-		t.Fatalf("raise billing cap: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenantID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 30})), "raise billing cap")
 }
 
 func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *testing.T) {
 	t.Parallel()
-	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Env:       map[string]string{"OPENAI_API_KEY": "sk-demo", "LOG_LEVEL": "debug"},
-		Files:     []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}, {Path: "/srv/banner.txt", Content: "hello", Mode: 0o644}},
-	})
+	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"OPENAI_API_KEY": "sk-demo", "LOG_LEVEL": "debug"}, Files: []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}, {Path: "/srv/banner.txt", Content: "hello", Mode: 0o644}}})
 	_ = s
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil, http.StatusOK)
 	var appResponse struct {
@@ -155,18 +146,7 @@ func TestAppEnvReservesFugueInjectedNames(t *testing.T) {
 	if got := envResponse.Env["FUGUE_ONLY"]; got != "user-defined" {
 		t.Fatalf("expected user-defined FUGUE_ONLY to remain visible, got %q", got)
 	}
-	for _, key := range []string{
-		"FUGUE_API_URL",
-		"FUGUE_TOKEN",
-		"FUGUE_APP_NAME",
-		"FUGUE_OBSERVABILITY_ENDPOINT",
-		"OTEL_EXPORTER_OTLP_ENDPOINT",
-		"FUGUE_OBSERVABILITY_TENANT_ID",
-		"FUGUE_OBSERVABILITY_PROJECT_ID",
-		"FUGUE_OBSERVABILITY_APP_ID",
-		"FUGUE_OBSERVABILITY_RUNTIME_ID",
-		"FUGUE_OBSERVABILITY_SERVICE_NAME",
-	} {
+	for _, key := range []string{"FUGUE_API_URL", "FUGUE_TOKEN", "FUGUE_APP_NAME", "FUGUE_OBSERVABILITY_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "FUGUE_OBSERVABILITY_TENANT_ID", "FUGUE_OBSERVABILITY_PROJECT_ID", "FUGUE_OBSERVABILITY_APP_ID", "FUGUE_OBSERVABILITY_RUNTIME_ID", "FUGUE_OBSERVABILITY_SERVICE_NAME"} {
 		if got := envResponse.Env[key]; got != "" {
 			t.Fatalf("expected injected env %s to be hidden, got %q", key, got)
 		}
@@ -230,18 +210,7 @@ func TestStripFugueInjectedAppEnvDetailsOmitsLegacyEntries(t *testing.T) {
 	if got := details.Env["FUGUE_ONLY"]; got != "user-defined" {
 		t.Fatalf("expected FUGUE_ONLY=user-defined, got %q", got)
 	}
-	for _, key := range []string{
-		"FUGUE_API_URL",
-		"FUGUE_TOKEN",
-		"FUGUE_APP_NAME",
-		"FUGUE_OBSERVABILITY_ENDPOINT",
-		"OTEL_EXPORTER_OTLP_ENDPOINT",
-		"FUGUE_OBSERVABILITY_TENANT_ID",
-		"FUGUE_OBSERVABILITY_PROJECT_ID",
-		"FUGUE_OBSERVABILITY_APP_ID",
-		"FUGUE_OBSERVABILITY_RUNTIME_ID",
-		"FUGUE_OBSERVABILITY_SERVICE_NAME",
-	} {
+	for _, key := range []string{"FUGUE_API_URL", "FUGUE_TOKEN", "FUGUE_APP_NAME", "FUGUE_OBSERVABILITY_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "FUGUE_OBSERVABILITY_TENANT_ID", "FUGUE_OBSERVABILITY_PROJECT_ID", "FUGUE_OBSERVABILITY_APP_ID", "FUGUE_OBSERVABILITY_RUNTIME_ID", "FUGUE_OBSERVABILITY_SERVICE_NAME"} {
 		if got := details.Env[key]; got != "" {
 			t.Fatalf("expected injected env %s to be omitted, got %q", key, got)
 		}
@@ -368,13 +337,7 @@ func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) 
 
 func TestPatchAppRightSizingUpdatesControlPlanePolicyWithoutDeployOperation(t *testing.T) {
 	t.Parallel()
-	s, server, _, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:       "ghcr.io/example/demo:latest",
-		Ports:       []int{8080},
-		Replicas:    1,
-		RuntimeID:   "runtime_managed_shared",
-		RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12},
-	})
+	s, server, _, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12}})
 	apiKey := resourceAdministratorTestKey(t, s)
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"right_sizing": map[string]any{"mode": model.AppRightSizingModeRecommend, "window_hours": 24, "min_samples": 6}})
 	mustStatus(t, recorder, http.StatusOK)
@@ -476,10 +439,7 @@ func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	startupCommand := "npm run start"
-	requestBody := map[string]any{
-		"startup_command":    startupCommand,
-		"persistent_storage": map[string]any{"mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}, {"kind": "file", "path": "/srv/config.json", "seed_content": "{\"enabled\":true}"}}},
-	}
+	requestBody := map[string]any{"startup_command": startupCommand, "persistent_storage": map[string]any{"mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}, {"kind": "file", "path": "/srv/config.json", "seed_content": "{\"enabled\":true}"}}}}
 	recorder := mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, requestBody, http.StatusOK)
 	var patchResponse struct {
 		AlreadyCurrent bool            `json:"already_current"`
@@ -554,18 +514,10 @@ func TestPatchAppPersistentStorageRejectsShrink(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1,
-		RuntimeID: "runtime_managed_shared",
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode:             model.AppPersistentStorageModeMovableRWO,
-			StorageClassName: defaultImportedMovableRWOStorageClassName,
-			StorageSize:      "256Mi",
-			Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/var/lib/data"}},
-		},
+		RuntimeID:         "runtime_managed_shared",
+		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: defaultImportedMovableRWOStorageClassName, StorageSize: "256Mi", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/var/lib/data"}}},
 	})
-	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{
-		"image_mirror_limit": 17,
-		"persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeMovableRWO, "storage_size": "128Mi", "mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}}},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"image_mirror_limit": 17, "persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeMovableRWO, "storage_size": "128Mi", "mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}}}})
 	testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "cannot be shrunk")), "expected storage shrink rejection, got %d body=%s", recorder.Code, recorder.Body.String())
 	unchanged, err := s.GetApp(app.ID)
 	testkit.Requiref(t, !(err != nil || unchanged.Spec.ImageMirrorLimit != app.Spec.ImageMirrorLimit), "rejected shrink partially changed settings: %+v err=%v", unchanged.Spec, err)
@@ -605,13 +557,7 @@ func TestAppStorageUpdateRejectsShrinkThroughDeployAndUpload(t *testing.T) {
 
 func TestPatchAppVolumeReplicationQueuesDeployOperation(t *testing.T) {
 	t.Parallel()
-	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:             "ghcr.io/example/demo:latest",
-		Ports:             []int{8080},
-		Replicas:          1,
-		RuntimeID:         "runtime_managed_shared",
-		PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/var/lib/data"}}},
-	})
+	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/var/lib/data"}}}})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"volume_replication": map[string]any{"mode": "scheduled", "schedule": "*/15 * * * *"}})
 	mustStatus(t, recorder, http.StatusOK)
 	var patchResponse struct {
@@ -649,14 +595,7 @@ func TestPatchAppVolumeReplicationQueuesDeployOperation(t *testing.T) {
 
 func TestGetAppEnvMergesBindingEnvAndAppEnvOverrides(t *testing.T) {
 	t.Parallel()
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Env:       map[string]string{"DB_HOST": "override-db.internal", "LOG_LEVEL": "debug"},
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "root", Password: "secret"},
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"DB_HOST": "override-db.internal", "LOG_LEVEL": "debug"}, Postgres: &model.AppPostgresSpec{Database: "demo", User: "root", Password: "secret"}})
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
 	var response struct {
 		Env     map[string]string   `json:"env"`
@@ -705,14 +644,7 @@ func TestGetImportedAppEnvMergesBindingEnvWithoutRecovery(t *testing.T) {
 		project.ID,
 		"demo",
 		"",
-		model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_managed_shared",
-			Env:       map[string]string{"DB_HOST": "override-db.internal", "LOG_LEVEL": "debug"},
-			Postgres:  &model.AppPostgresSpec{Database: "demo", User: "root", Password: "secret"},
-		},
+		model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"DB_HOST": "override-db.internal", "LOG_LEVEL": "debug"}, Postgres: &model.AppPostgresSpec{Database: "demo", User: "root", Password: "secret"}},
 		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest"},
 		model.AppRoute{},
 	))(t)
@@ -741,16 +673,8 @@ func TestGetImportedAppEnvMergesBindingEnvWithoutRecovery(t *testing.T) {
 
 func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 	t.Parallel()
-	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Files:     []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}},
-	})
-	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/files", apiKey, map[string]any{
-		"files": []map[string]any{{"path": "/home/api.yaml", "content": "providers:\n  - gemini", "secret": true, "mode": 0o600}, {"path": "/srv/banner.txt", "content": "hello", "mode": 0o644}},
-	})
+	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Files: []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}}})
+	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/files", apiKey, map[string]any{"files": []map[string]any{{"path": "/home/api.yaml", "content": "providers:\n  - gemini", "secret": true, "mode": 0o600}, {"path": "/srv/banner.txt", "content": "hello", "mode": 0o644}}})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var upsertResponse struct {
 		Files     []model.AppFile `json:"files"`
@@ -816,9 +740,7 @@ func TestForceDeletePurgesFailedImportedApp(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Require(t, response.Deleted, "expected deleted=true")
-	if _, err := s.GetApp(app.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("expected app to be purged, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.GetApp(app.ID)), store.ErrNotFound, "expected app to be purged")
 }
 
 func TestForceDeleteFailsActiveDeployAndQueuesDelete(t *testing.T) {
@@ -847,20 +769,12 @@ func TestForceDeleteFailsActiveDeployAndQueuesDelete(t *testing.T) {
 	if got := storedApp.Status.Phase; got != "deleting" {
 		t.Fatalf("expected deleting phase, got %q", got)
 	}
-	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/deploy.yaml", "done"); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("expected complete failed deploy to conflict, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/deploy.yaml", "done")), store.ErrConflict, "expected complete failed deploy to conflict")
 }
 
 func TestForceDeleteBlocksActiveManagedPostgresResizeWithoutMutation(t *testing.T) {
 	t.Parallel()
-	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 256, CPULimitMilliCores: 200, MemoryLimitMebibytes: 384}},
-	})
+	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 256, CPULimitMilliCores: 200, MemoryLimitMebibytes: 384}}})
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	var service model.BackingService
 	for _, candidate := range app.BackingServices {
@@ -876,13 +790,7 @@ func TestForceDeleteBlocksActiveManagedPostgresResizeWithoutMutation(t *testing.
 	if targetResources == nil {
 		targetResources = model.CloneResourceSpec(service.Spec.Postgres.Resources)
 	}
-	resizeOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:    app.TenantID,
-		Type:        model.OperationTypeDatabaseResize,
-		AppID:       app.ID,
-		ServiceID:   service.ID,
-		DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: targetResources}},
-	}))(t)
+	resizeOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDatabaseResize, AppID: app.ID, ServiceID: service.ID, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: targetResources}}}))(t)
 	if claimed, found, err := s.TryClaimPendingOperation(resizeOp.ID); err != nil || !found || claimed.Status != model.OperationStatusRunning {
 		t.Fatalf("claim resize operation: claimed=%+v found=%t err=%v", claimed, found, err)
 	}
@@ -890,9 +798,7 @@ func TestForceDeleteBlocksActiveManagedPostgresResizeWithoutMutation(t *testing.
 	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), managedPostgresResizeForceDeleteConflictMessage)), "expected exact resize conflict, got status=%d body=%s", recorder.Code, recorder.Body.String())
 	storedResize := testkit.Must(s.GetOperation(resizeOp.ID))(t)
 	testkit.Requiref(t, storedResize.Status == model.OperationStatusRunning, "force delete mutated resize operation: %+v", storedResize)
-	if _, err := s.GetApp(app.ID); err != nil {
-		t.Fatalf("force delete removed app despite resize fence: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.GetApp(app.ID)), "force delete removed app despite resize fence")
 	operations := testkit.Must(s.ListOperationsByApp(app.TenantID, false, app.ID))(t)
 	for _, operation := range operations {
 		testkit.Requiref(t, operation.Type != model.OperationTypeDelete, "force delete queued delete despite resize fence: %+v", operation)
@@ -933,9 +839,7 @@ func setupFailedImportedAppRecoveryServer(t *testing.T) (*store.Store, *Server, 
 	recoveredSpec.Env = map[string]string{"BASE": "1", "BROKEN": "1"}
 	recoveredSource := *app.Source
 	recoveredSource.ResolvedImageRef = "registry.push.example/fugue-apps/demo:image-abc123"
-	if _, err := s.CompleteManagedOperationWithResult(importOp.ID, "/tmp/import.yaml", "imported", &recoveredSpec, &recoveredSource); err != nil {
-		t.Fatalf("complete import operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(importOp.ID, "/tmp/import.yaml", "imported", &recoveredSpec, &recoveredSource)), "complete import operation")
 	failedDeploySpec := recoveredSpec
 	failedDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &failedDeploySpec, DesiredSource: &recoveredSource}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
@@ -943,9 +847,7 @@ func setupFailedImportedAppRecoveryServer(t *testing.T) (*store.Store, *Server, 
 	} else if !found {
 		t.Fatal("expected failed deploy operation")
 	}
-	if _, err := s.FailOperation(failedDeployOp.ID, "runtime exited with code 3"); err != nil {
-		t.Fatalf("fail deploy operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.FailOperation(failedDeployOp.ID, "runtime exited with code 3")), "fail deploy operation")
 	storedApp := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, storedApp.Spec.Image == "", "expected stored app image to remain empty after failed deploy, got %q", storedApp.Spec.Image)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
@@ -963,9 +865,7 @@ func performJSONRequest(t *testing.T, server *Server, method, target, apiKey str
 			edgeID, _ := clone["edge_id"].(string)
 			groupID, _ := clone["edge_group_id"].(string)
 			if _, _, err := server.store.GetEdgeNode(edgeID); errors.Is(err, store.ErrNotFound) {
-				if _, _, err := server.store.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
-					t.Fatalf("create heartbeat test control identity: %v", err)
-				}
+				testkit.NoErr(t, testkit.Err2(server.store.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})), "create heartbeat test control identity")
 			} else if err != nil {
 				t.Fatalf("read heartbeat test control identity: %v", err)
 			}
@@ -1020,20 +920,12 @@ func completeNextManagedOperation(t *testing.T, s *store.Store) {
 	t.Helper()
 	op, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected pending operation")
-	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/app.yaml", "done"); err != nil {
-		t.Fatalf("complete managed operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/app.yaml", "done")), "complete managed operation")
 }
 
 func TestPatchAppPersistentStorageWriterPolicyPreservesExistingClaim(t *testing.T) {
 	t.Parallel()
-	storage := &model.AppPersistentStorageSpec{
-		Mode:             model.AppPersistentStorageModeMovableRWO,
-		StorageClassName: model.AppStorageClassFugueLonghornRWO,
-		StorageSize:      "5Gi",
-		ClaimName:        "existing-queue",
-		Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/work", Mode: 0o755}},
-	}
+	storage := &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLonghornRWO, StorageSize: "5Gi", ClaimName: "existing-queue", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/work", Mode: 0o755}}}
 	for _, tc := range []struct {
 		name       string
 		replicas   int
@@ -1043,13 +935,10 @@ func TestPatchAppPersistentStorageWriterPolicyPreservesExistingClaim(t *testing.
 			st, server, key, app := setupAppConfigTestServer(t, model.AppSpec{Image: "registry.example/app:stable", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", PersistentStorage: storage})
 			if tc.replicas == 0 {
 				replicas := 0
-				if _, err := st.CreateOperation(model.Operation{Type: model.OperationTypeScale, TenantID: app.TenantID, AppID: app.ID, DesiredReplicas: &replicas}); err != nil {
-					t.Fatalf("request stop: %v", err)
-				}
+				testkit.NoErr(t, testkit.Err(st.CreateOperation(model.Operation{Type: model.OperationTypeScale, TenantID: app.TenantID, AppID: app.ID, DesiredReplicas: &replicas})), "request stop")
 				completeNextManagedOperation(t, st)
 			}
-			response := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key,
-				map[string]any{"persistent_storage": map[string]string{"writer_policy": model.AppStorageWriterPolicyExclusive}})
+			response := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key, map[string]any{"persistent_storage": map[string]string{"writer_policy": model.AppStorageWriterPolicyExclusive}})
 			testkit.Requiref(t, response.Code == tc.wantStatus, "status=%d want=%d body=%s", response.Code, tc.wantStatus, response.Body)
 			if tc.replicas == 0 {
 				completeNextManagedOperation(t, st)

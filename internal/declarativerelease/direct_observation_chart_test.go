@@ -117,9 +117,7 @@ func TestDirectObservationChart(t *testing.T) {
 			t.Fatalf("unexpected resource kind, including Service, Secret, and RBAC: %s", object.Kind)
 		}
 	}
-	testkit.Require(t, !(len(deployments) != 2 || !deployments["relay"] || !deployments["scraper"] ||
-		len(config.Jobs) != 2 || config.Jobs[0].Path != "/metrics" || config.Jobs[1].Path != "/host-metrics" ||
-		len(config.RemoteWrite) != 1 || config.RemoteWrite[0].URL != "http://10.43.1.9:9090/api/v1/write"), "expected two independent static scrapes and one existing private destination")
+	testkit.Require(t, !(len(deployments) != 2 || !deployments["relay"] || !deployments["scraper"] || len(config.Jobs) != 2 || config.Jobs[0].Path != "/metrics" || config.Jobs[1].Path != "/host-metrics" || len(config.RemoteWrite) != 1 || config.RemoteWrite[0].URL != "http://10.43.1.9:9090/api/v1/write"), "expected two independent static scrapes and one existing private destination")
 	for _, job := range config.Jobs {
 		if len(job.Discovery) != 0 || len(job.Static) != 1 || job.Redirects == nil || *job.Redirects || job.SampleLimit <= 0 ||
 			job.TLS["server_name"] != "relay.fixture.invalid" || job.TLS["min_version"] != "TLS13" ||
@@ -134,16 +132,14 @@ func TestDirectObservationChart(t *testing.T) {
 	testkit.Require(t, !(err == nil || !bytes.Contains(withoutUID, []byte("exact relay node UID"))), "a kubelet canary can be enabled without a node incarnation")
 	withoutCredentials, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true")...)
 	testkit.Require(t, !(err == nil || !bytes.Contains(withoutCredentials, []byte("requires enabled kubelet metrics"))), "a kubelet-only relay can be enabled without its scoped credential")
-	worker := testkit.Must(render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true,relay.kubeletMetrics=true",
-		"--set-string", "relay.node=test-worker,relay.kubeletNodeUID=00000000-0000-0000-0000-000000000002")...))(t)
+	worker := testkit.Must(render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true,relay.kubeletMetrics=true", "--set-string", "relay.node=test-worker,relay.kubeletNodeUID=00000000-0000-0000-0000-000000000002")...))(t)
 	for _, want := range []string{"--kubelet-only", "fugue-kubernetes-nodes-direct-canary", "fugue-kubernetes-cadvisor-direct-canary", "body_size_limit: 16MB", "sample_limit: 36000", `kubernetes.io/hostname: "test-worker"`} {
 		testkit.Checkf(t, bytes.Contains(worker, []byte(want)), "kubelet-only release not restricted to the worker: missing %s", want)
 	}
 	for _, forbidden := range []string{"node-role.kubernetes.io/etcd", "fugue-etcd-direct-canary", "fugue-control-node-pressure-direct-canary"} {
 		testkit.Checkf(t, !bytes.Contains(worker, []byte(forbidden)), "kubelet-only release rendered %s", forbidden)
 	}
-	out = testkit.Must(render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true",
-		"--set-string", "relay.kubeletNodeUID=00000000-0000-0000-0000-000000000001")...))(t)
+	out = testkit.Must(render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true", "--set-string", "relay.kubeletNodeUID=00000000-0000-0000-0000-000000000001")...))(t)
 	docs := yaml.NewDecoder(bytes.NewReader(out))
 	seen := make(map[string]int)
 	for {
@@ -184,8 +180,7 @@ func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
 		t.Skip("helm is not installed")
 	}
 	const release = "../../deploy/releases/direct-observation/"
-	out := testkit.Must(exec.CommandContext(t.Context(), helm, "template", "fugue", "../../deploy/helm/fugue-direct-observation",
-		"--namespace", "fugue-system", "-f", release+"values.json").CombinedOutput())(t)
+	out := testkit.Must(exec.CommandContext(t.Context(), helm, "template", "fugue", "../../deploy/helm/fugue-direct-observation", "--namespace", "fugue-system", "-f", release+"values.json").CombinedOutput())(t)
 	var rendered []map[string]any
 	d := yaml.NewDecoder(bytes.NewReader(out))
 	for {

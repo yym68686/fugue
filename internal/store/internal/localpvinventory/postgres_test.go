@@ -2,7 +2,6 @@ package localpvinventory
 
 import (
 	"database/sql"
-	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -49,7 +48,5 @@ func TestLocalPVInventoryUnknownBindingsRoundTripAndFilters(t *testing.T) {
 }
 
 func TestLocalPVInventoryRejectsMissingIdentityWithoutDatabase(t *testing.T) {
-	if _, err := (Repository{}).Upsert(model.LocalPVInventory{ClusterNodeName: " "}); !errors.Is(err, ErrMissingIdentity) {
-		t.Fatalf("missing identity: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err((Repository{}).Upsert(model.LocalPVInventory{ClusterNodeName: " "})), ErrMissingIdentity, "missing identity")
 }

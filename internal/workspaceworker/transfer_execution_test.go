@@ -38,8 +38,7 @@ func TestTransferExpiryPreviewNeverPreparesOrClears(t *testing.T) {
 	run := ExecuteTransferExpiry(transferExpiryFixture{idle: []IdleTransfer{item}})
 	// The fixture has no mutation callbacks; any accidental mutation fails.
 	got, err := run(t.Context(), TransferClaim{})
-	testkit.Requiref(t, !(err != nil || !got.Preview || got.IdleDays != 30 || got.Retired != 0 ||
-		len(got.TransferIDs) != 1 || got.TransferIDs[0] != item.ID), "preview = %+v, %v", got, err)
+	testkit.Requiref(t, !(err != nil || !got.Preview || got.IdleDays != 30 || got.Retired != 0 || len(got.TransferIDs) != 1 || got.TransferIDs[0] != item.ID), "preview = %+v, %v", got, err)
 }
 
 func TestTransferExpiryRetriesOriginalMultipartBeforeClearing(t *testing.T) {
@@ -63,12 +62,7 @@ func TestTransferExpiryRetriesOriginalMultipartBeforeClearing(t *testing.T) {
 	defer provider.Close()
 	old := IdleTransfer{ID: "data_transfer_1_aaaaaaaaaaaa", UpdatedAt: time.Now().Add(-31 * 24 * time.Hour)}
 	canceled := IdleTransfer{ID: old.ID, UpdatedAt: time.Now()}
-	backend := model.DataBackend{
-		ID: "original", Provider: model.DataBackendProviderS3, Region: "us-east-1",
-		Bucket: "fixture-bucket", Endpoint: provider.URL, Prefix: "original",
-		Capabilities: model.DataBackendCapabilities{S3Compatible: true},
-		Credentials:  model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"},
-	}
+	backend := model.DataBackend{ID: "original", Provider: model.DataBackendProviderS3, Region: "us-east-1", Bucket: "fixture-bucket", Endpoint: provider.URL, Prefix: "original", Capabilities: model.DataBackendCapabilities{S3Compatible: true}, Credentials: model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"}}
 	var clears int
 	fixture := transferExpiryFixture{
 		idle: []IdleTransfer{old},

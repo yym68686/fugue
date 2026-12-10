@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"strings"
@@ -17,13 +16,9 @@ func TestReconcileSpecPreconditionAndActiveOperationAreAtomic(t *testing.T) {
 	spec := app.Spec
 	spec.RestartToken = "restart-test"
 	op := model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &spec}
-	if _, err := s.CreateOperationForAppSpec(op, strings.Repeat("0", 64)); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale plan accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateOperationForAppSpec(op, strings.Repeat("0", 64))), ErrConflict, "stale plan accepted")
 	created := testkit.Must(s.CreateOperationForAppSpec(op, model.AppSpecSHA256(app.Spec)))(t)
 	testkit.Require(t, created.ID != "", "missing operation")
 	current := testkit.Must(s.GetApp(app.ID))(t)
-	if _, err := s.CreateOperationForAppSpec(op, model.AppSpecSHA256(current.Spec)); !errors.Is(err, ErrConflict) {
-		t.Fatalf("active operation was not protected: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateOperationForAppSpec(op, model.AppSpecSHA256(current.Spec))), ErrConflict, "active operation was not protected")
 }

@@ -21,9 +21,7 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	project := mustCreateProject(t, pg, tenant.ID, "edge exclusion", "")
 	app := testkit.Must(pg.CreateAppWithRoute(tenant.ID, project.ID, "edge exclusion", "", model.AppSpec{Image: "example.invalid/test:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppRoute{Hostname: suffix + ".example.test", BaseDomain: "example.test", PublicURL: "https://" + suffix + ".example.test", ServicePort: 8080}))(t)
 	edgeID, groupID := "edge-"+suffix, "edge-group-"+suffix
-	if _, _, err := pg.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(pg.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})))
 	t.Cleanup(func() {
 		resetPostgresEdgeActivationTestState(t, pg, groupID)
 		_, _ = pg.db.Exec(`DELETE FROM fugue_tenants WHERE id = $1`, tenant.ID)
@@ -32,8 +30,7 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	expires := now.Add(30 * time.Minute)
 	input := model.EdgeRoutePolicy{Hostname: app.Route.Hostname, AppID: app.ID, TenantID: tenant.ID, ExcludedEdgeGroupIDs: []string{groupID}, ExclusionReason: "signature failure", ExclusionOwnerDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ExclusionExpiresAt: &expires, MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled}
 	pgCreated := testkit.Must(pg.PutEdgeRoutePolicyCAS(input, 0, ""))(t)
-	testkit.Requiref(t, !(pgCreated.ExclusionScope != model.EdgeExclusionScopeEdgeGroup || pgCreated.ExclusionGeneration != 1 ||
-		pgCreated.ExclusionOwnerDigest != input.ExclusionOwnerDigest || pgCreated.ExclusionReason != input.ExclusionReason), "unexpected initial exclusion: %+v", pgCreated)
+	testkit.Requiref(t, !(pgCreated.ExclusionScope != model.EdgeExclusionScopeEdgeGroup || pgCreated.ExclusionGeneration != 1 || pgCreated.ExclusionOwnerDigest != input.ExclusionOwnerDigest || pgCreated.ExclusionReason != input.ExclusionReason), "unexpected initial exclusion: %+v", pgCreated)
 	second := New(databaseURL)
 	mustNoErr(t, second.Init())
 	clockA := testkit.Must(pg.EdgeRoutePolicyTime())(t)

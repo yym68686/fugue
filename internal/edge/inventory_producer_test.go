@@ -211,9 +211,7 @@ func TestInventoryProducerInactiveSlotDoesNotWriteAndCrossGroupIdentityFailsClos
 	edgeConfig.EdgeSlot = model.EdgeSlotA
 	active := NewServiceWithEdgeSources(edgeConfig, RouteBundleSourceConfig{}, producer, log.New(io.Discard, "", 0))
 	active.InventoryProducerHTTPClient = service.InventoryProducerHTTPClient
-	if err := active.InventoryHeartbeatOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "keyring is invalid") {
-		t.Fatalf("cross-group projected identity was not rejected locally: %v", err)
-	}
+	testkit.ErrContains(t, active.InventoryHeartbeatOnce(context.Background()), "keyring is invalid", "cross-group projected identity was not rejected locally")
 }
 
 func TestInventoryProducerTransportFailureDoesNotExposeProjectedIdentity(t *testing.T) {
@@ -330,9 +328,7 @@ func TestInventoryProducerUsesExplicitAuthorityServiceNotCountryDerivedName(t *t
 
 func TestInventoryProducerRejectsMissingExplicitAuthorityService(t *testing.T) {
 	producer := InventoryProducerConfig{URL: "http://edge-control-de.fugue-system.svc:8092" + groupAuthorityInventoryHeartbeatPathV1, IdentityKeyringFile: "/var/run/keyring.json", ActivationStateFile: "/var/run/activation.json", Interval: 30 * time.Second}
-	if err := validateInventoryProducerConfig(producer, config.EdgeConfig{EdgeID: "edge-01", EdgeGroupID: "edge-group-country-de", EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a"}); err == nil || !strings.Contains(err.Error(), "authority service") {
-		t.Fatalf("missing authority service was not rejected: %v", err)
-	}
+	testkit.ErrContains(t, validateInventoryProducerConfig(producer, config.EdgeConfig{EdgeID: "edge-01", EdgeGroupID: "edge-group-country-de", EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a"}), "authority service", "missing authority service was not rejected")
 }
 
 type inventoryRoundTripFunc func(*http.Request) (*http.Response, error)

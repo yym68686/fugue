@@ -48,13 +48,9 @@ func TestExplicitZoneMustContainHostnameWithinAppTenant(t *testing.T) {
 	service := Service{Records: records}
 	app := model.App{TenantID: "tenant-a"}
 	domain := model.AppDomain{Hostname: "outside.test", DNSZoneID: "zone-a", DNSMode: model.AppDomainDNSModeManaged}
-	if _, err := service.EnsureRelationship("actor-a", app, domain, true); !errors.Is(err, contract.ErrInvalidInput) {
-		t.Fatalf("foreign hostname admitted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(service.EnsureRelationship("actor-a", app, domain, true)), contract.ErrInvalidInput, "foreign hostname admitted")
 	domain.DNSZoneID = "zone-b"
-	if _, err := service.EnsureRelationship("actor-a", app, domain, true); !errors.Is(err, contract.ErrNotFound) {
-		t.Fatalf("foreign zone admitted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(service.EnsureRelationship("actor-a", app, domain, true)), contract.ErrNotFound, "foreign zone admitted")
 	testkit.Requiref(t, reflect.DeepEqual(records.reads, []string{"tenant-a", "tenant-a"}), "unexpected zone reads: %v", records.reads)
 }
 

@@ -48,17 +48,9 @@ func TestCompilationFingerprintPreservesProducerEncoding(t *testing.T) {
 func TestBindCompilationInputDoesNotMutateSharedCapture(t *testing.T) {
 	const authority, source = "policy-release", "source-digest"
 	policy := Policy{InputSource: "business-static-intent", TargetScope: "global", StaticIntentArtifactID: "static-id", StaticIntentDigest: "static-digest", DNSPolicyArtifactID: "dns-id", DNSPolicyDigest: "dns-digest"}
-	captured := platformconfig.CompileRequest{
-		Intent:          platformconfig.PlatformIntent{Scope: "global"},
-		Policy:          platformconfig.PolicySnapshot{Scope: "global"},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"other": "preserved"}},
-	}
+	captured := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global"}, Policy: platformconfig.PolicySnapshot{Scope: "global"}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"other": "preserved"}}}
 	got := testkit.Must(BindCompilationInput(policy, authority, source, captured))(t)
-	want := map[string]any{"other": "preserved", "configuration_producer": map[string]any{
-		"policy_release_id": authority, "source_digest": source,
-		"static_intent_artifact_id": "static-id", "static_intent_digest": "static-digest",
-		"dns_policy_artifact_id": "dns-id", "dns_policy_digest": "dns-digest",
-	}}
+	want := map[string]any{"other": "preserved", "configuration_producer": map[string]any{"policy_release_id": authority, "source_digest": source, "static_intent_artifact_id": "static-id", "static_intent_digest": "static-digest", "dns_policy_artifact_id": "dns-id", "dns_policy_digest": "dns-digest"}}
 	testkit.Requiref(t, !(!reflect.DeepEqual(want, got.RuntimeSnapshot.Facts) || len(captured.RuntimeSnapshot.Facts) != 1), "bound facts = %v, original facts = %v", got.RuntimeSnapshot.Facts, captured.RuntimeSnapshot.Facts)
 	captured.Intent.Scope = "other"
 	testkit.WantErr(t, testkit.Err(BindCompilationInput(policy, authority, source, captured)), "accepted a capture for a different target")

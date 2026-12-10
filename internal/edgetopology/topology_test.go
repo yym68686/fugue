@@ -6,7 +6,6 @@ import (
 	"fugue/internal/testkit"
 	"os"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -41,19 +40,13 @@ func TestProductionTopologyRetainsLegacyAuthorityBindings(t *testing.T) {
 func TestTopologyRejectsAmbiguousOrCountryRisk(t *testing.T) {
 	intent := productionIntent(t)
 	intent.Edges[0].FailureDomains = map[string]string{"country": "us"}
-	if err := intent.Validate(); err == nil || !strings.Contains(err.Error(), "failure domain") {
-		t.Fatalf("country masquerading as a risk domain was accepted: %v", err)
-	}
+	testkit.ErrContains(t, intent.Validate(), "failure domain", "country masquerading as a risk domain was accepted")
 	intent = productionIntent(t)
 	intent.Cells[1].LegacyGroupID = intent.Cells[0].LegacyGroupID
-	if err := intent.Validate(); err == nil || !strings.Contains(err.Error(), "multiple authority cells") {
-		t.Fatalf("ambiguous legacy group binding was accepted: %v", err)
-	}
+	testkit.ErrContains(t, intent.Validate(), "multiple authority cells", "ambiguous legacy group binding was accepted")
 	intent = productionIntent(t)
 	intent.Edges[1].ServingPoolIDs = []string{"pool-missing"}
-	if err := intent.Validate(); err == nil || !strings.Contains(err.Error(), "unknown serving pool") {
-		t.Fatalf("unknown serving pool was accepted: %v", err)
-	}
+	testkit.ErrContains(t, intent.Validate(), "unknown serving pool", "unknown serving pool was accepted")
 	intent = productionIntent(t)
 	intent.Edges[1].ID = intent.Edges[0].ID
 	testkit.Require(t, intent.Validate() != nil, "duplicate Edge identity was accepted")

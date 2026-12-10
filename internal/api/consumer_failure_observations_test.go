@@ -34,8 +34,7 @@ func TestConsumerUnavailableCorrelatesOnlyFinalAuthenticatedDNSFailure(t *testin
 	writeTrustedPlatformConsumerHeartbeatError(w, busy, ctx)
 	rows := s.captureSnapshot().(map[string]any)["consumer_failures"].(map[string]any)["receipts"].([]consumerRequestFailure)
 	id := w.Header().Get(platformconsumer.FailureIDHeader)
-	testkit.Require(t, !(len(rows) != 2 || w.Code != 503 || len(id) != 32 || rows[1].FailureID != id || rows[0].FailureID == "" || rows[0].FailureID == id ||
-		rows[1].StoreAdmission == nil || rows[1].StoreAdmission.Check != detail.Check || rows[1].DatabaseOperation != runtimeobservation.DatabaseOperationFromContext(base)), "missing or ambiguous failure correlation", rows, w.Code)
+	testkit.Require(t, !(len(rows) != 2 || w.Code != 503 || len(id) != 32 || rows[1].FailureID != id || rows[0].FailureID == "" || rows[0].FailureID == id || rows[1].StoreAdmission == nil || rows[1].StoreAdmission.Check != detail.Check || rows[1].DatabaseOperation != runtimeobservation.DatabaseOperationFromContext(base)), "missing or ambiguous failure correlation", rows, w.Code)
 	for _, test := range []struct {
 		ctx context.Context
 		err error
@@ -52,10 +51,7 @@ func TestConsumerInputSelectionFailureKeepsOnlyAllowedFieldNames(t *testing.T) {
 	observed := captureSelectionPublication("private-next-parent", "private-next-digest", "private-next-release", "full", 12)
 	callerInput := observed
 	comparison := capturePublicationPair{Expected: expected, Observed: &callerInput}
-	observeConsumerInputSelectionFailure(ctx, &comparison,
-		"selection.release_id", "selection.release_id", "private-value",
-		"selection.fencing_token", "selection.projection_missing",
-	)
+	observeConsumerInputSelectionFailure(ctx, &comparison, "selection.release_id", "selection.release_id", "private-value", "selection.fencing_token", "selection.projection_missing")
 	observeConsumerInputReadFailure(ctx, "serving_not_selected", store.PlatformInputReadFailure{}, nil, nil)
 	detail := consumerInputReadFailureFromContext(ctx)
 	testkit.Require(t, !(detail == nil || !reflect.DeepEqual(detail.ChangedFields, []string{"selection.release_id", "selection.fencing_token", "selection.projection_missing"})), "selection diagnostics were not bounded and deduplicated", detail)
@@ -75,11 +71,7 @@ func TestConsumerSelectionReadWitnessJoinsExactAssignmentAndBoundsRetention(t *t
 	ctx := withConsumerInputReadObservation(t.Context())
 	at := time.Now().UTC()
 	read := func(group, release string, start time.Time) consumerSelectionRead {
-		return consumerSelectionRead{
-			CohortHash: captureIdentityHash(group),
-			Full:       consumerSelectionLaneRead{Started: start, Returned: start.Add(time.Millisecond)},
-			Gray:       consumerSelectionLaneRead{Started: start.Add(time.Millisecond), Returned: start.Add(2 * time.Millisecond), ReleaseHash: captureIdentityHash(release)},
-		}
+		return consumerSelectionRead{CohortHash: captureIdentityHash(group), Full: consumerSelectionLaneRead{Started: start, Returned: start.Add(time.Millisecond)}, Gray: consumerSelectionLaneRead{Started: start.Add(time.Millisecond), Returned: start.Add(2 * time.Millisecond), ReleaseHash: captureIdentityHash(release)}}
 	}
 	match := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "private-set", ArtifactReleaseID: "private-release"}
 	initial := read("private-cohort", "private-prior", at)
@@ -135,9 +127,7 @@ func TestConsumerFailureHeartbeatHandlerRetainsOriginalFailure(t *testing.T) {
 	for _, shadow := range []bool{false, true} {
 		_, s, _, _, _, _ := setupAppDomainTestServer(t)
 		keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "test", Keys: map[string]string{"test": "synthetic-consumer-credential"}}
-		token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{
-			CredentialID: "test", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "test-node", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle},
-		}, time.Now(), time.Minute))(t)
+		token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "test", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "test-node", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle}}, time.Now(), time.Minute))(t)
 		handler := (&auth.Authenticator{PlatformComponentIdentityKeyring: keys}).RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s.handleVerifiedPlatformConsumerHeartbeat(w, r, shadow)
 		}))

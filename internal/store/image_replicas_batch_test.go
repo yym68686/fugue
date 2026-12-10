@@ -66,9 +66,7 @@ func TestImageReplicaBatchUsesOneScopedQueryAndPropagatesFailure(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{TenantID: "tenant", Status: model.ImageReplicaStatusPresent}, []string{"one", "two", "two"})))
 	wantErr := errors.New("replica query unavailable")
 	mock.ExpectQuery(query).WithArgs("tenant", model.ImageReplicaStatusPresent, `["one","two"]`).WillReturnError(wantErr)
-	if _, err := s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{TenantID: "tenant", Status: model.ImageReplicaStatusPresent}, []string{"one", "two"}); !errors.Is(err, wantErr) {
-		t.Fatalf("query error changed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{TenantID: "tenant", Status: model.ImageReplicaStatusPresent}, []string{"one", "two"})), wantErr, "query error changed")
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -84,9 +82,7 @@ func replicaBatchPostgresStore(tb testing.TB) *Store {
 	db.SetMaxOpenConns(1)
 	tb.Cleanup(func() { db.Close() })
 	testkit.NoErr(tb, testkit.Err(db.Exec(`CREATE TEMPORARY TABLE fugue_image_replicas(id text,image_id text,tenant_id text,app_id text,digest text,node_id text,runtime_id text,cluster_node_name text,cache_endpoint text,failure_domain text,status text,source_replica_id text,last_verified_at timestamptz,lease_expires_at timestamptz,size_bytes bigint,last_error text,created_at timestamptz,updated_at timestamptz)`)))
-	if _, err := db.Exec(`CREATE INDEX ON fugue_image_replicas(image_id)`); err != nil {
-		tb.Fatal(err)
-	}
+	testkit.NoErr(tb, testkit.Err(db.Exec(`CREATE INDEX ON fugue_image_replicas(image_id)`)))
 	return &Store{db: db, databaseURL: address, dbReady: true}
 }
 

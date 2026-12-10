@@ -98,7 +98,5 @@ func TestExpiredGlobalPredecessorDoesNotConsumeSuccessorSweep(t *testing.T) {
 		calls.Add(1)
 		return routeprobe.Proof{}, errors.New("unexpected expired retained probe")
 	}, "candidate_rejected", next, nil)
-	testkit.Require(t, !(err != nil || calls.Load() != 0 || got == old || got.transition != nil || old.transition == nil ||
-		!reflect.DeepEqual(got.record, prior) || got.checkedAt != old.checkedAt || s.pendingDNSProbeWindow != window ||
-		got.fallback != "candidate_rejected" || dnsLiveTransitionRecords(old, next, now) != nil), "expired predecessor consumed successor work or changed publication state", err)
+	testkit.Require(t, !(err != nil || calls.Load() != 0 || got == old || got.transition != nil || old.transition == nil || !reflect.DeepEqual(got.record, prior) || got.checkedAt != old.checkedAt || s.pendingDNSProbeWindow != window || got.fallback != "candidate_rejected" || dnsLiveTransitionRecords(old, next, now) != nil), "expired predecessor consumed successor work or changed publication state", err)
 }

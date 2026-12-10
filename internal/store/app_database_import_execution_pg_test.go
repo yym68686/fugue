@@ -42,9 +42,7 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 		t.Fatalf("standby claim returned %v", err)
 	}
 	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, true))
-	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportAPIWriter, job.ID, "held"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("held tenant's selected job could be claimed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportAPIWriter, job.ID, "held")), ErrConflict, "held tenant's selected job could be claimed")
 	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, false))
 	testkit.NoErr(t, testkit.Err(s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportAPIWriter, job.ID, "api-1")))
 	sibling, err := s.CreateAppDatabaseImportJob(request)
@@ -52,9 +50,7 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 	if pending, err := s.ListPendingAppDatabaseImportJobs(1); err != nil || len(pending) != 0 {
 		t.Fatalf("pending jobs while the same app is importing = %+v, %v", pending, err)
 	}
-	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportAPIWriter, sibling.ID, "api-2"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("second import for the same database was admitted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportAPIWriter, sibling.ID, "api-2")), ErrConflict, "second import for the same database was admitted")
 	if transferred, err := s.TransferAppDatabaseImportsToWorker(ctx); err != nil || transferred {
 		t.Fatalf("busy transfer returned %v, %v", transferred, err)
 	}
@@ -74,18 +70,12 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 	if pending, err := apiExecution.ListPending(ctx, 5); !errors.Is(err, appdbimport.ErrUnclaimable) || len(pending) != 0 {
 		t.Fatalf("old API adapter listed work after transfer: %v, %v", pending, err)
 	}
-	if _, err := apiExecution.Claim(ctx, job.ID, "old-api-lease"); !errors.Is(err, appdbimport.ErrUnclaimable) {
-		t.Fatalf("old API adapter claimed work after transfer: %v", err)
-	}
-	if err := apiExecution.RecoverExpired(ctx, 5); !errors.Is(err, appdbimport.ErrUnclaimable) {
-		t.Fatalf("old API adapter could recover work after transfer: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(apiExecution.Claim(ctx, job.ID, "old-api-lease")), appdbimport.ErrUnclaimable, "old API adapter claimed work after transfer")
+	testkit.ErrIs(t, apiExecution.RecoverExpired(ctx, 5), appdbimport.ErrUnclaimable, "old API adapter could recover work after transfer")
 	testkit.NoErr(t, testkit.Err(s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1")))
 	connection, err := s.ReadAppDatabaseImportConnection(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1")
 	testkit.Requiref(t, !(err != nil || connection.Database != "demo" || connection.ServiceID == ""), "live attempt could not resolve its database: %v", err)
-	if _, err := s.ReadAppDatabaseImportConnection(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "worker-1"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("attempt accessed a sibling's database: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.ReadAppDatabaseImportConnection(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "worker-1")), ErrNotFound, "attempt accessed a sibling's database")
 	// Simulate older metadata changing after claim, bypassing the compatible
 	// lifecycle lock to exercise the import executor's last read boundary.
 	for _, step := range []struct {
@@ -101,25 +91,14 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 	archive, err := s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", 1024)
 	testkit.Requiref(t, !(err != nil || archive.Filename != "dump.sql" || string(archive.Bytes) != "select 1;"), "live attempt did not receive its archive: %v", err)
 	testkit.WantErr(t, testkit.Err(s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", 1)), "archive read ignored its size limit")
-	if _, err := s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "worker-1", 1024); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("attempt read a sibling archive: %v", err)
-	}
-	if _, err := s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportAPIWriter, job.ID, "api-1", 1024); !errors.Is(err, ErrConflict) {
-		t.Fatalf("old API attempt read the archive: %v", err)
-	}
-	if err := s.BeginAppDatabaseImportEffect(ctx, AppDatabaseImportAPIWriter, job.ID, "api-1"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("old API attempt reached SQL: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "worker-1", 1024)), ErrNotFound, "attempt read a sibling archive")
+	testkit.ErrIs(t, testkit.Err(s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportAPIWriter, job.ID, "api-1", 1024)), ErrConflict, "old API attempt read the archive")
+	testkit.ErrIs(t, s.BeginAppDatabaseImportEffect(ctx, AppDatabaseImportAPIWriter, job.ID, "api-1"), ErrConflict, "old API attempt reached SQL")
 	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, true))
-	if err := s.BeginAppDatabaseImportEffect(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("tenant held since claim reached SQL: %v", err)
-	}
+	testkit.ErrIs(t, s.BeginAppDatabaseImportEffect(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1"), ErrConflict, "tenant held since claim reached SQL")
 	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, false))
 	mustNoErr(t, s.BeginAppDatabaseImportEffect(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1"))
-	otherApp, err := s.CreateApp(tenant.ID, project.ID, "other-import", "", model.AppSpec{
-		Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{Database: "other", User: "demo", Password: "secret"},
-	})
+	otherApp, err := s.CreateApp(tenant.ID, project.ID, "other-import", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "other", User: "demo", Password: "secret"}})
 	mustNoErr(t, err)
 	unrelated := request
 	unrelated.AppID = otherApp.ID
@@ -127,16 +106,14 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 	mustNoErr(t, err)
 	wantLogs := 1
 	if completeWithError {
-		testkit.NoErr(t, testkit.Err(s.CompleteAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1",
-			model.OperationStatusFailed, "", "tool failed after attempting SQL")))
+		testkit.NoErr(t, testkit.Err(s.CompleteAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", model.OperationStatusFailed, "", "tool failed after attempting SQL")))
 		wantLogs++
 	} else {
 		expire()
 		mustNoErr(t, s.RecoverExpiredAppDatabaseImportAttempts(ctx, AppDatabaseImportWorkerWriter, 5))
 	}
 	lost, err := s.GetAppDatabaseImportJob(app.ID, job.ID)
-	testkit.Requiref(t, !(err != nil || lost.Status != model.OperationStatusFailed || lost.ErrorMessage != AppDatabaseImportAmbiguousMessage ||
-		len(lost.Logs) != wantLogs || lost.Logs[wantLogs-1].Message != AppDatabaseImportAmbiguousMessage), "executing recovery returned %+v, %v", lost, err)
+	testkit.Requiref(t, !(err != nil || lost.Status != model.OperationStatusFailed || lost.ErrorMessage != AppDatabaseImportAmbiguousMessage || len(lost.Logs) != wantLogs || lost.Logs[wantLogs-1].Message != AppDatabaseImportAmbiguousMessage), "executing recovery returned %+v, %v", lost, err)
 	testkit.Requiref(t, !(completeWithError && lost.Logs[0].Message != "tool failed after attempting SQL"), "client failure detail not retained in the job log: %+v", lost.Logs)
 	if _, err := s.CompleteAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", model.OperationStatusCompleted, "done", ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expired completion returned %v", err)
@@ -145,11 +122,8 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 		t.Fatalf("expired log append returned %v", err)
 	}
 	obsoleted, err := s.GetAppDatabaseImportJob(app.ID, sibling.ID)
-	testkit.Requiref(t, !(err != nil || obsoleted.Status != model.OperationStatusFailed ||
-		obsoleted.ErrorMessage != appDatabaseImportQueueInvalidatedMessage || obsoleted.StartedAt != nil), "queued sibling after unknown outcome = %+v, %v", obsoleted, err)
-	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "stale-selection"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("an old queue selection claimed a failed sibling: %v", err)
-	}
+	testkit.Requiref(t, !(err != nil || obsoleted.Status != model.OperationStatusFailed || obsoleted.ErrorMessage != appDatabaseImportQueueInvalidatedMessage || obsoleted.StartedAt != nil), "queued sibling after unknown outcome = %+v, %v", obsoleted, err)
+	testkit.ErrIs(t, testkit.Err(s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "stale-selection")), ErrConflict, "an old queue selection claimed a failed sibling")
 	testkit.NoErr(t, testkit.Err(s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, other.ID, "unrelated")), "another application's queued import was affected")
 	for _, prior := range []string{job.ID, sibling.ID} {
 		retry := request

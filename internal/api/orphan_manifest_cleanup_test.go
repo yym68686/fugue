@@ -23,21 +23,9 @@ func TestOrphanManifestLogicalKeyAllowed(t *testing.T) {
 		want bool
 	}{
 		{name: "current control plane layout", run: model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "control-plane/backup_run_1/manifest.json", want: true},
-		{
-			name: "legacy control plane component layout",
-			run:  model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Component: "control-plane-postgres"}},
-			key:  "apps/control-plane-postgres/backup_run_1/manifest.json", want: true,
-		},
-		{
-			name: "app database exact target",
-			run:  model.BackupRun{ID: "backup_run_1", TenantID: "tenant_1", ProjectID: "project_1", AppID: "app_1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}},
-			key:  "apps/tenant_1/project_1/app_1/backup_run_1/manifest.json", want: true,
-		},
-		{
-			name: "different app",
-			run:  model.BackupRun{ID: "backup_run_1", TenantID: "tenant_1", ProjectID: "project_1", AppID: "app_1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}},
-			key:  "apps/tenant_1/project_1/app_other/backup_run_1/manifest.json",
-		},
+		{name: "legacy control plane component layout", run: model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Component: "control-plane-postgres"}}, key: "apps/control-plane-postgres/backup_run_1/manifest.json", want: true},
+		{name: "app database exact target", run: model.BackupRun{ID: "backup_run_1", TenantID: "tenant_1", ProjectID: "project_1", AppID: "app_1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}}, key: "apps/tenant_1/project_1/app_1/backup_run_1/manifest.json", want: true},
+		{name: "different app", run: model.BackupRun{ID: "backup_run_1", TenantID: "tenant_1", ProjectID: "project_1", AppID: "app_1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}}, key: "apps/tenant_1/project_1/app_other/backup_run_1/manifest.json"},
 		{name: "arbitrary app prefix for platform run", run: model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "apps/not-the-target/backup_run_1/manifest.json"},
 		{name: "path traversal", run: model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "control-plane/../backup_run_1/manifest.json"},
 	}
@@ -116,13 +104,9 @@ func TestOrphanManifestCleanupSafetyFlow(t *testing.T) {
 				until := time.Now().Add(time.Hour)
 				run.LockedUntil = &until
 			}
-			if _, err := db.CreateBackupRun(run); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(db.CreateBackupRun(run)))
 			if mode == "referenced" {
-				if _, err := db.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, BackendID: backend.ID, Target: run.Target, Kind: manifest.Kind, ManifestObjectKey: logicalKey, Status: model.BackupArtifactStatusActive}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(db.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, BackendID: backend.ID, Target: run.Target, Kind: manifest.Kind, ManifestObjectKey: logicalKey, Status: model.BackupArtifactStatusActive})))
 			}
 			s := NewServer(db, auth.New(db, "bootstrap-test"), nil, ServerConfig{})
 			request := orphanManifestCleanupRequest{RunID: run.ID, ObjectKey: physicalKey}
@@ -220,11 +204,7 @@ func TestOrphanLonghornRepositoryRequiresVerifiedAbsence(t *testing.T) {
 			defer fake.Close()
 			backend, err := newDataObjectBackend(model.DataBackend{Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: fake.URL, Prefix: "backup-root", Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "test-secret"}})
 			mustNoErr(t, err)
-			manifest := model.BackupManifest{Kind: model.BackupArtifactKindLonghornSnapshot, Metadata: map[string]string{
-				"volume_name": "volume-test", "longhorn_backup_name": "backup-test",
-				"backup_target_url":   "s3://bucket@auto/backup-root/longhorn",
-				"longhorn_backup_url": "s3://bucket@auto/backup-root/longhorn?backup=backup-test&volume=volume-test",
-			}}
+			manifest := model.BackupManifest{Kind: model.BackupArtifactKindLonghornSnapshot, Metadata: map[string]string{"volume_name": "volume-test", "longhorn_backup_name": "backup-test", "backup_target_url": "s3://bucket@auto/backup-root/longhorn", "longhorn_backup_url": "s3://bucket@auto/backup-root/longhorn?backup=backup-test&volume=volume-test"}}
 			if mode == "wrong-repository" {
 				manifest.Metadata["longhorn_backup_url"] = "s3://bucket@auto/elsewhere?backup=backup-test&volume=volume-test"
 			}

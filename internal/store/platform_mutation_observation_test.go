@@ -99,9 +99,7 @@ func TestPlatformMutationObservationDriverHookRetainsBoundedHeadAndTail(t *testi
 	ctx, trace := startPlatformMutationTrace(context.Background(), "platform-release")
 	first := time.Now().UTC()
 	for i := 0; i < 100; i++ {
-		fact := runtimeobservation.DatabaseQueryFact{ID: uint64(i + 1), BackendPID: 71,
-			Connection: 9, ConnectionFirstObserved: first, Fingerprint: runtimeobservation.SQLFingerprint("private-query"),
-			Caller: "fugue/internal/store.neutral", Started: first.Add(time.Duration(i) * time.Nanosecond)}
+		fact := runtimeobservation.DatabaseQueryFact{ID: uint64(i + 1), BackendPID: 71, Connection: 9, ConnectionFirstObserved: first, Fingerprint: runtimeobservation.SQLFingerprint("private-query"), Caller: "fugue/internal/store.neutral", Started: first.Add(time.Duration(i) * time.Nanosecond)}
 		queryCtx := context.WithValue(ctx, databaseQueryKey{}, fact)
 		(&postgresReadTracer{}).TraceQueryEnd(queryCtx, nil, pgx.TraceQueryEndData{})
 	}
@@ -128,9 +126,7 @@ func TestPlatformMutationObservationFailureRetentionAndResponseBudget(t *testing
 			observePlatformMutationQuery(ctx, runtimeobservation.DatabaseQueryFact{BackendPID: ^uint32(0), Connection: ^uint64(0), ConnectionFirstObserved: trace.started, Fingerprint: strings.Repeat("f", 32), Caller: strings.Repeat("c", 180), Started: trace.started}, nil)
 		}
 		for i := 0; i < platformMutationLockQueryLimit; i++ {
-			observePlatformMutationQuery(ctx, runtimeobservation.DatabaseQueryFact{BackendPID: ^uint32(0),
-				Connection: ^uint64(0), ConnectionFirstObserved: trace.started,
-				Fingerprint: strings.Repeat("f", 32), Caller: "fugue/internal/store.pgLockPromotionScope", Started: trace.started}, nil)
+			observePlatformMutationQuery(ctx, runtimeobservation.DatabaseQueryFact{BackendPID: ^uint32(0), Connection: ^uint64(0), ConnectionFirstObserved: trace.started, Fingerprint: strings.Repeat("f", 32), Caller: "fugue/internal/store.pgLockPromotionScope", Started: trace.started}, nil)
 		}
 		for i := 0; i < 40; i++ {
 			trace.advance("neutral-fixed-stage-" + strings.Repeat("x", i))
@@ -181,9 +177,7 @@ func TestPlatformAdmissionObservationIsBoundedAndRedacted(t *testing.T) {
 	ctx, trace := startPlatformMutationTrace(context.Background(), "platform-release")
 	at := trace.started
 	trace.now = func() time.Time { return at }
-	state := &storeProjection{PlatformArtifacts: []model.PlatformArtifact{{ID: "private-artifact-marker"}},
-		ExpectedConsumerSets:      []model.PlatformExpectedConsumerSet{{ID: "private-expectation-marker"}},
-		PlatformConsumerInstances: []model.PlatformConsumerInstance{{ConsumerID: "private-consumer-marker"}}}
+	state := &storeProjection{PlatformArtifacts: []model.PlatformArtifact{{ID: "private-artifact-marker"}}, ExpectedConsumerSets: []model.PlatformExpectedConsumerSet{{ID: "private-expectation-marker"}}, PlatformConsumerInstances: []model.PlatformConsumerInstance{{ConsumerID: "private-consumer-marker"}}}
 	for i := 0; i < platformAdmissionObservationLimit+1; i++ {
 		observation := beginPlatformAdmissionTrace(ctx, state)
 		if observation == nil {
@@ -205,9 +199,7 @@ func TestPlatformAdmissionObservationIsBoundedAndRedacted(t *testing.T) {
 	testkit.Require(t, !(len(receipts) != 1 || len(receipts[0].Admissions) != platformAdmissionObservationLimit || receipts[0].AdmissionsOmitted != 1), "admission observation limit or omission count incorrect", receipts)
 	got := receipts[0].Admissions[0]
 	want := []platformMutationStage{{"setup", 5}, {"topology", 7}, {"capability_projection", 11}}
-	testkit.Require(t, !(!got.Failed || got.FinalPhase != "capability_projection" || !reflect.DeepEqual(got.Stages, want) ||
-		got.Artifacts != 1 || got.ExpectedSets != 1 || got.ServingFacts != 1 || got.RequiredConsumers != 2 ||
-		got.CapabilityProjections != 2 || got.CapabilityFacts != 5), "fixed admission phase measurements or bounded counts incorrect", got)
+	testkit.Require(t, !(!got.Failed || got.FinalPhase != "capability_projection" || !reflect.DeepEqual(got.Stages, want) || got.Artifacts != 1 || got.ExpectedSets != 1 || got.ServingFacts != 1 || got.RequiredConsumers != 2 || got.CapabilityProjections != 2 || got.CapabilityFacts != 5), "fixed admission phase measurements or bounded counts incorrect", got)
 	encoded, err := json.Marshal(receipts[0])
 	testkit.Require(t, !(err != nil || strings.Contains(string(encoded), "private-") || len(encoded) > 800<<10), "admission receipt retained private state or exceeded budget", len(encoded), err)
 }
@@ -218,9 +210,7 @@ func TestPlatformMutationObservationRetainsPromotionLocksAfterPreparationAndQuer
 	sequence := 0
 	query := func(caller string, failed bool) {
 		sequence++
-		fact := runtimeobservation.DatabaseQueryFact{ID: uint64(sequence), BackendPID: 71,
-			Connection: 9, ConnectionFirstObserved: first, Fingerprint: runtimeobservation.SQLFingerprint("private-query"),
-			Caller: caller, Started: first.Add(time.Duration(sequence) * time.Nanosecond)}
+		fact := runtimeobservation.DatabaseQueryFact{ID: uint64(sequence), BackendPID: 71, Connection: 9, ConnectionFirstObserved: first, Fingerprint: runtimeobservation.SQLFingerprint("private-query"), Caller: caller, Started: first.Add(time.Duration(sequence) * time.Nanosecond)}
 		var err error
 		if failed {
 			err = errors.New("private-error")

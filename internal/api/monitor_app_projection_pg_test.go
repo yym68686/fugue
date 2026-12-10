@@ -43,9 +43,7 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		tenant := mustCreateTenant(t, state, model.NewID("monitor"))
 		defer func(id string) {
-			if _, err := db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, id); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, id)))
 		}(tenant.ID)
 		raiseManagedTestCap(t, state, tenant.ID)
 		project := mustCreateProject(t, state, tenant.ID, "apps", "")

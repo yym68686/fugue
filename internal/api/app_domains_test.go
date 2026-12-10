@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
-	"errors"
 	"math/big"
 	"net"
 	"net/http"
@@ -352,9 +351,7 @@ func TestPutAppDomainRejectsPlatformRootForTenantAdmin(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{"hostname": "fugue.pro"})
 	mustStatus(t, recorder, http.StatusBadRequest)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "platform-managed hostnames"), "expected platform-managed hostname error, got body=%s", recorder.Body.String())
-	if _, err := s.GetAppDomain("fugue.pro"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("expected platform root to remain unclaimed, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.GetAppDomain("fugue.pro")), store.ErrNotFound, "expected platform root to remain unclaimed")
 }
 
 func TestGetAppDomainAvailabilityAllowsOnlyPlatformAdminForPlatformRoot(t *testing.T) {

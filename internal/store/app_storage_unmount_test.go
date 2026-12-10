@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"testing"
 
@@ -46,16 +45,12 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 	testkit.Requiref(t, !(err != nil || !ok), "claim: %t %v", ok, err)
 	stored, err := s.GetOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || stored.StorageUnmount == nil || *stored.StorageUnmount != req || stored.ConfigBaseSpec == nil), "operation lost its immutable request or baseline: %v", err)
-	if _, err := cancelOperationForTest(s, op, "test"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("running operation cancellation was not fenced: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(cancelOperationForTest(s, op, "test")), ErrConflict, "running operation cancellation was not fenced")
 	changed := claimed
 	wrong := req
 	wrong.Probe.ExpectedBodyContains = "different"
 	changed.StorageUnmount = &wrong
-	if _, err := s.CompleteManagedOperationGuarded(changed, &app, "", "verified", nil, nil, nil); !errors.Is(err, ErrConflict) {
-		t.Fatalf("altered request completion was not fenced: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CompleteManagedOperationGuarded(changed, &app, "", "verified", nil, nil, nil)), ErrConflict, "altered request completion was not fenced")
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(stored, &app, "", "verified", nil, nil, nil)))
 	current, err := s.GetApp(app.ID)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(current.Spec, next)), "completion did not preserve the exact remaining spec: %v", err)

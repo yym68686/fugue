@@ -13,8 +13,7 @@ import (
 func TestDNSPublicationDecodeReportsPolicyFailureWithoutCellReferences(t *testing.T) {
 	artifact := model.PlatformArtifact{Content: map[string]any{"policy": map[string]any{"dns_query_policy": map[string]any{"ranking_mode": "active"}}}}
 	_, err := DecodeCellRoutePublications(artifact)
-	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "DNS artifact policy cannot be decoded") ||
-		!strings.Contains(err.Error(), "DNS query strategy requires complete explicit fields")), "policy failure was hidden or blamed on absent Cell references: %v", err)
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "DNS artifact policy cannot be decoded") || !strings.Contains(err.Error(), "DNS query strategy requires complete explicit fields")), "policy failure was hidden or blamed on absent Cell references: %v", err)
 }
 
 func TestDNSPublicationDecodePreservesFailureStageAndCause(t *testing.T) {

@@ -66,9 +66,7 @@ func TestNodeWorkerFenceRetainsItsOnlyOwnerAcrossGuardianRestart(t *testing.T) {
 			t.Fatalf("unrelated operation was selected: %+v %v", status, err)
 		}
 	}
-	if err := RequireNoFrontRepair(ctx, client, ns, j.Recipient.Group); !errors.Is(err, ErrNodeWorkerInProgress) {
-		t.Fatalf("ordinary mutation was not fenced: %v", err)
-	}
+	testkit.ErrIs(t, RequireNoFrontRepair(ctx, client, ns, j.Recipient.Group), ErrNodeWorkerInProgress, "ordinary mutation was not fenced")
 	other := j
 	other.Recipient.Node = "different-node"
 	other = testkit.Must(other.Seal())(t)
@@ -115,9 +113,7 @@ func TestNodeWorkerFenceRejectsActivatedGroupTransitionAndMalformedProjection(t 
 	if _, found, err := store.LoadNodeWorker(ctx, j.Recipient.Group); found || err == nil {
 		t.Fatal("Guardian resumed a malformed journal")
 	}
-	if err := RequireNoFrontRepair(ctx, client, ns, j.Recipient.Group); !errors.Is(err, ErrNodeWorkerInProgress) {
-		t.Fatalf("invalid node projection allowed ordinary mutation: %v", err)
-	}
+	testkit.ErrIs(t, RequireNoFrontRepair(ctx, client, ns, j.Recipient.Group), ErrNodeWorkerInProgress, "invalid node projection allowed ordinary mutation")
 }
 
 func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
@@ -179,9 +175,7 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	if err := restarted.FinalizeNodeWorker(ctx, f); err == nil || !strings.Contains(err.Error(), "fixture simulates a dropped delete request") {
-		t.Fatalf("retirement did not reach the expected fenced deletion: %v", err)
-	}
+	testkit.ErrContains(t, restarted.FinalizeNodeWorker(ctx, f), "fixture simulates a dropped delete request", "retirement did not reach the expected fenced deletion")
 	if mode, err := restarted.NodeWorkerMode(ctx, j.Recipient.Group); err != nil || !mode {
 		t.Fatalf("legacy writers were not fenced before retirement: %t %v", mode, err)
 	}
@@ -197,12 +191,8 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	}
 	cleared, err := configs.Get(ctx, name, metav1.GetOptions{})
 	testkit.Requiref(t, !(err != nil || cleared.UID != projection.UID || len(cleared.Data) != 0), "retirement did not preserve and empty the volume object: %+v %v", cleared, err)
-	if err := RequireNoFrontRepair(ctx, client, "fugue-system", j.Recipient.Group); !errors.Is(err, ErrNodeWorkerGroupMode) {
-		t.Fatalf("legacy writer could touch the mixed group: %v", err)
-	}
-	if _, _, err := restarted.LoadTransitionJournal(ctx, j.Recipient.Group); !errors.Is(err, ErrNodeWorkerGroupMode) {
-		t.Fatalf("legacy authority reconciler ignored node mode: %v", err)
-	}
+	testkit.ErrIs(t, RequireNoFrontRepair(ctx, client, "fugue-system", j.Recipient.Group), ErrNodeWorkerGroupMode, "legacy writer could touch the mixed group")
+	testkit.ErrIs(t, testkit.Err2(restarted.LoadTransitionJournal(ctx, j.Recipient.Group)), ErrNodeWorkerGroupMode, "legacy authority reconciler ignored node mode")
 	testkit.WantErr(t, testkit.Err(restarted.ClaimNodeWorker(ctx, j)), "terminal pilot claim was replayed")
 	other := j
 	other.Recipient.Node = "other-node"

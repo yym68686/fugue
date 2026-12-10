@@ -56,9 +56,7 @@ func TestStageCandidateRefreshesWorkerFactsWithoutRecoveringHealthyConfig(t *tes
 				}
 				posts++
 				var staged edgeCandidateStageRequest
-				if err := json.NewDecoder(req.Body).Decode(&staged); err != nil {
-					t.Error(err)
-				}
+				testkit.CheckNoErr(t, json.NewDecoder(req.Body).Decode(&staged))
 				if staged.ServingAuthority == nil || staged.ServingAuthority.WorkerSourceSHA != old.ConfigSHA || staged.ServingAuthority.WorkerSlot != "a" ||
 					staged.ServingAuthority.WorkerImageDigest != activation.WorkerImageDigest || staged.ExpectedRecoveryEpoch != 2 {
 					t.Error("retry changed the active code or recovery grant")

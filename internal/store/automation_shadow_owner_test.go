@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -21,9 +20,7 @@ func TestAutomationShadowWriteFencesAfterTransfer(t *testing.T) {
 	if updated, err := db.UpdateObservationCheckpoint(ctx, AutomationShadowCursorKey, writeCursor); err != nil || !updated {
 		t.Fatalf("default API owner cannot advance cursor: updated=%t err=%v", updated, err)
 	}
-	if _, err := db.UpdateObservationCheckpoint(ctx, AutomationShadowOwnerKey, writeCursor); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("generic checkpoint can change owner: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(db.UpdateObservationCheckpoint(ctx, AutomationShadowOwnerKey, writeCursor)), ErrInvalidInput, "generic checkpoint can change owner")
 	tx := testkit.Must(db.db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, AutomationShadowOwnerKey)))
@@ -32,18 +29,12 @@ func TestAutomationShadowWriteFencesAfterTransfer(t *testing.T) {
 	if owns, err := db.APIOwnsAutomationShadow(ctx); err != nil || owns {
 		t.Fatalf("API still owns evaluation: owns=%t err=%v", owns, err)
 	}
-	if _, _, err := db.CreateAutomationActionIntent(intent); !errors.Is(err, ErrConflict) {
-		t.Fatalf("old evaluator can write an intent: %v", err)
-	}
-	if _, _, err := db.CreateAutomationActionDispatch(testAutomationActionDispatch(intent, now)); !errors.Is(err, ErrConflict) {
-		t.Fatalf("old evaluator can prepare a dispatch: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(db.CreateAutomationActionIntent(intent)), ErrConflict, "old evaluator can write an intent")
+	testkit.ErrIs(t, testkit.Err2(db.CreateAutomationActionDispatch(testAutomationActionDispatch(intent, now))), ErrConflict, "old evaluator can prepare a dispatch")
 	if updated, err := db.UpdateObservationCheckpoint(ctx, AutomationShadowCursorKey, writeCursor); err != nil || updated {
 		t.Fatalf("old evaluator can advance cursor: updated=%t err=%v", updated, err)
 	}
-	if err := db.AppendAuditEvent(model.AuditEvent{ActorType: model.ActorTypeSystem, ActorID: AutomationShadowActorID}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("old evaluator can append a loop audit event: %v", err)
-	}
+	testkit.ErrIs(t, db.AppendAuditEvent(model.AuditEvent{ActorType: model.ActorTypeSystem, ActorID: AutomationShadowActorID}), ErrConflict, "old evaluator can append a loop audit event")
 	replay := testObservedAutomationIntent(t, policy, app, now)
 	if _, created, err := db.CreateAutomationActionIntent(replay); err != nil || !created {
 		t.Fatalf("HTTP admin replay was fenced with the scheduler: created=%t err=%v", created, err)

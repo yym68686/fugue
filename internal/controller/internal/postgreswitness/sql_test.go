@@ -117,17 +117,11 @@ func TestProbeManagedPostgresPrimarySQLUsesDirectWritableSessionEvidence(t *test
 		databaseURL = gotDatabaseURL
 		return connection, nil
 	}
-	err := ProbePrimary(
-		context.Background(), connect,
-		"demo-postgres-rw.tenant-demo.svc",
-		"10.42.0.22",
-		model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	)
+	err := ProbePrimary(context.Background(), connect, "demo-postgres-rw.tenant-demo.svc", "10.42.0.22", model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"})
 	testkit.NoErrf(t, err, "writable direct pgx session must pass readiness: %v", err)
 	testkit.Require(t, connection.closed, "expected readiness probe to close its pgx connection")
 	testkit.Requiref(t, strings.TrimSpace(connection.query) == strings.TrimSpace(primaryReadinessQuery), "unexpected readiness query %q", connection.query)
-	testkit.Requiref(t, !(!strings.Contains(connection.query, "host(inet_server_addr())") ||
-		!strings.Contains(connection.query, "current_setting('transaction_read_only')")), "readiness query must verify unmasked server identity and direct session write mode: %q", connection.query)
+	testkit.Requiref(t, !(!strings.Contains(connection.query, "host(inet_server_addr())") || !strings.Contains(connection.query, "current_setting('transaction_read_only')")), "readiness query must verify unmasked server identity and direct session write mode: %q", connection.query)
 	parsed, err := url.Parse(databaseURL)
 	testkit.NoErrf(t, err, "parse readiness database URL: %v", err)
 	testkit.Requiref(t, parsed.Hostname() == "demo-postgres-rw.tenant-demo.svc", "readiness probe did not connect through the -rw service: %q", parsed.Host)

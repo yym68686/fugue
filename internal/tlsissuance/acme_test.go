@@ -211,17 +211,13 @@ func TestACMEOrderCreationWithLostResultIsNotRetriedByReplacement(t *testing.T) 
 	defer authority.Close()
 	b.p.DirectoryURL = authority.URL + "/directory"
 	issuer := &Engine{Backend: b, Owner: "issuer", HTTPClient: authority.Client()}
-	if err := issuer.Reconcile(t.Context()); !errors.Is(err, errOrderCreationUnknown) {
-		t.Fatalf("first attempt did not report an ambiguous order creation: %v", err)
-	}
+	testkit.ErrIs(t, issuer.Reconcile(t.Context()), errOrderCreationUnknown, "first attempt did not report an ambiguous order creation")
 	state := b.states["site.example.test"]
 	testkit.Requiref(t, !(state.Order == nil || !state.Order.CreationPending || state.LastError != "ca_order_creation_unknown"), "ambiguous creation was not durable: %#v", state)
 	// A routine policy generation increase must not release the recovery hold.
 	b.p.Generation++
 	replacement := &Engine{Backend: b, Owner: "replacement", HTTPClient: authority.Client(), Now: func() time.Time { return state.NextAttempt.Add(time.Second) }}
-	if err := replacement.Reconcile(t.Context()); !errors.Is(err, errOrderCreationUnknown) {
-		t.Fatalf("replacement did not retain the recovery hold: %v", err)
-	}
+	testkit.ErrIs(t, replacement.Reconcile(t.Context()), errOrderCreationUnknown, "replacement did not retain the recovery hold")
 	testkit.Requiref(t, !(requests.Load() != 1 || b.publishes != 0), "requests = %d, certificate publications = %d", requests.Load(), b.publishes)
 	if err := replacement.RecoverOrder(t.Context(), "site.example.test", "https://other.example.test/order/recovered"); err == nil || lookups.Load() != 0 {
 		t.Fatalf("foreign authority allowed: %v", err)

@@ -32,8 +32,7 @@ func TestAttributionAllowsBulkOnlyForExplicitlyEmptyRules(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := testkit.Must(SelectAttribution(tt.policies, now, bulk, tt.at))(t)
-			testkit.Requiref(t, !(got.Mapping == "" || (got.Mapping == RISMapping) != tt.wantBulk ||
-				got.BGPSourceAt.IsZero() == tt.wantBulk || got.Lookup(prefix) != tt.wantASN), "wrong attribution basis for %s", tt.name)
+			testkit.Requiref(t, !(got.Mapping == "" || (got.Mapping == RISMapping) != tt.wantBulk || got.BGPSourceAt.IsZero() == tt.wantBulk || got.Lookup(prefix) != tt.wantASN), "wrong attribution basis for %s", tt.name)
 		})
 	}
 }

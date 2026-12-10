@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"os"
 	"strings"
@@ -69,9 +68,7 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 	if blocked, err := s.RecoveredBackupRetirement(ctx, restoring.ID, req, admin); err != nil || len(blocked.Blockers) == 0 || !strings.Contains(strings.Join(blocked.Blockers, " "), "restore plan or run") {
 		t.Fatalf("existing restore reference must block: %+v, %v", blocked, err)
 	}
-	if _, err := s.MarkBackupArtifactDeleted(old.ID, "", true); !errors.Is(err, ErrConflict) {
-		t.Fatalf("ordinary delete bypassed protection: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.MarkBackupArtifactDeleted(old.ID, "", true)), ErrConflict, "ordinary delete bypassed protection")
 	preview, err := s.RecoveredBackupRetirement(ctx, old.ID, req, admin)
 	testkit.Requiref(t, !(err != nil || preview.Confirmation == "" || preview.Retired || len(preview.Blockers) != 0 || preview.RestoreEvidenceStatus != "not_provided" || strings.Join(preview.RetainedArtifactIDs, ",") != strings.Join([]string{replacement.ID, second.ID, third.ID}, ",")), "bad preview: %+v, %v", preview, err)
 	withEvidence := req

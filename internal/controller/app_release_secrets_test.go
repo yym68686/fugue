@@ -44,9 +44,7 @@ func (k *releaseSecretTestCluster) client(t *testing.T) *kubeClient {
 				return
 			}
 			var obj map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&obj); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&obj))
 			k.created = append(k.created, obj)
 			k.secrets[objectStringField(objectMapField(obj, "metadata"), "name")] = obj
 			w.WriteHeader(http.StatusCreated)
@@ -228,9 +226,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 						meta["uid"] = "replacement-uid"
 						return
 					}
-					if _, err := retireFixtureRelease(t.Context(), st, release); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, testkit.Err(retireFixtureRelease(t.Context(), st, release)))
 				}
 			}
 			client := cluster.client(t)

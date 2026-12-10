@@ -25,9 +25,7 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 			const backupURL = "s3://bucket@auto/backup-root/longhorn?backup=backup-test&volume=volume-test"
 			created := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
 			target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Component: "platform-database", Engine: model.BackupEngineLonghornSnapshot}
-			manifest := model.BackupManifest{RunID: runID, Target: target, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", ManifestObjectKey: logicalKey, SizeBytes: 1000, LogicalBytes: 4194304, CreatedAt: created, Metadata: map[string]string{
-				"volume_name": "volume-test", "longhorn_backup_name": "backup-test", "snapshot_name": "snapshot-test", "longhorn_namespace": "longhorn-system", "backup_target_name": "default", "backup_target_url": "s3://bucket@auto/backup-root/longhorn", "longhorn_backup_url": backupURL,
-			}}
+			manifest := model.BackupManifest{RunID: runID, Target: target, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", ManifestObjectKey: logicalKey, SizeBytes: 1000, LogicalBytes: 4194304, CreatedAt: created, Metadata: map[string]string{"volume_name": "volume-test", "longhorn_backup_name": "backup-test", "snapshot_name": "snapshot-test", "longhorn_namespace": "longhorn-system", "backup_target_name": "default", "backup_target_url": "s3://bucket@auto/backup-root/longhorn", "longhorn_backup_url": backupURL}}
 			if mode == "legacy" {
 				delete(manifest.Metadata, "longhorn_namespace")
 			}
@@ -148,9 +146,7 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 				updated, _ := db.GetBackupRun(runID, "", true)
 				testkit.Requiref(t, !(updated.Status != run.Status || updated.ErrorMessage != run.ErrorMessage || updated.ArtifactCount != 1), "run history rewritten: %+v", updated)
 				testkit.WantErr(t, testkit.Err(db.MarkBackupArtifactDeleted(artifact.ID, "", true)), "protected artifact was deletable")
-				if _, err := s.inspectOrphanManifestAdoption(context.Background(), request); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.inspectOrphanManifestAdoption(context.Background(), request)))
 				if again, _ := s.inspectOrphanManifestAdoption(context.Background(), request); again.CanAdopt {
 					t.Fatal("duplicate adoption allowed")
 				}

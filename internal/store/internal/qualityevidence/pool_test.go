@@ -2,7 +2,6 @@ package qualityevidence
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -41,9 +40,7 @@ func TestQualityEvidenceBudgetFIFOAndImmutableAge(t *testing.T) {
 
 func TestForegroundPoolRequiresAnIncomingObject(t *testing.T) {
 	var p Pool
-	if err := p.maintain(t.Context(), nil, nil, time.Now()); !errors.Is(err, storecontract.ErrInvalidInput) {
-		t.Fatalf("admission without an object must stop before opening a transaction: %v", err)
-	}
+	testkit.ErrIs(t, p.maintain(t.Context(), nil, nil, time.Now()), storecontract.ErrInvalidInput, "admission without an object must stop before opening a transaction")
 }
 
 func TestQualityEvidenceCacheEvictionAndLRU(t *testing.T) {

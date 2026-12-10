@@ -81,9 +81,7 @@ func testHistoricalPhysicalOrderPublishesOverUDPAndRecovers(t *testing.T, kind, 
 	<-started
 	t.Cleanup(func() {
 		_ = server.Shutdown()
-		if err := <-completed; err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, <-completed)
 	})
 	for _, phase := range []string{"historical", "failure", "recovered"} {
 		facts := append([]dnsReadinessFact(nil), base.facts...)

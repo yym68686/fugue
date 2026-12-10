@@ -44,14 +44,10 @@ func TestManualSyncRejectsDisabledOrWrongRefBeforeAnyMutation(t *testing.T) {
 		t.Fatal("invalid request called resolver")
 		return "", nil
 	}, nil, nil, nil)
-	if _, err := service.Sync(context.Background(), principal, app, SyncRequest{}); !errors.Is(err, ErrDisabled) {
-		t.Fatalf("disabled tracking: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(service.Sync(context.Background(), principal, app, SyncRequest{})), ErrDisabled, "disabled tracking")
 	repository.tracking.Enabled = true
 	other := "example.invalid/app:other"
-	if _, err := service.Sync(context.Background(), principal, app, SyncRequest{ImageRef: &other}); !errors.Is(err, ErrReferenceMismatch) {
-		t.Fatalf("mismatched ref: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(service.Sync(context.Background(), principal, app, SyncRequest{ImageRef: &other})), ErrReferenceMismatch, "mismatched ref")
 	testkit.Requiref(t, !(repository.writes != 0 || len(repository.checked) != 0), "invalid requests made state changes: %+v", repository)
 }
 

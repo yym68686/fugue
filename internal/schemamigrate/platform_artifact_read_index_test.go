@@ -24,9 +24,7 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	defer cancel()
 	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `CREATE TABLE fugue_platform_artifacts (id text PRIMARY KEY, updated_at timestamptz NOT NULL, content_json jsonb NOT NULL)`)))
 	cleanup := func() {
-		if _, err := db.Exec(`DROP TABLE IF EXISTS fugue_platform_artifacts`); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(db.Exec(`DROP TABLE IF EXISTS fugue_platform_artifacts`)))
 		_ = db.Close()
 	}
 	t.Cleanup(cleanup)
@@ -72,9 +70,7 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	testkit.NoErr(t, rows.Close())
 	testkit.Requiref(t, !(!strings.Contains(plan, platformArtifactReadIndexName) || strings.Contains(plan, "Sort")), "unexpected plan: %s", plan)
 	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `DROP INDEX `+platformArtifactReadIndexName+`; CREATE INDEX `+platformArtifactReadIndexName+` ON fugue_platform_artifacts(id)`)))
-	if err := MigratePlatformArtifactReadIndex(ctx, dsn); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
-		t.Fatalf("mismatched definition was not rejected: %v", err)
-	}
+	testkit.ErrContains(t, MigratePlatformArtifactReadIndex(ctx, dsn), "unexpected definition", "mismatched definition was not rejected")
 }
 
 func waitForIndexBuild(t *testing.T, ctx context.Context, db *sql.DB) {

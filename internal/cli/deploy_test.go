@@ -541,9 +541,7 @@ func TestRunDeployExistingAppResumableUsesResolvedTenant(t *testing.T) {
 			var request struct {
 				TenantID string `json:"tenant_id"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 			tenant = request.TenantID
 			// Stop before uploading: the regression is that the initial session
 			// request omitted the app owner under platform-admin credentials.

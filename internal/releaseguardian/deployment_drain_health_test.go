@@ -20,29 +20,17 @@ func TestDeploymentHealthSeparatesDrainingPredecessorWithoutHidingFailures(t *te
 			now := time.Unix(900, 0).UTC()
 			image := "ghcr.io/example/service@" + testDigest
 			target := declarativerelease.TargetIdentity{ConfigSHA: testSHA, ManifestSHA: testSHA, OCIRevision: testSHA, ImageRef: image}
-			release := declarativerelease.PlanRelease{
-				ComponentID: "service", Workload: declarativerelease.Workload{Kind: "Deployment", Namespace: "system", Name: "service", Container: "service"},
-				Health: []declarativerelease.HealthProbe{{Type: "deployment", Name: "service"}},
-			}
+			release := declarativerelease.PlanRelease{ComponentID: "service", Workload: declarativerelease.Workload{Kind: "Deployment", Namespace: "system", Name: "service", Container: "service"}, Health: []declarativerelease.HealthProbe{{Type: "deployment", Name: "service"}}}
 			one, zero := int32(1), int32(0)
 			workload := &appsv1.Deployment{
 				ObjectMeta: metav1.ObjectMeta{Name: "service", Namespace: "system", UID: "deployment-uid", Generation: 2, Annotations: map[string]string{"fugue.pro/production-config-sha": testSHA}},
-				Spec: appsv1.DeploymentSpec{Replicas: &one, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "service"}}, Template: corev1.PodTemplateSpec{
-					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "service"}, Annotations: map[string]string{"fugue.pro/oci-revision": testSHA}},
-					Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "service", Image: image}}},
-				}},
-				Status: appsv1.DeploymentStatus{ObservedGeneration: 2, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
+				Spec:       appsv1.DeploymentSpec{Replicas: &one, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "service"}}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "service"}, Annotations: map[string]string{"fugue.pro/oci-revision": testSHA}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "service", Image: image}}}}},
+				Status:     appsv1.DeploymentStatus{ObservedGeneration: 2, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 			}
-			set := &appsv1.ReplicaSet{
-				ObjectMeta: metav1.ObjectMeta{Name: "predecessor", Namespace: "system", UID: "predecessor-uid", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(workload, appsv1.SchemeGroupVersion.WithKind("Deployment"))}},
-				Spec:       appsv1.ReplicaSetSpec{Replicas: &zero, Template: *workload.Spec.Template.DeepCopy()},
-			}
+			set := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "predecessor", Namespace: "system", UID: "predecessor-uid", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(workload, appsv1.SchemeGroupVersion.WithKind("Deployment"))}}, Spec: appsv1.ReplicaSetSpec{Replicas: &zero, Template: *workload.Spec.Template.DeepCopy()}}
 			set.Spec.Template.Labels[appsv1.DefaultDeploymentUniqueLabelKey] = "old-hash"
 			set.Spec.Template.Spec.Containers[0].Image = "ghcr.io/example/service@" + otherDigest
-			ready := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "current", Namespace: "system", UID: "current-uid", Labels: map[string]string{"app": "service"}},
-				Status:     corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "service", ImageID: image, Ready: true}}},
-			}
+			ready := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "current", Namespace: "system", UID: "current-uid", Labels: map[string]string{"app": "service"}}, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "service", ImageID: image, Ready: true}}}}
 			draining := ready.DeepCopy()
 			draining.Name, draining.UID = "draining", "draining-uid"
 			deletion := metav1.NewTime(now)

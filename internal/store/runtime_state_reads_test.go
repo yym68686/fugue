@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"reflect"
 	"testing"
 
@@ -22,9 +21,7 @@ func runtimeReadFixture(t *testing.T, postgres bool) (*Store, model.App, model.A
 	tenant := mustCreateTenant(t, s, model.NewID("runtime_read_test"))
 	if postgres {
 		t.Cleanup(func() {
-			if _, err := s.db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID)))
 		})
 	}
 	project := mustCreateProject(t, s, tenant.ID, "runtime-read-test", "")
@@ -68,18 +65,14 @@ func TestAppReleasesByIDsMatchFilteredFullList(t *testing.T) {
 			}
 			verify()
 			first.SpecSnapshot.Env["PROBE"] = "new-value"
-			if _, err := s.UpdateAppRelease(first); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.UpdateAppRelease(first)))
 			verify()
 			if got, err := s.ListAppReleasesByIDs(context.Background(), filters[0], []string{"", " "}); err != nil || len(got) != 0 {
 				t.Fatalf("empty membership widened query: %v %v", got, err)
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			if _, err := s.ListAppReleasesByIDs(ctx, filters[0], ids); !errors.Is(err, context.Canceled) {
-				t.Fatalf("cancellation ignored: %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(s.ListAppReleasesByIDs(ctx, filters[0], ids)), context.Canceled, "cancellation ignored")
 		})
 	}
 }

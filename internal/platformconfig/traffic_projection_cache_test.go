@@ -73,9 +73,7 @@ func TestTrafficProjectionCacheConcurrentAndBounded(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := ValidateTrafficCohortProjection(parent, child); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, ValidateTrafficCohortProjection(parent, child))
 		}()
 	}
 	wg.Wait()

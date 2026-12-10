@@ -32,9 +32,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 	role := pgx.Identifier{roleName}.Sanitize()
 	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-testing-only'")))
 	t.Cleanup(func() {
-		if _, err := api.db.Exec("DROP OWNED BY " + role + "; DROP ROLE " + role); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(api.db.Exec("DROP OWNED BY "+role+"; DROP ROLE "+role)))
 	})
 	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, "GRANT USAGE ON SCHEMA fugue_hosted_dns_maintenance TO "+role+"; GRANT EXECUTE ON FUNCTION fugue_hosted_dns_maintenance.progress_v1(integer,text), "+"fugue_hosted_dns_maintenance.records_v1(text), "+"fugue_hosted_dns_maintenance.commit_v1(text,text,text,text,timestamptz,timestamptz,jsonb,jsonb,text,text,timestamptz,text,text) TO "+role)))
 	dsn.User = url.UserPassword(roleName, "disposable-testing-only")

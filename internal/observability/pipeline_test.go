@@ -25,12 +25,7 @@ func mustReadQueuedEvent(t *testing.T, pipeline *Pipeline) Event {
 
 func TestPipelineInjectsIdentityAndDropsMetricSecrets(t *testing.T) {
 	pipeline := NewPipeline(Config{Enabled: true, QueueSize: 2, MemoryLimitBytes: 4096, Identity: Identity{TenantID: "tenant_123", ProjectID: "project_123", AppID: "app_123", RuntimeID: "runtime_123", Component: "runtime"}}, nil)
-	testkit.Require(t, pipeline.Ingest(context.Background(), Event{
-		Kind:       EventKindMetric,
-		Source:     "unit",
-		Message:    "authorization=secret",
-		Attributes: map[string]string{"trace_id": "trace-123", "status_class": "2xx", "access_token": "secret", "custom_metric": "value"},
-	}), "expected event to be queued")
+	testkit.Require(t, pipeline.Ingest(context.Background(), Event{Kind: EventKindMetric, Source: "unit", Message: "authorization=secret", Attributes: map[string]string{"trace_id": "trace-123", "status_class": "2xx", "access_token": "secret", "custom_metric": "value"}}), "expected event to be queued")
 	event := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, event.Message == "authorization=[REDACTED]", "message was not redacted: %q", event.Message)
 	for _, key := range []string{"trace_id", "access_token"} {
@@ -48,11 +43,7 @@ func TestPipelineInjectsIdentityAndDropsMetricSecrets(t *testing.T) {
 
 func TestPipelineIdentityDoesNotOverrideEventResourceAttributes(t *testing.T) {
 	pipeline := NewPipeline(Config{Enabled: true, QueueSize: 2, MemoryLimitBytes: 4096, Identity: Identity{TenantID: "tenant_agent", ProjectID: "project_agent", AppID: "app_agent", RuntimeID: "runtime_agent", Component: "telemetry-agent"}}, nil)
-	testkit.Require(t, pipeline.Ingest(context.Background(), Event{
-		Kind:       EventKindLog,
-		Source:     "kubernetes://fg-tenant/app-pod/app",
-		Attributes: map[string]string{"tenant_id": "tenant_app", "project_id": "project_app", "app_id": "app_app", "runtime_id": "runtime_app", "component": "app-container"},
-	}), "expected event to be queued")
+	testkit.Require(t, pipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Source: "kubernetes://fg-tenant/app-pod/app", Attributes: map[string]string{"tenant_id": "tenant_app", "project_id": "project_app", "app_id": "app_app", "runtime_id": "runtime_app", "component": "app-container"}}), "expected event to be queued")
 	event := mustReadQueuedEvent(t, pipeline)
 	for key, want := range map[string]string{"tenant_id": "tenant_app", "project_id": "project_app", "app_id": "app_app", "runtime_id": "runtime_app", "component": "app-container"} {
 		if got := event.Attributes[key]; got != want {
@@ -118,12 +109,7 @@ func TestPipelineEnforcesAppTelemetryQuota(t *testing.T) {
 	testkit.Require(t, pipeline.Ingest(context.Background(), event), "expected first app event to be queued")
 	testkit.Require(t, !pipeline.Ingest(context.Background(), event), "expected second app event to be quota dropped")
 	metrics := pipeline.PrometheusMetrics()
-	for _, want := range []string{
-		`fugue_telemetry_pipeline_events_total{outcome="quota_dropped"} 1`,
-		`fugue_telemetry_tenant_events_total{outcome="received"} 1`,
-		`fugue_telemetry_tenant_events_total{outcome="dropped"} 1`,
-		`fugue_telemetry_tenant_events_total{outcome="quota_dropped"} 1`,
-	} {
+	for _, want := range []string{`fugue_telemetry_pipeline_events_total{outcome="quota_dropped"} 1`, `fugue_telemetry_tenant_events_total{outcome="received"} 1`, `fugue_telemetry_tenant_events_total{outcome="dropped"} 1`, `fugue_telemetry_tenant_events_total{outcome="quota_dropped"} 1`} {
 		testkit.Requiref(t, strings.Contains(metrics, want), "expected quota meter %q, got:\n%s", want, metrics)
 	}
 	testkit.Requiref(t, !strings.Contains(metrics, `tenant_id=`), "Prometheus tenant meter leaked a high-cardinality tenant label:\n%s", metrics)
@@ -152,11 +138,7 @@ func TestClassifyPlatformRequestFactNMinusOneCompatibility(t *testing.T) {
 		want     string
 		priority bool
 	}{
-		{
-			name:  "current explicit field wins",
-			attrs: map[string]string{"event_type": "request_fact", "status_code": "503", "status_reason": "runtime invariant violation", "platform_error_class": "origin_connected_application_5xx"},
-			want:  model.PlatformErrorClassOriginConnectedApp5xx,
-		},
+		{name: "current explicit field wins", attrs: map[string]string{"event_type": "request_fact", "status_code": "503", "status_reason": "runtime invariant violation", "platform_error_class": "origin_connected_application_5xx"}, want: model.PlatformErrorClassOriginConnectedApp5xx},
 		{name: "explicit latency on successful response", attrs: map[string]string{"event_type": "request_fact", "status_code": "200", "platform_error_class": "latency_regression"}, want: model.PlatformErrorClassLatencyRegression, priority: true},
 		{name: "explicit route failure on non-5xx response", attrs: map[string]string{"event_type": "request_fact", "status_code": "409", "platform_error_class": "route_unavailable"}, want: model.PlatformErrorClassRouteUnavailable, priority: true},
 		{name: "explicit invariant on non-5xx response", attrs: map[string]string{"event_type": "request_fact", "status_code": "200", "platform_error_class": "invariant"}, want: model.PlatformErrorClassInvariant, priority: true},
@@ -164,12 +146,7 @@ func TestClassifyPlatformRequestFactNMinusOneCompatibility(t *testing.T) {
 		{name: "legacy invariant reason", attrs: map[string]string{"event_type": "request_fact", "status_code": "503", "status_reason": "runtime invariant violation: image_missing"}, want: model.PlatformErrorClassInvariant, priority: true},
 		{name: "legacy unknown evidence", attrs: map[string]string{"event_type": "request_fact", "status_code": "503"}, want: model.PlatformErrorClassEvidenceUnknown, priority: true},
 		{name: "legacy origin dns fact", attrs: map[string]string{"event_type": "request_fact", "status_code": "502", "origin_dns_error": "lookup failed"}, want: model.PlatformErrorClassOriginDNS, priority: true},
-		{
-			name:     "legacy origin connect summary",
-			attrs:    map[string]string{"event_type": "request_fact", "status_code": "502", "summary_json": `{"origin_connect_error":"connection refused"}`},
-			want:     model.PlatformErrorClassOriginConnect,
-			priority: true,
-		},
+		{name: "legacy origin connect summary", attrs: map[string]string{"event_type": "request_fact", "status_code": "502", "summary_json": `{"origin_connect_error":"connection refused"}`}, want: model.PlatformErrorClassOriginConnect, priority: true},
 		{name: "legacy upstream fact", attrs: map[string]string{"event_type": "request_fact", "status_code": "502", "error_type": "upstream_error"}, want: model.PlatformErrorClassOriginUnavailable, priority: true},
 		{name: "legacy connected application response", attrs: map[string]string{"event_type": "request_fact", "status_code": "500", "origin_connected": "true"}, want: model.PlatformErrorClassOriginConnectedApp5xx},
 	}
@@ -223,10 +200,7 @@ func TestEveryBlockingPlatformClassBypassesSamplingAndQuota(t *testing.T) {
 func TestPipelinePriorityDecisionEvidenceConvergesAcrossReplayAndOutOfOrder(t *testing.T) {
 	t.Parallel()
 	pipeline := NewPipeline(Config{Enabled: true, QueueSize: 4, MemoryLimitBytes: 4096}, nil)
-	request := Event{Kind: EventKindLog, Attributes: map[string]string{
-		"event_type": "request_fact", "status_code": "503", "status_reason": "runtime invariant violation: image_missing",
-		"decision_id": "decision-1", "bundle_version": "bundle-1", "route_generation": "route-1",
-	}}
+	request := Event{Kind: EventKindLog, Attributes: map[string]string{"event_type": "request_fact", "status_code": "503", "status_reason": "runtime invariant violation: image_missing", "decision_id": "decision-1", "bundle_version": "bundle-1", "route_generation": "route-1"}}
 	decision := Event{Kind: EventKindLog, Attributes: map[string]string{"event_type": "edge_route_decision", "decision_id": "decision-1", "bundle_version": "bundle-1", "route_generation": "route-1"}}
 	testkit.Require(t, !(!pipeline.Ingest(context.Background(), request) || !pipeline.Ingest(context.Background(), request) || !pipeline.Ingest(context.Background(), decision)), "out-of-order request, replay, and later decision must all enter the persistence queue")
 	first := mustReadQueuedEvent(t, pipeline)
@@ -308,21 +282,7 @@ func TestOTLPHTTPReceiverParsesJSONSpans(t *testing.T) {
 	pipeline.HandleOTLPHTTP(rec, req)
 	testkit.Requiref(t, rec.Code == http.StatusAccepted, "expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	event := mustReadQueuedEvent(t, pipeline)
-	for key, want := range map[string]string{
-		"event_type":     "request_span",
-		"service":        "checkout-api",
-		"tenant_id":      "tenant_123",
-		"project_id":     "project_123",
-		"app_id":         "app_123",
-		"trace_id":       "4bf92f3577b34da6a3ce929d0e0e4736",
-		"span_id":        "00f067aa0ba902b7",
-		"parent_span_id": "0000000000000001",
-		"stage":          "db_wait",
-		"stage_ms":       "17",
-		"request_id":     "req_123",
-		"status_code":    "503",
-		"error_type":     "upstream timeout",
-	} {
+	for key, want := range map[string]string{"event_type": "request_span", "service": "checkout-api", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7", "parent_span_id": "0000000000000001", "stage": "db_wait", "stage_ms": "17", "request_id": "req_123", "status_code": "503", "error_type": "upstream timeout"} {
 		if got := event.Attributes[key]; got != want {
 			t.Fatalf("expected %s=%q, got %q in %+v", key, want, got, event.Attributes)
 		}
@@ -363,19 +323,7 @@ func TestOTLPHTTPReceiverParsesStructuredJSONRequestSummary(t *testing.T) {
 	testkit.Requiref(t, rec.Code == http.StatusAccepted, "expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	event := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, event.Kind == EventKindLog, "expected log event, got %+v", event)
-	for key, want := range map[string]string{
-		"event_type":       "request_summary",
-		"tenant_id":        "tenant_123",
-		"project_id":       "project_123",
-		"app_id":           "app_123",
-		"trace_id":         "trace_123",
-		"request_id":       "request_123",
-		"status_code":      "200",
-		"duration_ms":      "42",
-		"summary.scenario": "pilot",
-		"summary.mode":     "streaming",
-		"otlp_path":        "/v1/logs",
-	} {
+	for key, want := range map[string]string{"event_type": "request_summary", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "trace_id": "trace_123", "request_id": "request_123", "status_code": "200", "duration_ms": "42", "summary.scenario": "pilot", "summary.mode": "streaming", "otlp_path": "/v1/logs"} {
 		if got := event.Attributes[key]; got != want {
 			t.Fatalf("expected %s=%q, got %q in %+v", key, want, got, event.Attributes)
 		}
@@ -405,23 +353,12 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(clickHouse.Close)
-	pipeline := NewPipeline(Config{
-		Enabled:          true,
-		ClickHouseDSN:    clickHouse.URL + "?database=fugue_observability",
-		ExportTimeout:    time.Second,
-		QueueSize:        4,
-		BatchSize:        1,
-		MaxPayloadBytes:  32 << 10,
-		MemoryLimitBytes: 1 << 20,
-		RetryMaxAttempts: 1,
-	}, nil)
+	pipeline := NewPipeline(Config{Enabled: true, ClickHouseDSN: clickHouse.URL + "?database=fugue_observability", ExportTimeout: time.Second, QueueSize: 4, BatchSize: 1, MaxPayloadBytes: 32 << 10, MemoryLimitBytes: 1 << 20, RetryMaxAttempts: 1}, nil)
 	mustNoErr(t, pipeline.Start(context.Background()))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if err := pipeline.Stop(ctx); err != nil {
-			t.Errorf("stop telemetry pipeline: %v", err)
-		}
+		testkit.CheckNoErr(t, pipeline.Stop(ctx), "stop telemetry pipeline")
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/logs", pipeline.HandleOTLPHTTP)
@@ -467,24 +404,18 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 			"summary":       summary,
 			"summary_json":  string(summaryJSON),
 		}, {
-			"kind":       "log",
-			"event_type": "large_body_admission_decision",
-			"source":     "sample-api-ember",
-			"message":    "large body admission reject",
-			"timestamp":  "2026-07-16T03:16:03.000Z",
-			"tenant_id":  "tenant_contract",
-			"project_id": "project_contract",
-			"app_id":     "app_ember_contract",
-			"runtime_id": "runtime_ember_contract",
-			"trace_id":   "trace_rejected_contract",
-			"request_id": "request_rejected_contract",
-			"attributes": map[string]any{
-				"fugue_table":                     "app_events",
-				"severity":                        "warning",
-				"decision":                        "reject",
-				"reason":                          "large_body_capacity_exhausted",
-				"runtime_global_large_body_limit": 1,
-			},
+			"kind":         "log",
+			"event_type":   "large_body_admission_decision",
+			"source":       "sample-api-ember",
+			"message":      "large body admission reject",
+			"timestamp":    "2026-07-16T03:16:03.000Z",
+			"tenant_id":    "tenant_contract",
+			"project_id":   "project_contract",
+			"app_id":       "app_ember_contract",
+			"runtime_id":   "runtime_ember_contract",
+			"trace_id":     "trace_rejected_contract",
+			"request_id":   "request_rejected_contract",
+			"attributes":   map[string]any{"fugue_table": "app_events", "severity": "warning", "decision": "reject", "reason": "large_body_capacity_exhausted", "runtime_global_large_body_limit": 1},
 			"summary":      admissionSummary,
 			"summary_json": string(admissionSummaryJSON),
 		}},
@@ -523,24 +454,14 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 	testkit.Requiref(t, !strings.Contains(string(insert.body), "request_fact_incomplete"), "complete request summary was rerouted as incomplete: %s", insert.body)
 	var row requestFactRow
 	mustNoErr(t, json.Unmarshal(bytes.TrimSpace(insert.body), &row))
-	testkit.Requiref(t, !(row.AppID != "app_zero_zero_contract" ||
-		row.PathTemplate != "/v1/tasks" ||
-		row.StatusCode != http.StatusServiceUnavailable ||
-		row.StatusClass != "5xx" ||
-		row.Method != http.MethodPost ||
-		row.RouteID != "/v1/tasks" ||
-		row.DurationMS != 6627 ||
-		row.TTFBMS != 0 ||
-		!row.Streaming), "sample-app request summary fields were not preserved in request_facts: %+v", row)
+	testkit.Requiref(t, !(row.AppID != "app_zero_zero_contract" || row.PathTemplate != "/v1/tasks" || row.StatusCode != http.StatusServiceUnavailable || row.StatusClass != "5xx" || row.Method != http.MethodPost || row.RouteID != "/v1/tasks" || row.DurationMS != 6627 || row.TTFBMS != 0 || !row.Streaming), "sample-app request summary fields were not preserved in request_facts: %+v", row)
 	testkit.Requiref(t, strings.Contains(row.SummaryJSON, `"ttftMs":240`), "sample-app TTFT was not preserved with its real semantics: %s", row.SummaryJSON)
 	if appInsert.err != nil {
 		t.Fatalf("read admission app_events insert: %v", appInsert.err)
 	}
 	var appRow appEventRow
 	mustNoErr(t, json.Unmarshal(bytes.TrimSpace(appInsert.body), &appRow))
-	testkit.Requiref(t, !(appRow.EventType != "large_body_admission_decision" ||
-		appRow.AppID != "app_ember_contract" ||
-		appRow.Severity != "warning"), "admission decision was not preserved in app_events: %+v", appRow)
+	testkit.Requiref(t, !(appRow.EventType != "large_body_admission_decision" || appRow.AppID != "app_ember_contract" || appRow.Severity != "warning"), "admission decision was not preserved in app_events: %+v", appRow)
 	for _, value := range []string{"claim_contract", "lease_contract", "lease_holder_contract", "request_rejected_contract", "trace_rejected_contract", "request_holder_contract", "trace_holder_contract", "large_body_capacity_exhausted"} {
 		testkit.Requiref(t, strings.Contains(appRow.AttributesJSON, value), "admission app_events row lost %q: %s", value, appRow.AttributesJSON)
 	}

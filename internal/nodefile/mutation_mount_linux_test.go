@@ -5,7 +5,6 @@ package nodefile
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -100,13 +99,9 @@ func TestMutationMountRefusesTraversalAliasedWritesAndStaleTargets(t *testing.T)
 	} {
 		bad := b
 		change(&bad)
-		if _, err := e.ExecuteFile(t.Context(), bad, payload); !errors.Is(err, ErrUnauthorized) {
-			t.Fatalf("unbound operation was not denied: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(e.ExecuteFile(t.Context(), bad, payload)), ErrUnauthorized, "unbound operation was not denied")
 	}
-	if _, err := e.ExecuteFile(t.Context(), b, []byte("other")); !errors.Is(err, ErrUnauthorized) {
-		t.Fatalf("substituted payload was not denied: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(e.ExecuteFile(t.Context(), b, []byte("other"))), ErrUnauthorized, "substituted payload was not denied")
 	got, err := os.ReadFile(outside)
 	testkit.Require(t, !(err != nil || string(got) != "keep"), "a non-workspace inode changed", string(got), err)
 }

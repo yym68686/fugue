@@ -290,8 +290,7 @@ func TestGapHTTPExchangeOnlyDescribesItsOwnSourceTurn(t *testing.T) {
 		return value.(map[string]any)["gap_history"].(map[string]any)["receipts"].([]logGapObservation)
 	}
 	receipts := view()
-	testkit.Requiref(t, !(len(receipts) != 2 || receipts[0].ReadExchange == nil || *receipts[0].ReadExchange != read.HTTPExchange ||
-		receipts[0].ReadPhase != read.Phase || receipts[1].ReadExchange != nil || receipts[1].ReadPhase != ""), "gap exchange attribution is not exact: %+v", receipts)
+	testkit.Requiref(t, !(len(receipts) != 2 || receipts[0].ReadExchange == nil || *receipts[0].ReadExchange != read.HTTPExchange || receipts[0].ReadPhase != read.Phase || receipts[1].ReadExchange != nil || receipts[1].ReadPhase != ""), "gap exchange attribution is not exact: %+v", receipts)
 	receipts[0].ReadExchange.Status = 0
 	testkit.Require(t, view()[0].ReadExchange.Status == 404, "diagnostic projection shares mutable gap exchange")
 }

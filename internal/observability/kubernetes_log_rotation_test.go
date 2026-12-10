@@ -48,9 +48,7 @@ func TestCursorRecoversUnreadRotationTail(t *testing.T) {
 			w.Header().Set("Content-Type", "application/octet-stream")
 			z := gzip.NewWriter(w)
 			fmt.Fprintf(z, "%s stdout F before\n%s stdout F retained\n", at.Format(time.RFC3339Nano), at.Add(time.Second).Format(time.RFC3339Nano))
-			if err := z.Close(); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, z.Close())
 		default:
 			http.NotFound(w, r)
 		}
@@ -59,11 +57,7 @@ func TestCursorRecoversUnreadRotationTail(t *testing.T) {
 	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: 10, KubernetesLogMaxLinesPerCycle: 10, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
-	target := kubernetesLogTarget{pod: corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod-a", UID: types.UID("uid-a")},
-		Spec:       corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{Name: "app"}}},
-		Status:     corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://container-a", RestartCount: 0}}},
-	}, container: "app"}
+	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod-a", UID: types.UID("uid-a")}, Spec: corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{Name: "app"}}}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://container-a", RestartCount: 0}}}}, container: "app"}
 	var budget atomic.Int64
 	budget.Store(10)
 	c.collectCursorTarget(t.Context(), target, &budget)
@@ -223,9 +217,7 @@ func rotationFixture(t *testing.T, tail int64, retained, current string) (*kuber
 		case dir + name:
 			z := gzip.NewWriter(w)
 			fmt.Fprint(z, retained)
-			if err := z.Close(); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, z.Close())
 		default:
 			http.NotFound(w, r)
 		}
@@ -234,11 +226,7 @@ func rotationFixture(t *testing.T, tail int64, retained, current string) (*kuber
 	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 64, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: tail, KubernetesLogMaxLinesPerCycle: 64, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
-	target := kubernetesLogTarget{pod: corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod-a", UID: types.UID("uid-a")},
-		Spec:       corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{Name: "app"}}},
-		Status:     corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://container-a"}}},
-	}, container: "app"}
+	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod-a", UID: types.UID("uid-a")}, Spec: corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{Name: "app"}}}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://container-a"}}}}, container: "app"}
 	return c, target, rotated, denied
 }
 func rotationPoll(t *testing.T, c *kubernetesLogCollector, target kubernetesLogTarget) {

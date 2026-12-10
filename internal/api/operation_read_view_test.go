@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"testing"
 
@@ -26,9 +25,7 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			testkit.NoErr(t, testkit.Err(st.RequeueManagedOperationGuarded(first, tc.wait)))
 			latest, claimed, err := st.TryClaimPendingOperation(op.ID)
 			testkit.Require(t, !(err != nil || !claimed || latest.StartedAt == nil || !latest.StartedAt.After(*first.StartedAt)), "second claim did not advance the fence", latest, err)
-			if _, err := st.RequeueManagedOperationGuarded(first, tc.wait); !errors.Is(err, store.ErrConflict) {
-				t.Fatalf("stale claim could change operation: %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(st.RequeueManagedOperationGuarded(first, tc.wait)), store.ErrConflict, "stale claim could change operation")
 			testkit.NoErr(t, testkit.Err(st.RequeueManagedOperationGuarded(latest, tc.wait)))
 			path := "/v1/operations/" + op.ID
 			rec := performJSONRequest(t, server, http.MethodGet, path, key, nil)

@@ -23,18 +23,11 @@ func pressureFixture(resource string) ([]byte, error) {
 func TestLinuxPressureUnitsAndRequiredRecords(t *testing.T) {
 	body, err := renderLinuxPressure(pressureFixture)
 	testkit.NoErr(t, err)
-	for _, expected := range []string{
-		`fugue_host_pressure_stall_seconds_total{resource="cpu",scope="some"} 4383724.358733`,
-		`fugue_host_pressure_stall_ratio{resource="cpu",scope="some",window_seconds="10"} 0.855400`,
-		`fugue_host_pressure_stall_ratio{resource="memory",scope="full",window_seconds="300"} 0.000000`,
-	} {
+	for _, expected := range []string{`fugue_host_pressure_stall_seconds_total{resource="cpu",scope="some"} 4383724.358733`, `fugue_host_pressure_stall_ratio{resource="cpu",scope="some",window_seconds="10"} 0.855400`, `fugue_host_pressure_stall_ratio{resource="memory",scope="full",window_seconds="300"} 0.000000`} {
 		testkit.Checkf(t, strings.Contains(string(body), expected+"\n"), "missing %s", expected)
 	}
 	testkit.Require(t, !strings.Contains(string(body), `resource="cpu",scope="full"`), "invented a CPU full sample on an older kernel")
-	for _, bad := range []string{"", pressureSome, pressureSome + pressureSome, strings.Repeat("x", 1025),
-		strings.Replace(pressureSome, "85.54", "NaN", 1) + pressureFull,
-		strings.Replace(pressureSome, "85.54", "101", 1) + pressureFull,
-		strings.Replace(pressureSome, "4383724358733", "-1", 1) + pressureFull} {
+	for _, bad := range []string{"", pressureSome, pressureSome + pressureSome, strings.Repeat("x", 1025), strings.Replace(pressureSome, "85.54", "NaN", 1) + pressureFull, strings.Replace(pressureSome, "85.54", "101", 1) + pressureFull, strings.Replace(pressureSome, "4383724358733", "-1", 1) + pressureFull} {
 		body, err := renderLinuxPressure(func(resource string) ([]byte, error) {
 			if resource == "io" {
 				return []byte(bad), nil

@@ -66,13 +66,7 @@ func TestResourceDesiredSubsetComparesKubernetesMapListsBySchemaKey(t *testing.T
 }
 
 func TestResourceDesiredSubsetComparesServicePortsByName(t *testing.T) {
-	desired := map[string]any{
-		"apiVersion": "v1", "kind": "Service",
-		"spec": map[string]any{"ports": []any{
-			map[string]any{"name": "dns-udp", "port": json.Number("5353"), "protocol": "UDP", "targetPort": json.Number("5353")},
-			map[string]any{"name": "dns-tcp", "port": json.Number("5353"), "protocol": "TCP", "targetPort": json.Number("5353")},
-		}},
-	}
+	desired := map[string]any{"apiVersion": "v1", "kind": "Service", "spec": map[string]any{"ports": []any{map[string]any{"name": "dns-udp", "port": json.Number("5353"), "protocol": "UDP", "targetPort": json.Number("5353")}, map[string]any{"name": "dns-tcp", "port": json.Number("5353"), "protocol": "TCP", "targetPort": json.Number("5353")}}}}
 	live := deepCopyMap(desired)
 	ports := live["spec"].(map[string]any)["ports"].([]any)
 	ports[0], ports[1] = ports[1], ports[0]
@@ -187,10 +181,7 @@ func TestResourceDesiredMismatchSharesComparisonWithoutLeakingValues(t *testing.
 	if got := ResourceDesiredMismatch(desired, live); got != "spec.ports.duplicateKey" || ResourceDesiredSubset(desired, live) {
 		t.Fatalf("duplicated map-list diagnostic = %q", got)
 	}
-	for _, objects := range [][2]map[string]any{
-		{{"data": map[string]any{"password": "private expected"}}, {"data": map[string]any{"password": "private observed"}}},
-		{{"spec": map[string]any{"containers": []any{map[string]any{"env": []any{map[string]any{"value": "private expected"}}}}}}, {"spec": map[string]any{"containers": []any{map[string]any{"env": []any{map[string]any{"value": "private observed"}}}}}}},
-	} {
+	for _, objects := range [][2]map[string]any{{{"data": map[string]any{"password": "private expected"}}, {"data": map[string]any{"password": "private observed"}}}, {{"spec": map[string]any{"containers": []any{map[string]any{"env": []any{map[string]any{"value": "private expected"}}}}}}, {"spec": map[string]any{"containers": []any{map[string]any{"env": []any{map[string]any{"value": "private observed"}}}}}}}} {
 		got := ResourceDesiredMismatch(objects[0], objects[1])
 		testkit.Requiref(t, !(got == "" || strings.Contains(got, "private") || ResourceDesiredSubset(objects[0], objects[1])), "diagnostic disclosed values or accepted drift: %q", got)
 	}
@@ -212,21 +203,10 @@ func TestRetainOnRollbackIsRestrictedToPVC(t *testing.T) {
 func TestPredecessorConvergenceManifestOnlyDropsReleaseOwnershipMetadata(t *testing.T) {
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"annotations":{"fugue.pro/artifact-receipt-digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","fugue.pro/production-config-sha":"1111111111111111111111111111111111111111","fugue.pro/release-plan-digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","stable.example/key":"keep"},"labels":{"app.kubernetes.io/managed-by":"new-owner","stable.example/key":"keep"},"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"template":{"metadata":{"annotations":{"fugue.pro/oci-revision":"1111111111111111111111111111111111111111","fugue.pro/production-config-sha":"1111111111111111111111111111111111111111","fugue.pro/source-commit":"1111111111111111111111111111111111111111"}},"spec":{"containers":[{"image":"ghcr.io/example/fugue-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	witness := testkit.Must(PredecessorConvergenceManifest(manifest))(t)
-	for _, removed := range [][]byte{
-		[]byte(`app.kubernetes.io/managed-by`),
-		[]byte(`fugue.pro/artifact-receipt-digest`),
-		[]byte(`fugue.pro/oci-revision`),
-		[]byte(`fugue.pro/production-config-sha`),
-		[]byte(`fugue.pro/release-plan-digest`),
-	} {
+	for _, removed := range [][]byte{[]byte(`app.kubernetes.io/managed-by`), []byte(`fugue.pro/artifact-receipt-digest`), []byte(`fugue.pro/oci-revision`), []byte(`fugue.pro/production-config-sha`), []byte(`fugue.pro/release-plan-digest`)} {
 		testkit.Requiref(t, !bytes.Contains(witness, removed), "release-only metadata %q remains in predecessor witness: %s", removed, witness)
 	}
-	for _, retained := range [][]byte{
-		[]byte(`stable.example/key`),
-		[]byte(`fugue.pro/source-commit`),
-		[]byte(`"replicas":2`),
-		[]byte(`ghcr.io/example/fugue-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc`),
-	} {
+	for _, retained := range [][]byte{[]byte(`stable.example/key`), []byte(`fugue.pro/source-commit`), []byte(`"replicas":2`), []byte(`ghcr.io/example/fugue-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc`)} {
 		testkit.Requiref(t, bytes.Contains(witness, retained), "operational predecessor field %q was dropped: %s", retained, witness)
 	}
 }
@@ -241,10 +221,7 @@ func TestRuntimeResourcesRollbackWitnessDropsOnlyBoundContainerResources(t *test
 
 func TestBootstrapPredecessorAllowsOnlyAbsentForwardInitContainer(t *testing.T) {
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"DaemonSet","metadata":{"name":"edge-worker-a","namespace":"fugue-system"},"spec":{"template":{"metadata":{"annotations":{"fugue.pro/source-commit":"1111111111111111111111111111111111111111","stable.example/key":"keep"}},"spec":{"containers":[{"image":"ghcr.io/example/fugue-edge@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"edge"},{"image":"docker.io/library/caddy@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"caddy"}]}}}}],"kind":"ComponentResourceSet"}`)
-	release := PlanRelease{ArtifactTargets: []ArtifactTarget{
-		{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-a", Container: "edge", ContainerType: "container"},
-		{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-a", Container: "edge-workload-identity", ContainerType: "init-container"},
-	}}
+	release := PlanRelease{ArtifactTargets: []ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-a", Container: "edge", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-a", Container: "edge-workload-identity", ContainerType: "init-container"}}}
 	witness := testkit.Must(BootstrapPredecessorConvergenceManifest(manifest, release))(t)
 	testkit.Require(t, !bytes.Contains(witness, []byte("ghcr.io/example/fugue-edge")), "bootstrap convergence witness retained primary image identity")
 	testkit.Require(t, !bytes.Contains(witness, []byte("docker.io/library/caddy")), "bootstrap convergence witness retained sidecar image identity")
@@ -267,13 +244,7 @@ func TestRetryPredecessorConvergenceManifestDropsOnlyRenderedTargetIdentity(t *t
 	live := deepCopyMap(witness.Items[0])
 	container := live["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
 	container["image"] = "ghcr.io/example/telemetry@sha256:" + strings.Repeat("9", 64)
-	live["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"] = map[string]any{
-		"fugue.pro/artifact-image":          container["image"],
-		"fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("8", 64),
-		"fugue.pro/release-plan-digest":     "sha256:" + strings.Repeat("7", 64),
-		"fugue.pro/source-commit":           strings.Repeat("9", 40),
-		"stable.example/template-key":       "keep",
-	}
+	live["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"] = map[string]any{"fugue.pro/artifact-image": container["image"], "fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("8", 64), "fugue.pro/release-plan-digest": "sha256:" + strings.Repeat("7", 64), "fugue.pro/source-commit": strings.Repeat("9", 40), "stable.example/template-key": "keep"}
 	testkit.Require(t, ResourceDesiredSubset(witness.Items[0], live), "exact operational predecessor with different rendered identity was rejected")
 	for name, mutate := range map[string]func(map[string]any){
 		"manager": func(value map[string]any) {

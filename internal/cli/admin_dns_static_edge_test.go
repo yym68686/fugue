@@ -23,10 +23,7 @@ func (f dnsStaticEdgeFixture) GetStaticEdgeRegistration(string) (model.StaticEdg
 func dnsStaticEdgeTestFixture() (dnsStaticEdgeFixture, model.RouteExplainResponse) {
 	candidate := model.StaticEdgeDNSCandidate{RegistrationID: "registration-a", EdgeID: "static-a", Addresses: []string{"8.8.4.4"}, ProbePath: "/health", RouteDigest: "sha256:" + strings.Repeat("a", 64), StatusCode: 204}
 	f := dnsStaticEdgeFixture{
-		app: model.App{ID: "app-a", TenantID: "tenant-a", ProjectID: "project-a", Route: &model.AppRoute{Hostname: "app.example.test", PathPrefix: "/", DNSRouting: &model.AppStaticEdgeRouting{
-			Version: model.StaticEdgeDNSVersion, Candidates: []model.StaticEdgeDNSCandidate{candidate},
-			Availability: model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"static-a", "managed-a"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60},
-		}}},
+		app:          model.App{ID: "app-a", TenantID: "tenant-a", ProjectID: "project-a", Route: &model.AppRoute{Hostname: "app.example.test", PathPrefix: "/", DNSRouting: &model.AppStaticEdgeRouting{Version: model.StaticEdgeDNSVersion, Candidates: []model.StaticEdgeDNSCandidate{candidate}, Availability: model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"static-a", "managed-a"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}}}},
 		registration: model.StaticEdgeRegistration{ID: "registration-a", TenantID: "tenant-a", ProjectID: "project-b", EdgeID: "static-a", Status: model.StaticEdgeStatusReady},
 	}
 	return f, model.RouteExplainResponse{Route: &model.EdgeRouteBinding{Hostname: "app.example.test", AppID: "app-a", TenantID: "tenant-a", PathPrefix: "/", Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled}}

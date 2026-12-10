@@ -15,22 +15,10 @@ func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 8080})
 	mustNoErr(t, err)
-	_, err = s.PutAppDomain(model.AppDomain{
-		Hostname:             "www.example.com",
-		AppID:                app.ID,
-		TenantID:             tenant.ID,
-		Status:               model.AppDomainStatusPending,
-		VerificationTXTName:  "_fugue-challenge.www.example.com",
-		VerificationTXTValue: "token",
-		RouteTarget:          "api.example.com",
-	})
+	_, err = s.PutAppDomain(model.AppDomain{Hostname: "www.example.com", AppID: app.ID, TenantID: tenant.ID, Status: model.AppDomainStatusPending, VerificationTXTName: "_fugue-challenge.www.example.com", VerificationTXTValue: "token", RouteTarget: "api.example.com"})
 	mustNoErr(t, err)
-	if _, err := s.GetAppByHostname("www.example.com"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("expected pending domain lookup to fail, got %v", err)
-	}
-	if _, err := s.GetAppByRoute("www.example.com", "/assets/logo.svg"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("expected pending domain request lookup to fail, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.GetAppByHostname("www.example.com")), ErrNotFound, "expected pending domain lookup to fail")
+	testkit.ErrIs(t, testkit.Err(s.GetAppByRoute("www.example.com", "/assets/logo.svg")), ErrNotFound, "expected pending domain request lookup to fail")
 	domain, err := s.GetAppDomain("www.example.com")
 	mustNoErr(t, err)
 	domain.Status = model.AppDomainStatusVerified
@@ -55,22 +43,10 @@ func TestDeleteAppDomainReleasesHostname(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Delete Domains")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 8080}))(t)
-	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{
-		Hostname:             "www.example.com",
-		AppID:                app.ID,
-		TenantID:             tenant.ID,
-		Status:               model.AppDomainStatusVerified,
-		VerificationTXTName:  "_fugue-challenge.www.example.com",
-		VerificationTXTValue: "token",
-		RouteTarget:          "api.example.com",
-	})), "put app domain")
+	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{Hostname: "www.example.com", AppID: app.ID, TenantID: tenant.ID, Status: model.AppDomainStatusVerified, VerificationTXTName: "_fugue-challenge.www.example.com", VerificationTXTValue: "token", RouteTarget: "api.example.com"})), "put app domain")
 	testkit.NoErr(t, testkit.Err(s.DeleteAppDomain(app.ID, "www.example.com")), "delete app domain")
-	if _, err := s.GetAppDomain("www.example.com"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("expected app domain to be deleted, got %v", err)
-	}
-	if _, err := s.GetAppByHostname("www.example.com"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("expected hostname to be released, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.GetAppDomain("www.example.com")), ErrNotFound, "expected app domain to be deleted")
+	testkit.ErrIs(t, testkit.Err(s.GetAppByHostname("www.example.com")), ErrNotFound, "expected hostname to be released")
 }
 
 func TestPutVerifiedAppDomainDefaultsTLSPending(t *testing.T) {
@@ -93,13 +69,7 @@ func TestPutAppDomainAllowsSubpathRouteOnSameHostname(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	web := testkit.Must(s.CreateAppWithRoute(tenant.ID, project.ID, "web", "", model.AppSpec{Image: "ghcr.io/example/web:latest", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{Hostname: "web.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://web.apps.example.com", ServicePort: 3000}))(t)
 	domain := testkit.Must(s.PutAppDomain(model.AppDomain{Hostname: "www.example.com", AppID: web.ID, TenantID: tenant.ID, Status: model.AppDomainStatusVerified, RouteTarget: "d-123.dns.fugue.pro"}))(t)
-	testkit.NoErr(t, testkit.Err(s.CreateAppWithRoute(tenant.ID, project.ID, "api", "", model.AppSpec{Image: "ghcr.io/example/api:latest", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{
-		Hostname:    "www.example.com",
-		BaseDomain:  "example.com",
-		PublicURL:   "https://www.example.com/v1",
-		PathPrefix:  "/v1",
-		ServicePort: 8000,
-	})), "create subpath app route")
+	testkit.NoErr(t, testkit.Err(s.CreateAppWithRoute(tenant.ID, project.ID, "api", "", model.AppSpec{Image: "ghcr.io/example/api:latest", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{Hostname: "www.example.com", BaseDomain: "example.com", PublicURL: "https://www.example.com/v1", PathPrefix: "/v1", ServicePort: 8000})), "create subpath app route")
 	domain.TLSStatus = model.AppDomainTLSStatusReady
 	domain.TLSLastMessage = ""
 	testkit.NoErr(t, testkit.Err(s.PutAppDomain(domain)), "update app domain TLS fields with subpath route on same hostname")
@@ -130,7 +100,5 @@ func TestDeleteAppDomainReleasesEdgeTLSCertificate(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{Hostname: "www.example.com", AppID: app.ID, TenantID: tenant.ID, Status: model.AppDomainStatusVerified, RouteTarget: "d-123.dns.fugue.pro"})), "put verified app domain")
 	testkit.NoErr(t, testkit.Err(s.PutEdgeTLSCertificate(model.EdgeTLSCertificate{Hostname: "www.example.com", TenantID: tenant.ID, AppID: app.ID, CertificatePEM: "cert", PrivateKeyPEM: "key"})), "put edge tls certificate")
 	testkit.NoErr(t, testkit.Err(s.DeleteAppDomain(app.ID, "www.example.com")), "delete app domain")
-	if _, err := s.GetEdgeTLSCertificate("www.example.com"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("expected edge tls certificate to be deleted, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.GetEdgeTLSCertificate("www.example.com")), ErrNotFound, "expected edge tls certificate to be deleted")
 }

@@ -72,16 +72,12 @@ func TestEdgeGroupRegistryRejectsUnselectedSourceRootNarrowing(t *testing.T) {
 	current.Groups = append([]EdgeGroup(nil), previous.Groups...)
 	current.Groups[0].Worker.SourceRoots = append([]string(nil), previous.Groups[0].Worker.SourceRoots[1:]...)
 	guardianPlan := Plan{Releases: []PlanRelease{{ComponentID: "release-guardian"}}}
-	if err := ValidateEdgeGroupRegistryUpdate(&previous, current, guardianPlan, []string{"deploy/releases/edge-groups.json", "deploy/releases/guardian/intent.json"}); err == nil || !strings.Contains(err.Error(), "unselected component") {
-		t.Fatalf("unselected source-root narrowing was accepted: %v", err)
-	}
+	testkit.ErrContains(t, ValidateEdgeGroupRegistryUpdate(&previous, current, guardianPlan, []string{"deploy/releases/edge-groups.json", "deploy/releases/guardian/intent.json"}), "unselected component", "unselected source-root narrowing was accepted")
 	added := current
 	added.Groups = append([]EdgeGroup(nil), current.Groups...)
 	added.Groups[0].Worker.SourceRoots = append(append([]string(nil), current.Groups[0].Worker.SourceRoots...), "internal/new-runtime")
 	sort.Strings(added.Groups[0].Worker.SourceRoots)
-	if err := ValidateEdgeGroupRegistryUpdate(&previous, added, guardianPlan, []string{"deploy/releases/edge-groups.json"}); err == nil || !strings.Contains(err.Error(), "unselected component") {
-		t.Fatalf("unselected source-root expansion was accepted: %v", err)
-	}
+	testkit.ErrContains(t, ValidateEdgeGroupRegistryUpdate(&previous, added, guardianPlan, []string{"deploy/releases/edge-groups.json"}), "unselected component", "unselected source-root expansion was accepted")
 	drifted := current
 	drifted.Groups = append([]EdgeGroup(nil), current.Groups...)
 	drifted.Groups[0].Worker.ManifestVariables = make(map[string]string, len(current.Groups[0].Worker.ManifestVariables))
@@ -89,9 +85,7 @@ func TestEdgeGroupRegistryRejectsUnselectedSourceRootNarrowing(t *testing.T) {
 		drifted.Groups[0].Worker.ManifestVariables[key] = value
 	}
 	drifted.Groups[0].Worker.ManifestVariables["API_SECRET"] = "changed-secret"
-	if err := ValidateEdgeGroupRegistryUpdate(&previous, drifted, guardianPlan, []string{"deploy/releases/edge-groups.json"}); err == nil || !strings.Contains(err.Error(), "unselected component") {
-		t.Fatalf("unselected runtime drift was accepted: %v", err)
-	}
+	testkit.ErrContains(t, ValidateEdgeGroupRegistryUpdate(&previous, drifted, guardianPlan, []string{"deploy/releases/edge-groups.json"}), "unselected component", "unselected runtime drift was accepted")
 }
 
 func TestProductionEdgeWorkersHaveGenericPublicRouteCanary(t *testing.T) {

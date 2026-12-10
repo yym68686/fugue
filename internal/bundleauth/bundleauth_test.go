@@ -1,7 +1,6 @@
 package bundleauth
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +19,7 @@ func TestAppVersionEdgeBundleCannotRenewPastInheritedEvidence(t *testing.T) {
 		bundle := SignEdgeRouteBundle(model.EdgeRouteBundle{GeneratedAt: at, EdgeGroupID: "edge-group-test", TrafficRelease: binding}, "test-key", "current", time.Hour)
 		testkit.Requiref(t, bundle.ValidUntil.Equal(deadline), "expected signed hard deadline, got %v", bundle.ValidUntil)
 		testkit.NoErr(t, VerifyEdgeRouteBundle(bundle, "test-key", "current", at), "verification before expiry")
-		if err := VerifyEdgeRouteBundle(bundle, "test-key", "current", deadline); !errors.Is(err, ErrExpiredBundle) {
-			t.Fatalf("inherited evidence was accepted at expiry: %v", err)
-		}
+		testkit.ErrIs(t, VerifyEdgeRouteBundle(bundle, "test-key", "current", deadline), ErrExpiredBundle, "inherited evidence was accepted at expiry")
 	}
 }
 
@@ -46,9 +43,7 @@ func TestEdgeRouteBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 	droppedCurrentField := signed
 	droppedCurrentField.Routes = append([]model.EdgeRouteBinding(nil), signed.Routes...)
 	droppedCurrentField.Routes[0].DecisionID = ""
-	if err := VerifyEdgeRouteBundleWithKeyring(droppedCurrentField, keyring, now); !errors.Is(err, ErrInvalidSignature) {
-		t.Fatalf("route verifier accepted a projection that dropped a current field: %v", err)
-	}
+	testkit.ErrIs(t, VerifyEdgeRouteBundleWithKeyring(droppedCurrentField, keyring, now), ErrInvalidSignature, "route verifier accepted a projection that dropped a current field")
 }
 
 func TestDiscoveryBundleSignatureBindsEdgeSelectionPolicy(t *testing.T) {
@@ -61,9 +56,7 @@ func TestDiscoveryBundleSignatureBindsEdgeSelectionPolicy(t *testing.T) {
 	copyPolicy := *signed.EdgeSelectionPolicy
 	copyPolicy.SwitchCooldownSeconds++
 	tampered.EdgeSelectionPolicy = &copyPolicy
-	if err := VerifyDiscoveryBundle(tampered, "policy-key", "policy-key-1", now); !errors.Is(err, ErrInvalidSignature) {
-		t.Fatalf("tampered selection policy must fail signature verification: %v", err)
-	}
+	testkit.ErrIs(t, VerifyDiscoveryBundle(tampered, "policy-key", "policy-key-1", now), ErrInvalidSignature, "tampered selection policy must fail signature verification")
 }
 
 func TestEdgeDNSBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
@@ -89,7 +82,5 @@ func TestEdgeDNSBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 	droppedCurrentField.Records = append([]model.EdgeDNSRecord(nil), signed.Records...)
 	droppedCurrentField.Records[0].Candidates = append([]model.EdgeDNSAnswerCandidate(nil), signed.Records[0].Candidates...)
 	droppedCurrentField.Records[0].Candidates[0].PublicProbeStatus = ""
-	if err := VerifyEdgeDNSBundleWithKeyring(droppedCurrentField, keyring, now); !errors.Is(err, ErrInvalidSignature) {
-		t.Fatalf("DNS verifier accepted a projection that dropped a current field: %v", err)
-	}
+	testkit.ErrIs(t, VerifyEdgeDNSBundleWithKeyring(droppedCurrentField, keyring, now), ErrInvalidSignature, "DNS verifier accepted a projection that dropped a current field")
 }

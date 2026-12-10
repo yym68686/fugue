@@ -51,9 +51,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	role := fmt.Sprintf("fugue_passive_write_fixture_%d", os.Getpid())
 	exec("CREATE ROLE " + role + " NOLOGIN")
 	defer func() {
-		if _, err := admin.ExecContext(ctx, "DROP OWNED BY "+role+"; DROP ROLE "+role); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(admin.ExecContext(ctx, "DROP OWNED BY "+role+"; DROP ROLE "+role)))
 	}()
 	exec(`GRANT USAGE ON SCHEMA fugue_passive_asn TO ` + role + `;
 		GRANT EXECUTE ON FUNCTION fugue_passive_asn.progress_v1(), fugue_passive_asn.claim_checkpoint_v1(),

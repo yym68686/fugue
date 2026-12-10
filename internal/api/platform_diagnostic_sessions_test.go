@@ -79,10 +79,7 @@ func TestPlatformDiagnosticStartResolvesTrustedComponentIdentity(t *testing.T) {
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "api", Ready: true, ContainerID: "containerd://abcdef1234567890", ImageID: "registry.example/api@sha256:" + strings.Repeat("b", 64)}}
 	backend.pods = []kubePodInfo{pod}
 	server.diagnosticSessionBackend = backend
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{
-		"target": map[string]any{"type": "platform_component", "component": "api"},
-		"kind":   "memory-profile", "duration_seconds": 300, "sample_interval_milliseconds": 500,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"target": map[string]any{"type": "platform_component", "component": "api"}, "kind": "memory-profile", "duration_seconds": 300, "sample_interval_milliseconds": 500})
 	mustStatus(t, recorder, http.StatusAccepted)
 	testkit.Requiref(t, !(backend.created.Labels[livediagnostics.TargetTypeLabel] != string(livediagnostics.TargetPlatformComponent) || backend.created.Annotations[livediagnostics.TargetPodUIDAnnotation] != "pod-uid-1" || backend.created.Annotations[livediagnostics.TargetImageAnnotation] == ""), "target runtime facts were not frozen: labels=%+v annotations=%+v", backend.created.Labels, backend.created.Annotations)
 	args := strings.Join(backend.created.Spec.Template.Spec.Containers[0].Args, " ")

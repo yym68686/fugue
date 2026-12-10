@@ -5,7 +5,6 @@ package workspacefs
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
@@ -36,16 +35,10 @@ func TestConfinedOperationsAndSymlinkProtection(t *testing.T) {
 	testkit.NoErrf(t, err, "ListDir: %v", err)
 	testkit.Requiref(t, !(len(entries) != 1 || entries[0].Name != "notes" || entries[0].Kind != "dir"), "unexpected entries (symlinks, hardlinks, reserved dirs must be excluded): %+v", entries)
 	// Reading symlink or hardlink fails with ErrProtected.
-	if _, _, err := ReadFile(root, "escape-link", 64, nil); !errors.Is(err, ErrProtected) {
-		t.Fatalf("expected ErrProtected for symlink read, got %v", err)
-	}
-	if _, _, err := ReadFile(root, "notes/hello.txt", 64, nil); !errors.Is(err, ErrProtected) {
-		t.Fatalf("expected ErrProtected for hardlinked file read, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(ReadFile(root, "escape-link", 64, nil)), ErrProtected, "expected ErrProtected for symlink read")
+	testkit.ErrIs(t, testkit.Err2(ReadFile(root, "notes/hello.txt", 64, nil)), ErrProtected, "expected ErrProtected for hardlinked file read")
 	// Writing over symlink or hardlink fails with ErrProtected without modifying outside file.
-	if _, err := WriteFile(root, "escape-link", []byte("overwrite"), 0o644, false, nil); !errors.Is(err, ErrProtected) {
-		t.Fatalf("expected ErrProtected for symlink write, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(WriteFile(root, "escape-link", []byte("overwrite"), 0o644, false, nil)), ErrProtected, "expected ErrProtected for symlink write")
 	rawOutside, _ := os.ReadFile(outside)
 	testkit.Requiref(t, string(rawOutside) == "secret-outside", "outside file was modified via symlink: %q", rawOutside)
 	// Unlink hardlink, then verify DeletePath removes symlink itself without deleting target.
@@ -56,9 +49,7 @@ func TestConfinedOperationsAndSymlinkProtection(t *testing.T) {
 	dirEntry, err := CreateDir(root, "assets/sub", 0o750, true, nil)
 	testkit.Requiref(t, !(err != nil || dirEntry.Mode != 0o750), "CreateDir: %+v err=%v", dirEntry, err)
 	testkit.NoErr(t, testkit.Err(WriteFile(root, "assets/sub/item.txt", []byte("ok"), 0o644, false, nil)), "WriteFile nested")
-	if err := DeletePath(root, "assets", false, nil); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected ErrConflict for non-empty dir without recursive, got %v", err)
-	}
+	testkit.ErrIs(t, DeletePath(root, "assets", false, nil), ErrConflict, "expected ErrConflict for non-empty dir without recursive")
 	testkit.NoErr(t, DeletePath(root, "assets", true, nil), "DeletePath recursive")
 }
 

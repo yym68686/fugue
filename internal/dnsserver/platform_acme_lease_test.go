@@ -68,14 +68,7 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 	const name = "_acme-challenge.example.test."
 	view.Records[1].RecordKind = model.EdgeDNSRecordKindACMEChallenge
 	lease := platformACMELease{Zone: "example.test", ReleaseID: "release", ParentHash: "sha256:" + strings.Repeat("a", 64), Fence: 42, Issued: now.Unix(), Expires: now.Add(12 * time.Second).Unix(), Values: []string{strings.Repeat("a", 43)}}
-	st := testkit.Must(buildDNSServingState(dnsServingCheckpoint{
-		AppliedAt: now, Positive: true, Signature: "verified fixture", Parent: model.PlatformArtifact{ContentHash: lease.ParentHash},
-		Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: lease.ReleaseID, FencingToken: lease.Fence}},
-	}, dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{
-		MaxStaleSeconds: 10, DNSReadiness: &policy,
-		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}},
-		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: lease.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-	}}, "route", "dns-a", "edge-group-a", nil, now))(t)
+	st := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Positive: true, Signature: "verified fixture", Parent: model.PlatformArtifact{ContentHash: lease.ParentHash}, Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: lease.ReleaseID, FencingToken: lease.Fence}}}, dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 10, DNSReadiness: &policy, DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}, DNSAuthorities: []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: lease.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}}}}, "route", "dns-a", "edge-group-a", nil, now))(t)
 	var s Service
 	s.platformCheckpoint.Store(&dnsPersistedCheckpoint{record: st.record})
 	s.platformACMELease.Store(&lease)
@@ -89,8 +82,7 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 	testkit.Requiref(t, !(overlay == st || !reply.Authoritative || reply.Rcode != dns.RcodeSuccess || len(reply.Answer) != 1), "exact TXT not answered: %s", reply)
 	answer := reply.Answer[0].(*dns.TXT)
 	testkit.Require(t, !(answer.Txt[0] != lease.Values[0] || answer.Hdr.Ttl > 10 || len(st.answer(txt, "", now).Answer) != 0), "TXT mismatch, unsigned checkpoint mutated, or TTL outlives checkpoint")
-	testkit.Require(t, !(len(capture.input.Stages) != 1 || len(capture.input.Stages[0].Entries) != 1 ||
-		capture.input.Stages[0].Entries[0].Record.Values[0] != lease.Values[0]), "wire answer missing from decision replay input")
+	testkit.Require(t, !(len(capture.input.Stages) != 1 || len(capture.input.Stages[0].Entries) != 1 || capture.input.Stages[0].Entries[0].Record.Values[0] != lease.Values[0]), "wire answer missing from decision replay input")
 	if got, err := ReplayDNSDecision(captureDecision(t, overlay, txt, "", now)); err != nil || !got.Matched {
 		t.Fatalf("independent TXT decision did not replay: %+v %v", got, err)
 	}

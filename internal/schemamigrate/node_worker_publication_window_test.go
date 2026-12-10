@@ -46,9 +46,7 @@ func TestNodeWorkerPublicationWindowMigration(t *testing.T) {
 		params := scoped.Query()
 		params.Set("search_path", schema)
 		scoped.RawQuery = params.Encode()
-		if err := MigrateNodeWorkerPublicationWindow(ctx, scoped.String()); err == nil || !strings.Contains(err.Error(), "incomplete") {
-			t.Fatalf("partial schema was adopted: %v", err)
-		}
+		testkit.ErrContains(t, MigrateNodeWorkerPublicationWindow(ctx, scoped.String()), "incomplete", "partial schema was adopted")
 		var absent bool
 		if err := db.QueryRowContext(ctx, `SELECT to_regclass('node_worker_publication_partial.fugue_node_worker_publication_settlements') IS NULL`).Scan(&absent); err != nil || !absent {
 			t.Fatalf("migration should leave partial schema untouched: absent=%v, err=%v", absent, err)

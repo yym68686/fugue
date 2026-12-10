@@ -24,29 +24,18 @@ func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *tes
 			t.Parallel()
 			st, source, desired, op := newSafeRolloutTestState(t)
 			svc := &Service{Store: st, Renderer: runtime.Renderer{}}
-			promoted, err := st.CreateAppRelease(model.AppRelease{ID: "promoted", AppID: desired.ID, TenantID: desired.TenantID,
-				Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: cloneControllerAppSpec(&desired.Spec),
-				DeploymentName: "independent-revision", ServiceName: "independent-revision", RuntimeID: desired.Spec.RuntimeID, ResolvedImageRef: desired.Spec.Image, RollbackTargetID: "previous-canonical"})
+			promoted, err := st.CreateAppRelease(model.AppRelease{ID: "promoted", AppID: desired.ID, TenantID: desired.TenantID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: cloneControllerAppSpec(&desired.Spec), DeploymentName: "independent-revision", ServiceName: "independent-revision", RuntimeID: desired.Spec.RuntimeID, ResolvedImageRef: desired.Spec.Image, RollbackTargetID: "previous-canonical"})
 			mustNoErr(t, err)
 			if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
 				t.Fatal("claim", err)
 			}
-			promoted, err = st.BindAppReleaseWorkload(context.Background(), promoted, model.AppReleaseWorkload{OperationID: op.ID,
-				Namespace: runtime.NamespaceForTenant(desired.TenantID), DeploymentName: promoted.DeploymentName, DeploymentUID: "candidate-uid",
-				DeploymentGeneration: 1, ServiceName: promoted.ServiceName, ServiceUID: "candidate-service-uid", ReleaseKey: "candidate-key",
-				RuntimeID: desired.Spec.RuntimeID, ImageRef: desired.Spec.Image})
+			promoted, err = st.BindAppReleaseWorkload(context.Background(), promoted, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(desired.TenantID), DeploymentName: promoted.DeploymentName, DeploymentUID: "candidate-uid", DeploymentGeneration: 1, ServiceName: promoted.ServiceName, ServiceUID: "candidate-service-uid", ReleaseKey: "candidate-key", RuntimeID: desired.Spec.RuntimeID, ImageRef: desired.Spec.Image})
 			mustNoErr(t, err)
 			promoted.Role, promoted.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing
-			if _, err := st.UpdateAppRelease(promoted); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(st.UpdateAppRelease(promoted)))
+			testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100})))
 			if scenario != "missing_source" {
-				if _, err := st.CreateAppRelease(model.AppRelease{ID: "previous-canonical", AppID: source.ID, TenantID: source.TenantID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, SpecSnapshot: cloneControllerAppSpec(&source.Spec)}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(st.CreateAppRelease(model.AppRelease{ID: "previous-canonical", AppID: source.ID, TenantID: source.TenantID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, SpecSnapshot: cloneControllerAppSpec(&source.Spec)})))
 			}
 			live, _ := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(source), runtime.SchedulingConstraints{})
 			managedAppLiveGuardMarkReady(&live, 1)
@@ -80,8 +69,7 @@ func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *tes
 			}
 			var writes int
 			client := managedAppLiveGuardClient(t, managed, live, true, true, &writes)
-			got, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace,
-				managed, desired, "", runtime.SchedulingConstraints{})
+			got, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, "", runtime.SchedulingConstraints{})
 			testkit.Requiref(t, (err == nil) == (scenario == "valid" || scenario == "next_desired" || scenario == "stopping"), "scenario %s: %v", scenario, err)
 			testkit.Requiref(t, !(err == nil && (got.Spec.Image != desired.Spec.Image || got.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate)), "lost guarded desired rollout: image=%s intent=%s", got.Spec.Image, got.Spec.RolloutIntent)
 			testkit.Require(t, writes == 0, "source recovery mutated the workload before drain")
@@ -161,28 +149,20 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				oldKey = s.Renderer.ManagedAppReleaseKey(legacy, runtime.SchedulingConstraints{})
 			}
 			desiredKey := "release-key"
-			if _, err := s.Store.CreateAppRelease(model.AppRelease{ID: "original-source", AppID: app.ID, TenantID: app.TenantID, RuntimeID: app.Spec.RuntimeID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, ResolvedImageRef: oldImage, SpecSnapshot: cloneControllerAppSpec(&sourceApp.Spec)}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.Store.CreateAppRelease(model.AppRelease{ID: "original-source", AppID: app.ID, TenantID: app.TenantID, RuntimeID: app.Spec.RuntimeID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, ResolvedImageRef: oldImage, SpecSnapshot: cloneControllerAppSpec(&sourceApp.Spec)})))
 			candidate.RollbackTargetID = "original-source"
 			if scenario == "retired_source" || scenario == "retired_logical_source" {
 				source, _ := s.Store.GetAppRelease(app.TenantID, true, "original-source")
 				archiveCanonicalTestRelease(&source)
-				if _, err := retireFixtureRelease(t.Context(), s.Store, source); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(retireFixtureRelease(t.Context(), s.Store, source)))
 				if scenario == "retired_logical_source" {
 					logical := createCanonicalHandoffTestRevision(t, s, app, "logical-source", source.ID)
 					archiveCanonicalTestRelease(&logical)
-					if _, err := retireFixtureRelease(t.Context(), s.Store, logical); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(retireFixtureRelease(t.Context(), s.Store, logical)))
 					candidate.RollbackTargetID = logical.ID
 				}
 			}
-			if _, err := s.Store.UpdateAppRelease(candidate); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.Store.UpdateAppRelease(candidate)))
 			name := runtime.RuntimeAppResourceName(app)
 			serviceName := runtime.RuntimeAppServiceName(app)
 			canonical := cloneKubeMap(f.deployment)
@@ -267,9 +247,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				if strings.HasPrefix(scenario, "advance_interrupted_") {
 					older = createCanonicalHandoffTestRevision(t, s, app, "older-target", "original-source")
 					older.Role, older.Status = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining
-					if _, err := s.Store.UpdateAppRelease(older); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.Store.UpdateAppRelease(older)))
 					predecessor.RollbackTargetID = older.ID
 					if scenario == "advance_interrupted_wrong_lineage" {
 						predecessor.RollbackTargetID = "unrelated-history"
@@ -285,16 +263,12 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 					objectMapField(olderService, "spec")["selector"] = ol
 				}
 				predecessor.Role, predecessor.Status = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining
-				if _, err := s.Store.UpdateAppRelease(predecessor); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.Store.UpdateAppRelease(predecessor)))
 				candidate.RollbackTargetID = predecessor.ID
 				if scenario == "advance_wrong_predecessor" {
 					candidate.RollbackTargetID = "unrelated"
 				}
-				if _, err := s.Store.UpdateAppRelease(candidate); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.Store.UpdateAppRelease(candidate)))
 				previousService = cloneKubeMap(f.service)
 				pm := objectMapField(previousService, "metadata")
 				pm["name"], pm["uid"] = predecessor.ServiceName, predecessor.RevisionWorkload.ServiceUID
@@ -384,9 +358,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 					if _, claimed, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !claimed {
 						t.Fatalf("claim fixture: %v", err)
 					}
-					if _, err := s.Store.RequeueManagedOperation(op.ID, model.OperationResultCanonicalHandoffPending); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.Store.RequeueManagedOperation(op.ID, model.OperationResultCanonicalHandoffPending)))
 				}
 			}
 			if scenario == "deadline_terminating" {
@@ -475,9 +447,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 							return true
 						}
 						var patch []map[string]any
-						if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-							t.Error(err)
-						}
+						testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
 						testkit.Check(t, !(len(patch) != 4 || patch[0]["op"] != "test" || patch[1]["op"] != "test" || patch[2]["op"] != "test"), "selector write lacks identity fences")
 						servicePatches++
 						objectMapField(canonicalService, "spec")["selector"] = patch[3]["value"]
@@ -603,8 +573,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 			if waitForBusy {
 				var saved safeCanonicalHandoff
 				_ = json.Unmarshal([]byte(objectStringMapValue(cm["annotations"])[safeCanonicalHandoffAnnotation]), &saved)
-				testkit.Requiref(t, !(sourceProbes < len(sourcePods) || saved.DrainDeadline == nil || saved.Stopping ||
-					(scenario == "deadline_source_rerouted" && !saved.DrainDeadline.After(expires))), "busy/unknown drain terminated early or lost its deadline: %+v probes=%d", saved, sourceProbes)
+				testkit.Requiref(t, !(sourceProbes < len(sourcePods) || saved.DrainDeadline == nil || saved.Stopping || (scenario == "deadline_source_rerouted" && !saved.DrainDeadline.After(expires))), "busy/unknown drain terminated early or lost its deadline: %+v probes=%d", saved, sourceProbes)
 			}
 			if success && scenario != "restore_ready" {
 				testkit.Require(t, reflect.DeepEqual(objectStringMapValue(nestedObjectValue(got[1], "spec", "selector")), targetSelector), "apply would redirect traffic to old canonical Pods")
@@ -654,12 +623,8 @@ func createCanonicalHandoffTestRevision(t *testing.T, s *Service, app model.App,
 	if _, claimed, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !claimed {
 		t.Fatal("claim successor fixture", err)
 	}
-	r := testkit.Must(s.Store.CreateAppRelease(model.AppRelease{ID: id, AppID: app.ID, TenantID: app.TenantID, RuntimeID: app.Spec.RuntimeID,
-		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: cloneControllerAppSpec(&app.Spec),
-		DeploymentName: id + "-deployment", ServiceName: id + "-service", ResolvedImageRef: app.Spec.Image, RollbackTargetID: predecessorID}))(t)
-	r = testkit.Must(s.Store.BindAppReleaseWorkload(context.Background(), r, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID),
-		DeploymentName: r.DeploymentName, DeploymentUID: id + "-deployment-uid", DeploymentGeneration: 1, ServiceName: r.ServiceName, ServiceUID: id + "-service-uid",
-		ReleaseKey: id + "-key", RuntimeID: app.Spec.RuntimeID, ImageRef: app.Spec.Image}))(t)
+	r := testkit.Must(s.Store.CreateAppRelease(model.AppRelease{ID: id, AppID: app.ID, TenantID: app.TenantID, RuntimeID: app.Spec.RuntimeID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: cloneControllerAppSpec(&app.Spec), DeploymentName: id + "-deployment", ServiceName: id + "-service", ResolvedImageRef: app.Spec.Image, RollbackTargetID: predecessorID}))(t)
+	r = testkit.Must(s.Store.BindAppReleaseWorkload(context.Background(), r, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID), DeploymentName: r.DeploymentName, DeploymentUID: id + "-deployment-uid", DeploymentGeneration: 1, ServiceName: r.ServiceName, ServiceUID: id + "-service-uid", ReleaseKey: id + "-key", RuntimeID: app.Spec.RuntimeID, ImageRef: app.Spec.Image}))(t)
 	if _, err := s.Store.CompleteManagedOperation(op.ID, "", "fixture complete"); err != nil {
 		t.Fatal("complete predecessor operation", err)
 	}
@@ -673,19 +638,14 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 			st, original, desired, _ := newSafeRolloutTestState(t)
 			s := &Service{Store: st, Renderer: runtime.Renderer{}}
 			archiveSource := scenario == "retired_executable" || scenario == "retired_logical_source" || scenario == "retired_unpromoted_source"
-			if _, err := st.CreateAppRelease(model.AppRelease{ID: "original", AppID: original.ID, TenantID: original.TenantID,
-				Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, ResolvedImageRef: original.Spec.Image, SpecSnapshot: cloneControllerAppSpec(&original.Spec)}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(st.CreateAppRelease(model.AppRelease{ID: "original", AppID: original.ID, TenantID: original.TenantID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, ResolvedImageRef: original.Spec.Image, SpecSnapshot: cloneControllerAppSpec(&original.Spec)})))
 			if archiveSource {
 				source, _ := st.GetAppRelease(original.TenantID, true, "original")
 				archiveCanonicalTestRelease(&source)
 				if scenario == "retired_unpromoted_source" {
 					source.PromotedAt = nil
 				}
-				if _, err := retireFixtureRelease(t.Context(), st, source); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(retireFixtureRelease(t.Context(), st, source)))
 			}
 			previous := createCanonicalHandoffTestRevision(t, s, desired, "first-promoted", "original")
 			previous.Role, previous.Status = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining
@@ -706,9 +666,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 			if scenario == "multiple_successors" {
 				middle := createCanonicalHandoffTestRevision(t, s, desired, "intermediate-promoted", previous.ID)
 				middle.Role, middle.Status = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining
-				if _, err := st.UpdateAppRelease(middle); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(st.UpdateAppRelease(middle)))
 				predecessorID = middle.ID
 			}
 			desired.Spec = *cloneControllerAppSpec(&desired.Spec)
@@ -718,12 +676,8 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 			if scenario == "unrelated_successor" {
 				promoted.RollbackTargetID = "unrelated"
 			}
-			if _, err := st.UpdateAppRelease(promoted); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(st.UpdateAppRelease(promoted)))
+			testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100})))
 			live, _ := s.expectedManagedAppDeployment(s.Renderer.PrepareApp(original), runtime.SchedulingConstraints{})
 			managedAppLiveGuardMarkReady(&live, 1)
 			live.Metadata.UID = "original-uid"
@@ -737,9 +691,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 					bad, _ := st.GetAppRelease(original.TenantID, true, "original")
 					bad.SpecSnapshot = cloneControllerAppSpec(bad.SpecSnapshot)
 					bad.SpecSnapshot.Env = map[string]string{"UNVERIFIED": "change"}
-					if _, err := st.UpdateAppRelease(bad); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(st.UpdateAppRelease(bad)))
 				}
 			}
 			if scenario == "retained_source" {

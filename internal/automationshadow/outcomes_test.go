@@ -29,9 +29,7 @@ func TestClickHouseOutcomesRequiresCompleteEvidence(t *testing.T) {
 				}
 				user, pass, ok := r.BasicAuth()
 				params := r.URL.Query()
-				testkit.Check(t, !(!ok || user != "shadow" || pass != "fixture" || r.Method != http.MethodPost ||
-					params.Get("result_overflow_mode") != "throw" || params.Get("wait_end_of_query") != "1" ||
-					params.Get("max_result_bytes") != fmt.Sprint(maxAutomationEvidenceBytes) || !strings.Contains(params.Get("query"), "FROM request_facts WHERE")), "did not send bounded evidence query with dedicated authentication")
+				testkit.Check(t, !(!ok || user != "shadow" || pass != "fixture" || r.Method != http.MethodPost || params.Get("result_overflow_mode") != "throw" || params.Get("wait_end_of_query") != "1" || params.Get("max_result_bytes") != fmt.Sprint(maxAutomationEvidenceBytes) || !strings.Contains(params.Get("query"), "FROM request_facts WHERE")), "did not send bounded evidence query with dedicated authentication")
 				if test.redirect {
 					http.Redirect(w, r, "/unexpected", http.StatusFound)
 					return
@@ -65,22 +63,10 @@ func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) 
 	startedAt := time.Date(2026, 7, 29, 3, 0, 0, 0, time.UTC)
 	endedAt := startedAt.Add(2 * time.Minute)
 	query := testkit.Must(buildAutomationRequestOutcomesQuery("app_'quoted", []int{504, 503, 503}, startedAt, endedAt))(t)
-	for _, expected := range []string{
-		"app_id = 'app_\\'quoted'",
-		"ts >= parseDateTime64BestEffort",
-		"ts < parseDateTime64BestEffort",
-		"(request_id != '' OR trace_id != '')",
-		"status_code IN (503,504)",
-		"uniqExact(if(request_id != '', concat('request:', request_id), concat('trace:', trace_id)))",
-		"LIMIT 514 FORMAT JSONEachRow",
-	} {
+	for _, expected := range []string{"app_id = 'app_\\'quoted'", "ts >= parseDateTime64BestEffort", "ts < parseDateTime64BestEffort", "(request_id != '' OR trace_id != '')", "status_code IN (503,504)", "uniqExact(if(request_id != '', concat('request:', request_id), concat('trace:', trace_id)))", "LIMIT 514 FORMAT JSONEachRow"} {
 		testkit.Requiref(t, strings.Contains(query, expected), "query missing %q:\n%s", expected, query)
 	}
-	outcomes, layer := testkit.Must2(automationRequestOutcomesFromClickHouseRows([]map[string]any{
-		{"observation_layer": "edge", "status_code": float64(503), "failure_domain": "edge-a", "request_count": float64(9)},
-		{"observation_layer": "app", "status_code": "504", "failure_domain": "runtime-a", "request_count": "3"},
-		{"observation_layer": "app", "status_code": float64(503), "failure_domain": "", "request_count": float64(2)},
-	}))(t)
+	outcomes, layer := testkit.Must2(automationRequestOutcomesFromClickHouseRows([]map[string]any{{"observation_layer": "edge", "status_code": float64(503), "failure_domain": "edge-a", "request_count": float64(9)}, {"observation_layer": "app", "status_code": "504", "failure_domain": "runtime-a", "request_count": "3"}, {"observation_layer": "app", "status_code": float64(503), "failure_domain": "", "request_count": float64(2)}}))(t)
 	want := []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2}, {StatusCode: 504, Count: 3, FailureDomain: "app:runtime-a"}}
 	testkit.Requiref(t, !(layer != "app" || !reflect.DeepEqual(outcomes, want)), "layer selection=%q outcomes=%+v, want app %+v", layer, outcomes, want)
 	tooMany := make([]map[string]any, 0, maxAutomationShadowOutcomeAggregates+1)

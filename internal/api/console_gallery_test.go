@@ -18,11 +18,7 @@ func TestConsoleGalleryDistinguishesObservationUnknownFromConfirmedUnavailable(t
 	now := time.Now().UTC()
 	one, yes := 1, true
 	app := model.App{ID: "app_demo", ProjectID: "project_demo", Spec: model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: one}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: one}}
-	ready := runtime.AppRuntimeObservation{
-		Complete: true, Fresh: true, Found: true, ObservedAt: now, ClusterID: "cluster-a",
-		NamespacePresent: &yes, ServicePresent: &yes, EndpointPresent: &yes, EndpointReady: &yes, ImagePresent: &yes,
-		PhysicalReplicas: &one, PhysicalDesiredReplicas: &one,
-	}
+	ready := runtime.AppRuntimeObservation{Complete: true, Fresh: true, Found: true, ObservedAt: now, ClusterID: "cluster-a", NamespacePresent: &yes, ServicePresent: &yes, EndpointPresent: &yes, EndpointReady: &yes, ImagePresent: &yes, PhysicalReplicas: &one, PhysicalDesiredReplicas: &one}
 	ready.ManagedApp.Metadata.Generation = 2
 	ready.ManagedApp.Status.ObservedGeneration = 2
 	ready.ManagedApp.Status.Phase = runtime.ManagedAppPhaseReady
@@ -207,13 +203,7 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 	appRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "app-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	databaseSource, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "db-source", model.RuntimeTypeManagedOwned, "", nil))(t)
 	databaseTarget, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "db-target", model.RuntimeTypeManagedOwned, "", nil))(t)
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: appRuntime.ID,
-		Postgres:  &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseSource.ID},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: appRuntime.ID, Postgres: &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseSource.ID}}))(t)
 	deploySpec := app.Spec
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")

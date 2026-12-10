@@ -22,8 +22,7 @@ func TestHeldEdgeHealthChecksRequiredPodsInsteadOfWholeDaemonSetCounters(t *test
 		t.Run(scenario, func(t *testing.T) {
 			group, image := "edge-pool-a", "ghcr.io/example/worker@"+testDigest
 			target := declarativerelease.TargetIdentity{ConfigSHA: testSHA, ManifestSHA: testSHA, OCIRevision: testSHA, ImageRef: image}
-			release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Kind: "DaemonSet", Name: "worker", Namespace: "system", Container: "edge"},
-				Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: group, ExpectedNodes: 2}}}
+			release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Kind: "DaemonSet", Name: "worker", Namespace: "system", Container: "edge"}, Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: group, ExpectedNodes: 2}}}
 			w := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "system", UID: "worker-uid", ResourceVersion: "10", Generation: 2, Annotations: map[string]string{"fugue.pro/production-config-sha": testSHA}},
 				Spec:   appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "worker", "fugue.io/edge-group-id": group}, Annotations: map[string]string{"fugue.pro/oci-revision": testSHA}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "edge", Image: image}}}}},
 				Status: appsv1.DaemonSetStatus{ObservedGeneration: 2, DesiredNumberScheduled: 2, UpdatedNumberScheduled: 1, NumberReady: 1, NumberAvailable: 1}}

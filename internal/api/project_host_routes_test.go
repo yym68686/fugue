@@ -167,9 +167,7 @@ func TestProjectHostRouteStatusPreflightDoesNotApplyManagedChange(t *testing.T) 
 	}
 	rec = performJSONRequest(t, srv, http.MethodPost, base+"host-apply", token, plan)
 	testkit.Requiref(t, !(rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), errProjectHostDNSContinuity.Error())), "apply must enforce the same gate: %d %s", rec.Code, rec.Body)
-	if _, err := st.GetProjectRouteTable(owner.ProjectID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("preflight or blocked apply changed the route table: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(st.GetProjectRouteTable(owner.ProjectID)), store.ErrNotFound, "preflight or blocked apply changed the route table")
 	if dnsAfter, err := st.GetDNSRecord(zone.ID, claim.DNSRecordID); err != nil || !reflect.DeepEqual(dnsBefore, dnsAfter) {
 		t.Fatalf("preflight or blocked apply changed the managed DNS record: %v", err)
 	}
@@ -237,11 +235,7 @@ func TestProjectHostPublicationStatusRequiresExactFullRoutes(t *testing.T) {
 	for _, scenario := range []string{"exact full", "only gray", "unhealthy group", "old root", "missing api", "wrong certificate owner"} {
 		t.Run(scenario, func(t *testing.T) {
 			host := plan.Edit.Hostname
-			snapshot := model.EdgeRouteIntentSnapshot{
-				Generation:     "routes",
-				TrafficRelease: &model.TrafficReleaseBinding{ReleaseID: "release", ReleaseChannel: model.PlatformArtifactReleaseChannelFull},
-				TLSAllowlist:   []model.EdgeTLSAllowlistEntry{{Hostname: host, AppID: "api", Status: model.AppDomainStatusVerified}},
-			}
+			snapshot := model.EdgeRouteIntentSnapshot{Generation: "routes", TrafficRelease: &model.TrafficReleaseBinding{ReleaseID: "release", ReleaseChannel: model.PlatformArtifactReleaseChannelFull}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{{Hostname: host, AppID: "api", Status: model.AppDomainStatusVerified}}}
 			for path, app := range plan.After {
 				snapshot.Routes = append(snapshot.Routes, model.EdgeRouteIntent{Hostname: host, PathPrefix: path, AppID: app, OriginStatus: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled})
 			}

@@ -112,9 +112,7 @@ func testDNSReferencesIndependentOfSourceHeartbeats(t *testing.T, s *Store, chil
 	t.Helper()
 	blocker := testkit.Must(s.db.BeginTx(context.Background(), nil))(t)
 	defer blocker.Rollback()
-	if _, err := blocker.Exec(`LOCK TABLE fugue_platform_consumer_instances, fugue_platform_expected_consumer_sets IN ACCESS EXCLUSIVE MODE`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(blocker.Exec(`LOCK TABLE fugue_platform_consumer_instances, fugue_platform_expected_consumer_sets IN ACCESS EXCLUSIVE MODE`)))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	tx := testkit.Must(s.db.BeginTx(ctx, nil))(t)
@@ -135,8 +133,7 @@ func TestCellDNSAdmissionReportsBusySourceSeparately(t *testing.T) {
 	mustNoErr(t, err)
 	defer db.Close()
 	mock.ExpectBegin()
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_try_advisory_xact_lock_shared($1)")).
-		WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(false))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_try_advisory_xact_lock_shared($1)")).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(false))
 	mock.ExpectRollback()
 	tx, err := db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
@@ -205,12 +202,8 @@ func seedDNSRouteRelease(t *testing.T, s *Store, r model.PlatformArtifactRelease
 	ctx := context.Background()
 	tx := testkit.Must(s.db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
-	if _, err := pgNextPlatformReleaseLane(ctx, tx, r.ArtifactKind, r.ScopeKey, r.ReleaseChannel, r.ReleasedAt); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pgInsertPlatformArtifactRelease(ctx, tx, r); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(pgNextPlatformReleaseLane(ctx, tx, r.ArtifactKind, r.ScopeKey, r.ReleaseChannel, r.ReleasedAt)))
+	testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifactRelease(ctx, tx, r)))
 	mustNoErr(t, pgSetPlatformReleaseLaneActive(ctx, tx, r.LaneKey, r.ID, r.FencingToken, r.ReleasedAt))
 	mustNoErr(t, tx.Commit())
 }
@@ -244,9 +237,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	}
 	if withSources {
 		for _, policy := range policies {
-			if _, _, err := s.EnsurePlatformArtifact(policy); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err2(s.EnsurePlatformArtifact(policy)))
 		}
 		for _, release := range releases {
 			seedDNSRouteRelease(t, s, release)
@@ -377,15 +368,11 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		if len(sources) > 3 && sources[3] {
 			artifacts, advanced := advancedDNSRouteSource(t, *req.PreviousTrafficPublication)
 			for _, a := range artifacts {
-				if _, _, err := s.EnsurePlatformArtifact(a); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err2(s.EnsurePlatformArtifact(a)))
 			}
 			renewed = advanced
 		}
-		if _, err := s.db.Exec("UPDATE fugue_platform_artifact_releases SET status=$1 WHERE id=$2", model.PlatformArtifactReleaseStatusSuperseded, originalID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec("UPDATE fugue_platform_artifact_releases SET status=$1 WHERE id=$2", model.PlatformArtifactReleaseStatusSuperseded, originalID)))
 		seedDNSRouteRelease(t, s, renewed)
 	}
 	if s.db != nil && len(sources) > 3 && sources[3] {
@@ -396,13 +383,9 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 			if id != originalID {
 				restore = model.PlatformArtifactVerificationStateServingUnverified
 			}
-			if _, err := s.db.Exec("UPDATE fugue_platform_artifact_releases SET verification_state=$1 WHERE id=$2", model.PlatformArtifactVerificationStateFailed, id); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec("UPDATE fugue_platform_artifact_releases SET verification_state=$1 WHERE id=$2", model.PlatformArtifactVerificationStateFailed, id)))
 			rejected := s.ValidateDNSPublicationReferences(child)
-			if _, err := s.db.Exec("UPDATE fugue_platform_artifact_releases SET verification_state=$1 WHERE id=$2", restore, id); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec("UPDATE fugue_platform_artifact_releases SET verification_state=$1 WHERE id=$2", restore, id)))
 			testkit.Require(t, errors.Is(rejected, ErrConflict), "PostgreSQL accepted failed historical or current authority", id, rejected)
 		}
 	}

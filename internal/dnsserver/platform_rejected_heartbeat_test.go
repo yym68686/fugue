@@ -62,9 +62,7 @@ func TestDNSRejectedSuccessorReportsFailureWithoutReplacingLKG(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]any{"artifact": parent, "assignment": candidate.Assignment, "release": candidate.Release})
 				case "/v1/platform-state/consumers/trusted-heartbeat":
 					var h platformcontrol.PlatformConsumerHeartbeatEnvelope
-					if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&h))
 					mu.Lock()
 					now := time.Now().UTC()
 					claims := platformcontrol.PlatformComponentIdentityClaims{Version: "v1", CredentialID: "synthetic-workload", TokenID: "synthetic-token", Component: "dns-server", NodeID: "dns-a", ScopeKey: "global", ArtifactKinds: []string{candidate.Artifact.ArtifactKind}, IssuedAtUnix: now.Add(-time.Minute).Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix()}

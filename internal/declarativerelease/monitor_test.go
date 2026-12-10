@@ -41,9 +41,7 @@ func TestRecordedExecutionPlanRetainsDigestValidationWithoutTransientFreshnessWi
 	prepared.PlanDigest = digestOf(unsigned)
 	raw := testkit.Must(CanonicalJSON(prepared))(t)
 	testkit.NoErr(t, testkit.Err(DecodeRecordedExecutionPlan(bytes.NewReader(raw), plan, rendered.Forward, rendered.LKG)), "durable verified plan was rejected solely because its prewrite time is old")
-	if _, err := DecodeExecutionPlan(bytes.NewReader(raw), plan, rendered.Forward, rendered.LKG); err == nil || !strings.Contains(err.Error(), "stale") {
-		t.Fatalf("transient executor accepted an old prewrite plan: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(DecodeExecutionPlan(bytes.NewReader(raw), plan, rendered.Forward, rendered.LKG)), "stale", "transient executor accepted an old prewrite plan")
 }
 
 func TestMonitorStateRequiresThreeConsecutiveFailuresAndResetsOnHealth(t *testing.T) {

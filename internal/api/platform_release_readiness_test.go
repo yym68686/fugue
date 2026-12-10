@@ -315,8 +315,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				testkit.Require(t, !(err != nil || len(business.Operations) != 0 || business.Apps[0].Status.LastOperationID != "image-import"), "expected the import-era business snapshot", err)
 				appAtDeploy := appAtImport
 				appAtDeploy.Status.LastOperationID = "managed-deploy"
-				persistHandoffBusiness(t, db, store.RouteBusinessSnapshot{Apps: []model.App{appAtDeploy}, Releases: business.Releases, TrafficPolicies: business.TrafficPolicies,
-					Operations: []store.RouteBusinessOperation{{ID: "managed-deploy", AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}}})
+				persistHandoffBusiness(t, db, store.RouteBusinessSnapshot{Apps: []model.App{appAtDeploy}, Releases: business.Releases, TrafficPolicies: business.TrafficPolicies, Operations: []store.RouteBusinessOperation{{ID: "managed-deploy", AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}}})
 				observedDeployments = append([]any(nil), deployments...)
 				for i, value := range observedDeployments {
 					d := value.(kubeDeploymentRuntimeEvidence)
@@ -434,17 +433,10 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				dnsPolicy, consumers, nodes := pinnedDNSFixture()
 				dnsPolicy.DNSPlacementMode = platformconfig.DNSPlacementConsumerReadiness
 				dnsPolicy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Overrides: []platformconfig.DNSOrderOverride{}}}
-				if _, _, err := state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8"}); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := state.UpdateDNSHeartbeat(nodes[0]); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8"})))
+				testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(nodes[0])))
 				fullServer.clusterNodeInventoryCache = newClusterInventory(time.Hour, nil)
-				fullServer.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{
-					{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtime.EdgeRoleLabelKey: runtime.NodeRoleLabelValue}},
-					{node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtime.DNSRoleLabelKey: runtime.NodeRoleLabelValue}},
-				})
+				fullServer.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtime.EdgeRoleLabelKey: runtime.NodeRoleLabelValue}}, {node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtime.DNSRoleLabelKey: runtime.NodeRoleLabelValue}}})
 				static := platformproducer.StaticIntentInput{Consumers: consumers, ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", DefaultDNSTTL: 60, ReservedHostnames: []string{}}}
 				draft := testkit.Must(fullServer.capturePlatformIntentWithInputs(context.Background(), platformProducerPrincipal(), static, &dnsPolicy, nil))(t)
 				testkit.Require(t, len(draft.RuntimeSnapshot.DNSSelections) != 0, "ready release routes lost owned dynamic DNS queries")

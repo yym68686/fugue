@@ -31,15 +31,9 @@ func vipTestRoute(ip string, port int, now time.Time) model.EdgeRouteBinding {
 		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService,
 		UpstreamURL: "http://" + net.JoinHostPort("backend.default.svc.cluster.local", fmt.Sprint(port)),
 		RuntimeID:   "local-runtime", ServicePort: port,
-		OriginBinding: &model.EdgeOriginServiceBinding{
-			ClusterID: "fixture-cluster", TenantID: "tenant", AppID: "app", ReleaseID: "stable",
-			RuntimeID: "local-runtime", ServiceUID: "verified-service", ClusterIP: ip, Port: port,
-			IssuedAt: now.Add(-time.Minute), ValidUntil: now.Add(5 * time.Minute),
-		},
+		OriginBinding: &model.EdgeOriginServiceBinding{ClusterID: "fixture-cluster", TenantID: "tenant", AppID: "app", ReleaseID: "stable", RuntimeID: "local-runtime", ServiceUID: "verified-service", ClusterIP: ip, Port: port, IssuedAt: now.Add(-time.Minute), ValidUntil: now.Add(5 * time.Minute)},
 	}
-	return model.EdgeRouteBinding{Hostname: "app.example.test", AppID: "app", TenantID: "tenant", UpstreamURL: upstream.UpstreamURL,
-		UpstreamKind: upstream.UpstreamKind, UpstreamScope: upstream.UpstreamScope, RuntimeID: upstream.RuntimeID,
-		Upstreams: []model.EdgeRouteUpstream{upstream}, Status: model.EdgeRouteStatusActive}
+	return model.EdgeRouteBinding{Hostname: "app.example.test", AppID: "app", TenantID: "tenant", UpstreamURL: upstream.UpstreamURL, UpstreamKind: upstream.UpstreamKind, UpstreamScope: upstream.UpstreamScope, RuntimeID: upstream.RuntimeID, Upstreams: []model.EdgeRouteUpstream{upstream}, Status: model.EdgeRouteStatusActive}
 }
 
 func vipTestConfig() RouteBundleSourceConfig {
@@ -167,13 +161,9 @@ func TestOriginVIPHonorsSelectedReleaseAndDoesNotReactivateDNS(t *testing.T) {
 	}
 	selected := edgeRouteWithUpstream(route, candidate)
 	selected.Upstreams[1].OriginBinding = nil
-	if _, _, err := s.originServiceDial(selected, candidate.ReleaseID, now); !errors.Is(err, originbinding.ErrMissing) {
-		t.Fatalf("candidate without its own binding: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(s.originServiceDial(selected, candidate.ReleaseID, now)), originbinding.ErrMissing, "candidate without its own binding")
 	selected.Upstreams = nil // restart with a signed legacy snapshot
-	if _, _, err := s.originServiceDial(selected, "", now); !errors.Is(err, originbinding.ErrMissing) {
-		t.Fatalf("legacy snapshot reenabled DNS: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(s.originServiceDial(selected, "", now)), originbinding.ErrMissing, "legacy snapshot reenabled DNS")
 	s.RouteBundleSource.OriginBindingMode = edgeOriginBindingShadow
 	if _, direct, err := s.originServiceDial(selected, "", now); direct || err != nil {
 		t.Fatal("shadow mode affects business dispatch")

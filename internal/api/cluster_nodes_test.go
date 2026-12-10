@@ -24,13 +24,7 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "worker-1", "https://worker-1.example.com", map[string]string{"zone": "test-a"}, "", ""))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	raiseManagedTestCap(t, s, tenant.ID)
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: runtimeObj.ID,
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: runtimeObj.ID, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}}))(t)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
@@ -42,11 +36,7 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":              "worker-1",
-							"creationTimestamp": "2026-03-25T00:00:00Z",
-							"labels":            map[string]string{"node-role.kubernetes.io/worker": "", "topology.kubernetes.io/region": "ap-southeast-1", "topology.kubernetes.io/zone": "ap-southeast-1a"},
-						},
+						"metadata": map[string]any{"name": "worker-1", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{"node-role.kubernetes.io/worker": "", "topology.kubernetes.io/region": "ap-southeast-1", "topology.kubernetes.io/zone": "ap-southeast-1a"}},
 						"status": map[string]any{
 							"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}, {"type": "ExternalIP", "address": "203.0.113.10"}},
 							"conditions": []map[string]string{
@@ -71,13 +61,9 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 						"status":   map[string]any{"phase": "Running"},
 					},
 					{
-						"metadata": map[string]any{
-							"name":      "demo-postgres-65b74ff98f-9hf6x",
-							"namespace": namespace,
-							"labels":    map[string]string{"app.kubernetes.io/name": service.Spec.Postgres.ServiceName, "app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/component": "postgres"},
-						},
-						"spec":   map[string]any{"nodeName": "worker-1", "containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "512Mi"}}}}},
-						"status": map[string]any{"phase": "Running"},
+						"metadata": map[string]any{"name": "demo-postgres-65b74ff98f-9hf6x", "namespace": namespace, "labels": map[string]string{"app.kubernetes.io/name": service.Spec.Postgres.ServiceName, "app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/component": "postgres"}},
+						"spec":     map[string]any{"nodeName": "worker-1", "containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "512Mi"}}}}},
+						"status":   map[string]any{"phase": "Running"},
 					},
 				},
 			})
@@ -87,12 +73,7 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 					{"podRef": map[string]string{"namespace": namespace, "name": "demo-7b95d6b54f-z2f4g"}, "cpu": map[string]uint64{"usageNanoCores": 20_000_000}, "memory": map[string]uint64{"workingSetBytes": 96 << 20}},
 					{"podRef": map[string]string{"namespace": namespace, "name": "demo-postgres-65b74ff98f-9hf6x"}, "cpu": map[string]uint64{"usageNanoCores": 130_000_000}, "memory": map[string]uint64{"workingSetBytes": 384 << 20}},
 				},
-				"node": map[string]any{
-					"nodeName": "worker-1",
-					"cpu":      map[string]any{"usageNanoCores": 1_750_000_000},
-					"memory":   map[string]any{"workingSetBytes": 8 * 1024 * 1024 * 1024},
-					"fs":       map[string]any{"capacityBytes": 200 * 1024 * 1024 * 1024, "usedBytes": 50 * 1024 * 1024 * 1024},
-				},
+				"node": map[string]any{"nodeName": "worker-1", "cpu": map[string]any{"usageNanoCores": 1_750_000_000}, "memory": map[string]any{"workingSetBytes": 8 * 1024 * 1024 * 1024}, "fs": map[string]any{"capacityBytes": 200 * 1024 * 1024 * 1024, "usedBytes": 50 * 1024 * 1024 * 1024}},
 			})
 		default:
 			http.NotFound(w, r)
@@ -188,13 +169,7 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 	otherProject := mustCreateProject(t, s, otherTenant.ID, "apps", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	raiseManagedTestCap(t, s, tenant.ID)
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}}))(t)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
@@ -207,15 +182,7 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{
-							"name":              "shared-tenant-node",
-							"creationTimestamp": "2026-03-25T00:00:00Z",
-							"labels":            map[string]string{clusterNodeLabelCountryCode: "jp"},
-							"annotations":       map[string]string{clusterNodeAnnotationCountry: "Japan"},
-						},
-						"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-					},
+					{"metadata": map[string]any{"name": "shared-tenant-node", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{clusterNodeLabelCountryCode: "jp"}, "annotations": map[string]string{clusterNodeAnnotationCountry: "Japan"}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
 					{"metadata": map[string]any{"name": "shared-other-node", "creationTimestamp": "2026-03-25T00:00:01Z", "labels": map[string]string{}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
 					{"metadata": map[string]any{"name": "empty-node", "creationTimestamp": "2026-03-25T00:00:02Z", "labels": map[string]string{}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
 				},
@@ -223,39 +190,14 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
+					{"metadata": map[string]any{"name": "demo-7b95d6b54f-z2f4g", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}}, "spec": map[string]any{"nodeName": "shared-tenant-node"}, "status": map[string]any{"phase": "Running"}},
 					{
-						"metadata": map[string]any{"name": "demo-7b95d6b54f-z2f4g", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}},
+						"metadata": map[string]any{"name": "demo-postgres-65b74ff98f-9hf6x", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: service.Spec.Postgres.ServiceName, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelComponent: "postgres", runtime.FugueLabelBackingServiceID: service.ID}},
 						"spec":     map[string]any{"nodeName": "shared-tenant-node"},
 						"status":   map[string]any{"phase": "Running"},
 					},
-					{
-						"metadata": map[string]any{
-							"name":      "demo-postgres-65b74ff98f-9hf6x",
-							"namespace": namespace,
-							"labels": map[string]string{
-								runtime.FugueLabelName:             service.Spec.Postgres.ServiceName,
-								runtime.FugueLabelManagedBy:        runtime.FugueLabelManagedByValue,
-								runtime.FugueLabelComponent:        "postgres",
-								runtime.FugueLabelBackingServiceID: service.ID,
-							},
-						},
-						"spec":   map[string]any{"nodeName": "shared-tenant-node"},
-						"status": map[string]any{"phase": "Running"},
-					},
-					{
-						"metadata": map[string]any{"name": "demo-7b95d6b54f-9x8w7", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}},
-						"spec":     map[string]any{"nodeName": "empty-node"},
-						"status":   map[string]any{"phase": "Running"},
-					},
-					{
-						"metadata": map[string]any{
-							"name":      "other-demo-7b95d6b54f-z2f4g",
-							"namespace": otherNamespace,
-							"labels":    map[string]string{runtime.FugueLabelName: "other-demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: otherApp.ID},
-						},
-						"spec":   map[string]any{"nodeName": "shared-other-node"},
-						"status": map[string]any{"phase": "Running"},
-					},
+					{"metadata": map[string]any{"name": "demo-7b95d6b54f-9x8w7", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}}, "spec": map[string]any{"nodeName": "empty-node"}, "status": map[string]any{"phase": "Running"}},
+					{"metadata": map[string]any{"name": "other-demo-7b95d6b54f-z2f4g", "namespace": otherNamespace, "labels": map[string]string{runtime.FugueLabelName: "other-demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: otherApp.ID}}, "spec": map[string]any{"nodeName": "shared-other-node"}, "status": map[string]any{"phase": "Running"}},
 				},
 			})
 		default:
@@ -298,13 +240,7 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: runtimeObj.ID,
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: runtimeObj.ID, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}}))(t)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
@@ -316,12 +252,8 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":              "worker-1",
-							"creationTimestamp": "2026-03-25T00:00:00Z",
-							"labels":            map[string]string{"node-role.kubernetes.io/worker": "", "topology.kubernetes.io/region": "ap-east-1", "topology.kubernetes.io/zone": "ap-east-1a"},
-						},
-						"status": map[string]any{"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}}, "conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
+						"metadata": map[string]any{"name": "worker-1", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{"node-role.kubernetes.io/worker": "", "topology.kubernetes.io/region": "ap-east-1", "topology.kubernetes.io/zone": "ap-east-1a"}},
+						"status":   map[string]any{"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}}, "conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 					},
 				},
 			})
@@ -330,11 +262,7 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 			case "":
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"items": []map[string]any{
-						{
-							"metadata": map[string]any{"name": "demo-7b95d6b54f-z2f4g", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}},
-							"spec":     map[string]any{"nodeName": "worker-1"},
-							"status":   map[string]any{"phase": "Running"},
-						},
+						{"metadata": map[string]any{"name": "demo-7b95d6b54f-z2f4g", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}}, "spec": map[string]any{"nodeName": "worker-1"}, "status": map[string]any{"phase": "Running"}},
 						{
 							"metadata": map[string]any{"name": service.Spec.Postgres.ServiceName + "-1", "namespace": namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "cloudnative-pg", "cnpg.io/cluster": service.Spec.Postgres.ServiceName}},
 							"spec":     map[string]any{"nodeName": "worker-1", "containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "512Mi"}}}}},
@@ -403,24 +331,8 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{
-							"name":              "shared-a",
-							"creationTimestamp": "2026-03-25T00:00:00Z",
-							"labels":            map[string]string{clusterNodeLabelCountryCode: "jp"},
-							"annotations":       map[string]string{clusterNodeAnnotationCountry: "Japan"},
-						},
-						"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-					},
-					{
-						"metadata": map[string]any{
-							"name":              "shared-b",
-							"creationTimestamp": "2026-03-25T00:00:01Z",
-							"labels":            map[string]string{clusterNodeLabelCountryCode: "us"},
-							"annotations":       map[string]string{clusterNodeAnnotationCountry: "United States"},
-						},
-						"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-					},
+					{"metadata": map[string]any{"name": "shared-a", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{clusterNodeLabelCountryCode: "jp"}, "annotations": map[string]string{clusterNodeAnnotationCountry: "Japan"}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
+					{"metadata": map[string]any{"name": "shared-b", "creationTimestamp": "2026-03-25T00:00:01Z", "labels": map[string]string{clusterNodeLabelCountryCode: "us"}, "annotations": map[string]string{clusterNodeAnnotationCountry: "United States"}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
 				},
 			})
 		case "/api/v1/pods":
@@ -479,14 +391,7 @@ func TestListClusterNodesDoesNotAggregateForeignDedicatedNodesIntoSharedCluster(
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/nodes":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": "other-worker", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: otherRuntime.ID}},
-						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "other-worker", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: otherRuntime.ID}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}}}})
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{}})
 		default:
@@ -523,24 +428,8 @@ func TestListRuntimesSyncsManagedSharedLocationTargetsFromClusterInventory(t *te
 				case req.Method == http.MethodGet && req.URL.Path == "/api/v1/nodes":
 					return jsonHTTPResponse(http.StatusOK, map[string]any{
 						"items": []map[string]any{
-							{
-								"metadata": map[string]any{
-									"name":              "shared-hk",
-									"creationTimestamp": "2026-03-29T00:00:00Z",
-									"labels":            map[string]string{clusterNodeLabelCountryCode: "hk"},
-									"annotations":       map[string]string{clusterNodeAnnotationCountry: "Hong Kong"},
-								},
-								"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-							},
-							{
-								"metadata": map[string]any{
-									"name":              "shared-jp",
-									"creationTimestamp": "2026-03-29T00:00:01Z",
-									"labels":            map[string]string{clusterNodeLabelCountryCode: "jp"},
-									"annotations":       map[string]string{clusterNodeAnnotationCountry: "Japan"},
-								},
-								"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-							},
+							{"metadata": map[string]any{"name": "shared-hk", "creationTimestamp": "2026-03-29T00:00:00Z", "labels": map[string]string{clusterNodeLabelCountryCode: "hk"}, "annotations": map[string]string{clusterNodeAnnotationCountry: "Hong Kong"}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
+							{"metadata": map[string]any{"name": "shared-jp", "creationTimestamp": "2026-03-29T00:00:01Z", "labels": map[string]string{clusterNodeLabelCountryCode: "jp"}, "annotations": map[string]string{clusterNodeAnnotationCountry: "Japan"}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
 						},
 					}), nil
 				case req.Method == http.MethodGet && req.URL.Path == "/api/v1/pods":
@@ -598,14 +487,8 @@ func TestListClusterNodesCollapsesDuplicateManagedOwnedNodesForSameMachine(t *te
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": "alicehk2", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: staleRuntime.ID}},
-						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "False"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
-					},
-					{
-						"metadata": map[string]any{"name": "fortedrape8", "creationTimestamp": "2026-03-25T00:02:00Z", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: currentRuntime.ID}},
-						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
-					},
+					{"metadata": map[string]any{"name": "alicehk2", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: staleRuntime.ID}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "False"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}}},
+					{"metadata": map[string]any{"name": "fortedrape8", "creationTimestamp": "2026-03-25T00:02:00Z", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: currentRuntime.ID}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}}},
 				},
 			})
 		case "/api/v1/pods":
@@ -664,13 +547,7 @@ func TestListClusterNodesAllowsSkippingManagedLocationSync(t *testing.T) {
 				"items": []map[string]any{
 					{
 						"metadata": map[string]any{"name": "worker-1", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{"node-role.kubernetes.io/worker": "", "topology.kubernetes.io/region": "ap-southeast-1"}},
-						"status": map[string]any{
-							"addresses":   []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}},
-							"conditions":  []map[string]string{{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "kubelet is posting ready status", "lastTransitionTime": "2026-03-25T00:01:00Z"}},
-							"capacity":    map[string]string{},
-							"allocatable": map[string]string{},
-							"nodeInfo":    map[string]string{},
-						},
+						"status":   map[string]any{"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}}, "conditions": []map[string]string{{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "kubelet is posting ready status", "lastTransitionTime": "2026-03-25T00:01:00Z"}}, "capacity": map[string]string{}, "allocatable": map[string]string{}, "nodeInfo": map[string]string{}},
 					},
 				},
 			})
@@ -838,10 +715,7 @@ func newClusterNodeInventoryTestServer(nodeName string, summaryCalls *atomic.Int
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": nodeName, "creationTimestamp": "2026-04-14T00:00:00Z", "labels": map[string]string{"topology.kubernetes.io/region": "ap-east-1", "topology.kubernetes.io/zone": "ap-east-1a"}},
-						"status":   map[string]any{"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}}, "conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-					},
+					{"metadata": map[string]any{"name": nodeName, "creationTimestamp": "2026-04-14T00:00:00Z", "labels": map[string]string{"topology.kubernetes.io/region": "ap-east-1", "topology.kubernetes.io/zone": "ap-east-1a"}}, "status": map[string]any{"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}}, "conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
 				},
 			})
 		case "/api/v1/pods":

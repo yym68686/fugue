@@ -20,17 +20,11 @@ import (
 
 func inventoryPodFixture() *corev1.PodList {
 	always := corev1.ContainerRestartPolicyAlways
-	containers := []corev1.Container{{
-		Name:      "workload",
-		Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1.375"), corev1.ResourceMemory: resource.MustParse("1.5Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("5e8")}},
-	}}
+	containers := []corev1.Container{{Name: "workload", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1.375"), corev1.ResourceMemory: resource.MustParse("1.5Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("5e8")}}}}
 	pod := corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: "app-a", UID: "fixture-pod-uid", Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/name": "app-a"}},
-		Spec: corev1.PodSpec{NodeName: "node-a", Containers: containers, InitContainers: []corev1.Container{{
-			Name: "sidecar", RestartPolicy: &always,
-			Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("25m")}},
-		}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		Spec:       corev1.PodSpec{NodeName: "node-a", Containers: containers, InitContainers: []corev1.Container{{Name: "sidecar", RestartPolicy: &always, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("25m")}}}}},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
 	}
 	pod.Spec.Resources = &corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")}}
 	pod.Spec.Overhead = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m")}
@@ -109,9 +103,7 @@ func TestClusterPodInventoryNegotiationPreservesInventory(t *testing.T) {
 					want = got
 				}
 				requests := clusterNodePodRequests(got["node-a"])
-				testkit.Requiref(t, !(!reflect.DeepEqual(got, want) || requests.cpuMilliCores != 1410 || requests.memoryBytes != 2<<30 ||
-					got["node-a"][0].Metadata.UID != "fixture-pod-uid" ||
-					len(managedPodsFromActiveSnapshot(got)["node-a"]) != 1), "transport changed resource or ownership projection: got %#v want %#v", got, want)
+				testkit.Requiref(t, !(!reflect.DeepEqual(got, want) || requests.cpuMilliCores != 1410 || requests.memoryBytes != 2<<30 || got["node-a"][0].Metadata.UID != "fixture-pod-uid" || len(managedPodsFromActiveSnapshot(got)["node-a"]) != 1), "transport changed resource or ownership projection: got %#v want %#v", got, want)
 			}
 		})
 	}

@@ -104,9 +104,7 @@ func TestSignedInputDeferralDoesNotCancelAlreadyAdmittedWork(t *testing.T) {
 	called := 0
 	_, err = server.reconcilePlatformConfigurationWithCapture(t.Context(), func(ctx context.Context, _ model.Principal) (platformIntentProjectionResponse, error) {
 		called++
-		if _, _, _, _, err := state.ReleasePlatformArtifact(control.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: p.IdempotencyKey()}, platformProducerPrincipal()); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err4(state.ReleasePlatformArtifact(control.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: p.IdempotencyKey()}, platformProducerPrincipal())))
 		testkit.Require(t, ctx.Err() == nil, "selecting finite restriction canceled earlier work", ctx.Err())
 		return platformIntentProjectionResponse{}, returned
 	})

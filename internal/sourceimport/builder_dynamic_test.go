@@ -127,8 +127,7 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 				t.Fatalf("reservation %d does not match Pod budget %d", got, placement.AllocatedDemand.MemoryBytes)
 			}
 			podPolicy := builderPodPolicyWithAllocatedDemand(policy, builderWorkloadProfileHeavy, placement.AllocatedDemand)
-			testkit.Require(t, !(parseBuilderBytes(podPolicy.Heavy.Resources.Requests["memory"]) != placement.AllocatedDemand.MemoryBytes ||
-				parseBuilderBytes(podPolicy.Heavy.Resources.Limits["memory"]) != placement.AllocatedDemand.MemoryBytes), "Pod allocation differs from reservation")
+			testkit.Require(t, !(parseBuilderBytes(podPolicy.Heavy.Resources.Requests["memory"]) != placement.AllocatedDemand.MemoryBytes || parseBuilderBytes(podPolicy.Heavy.Resources.Limits["memory"]) != placement.AllocatedDemand.MemoryBytes), "Pod allocation differs from reservation")
 			if mode == "normal" {
 				second, _, err := s.tryReservePlacement(context.Background(), "build-second")
 				testkit.Requiref(t, !(err != nil || second.PreferredHostname != "worker-b"), "second build reused reserved memory: %+v, %v", second, err)

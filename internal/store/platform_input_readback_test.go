@@ -29,9 +29,7 @@ func TestChunkedCompilerInputVerifiesNewStoredBytesBeforeCommit(t *testing.T) {
 			statement := fmt.Sprintf(`CREATE FUNCTION fugue_test_corrupt_input() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.content_hash='%s' AND NEW.ordinal=0 THEN %s END IF; RETURN NEW; END $$; CREATE TRIGGER fugue_test_corrupt_input BEFORE INSERT ON fugue_platform_input_hot_chunks FOR EACH ROW EXECUTE FUNCTION fugue_test_corrupt_input();`, digest, body)
 			testkit.NoErr(t, testkit.Err(state.db.Exec(statement)))
 			t.Cleanup(func() {
-				if _, err := state.db.Exec(`DROP TRIGGER fugue_test_corrupt_input ON fugue_platform_input_hot_chunks; DROP FUNCTION fugue_test_corrupt_input();`); err != nil {
-					t.Error(err)
-				}
+				testkit.CheckNoErr(t, testkit.Err(state.db.Exec(`DROP TRIGGER fugue_test_corrupt_input ON fugue_platform_input_hot_chunks; DROP FUNCTION fugue_test_corrupt_input();`)))
 			})
 			testkit.Require(t, state.EnsurePlatformCompilerInput(snapshot, digest) != nil, "altered stored representation was accepted")
 			var leaked int

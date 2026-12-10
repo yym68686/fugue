@@ -106,9 +106,7 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
 	testkit.NoErr(t, testkit.Err(base.Exec("CREATE SCHEMA "+quoted)))
 	t.Cleanup(func() {
-		if _, err := base.Exec("DROP SCHEMA " + quoted + " CASCADE"); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(base.Exec("DROP SCHEMA "+quoted+" CASCADE")))
 		base.Close()
 	})
 	database = postgresIntegrationURLWithSearchPath(t, database, schema)

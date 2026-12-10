@@ -3,7 +3,6 @@ package edgecontrol
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -259,9 +258,7 @@ func TestCandidateModeRebuildsInactiveEnvelopeFromExactCurrentLKGWhenWorkersServ
 		candidate.Epoch <= authority.Published.PublicationSequence || candidate.WorkerSlot == candidate.CurrentWorkerSlot), "rebuilt LKG candidate is invalid: candidate=%+v authority=%+v err=%v/%v", candidate, authority, err, authorityErr)
 	testkit.Requiref(t, !(candidate.CurrentWorkerSlot != "a" || candidate.WorkerSlot != "b"), "candidate reused historical ledger slot instead of live Front inventory: candidate=%+v", candidate)
 	testkit.Requiref(t, !(!candidate.CurrentBundle.ValidUntil.After(now.Add(31*time.Minute)) || candidate.CurrentBundle.GeneratedAt.Before(now.Add(31*time.Minute)) || candidate.CurrentRecord.BundleDigest != authority.Published.Digest), "rebuilt candidate retained an expired current LKG: candidate=%+v authority=%+v", candidate, authority)
-	if _, err := store.PutGroupCurrentLKGCandidateCAS(ctx, groupID, candidate.Epoch, candidate.CandidateLedgerSequence, authority.Published.PublicationSequence+1, authority.Published.Digest, candidate); !errors.Is(err, ErrGroupAuthorityCandidateCAS) {
-		t.Fatalf("candidate CAS accepted a changed CurrentAuthority epoch: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(store.PutGroupCurrentLKGCandidateCAS(ctx, groupID, candidate.Epoch, candidate.CandidateLedgerSequence, authority.Published.PublicationSequence+1, authority.Published.Digest, candidate)), ErrGroupAuthorityCandidateCAS, "candidate CAS accepted a changed CurrentAuthority epoch")
 	repeated, err := publisher.Publish(ctx, degraded)
 	testkit.Requiref(t, !(err != nil || repeated.Published != 1 || repeated.Results[0].Epoch != candidate.Epoch || repeated.Results[0].RecordDigest != candidate.Record.RecordDigest), "fresh fallback candidate was replaced during reconcile: batch=%+v candidate=%+v err=%v", repeated, candidate, err)
 	state, err = store.readGroupState(statePath, groupID)

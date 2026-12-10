@@ -130,24 +130,10 @@ func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 	_, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Image Cache Unreferenced Blob Tenant")
 	modified := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
 	report := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, map[string]any{
-		"endpoint":     "http://worker-1:5000",
-		"cluster_node": "worker-1",
-		"node": map[string]any{
-			"cluster_node_name":           "worker-1",
-			"unreferenced_blob_count":     99,
-			"unreferenced_blob_bytes":     99_999,
-			"filesystem_total_bytes":      1000,
-			"filesystem_free_bytes":       300,
-			"filesystem_used_percent":     70,
-			"cache_bytes":                 500,
-			"manifest_count":              0,
-			"blob_count":                  2,
-			"reported_by_node_updater_id": "ignored",
-		},
-		"unreferenced_blobs": []map[string]any{
-			{"digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size_bytes": 123, "modified_at": modified},
-			{"digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "size_bytes": 456, "modified_at": modified},
-		},
+		"endpoint":           "http://worker-1:5000",
+		"cluster_node":       "worker-1",
+		"node":               map[string]any{"cluster_node_name": "worker-1", "unreferenced_blob_count": 99, "unreferenced_blob_bytes": 99_999, "filesystem_total_bytes": 1000, "filesystem_free_bytes": 300, "filesystem_used_percent": 70, "cache_bytes": 500, "manifest_count": 0, "blob_count": 2, "reported_by_node_updater_id": "ignored"},
+		"unreferenced_blobs": []map[string]any{{"digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size_bytes": 123, "modified_at": modified}, {"digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "size_bytes": 456, "modified_at": modified}},
 	})
 	mustStatus(t, report, http.StatusOK)
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
@@ -171,11 +157,7 @@ func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 func TestImageCacheInventoryCorrectsUnderreportedFilesystemPressure(t *testing.T) {
 	t.Parallel()
 	_, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Image Cache Pressure Accounting Tenant")
-	report := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, map[string]any{
-		"endpoint":     "http://worker-1:5000",
-		"cluster_node": "worker-1",
-		"disk":         map[string]any{"total_bytes": 1_000, "free_bytes": 100, "used_percent": 70},
-	})
+	report := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, map[string]any{"endpoint": "http://worker-1:5000", "cluster_node": "worker-1", "disk": map[string]any{"total_bytes": 1_000, "free_bytes": 100, "used_percent": 70}})
 	mustStatus(t, report, http.StatusOK)
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, inventory, http.StatusOK)
@@ -248,24 +230,14 @@ func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 	}
 	mustDecodeJSON(t, list, &response)
 	testkit.Requiref(t, !(len(response.Inventories) != 1 || response.Inventories[0].SafeToDecommission || response.Inventories[0].BoundPVCount != 1), "expected unsafe LocalPV inventory, got %+v", response.Inventories)
-	testkit.NoErr(t, testkit.Err(stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
-		NodeID:          "machine-stale",
-		ClusterNodeName: "worker-stale",
-		VGName:          "fugue-vg",
-		ImagePath:       "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		LoopDevice:      "/dev/loop9",
-		LoopBackingFile: "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		ObservedAt:      time.Now().UTC().Add(-2 * localpvsafety.DefaultInventoryTTL),
-	}, model.NodeUpdater{}, nil, nil)), "upsert stale LocalPV inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{NodeID: "machine-stale", ClusterNodeName: "worker-stale", VGName: "fugue-vg", ImagePath: "/var/lib/fugue/lvm-localpv/fugue-vg.img", LoopDevice: "/dev/loop9", LoopBackingFile: "/var/lib/fugue/lvm-localpv/fugue-vg.img", ObservedAt: time.Now().UTC().Add(-2 * localpvsafety.DefaultInventoryTTL)}, model.NodeUpdater{}, nil, nil)), "upsert stale LocalPV inventory")
 	staleList := performFormRequest(t, server, http.MethodGet, "/v1/admin/localpv/inventory?cluster_node_name=worker-stale", adminSecret, nil)
 	mustStatus(t, staleList, http.StatusOK)
 	var staleResponse struct {
 		Inventories []model.LocalPVInventory `json:"inventories"`
 	}
 	mustDecodeJSON(t, staleList, &staleResponse)
-	testkit.Requiref(t, !(len(staleResponse.Inventories) != 1 ||
-		staleResponse.Inventories[0].SafeToDecommission ||
-		!containsString(staleResponse.Inventories[0].UnsafeReasons, "inventory_stale")), "stale LocalPV inventory must not remain eligible for decommission: %+v", staleResponse.Inventories)
+	testkit.Requiref(t, !(len(staleResponse.Inventories) != 1 || staleResponse.Inventories[0].SafeToDecommission || !containsString(staleResponse.Inventories[0].UnsafeReasons, "inventory_stale")), "stale LocalPV inventory must not remain eligible for decommission: %+v", staleResponse.Inventories)
 }
 
 func TestImageCachePrunePlanClassifiesStaleReplicaAPI(t *testing.T) {
@@ -276,16 +248,7 @@ func TestImageCachePrunePlanClassifiesStaleReplicaAPI(t *testing.T) {
 	digest := "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	reportImageCacheTestManifest(t, server, updaterToken, digest)
 	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenants[0].ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        image.TenantID,
-		AppID:           image.AppID,
-		Digest:          digest,
-		NodeID:          "machine-1",
-		RuntimeID:       "runtime-1",
-		ClusterNodeName: "worker-1",
-		Status:          model.ImageReplicaStatusStale,
-	})), "upsert stale replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, Digest: digest, NodeID: "machine-1", RuntimeID: "runtime-1", ClusterNodeName: "worker-1", Status: model.ImageReplicaStatusStale})), "upsert stale replica")
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, planRequest, http.StatusOK)
 	var response struct {
@@ -315,16 +278,7 @@ func TestImageCachePrunePlanProtectsDigestWorkloadRefAPI(t *testing.T) {
 	}
 	addKeys(protected.liveRefs, exactImageReferenceKeys("registry.fugue.internal:5000/fugue-apps/demo@"+digest, "")...)
 	created := time.Now().UTC().Add(-48 * time.Hour)
-	candidate := imageCachePruneCandidateForManifest(model.ImageCacheManifest{
-		Repo:              "fugue-apps/demo",
-		Target:            "fugue-live-570d3b2870631",
-		Digest:            digest,
-		ManifestSizeBytes: 100,
-		TotalBlobBytes:    500,
-		CreatedAtObserved: &created,
-		LastSeenAt:        created,
-		Present:           true,
-	}, protected, time.Now().UTC())
+	candidate := imageCachePruneCandidateForManifest(model.ImageCacheManifest{Repo: "fugue-apps/demo", Target: "fugue-live-570d3b2870631", Digest: digest, ManifestSizeBytes: 100, TotalBlobBytes: 500, CreatedAtObserved: &created, LastSeenAt: created, Present: true}, protected, time.Now().UTC())
 	testkit.Requiref(t, !(!candidate.Protected || candidate.SkipReason != "current_workload"), "expected digest workload ref to protect cache manifest, got %+v", candidate)
 }
 
@@ -349,16 +303,7 @@ func TestImageCachePrunePlanDoesNotProtectSameRepoHistoryWithCurrentTagAPI(t *te
 	}
 	addKeys(protected.liveRefs, exactImageReferenceKeys("registry.fugue.internal:5000/fugue-apps/demo@"+currentDigest, "")...)
 	created := time.Now().UTC().Add(-48 * time.Hour)
-	candidate := imageCachePruneCandidateForManifest(model.ImageCacheManifest{
-		Repo:              "fugue-apps/demo",
-		Target:            "old",
-		Digest:            oldDigest,
-		ManifestSizeBytes: 100,
-		TotalBlobBytes:    500,
-		CreatedAtObserved: &created,
-		LastSeenAt:        created,
-		Present:           true,
-	}, protected, time.Now().UTC())
+	candidate := imageCachePruneCandidateForManifest(model.ImageCacheManifest{Repo: "fugue-apps/demo", Target: "old", Digest: oldDigest, ManifestSizeBytes: 100, TotalBlobBytes: 500, CreatedAtObserved: &created, LastSeenAt: created, Present: true}, protected, time.Now().UTC())
 	testkit.Requiref(t, !(candidate.Protected || candidate.Reason == ""), "expected same-repo historical tag to be a prune candidate, got %+v", candidate)
 }
 
@@ -369,13 +314,7 @@ func TestImageCachePrunePlanClassifiesDeletedGenerationAPI(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || len(tenants) != 1), "list tenants: tenants=%+v err=%v", tenants, err)
 	digest := "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	reportImageCacheTestManifest(t, server, updaterToken, digest)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID:        tenants[0].ID,
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:old",
-		CanonicalDigest: digest,
-		LifecycleState:  model.ImageLifecycleDeleted,
-	})), "upsert deleted image")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: tenants[0].ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", CanonicalDigest: digest, LifecycleState: model.ImageLifecycleDeleted})), "upsert deleted image")
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, planRequest, http.StatusOK)
 	var response struct {
@@ -394,20 +333,8 @@ func TestImageCachePrunePlanActiveAppDoesNotProtectDeletingGenerationAPI(t *test
 	currentDigest := "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 	oldDigest := "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 	app := testkit.Must(stateStore.CreateApp(tenants[0].ID, project.ID, "demo", "", model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/demo@" + currentDigest, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:current",
-		CanonicalDigest: currentDigest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	})), "upsert current image")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:old",
-		CanonicalDigest: oldDigest,
-		LifecycleState:  model.ImageLifecycleDeleting,
-	})), "upsert deleting image")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:current", CanonicalDigest: currentDigest, LifecycleState: model.ImageLifecycleAvailable})), "upsert current image")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", CanonicalDigest: oldDigest, LifecycleState: model.ImageLifecycleDeleting})), "upsert deleting image")
 	reportImageCacheTestManifest(t, server, updaterToken, oldDigest)
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, planRequest, http.StatusOK)
@@ -421,10 +348,7 @@ func TestImageCachePrunePlanActiveAppDoesNotProtectDeletingGenerationAPI(t *test
 func TestImageCachePrunePlanProtectsAliasesSharingDigestAPI(t *testing.T) {
 	t.Parallel()
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	candidates := protectImageCacheSharedDigestAliases([]model.ImageCachePruneCandidate{
-		{Repo: "fugue-apps/demo", Target: "current", Digest: digest, Protected: true, SkipReason: "current_workload", MatchedWorkloadRefs: []string{"registry.fugue.internal:5000/fugue-apps/demo:current"}},
-		{Repo: "fugue-apps/demo", Target: digest, Digest: digest, Reason: "missing_control_plane_image"},
-	})
+	candidates := protectImageCacheSharedDigestAliases([]model.ImageCachePruneCandidate{{Repo: "fugue-apps/demo", Target: "current", Digest: digest, Protected: true, SkipReason: "current_workload", MatchedWorkloadRefs: []string{"registry.fugue.internal:5000/fugue-apps/demo:current"}}, {Repo: "fugue-apps/demo", Target: digest, Digest: digest, Reason: "missing_control_plane_image"}})
 	testkit.Requiref(t, !(len(candidates) != 2 || !candidates[1].Protected || candidates[1].SkipReason != "shared_digest_protected_alias" || candidates[1].Reason != ""), "expected digest alias protection, got %+v", candidates)
 	if len(candidates[1].MatchedWorkloadRefs) != 1 {
 		t.Fatalf("expected inherited workload evidence, got %+v", candidates[1])
@@ -445,22 +369,9 @@ func TestImageCacheInventoryChunkedSnapshotMarksMissingManifestsAbsent(t *testin
 		return map[string]any{"repo": "fugue-apps/demo", "target": target, "digest": digest, "manifest_size_bytes": 50, "total_blob_bytes": 500, "created_at_observed": oldCreated, "present": true}
 	}
 	base := func(observedAt string, total, chunkIndex, chunkCount int, manifests []map[string]any) map[string]any {
-		return map[string]any{
-			"endpoint":             "http://worker-1:5000",
-			"cluster_node":         "worker-1",
-			"observed_at":          observedAt,
-			"manifest_total_count": total,
-			"chunk_index":          chunkIndex,
-			"chunk_count":          chunkCount,
-			"disk":                 map[string]any{"total_bytes": 1000, "free_bytes": 200, "cache_bytes": 300},
-			"manifests":            manifests,
-		}
+		return map[string]any{"endpoint": "http://worker-1:5000", "cluster_node": "worker-1", "observed_at": observedAt, "manifest_total_count": total, "chunk_index": chunkIndex, "chunk_count": chunkCount, "disk": map[string]any{"total_bytes": 1000, "free_bytes": 200, "cache_bytes": 300}, "manifests": manifests}
 	}
-	report(base(firstObserved, 3, 0, 1, []map[string]any{
-		manifest("keep-a", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-		manifest("keep-b", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
-		manifest("gone", "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
-	}))
+	report(base(firstObserved, 3, 0, 1, []map[string]any{manifest("keep-a", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), manifest("keep-b", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), manifest("gone", "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")}))
 	report(base(secondObserved, 2, 0, 2, []map[string]any{manifest("keep-a", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")}))
 	var inventoryResponse struct {
 		Nodes     []model.ImageCacheNodeInventory `json:"nodes"`
@@ -503,17 +414,7 @@ func reportImageCacheTestManifest(t *testing.T, server *Server, updaterToken, di
 		"cluster_node":         "worker-1",
 		"manifest_total_count": 1,
 		"disk":                 map[string]any{"total_bytes": 1000, "free_bytes": 200, "cache_bytes": 300},
-		"manifests": []map[string]any{{
-			"repo":                       "fugue-apps/demo",
-			"target":                     "old",
-			"digest":                     digest,
-			"manifest_size_bytes":        50,
-			"total_blob_bytes":           500,
-			"referenced_blobs":           []string{"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
-			"created_at_observed":        old,
-			"present":                    true,
-			"unique_blob_bytes_observed": 500,
-		}},
+		"manifests":            []map[string]any{{"repo": "fugue-apps/demo", "target": "old", "digest": digest, "manifest_size_bytes": 50, "total_blob_bytes": 500, "referenced_blobs": []string{"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "created_at_observed": old, "present": true, "unique_blob_bytes_observed": 500}},
 	})
 	mustStatus(t, report, http.StatusOK)
 }

@@ -164,9 +164,7 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
 	testkit.NoErr(t, testkit.Err(base.Exec("CREATE SCHEMA "+quoted)))
 	t.Cleanup(func() {
-		if _, err := base.Exec("DROP SCHEMA " + quoted + " CASCADE"); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(base.Exec("DROP SCHEMA "+quoted+" CASCADE")))
 		base.Close()
 	})
 	address = postgresIntegrationURLWithSearchPath(t, address, schema)
@@ -316,9 +314,7 @@ func testProducerReconfiguration(t *testing.T, address string) {
 				p := f.policy
 				p.Generation = "producer-later"
 				later := f.save(t, p)
-				if _, _, _, _, err := f.s.ReleasePlatformArtifact(later.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal()); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err4(f.s.ReleasePlatformArtifact(later.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())))
 				if _, err := f.release(); !errors.Is(err, ErrConflict) {
 					t.Fatal("superseded success replay accepted", err)
 				}

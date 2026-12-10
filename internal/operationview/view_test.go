@@ -58,12 +58,8 @@ func TestProjectAuthorizationIsBoundToBothOperationAndApp(t *testing.T) {
 			t.Fatalf("%s Authorization error: %v", id, err)
 		}
 	}
-	if _, err := List(reads, principal, Filter{TenantID: "foreign"}, false); !errors.Is(err, ErrNotVisible) {
-		t.Fatalf("unexpected tenant authorization result: %v", err)
-	}
-	if _, err := List(reads, principal, Filter{ProjectID: "other"}, false); !errors.Is(err, ErrNotVisible) {
-		t.Fatalf("unexpected project authorization result: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(List(reads, principal, Filter{TenantID: "foreign"}, false)), ErrNotVisible, "unexpected tenant authorization result")
+	testkit.ErrIs(t, testkit.Err(List(reads, principal, Filter{ProjectID: "other"}, false)), ErrNotVisible, "unexpected project authorization result")
 	if _, err := List(reads, principal, Filter{}, false); err != nil || reads.filter.ProjectID != "project" {
 		t.Fatalf("filter=%v, err=%v", reads.filter, err)
 	}

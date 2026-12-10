@@ -155,9 +155,7 @@ func TestSafeRolloutControllerCancellationPreservesCanary(t *testing.T) {
 	p, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 	r, _ := st.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
 	testkit.Require(t, !(p.CandidateReleaseID != r.ID || p.CandidateWeight != 50 || r.Status == model.AppReleaseStatusFailed), "shutdown aborted canary", p, r)
-	if err := s.abortSafeZeroDowntimeRollout(ctx, op, state, "stopping"); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
+	testkit.ErrIs(t, s.abortSafeZeroDowntimeRollout(ctx, op, state, "stopping"), context.Canceled)
 	after, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 	testkit.Require(t, reflect.DeepEqual(p, after), "cancelled abort mutated traffic")
 }

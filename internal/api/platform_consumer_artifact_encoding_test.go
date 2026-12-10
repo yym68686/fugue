@@ -96,16 +96,7 @@ func TestConsumerArtifactResponsePayloadMatchesModelByteForByte(t *testing.T) {
 	platformsafety.RegisterImmutableContentMetadata(content, hash, rawJSON, [32]byte{1}, true)
 	defer platformsafety.UnregisterImmutableContentHash(content)
 	value := consumerArtifactLookup{
-		Artifact: model.PlatformArtifact{
-			ID:           "art_1",
-			ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
-			ScopeKey:     "global",
-			Generation:   "gen_1",
-			Status:       model.PlatformArtifactStatusValidated,
-			ContentHash:  hash,
-			Content:      content,
-			Metadata:     map[string]string{"k": "v"},
-		},
+		Artifact:   model.PlatformArtifact{ID: "art_1", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "gen_1", Status: model.PlatformArtifactStatusValidated, ContentHash: hash, Content: content, Metadata: map[string]string{"k": "v"}},
 		Assignment: model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set_1", Revision: 2},
 		Release:    model.PlatformArtifactRelease{ID: "rel_1", FencingToken: 7},
 	}

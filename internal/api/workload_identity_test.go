@@ -27,25 +27,14 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 	mustNoErr(t, err)
 	// A child grant is not a storage grant. Reject non-isolated storage at
 	// admission, without provisioning or dispatching a child.
-	for label, fields := range map[string]map[string]any{
-		"explicit claim":   {"claim_name": "reserved-fixture-claim"},
-		"project storage":  {"mode": model.AppPersistentStorageModeSharedProjectRWX},
-		"shared subpath":   {"shared_sub_path": "reserved-fixture-directory"},
-		"explicit locator": {"storage_path": "/fixture-location"},
-	} {
+	for label, fields := range map[string]map[string]any{"explicit claim": {"claim_name": "reserved-fixture-claim"}, "project storage": {"mode": model.AppPersistentStorageModeSharedProjectRWX}, "shared subpath": {"shared_sub_path": "reserved-fixture-directory"}, "explicit locator": {"storage_path": "/fixture-location"}} {
 		t.Run(label, func(t *testing.T) {
 			fields["mounts"] = []map[string]any{{"kind": "directory", "path": "/data"}}
 			response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{"name": "rejected-child", "image_ref": "ghcr.io/example/runtime:1.2.3", "persistent_storage": fields})
 			mustStatus(t, response, http.StatusForbidden)
 		})
 	}
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{
-		"image_ref":          "ghcr.io/example/runtime:1.2.3",
-		"name":               "session-runtime",
-		"service_port":       7777,
-		"network_mode":       model.AppNetworkModeInternal,
-		"persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeDedicatedPVC, "mounts": []map[string]any{{"kind": "directory", "path": "/data"}}},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{"image_ref": "ghcr.io/example/runtime:1.2.3", "name": "session-runtime", "service_port": 7777, "network_mode": model.AppNetworkModeInternal, "persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeDedicatedPVC, "mounts": []map[string]any{{"kind": "directory", "path": "/data"}}}})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var importResponse struct {
 		App model.App `json:"app"`
@@ -83,12 +72,7 @@ UPDATE fugue_apps SET spec_json = jsonb_set(spec_json, '{image}', to_jsonb($2::t
 	if response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+importResponse.App.ID+"/restart", token, nil); response.Code != http.StatusAccepted {
 		t.Fatalf("manager could not restart its child: %d %s", response.Code, response.Body.String())
 	}
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{
-		"image_ref":    "ghcr.io/example/runtime:1.2.3",
-		"name":         "session-runtime-to-delete",
-		"service_port": 7777,
-		"network_mode": model.AppNetworkModeInternal,
-	})
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{"image_ref": "ghcr.io/example/runtime:1.2.3", "name": "session-runtime-to-delete", "service_port": 7777, "network_mode": model.AppNetworkModeInternal})
 	mustStatus(t, response, http.StatusAccepted)
 	var managedChild struct {
 		App model.App `json:"app"`
@@ -135,13 +119,7 @@ func TestWorkloadTokenRejectsOtherProjectAndForbiddenEndpoint(t *testing.T) {
 	authenticator.WorkloadIdentitySigningKey = "signing-secret"
 	server := NewServer(s, authenticator, nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	token := setAndIssueWorkloadToken(t, server, gatewayApp, workloadidentity.ModeChildManager)
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{
-		"project_id":   projectB.ID,
-		"image_ref":    "ghcr.io/example/runtime:1.2.3",
-		"name":         "bad-runtime",
-		"service_port": 7777,
-		"network_mode": model.AppNetworkModeInternal,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{"project_id": projectB.ID, "image_ref": "ghcr.io/example/runtime:1.2.3", "name": "bad-runtime", "service_port": 7777, "network_mode": model.AppNetworkModeInternal})
 	mustStatus(t, recorder, http.StatusForbidden)
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/projects", token, nil, http.StatusForbidden)
 }

@@ -46,15 +46,11 @@ func TestObjectStoragePostgresIntegration(t *testing.T) {
 		}
 		defer testDB.db.Close()
 		if r2Err == nil {
-			if err := testDB.SaveObjectStorageConfig(r2); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testDB.SaveObjectStorageConfig(r2))
 		} else if _, err := testDB.db.Exec("DELETE FROM fugue_object_storage_config WHERE id='platform'"); err != nil {
 			t.Error(err)
 		}
-		if _, err := testDB.db.Exec("DELETE FROM fugue_object_storage_providers WHERE provider=$1", model.DataBackendProviderBackblazeB2); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(testDB.db.Exec("DELETE FROM fugue_object_storage_providers WHERE provider=$1", model.DataBackendProviderBackblazeB2)))
 	})
 	mustNoErr(t, s.SaveBackblazeB2Config(model.ObjectStorageProviderConfig{AccountID: "test-b2", Secret: secret}))
 	mustNoErr(t, s.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: "test-r2"}))

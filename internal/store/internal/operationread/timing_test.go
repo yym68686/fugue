@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -18,7 +19,5 @@ func TestFirstDeployExecutionStartsShortCircuitsAndRetainsReadErrors(t *testing.
 		t.Fatalf("zero input got %v, err %v", got, err)
 	}
 	readErr := errors.New("unavailable")
-	if _, err := FirstDeployExecutionStarts(t.Context(), failingTimingQuery{readErr}, []string{"deploy"}); !errors.Is(err, readErr) {
-		t.Fatalf("read error was replaced: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(FirstDeployExecutionStarts(t.Context(), failingTimingQuery{readErr}, []string{"deploy"})), readErr, "read error was replaced")
 }

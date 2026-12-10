@@ -147,15 +147,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 	mustNoErr(t, err)
 	importSpec := importApp.Spec
 	importSource := *importApp.Source
-	importOp, err := stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           importApp.ID,
-		DesiredSpec:     &importSpec,
-		DesiredSource:   &importSource,
-	})
+	importOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: importApp.ID, DesiredSpec: &importSpec, DesiredSource: &importSource})
 	mustNoErr(t, err)
 	deploySpec := deployApp.Spec
 	deploySpec.Image = "nginx:1.28"
@@ -211,26 +203,11 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 	mustNoErr(t, err)
 	importSpec := importApp.Spec
 	importSource := *importApp.Source
-	importOp, err := stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           importApp.ID,
-		DesiredSpec:     &importSpec,
-		DesiredSource:   &importSource,
-	})
+	importOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: importApp.ID, DesiredSpec: &importSpec, DesiredSource: &importSource})
 	mustNoErr(t, err)
 	deploySpec := deployApp.Spec
 	deploySpec.Image = "nginx:1.28"
-	deployOp, err := stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           deployApp.ID,
-		DesiredSpec:     &deploySpec,
-	})
+	deployOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: deployApp.ID, DesiredSpec: &deploySpec})
 	mustNoErr(t, err)
 	importer := &blockingImporter{started: make(chan struct{}), release: make(chan struct{})}
 	svc := New(stateStore, config.ControllerConfig{PollInterval: 10 * time.Millisecond, RenderDir: filepath.Join(t.TempDir(), "render")}, log.New(io.Discard, "", 0))
@@ -276,55 +253,16 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-one:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:           model.AppSourceTypeGitHubPublic,
-		RepoURL:        "https://github.com/example/demo-one",
-		RepoBranch:     "main",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		DockerfilePath: "Dockerfile",
-		CommitSHA:      "oldcommit-one",
-		ComposeService: "app-one",
-	}, model.AppRoute{}))(t)
-	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-two:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:           model.AppSourceTypeGitHubPublic,
-		RepoURL:        "https://github.com/example/demo-two",
-		RepoBranch:     "main",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		DockerfilePath: "Dockerfile",
-		CommitSHA:      "oldcommit-two",
-		ComposeService: "app-two",
-	}, model.AppRoute{}))(t)
+	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-one:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo-one", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", CommitSHA: "oldcommit-one", ComposeService: "app-one"}, model.AppRoute{}))(t)
+	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-two:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo-two", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", CommitSHA: "oldcommit-two", ComposeService: "app-two"}, model.AppRoute{}))(t)
 	specOne := appOne.Spec
 	sourceOne := *appOne.Source
-	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           appOne.ID,
-		DesiredSpec:     &specOne,
-		DesiredSource:   &sourceOne,
-	}))(t)
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: appOne.ID, DesiredSpec: &specOne, DesiredSource: &sourceOne}))(t)
 	specTwo := appTwo.Spec
 	sourceTwo := *appTwo.Source
-	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           appTwo.ID,
-		DesiredSpec:     &specTwo,
-		DesiredSource:   &sourceTwo,
-	}))(t)
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: appTwo.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
-	svc := &Service{
-		Store:               stateStore,
-		Logger:              log.New(io.Discard, "", 0),
-		importer:            importer,
-		registryPushBase:    "registry.push.example",
-		registryPullBase:    "registry.push.example",
-		inspectManagedImage: inspectManagedImageAlwaysExists,
-	}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	doneOne := make(chan error, 1)
 	doneTwo := make(chan error, 1)
 	go func() {
@@ -353,46 +291,15 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:           model.AppSourceTypeGitHubPublic,
-		RepoURL:        "https://github.com/example/demo",
-		RepoBranch:     "main",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		DockerfilePath: "Dockerfile",
-		CommitSHA:      "oldcommit",
-		ComposeService: "app",
-	}, model.AppRoute{}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", CommitSHA: "oldcommit", ComposeService: "app"}, model.AppRoute{}))(t)
 	specOne := app.Spec
 	sourceOne := *app.Source
-	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           app.ID,
-		DesiredSpec:     &specOne,
-		DesiredSource:   &sourceOne,
-	}))(t)
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &specOne, DesiredSource: &sourceOne}))(t)
 	specTwo := app.Spec
 	sourceTwo := *app.Source
-	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           app.ID,
-		DesiredSpec:     &specTwo,
-		DesiredSource:   &sourceTwo,
-	}))(t)
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
-	svc := &Service{
-		Store:               stateStore,
-		Logger:              log.New(io.Discard, "", 0),
-		importer:            importer,
-		registryPushBase:    "registry.push.example",
-		registryPullBase:    "registry.push.example",
-		inspectManagedImage: inspectManagedImageAlwaysExists,
-	}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	doneOne := make(chan error, 1)
 	doneTwo := make(chan error, 1)
 	go func() {
@@ -421,56 +328,16 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-one:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:           model.AppSourceTypeGitHubPublic,
-		RepoURL:        "https://github.com/example/demo-one",
-		RepoBranch:     "main",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		DockerfilePath: "Dockerfile",
-		CommitSHA:      "oldcommit-one",
-		ComposeService: "app-one",
-	}, model.AppRoute{}))(t)
-	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-two:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:           model.AppSourceTypeGitHubPublic,
-		RepoURL:        "https://github.com/example/demo-two",
-		RepoBranch:     "main",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		DockerfilePath: "Dockerfile",
-		CommitSHA:      "oldcommit-two",
-		ComposeService: "app-two",
-	}, model.AppRoute{}))(t)
+	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-one:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo-one", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", CommitSHA: "oldcommit-one", ComposeService: "app-one"}, model.AppRoute{}))(t)
+	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-two:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo-two", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", CommitSHA: "oldcommit-two", ComposeService: "app-two"}, model.AppRoute{}))(t)
 	specOne := appOne.Spec
 	sourceOne := *appOne.Source
-	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           appOne.ID,
-		DesiredSpec:     &specOne,
-		DesiredSource:   &sourceOne,
-	}))(t)
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: appOne.ID, DesiredSpec: &specOne, DesiredSource: &sourceOne}))(t)
 	specTwo := appTwo.Spec
 	sourceTwo := *appTwo.Source
-	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           appTwo.ID,
-		DesiredSpec:     &specTwo,
-		DesiredSource:   &sourceTwo,
-	}))(t)
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: appTwo.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
-	svc := &Service{
-		Store:               stateStore,
-		Logger:              log.New(io.Discard, "", 0),
-		Config:              config.ControllerConfig{PollInterval: time.Hour},
-		importer:            importer,
-		registryPushBase:    "registry.push.example",
-		registryPullBase:    "registry.push.example",
-		inspectManagedImage: inspectManagedImageAlwaysExists,
-	}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), Config: config.ControllerConfig{PollInterval: time.Hour}, importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	doneOne := make(chan error, 1)
 	doneTwo := make(chan error, 1)
 	go func() {
@@ -499,56 +366,16 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
-		Image:     "registry.pull.example/fugue-apps/demo-one@sha256:1111111111111111111111111111111111111111111111111111111111111111",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo-one",
-		RepoBranch:       "main",
-		BuildStrategy:    model.AppBuildStrategyDockerfile,
-		ResolvedImageRef: "registry.push.example/fugue-apps/demo-one:git-new",
-		ComposeService:   "web-one",
-	}, model.AppRoute{}))(t)
-	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
-		Image:     "registry.pull.example/fugue-apps/demo-two@sha256:2222222222222222222222222222222222222222222222222222222222222222",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo-two",
-		RepoBranch:       "main",
-		BuildStrategy:    model.AppBuildStrategyDockerfile,
-		ResolvedImageRef: "registry.push.example/fugue-apps/demo-two:git-new",
-		ComposeService:   "web-two",
-	}, model.AppRoute{}))(t)
+	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo-one@sha256:1111111111111111111111111111111111111111111111111111111111111111", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo-one", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, ResolvedImageRef: "registry.push.example/fugue-apps/demo-one:git-new", ComposeService: "web-one"}, model.AppRoute{}))(t)
+	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo-two@sha256:2222222222222222222222222222222222222222222222222222222222222222", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo-two", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, ResolvedImageRef: "registry.push.example/fugue-apps/demo-two:git-new", ComposeService: "web-two"}, model.AppRoute{}))(t)
 	specOne := appOne.Spec
 	specOne.RestartToken = "restart-one"
 	sourceOne := *appOne.Source
-	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           appOne.ID,
-		DesiredSpec:     &specOne,
-		DesiredSource:   &sourceOne,
-	}))(t)
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: appOne.ID, DesiredSpec: &specOne, DesiredSource: &sourceOne}))(t)
 	specTwo := appTwo.Spec
 	specTwo.RestartToken = "restart-two"
 	sourceTwo := *appTwo.Source
-	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           appTwo.ID,
-		DesiredSpec:     &specTwo,
-		DesiredSource:   &sourceTwo,
-	}))(t)
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: appTwo.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	started := make(chan string, 1)
 	release := make(chan struct{})
 	svc := New(stateStore, config.ControllerConfig{PollInterval: time.Hour, RenderDir: filepath.Join(t.TempDir(), "render")}, log.New(io.Discard, "", 0))
@@ -591,47 +418,15 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:           model.AppSourceTypeGitHubPublic,
-		RepoURL:        "https://github.com/example/demo",
-		RepoBranch:     "main",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		DockerfilePath: "Dockerfile",
-		CommitSHA:      "oldcommit",
-		ComposeService: "app",
-	}, model.AppRoute{}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", CommitSHA: "oldcommit", ComposeService: "app"}, model.AppRoute{}))(t)
 	specOne := app.Spec
 	sourceOne := *app.Source
-	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           app.ID,
-		DesiredSpec:     &specOne,
-		DesiredSource:   &sourceOne,
-	}))(t)
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &specOne, DesiredSource: &sourceOne}))(t)
 	specTwo := app.Spec
 	sourceTwo := *app.Source
-	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeBootstrap,
-		RequestedByID:   model.OperationRequestedByGitHubSyncController,
-		AppID:           app.ID,
-		DesiredSpec:     &specTwo,
-		DesiredSource:   &sourceTwo,
-	}))(t)
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
-	svc := &Service{
-		Store:               stateStore,
-		Logger:              log.New(io.Discard, "", 0),
-		Config:              config.ControllerConfig{PollInterval: time.Hour},
-		importer:            importer,
-		registryPushBase:    "registry.push.example",
-		registryPullBase:    "registry.push.example",
-		inspectManagedImage: inspectManagedImageAlwaysExists,
-	}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), Config: config.ControllerConfig{PollInterval: time.Hour}, importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	done := make(chan error, 1)
 	go func() {
 		done <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
@@ -660,35 +455,12 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-two:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo-two", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", ComposeService: "app"}, model.AppRoute{}))(t)
 	specOne := appOne.Spec
 	sourceOne := *appOne.Source
-	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "test-key",
-		AppID:           appOne.ID,
-		DesiredSpec:     &specOne,
-		DesiredSource:   &sourceOne,
-	}))(t)
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: appOne.ID, DesiredSpec: &specOne, DesiredSource: &sourceOne}))(t)
 	specTwo := appTwo.Spec
 	sourceTwo := *appTwo.Source
-	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "test-key",
-		AppID:           appTwo.ID,
-		DesiredSpec:     &specTwo,
-		DesiredSource:   &sourceTwo,
-	}))(t)
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: appTwo.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
-	svc := &Service{
-		Store:               stateStore,
-		Logger:              log.New(io.Discard, "", 0),
-		importer:            importer,
-		registryPushBase:    "registry.push.example",
-		registryPullBase:    "registry.push.example",
-		inspectManagedImage: inspectManagedImageAlwaysExists,
-	}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	doneOne := make(chan error, 1)
 	doneTwo := make(chan error, 1)
 	go func() {
@@ -717,45 +489,15 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:           model.AppSourceTypeGitHubPublic,
-		RepoURL:        "https://github.com/example/demo",
-		RepoBranch:     "main",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		DockerfilePath: "Dockerfile",
-		ComposeService: "app",
-	}, model.AppRoute{}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", ComposeService: "app"}, model.AppRoute{}))(t)
 	specOne := app.Spec
 	sourceOne := *app.Source
-	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "test-key",
-		AppID:           app.ID,
-		DesiredSpec:     &specOne,
-		DesiredSource:   &sourceOne,
-	}))(t)
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredSpec: &specOne, DesiredSource: &sourceOne}))(t)
 	specTwo := app.Spec
 	sourceTwo := *app.Source
-	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "test-key",
-		AppID:           app.ID,
-		DesiredSpec:     &specTwo,
-		DesiredSource:   &sourceTwo,
-	}))(t)
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredSpec: &specTwo, DesiredSource: &sourceTwo}))(t)
 	importer := newControlledImporter()
-	svc := &Service{
-		Store:               stateStore,
-		Logger:              log.New(io.Discard, "", 0),
-		importer:            importer,
-		registryPushBase:    "registry.push.example",
-		registryPullBase:    "registry.push.example",
-		inspectManagedImage: inspectManagedImageAlwaysExists,
-	}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	doneOne := make(chan error, 1)
 	doneTwo := make(chan error, 1)
 	go func() {
@@ -787,15 +529,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 	runningApp := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-running", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-running:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo-running", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile"}, model.AppRoute{}))(t)
 	runningSpec := runningApp.Spec
 	runningSource := *runningApp.Source
-	runningOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		AppID:           runningApp.ID,
-		DesiredSpec:     &runningSpec,
-		DesiredSource:   &runningSource,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "test-key",
-	}))(t)
+	runningOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: runningApp.ID, DesiredSpec: &runningSpec, DesiredSource: &runningSource, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key"}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim running import operation: %v", err)
 	} else if !found {
@@ -804,15 +538,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 	pendingApp := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-pending", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-pending:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo-pending", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile"}, model.AppRoute{}))(t)
 	pendingSpec := pendingApp.Spec
 	pendingSource := *pendingApp.Source
-	pendingOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeImport,
-		AppID:           pendingApp.ID,
-		DesiredSpec:     &pendingSpec,
-		DesiredSource:   &pendingSource,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "test-key",
-	}))(t)
+	pendingOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: pendingApp.ID, DesiredSpec: &pendingSpec, DesiredSource: &pendingSource, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key"}))(t)
 	client := &fakeBuilderJobClient{jobs: []kubeJobInfo{activeBuilderJob("build-running", runningOp.ID), activeBuilderJob("build-pending", pendingOp.ID), activeBuilderJob("build-orphan", "")}}
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	mustNoErr(t, svc.cleanupZombieBuildJobsWithClient(context.Background(), client))

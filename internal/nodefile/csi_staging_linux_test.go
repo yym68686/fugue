@@ -73,9 +73,7 @@ func TestStagedAndPublishedCSIRoot(t *testing.T) {
 		t.Helper()
 		testkit.NoErr(t, unix.Mount(source, target, fsType, flags, ""))
 		t.Cleanup(func() {
-			if err := unix.Unmount(target, 0); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, unix.Unmount(target, 0))
 		})
 	}
 	// Run only in an isolated disposable mount namespace with CAP_SYS_ADMIN.

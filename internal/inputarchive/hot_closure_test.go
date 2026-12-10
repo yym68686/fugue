@@ -67,12 +67,7 @@ func TestHotClosureSharedDescendantRetainsEveryRootAndCountsInputOnce(t *testing
 	shared := HotReference{Kind: "artifact", ID: "shared-child"}
 	input := HotReference{Kind: "input", ID: "sha256:" + strings.Repeat("a", 64)}
 	nodes := map[string]HotNode{}
-	for _, n := range []HotNode{
-		{Identity: a, References: []HotReference{shared}},
-		{Identity: b, References: []HotReference{shared}},
-		{Identity: shared, References: []HotReference{input}},
-		{Identity: input, ContentHash: input.ID, LogicalBytes: 1000, EncodedBytes: 37, NeedsLocalCopy: true},
-	} {
+	for _, n := range []HotNode{{Identity: a, References: []HotReference{shared}}, {Identity: b, References: []HotReference{shared}}, {Identity: shared, References: []HotReference{input}}, {Identity: input, ContentHash: input.ID, LogicalBytes: 1000, EncodedBytes: 37, NeedsLocalCopy: true}} {
 		nodes[hotReferenceKey(n.Identity)] = n
 	}
 	calls := map[string]int{}

@@ -37,9 +37,7 @@ func TestOOMHistoryIsMonotonicDurableAndInputScoped(t *testing.T) {
 		wg.Add(1)
 		go func(limit int64) {
 			defer wg.Done()
-			if err := s.buildAdmission().RecordOOM(context.Background(), app, "op-fixture", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: limit, Attempt: 1, ObservedAt: time.Now()}); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, s.buildAdmission().RecordOOM(context.Background(), app, "op-fixture", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: limit, Attempt: 1, ObservedAt: time.Now()}))
 		}(limit)
 	}
 	wg.Wait()
@@ -90,9 +88,7 @@ func TestOOMHistoryWaitsForCheckpointContentionAndHonorsCancellation(t *testing.
 			}()
 			if canceled {
 				cancel()
-				if err := <-done; !errors.Is(err, context.Canceled) {
-					t.Fatalf("canceled lock wait: %v", err)
-				}
+				testkit.ErrIs(t, <-done, context.Canceled, "canceled lock wait")
 				unlock()
 			} else {
 				// Longer than the old eight 10ms retries; the lock owner is a

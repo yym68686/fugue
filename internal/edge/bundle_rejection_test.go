@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -60,9 +59,7 @@ func TestRejectedRouteCandidatePreservesServingLKG(t *testing.T) {
 			publication, bundle := s.currentRoutePublicationAndBundle()
 			before, err := os.ReadFile(cfg.CachePath)
 			mustNoErr(t, err)
-			if err := s.SyncOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "verify edge route bundle") {
-				t.Fatalf("want candidate verification rejection, got %v", err)
-			}
+			testkit.ErrContains(t, s.SyncOnce(context.Background()), "verify edge route bundle", "want candidate verification rejection")
 			gotPublication, gotBundle := s.currentRoutePublicationAndBundle()
 			testkit.Requiref(t, !(gotPublication != publication || gotBundle.Generation != bundle.Generation || s.Status().ServingGeneration != "current" || s.Status().LastError == ""), "rejection changed serving LKG or lost failure: publication=%+v status=%+v", gotPublication, s.Status())
 			after, err := os.ReadFile(cfg.CachePath)

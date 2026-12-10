@@ -101,10 +101,7 @@ func TestAppFilesystemFailsClosedWithoutIsolationCapability(t *testing.T) {
 				Events []model.AuditEvent `json:"audit_events"`
 			}
 			mustDecodeJSON(t, lookup, &result)
-			testkit.Requiref(t, !(len(result.Events) != 1 || result.Events[0].TargetID != app.ID ||
-				result.Events[0].Metadata["request_id"] != requestID ||
-				result.Events[0].Metadata["outcome"] != "failed" ||
-				result.Events[0].Metadata["http_status"] != strconv.Itoa(http.StatusServiceUnavailable)), "rejected request was not completely audited: %+v", result.Events)
+			testkit.Requiref(t, !(len(result.Events) != 1 || result.Events[0].TargetID != app.ID || result.Events[0].Metadata["request_id"] != requestID || result.Events[0].Metadata["outcome"] != "failed" || result.Events[0].Metadata["http_status"] != strconv.Itoa(http.StatusServiceUnavailable)), "rejected request was not completely audited: %+v", result.Events)
 			testkit.Require(t, !strings.Contains(lookup.Body.String(), "private-request-content"), "filesystem request content was written to audit")
 		})
 	}
@@ -182,13 +179,7 @@ func TestAppFilesystemWriteDirectoryAndDelete(t *testing.T) {
 	}
 	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("2\t640\t1700000002"), []byte("0\t755\t1700000003"), []byte("")}}
 	server.filesystemExecRunner = runner
-	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{
-		"path":          "/workspace/notes/hello.txt",
-		"content":       base64.StdEncoding.EncodeToString([]byte("hi")),
-		"encoding":      "base64",
-		"mode":          0o640,
-		"mkdir_parents": true,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{"path": "/workspace/notes/hello.txt", "content": base64.StdEncoding.EncodeToString([]byte("hi")), "encoding": "base64", "mode": 0o640, "mkdir_parents": true})
 	mustStatus(t, recorder, http.StatusOK)
 	var writeResponse struct {
 		Path string `json:"path"`
@@ -446,19 +437,9 @@ func TestFilesystemMutationTransportDoesNotFollowRedirect(t *testing.T) {
 
 func TestRunAppFilesystemCommandRetriesTransientErrors(t *testing.T) {
 	t.Parallel()
-	runner := &fakeFilesystemExecRunner{
-		errs:    []error{errors.New("kubernetes exec pod demo-pod container fugue-workspace failed: unexpected EOF"), errors.New("kubernetes exec pod demo-pod container fugue-workspace failed: apiserver not ready")},
-		outputs: [][]byte{[]byte("ok")},
-	}
+	runner := &fakeFilesystemExecRunner{errs: []error{errors.New("kubernetes exec pod demo-pod container fugue-workspace failed: unexpected EOF"), errors.New("kubernetes exec pod demo-pod container fugue-workspace failed: apiserver not ready")}, outputs: [][]byte{[]byte("ok")}}
 	server := &Server{filesystemExecRunner: runner}
-	out := testkit.Must(server.runAppFilesystemCommand(
-		context.Background(),
-		appFilesystemTarget{namespace: "tenant-demo", podName: "demo-pod", containerName: runtime.AppWorkspaceContainerName},
-		nil,
-		"sh",
-		"-lc",
-		"echo ok",
-	))(t)
+	out := testkit.Must(server.runAppFilesystemCommand(context.Background(), appFilesystemTarget{namespace: "tenant-demo", podName: "demo-pod", containerName: runtime.AppWorkspaceContainerName}, nil, "sh", "-lc", "echo ok"))(t)
 	testkit.Requiref(t, string(out) == "ok", "expected output ok, got %q", string(out))
 	testkit.Requiref(t, len(runner.calls) == 3, "expected 3 filesystem exec attempts, got %d", len(runner.calls))
 }
@@ -521,17 +502,7 @@ func TestCreateAppRejectsDirectSharedPersistentStorage(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil)
 	mustNoErr(t, err)
-	_, err = s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: runtimeObj.ID,
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode:          model.AppPersistentStorageModeSharedProjectRWX,
-			SharedSubPath: "sessions/session-123",
-			Mounts:        []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
-		},
-	})
+	_, err = s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: runtimeObj.ID, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeSharedProjectRWX, SharedSubPath: "sessions/session-123", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}}}})
 	testkit.Requiref(t, errors.Is(err, store.ErrInvalidInput), "expected invalid input for disabled shared_project_rwx, got %v", err)
 }
 
@@ -546,13 +517,7 @@ func setupAppFilesystemPersistentStorageTestServer(t *testing.T) (*store.Store, 
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:             "ghcr.io/example/demo:latest",
-		Ports:             []int{8080},
-		Replicas:          1,
-		RuntimeID:         runtimeObj.ID,
-		PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"}}},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: runtimeObj.ID, PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"}}}}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	return s, server, apiKey, app
 }
@@ -577,13 +542,5 @@ func setupAppFilesystemTestServerForRuntime(t *testing.T, withWorkspace bool, ru
 }
 
 func encodeFilesystemTreeLine(name, entryPath, kind string, size int64, mode int32, modifiedAt time.Time, hasChildren bool) string {
-	return strings.Join([]string{
-		base64.StdEncoding.EncodeToString([]byte(name)),
-		base64.StdEncoding.EncodeToString([]byte(entryPath)),
-		kind,
-		strconv.FormatInt(size, 10),
-		strconv.FormatInt(int64(mode), 8),
-		strconv.FormatInt(modifiedAt.Unix(), 10),
-		strconv.FormatBool(hasChildren),
-	}, "\t")
+	return strings.Join([]string{base64.StdEncoding.EncodeToString([]byte(name)), base64.StdEncoding.EncodeToString([]byte(entryPath)), kind, strconv.FormatInt(size, 10), strconv.FormatInt(int64(mode), 8), strconv.FormatInt(modifiedAt.Unix(), 10), strconv.FormatBool(hasChildren)}, "\t")
 }

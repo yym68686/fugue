@@ -119,11 +119,7 @@ func TestPreviousPublicationDecodeKeepsIgnoredEncoderEffects(t *testing.T) {
 }
 
 func FuzzPreviousPublicationDecodeMatchesFullEnvelope(f *testing.F) {
-	for _, raw := range []string{
-		`{}`, `{"cell_dns_source":null,"previous_traffic_publication":null}`,
-		`{"CELL_DNS_SOURCE":{"intent":{}},"cell_dns_source":null}`,
-		`{"PREVIOUS_TRAFFIC_PUBLICATION":{"reference":false},"cell_dns_source":false}`,
-	} {
+	for _, raw := range []string{`{}`, `{"cell_dns_source":null,"previous_traffic_publication":null}`, `{"CELL_DNS_SOURCE":{"intent":{}},"cell_dns_source":null}`, `{"PREVIOUS_TRAFFIC_PUBLICATION":{"reference":false},"cell_dns_source":false}`} {
 		f.Add([]byte(raw))
 	}
 	f.Fuzz(func(t *testing.T, raw []byte) {

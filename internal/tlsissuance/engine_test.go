@@ -183,9 +183,7 @@ func TestPolicyChangeFencesOldIssuer(t *testing.T) {
 		b.mu.Unlock()
 		return Certificate{SHA256: "stale"}, nil
 	}}
-	if err := e.Reconcile(context.Background()); !errors.Is(err, ErrLeaseLost) {
-		t.Fatal(err)
-	}
+	testkit.ErrIs(t, e.Reconcile(context.Background()), ErrLeaseLost)
 	testkit.Require(t, b.publishes == 0, "stale issuer published")
 }
 

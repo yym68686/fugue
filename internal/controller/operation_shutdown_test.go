@@ -26,9 +26,7 @@ func TestCanceledOperationDrainDoesNotClaimPendingWork(t *testing.T) {
 	svc := &Service{Store: st, Logger: log.New(io.Discard, "", 0)}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := svc.drainPendingOperationsInLane(ctx, operationLaneForegroundActivate); !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled drain did not stop: %v", err)
-	}
+	testkit.ErrIs(t, svc.drainPendingOperationsInLane(ctx, operationLaneForegroundActivate), context.Canceled, "canceled drain did not stop")
 	got, err := st.GetOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || got.Status != op.Status || !got.UpdatedAt.Equal(op.UpdatedAt)), "canceled drain mutated pending work: before=%+v after=%+v err=%v", op, got, err)
 }

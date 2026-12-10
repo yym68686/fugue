@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -35,9 +34,7 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	state, err := s.AdvanceEdgeRemediation(prepare)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(state.Remediation == nil || state.Remediation.Phase != model.EdgeRemediationPhasePrepared || state.Remediation.Sequence != 1), "remediation prepare was not durable: %+v", state.Remediation)
-	if _, err := s.AdvanceEdgeActivation(edgeActivationTestAdvance(state, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation")); !errors.Is(err, ErrConflict) {
-		t.Fatalf("release must not race a prepared remediation: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.AdvanceEdgeActivation(edgeActivationTestAdvance(state, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation"))), ErrConflict, "release must not race a prepared remediation")
 	commit := edgeRemediationTestAdvance(state, 1, model.EdgeRemediationPhaseCommitted, target)
 	commit.ReleaseFence = state.Remediation.ReleaseFence
 	commit.Nonce = state.Remediation.Nonce
@@ -45,12 +42,8 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	state, err = s.AdvanceEdgeRemediation(commit)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(state.Remediation == nil || state.Remediation.Phase != model.EdgeRemediationPhaseCommitted), "remediation commit missing: %+v", state.Remediation)
-	if _, err := s.AdvanceEdgeActivation(edgeActivationTestAdvance(state, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation")); !errors.Is(err, ErrConflict) {
-		t.Fatalf("committed remediation must remain fenced until verification: %v", err)
-	}
-	if _, err := s.AdvanceEdgeRemediation(commit); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate commit must fail CAS: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.AdvanceEdgeActivation(edgeActivationTestAdvance(state, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation"))), ErrConflict, "committed remediation must remain fenced until verification")
+	testkit.ErrIs(t, testkit.Err(s.AdvanceEdgeRemediation(commit)), ErrConflict, "duplicate commit must fail CAS")
 	verified := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhaseVerified, target)
 	verified.ReleaseFence = state.Remediation.ReleaseFence
 	verified.Nonce = state.Remediation.Nonce
@@ -61,9 +54,7 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(active)))
 	state, _ = s.GetEdgeActivationState()
 	next := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhasePrepared, target)
-	if _, err := s.AdvanceEdgeRemediation(next); !errors.Is(err, ErrEdgeInstanceFencingNotReady) {
-		t.Fatalf("dual-slot failure must not expand remediation: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.AdvanceEdgeRemediation(next)), ErrEdgeInstanceFencingNotReady, "dual-slot failure must not expand remediation")
 }
 
 func edgeRemediationTestAdvance(state model.EdgeActivationState, actionSequence uint64, phase string, target model.EdgeRemediationTarget) model.EdgeRemediationAdvance {

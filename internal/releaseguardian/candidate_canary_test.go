@@ -2,7 +2,6 @@ package releaseguardian
 
 import (
 	"fugue/internal/testkit"
-	"strings"
 	"testing"
 	"time"
 )
@@ -114,14 +113,10 @@ func TestCandidateCanaryRejectsCrossCandidateReplayAndStaleSamples(t *testing.T)
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
 	cross := routeSamples(candidate, now, true, true)
 	cross[1].ObservedRecordDigest = testDigest
-	if _, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), cross, routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey); err == nil || !strings.Contains(err.Error(), "attestation") {
-		t.Fatalf("cross-candidate result was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), cross, routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)), "attestation", "cross-candidate result was accepted")
 	stale := routeSamples(candidate, now, true, true)
 	stale[0].ObservedAt = now.Add(-11 * time.Second).Format(time.RFC3339Nano)
-	if _, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), stale, routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey); err == nil || !strings.Contains(err.Error(), "window") {
-		t.Fatalf("stale candidate sample was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), stale, routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)), "window", "stale candidate sample was accepted")
 }
 
 func TestCandidateCanaryCannotEvaluateCurrentSlotOrUnloadedCandidate(t *testing.T) {

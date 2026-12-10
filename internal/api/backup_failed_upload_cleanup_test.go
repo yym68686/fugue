@@ -107,9 +107,7 @@ func TestControlPlaneBackupVerificationFailureDeletesUploadedDump(t *testing.T) 
 	t.Setenv("FUGUE_PG_DUMP_BIN", pgDump)
 	server := &Server{store: stateStore, controlPlaneDatabaseURL: "postgres://backup.invalid/fugue"}
 	run := model.BackupRun{ID: "backup_run_verify_control_plane", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID}
-	if _, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify control-plane dump") {
-		t.Fatalf("expected verification failure, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(server.backupDatabaseEngines().RunControlPlane(context.Background(), run)), "verify control-plane dump", "expected verification failure")
 	testkit.Requiref(t, fake.objectCount() == 0, "verification failure left %d uploaded objects", fake.objectCount())
 }
 
@@ -123,9 +121,7 @@ func TestControlPlaneBackupLeaseConflictDeletesDumpAndManifest(t *testing.T) {
 	// the store. Artifact creation therefore returns the same conflict used for
 	// a lost/expired lease after both objects have been uploaded.
 	run := model.BackupRun{ID: "backup_run_lease_control_plane", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID, LeaseOwner: "worker-that-lost-its-lease"}
-	if _, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run); !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("expected lease conflict, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(server.backupDatabaseEngines().RunControlPlane(context.Background(), run)), store.ErrConflict, "expected lease conflict")
 	testkit.Requiref(t, fake.objectCount() == 0, "lease conflict left %d uploaded objects", fake.objectCount())
 	testkit.Requiref(t, fake.deleteCalls() == 1, "expected dump and manifest in one delete call, got %d", fake.deleteCalls())
 }
@@ -146,9 +142,7 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "unavailable"))
 	server := &Server{store: stateStore}
 	run := model.BackupRun{ID: "backup_run_verify_app", TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID}, BackendID: backend.ID}
-	if _, err := server.backupDatabaseEngines().RunApp(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify app database dump") {
-		t.Fatalf("expected app verification failure, got %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(server.backupDatabaseEngines().RunApp(context.Background(), run)), "verify app database dump", "expected app verification failure")
 	testkit.Requiref(t, fake.objectCount() == 0, "app verification failure left %d uploaded objects", fake.objectCount())
 }
 

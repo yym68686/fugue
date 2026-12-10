@@ -50,9 +50,7 @@ func TestRuntimeLogDiscoverySharesWithoutSharingCancellationOrPodSlices(t *testi
 	case <-started:
 	}
 	cancelFirst()
-	if err := <-firstDone; !errors.Is(err, context.Canceled) {
-		t.Fatalf("first viewer must cancel independently: %v", err)
-	}
+	testkit.ErrIs(t, <-firstDone, context.Canceled, "first viewer must cancel independently")
 	close(proceed)
 	pods, err := cache.list(ctx, client, "tenant-a", "app=a", time.Minute)
 	testkit.Requiref(t, !(err != nil || len(pods) != 1), "shared scope: pods=%v error=%v", len(pods), err)

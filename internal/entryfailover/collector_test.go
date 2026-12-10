@@ -23,9 +23,7 @@ func TestProbeRPCRequiresSignedScopedRequest(t *testing.T) {
 	raw, _ := json.Marshal(request)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := ProbeRPC(ctx, raw, verificationKey); err == nil || !strings.Contains(err.Error(), "deadline") {
-		t.Fatalf("cancelled but signed request did not reach bounded probe: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(ProbeRPC(ctx, raw, verificationKey)), "deadline", "cancelled but signed request did not reach bounded probe")
 	request.TargetID = "outside"
 	raw, _ = json.Marshal(request)
 	testkit.WantErr(t, testkit.Err(ProbeRPC(context.Background(), raw, verificationKey)), "outside target accepted")

@@ -1,7 +1,6 @@
 package edgeactivation
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -31,9 +30,7 @@ func TestReadinessUsesExactControlAndEpochIdentity(t *testing.T) {
 		{"duplicate record", []model.EdgeNodeInstance{row, row}, []model.EdgeActiveEpoch{epoch}, []model.EdgeNode{control}},
 	} {
 		t.Run(input.name, func(t *testing.T) {
-			if err := VerifyReadiness(input.rows, input.epochs, input.controls, state); !errors.Is(err, ErrNotReady) {
-				t.Fatalf("invalid membership did not fail closed: %v", err)
-			}
+			testkit.ErrIs(t, VerifyReadiness(input.rows, input.epochs, input.controls, state), ErrNotReady, "invalid membership did not fail closed")
 		})
 	}
 }

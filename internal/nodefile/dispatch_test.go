@@ -45,10 +45,7 @@ func (f payloadExecutor) ExecuteFile(ctx context.Context, b Binding, data []byte
 func dispatchFixture(op Operation) (*dispatchAuthority, Request, Dispatcher) {
 	now := time.Now()
 	request := Request{Operation: op, Path: "dir/item"}
-	a := &dispatchAuthority{binding: Binding{
-		Target:  Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "namespace", PodUID: "pod-uid", ContainerID: "container-id", ContainerName: "app"},
-		MountID: "workspace", Request: request, GrantID: "grant", IssuedAt: now, ExpiresAt: now.Add(MaxGrantLifetime),
-	}}
+	a := &dispatchAuthority{binding: Binding{Target: Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "namespace", PodUID: "pod-uid", ContainerID: "container-id", ContainerName: "app"}, MountID: "workspace", Request: request, GrantID: "grant", IssuedAt: now, ExpiresAt: now.Add(MaxGrantLifetime)}}
 	return a, request, Dispatcher{Authorizer: Authorizer{Node: "node", Authority: a}}
 }
 
@@ -104,9 +101,7 @@ func TestDispatchFailsClosedAfterRevocationOrClaimFailure(t *testing.T) {
 				t.Fatal("operation invoked after authority could not be proven")
 				return nil, nil
 			})
-			if _, err := d.Execute(t.Context(), []byte("fixture credential"), request); !errors.Is(err, ErrUnauthorized) {
-				t.Fatalf("mutation was not rejected: %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(d.Execute(t.Context(), []byte("fixture credential"), request)), ErrUnauthorized, "mutation was not rejected")
 		})
 	}
 }
@@ -145,9 +140,7 @@ func TestDispatchBindsExactWritePayloadBeforeClaim(t *testing.T) {
 		request Request
 		data    []byte
 	}{{request, []byte("modified bytes")}, {request, nil}, {modeChanged, data}, {parentChanged, data}} {
-		if _, err := d.ExecutePayload(t.Context(), []byte("fixture credential"), candidate.request, candidate.data); !errors.Is(err, ErrUnauthorized) {
-			t.Fatalf("changed write was not denied: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(d.ExecutePayload(t.Context(), []byte("fixture credential"), candidate.request, candidate.data)), ErrUnauthorized, "changed write was not denied")
 	}
 	testkit.Requiref(t, claims == 0, "invalid write burned a valid claim: %d", claims)
 	if _, err := d.ExecutePayload(t.Context(), []byte("fixture credential"), request, data); err != nil || string(data) != "confirmed bytes" || claims != 1 {

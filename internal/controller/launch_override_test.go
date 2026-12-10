@@ -122,10 +122,7 @@ func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenInspectionFails(
 			return nil, errors.New("manifest unknown")
 		},
 	}
-	app := model.App{
-		Spec:        model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:upload-abc123", Command: []string{"sh", "-lc", "node server.js"}},
-		BuildSource: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks},
-	}
+	app := model.App{Spec: model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:upload-abc123", Command: []string{"sh", "-lc", "node server.js"}}, BuildSource: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks}}
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != defaultCNBLauncherPath), "expected buildpacks fallback launcher command, got %#v", resolved.Spec.Command)
 	testkit.Requiref(t, !(len(resolved.Spec.Args) != 3 || resolved.Spec.Args[0] != "sh" || resolved.Spec.Args[1] != "-lc" || resolved.Spec.Args[2] != "node server.js"), "unexpected buildpacks fallback launcher args: %#v", resolved.Spec.Args)
@@ -138,10 +135,7 @@ func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenEntrypointIsNotP
 			return &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/usr/local/bin/entrypoint"}}}, nil
 		},
 	}
-	app := model.App{
-		Spec:        model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:upload-abc123", Command: []string{"sh", "-lc", "node server.js"}},
-		BuildSource: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks},
-	}
+	app := model.App{Spec: model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:upload-abc123", Command: []string{"sh", "-lc", "node server.js"}}, BuildSource: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks}}
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != defaultCNBLauncherPath), "expected buildpacks fallback launcher command, got %#v", resolved.Spec.Command)
 }

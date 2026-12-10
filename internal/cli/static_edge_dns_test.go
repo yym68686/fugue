@@ -47,9 +47,7 @@ func TestStaticEdgeCutoverUsesFugueDNSBackend(t *testing.T) {
 		testkit.Require(t, !(staticEdgeDNSProvider(options) != staticEdgeDNSProviderFugue || target != o.ToIP), "wrong authoritative verification target")
 		return waitErr == nil, waitErr
 	}
-	if err := cli.runStaticEdgeCutoverWithDNSChecks(context.Background(), o, goodCutoverCheck, goodCutoverCheck, goodCutoverCheck, wait); !errors.Is(err, waitErr) {
-		t.Fatalf("API echo incorrectly completed cutover: %v", err)
-	}
+	testkit.ErrIs(t, cli.runStaticEdgeCutoverWithDNSChecks(context.Background(), o, goodCutoverCheck, goodCutoverCheck, goodCutoverCheck, wait), waitErr, "API echo incorrectly completed cutover")
 	normalized, err := normalizeStaticEdgeCutover(o)
 	mustNoErr(t, err)
 	journal, err := readStaticEdgeCutoverJournal(staticEdgeCutoverID(normalized))
@@ -71,9 +69,7 @@ func TestStaticEdgeCutoverUsesFugueDNSBackend(t *testing.T) {
 		return nil
 	}
 	rollback := staticEdgeCutoverOptions{Operation: journal.Operation, Execute: true, Timeout: time.Second}
-	if err := cli.staticEdgeExistingCutoverWithChecks(context.Background(), rollback, "rollback", recoveryProbe, rollbackWait); !errors.Is(err, rollbackWaitErr) {
-		t.Fatalf("rollback completed before authority: %v", err)
-	}
+	testkit.ErrIs(t, cli.staticEdgeExistingCutoverWithChecks(context.Background(), rollback, "rollback", recoveryProbe, rollbackWait), rollbackWaitErr, "rollback completed before authority")
 	journal, err = readStaticEdgeCutoverJournal(journal.Operation)
 	testkit.Requiref(t, !(err != nil || journal.Phase != "rollback_dns_propagating"), "rollback is not resumable: %v %+v", err, journal)
 	testkit.Require(t, record.Values[0] == o.FromIP, "rollback intent not restored")
@@ -123,9 +119,7 @@ func TestHostedDNSStaticEdgeBackendRejectsUnreadyZone(t *testing.T) {
 	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true}))(t)
 	backend := &fugueHostedDNSClient{client: client}
 	testkit.NoErr(t, testkit.Err(backend.ensureZoneID(nil, "example.test")), "zone lookup should remain readable")
-	if err := backend.requirePublicCutoverReady(); err == nil || !strings.Contains(err.Error(), "not ready for public cutover") {
-		t.Fatalf("expected readiness error, got %v", err)
-	}
+	testkit.ErrContains(t, backend.requirePublicCutoverReady(), "not ready for public cutover", "expected readiness error")
 }
 
 func TestHostedDNSStaticEdgeBackendIgnoresNonRoutingRecords(t *testing.T) {

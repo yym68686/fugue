@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -55,9 +54,7 @@ func TestRejectedDNSCandidatePreservesServingLKG(t *testing.T) {
 			mustNoErr(t, s.LoadCache())
 			before, err := os.ReadFile(cfg.CachePath)
 			mustNoErr(t, err)
-			if err := s.SyncOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "verify dns bundle") {
-				t.Fatalf("want candidate verification rejection, got %v", err)
-			}
+			testkit.ErrContains(t, s.SyncOnce(context.Background()), "verify dns bundle", "want candidate verification rejection")
 			answer := dnsQuery(t, s, "app.example.test.", miekgdns.TypeA)
 			testkit.Requiref(t, !(s.Status().ServingGeneration != "current" || s.Status().LastError == "" || len(answer.Answer) != 1 || answer.Answer[0].(*miekgdns.A).A.String() != "192.0.2.2"), "rejection changed serving LKG: status=%+v answer=%+v", s.Status(), answer)
 			after, err := os.ReadFile(cfg.CachePath)

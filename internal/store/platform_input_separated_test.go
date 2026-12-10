@@ -210,9 +210,7 @@ func TestSeparatedInputCorruptionCannotAuthorizeOmittedEvidence(t *testing.T) {
 				t.Cleanup(func() {
 					for id, raw := range original {
 						h := sha256.Sum256(raw)
-						if _, err := s.db.Exec(`UPDATE fugue_platform_input_shared_packs SET data=$2,stored_hash=$3 WHERE pack_id=$1`, id, raw, h[:]); err != nil {
-							t.Error(err)
-						}
+						testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_shared_packs SET data=$2,stored_hash=$3 WHERE pack_id=$1`, id, raw, h[:])))
 					}
 				})
 			}
@@ -286,9 +284,7 @@ func TestSeparatedCollectorYieldsToWriterFenceAndRejectsMissingBarrier(t *testin
 	testkit.NoErr(t, tx.Rollback())
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_platform_input_component_refs DISABLE TRIGGER ALL`)))
 	t.Cleanup(func() {
-		if _, err := s.db.Exec(`ALTER TABLE fugue_platform_input_component_refs ENABLE TRIGGER ALL`); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_platform_input_component_refs ENABLE TRIGGER ALL`)))
 	})
 	testkit.WantErr(t, testkit.Err(s.maintainCompilerInput(t.Context(), CompilerInputMaintenanceOptions{Action: "collect", Apply: true})), "collector ignored disabled FK barrier")
 }
@@ -306,9 +302,7 @@ func TestSeparatedInputConcurrentSharedFacts(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if _, err := s.GetPlatformCompilerInput(digest); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(s.GetPlatformCompilerInput(digest)))
 		}()
 	}
 	wg.Wait()
@@ -424,9 +418,7 @@ func TestSeparatedMaintenanceUsesOrdinaryDatabaseRole(t *testing.T) {
 	t.Cleanup(func() {
 		s.db.Exec(`RESET ROLE`)
 		s.db.Exec(`DROP OWNED BY ` + role)
-		if _, err := s.db.Exec(`DROP ROLE ` + role); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DROP ROLE `+role)))
 	})
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`GRANT USAGE ON SCHEMA public TO `+role+`; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO `+role+`; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO `+role)))
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {

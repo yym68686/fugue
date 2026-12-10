@@ -191,9 +191,7 @@ func TestManagerConcurrentCreateHasSingleWinner(t *testing.T) {
 func TestManagerSurfacesClientErrors(t *testing.T) {
 	t.Parallel()
 	manager := newTestManager(errorLeaseClient{}, "backup/run", "token")
-	if _, err := manager.TryAcquireOrRenew(context.Background(), time.Now()); !errors.Is(err, errTestLeaseClient) {
-		t.Fatalf("expected client error, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(manager.TryAcquireOrRenew(context.Background(), time.Now())), errTestLeaseClient, "expected client error")
 }
 
 func newTestManager(client Client, holder, token string) *Manager {

@@ -82,9 +82,7 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	password := postgresFixturePassword()
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE ROLE `+role+` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '`+password+`'; GRANT USAGE ON SCHEMA public TO `+role+`; GRANT SELECT ON fugue_platform_artifact_releases TO `+role)))
 	t.Cleanup(func() {
-		if _, err := s.db.Exec(`DROP OWNED BY ` + role + `; DROP ROLE ` + role); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DROP OWNED BY `+role+`; DROP ROLE `+role)))
 	})
 	u, _ := url.Parse(s.databaseURL)
 	u.User = url.UserPassword(roleName, password)

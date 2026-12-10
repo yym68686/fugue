@@ -181,11 +181,7 @@ func TestRetainValidDNSReadinessFactsAcrossTransientRefresh(t *testing.T) {
 	current := make([]dnsReadinessFact, 0, len(plan.Probes))
 	for _, requirement := range plan.Probes {
 		checked := now.Add(-5 * time.Second)
-		previous = append(previous, dnsReadinessFact{
-			ProbeID: requirement.ID,
-			Ready:   true,
-			Proof:   routeprobe.Proof{Digest: requirement.RouteDigest, Version: "serving", EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID, CheckedAt: checked, ValidUntil: now.Add(20 * time.Second), State: requirement.State},
-		})
+		previous = append(previous, dnsReadinessFact{ProbeID: requirement.ID, Ready: true, Proof: routeprobe.Proof{Digest: requirement.RouteDigest, Version: "serving", EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID, CheckedAt: checked, ValidUntil: now.Add(20 * time.Second), State: requirement.State}})
 		current = append(current, dnsReadinessFact{ProbeID: requirement.ID, Reason: "probe_unavailable"})
 	}
 	retained := retainValidDNSReadinessFacts(&plan, &policy, previous, current, now)
@@ -209,12 +205,7 @@ func TestRetainValidDNSReadinessFactsAcrossTransientRefresh(t *testing.T) {
 
 func TestDNSReadinessFailureSummaryContainsOnlyBoundedCodes(t *testing.T) {
 	plan, policy := readinessTestPlan()
-	facts := []dnsReadinessFact{
-		{ProbeID: plan.Probes[0].ID, Reason: "not_observed"},
-		{ProbeID: plan.Probes[1].ID, Reason: "probe_unavailable"},
-		{ProbeID: plan.Probes[2].ID, Reason: "traffic_release_mismatch"},
-		{ProbeID: plan.Probes[3].ID, Reason: "raw private upstream failure"},
-	}
+	facts := []dnsReadinessFact{{ProbeID: plan.Probes[0].ID, Reason: "not_observed"}, {ProbeID: plan.Probes[1].ID, Reason: "probe_unavailable"}, {ProbeID: plan.Probes[2].ID, Reason: "traffic_release_mismatch"}, {ProbeID: plan.Probes[3].ID, Reason: "raw private upstream failure"}}
 	got := dnsReadinessFailureSummary(&plan, &policy, facts, time.Now())
 	want := "invalid_or_expired=1,not_observed=1,probe_unavailable=1,record_quorum_unavailable=1,traffic_release_mismatch=1"
 	testkit.Requiref(t, got == want, "diagnostic codes are not bounded and deterministic: %q", got)
@@ -227,8 +218,7 @@ func TestDNSReadinessFailureSummaryExplainsRecordFailuresWithValidProbes(t *test
 			plan, policy := readinessTestPlan()
 			var facts []dnsReadinessFact
 			for _, p := range plan.Probes {
-				facts = append(facts, dnsReadinessFact{ProbeID: p.ID, Ready: true,
-					Proof: routeprobe.Proof{Digest: p.RouteDigest, Version: "serving", EdgeID: p.EdgeID, GroupID: p.EdgeGroupID, CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(20 * time.Second), State: p.State}})
+				facts = append(facts, dnsReadinessFact{ProbeID: p.ID, Ready: true, Proof: routeprobe.Proof{Digest: p.RouteDigest, Version: "serving", EdgeID: p.EdgeID, GroupID: p.EdgeGroupID, CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(20 * time.Second), State: p.State}})
 			}
 			want := "record_quorum_unavailable=1"
 			switch scenario {

@@ -65,9 +65,7 @@ func TestDNSRuntimeInputCutoverPreservesColdCheckpointRead(t *testing.T) {
 
 func TestSharedDNSPayloadDecodeKeepsStrictEmbeddedFields(t *testing.T) {
 	s, parent, candidate := sharedDNSPayloadFixture(t, 0)
-	if _, _, err := s.verifyDNSServingRelease(parent, candidate); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.verifyDNSServingRelease(parent, candidate)))
 	// The historical typed candidate decoder rejected unknown nested envelope
 	// fields. Reusing its result must retain that rejection after pure cache hits.
 	candidate.Artifact.Content["previous_traffic_publication"].(map[string]any)["route"].(map[string]any)["unknown_envelope_field"] = true
@@ -82,9 +80,7 @@ func TestSharedDNSPayloadDecodeRechecksEmbeddedTrust(t *testing.T) {
 	for _, change := range []string{"revoked", "cell signature", "previous signature", "previous declaration"} {
 		t.Run(change, func(t *testing.T) {
 			s, parent, candidate := sharedDNSPayloadFixture(t, 0)
-			if _, _, err := s.verifyDNSServingRelease(parent, candidate); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err2(s.verifyDNSServingRelease(parent, candidate)))
 			switch change {
 			case "revoked":
 				s.Config.BundleRevokedKeyIDs = []string{s.Config.BundleSigningKeyID}
@@ -121,15 +117,11 @@ func TestSameCallDNSReleaseValidationPreservesBinding(t *testing.T) {
 
 func BenchmarkDNSVerifiedPayloadDecode(b *testing.B) {
 	s, parent, candidate := sharedDNSPayloadFixture(b, 512)
-	if _, _, err := s.verifyDNSServingRelease(parent, candidate); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, testkit.Err2(s.verifyDNSServingRelease(parent, candidate)))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, _, err := s.verifyDNSServingRelease(parent, candidate); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, testkit.Err2(s.verifyDNSServingRelease(parent, candidate)))
 	}
 }
 

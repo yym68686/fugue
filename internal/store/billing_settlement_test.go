@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"testing"
 
 	"fugue/internal/model"
@@ -22,8 +21,6 @@ func TestPaymentReferenceCreditsExactlyOnce(t *testing.T) {
 		id    string
 		cents int64
 	}{{tenant.ID, 300}, {another.ID, 200}} {
-		if _, err := s.SettleTenantBilling(tc.id, tc.cents, "fixture", "provider:order-1"); !errors.Is(err, ErrConflict) {
-			t.Fatalf("conflicting settlement accepted: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(s.SettleTenantBilling(tc.id, tc.cents, "fixture", "provider:order-1")), ErrConflict, "conflicting settlement accepted")
 	}
 }

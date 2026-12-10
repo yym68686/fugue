@@ -33,9 +33,7 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 			if test.current == 0 {
 				zero := 0
 				stopped := testkit.Must(st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &zero}))(t)
-				if _, err := st.CompleteManagedOperation(stopped.ID, "", "fixture stopped after offline placement"); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(stopped.ID, "", "fixture stopped after offline placement")))
 			}
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &test.desired})
 			mustNoErr(t, err)

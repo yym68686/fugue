@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -23,9 +22,7 @@ func TestTrafficOverrideStoreCASAndSigningKeyRotation(t *testing.T) {
 	mustNoErr(t, err)
 	stored, err := s.PutTrafficOverrideCAS(candidate, 0)
 	testkit.Requiref(t, !(err != nil || stored.Generation != 1), "put override: %+v err=%v", stored, err)
-	if _, err := s.PutTrafficOverrideCAS(candidate, 0); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale create CAS must conflict: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.PutTrafficOverrideCAS(candidate, 0)), ErrConflict, "stale create CAS must conflict")
 	rotated, err := s.RotateTrafficOverrideSigningKeyring(keyring.Generation)
 	testkit.Requiref(t, !(err != nil || rotated.Generation != 2 || rotated.PreviousKeyID != keyring.CurrentKeyID || rotated.CurrentKeyID == keyring.CurrentKeyID), "rotate keyring: %+v err=%v", rotated.Status(), err)
 	mustNoErr(t, trafficoverride.VerifyWithKeyring(stored, rotated))

@@ -42,9 +42,7 @@ func TestManagedPostgresResizeExclusivelyBoundStandaloneService(t *testing.T) {
 	mutatePostgresResizeService(t, f, func(s *model.BackingService) { s.OwnerAppID = "" })
 	target := managedPostgresResizeTarget()
 	request := managedPostgresResizeOperation(f, target)
-	if _, _, err := f.store.CreateOperationWithResult(request); !errors.Is(err, ErrConflict) {
-		t.Fatalf("public resize contract allowed standalone database: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(f.store.CreateOperationWithResult(request)), ErrConflict, "public resize contract allowed standalone database")
 	request.RequestedByType = model.ActorTypeSystem
 	request.RequestedByID = ManagedPostgresAutoCPURequestActorPrefix + "/cluster-uid/system-id"
 	op, _ := testkit.Must2(f.store.CreateOperationWithResult(request))(t)
@@ -55,9 +53,7 @@ func TestManagedPostgresResizeExclusivelyBoundStandaloneService(t *testing.T) {
 	addPostgresResizeBinding(t, f)
 	target.CPUMilliCores = 300
 	request.DesiredSpec.Postgres.RuntimeResources = &target
-	if _, _, err := f.store.CreateOperationWithResult(request); !errors.Is(err, ErrConflict) {
-		t.Fatalf("shared standalone target accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(f.store.CreateOperationWithResult(request)), ErrConflict, "shared standalone target accepted")
 }
 
 func TestManagedPostgresCPULimitAutoResizeRequiresSystemActorAndOwner(t *testing.T) {
@@ -66,9 +62,7 @@ func TestManagedPostgresCPULimitAutoResizeRequiresSystemActorAndOwner(t *testing
 	target.CPULimitMilliCores = 400
 	request := managedPostgresResizeOperation(f, target)
 	request.RequestedByID = ManagedPostgresAutoCPULimitActorPrefix + "/identity-hash/200"
-	if _, _, err := f.store.CreateOperationWithResult(request); !errors.Is(err, ErrConflict) {
-		t.Fatalf("non-system actor resized the CPU limit: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(f.store.CreateOperationWithResult(request)), ErrConflict, "non-system actor resized the CPU limit")
 	request.RequestedByType = model.ActorTypeSystem
 	op, result, err := f.store.CreateOperationWithResult(request)
 	testkit.Requiref(t, !(err != nil || !result.Created), "authorized enrolled system operation was rejected: result=%+v err=%v", result, err)
@@ -77,9 +71,7 @@ func TestManagedPostgresCPULimitAutoResizeRequiresSystemActorAndOwner(t *testing
 	testkit.Requiref(t, !(err != nil || service.OwnerAppID != f.app.ID || *service.Spec.Postgres.RuntimeResources != target || *service.Spec.Postgres.Resources != f.bootstrap), "limit resize changed ownership/bootstrap or lost runtime target: service=%+v err=%v", service, err)
 	mutatePostgresResizeService(t, f, func(s *model.BackingService) { s.OwnerAppID = "" })
 	request.DesiredSpec.Postgres.RuntimeResources = &target
-	if _, _, err := f.store.CreateOperationWithResult(request); !errors.Is(err, ErrConflict) {
-		t.Fatalf("CPU limit automation accepted a non-owner database: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(f.store.CreateOperationWithResult(request)), ErrConflict, "CPU limit automation accepted a non-owner database")
 }
 
 func managedPostgresResizeOperation(f managedPostgresResizeFixture, target model.ResourceSpec) model.Operation {
@@ -105,9 +97,7 @@ func TestManagedPostgresMemoryResizeStandaloneRequiresSystemActorAndExclusiveBin
 	target.MemoryMebibytes = 384
 	request := managedPostgresResizeOperation(f, target)
 	request.RequestedByID = ManagedPostgresAutoMemoryRequestActorPrefix + "/identity-hash/512"
-	if _, _, err := f.store.CreateOperationWithResult(request); !errors.Is(err, ErrConflict) {
-		t.Fatalf("non-system actor resized standalone database: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(f.store.CreateOperationWithResult(request)), ErrConflict, "non-system actor resized standalone database")
 	request.RequestedByType = model.ActorTypeSystem
 	op, _, err := f.store.CreateOperationWithResult(request)
 	mustNoErr(t, err)
@@ -117,9 +107,7 @@ func TestManagedPostgresMemoryResizeStandaloneRequiresSystemActorAndExclusiveBin
 	addPostgresResizeBinding(t, f)
 	target.MemoryMebibytes = 320
 	request.DesiredSpec.Postgres.RuntimeResources = &target
-	if _, _, err := f.store.CreateOperationWithResult(request); !errors.Is(err, ErrConflict) {
-		t.Fatalf("shared database admitted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(f.store.CreateOperationWithResult(request)), ErrConflict, "shared database admitted")
 }
 
 func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {

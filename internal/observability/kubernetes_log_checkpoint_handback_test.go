@@ -111,9 +111,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	mustNoErr(t, err)
 	mustNoErr(t, errors.Join(store.ack(head), store.close()))
 	receiverAPI.updateErr = errors.New("retirement CAS interrupted")
-	if err := retire(); !errors.Is(err, receiverAPI.updateErr) {
-		t.Fatalf("did not report interrupted retirement: %v", err)
-	}
+	testkit.ErrIs(t, retire(), receiverAPI.updateErr, "did not report interrupted retirement")
 	receiverAPI.updateErr = nil
 	capsule, err := receiver.readStagedCohortSeed(returning)
 	mustNoErr(t, err)

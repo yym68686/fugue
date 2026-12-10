@@ -29,12 +29,8 @@ func TestCompilerInputPostgresBatchCountAndLateFailureRollback(t *testing.T) {
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, err)
 	t.Cleanup(func() {
-		if _, err := state.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest); err != nil {
-			t.Error(err)
-		}
-		if _, err := state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(state.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest)))
+		testkit.CheckNoErr(t, testkit.Err(state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest)))
 	})
 	mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 	var statements, chunks int

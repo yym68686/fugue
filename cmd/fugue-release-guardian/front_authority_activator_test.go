@@ -139,11 +139,7 @@ func TestFrontRestoreGenerationAcceptsOnlyExactRetryChain(t *testing.T) {
 	testkit.Require(t, frontTargetGenerationMatches(edgegroupfront.ActivationState{Generation: base + 1}, base, edgegroupfront.ActivationOperationRollback), "first restore generation was rejected")
 	retry := edgegroupfront.ActivationState{Generation: base + 3, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 2}
 	testkit.Require(t, frontTargetGenerationMatches(retry, base, edgegroupfront.ActivationOperationRollback), "exact compensated restore retry was rejected")
-	for name, state := range map[string]edgegroupfront.ActivationState{
-		"even target":  {Generation: base + 2, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 1},
-		"wrong link":   {Generation: base + 3, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 1},
-		"not rollback": {Generation: base + 3, Operation: edgegroupfront.ActivationOperationPromote},
-	} {
+	for name, state := range map[string]edgegroupfront.ActivationState{"even target": {Generation: base + 2, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 1}, "wrong link": {Generation: base + 3, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: base + 1}, "not rollback": {Generation: base + 3, Operation: edgegroupfront.ActivationOperationPromote}} {
 		t.Run(name, func(t *testing.T) {
 			testkit.Require(t, !frontTargetGenerationMatches(state, base, edgegroupfront.ActivationOperationRollback), "invalid restore retry generation was accepted")
 		})
@@ -161,9 +157,7 @@ func TestRollbackReplayBundleAcceptsOnlyMonotonicSignedPublication(t *testing.T)
 }
 
 func TestObservedFrontFromActivationPreservesRecoveryWitness(t *testing.T) {
-	state := edgegroupfront.ActivationState{GroupID: "edge-group-country-de", Generation: 136, ActiveSlot: "b",
-		BundleGeneration: "bundle.p42.r7", WorkerSourceCommit: strings.Repeat("1", 40),
-		WorkerImageDigest: "sha256:" + strings.Repeat("2", 64), Authority: edgegroupfront.ActivationAuthority}
+	state := edgegroupfront.ActivationState{GroupID: "edge-group-country-de", Generation: 136, ActiveSlot: "b", BundleGeneration: "bundle.p42.r7", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("2", 64), Authority: edgegroupfront.ActivationAuthority}
 	observed := observedFrontFromActivation(state)
 	testkit.Requiref(t, !(observed.Status != "recovery-witness" || observed.Generation != state.Generation || observed.ActiveSlot != state.ActiveSlot ||
 		observed.BundleGeneration != state.BundleGeneration || observed.WorkerSourceCommit != state.WorkerSourceCommit ||
@@ -173,8 +167,7 @@ func TestObservedFrontFromActivationPreservesRecoveryWitness(t *testing.T) {
 func TestAuthorityRuntimeRequiresExactWorkerAndFrontIdentity(t *testing.T) {
 	source := strings.Repeat("1", 40)
 	digest := "sha256:" + strings.Repeat("2", 64)
-	worker := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Annotations: map[string]string{"fugue.pro/source-commit": source}},
-		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true, ImageID: "ghcr.io/example/edge@" + digest}}}}
+	worker := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Annotations: map[string]string{"fugue.pro/source-commit": source}}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true, ImageID: "ghcr.io/example/edge@" + digest}}}}
 	workers := map[string]corev1.Pod{"node-a": worker}
 	cohort := releaseguardian.CandidateWorkerCohort{WorkerSourceSHA: source, WorkerImageDigest: digest}
 	fronts := map[string]observedFront{"node-a": {Generation: 12, ActiveSlot: "a", BundleGeneration: "bundle-a.p8.r1", WorkerSourceCommit: source, WorkerImageDigest: digest}}
@@ -194,18 +187,14 @@ func TestCompensatedCurrentRuntimeAcceptsOnlyExactRollbackChain(t *testing.T) {
 	source := strings.Repeat("1", 40)
 	digest := "sha256:" + strings.Repeat("2", 64)
 	bundle := "routes.p39713.r124"
-	worker := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Annotations: map[string]string{"fugue.pro/source-commit": source}},
-		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true, ImageID: "ghcr.io/example/edge@" + digest}}}}
+	worker := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Annotations: map[string]string{"fugue.pro/source-commit": source}}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true, ImageID: "ghcr.io/example/edge@" + digest}}}}
 	workers := map[string]corev1.Pod{"node-a": worker}
 	cohort := releaseguardian.CandidateWorkerCohort{WorkerSourceSHA: source, WorkerImageDigest: digest}
 	fronts := map[string]observedFront{"node-a": {Generation: 79, ActiveSlot: "a", BundleGeneration: bundle, WorkerSourceCommit: source, WorkerImageDigest: digest}}
-	state := edgegroupfront.ActivationState{Schema: edgegroupfront.ActivationStateSchemaV1, GroupID: group, Generation: 79,
-		ActiveSlot: "a", BundleGeneration: bundle, WorkerSourceCommit: source, WorkerImageDigest: digest,
-		Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: 78}
+	state := edgegroupfront.ActivationState{Schema: edgegroupfront.ActivationStateSchemaV1, GroupID: group, Generation: 79, ActiveSlot: "a", BundleGeneration: bundle, WorkerSourceCommit: source, WorkerImageDigest: digest, Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: 78}
 	raw := testkit.Must(json.Marshal(state))(t)
 	activator := &frontAuthorityActivator{executor: activationFixtureExecutor{raw: raw}, config: frontAuthorityConfig{GroupID: group, Namespace: "fugue-system"}}
-	testkit.Require(t, activator.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA,
-		source, digest, 29, bundle), "production compensation chain 29 -> 79 was rejected")
+	testkit.Require(t, activator.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA, source, digest, 29, bundle), "production compensation chain 29 -> 79 was rejected")
 	for name, mutate := range map[string]func(*edgegroupfront.ActivationState){
 		"odd generation": func(value *edgegroupfront.ActivationState) { value.Generation = 78; value.RollbackOfGeneration = 77 },
 		"broken link":    func(value *edgegroupfront.ActivationState) { value.RollbackOfGeneration = 77 },
@@ -221,8 +210,7 @@ func TestCompensatedCurrentRuntimeAcceptsOnlyExactRollbackChain(t *testing.T) {
 			testkit.Require(t, marshalErr == nil, marshalErr)
 			candidate := *activator
 			candidate.executor = activationFixtureExecutor{raw: changedRaw}
-			testkit.Require(t, !candidate.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA,
-				source, digest, 29, bundle), "invalid compensation chain was accepted")
+			testkit.Require(t, !candidate.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA, source, digest, 29, bundle), "invalid compensation chain was accepted")
 		})
 	}
 }

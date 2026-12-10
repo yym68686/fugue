@@ -101,9 +101,7 @@ func TestPostgresAppMailStandbyResumesSeedingAndRefusesMissingTrigger(t *testing
 	if ctl, err := first.PrepareAppMailReconciliation(ctx); err != nil || ctl.Seeded || ctl.Owner != "api" {
 		t.Fatalf("first standby page: %+v %v", ctl, err)
 	}
-	if _, err := first.GetAppMailReconciliation(ctx, "app-101"); !errors.Is(err, storecontract.ErrNotFound) {
-		t.Fatalf("seed escaped the page bound: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(first.GetAppMailReconciliation(ctx, "app-101")), storecontract.ErrNotFound, "seed escaped the page bound")
 	testkit.NoErr(t, first.db.Close())
 	restarted := newRepositoryFixture(t, path)
 	if ctl, err := restarted.PrepareAppMailReconciliation(ctx); err != nil || !ctl.Seeded || ctl.Owner != "api" {
@@ -291,9 +289,7 @@ func TestPostgresAppMailReconciliationSeedAndIntentRollback(t *testing.T) {
 		}
 	}
 	seed("", "a")
-	if _, err := s.GetAppMailReconciliation(ctx, "b"); !errors.Is(err, storecontract.ErrNotFound) {
-		t.Fatalf("unbounded seed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.GetAppMailReconciliation(ctx, "b")), storecontract.ErrNotFound, "unbounded seed")
 	seed("a", "b")
 	seed("b", "")
 	tx, err := s.db.BeginTx(ctx, nil)

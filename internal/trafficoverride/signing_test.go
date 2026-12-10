@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
-	"errors"
 	"testing"
 	"time"
 
@@ -27,9 +26,7 @@ func TestTrafficOverrideSignatureRejectsTamperingAndAcceptsPreviousKey(t *testin
 	testkit.NoErr(t, Verify(signed, publicKey1, "traffic-override-key-1"))
 	tampered := signed
 	tampered.Answers = []string{"192.0.2.11"}
-	if err := Verify(tampered, publicKey1, "traffic-override-key-1"); !errors.Is(err, ErrInvalidSignature) {
-		t.Fatalf("tampered override must fail verification: %v", err)
-	}
+	testkit.ErrIs(t, Verify(tampered, publicKey1, "traffic-override-key-1"), ErrInvalidSignature, "tampered override must fail verification")
 	keyring := model.TrafficOverrideSigningKeyring{CurrentKeyID: "traffic-override-key-2", CurrentPrivateKey: privateKey2, CurrentPublicKey: publicKey2, PreviousKeyID: "traffic-override-key-1", PreviousPrivateKey: privateKey1, PreviousPublicKey: publicKey1}
 	testkit.NoErr(t, VerifyWithKeyring(signed, keyring), "previous key should verify during rotation")
 }

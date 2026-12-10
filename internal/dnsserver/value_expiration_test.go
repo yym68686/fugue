@@ -80,10 +80,7 @@ func TestAddressLeasesExpireAfterSignedLKGReload(t *testing.T) {
 	const key = "synthetic-address-lease-key"
 	cfg := config.DNSConfig{Zone: "lease.example.test", TTL: 60, DNSNodeID: "test-node", CachePath: filepath.Join(t.TempDir(), "cache.json"), AutonomyWALPath: filepath.Join(t.TempDir(), "facts.jsonl"), BundleSigningKey: key, BundleSigningKeyID: "key", MaxStale: time.Hour}
 	s := NewService(cfg, log.New(io.Discard, "", 0))
-	records := []model.EdgeDNSRecord{
-		{Name: "app.lease.example.test", Type: "A", Values: []string{"93.184.216.34"}, TTL: 60, ValueExpirations: map[string]time.Time{"93.184.216.34": now.Add(-time.Second)}},
-		{Name: "app.lease.example.test", Type: "AAAA", Values: []string{"2606:4700:4700::1111"}, TTL: 60, ValueExpirations: map[string]time.Time{"2606:4700:4700::1111": now.Add(-time.Second)}},
-	}
+	records := []model.EdgeDNSRecord{{Name: "app.lease.example.test", Type: "A", Values: []string{"93.184.216.34"}, TTL: 60, ValueExpirations: map[string]time.Time{"93.184.216.34": now.Add(-time.Second)}}, {Name: "app.lease.example.test", Type: "AAAA", Values: []string{"2606:4700:4700::1111"}, TTL: 60, ValueExpirations: map[string]time.Time{"2606:4700:4700::1111": now.Add(-time.Second)}}}
 	for _, record := range records {
 		live := rrForEdgeDNSRecordAt(record, record.Name, now.Add(-11*time.Second))
 		testkit.Require(t, !(len(live) != 1 || live[0].Header().Ttl != 10), "address lease was not applied", live)

@@ -131,9 +131,7 @@ func nodeWorkerRehearsalStore(t *testing.T, ctx context.Context, fallbackNamespa
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if err := namespaces.Delete(cleanup, ns, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &created.UID}}); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, namespaces.Delete(cleanup, ns, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &created.UID}}))
 		})
 	} else {
 		f := fake.NewSimpleClientset()

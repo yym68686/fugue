@@ -67,12 +67,7 @@ func TestDNSConsumerTopologyUsesPhysicalProcessWithoutInventingHealth(t *testing
 }
 
 func TestDNSConsumerTopologyRejectsAmbiguousOwnership(t *testing.T) {
-	for _, nodes := range [][]model.DNSNode{
-		{{ID: ""}},
-		{{ID: "zone", PhysicalNodeID: "a"}, {ID: "zone", PhysicalNodeID: "b"}},
-		{{ID: "a", EdgeGroupID: "group-a"}, {ID: "zone", PhysicalNodeID: "a", EdgeGroupID: "group-b"}},
-		{{ID: "a", PhysicalNodeID: "b"}, {ID: "zone", PhysicalNodeID: "a"}},
-	} {
+	for _, nodes := range [][]model.DNSNode{{{ID: ""}}, {{ID: "zone", PhysicalNodeID: "a"}, {ID: "zone", PhysicalNodeID: "b"}}, {{ID: "a", EdgeGroupID: "group-a"}, {ID: "zone", PhysicalNodeID: "a", EdgeGroupID: "group-b"}}, {{ID: "a", PhysicalNodeID: "b"}, {ID: "zone", PhysicalNodeID: "a"}}} {
 		req := ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Generation: "dns-generation", Topology: ExpectedConsumerTopology{DNSNodes: nodes}}
 		testkit.WantErr(t, testkit.Err(BuildExpectedConsumerSet(req)), "ambiguous physical DNS identity accepted")
 		projected := ProjectExpectedConsumerSetToTopology(model.PlatformExpectedConsumerSet{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, RequiresConsumers: true}, req.Topology)

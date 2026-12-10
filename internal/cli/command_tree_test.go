@@ -140,59 +140,15 @@ func TestInvestigationHelpDocsDescribeNewWorkflows(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{
-			name: "workflow group",
-			args: []string{"workflow", "--help"},
-			want: []string{"Run declarative HTTP investigation workflows with step-to-step extraction, per-step timing, and stable machine-readable output.", "fugue workflow run ./signup.yaml --json", "./workflow-result.json"},
-		},
-		{
-			name: "workflow run",
-			args: []string{"workflow", "run", "--help"},
-			want: []string{
-				"Execute one YAML or JSON workflow file and emit request summaries, response summaries, extracted variables, status checks, and failure classification for every step.",
-				"fugue workflow run ./signup.yaml --output-file ./signup-run.json",
-				"--confirm-raw-output",
-			},
-		},
-		{
-			name: "logs group",
-			args: []string{"logs", "--help"},
-			want: []string{"Collect correlated investigation evidence without dropping into separate runtime, builder, or control-plane log tools.", "fugue logs collect my-app --request-id req_123 --since 30m --json", "./evidence.json"},
-		},
-		{
-			name: "logs collect",
-			args: []string{"logs", "collect", "--help"},
-			want: []string{
-				"Collect workload, build, and control-plane log fragments plus an app/operation timeline into one correlated evidence document.",
-				"--workflow-file",
-				"fugue logs collect my-app --operation op_deploy_123 --workflow-file ./signup.yaml --output-file ./evidence.json",
-			},
-		},
-		{
-			name: "logs query",
-			args: []string{"logs", "query", "--help"},
-			want: []string{"Query runtime log entries through the app runtime log stream and normalize them into stable machine-readable fields.", "--request-id", "fugue logs query my-app --request-id req_123 --since 30m --json"},
-		},
+		{name: "workflow group", args: []string{"workflow", "--help"}, want: []string{"Run declarative HTTP investigation workflows with step-to-step extraction, per-step timing, and stable machine-readable output.", "fugue workflow run ./signup.yaml --json", "./workflow-result.json"}},
+		{name: "workflow run", args: []string{"workflow", "run", "--help"}, want: []string{"Execute one YAML or JSON workflow file and emit request summaries, response summaries, extracted variables, status checks, and failure classification for every step.", "fugue workflow run ./signup.yaml --output-file ./signup-run.json", "--confirm-raw-output"}},
+		{name: "logs group", args: []string{"logs", "--help"}, want: []string{"Collect correlated investigation evidence without dropping into separate runtime, builder, or control-plane log tools.", "fugue logs collect my-app --request-id req_123 --since 30m --json", "./evidence.json"}},
+		{name: "logs collect", args: []string{"logs", "collect", "--help"}, want: []string{"Collect workload, build, and control-plane log fragments plus an app/operation timeline into one correlated evidence document.", "--workflow-file", "fugue logs collect my-app --operation op_deploy_123 --workflow-file ./signup.yaml --output-file ./evidence.json"}},
+		{name: "logs query", args: []string{"logs", "query", "--help"}, want: []string{"Query runtime log entries through the app runtime log stream and normalize them into stable machine-readable fields.", "--request-id", "fugue logs query my-app --request-id req_123 --since 30m --json"}},
 		{name: "debug group", args: []string{"debug", "--help"}, want: []string{"Export shareable investigation bundles and bundle-friendly evidence manifests.", "fugue debug bundle my-app --request-id req_123 --archive ./bundle.zip --json"}},
-		{
-			name: "debug bundle",
-			args: []string{"debug", "bundle", "--help"},
-			want: []string{"Create a single zip archive that contains the collected evidence JSON, timeline, snapshots, warnings, and per-source log files for one app investigation.", "--archive", "./bundle-manifest.json"},
-		},
-		{
-			name: "diagnose group",
-			args: []string{"diagnose", "--help"},
-			want: []string{"Run higher-level troubleshooting workflows that combine multiple low-level probes into one diagnosis.", "fugue diagnose timing -- app overview my-app", "fugue diagnose fs my-app --path /workspace/data --json"},
-		},
-		{
-			name: "diagnose fs",
-			args: []string{"diagnose", "fs", "--help"},
-			want: []string{
-				"Diagnose app filesystem failures by combining app phase, runtime pod selection, container readiness, raw exec errors, recent events, and related log evidence into one report.",
-				"--path",
-				"fugue diagnose fs my-app --source persistent --path data --json",
-			},
-		},
+		{name: "debug bundle", args: []string{"debug", "bundle", "--help"}, want: []string{"Create a single zip archive that contains the collected evidence JSON, timeline, snapshots, warnings, and per-source log files for one app investigation.", "--archive", "./bundle-manifest.json"}},
+		{name: "diagnose group", args: []string{"diagnose", "--help"}, want: []string{"Run higher-level troubleshooting workflows that combine multiple low-level probes into one diagnosis.", "fugue diagnose timing -- app overview my-app", "fugue diagnose fs my-app --path /workspace/data --json"}},
+		{name: "diagnose fs", args: []string{"diagnose", "fs", "--help"}, want: []string{"Diagnose app filesystem failures by combining app phase, runtime pod selection, container readiness, raw exec errors, recent events, and related log evidence into one report.", "--path", "fugue diagnose fs my-app --source persistent --path data --json"}},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -216,30 +172,10 @@ func TestProjectMoveHelpDocsDescribeNewWorkflows(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{
-			name: "app move-project",
-			args: []string{"app", "move-project", "--help"},
-			want: []string{"Move an app's project ownership without changing its runtime.", "App-owned backing services, including app-managed postgres,", "fugue app move-project dataocean --to dataocean --create-project --dry-run"},
-		},
-		{
-			name: "service move-project",
-			args: []string{"service", "move-project", "--help"},
-			want: []string{"Move an independently-managed backing service's project ownership without", "App-owned services normally move through \"fugue app move-project\"", "fugue service move-project shared-db --to analytics --dry-run"},
-		},
-		{
-			name: "project split",
-			args: []string{"project", "split", "--help"},
-			want: []string{
-				"Move selected apps from one source project into target projects in one",
-				"move with each app by default; independently-created bound services",
-				"fugue project split default --app dataocean=dataocean --app cerebr-snapshot-share=cerebr-snapshot-share --create-projects --confirm",
-			},
-		},
-		{
-			name: "project split plan",
-			args: []string{"project", "split", "plan", "--help"},
-			want: []string{"Preview the apps, backing services, binding rewrites, created projects,", "fugue project split plan default --app api=backend --include-bound-services --on-conflict rename"},
-		},
+		{name: "app move-project", args: []string{"app", "move-project", "--help"}, want: []string{"Move an app's project ownership without changing its runtime.", "App-owned backing services, including app-managed postgres,", "fugue app move-project dataocean --to dataocean --create-project --dry-run"}},
+		{name: "service move-project", args: []string{"service", "move-project", "--help"}, want: []string{"Move an independently-managed backing service's project ownership without", "App-owned services normally move through \"fugue app move-project\"", "fugue service move-project shared-db --to analytics --dry-run"}},
+		{name: "project split", args: []string{"project", "split", "--help"}, want: []string{"Move selected apps from one source project into target projects in one", "move with each app by default; independently-created bound services", "fugue project split default --app dataocean=dataocean --app cerebr-snapshot-share=cerebr-snapshot-share --create-projects --confirm"}},
+		{name: "project split plan", args: []string{"project", "split", "plan", "--help"}, want: []string{"Preview the apps, backing services, binding rewrites, created projects,", "fugue project split plan default --app api=backend --include-bound-services --on-conflict rename"}},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -577,20 +513,7 @@ func TestAdminArtifactVerifyLKGSubmitsExplicitEvidence(t *testing.T) {
 	defer server.Close()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "artifact", "verify-lkg", "release_123",
-		"--fencing-token", "9",
-		"--reason", "verified after canary",
-		"--consumer-convergence",
-		"--local-probe",
-		"--platform-evidence",
-		"--watch-window",
-		"--baseline-monotonic",
-		"--database-rollback-compatible",
-		"--evidence-ref", "probe:123",
-	}, &stdout, &stderr)
+	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "artifact", "verify-lkg", "release_123", "--fencing-token", "9", "--reason", "verified after canary", "--consumer-convergence", "--local-probe", "--platform-evidence", "--watch-window", "--baseline-monotonic", "--database-rollback-compatible", "--evidence-ref", "probe:123"}, &stdout, &stderr)
 	mustNoErr(t, err)
 	testkit.Requiref(t, len(requests) == 1, "expected one legacy verification request, got %+v", requests)
 	request := requests[0]
@@ -655,10 +578,7 @@ func TestAdminArtifactCreateReadsJSONContentFile(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "artifact", "create", "--kind", "edge_route_bundle", "--scope", "edge:test", "--generation", "routes_123", "--file", contentPath}, &stdout, &stderr))
-	testkit.Requiref(t, !(request.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle ||
-		request.Scope.Key != "edge:test" ||
-		request.Generation != "routes_123" ||
-		request.Content["routes"] == nil), "unexpected artifact create request: %+v", request)
+	testkit.Requiref(t, !(request.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle || request.Scope.Key != "edge:test" || request.Generation != "routes_123" || request.Content["routes"] == nil), "unexpected artifact create request: %+v", request)
 	if out := stdout.String(); !strings.Contains(out, "artifact_123") || !strings.Contains(out, "routes_123") {
 		t.Fatalf("expected artifact output, got %q", out)
 	}
@@ -719,17 +639,7 @@ func TestRunAppNetworkSetResolvesPeerAppNames(t *testing.T) {
 	defer server.Close()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "network", "set", "demo",
-		"--mode", "internal",
-		"--egress-preset", "public-client",
-		"--egress-dns", "off",
-		"--egress-allow-backing-services", "on",
-		"--egress-allow-app", "api:443",
-		"--wait=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "network", "set", "demo", "--mode", "internal", "--egress-preset", "public-client", "--egress-dns", "off", "--egress-allow-backing-services", "on", "--egress-allow-app", "api:443", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody.Spec.NetworkMode == model.AppNetworkModeInternal, "expected internal network mode, got %q", gotBody.Spec.NetworkMode)
 	if gotBody.Spec.NetworkPolicy == nil || gotBody.Spec.NetworkPolicy.Egress == nil {
 		t.Fatalf("expected egress policy, got %+v", gotBody.Spec.NetworkPolicy)
@@ -818,17 +728,7 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 	defer server.Close()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "storage", "set", "demo",
-		"--mode", "movable_rwo",
-		"--size", "20Gi",
-		"--class", "fast",
-		"--mount", "/data",
-		"--mount-file", "/app/settings.yaml=" + settingsPath,
-		"--wait=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "storage", "set", "demo", "--mode", "movable_rwo", "--size", "20Gi", "--class", "fast", "--mount", "/data", "--mount-file", "/app/settings.yaml=" + settingsPath, "--wait=false"}, &stdout, &stderr))
 	if gotBody.Spec.Workspace != nil {
 		t.Fatalf("expected workspace to be cleared, got %+v", gotBody.Spec.Workspace)
 	}
@@ -1041,9 +941,7 @@ func TestRunProjectMoveBlocksOnServicePreflightBeforeMutations(t *testing.T) {
 	testkit.Requiref(t, !(!result.Blocked || len(result.SkippedServices) != 1 || !strings.Contains(result.SkippedServices[0].Reason, "target runtime lacks a database node")), "expected blocked service preflight, got %+v", result)
 	stdout.Reset()
 	stderr.Reset()
-	if err := runWithStreams(args, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "target runtime lacks a database node") {
-		t.Fatalf("expected project move to stop on service preflight, got %v", err)
-	}
+	testkit.ErrContains(t, runWithStreams(args, &stdout, &stderr), "target runtime lacks a database node", "expected project move to stop on service preflight")
 	testkit.Requiref(t, mutations == 0, "submitted %d mutations before a blocked preflight", mutations)
 }
 
@@ -1750,19 +1648,7 @@ func TestRunDeployInspectGitHubOwnerRepoUsesParentFlags(t *testing.T) {
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "inspect", "example/demo", "--branch", "main", "--private", "--repo-token", "secret"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotRequest.RepoURL != "https://github.com/example/demo" || gotRequest.Branch != "main" || gotRequest.RepoVisibility != "private" || gotRequest.RepoAuthToken != "secret"), "unexpected inspect github request %+v", gotRequest)
 	out := stdout.String()
-	for _, want := range []string{
-		"source=github",
-		"repo_url=https://github.com/example/demo",
-		"topology=fugue_manifest",
-		"topology_path=fugue.yaml",
-		"domain_count=1",
-		"entrypoint_count=1",
-		"route_count=1",
-		"[domains]",
-		"prod.example.com",
-		"[entrypoints]",
-		"/api",
-	} {
+	for _, want := range []string{"source=github", "repo_url=https://github.com/example/demo", "topology=fugue_manifest", "topology_path=fugue.yaml", "domain_count=1", "entrypoint_count=1", "route_count=1", "[domains]", "prod.example.com", "[entrypoints]", "/api"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
@@ -1797,16 +1683,7 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 	defer server.Close()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"deploy", "github", "example/demo",
-		"--idempotency-key", "import-123",
-		"--seed-file", "web:/workspace/seed.sql=" + seedPath,
-		"--service-env-file", "gateway=" + gatewayEnvPath,
-		"--service-env-file", "runtime=" + runtimeEnvPath,
-		"--wait=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "github", "example/demo", "--idempotency-key", "import-123", "--seed-file", "web:/workspace/seed.sql=" + seedPath, "--service-env-file", "gateway=" + gatewayEnvPath, "--service-env-file", "runtime=" + runtimeEnvPath, "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotRequest.IdempotencyKey == "import-123", "expected idempotency key import-123, got %+v", gotRequest)
 	testkit.Requiref(t, len(gotRequest.PersistentStorageSeedFiles) == 1, "expected one seed file override, got %+v", gotRequest.PersistentStorageSeedFiles)
 	testkit.Requiref(t, !(gotRequest.PersistentStorageSeedFiles[0].Service != "web" || gotRequest.PersistentStorageSeedFiles[0].Path != "/workspace/seed.sql"), "unexpected seed file override %+v", gotRequest.PersistentStorageSeedFiles[0])
@@ -2174,22 +2051,7 @@ func TestRunAppBuildLogsShowsArtifactStages(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		"summary=import build completed",
-		"service=runtime",
-		"managed_image_ref=registry.example.com/demo-managed:sha256",
-		"runtime_image_ref=registry.example.com/demo-runtime:sha256",
-		"registry_image_status=available",
-		"deploy_operation_id=op_deploy",
-		"deploy_status=completed",
-		"stages",
-		"build",
-		"push",
-		"publish",
-		"deploy",
-		"runtime",
-		"1/1 pods ready",
-	} {
+	for _, want := range []string{"summary=import build completed", "service=runtime", "managed_image_ref=registry.example.com/demo-managed:sha256", "runtime_image_ref=registry.example.com/demo-runtime:sha256", "registry_image_status=available", "deploy_operation_id=op_deploy", "deploy_status=completed", "stages", "build", "push", "publish", "deploy", "runtime", "1/1 pods ready"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
@@ -2274,13 +2136,7 @@ func TestRunAppBuildLogsFallsBackToArtifactContextWhenJobNameMissing(t *testing.
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		"job_name=\n",
-		`summary=build op_import queued deploy op_deploy, but managed image "registry.example.com/demo-managed:sha256" is missing from registry inventory`,
-		"build_message=import build completed",
-		"latest_pod_group=ReplicaSet/demo-9f8d7c6b5",
-		"pod_issue=pod demo-9f8d7c6b5-abc12 container demo ErrImagePull: manifest unknown",
-	} {
+	for _, want := range []string{"job_name=\n", `summary=build op_import queued deploy op_deploy, but managed image "registry.example.com/demo-managed:sha256" is missing from registry inventory`, "build_message=import build completed", "latest_pod_group=ReplicaSet/demo-9f8d7c6b5", "pod_issue=pod demo-9f8d7c6b5-abc12 container demo ErrImagePull: manifest unknown"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
@@ -2972,27 +2828,8 @@ func TestRunAppLogsQueryBuildsStructuredSQL(t *testing.T) {
 	defer server.Close()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "logs", "table", "demo",
-		"--table", "gateway_request_logs",
-		"--since", "2026-04-15T00:00:00Z",
-		"--until", "2026-04-15T02:00:00Z",
-		"--match", "status=500",
-		"--contains", "path=/admin",
-		"--column", "created_at",
-		"--column", "status",
-		"--limit", "50",
-	}, &stdout, &stderr))
-	for _, want := range []string{
-		`from "gateway_request_logs"`,
-		`"created_at" >= '2026-04-15T00:00:00Z'::timestamptz`,
-		`"created_at" <= '2026-04-15T02:00:00Z'::timestamptz`,
-		`"status" = '500'`,
-		`"path"::text ILIKE '%/admin%'`,
-		`order by "created_at" DESC limit 50`,
-	} {
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "table", "demo", "--table", "gateway_request_logs", "--since", "2026-04-15T00:00:00Z", "--until", "2026-04-15T02:00:00Z", "--match", "status=500", "--contains", "path=/admin", "--column", "created_at", "--column", "status", "--limit", "50"}, &stdout, &stderr))
+	for _, want := range []string{`from "gateway_request_logs"`, `"created_at" >= '2026-04-15T00:00:00Z'::timestamptz`, `"created_at" <= '2026-04-15T02:00:00Z'::timestamptz`, `"status" = '500'`, `"path"::text ILIKE '%/admin%'`, `order by "created_at" DESC limit 50`} {
 		testkit.Requiref(t, strings.Contains(gotBody.SQL, want), "expected generated SQL to contain %q, got %q", want, gotBody.SQL)
 	}
 	testkit.Requiref(t, !(gotBody.MaxRows != 50 || gotBody.TimeoutMS <= 0), "expected limit/timeout to be forwarded, got %+v", gotBody)
@@ -3499,15 +3336,7 @@ func TestRunAppOverviewRedactsSecretsByDefault(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		`"repo_auth_token": "[redacted]"`,
-		`"DB_PASSWORD": "[redacted]"`,
-		`"content": "[redacted]"`,
-		`"seed_content": "[redacted]"`,
-		`"password": "[redacted]"`,
-		`"DATABASE_URL": "[redacted]"`,
-		`"OP_SECRET": "[redacted]"`,
-	} {
+	for _, want := range []string{`"repo_auth_token": "[redacted]"`, `"DB_PASSWORD": "[redacted]"`, `"content": "[redacted]"`, `"seed_content": "[redacted]"`, `"password": "[redacted]"`, `"DATABASE_URL": "[redacted]"`, `"OP_SECRET": "[redacted]"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected redacted overview output to contain %q, got %q", want, out)
 	}
 	for _, secret := range []string{"repo-token-123", "db-secret-123", "TOKEN=runtime-secret", "seed-secret-123", "service-password-123", "postgres://demo:binding-secret-123@db", "operation-secret-123"} {
@@ -3523,15 +3352,7 @@ func TestRunAppOverviewShowSecretsOptIn(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo", "--show-secrets", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, secret := range []string{
-		`"repo_auth_token": "repo-token-123"`,
-		`"DB_PASSWORD": "db-secret-123"`,
-		`"content": "TOKEN=runtime-secret\n"`,
-		`"seed_content": "seed-secret-123"`,
-		`"password": "service-password-123"`,
-		`"DATABASE_URL": "postgres://demo:binding-secret-123@db"`,
-		`"OP_SECRET": "operation-secret-123"`,
-	} {
+	for _, secret := range []string{`"repo_auth_token": "repo-token-123"`, `"DB_PASSWORD": "db-secret-123"`, `"content": "TOKEN=runtime-secret\n"`, `"seed_content": "seed-secret-123"`, `"password": "service-password-123"`, `"DATABASE_URL": "postgres://demo:binding-secret-123@db"`, `"OP_SECRET": "operation-secret-123"`} {
 		testkit.Requiref(t, strings.Contains(out, secret), "expected overview output to contain %q, got %q", secret, out)
 	}
 }
@@ -3544,13 +3365,7 @@ func TestRunAppSourceShowRedactsSecretsByDefault(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "source", "show", "demo", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		`"repo_auth_token": "[redacted]"`,
-		`"DB_PASSWORD": "[redacted]"`,
-		`"content": "[redacted]"`,
-		`"seed_content": "[redacted]"`,
-		`"password": "[redacted]"`,
-	} {
+	for _, want := range []string{`"repo_auth_token": "[redacted]"`, `"DB_PASSWORD": "[redacted]"`, `"content": "[redacted]"`, `"seed_content": "[redacted]"`, `"password": "[redacted]"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected redacted source output to contain %q, got %q", want, out)
 	}
 	for _, secret := range []string{"repo-token-123", "db-secret-123", "TOKEN=runtime-secret", "seed-secret-123", "service-password-123"} {
@@ -3796,19 +3611,7 @@ func TestRunAdminClusterStatusShowsDeployWorkflow(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "status"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		"deploy_workflow_repository=acme/fugue",
-		"deploy_workflow=ci.yml",
-		"deploy_workflow_status=completed",
-		"deploy_workflow_run_number=42",
-		"deploy_workflow_head_sha=deadbeef",
-		"live_version=deadbeef",
-		"[warnings]",
-		"fugue-shared-workspace-provisioner",
-		"Unschedulable",
-		"LIVE_TAGS",
-		"ghcr.io/acme/fugue-api:deadbeef",
-	} {
+	for _, want := range []string{"deploy_workflow_repository=acme/fugue", "deploy_workflow=ci.yml", "deploy_workflow_status=completed", "deploy_workflow_run_number=42", "deploy_workflow_head_sha=deadbeef", "live_version=deadbeef", "[warnings]", "fugue-shared-workspace-provisioner", "Unschedulable", "LIVE_TAGS", "ghcr.io/acme/fugue-api:deadbeef"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
@@ -3899,18 +3702,7 @@ func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
 	defer server.Close()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "cluster", "exec",
-		"--namespace", "kube-system",
-		"--pod", "coredns-abc",
-		"--retries", "4",
-		"--retry-delay", "500ms",
-		"--timeout", "2m",
-		"--",
-		"cat", "/etc/resolv.conf",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "exec", "--namespace", "kube-system", "--pod", "coredns-abc", "--retries", "4", "--retry-delay", "500ms", "--timeout", "2m", "--", "cat", "/etc/resolv.conf"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody.Namespace != "kube-system" || gotBody.Pod != "coredns-abc"), "unexpected exec target %+v", gotBody)
 	testkit.Requiref(t, !(gotBody.Retries != 4 || gotBody.RetryDelayMS != 500 || gotBody.TimeoutMS != 120000), "expected retry fields to be forwarded, got %+v", gotBody)
 	testkit.Equal(t, strings.TrimSpace(stdout.String()), "10.43.0.10", "unexpected exec stdout")

@@ -45,9 +45,7 @@ func TestBackupRetryCreationFencesConcurrentAndStaleWorkers(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || len(runs) != 1), "pending retry inventory: %v %+v", err, runs)
 	succeeded := model.BackupRunStatusSucceeded
 	testkit.NoErr(t, testkit.Err(s.UpdateBackupRun(runs[0].ID, BackupRunUpdate{Status: &succeeded})))
-	if _, err := s.CreateBackupRetryRun(retry, failed.ID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale worker retried after newer success: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.CreateBackupRetryRun(retry, failed.ID)), ErrConflict, "stale worker retried after newer success")
 }
 
 func TestPGBackupRetryRejectsSupersededFailureUnderPolicyLock(t *testing.T) {

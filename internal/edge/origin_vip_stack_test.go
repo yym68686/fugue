@@ -42,15 +42,8 @@ func TestOriginVIPColdStartRejectsReusedAddress(t *testing.T) {
 	route := vipTestRoute(ip, 8080, now)
 	lease := route.Upstreams[0].OriginBinding
 	lease.ServiceUID, lease.ValidUntil = uid, until
-	if _, _, err := originbinding.Target(route, route.Upstreams[0], vipTestConfig().OriginClusterID, now); err != nil {
-		t.Fatalf("old grant must be valid when the Worker caches it: %v", err)
-	}
-	worker, _, _ := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{
-		Hostname: route.Hostname, RouteKind: model.EdgeRouteKindPlatformDomain,
-		TenantID: route.TenantID, AppID: route.AppID, RuntimeID: route.RuntimeID,
-		UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope,
-		UpstreamURL: route.UpstreamURL, Upstreams: route.Upstreams, ServicePort: lease.Port,
-	}, func(s *Service) {
+	testkit.NoErr(t, testkit.Err2(originbinding.Target(route, route.Upstreams[0], vipTestConfig().OriginClusterID, now)), "old grant must be valid when the Worker caches it")
+	worker, _, _ := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{Hostname: route.Hostname, RouteKind: model.EdgeRouteKindPlatformDomain, TenantID: route.TenantID, AppID: route.AppID, RuntimeID: route.RuntimeID, UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope, UpstreamURL: route.UpstreamURL, Upstreams: route.Upstreams, ServicePort: lease.Port}, func(s *Service) {
 		direct := vipTestConfig()
 		s.RouteBundleSource.OriginBindingMode = direct.OriginBindingMode
 		s.RouteBundleSource.OriginClusterID = direct.OriginClusterID
@@ -60,8 +53,7 @@ func TestOriginVIPColdStartRejectsReusedAddress(t *testing.T) {
 		s.Config.CachePath = cachePath
 	})
 	before, ok := worker.Bundle()
-	testkit.Require(t, !(!ok || len(before.Routes) != 1 || len(before.Routes[0].Upstreams) != 1 || before.Routes[0].Upstreams[0].OriginBinding == nil ||
-		!before.Routes[0].Upstreams[0].OriginBinding.ValidUntil.Equal(until)), "the signed publication omitted the reserved origin lease")
+	testkit.Require(t, !(!ok || len(before.Routes) != 1 || len(before.Routes[0].Upstreams) != 1 || before.Routes[0].Upstreams[0].OriginBinding == nil || !before.Routes[0].Upstreams[0].OriginBinding.ValidUntil.Equal(until)), "the signed publication omitted the reserved origin lease")
 	mustNoErr(t, os.WriteFile(gate+".cached", nil, 0o600))
 	deadline := time.NewTimer(95 * time.Second)
 	defer deadline.Stop()
@@ -106,12 +98,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 	if os.Getenv("FUGUE_TEST_VIP_OBSERVER_BINARY") != "" {
 		observerCA = filepath.Join(t.TempDir(), "rehearsal-ca.pem")
 	}
-	s, _, _ := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{
-		Hostname: route.Hostname, RouteKind: model.EdgeRouteKindPlatformDomain,
-		TenantID: route.TenantID, AppID: route.AppID, RuntimeID: route.RuntimeID,
-		UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope,
-		UpstreamURL: route.UpstreamURL, Upstreams: route.Upstreams, ServicePort: route.Upstreams[0].ServicePort,
-	}, func(s *Service) {
+	s, _, _ := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{Hostname: route.Hostname, RouteKind: model.EdgeRouteKindPlatformDomain, TenantID: route.TenantID, AppID: route.AppID, RuntimeID: route.RuntimeID, UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope, UpstreamURL: route.UpstreamURL, Upstreams: route.Upstreams, ServicePort: route.Upstreams[0].ServicePort}, func(s *Service) {
 		direct := vipTestConfig()
 		s.RouteBundleSource.OriginBindingMode = direct.OriginBindingMode
 		s.RouteBundleSource.OriginClusterID = direct.OriginClusterID

@@ -114,8 +114,6 @@ DELETE FROM fugue_platform_artifact_contents WHERE content_hash='body-9500';`)
 	wrong := platformHistoryFKIndexes[0].name
 	exec("DROP INDEX public." + wrong + "; CREATE INDEX " + wrong + " ON public.fugue_platform_artifacts(id)")
 	wrongOID := oid(wrong)
-	if err := MigratePlatformHistoryFKIndexes(ctx, dsn); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
-		t.Fatalf("migration accepted a same-name wrong index: %v", err)
-	}
+	testkit.ErrContains(t, MigratePlatformHistoryFKIndexes(ctx, dsn), "unexpected definition", "migration accepted a same-name wrong index")
 	testkit.Require(t, oid(wrong) == wrongOID, "existing same-name object was replaced")
 }

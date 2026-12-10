@@ -90,18 +90,11 @@ func ref(kind, name, uid string) metav1.OwnerReference {
 
 func fixture(t *testing.T, kind, role string) (*Issuer, *testCluster, Binding) {
 	t.Helper()
-	binding := Binding{
-		Namespace: "system", ServiceAccount: "diagnostics", ServiceAccountUID: "sa-uid",
-		Kind: kind, Name: "fixture", UID: "workload-uid",
-		Container: "diagnostics", Image: "registry.example/diagnostics@sha256:" + strings.Repeat("a", 64), Role: role,
-	}
+	binding := Binding{Namespace: "system", ServiceAccount: "diagnostics", ServiceAccountUID: "sa-uid", Kind: kind, Name: "fixture", UID: "workload-uid", Container: "diagnostics", Image: "registry.example/diagnostics@sha256:" + strings.Repeat("a", 64), Role: role}
 	owner := ref(kind, binding.Name, binding.UID)
 	cluster := &testCluster{
-		t: t,
-		status: authv1.TokenReviewStatus{Authenticated: true, Audiences: []string{Audience}, User: authv1.UserInfo{
-			Username: "system:serviceaccount:system:diagnostics", UID: "sa-uid",
-			Extra: map[string]authv1.ExtraValue{"authentication.kubernetes.io/pod-name": {"fixture-pod"}, "authentication.kubernetes.io/pod-uid": {"pod-uid"}},
-		}},
+		t:      t,
+		status: authv1.TokenReviewStatus{Authenticated: true, Audiences: []string{Audience}, User: authv1.UserInfo{Username: "system:serviceaccount:system:diagnostics", UID: "sa-uid", Extra: map[string]authv1.ExtraValue{"authentication.kubernetes.io/pod-name": {"fixture-pod"}, "authentication.kubernetes.io/pod-uid": {"pod-uid"}}}},
 		pod: &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: "fixture-pod", Namespace: "system", UID: "pod-uid", OwnerReferences: []metav1.OwnerReference{owner}},
 			Spec:       corev1.PodSpec{ServiceAccountName: binding.ServiceAccount, NodeName: "fixture-node", Containers: []corev1.Container{{Name: binding.Container, Image: binding.Image}}},
@@ -133,9 +126,7 @@ func TestIssueDerivesSinglePurposeIdentity(t *testing.T) {
 			key := newKey(t)
 			der := testkit.Must(i.Issue(t.Context(), token(`["`+Audience+`"]`), csrFor(t, key, &x509.CertificateRequest{})))(t)
 			cert := testkit.Must(x509.ParseCertificate(der))(t)
-			testkit.Require(t, !(cert.IsCA || cert.KeyUsage != x509.KeyUsageDigitalSignature || len(cert.DNSNames) != 1 || cert.DNSNames[0] != tc.name ||
-				!cert.NotBefore.Equal(i.now()) || cert.NotAfter.Sub(cert.NotBefore) != lifetime ||
-				!key.PublicKey.Equal(cert.PublicKey) || cluster.reviews != 1), "leaf does not match the admitted identity, purpose, lifetime or public key")
+			testkit.Require(t, !(cert.IsCA || cert.KeyUsage != x509.KeyUsageDigitalSignature || len(cert.DNSNames) != 1 || cert.DNSNames[0] != tc.name || !cert.NotBefore.Equal(i.now()) || cert.NotAfter.Sub(cert.NotBefore) != lifetime || !key.PublicKey.Equal(cert.PublicKey) || cluster.reviews != 1), "leaf does not match the admitted identity, purpose, lifetime or public key")
 			roots := x509.NewCertPool()
 			roots.AddCert(i.ca)
 			options := x509.VerifyOptions{DNSName: tc.name, Roots: roots, CurrentTime: i.now(), KeyUsages: []x509.ExtKeyUsage{tc.allowed}}

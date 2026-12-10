@@ -51,10 +51,7 @@ func (*runnerFixture) persistIntent(context.Context, model.AutomationPolicy, mod
 
 func TestReplacementRunnerResumesCommittedCursor(t *testing.T) {
 	ctx := t.Context()
-	f := &runnerFixture{policy: model.AutomationPolicy{
-		ID: "policy", TenantID: "tenant", ProjectID: "project", Mode: model.GatePolicyModeShadow, Generation: 1,
-		Rules: []model.AutomationRule{{ID: "rule", Trigger: model.AutomationTrigger{Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes", RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "15m"}}}},
-	}}
+	f := &runnerFixture{policy: model.AutomationPolicy{ID: "policy", TenantID: "tenant", ProjectID: "project", Mode: model.GatePolicyModeShadow, Generation: 1, Rules: []model.AutomationRule{{ID: "rule", Trigger: model.AutomationTrigger{Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes", RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "15m"}}}}}}
 	start := func(owned bool, record func(time.Time, time.Duration, RunSummary, error)) {
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()

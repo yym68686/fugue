@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -18,9 +17,7 @@ func TestPlatformComponentIdentityKeyringDoesNotReuseBundleKey(t *testing.T) {
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "")
 	keyring := platformComponentIdentityKeyringFromEnv()
 	testkit.Requiref(t, !(keyring.ActiveKeyID != "" || len(keyring.Keys) != 0), "bundle key must not populate component identity keyring: %+v", keyring)
-	if _, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformComponentIdentityConfigTestClaims(), time.Now().UTC(), time.Minute); !errors.Is(err, platformcontrol.ErrPlatformComponentIdentityInvalid) {
-		t.Fatalf("missing dedicated key must fail closed, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(platformcontrol.IssuePlatformComponentIdentity(keyring, platformComponentIdentityConfigTestClaims(), time.Now().UTC(), time.Minute)), platformcontrol.ErrPlatformComponentIdentityInvalid, "missing dedicated key must fail closed")
 }
 
 func TestCompromisedBundleKeyCannotForgePlatformComponentIdentity(t *testing.T) {
@@ -33,9 +30,7 @@ func TestCompromisedBundleKeyCannotForgePlatformComponentIdentity(t *testing.T) 
 	forgedToken, err := platformcontrol.IssuePlatformComponentIdentity(forgedKeyring, platformComponentIdentityConfigTestClaims(), now, time.Minute)
 	testkit.NoErrf(t, err, "issue syntactically valid forged component identity: %v", err)
 	apiKeyring := platformComponentIdentityKeyringFromEnv()
-	if _, err := platformcontrol.ParsePlatformComponentIdentity(apiKeyring, forgedToken, now); !errors.Is(err, platformcontrol.ErrPlatformComponentIdentityInvalid) {
-		t.Fatalf("API verifier accepted a token signed with the distributed bundle key: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(platformcontrol.ParsePlatformComponentIdentity(apiKeyring, forgedToken, now)), platformcontrol.ErrPlatformComponentIdentityInvalid, "API verifier accepted a token signed with the distributed bundle key")
 	legitimateToken, err := platformcontrol.IssuePlatformComponentIdentity(apiKeyring, platformComponentIdentityConfigTestClaims(), now, time.Minute)
 	testkit.NoErrf(t, err, "issue legitimate component identity: %v", err)
 	testkit.NoErr(t, testkit.Err(platformcontrol.ParsePlatformComponentIdentity(apiKeyring, legitimateToken, now)), "API verifier rejected its dedicated component identity")

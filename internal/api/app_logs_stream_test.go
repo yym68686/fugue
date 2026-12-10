@@ -70,10 +70,7 @@ func TestRuntimeLogsStreamTruncatesOversizedRecordAndContinues(t *testing.T) {
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-long", "Running", time.Date(2026, 3, 26, 1, 0, 0, 0, time.UTC), containerName)})
-	fake.setLogLines(namespace, "demo-6b9c9d7d8f-long", containerName, false,
-		"2026-03-26T01:00:00Z oversized "+strings.Repeat("x", logStreamMaxLineBytes+1024),
-		"2026-03-26T01:00:01Z after oversized line",
-	)
+	fake.setLogLines(namespace, "demo-6b9c9d7d8f-long", containerName, false, "2026-03-26T01:00:00Z oversized "+strings.Repeat("x", logStreamMaxLineBytes+1024), "2026-03-26T01:00:01Z after oversized line")
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
@@ -113,11 +110,7 @@ func TestRuntimeLogsStreamResumesFromLastEventID(t *testing.T) {
 	firstEvents := parseSSEEvents(t, first.Body.String())
 	cursor := firstEvents[len(firstEvents)-1].ID
 	testkit.Require(t, cursor != "", "expected stream to emit an event id cursor")
-	fake.setLogLines(namespace, "demo-6b9c9d7d8f-def34", containerName, false,
-		"2026-03-26T02:00:00Z line one",
-		"2026-03-26T02:00:01Z line two",
-		"2026-03-26T02:00:02Z line three",
-	)
+	fake.setLogLines(namespace, "demo-6b9c9d7d8f-def34", containerName, false, "2026-03-26T02:00:00Z line one", "2026-03-26T02:00:01Z line two", "2026-03-26T02:00:02Z line three")
 	second := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-logs/stream?follow=false", apiKey, cursor)
 	mustStatus(t, second, http.StatusOK)
 	secondEvents := parseSSEEvents(t, second.Body.String())
@@ -179,13 +172,7 @@ func TestPruneInactiveLogSourcesCancelsDroppedSources(t *testing.T) {
 
 func TestRuntimeLogTargetUsesCNPGSelectorForManagedPostgres(t *testing.T) {
 	t.Parallel()
-	s, _, _, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	})
+	s, _, _, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}})
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil), "expected one managed postgres backing service, got %#v", app.BackingServices)
 	serviceName := strings.TrimSpace(app.BackingServices[0].Spec.Postgres.ServiceName)
@@ -198,15 +185,7 @@ func TestRuntimeLogTargetUsesCNPGSelectorForManagedPostgres(t *testing.T) {
 func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	op := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:        app.TenantID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "tester",
-		AppID:           app.ID,
-		DesiredSpec:     &app.Spec,
-		DesiredSource:   &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyNixpacks},
-	}))(t)
+	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "tester", AppID: app.ID, DesiredSpec: &app.Spec, DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyNixpacks}}))(t)
 	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
 	testkit.Requiref(t, !(!found || claimed.ID != op.ID), "expected to claim operation %s, got %+v found=%t", op.ID, claimed, found)
 	op = testkit.Must(s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "build finished"))(t)

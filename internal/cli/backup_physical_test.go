@@ -132,9 +132,7 @@ func TestPhysicalCanSaveIntentWhileUnhealthyButCannotClaimCleanup(t *testing.T) 
 func TestPhysicalActivationConflictDoesNotReportSuccessAndRetryWorks(t *testing.T) {
 	f, opts := physicalFixture()
 	f.failPatch = true
-	if _, err := configurePhysicalBackup(context.Background(), f.kube, opts, 3); err == nil || !strings.Contains(err.Error(), "intent saved but activation failed") {
-		t.Fatalf("expected explicit partial configuration result: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(configurePhysicalBackup(context.Background(), f.kube, opts, 3)), "intent saved but activation failed", "expected explicit partial configuration result")
 	testkit.Require(t, !physicalBackupActivated(f.cm, f.cluster), "failed activation reported active")
 	f.failPatch = false
 	testkit.NoErr(t, testkit.Err(configurePhysicalBackup(context.Background(), f.kube, opts, 3)))

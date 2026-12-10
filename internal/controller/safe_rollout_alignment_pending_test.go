@@ -62,9 +62,7 @@ func TestCanonicalSchedulingDeferralRequiresServingRevisionProof(t *testing.T) {
 			if scenario == "policy_changed" {
 				s.safeRolloutEdgeBundleObserver = retirementTestObserver(func() {
 					policy.StableWeight, policy.CandidateWeight, policy.Mode, policy.CandidateReleaseID = 50, 50, model.AppTrafficModeCanary, "other"
-					if _, err := s.Store.UpsertAppTrafficPolicy(policy); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(policy)))
 				})
 			}
 			writes := 0

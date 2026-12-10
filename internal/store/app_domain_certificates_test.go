@@ -31,12 +31,8 @@ func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 	second := first
 	second.CertificatePEM, second.PrivateKeyPEM = "second-certificate", "second-key"
 	second.CertificateSHA256, second.NotAfter = strings.Repeat("b", 64), &secondExpiry
-	if _, err := s.ImportAppDomainCertificate(second, project.ID, "", []string{host}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale fingerprint accepted: %v", err)
-	}
-	if _, err := s.ImportAppDomainCertificate(second, "foreign-project", first.CertificateSHA256, []string{host}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("foreign project accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.ImportAppDomainCertificate(second, project.ID, "", []string{host})), ErrConflict, "stale fingerprint accepted")
+	testkit.ErrIs(t, testkit.Err(s.ImportAppDomainCertificate(second, "foreign-project", first.CertificateSHA256, []string{host})), ErrConflict, "foreign project accepted")
 	var wg sync.WaitGroup
 	errorsSeen := make(chan error, 2)
 	for _, incoming := range []model.EdgeTLSCertificate{second, func() model.EdgeTLSCertificate {

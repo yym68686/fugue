@@ -78,9 +78,7 @@ func TestListBackoffDoesNotBlockInventoryAndInvalidationClearsIt(t *testing.T) {
 		t.Fatal("list fetch ran during backoff")
 		return appobservation.ListSnapshot{}, nil
 	}
-	if _, err := cache.RefreshList(unexpected); !errors.Is(err, appobservation.ErrRefreshBackoff) {
-		t.Fatalf("expected refresh to back off: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(cache.RefreshList(unexpected)), appobservation.ErrRefreshBackoff, "expected refresh to back off")
 	testkit.NoErr(t, testkit.Err(cache.RefreshInventory(func() (appobservation.ListSnapshot, error) {
 		return appobservation.ListSnapshot{OK: true}, nil
 	})), "list backoff blocked an inventory fetch")

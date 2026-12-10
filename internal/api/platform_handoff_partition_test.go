@@ -33,17 +33,12 @@ func handoffPartitionFixture(t *testing.T) (*Server, platformIntentProjectionRes
 	// The runtime observer can publish deployed/Ready presentation state before
 	// the operation commits its image/stable release. Route projection must keep
 	// the independent invariant instead of that reassuring controller message.
-	app := model.App{ID: "app-a", TenantID: "tenant-a", Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: "deployed", LastOperationID: "deploy-next"},
-		ObservedStatus: &model.AppObservedStatus{Phase: "unavailable", Message: "deployment ready (1/1 replicas)", InvariantViolations: []string{"current_image_mismatch"}}}
+	app := model.App{ID: "app-a", TenantID: "tenant-a", Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: "deployed", LastOperationID: "deploy-next"}, ObservedStatus: &model.AppObservedStatus{Phase: "unavailable", Message: "deployment ready (1/1 replicas)", InvariantViolations: []string{"current_image_mismatch"}}}
 	r.RuntimeSnapshot.Origins[0].Status, r.RuntimeSnapshot.Origins[0].StatusReason = edgeRouteStatus(app, model.DefaultManagedRuntimeID, true)
 	// A code handoff must not block independently authorized peer/DNS recovery.
 	r.Intent.Routes[1].Enabled = false
 	r.Intent.DNS = []platformconfig.DNSIntent{{Hostname: "recovery.example.test", Type: "A", Values: []string{"192.0.2.30"}, TTL: 60}}
-	b := store.RouteBusinessSnapshot{
-		Apps:            []model.App{app},
-		Operations:      []store.RouteBusinessOperation{{ID: "deploy-next", TenantID: "tenant-a", AppID: "app-a", Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}},
-		TrafficPolicies: []model.AppTrafficPolicy{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100}},
-	}
+	b := store.RouteBusinessSnapshot{Apps: []model.App{app}, Operations: []store.RouteBusinessOperation{{ID: "deploy-next", TenantID: "tenant-a", AppID: "app-a", Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}}, TrafficPolicies: []model.AppTrafficPolicy{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100}}}
 	db := openStoreTestSQL(t, path)
 	persistHandoffBusiness(t, db, b)
 	return s, platformIntentProjectionResponse{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot, CapturedAt: now}, b, db
@@ -56,9 +51,7 @@ func persistHandoffBusiness(t *testing.T, db *sql.DB, b store.RouteBusinessSnaps
 	defer tx.Rollback()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := tx.Exec(query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(query, args...)))
 	}
 	encode := func(value any) []byte {
 		t.Helper()

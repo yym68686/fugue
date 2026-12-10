@@ -55,7 +55,5 @@ FROM fugue_edge_nodes WHERE id=$1`, request.EdgeID).Scan(&healthy, &route, &regi
 	testkit.Requiref(t, !(err != nil || !healthy || route != "active-route" || region != "original-region" || weight != 47 || !lastHeartbeat.Equal(heartbeatAt)), "rotation changed serving state: healthy=%v route=%s region=%s weight=%d heartbeat=%s error=%v", healthy, route, region, weight, lastHeartbeat, err)
 	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `UPDATE fugue_edge_nodes SET workload_mode='static' WHERE id=$1`, request.EdgeID)))
 	request.ObservedTokenPrefix = secondPrefix
-	if _, _, err := IssueForUpdater(ctx, db, request); !errors.Is(err, contract.ErrConflict) {
-		t.Fatalf("established static node was reassigned by the credential writer: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(IssueForUpdater(ctx, db, request)), contract.ErrConflict, "established static node was reassigned by the credential writer")
 }

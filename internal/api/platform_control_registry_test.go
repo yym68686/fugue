@@ -36,9 +36,7 @@ func TestPlatformControlRegistryExposesInvariantActionAndInventory(t *testing.T)
 	show := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants/release.no_new_block_publish", platformAdminKey, nil, http.StatusOK)
 	var invariantResponse model.InvariantDefinitionResponse
 	mustDecodeJSON(t, show, &invariantResponse)
-	testkit.Requiref(t, !(invariantResponse.Invariant.ID != "release.no_new_block_publish" ||
-		invariantResponse.Invariant.GatePolicyID == "" ||
-		invariantResponse.Invariant.RunbookRef == ""), "invariant binding is incomplete: %+v", invariantResponse.Invariant)
+	testkit.Requiref(t, !(invariantResponse.Invariant.ID != "release.no_new_block_publish" || invariantResponse.Invariant.GatePolicyID == "" || invariantResponse.Invariant.RunbookRef == ""), "invariant binding is incomplete: %+v", invariantResponse.Invariant)
 	contracts := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/action-contracts", platformAdminKey, nil, http.StatusOK)
 	var contractList model.AutomaticActionContractListResponse
 	mustDecodeJSON(t, contracts, &contractList)
@@ -47,14 +45,7 @@ func TestPlatformControlRegistryExposesInvariantActionAndInventory(t *testing.T)
 	var inventoryResponse model.PlatformControlInventoryResponse
 	mustDecodeJSON(t, inventory, &inventoryResponse)
 	got := inventoryResponse.Inventory
-	testkit.Requiref(t, !(got.GeneratedAt.IsZero() ||
-		len(got.ArtifactKinds) == 0 ||
-		len(got.Consumers) == 0 ||
-		len(got.GatePolicies) == 0 ||
-		len(got.AutomaticActions) == 0 ||
-		len(got.SyntheticProbes) == 0 ||
-		len(got.LKGPolicies) == 0 ||
-		len(got.Mechanisms) == 0), "platform control inventory is incomplete: %+v", got)
+	testkit.Requiref(t, !(got.GeneratedAt.IsZero() || len(got.ArtifactKinds) == 0 || len(got.Consumers) == 0 || len(got.GatePolicies) == 0 || len(got.AutomaticActions) == 0 || len(got.SyntheticProbes) == 0 || len(got.LKGPolicies) == 0 || len(got.Mechanisms) == 0), "platform control inventory is incomplete: %+v", got)
 	testkit.Requiref(t, hasPlatformControlMechanism(got.Mechanisms, "action_safety_evaluator", model.PlatformControlMechanismShadow), "action safety evaluator must be explicitly reported as shadow: %+v", got.Mechanisms)
 }
 

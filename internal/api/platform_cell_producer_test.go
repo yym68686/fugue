@@ -75,9 +75,7 @@ func cellProducerRoleFixture(t *testing.T, s *Server, cell, role string) platfor
 	ownerScope := testkit.Must(platformproducer.PolicyScopeForTarget(scope))(t)
 	owner := save(model.PlatformArtifactKindPolicySnapshot, ownerScope, p.Generation, p)
 	testkit.NoErr(t, testkit.Err(platformproducer.Decode(owner)))
-	if _, _, _, _, err := s.store.ReleasePlatformArtifact(owner.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err4(s.store.ReleasePlatformArtifact(owner.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())))
 	return p
 }
 

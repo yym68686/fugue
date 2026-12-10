@@ -25,9 +25,7 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 		in.ArtifactKind = kind
 		a := testkit.Must(s.CreatePlatformArtifact(in))(t)
 		t.Cleanup(func() {
-			if _, err := s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, a.ID); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, a.ID)))
 		})
 		return a
 	}

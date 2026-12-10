@@ -161,7 +161,5 @@ func TestRoutingRequiresExplicitOptIn(t *testing.T) {
 		t.Fatalf("explicit opt-in not honored: enabled=%v err=%v", enabled, err)
 	}
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_ROUTING_ENABLED", "yes")
-	if _, err := RoutingEnabledFromEnv(); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("invalid opt-in accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(RoutingEnabledFromEnv()), ErrInvalid, "invalid opt-in accepted")
 }

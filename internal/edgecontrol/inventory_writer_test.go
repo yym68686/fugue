@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,11 +37,7 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 	inventory.Generation = ProducerInventoryEnvelopeGeneration(1)
 	inventory.Instances = inventory.Instances[len(inventory.Instances)-1:]
 	inventory.Instances[0].EdgeID = nodeID
-	envelope := GroupInventoryHeartbeat{
-		Schema: GroupInventoryHeartbeatSchemaV1, GroupID: groupID, FaultDomainID: inventory.FaultDomainID, EdgePoolID: inventory.EdgePoolID, ProducerNodeID: nodeID, ProducerGeneration: 1,
-		ExpectedSequence: 0, IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(),
-		Nonce: "heartbeat-us-00000001", Inventory: inventory,
-	}
+	envelope := GroupInventoryHeartbeat{Schema: GroupInventoryHeartbeatSchemaV1, GroupID: groupID, FaultDomainID: inventory.FaultDomainID, EdgePoolID: inventory.EdgePoolID, ProducerNodeID: nodeID, ProducerGeneration: 1, ExpectedSequence: 0, IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(), Nonce: "heartbeat-us-00000001", Inventory: inventory}
 	queryBody, err := json.Marshal(envelope)
 	mustNoErr(t, err)
 	queryRecorder := httptest.NewRecorder()
@@ -52,15 +47,12 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 	if queryRecorder.Code != http.StatusNotFound {
 		t.Fatalf("query credential status=%d body=%s", queryRecorder.Code, queryRecorder.Body.String())
 	}
-	if _, err := store.ReadGroupInventory(context.Background(), groupID); !errors.Is(err, ErrGroupInventoryNotFound) {
-		t.Fatalf("query credential changed inventory: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(store.ReadGroupInventory(context.Background(), groupID)), ErrGroupInventoryNotFound, "query credential changed inventory")
 	recorder := performAuthorityInventoryHeartbeat(t, handler, envelope, token)
 	testkit.Requiref(t, recorder.Code == http.StatusCreated, "heartbeat status=%d body=%s", recorder.Code, recorder.Body.String())
 	var receipt GroupInventoryHeartbeatReceipt
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &receipt))
-	testkit.Requiref(t, !(receipt.Schema != GroupInventoryHeartbeatReceiptSchemaV1 || receipt.GroupID != groupID || receipt.Sequence != 1 || receipt.Generation == inventory.Generation || receipt.InventoryDigest == "" ||
-		receipt.Authority != "edge-control" || !receipt.Publication || receipt.ProducerNodeID != nodeID || receipt.ProducerGeneration != 1), "unexpected receipt: %+v", receipt)
+	testkit.Requiref(t, !(receipt.Schema != GroupInventoryHeartbeatReceiptSchemaV1 || receipt.GroupID != groupID || receipt.Sequence != 1 || receipt.Generation == inventory.Generation || receipt.InventoryDigest == "" || receipt.Authority != "edge-control" || !receipt.Publication || receipt.ProducerNodeID != nodeID || receipt.ProducerGeneration != 1), "unexpected receipt: %+v", receipt)
 	stored, err := store.ReadGroupInventory(context.Background(), groupID)
 	testkit.Requiref(t, !(err != nil || stored.Sequence != 1 || stored.Generation != receipt.Generation), "stored inventory = %+v, %v", stored, err)
 	restarted, err := OpenPersistentGroupStore(stateDir)
@@ -206,11 +198,7 @@ func TestGroupInventoryHeartbeatFailsClosedBeforeStore(t *testing.T) {
 			keyFile, secret := writeInventoryWriterKeyringFixture(t, now, false)
 			handler := testkit.Must(NewGroupInventoryHeartbeatHandler(GroupInventoryHeartbeatHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringFile: keyFile, Now: func() time.Time { return now }}))(t)
 			inventory := groupInventoryFixture(groupID, model.EdgeSlotA, "epoch-de-a", "inventory-de-1", false)
-			envelope := GroupInventoryHeartbeat{
-				Schema: GroupInventoryHeartbeatSchemaV1, KeyID: "writer-current", GroupID: groupID,
-				ExpectedSequence: 0, IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(),
-				Nonce: "heartbeat-de-00000001", Inventory: inventory,
-			}
+			envelope := GroupInventoryHeartbeat{Schema: GroupInventoryHeartbeatSchemaV1, KeyID: "writer-current", GroupID: groupID, ExpectedSequence: 0, IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(), Nonce: "heartbeat-de-00000001", Inventory: inventory}
 			mustNoErr(t, SignGroupInventoryHeartbeat(&envelope, secret))
 			test.mutate(&envelope)
 			recorder := performInventoryHeartbeat(t, handler, envelope)
@@ -238,8 +226,7 @@ func TestGroupInventoryHeartbeatKeyringProjectionRotatesAndRevokes(t *testing.T)
 	makeEnvelope := func(sequence uint64, keyID string, secret []byte) GroupInventoryHeartbeat {
 		inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "epoch-us-b", "inventory-us-"+keyID, false)
 		inventory.Sequence = sequence
-		value := GroupInventoryHeartbeat{Schema: GroupInventoryHeartbeatSchemaV1, KeyID: keyID, GroupID: groupID, FaultDomainID: inventory.FaultDomainID, EdgePoolID: inventory.EdgePoolID, ExpectedSequence: sequence - 1,
-			IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(), Nonce: "heartbeat-rotation-" + keyID, Inventory: inventory}
+		value := GroupInventoryHeartbeat{Schema: GroupInventoryHeartbeatSchemaV1, KeyID: keyID, GroupID: groupID, FaultDomainID: inventory.FaultDomainID, EdgePoolID: inventory.EdgePoolID, ExpectedSequence: sequence - 1, IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(), Nonce: "heartbeat-rotation-" + keyID, Inventory: inventory}
 		mustNoErr(t, SignGroupInventoryHeartbeat(&value, secret))
 		return value
 	}
@@ -294,10 +281,7 @@ func authorityInventoryHeartbeatFixture(groupID, nodeID string, expectedSequence
 			Schema: GroupInventorySchemaV1, GroupID: groupID, FaultDomainID: faultDomainID, EdgePoolID: edgePoolID, Sequence: expectedSequence + 1,
 			Generation: ProducerInventoryEnvelopeGeneration(producerGeneration), ObservedAt: now,
 			ActiveEpoch: GroupActiveEpoch{GroupID: groupID, FaultDomainID: faultDomainID, EdgePoolID: edgePoolID, Slot: slot, ReleaseEpoch: releaseEpoch, FenceSequence: 7, MinHealthyInstances: 1},
-			Instances: []GroupInstance{{
-				EdgeID: nodeID, GroupID: groupID, FaultDomainID: faultDomainID, EdgePoolID: edgePoolID, Slot: slot, InstanceUID: "uid-" + nodeID, ReleaseEpoch: releaseEpoch,
-				EffectiveHealthy: true, NodeHealthy: true, NodeStatus: model.EdgeHealthHealthy,
-			}},
+			Instances:   []GroupInstance{{EdgeID: nodeID, GroupID: groupID, FaultDomainID: faultDomainID, EdgePoolID: edgePoolID, Slot: slot, InstanceUID: "uid-" + nodeID, ReleaseEpoch: releaseEpoch, EffectiveHealthy: true, NodeHealthy: true, NodeStatus: model.EdgeHealthHealthy}},
 		},
 	}
 }
@@ -393,10 +377,7 @@ func writeInventoryPlatformIdentityGroupFixture(t *testing.T, now time.Time, gro
 	raw := testkit.Must(json.Marshal(value))(t)
 	mustNoErr(t, os.WriteFile(filepath.Join(root, groupID+".json"), raw, 0o600))
 	keyring := platformcontrol.DerivePlatformComponentIdentityKeyring(activeKey, activeKeyID, "", "", nil)
-	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID: "inventory-producer-credential", Component: model.PlatformConsumerComponentEdgeWorker,
-		NodeID: nodeID, ScopeKey: groupID, ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle},
-	}, now, 5*time.Minute))(t)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "inventory-producer-credential", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: nodeID, ScopeKey: groupID, ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle}}, now, 5*time.Minute))(t)
 	return root, token
 }
 
@@ -404,11 +385,7 @@ func writeInventoryKeyringVersion(t *testing.T, root, name string, now time.Time
 	t.Helper()
 	directory := filepath.Join(root, name)
 	mustNoErr(t, os.Mkdir(directory, 0o700))
-	value := map[string]any{
-		"schema":     InventoryWriterKeyringSchemaV1,
-		"generation": 1,
-		"keys":       []map[string]any{{"key_id": keyID, "secret": base64.RawURLEncoding.EncodeToString(secret), "not_before_unix": now.Add(-time.Minute).Unix(), "not_after_unix": now.Add(time.Hour).Unix(), "revoked": revoked}},
-	}
+	value := map[string]any{"schema": InventoryWriterKeyringSchemaV1, "generation": 1, "keys": []map[string]any{{"key_id": keyID, "secret": base64.RawURLEncoding.EncodeToString(secret), "not_before_unix": now.Add(-time.Minute).Unix(), "not_after_unix": now.Add(time.Hour).Unix(), "revoked": revoked}}}
 	data := testkit.Must(json.Marshal(value))(t)
 	mustNoErr(t, os.WriteFile(filepath.Join(directory, "keyring.json"), data, 0o600))
 }

@@ -76,12 +76,8 @@ func testPostgresImageMigrationCompletion(t *testing.T, independent, resized boo
 	if _, _, err = f.store.CreateOperationWithResult(model.Operation{TenantID: before.TenantID, AppID: before.ID, Type: model.OperationTypeDelete}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("delete not interlocked: %v", err)
 	}
-	if _, err := f.store.UnbindBackingService(before.Bindings[0].ID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("unbind escaped lease: %v", err)
-	}
-	if _, err := f.store.UpdateBackingServiceSpec(f.service.ID, serviceBefore.Spec); !errors.Is(err, ErrConflict) {
-		t.Fatalf("service update escaped lease: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(f.store.UnbindBackingService(before.Bindings[0].ID)), ErrConflict, "unbind escaped lease")
+	testkit.ErrIs(t, testkit.Err(f.store.UpdateBackingServiceSpec(f.service.ID, serviceBefore.Spec)), ErrConflict, "service update escaped lease")
 	if _, err = f.store.CompleteManagedOperation(op.ID, "", "not verified"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("completion without runtime proof accepted: %v", err)
 	}
@@ -118,14 +114,10 @@ func TestImageMigrationCannotPersistUnapprovedRestartResources(t *testing.T) {
 	target := managedPostgresResizeTarget()
 	intent := map[string]any{"restart_resource_target": target, "restart_spec_hash": "target", "restart_resources": map[string]any{"requests": map[string]any{"memory": "640Mi"}}}
 	intent["resources_hash"] = pgimage.Hash(intent["restart_resources"])
-	if _, err := imageMigrationPostgres(f.service, f.app, request, intent); !errors.Is(err, ErrConflict) {
-		t.Fatalf("missing persisted runtime target accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(imageMigrationPostgres(f.service, f.app, request, intent)), ErrConflict, "missing persisted runtime target accepted")
 	f.service.Spec.Postgres.RuntimeResources = model.CloneResourceSpec(&f.bootstrap)
 	request.DesiredSpec.Postgres.ImageMigrationConfigHash = PostgresImageMigrationConfigHash(f.app, f.service, request.DesiredSpec.Postgres.Image)
-	if _, err := imageMigrationPostgres(f.service, f.app, request, intent); !errors.Is(err, ErrConflict) {
-		t.Fatalf("different persisted runtime target accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(imageMigrationPostgres(f.service, f.app, request, intent)), ErrConflict, "different persisted runtime target accepted")
 }
 
 func TestImageMigrationResourceEvidenceMatchesExactEnvelope(t *testing.T) {
@@ -187,9 +179,7 @@ func TestPostgresImageMigrationRejectsStalePlanAndDeduplicates(t *testing.T) {
 	bad := request
 	bad.DesiredSpec = cloneAppSpec(request.DesiredSpec)
 	bad.DesiredSpec.Postgres.ImageMigrationConfigHash = "stale"
-	if _, _, err := f.store.CreateOperationWithResult(bad); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale plan accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(f.store.CreateOperationWithResult(bad)), ErrConflict, "stale plan accepted")
 	op, _, err := f.store.CreateOperationWithResult(request)
 	mustNoErr(t, err)
 	again, result, err := f.store.CreateOperationWithResult(request)

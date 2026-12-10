@@ -27,9 +27,7 @@ func independentImageMigrationFixture(t *testing.T) (*store.Store, *Server, stri
 	p := model.CloneAppPostgresSpec(owned.Spec.Postgres)
 	p.ServiceName = "independent-postgres"
 	svc := testkit.Must(s.CreateBackingService(app.TenantID, app.ProjectID, "independent-postgres", "", model.BackingServiceSpec{Postgres: p}))(t)
-	if _, err := s.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil)))
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	return s, server, key, app, svc
 }
@@ -112,19 +110,13 @@ func TestIndependentImageMigrationRejectsUnboundAndCrossProjectConsumers(t *test
 				mustNoErr(t, err)
 				want = http.StatusForbidden
 			} else {
-				if _, err := s.UnbindBackingService(app.Bindings[0].ID); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.UnbindBackingService(app.Bindings[0].ID)))
 				if scenario == "cross-project" {
 					project := mustCreateProject(t, s, app.TenantID, "other-project", "")
 					other := testkit.Must(s.CreateApp(app.TenantID, project.ID, "other-client", "", model.AppSpec{Image: "registry.invalid/other:1", Replicas: 1, RuntimeID: app.Spec.RuntimeID}))(t)
-					if _, err := s.BindBackingService(app.TenantID, other.ID, svc.ID, "postgres", nil); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.BindBackingService(app.TenantID, other.ID, svc.ID, "postgres", nil)))
 				} else if scenario == "stale-binding" {
-					if _, err := s.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil)))
 					request = map[string]any{"apply": true, "acknowledge_downtime": true, "expected_config_hash": body.Plan.ConfigHash}
 				}
 			}

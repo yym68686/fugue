@@ -69,9 +69,7 @@ func TestAdmitDedicatedVolume(t *testing.T) {
 			}
 			admission, err := AdmitDedicatedVolume(e, p, c, v)
 			if tc.change == nil {
-				testkit.Requiref(t, !(err != nil || admission != (VolumeAdmission{Target: e.Target, PodName: e.PodName,
-					MountID: e.MountID, ContainerPath: e.ContainerPath, VolumeID: string(e.VolumeUID),
-					VolumeName: e.VolumeName, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle})), "wrong admission: %+v, %v", admission, err)
+				testkit.Requiref(t, !(err != nil || admission != (VolumeAdmission{Target: e.Target, PodName: e.PodName, MountID: e.MountID, ContainerPath: e.ContainerPath, VolumeID: string(e.VolumeUID), VolumeName: e.VolumeName, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle})), "wrong admission: %+v, %v", admission, err)
 			} else if !errors.Is(err, ErrUnauthorized) || admission != (VolumeAdmission{}) {
 				t.Fatalf("unproven volume was admitted: %+v, %v", admission, err)
 			}
@@ -86,22 +84,12 @@ func nodeFileVolumeFixture() (VolumeEnrollment, *corev1.Pod, *corev1.PersistentV
 		return map[string]string{"app.kubernetes.io/managed-by": "fugue", "fugue.pro/tenant-id": target.TenantID, "fugue.pro/app-id": target.AppID, "fugue.pro/owner-app-id": target.AppID}
 	}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: e.PodName, Namespace: target.Namespace, UID: "pod-uid", Labels: labels()},
-		Spec: corev1.PodSpec{NodeName: target.Node,
-			Volumes:    []corev1.Volume{{Name: "files", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "claim"}}}},
-			Containers: []corev1.Container{{Name: target.ContainerName, VolumeMounts: []corev1.VolumeMount{{Name: "files", MountPath: e.ContainerPath}}}},
-		},
+		Spec:   corev1.PodSpec{NodeName: target.Node, Volumes: []corev1.Volume{{Name: "files", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "claim"}}}}, Containers: []corev1.Container{{Name: target.ContainerName, VolumeMounts: []corev1.VolumeMount{{Name: "files", MountPath: e.ContainerPath}}}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: target.ContainerName, ContainerID: target.ContainerID, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}},
 	}
-	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "claim", Namespace: target.Namespace, UID: e.ClaimUID, Labels: labels()},
-		Spec:   corev1.PersistentVolumeClaimSpec{VolumeName: "volume", AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}},
-		Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
-	}
+	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "claim", Namespace: target.Namespace, UID: e.ClaimUID, Labels: labels()}, Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "volume", AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}}
 	volume := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "volume", UID: e.VolumeUID},
-		Spec: corev1.PersistentVolumeSpec{
-			PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: e.CSIDriver, VolumeHandle: e.VolumeHandle}},
-			ClaimRef:               &corev1.ObjectReference{Name: claim.Name, Namespace: claim.Namespace, UID: claim.UID},
-			AccessModes:            []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod},
-		},
+		Spec:   corev1.PersistentVolumeSpec{PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: e.CSIDriver, VolumeHandle: e.VolumeHandle}}, ClaimRef: &corev1.ObjectReference{Name: claim.Name, Namespace: claim.Namespace, UID: claim.UID}, AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}},
 		Status: corev1.PersistentVolumeStatus{Phase: corev1.VolumeBound},
 	}
 	return e, pod, claim, volume

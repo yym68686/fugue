@@ -62,9 +62,7 @@ func TestRequestBindingReaderRevalidatesChangedInputs(t *testing.T) {
 			// conceal a newly revoked signing key.
 			keys.RevokedKeyIDs = map[string]struct{}{}
 			read := NewRequestBindingReader()
-			if _, err := read(p, c, a, r, keys); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(read(p, c, a, r, keys)))
 			switch mode {
 			case "parent-body":
 				p.Content["scope"] = "foreign"
@@ -116,22 +114,16 @@ func TestRequestBindingReaderDoesNotReuseErrorsOrOtherRequests(t *testing.T) {
 	}
 	read := newRequestBindingReader(project)
 	for range 2 {
-		if _, err := read(p, c, a, r, keys); !errors.Is(err, failed) {
-			t.Fatal(err)
-		}
+		testkit.ErrIs(t, testkit.Err(read(p, c, a, r, keys)), failed)
 	}
 	for range 2 {
-		if _, err := read(p, c, a, r, keys); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(read(p, c, a, r, keys)))
 	}
 	testkit.Require(t, calls == 3, "failure retained or valid result not reused", calls)
 	// A new topology revision and a subsequent request must independently
 	// perform the full validation, even when the resulting binding is equal.
 	a.Revision++
-	if _, err := read(p, c, a, r, keys); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(read(p, c, a, r, keys)))
 	if _, err := newRequestBindingReader(project)(p, c, a, r, keys); err != nil || calls != 5 {
 		t.Fatal("revision or request boundary reused old validation", calls, err)
 	}
@@ -147,9 +139,7 @@ func BenchmarkRequestBindingSelection(b *testing.B) {
 					read := NewRequestBindingReader()
 					for range 4 { // Two kinds across full and gray candidates.
 						if reuse {
-							if _, err := read(p, c, a, r, keys); err != nil {
-								b.Fatal(err)
-							}
+							testkit.NoErr(b, testkit.Err(read(p, c, a, r, keys)))
 						} else if _, err := ProjectRelease(p, c, a, r, keys); err != nil {
 							b.Fatal(err)
 						}

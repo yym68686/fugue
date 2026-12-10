@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
@@ -43,9 +42,7 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 	}
 	policy.StableReleaseID = second.ID
 	testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(policy)))
-	if _, _, _, _, err := s.CaptureAppTrafficShadow(ctx, current); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale work did not lose its revision: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err4(s.CaptureAppTrafficShadow(ctx, current)), ErrConflict, "stale work did not lose its revision")
 	if saved, err := s.RecordAppTrafficShadow(ctx, current, "equivalent", proposal, now); err != nil || saved {
 		t.Fatalf("old revision overwrote its successor: saved=%v, error=%v", saved, err)
 	}

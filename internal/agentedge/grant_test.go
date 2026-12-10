@@ -15,19 +15,14 @@ func grantFixture(t *testing.T) (Grant, ed25519.PrivateKey, map[string]TrustKey,
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	pub, private := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	digest := "sha256:" + strings.Repeat("a", 64)
-	publication := Publication{ReleaseSetID: "parent-one", ReleaseSetDigest: digest, RouteArtifactID: "route-one", RouteArtifactDigest: digest,
-		PolicyDigest: digest, IntentDigest: digest, InputSnapshotDigest: digest, TopologyDigest: digest,
-		ScopeKey: "global", ReleaseID: "release-one", Channel: "full", FencingToken: 12, PublishedAt: now.Add(-time.Minute)}
+	publication := Publication{ReleaseSetID: "parent-one", ReleaseSetDigest: digest, RouteArtifactID: "route-one", RouteArtifactDigest: digest, PolicyDigest: digest, IntentDigest: digest, InputSnapshotDigest: digest, TopologyDigest: digest, ScopeKey: "global", ReleaseID: "release-one", Channel: "full", FencingToken: 12, PublishedAt: now.Add(-time.Minute)}
 	g := Grant{Schema: GrantSchema, Purpose: GrantPurpose, Audience: "runtime-test", Origin: "https://api.example.test", Mode: "active",
-		PolicyReference: PolicyReference{ArtifactID: "policy-one", ArtifactDigest: digest, ReleaseID: "policy-release-one", Channel: "full", FencingToken: 1, PublishedAt: now.Add(-time.Hour)},
-		Policy: Policy{ProbeIntervalSeconds: 10, ProbeTimeoutMilliseconds: 500, FactMaxAgeSeconds: 120, FailureThreshold: 3,
-			BetterSampleThreshold: 3, SwitchImprovementPercent: 15, SwitchCooldownSeconds: 60, StandbyCount: 1, DesiredDistinctCells: 2, MaxCandidates: 8},
+		PolicyReference:   PolicyReference{ArtifactID: "policy-one", ArtifactDigest: digest, ReleaseID: "policy-release-one", Channel: "full", FencingToken: 1, PublishedAt: now.Add(-time.Hour)},
+		Policy:            Policy{ProbeIntervalSeconds: 10, ProbeTimeoutMilliseconds: 500, FactMaxAgeSeconds: 120, FailureThreshold: 3, BetterSampleThreshold: 3, SwitchImprovementPercent: 15, SwitchCooldownSeconds: 60, StandbyCount: 1, DesiredDistinctCells: 2, MaxCandidates: 8},
 		MinimumCandidates: 1, MinDistinctCells: 2, MinDistinctDomains: map[string]int{"host": 2}, IssuedAt: now.Add(-time.Second), ValidUntil: now.Add(40 * time.Second)}
 	for i, address := range []string{"8.8.8.8", "9.9.9.9"} {
 		id := string(rune('a' + i))
-		g.Candidates = append(g.Candidates, Candidate{Publication: publication, EdgeID: "edge-" + id, AuthorityCellID: "cell-" + id, Address: address,
-			RouteDigests: []string{digest}, FailureDomains: map[string]string{"host": "host-" + id}, EvidenceDigest: digest,
-			EvidenceObservedAt: now.Add(-3 * time.Second), EvidenceValidUntil: now.Add(time.Minute)})
+		g.Candidates = append(g.Candidates, Candidate{Publication: publication, EdgeID: "edge-" + id, AuthorityCellID: "cell-" + id, Address: address, RouteDigests: []string{digest}, FailureDomains: map[string]string{"host": "host-" + id}, EvidenceDigest: digest, EvidenceObservedAt: now.Add(-3 * time.Second), EvidenceValidUntil: now.Add(time.Minute)})
 	}
 	for i := range g.Candidates {
 		g.Candidates[i].Publication.ServingGroupID = "edge-group-" + string(rune('a'+i))
@@ -128,13 +123,7 @@ func TestPublicationScopeTransitionRequiresNewPolicyAndIndependentFence(t *testi
 func TestGrantRejectsTamperingAmbiguousJSONAndUntrustedKeys(t *testing.T) {
 	g, private, keys, now := grantFixture(t)
 	raw := encodeGrant(t, g, private)
-	for name, bad := range map[string][]byte{
-		"candidate address": []byte(strings.Replace(string(raw), "8.8.8.8", "1.1.1.1", 1)),
-		"unknown field":     append([]byte(`{"extra":true,`), raw[1:]...),
-		"duplicate key":     append([]byte(`{"key_id":"key-one",`), raw[1:]...),
-		"trailing JSON":     append(append([]byte(nil), raw...), []byte(` {}`)...),
-		"oversized":         []byte(strings.Repeat(" ", MaxGrantBytes+1)),
-	} {
+	for name, bad := range map[string][]byte{"candidate address": []byte(strings.Replace(string(raw), "8.8.8.8", "1.1.1.1", 1)), "unknown field": append([]byte(`{"extra":true,`), raw[1:]...), "duplicate key": append([]byte(`{"key_id":"key-one",`), raw[1:]...), "trailing JSON": append(append([]byte(nil), raw...), []byte(` {}`)...), "oversized": []byte(strings.Repeat(" ", MaxGrantBytes+1))} {
 		t.Run(name, func(t *testing.T) {
 			testkit.WantErr(t, testkit.Err(Verify(bad, keys, g.Audience, g.Origin, nil, now)), "malformed or modified signed permission accepted")
 		})

@@ -19,9 +19,7 @@ func TestNamespaceCacheRetriesFailuresAndSeparatesClients(t *testing.T) {
 		}
 		return &namespace, nil
 	}
-	if _, err := clients.ForNamespace(" tenant-a ", create); !errors.Is(err, failed) {
-		t.Fatalf("expected construction error, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(clients.ForNamespace(" tenant-a ", create)), failed, "expected construction error")
 	a, err := clients.ForNamespace("tenant-a", create)
 	testkit.Requiref(t, !(err != nil || a == nil || *a != "tenant-a"), "retry did not produce the namespaced client: %v, %v", a, err)
 	same, err := clients.ForNamespace("tenant-a ", create)

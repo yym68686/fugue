@@ -111,9 +111,7 @@ func testProducerMembershipExpansion(t *testing.T, address string) {
 			case "wrong digest":
 				p.StaticIntentDigest = "sha256:" + strings.Repeat("f", 64)
 			case "source invalid":
-				if _, err := f.s.ValidatePlatformArtifact(oldPolicy.StaticIntentArtifactID, []model.PlatformArtifactValidationResult{{Name: "invalid-source", Pass: false}}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(f.s.ValidatePlatformArtifact(oldPolicy.StaticIntentArtifactID, []model.PlatformArtifactValidationResult{{Name: "invalid-source", Pass: false}})))
 			case "stale predecessor":
 				f.request.ProducerReconfiguration.PreviousPolicy.FencingToken++
 			case "generation alias":

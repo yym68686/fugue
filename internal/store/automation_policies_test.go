@@ -279,9 +279,7 @@ func TestAutomationPolicyPostgresFollowsAppProjectMoves(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(stateStore.MoveAppProject(app.ID, AppProjectMoveOptions{TargetProjectID: targetProject.ID})))
 	moved := testkit.Must(stateStore.GetAutomationPolicy(created.ID, tenant.ID, false))(t)
 	testkit.Requiref(t, !(moved.ProjectID != targetProject.ID || moved.Generation != 2 || !moved.UpdatedAt.After(created.UpdatedAt)), "policy did not move with generation CAS boundary: before=%+v after=%+v", created, moved)
-	if _, err := stateStore.UpdateAutomationPolicy(moved, tenant.ID, false, created.Generation); !errors.Is(err, ErrConflict) {
-		t.Fatalf("pre-move generation remained usable: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(stateStore.UpdateAutomationPolicy(moved, tenant.ID, false, created.Generation)), ErrConflict, "pre-move generation remained usable")
 }
 
 func TestAutomationPolicyPostgresBlocksProjectMoveNameConflict(t *testing.T) {

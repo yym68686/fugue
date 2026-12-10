@@ -86,11 +86,7 @@ func TestRouteIntentBootstrapBindsLiteralAddressWithoutChangingAuthority(t *test
 	_, issuer := routeIntentIdentityFixture(t, now, time.Minute, model.PlatformConsumerComponentEdgeControl)
 	server, caFile, serverName, _ := newRouteIntentTLSServer(t, now, http.NotFoundHandler())
 	defer server.Close()
-	base := RouteIntentClientConfig{
-		Endpoint: server.URL + RouteIntentPathV1, EdgeGroupID: "edge-group-test-a",
-		IssuerFile: writeRouteIntentIssuerFixture(t, issuer), IdentityNodeID: "edge-control-test",
-		CAFile: caFile, ServerName: serverName, BootstrapIP: "10.43.0.12",
-	}
+	base := RouteIntentClientConfig{Endpoint: server.URL + RouteIntentPathV1, EdgeGroupID: "edge-group-test-a", IssuerFile: writeRouteIntentIssuerFixture(t, issuer), IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: serverName, BootstrapIP: "10.43.0.12"}
 	client := testkit.Must(NewRouteIntentClient(base))(t)
 	transport := client.client.Transport.(*http.Transport)
 	testkit.Require(t, !(transport.TLSClientConfig.InsecureSkipVerify || transport.TLSClientConfig.ServerName != serverName), "literal address changed trusted authority identity")
@@ -210,12 +206,7 @@ func TestRouteIntentClientRejectsUnsafeEndpointAndIssuerFile(t *testing.T) {
 
 func TestRouteIntentClientRequiresExplicitCAAndServerName(t *testing.T) {
 	t.Parallel()
-	config := RouteIntentClientConfig{
-		Endpoint:   "https://fugue-api-tls.fugue-system.svc:8443" + RouteIntentPathV1,
-		IssuerFile: "/var/run/secrets/fugue-edge-control/route-intent/token", IdentityNodeID: "edge-control-test",
-		CAFile:     "/var/run/secrets/fugue-edge-control/route-intent-ca/ca.crt",
-		ServerName: "fugue-api-tls.fugue-system.svc",
-	}
+	config := RouteIntentClientConfig{Endpoint: "https://fugue-api-tls.fugue-system.svc:8443" + RouteIntentPathV1, IssuerFile: "/var/run/secrets/fugue-edge-control/route-intent/token", IdentityNodeID: "edge-control-test", CAFile: "/var/run/secrets/fugue-edge-control/route-intent-ca/ca.crt", ServerName: "fugue-api-tls.fugue-system.svc"}
 	mustNoErr(t, ValidateRouteIntentClientConfig(config))
 	testkit.WantErr(t, testkit.Err(NewRouteIntentClient(config)), "missing projected RouteIntent CA unexpectedly allowed process startup")
 	for name, mutate := range map[string]func(*RouteIntentClientConfig){
@@ -256,17 +247,13 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	mustNoErr(t, os.Chmod(fsGroupReadable, 0o640))
 	candidate = base
 	candidate.CAFile = fsGroupReadable
-	if _, err := NewRouteIntentClient(candidate); err != nil {
-		t.Fatalf("kubelet fsGroup-private explicit CA rejected: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(NewRouteIntentClient(candidate)), "kubelet fsGroup-private explicit CA rejected")
 	unrelatedCA, _ := routeIntentTestPKI(t, now, "unrelated.test")
 	candidate = base
 	candidate.CAFile = unrelatedCA
 	client := testkit.Must(NewRouteIntentClient(candidate))(t)
 	bindRouteIntentTestDialer(t, client, dialAddress)
-	if _, err := client.FetchRouteIntents(context.Background()); !errors.Is(err, ErrRouteIntentFetch) {
-		t.Fatalf("untrusted RouteIntent chain error=%v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(client.FetchRouteIntents(context.Background())), ErrRouteIntentFetch, "untrusted RouteIntent chain error")
 	candidate = base
 	candidate.ServerName = "wrong.route-intent.test"
 	candidate.Endpoint = "https://wrong.route-intent.test:" + serverPort(t, server.URL) + RouteIntentPathV1
@@ -276,9 +263,7 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "epoch-us-b", "inventory-us-1", false)
 	mustNoErr(t, store.StoreGroupInventoryCAS(context.Background(), groupID, 0, inventory))
-	if _, err := reconcileRouteIntents(context.Background(), client, GroupShadowCompiler{Inventory: store, Ledger: store}, []string{groupID}); !errors.Is(err, ErrRouteIntentFetch) {
-		t.Fatalf("RouteIntent SAN mismatch error=%v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(reconcileRouteIntents(context.Background(), client, GroupShadowCompiler{Inventory: store, Ledger: store}, []string{groupID})), ErrRouteIntentFetch, "RouteIntent SAN mismatch error")
 	if history, err := store.History(context.Background(), groupID); err != nil || len(history) != 0 {
 		t.Fatalf("RouteIntent SAN mismatch changed ledger: %+v, %v", history, err)
 	}
@@ -314,9 +299,7 @@ func TestRouteIntentClientAcceptsPrivateProjectedSecretRotation(t *testing.T) {
 		t.Fatalf("first minted credential: %v", err)
 	}
 	mustNoErr(t, os.Remove(filepath.Join(root, "..data")))
-	if _, err := client.readBoundCredential(now.Add(time.Second)); !errors.Is(err, ErrRouteIntentCredential) {
-		t.Fatalf("missing rotation target did not fail closed: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(client.readBoundCredential(now.Add(time.Second))), ErrRouteIntentCredential, "missing rotation target did not fail closed")
 	mustNoErr(t, os.Symlink("..2026_08_04_15_30_01", filepath.Join(root, "..data")))
 	if got, err := client.readBoundCredential(now.Add(time.Second)); err != nil {
 		t.Fatalf("rotated projected credential: %v", err)
@@ -377,25 +360,13 @@ func routeIntentTestPKI(t *testing.T, _ time.Time, serverName string) (string, t
 	t.Helper()
 	certificateNow := time.Now().UTC()
 	caKey := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
-	caTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "RouteIntent Test CA"},
-		NotBefore: certificateNow.Add(-24 * time.Hour), NotAfter: certificateNow.Add(365 * 24 * time.Hour),
-		BasicConstraintsValid: true, IsCA: true,
-		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
-	}
+	caTemplate := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "RouteIntent Test CA"}, NotBefore: certificateNow.Add(-24 * time.Hour), NotAfter: certificateNow.Add(365 * 24 * time.Hour), BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
 	caDER := testkit.Must(x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey))(t)
 	leafKey := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
-	leafTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: serverName}, DNSNames: []string{serverName},
-		NotBefore: certificateNow.Add(-24 * time.Hour), NotAfter: certificateNow.Add(24 * time.Hour),
-		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
+	leafTemplate := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: serverName}, DNSNames: []string{serverName}, NotBefore: certificateNow.Add(-24 * time.Hour), NotAfter: certificateNow.Add(24 * time.Hour), BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	leafDER := testkit.Must(x509.CreateCertificate(rand.Reader, leafTemplate, caTemplate, &leafKey.PublicKey, caKey))(t)
 	leafKeyDER := testkit.Must(x509.MarshalPKCS8PrivateKey(leafKey))(t)
-	certificate := testkit.Must(tls.X509KeyPair(
-		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}),
-		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: leafKeyDER}),
-	))(t)
+	certificate := testkit.Must(tls.X509KeyPair(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: leafKeyDER})))(t)
 	caFile := filepath.Join(t.TempDir(), "ca.crt")
 	mustNoErr(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600))
 	return caFile, certificate

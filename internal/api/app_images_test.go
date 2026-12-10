@@ -76,15 +76,7 @@ func TestHandleGetAppImagesUsesRuntimeImageLocationEvidence(t *testing.T) {
 	delete(fakeRegistry.images, newImageRef)
 	runtimeImageRef := server.runtimeImageRefFromManagedRef(newImageRef)
 	testkit.Requiref(t, !(runtimeImageRef == "" || runtimeImageRef == newImageRef), "expected distinct runtime image ref for %q, got %q", newImageRef, runtimeImageRef)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        runtimeImageRef,
-		RuntimeID:       app.Spec.RuntimeID,
-		ClusterNodeName: "worker-a",
-		Status:          model.ImageLocationStatusPresent,
-		SizeBytes:       123,
-	})), "upsert image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: runtimeImageRef, RuntimeID: app.Spec.RuntimeID, ClusterNodeName: "worker-a", Status: model.ImageLocationStatusPresent, SizeBytes: 123})), "upsert image location")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -169,12 +161,7 @@ func TestCachedProjectImageUsageExpiredEntryUsesStaleWhileRevalidate(t *testing.
 	principal := model.Principal{TenantID: tenant.ID}
 	key := projectImageUsageCacheKey(principal)
 	observedAt := time.Now().UTC().Add(-time.Hour)
-	stale := projectImageUsageResponse{
-		RegistryConfigured: true,
-		MeasurementStatus:  projectImageUsageMeasurementComplete,
-		ObservedAt:         &observedAt,
-		Projects:           []projectImageUsageSummary{{ProjectID: project.ID, Apps: []projectImageUsageAppSummary{{AppID: app.ID, AppName: app.Name}}}},
-	}
+	stale := projectImageUsageResponse{RegistryConfigured: true, MeasurementStatus: projectImageUsageMeasurementComplete, ObservedAt: &observedAt, Projects: []projectImageUsageSummary{{ProjectID: project.ID, Apps: []projectImageUsageAppSummary{{AppID: app.ID, AppName: app.Name}}}}}
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
 	server.projectImageUsageCache = appimages.NewUsageSnapshots(time.Minute, func() time.Time {
@@ -237,30 +224,11 @@ func TestHandleListProjectImageUsageUsesDistributedCacheInventory(t *testing.T) 
 	now := time.Now().UTC()
 	oldDigest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	newDigest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-a", ClusterNodeName: "worker-a", ObservedAt: now}, []model.ImageCacheManifest{
-		{Repo: "fugue-apps/example-demo-web", Target: "git-111111111111", Digest: oldDigest, ManifestSizeBytes: 10, TotalBlobBytes: 160, LastSeenAt: now, Present: true},
-		{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: newDigest, ManifestSizeBytes: 12, TotalBlobBytes: 180, LastSeenAt: now, Present: true},
-	})), "upsert distributed image cache inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-a", ClusterNodeName: "worker-a", ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/example-demo-web", Target: "git-111111111111", Digest: oldDigest, ManifestSizeBytes: 10, TotalBlobBytes: 160, LastSeenAt: now, Present: true}, {Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: newDigest, ManifestSizeBytes: 12, TotalBlobBytes: 180, LastSeenAt: now, Present: true}})), "upsert distributed image cache inventory")
 	// The same digest is present on a second node. It must not be counted twice
 	// in one app/project summary.
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-b", ClusterNodeName: "worker-b", ObservedAt: now}, []model.ImageCacheManifest{{
-		Repo:              "fugue-apps/example-demo-web",
-		Target:            "git-222222222222",
-		Digest:            newDigest,
-		ManifestSizeBytes: 12,
-		TotalBlobBytes:    180,
-		LastSeenAt:        now,
-		Present:           true,
-	}})), "upsert duplicate distributed image cache inventory")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        newImageRef,
-		NodeID:          "node-a",
-		ClusterNodeName: "worker-a",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &now,
-	})), "upsert distributed image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-b", ClusterNodeName: "worker-b", ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: newDigest, ManifestSizeBytes: 12, TotalBlobBytes: 180, LastSeenAt: now, Present: true}})), "upsert duplicate distributed image cache inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, NodeID: "node-a", ClusterNodeName: "worker-a", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "upsert distributed image location")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
 	var response projectImageUsageResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -276,24 +244,8 @@ func TestHandleGetAppImagesUsesDistributedCacheInventory(t *testing.T) {
 	stateStore, server, apiKey, _, _, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-a", ClusterNodeName: "worker-a", ObservedAt: now}, []model.ImageCacheManifest{{
-		Repo:              "fugue-apps/example-demo-web",
-		Target:            "git-222222222222",
-		Digest:            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		ManifestSizeBytes: 12,
-		TotalBlobBytes:    180,
-		LastSeenAt:        now,
-		Present:           true,
-	}})), "upsert distributed image cache inventory")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        newImageRef,
-		NodeID:          "node-a",
-		ClusterNodeName: "worker-a",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &now,
-	})), "upsert distributed image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-a", ClusterNodeName: "worker-a", ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ManifestSizeBytes: 12, TotalBlobBytes: 180, LastSeenAt: now, Present: true}})), "upsert distributed image cache inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, NodeID: "node-a", ClusterNodeName: "worker-a", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "upsert distributed image location")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -315,32 +267,9 @@ func TestHandleGetAppImagesUsesKnownDigestEvidenceAcrossCacheNodes(t *testing.T)
 	now := time.Now().UTC()
 	digest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable})), "upsert distributed image metadata")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        newImageRef,
-		NodeID:          "node-a",
-		ClusterNodeName: "worker-a",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &now,
-	})), "upsert distributed image location")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-a", ClusterNodeName: "worker-a", ObservedAt: now}, []model.ImageCacheManifest{{
-		Repo:              "fugue-apps/example-demo-web",
-		Target:            "git-222222222222",
-		Digest:            digest,
-		ManifestSizeBytes: 12,
-		LastSeenAt:        now,
-		Present:           true,
-	}})), "upsert partial cache inventory")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-b", ClusterNodeName: "worker-b", ObservedAt: now}, []model.ImageCacheManifest{{
-		Repo:              "fugue-apps/example-demo-web",
-		Target:            "git-222222222222",
-		Digest:            digest,
-		ManifestSizeBytes: 12,
-		TotalBlobBytes:    180,
-		LastSeenAt:        now,
-		Present:           true,
-	}})), "upsert complete cache inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, NodeID: "node-a", ClusterNodeName: "worker-a", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "upsert distributed image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-a", ClusterNodeName: "worker-a", ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: digest, ManifestSizeBytes: 12, LastSeenAt: now, Present: true}})), "upsert partial cache inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-b", ClusterNodeName: "worker-b", ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: digest, ManifestSizeBytes: 12, TotalBlobBytes: 180, LastSeenAt: now, Present: true}})), "upsert complete cache inventory")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -355,37 +284,10 @@ func TestHandleGetAppImagesMapsSortedUniqueGraphFailureReasonsWithoutCountingInc
 	now := time.Now().UTC()
 	digest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable})), "upsert distributed image metadata")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        newImageRef,
-		NodeID:          "node-complete",
-		ClusterNodeName: "worker-complete",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &now,
-	})), "upsert distributed image location")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-complete", ClusterNodeName: "worker-complete", ObservedAt: now}, []model.ImageCacheManifest{{
-		Repo:              "fugue-apps/example-demo-web",
-		Target:            "git-222222222222",
-		Digest:            digest,
-		ManifestSizeBytes: 12,
-		TotalBlobBytes:    180,
-		LastSeenAt:        now,
-		Present:           true,
-	}})), "upsert complete cache inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, NodeID: "node-complete", ClusterNodeName: "worker-complete", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "upsert distributed image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-complete", ClusterNodeName: "worker-complete", ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: digest, ManifestSizeBytes: 12, TotalBlobBytes: 180, LastSeenAt: now, Present: true}})), "upsert complete cache inventory")
 	for index, reason := range []string{"missing_child_manifest", "missing_blob", "missing_blob"} {
-		raw := testkit.Must(json.Marshal(map[string]any{
-			"repo":                 "fugue-apps/example-demo-web",
-			"target":               "git-222222222222",
-			"digest":               digest,
-			"manifest_size_bytes":  999,
-			"total_blob_bytes":     999,
-			"referenced_blobs":     []string{"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
-			"graph_status":         "incomplete",
-			"graph_failure_reason": reason,
-			"last_seen_at":         now,
-			"present":              true,
-		}))(t)
+		raw := testkit.Must(json.Marshal(map[string]any{"repo": "fugue-apps/example-demo-web", "target": "git-222222222222", "digest": digest, "manifest_size_bytes": 999, "total_blob_bytes": 999, "referenced_blobs": []string{"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, "graph_status": "incomplete", "graph_failure_reason": reason, "last_seen_at": now, "present": true}))(t)
 		var manifest model.ImageCacheManifest
 		mustNoErr(t, json.Unmarshal(raw, &manifest))
 		nodeID := "node-incomplete-" + string(rune('a'+index))
@@ -416,15 +318,7 @@ func TestHandleGetAppImagesReportsDigestConflictAgainstKnownCanonicalDigest(t *t
 		nodeName string
 		digest   string
 	}{{nodeID: "node-a", nodeName: "worker-a", digest: canonicalDigest}, {nodeID: "node-b", nodeName: "worker-b", digest: conflictingDigest}} {
-		testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: inventory.nodeID, ClusterNodeName: inventory.nodeName, ObservedAt: now}, []model.ImageCacheManifest{{
-			Repo:              "fugue-apps/example-demo-web",
-			Target:            "git-222222222222",
-			Digest:            inventory.digest,
-			ManifestSizeBytes: 12,
-			TotalBlobBytes:    180,
-			LastSeenAt:        now,
-			Present:           true,
-		}})), "upsert distributed image cache inventory")
+		testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: inventory.nodeID, ClusterNodeName: inventory.nodeName, ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: inventory.digest, ManifestSizeBytes: 12, TotalBlobBytes: 180, LastSeenAt: now, Present: true}})), "upsert distributed image cache inventory")
 	}
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
@@ -441,15 +335,7 @@ func TestHandleGetAppImagesDoesNotCountModelMetadataWithoutFreshPhysicalEvidence
 	stateStore, server, apiKey, _, _, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	digest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID:          app.TenantID,
-		AppID:             app.ID,
-		ImageRef:          newImageRef,
-		CanonicalDigest:   digest,
-		ManifestSizeBytes: 12,
-		BlobBytes:         180,
-		LifecycleState:    model.ImageLifecycleAvailable,
-	})), "upsert distributed image metadata")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, CanonicalDigest: digest, ManifestSizeBytes: 12, BlobBytes: 180, LifecycleState: model.ImageLifecycleAvailable})), "upsert distributed image metadata")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -467,14 +353,7 @@ func TestHandleGetAppImagesReportsMissingBlobSizeEvidence(t *testing.T) {
 	stateStore, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-a", ClusterNodeName: "worker-a", ObservedAt: now}, []model.ImageCacheManifest{{
-		Repo:              "fugue-apps/example-demo-web",
-		Target:            "git-222222222222",
-		Digest:            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		ManifestSizeBytes: 12,
-		LastSeenAt:        now,
-		Present:           true,
-	}})), "upsert manifest-only cache inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-a", ClusterNodeName: "worker-a", ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ManifestSizeBytes: 12, LastSeenAt: now, Present: true}})), "upsert manifest-only cache inventory")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -492,15 +371,7 @@ func TestHandleGetAppImagesRejectsConflictingCompleteSizesForSameDigest(t *testi
 	now := time.Now().UTC()
 	digest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	for index, blobBytes := range []int64{180, 280} {
-		if _, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-" + string(rune('a'+index)), ClusterNodeName: "worker-" + string(rune('a'+index)), ObservedAt: now}, []model.ImageCacheManifest{{
-			Repo:              "fugue-apps/example-demo-web",
-			Target:            "git-222222222222",
-			Digest:            digest,
-			ManifestSizeBytes: 12,
-			TotalBlobBytes:    blobBytes,
-			LastSeenAt:        now,
-			Present:           true,
-		}}); err != nil {
+		if _, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-" + string(rune('a'+index)), ClusterNodeName: "worker-" + string(rune('a'+index)), ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: digest, ManifestSizeBytes: 12, TotalBlobBytes: blobBytes, LastSeenAt: now, Present: true}}); err != nil {
 			t.Fatalf("upsert conflicting same-digest cache inventory %d: %v", index, err)
 		}
 	}
@@ -522,24 +393,8 @@ func TestHandleGetAppImagesRejectsConflictingUnpinnedTagSizes(t *testing.T) {
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
 	for index, manifest := range []model.ImageCacheManifest{
-		{
-			Repo:              "fugue-apps/example-demo-web",
-			Target:            "git-222222222222",
-			Digest:            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			ManifestSizeBytes: 10,
-			TotalBlobBytes:    100,
-			LastSeenAt:        now,
-			Present:           true,
-		},
-		{
-			Repo:              "fugue-apps/example-demo-web",
-			Target:            "git-222222222222",
-			Digest:            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			ManifestSizeBytes: 20,
-			TotalBlobBytes:    200,
-			LastSeenAt:        now,
-			Present:           true,
-		},
+		{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ManifestSizeBytes: 10, TotalBlobBytes: 100, LastSeenAt: now, Present: true},
+		{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ManifestSizeBytes: 20, TotalBlobBytes: 200, LastSeenAt: now, Present: true},
 	} {
 		if _, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-" + string(rune('a'+index)), ClusterNodeName: "worker-" + string(rune('a'+index)), ObservedAt: now}, []model.ImageCacheManifest{manifest}); err != nil {
 			t.Fatalf("upsert conflicting cache inventory %d: %v", index, err)
@@ -562,15 +417,7 @@ func TestHandleGetAppImagesIgnoresStaleDistributedLocationEvidence(t *testing.T)
 	stateStore, server, apiKey, _, _, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	staleSeen := time.Now().UTC().Add(-defaultImageCacheInventoryTTL - time.Minute)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        newImageRef,
-		NodeID:          "node-a",
-		ClusterNodeName: "worker-a",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &staleSeen,
-	})), "upsert stale image location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, NodeID: "node-a", ClusterNodeName: "worker-a", Status: model.ImageLocationStatusPresent, LastSeenAt: &staleSeen})), "upsert stale image location")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -773,50 +620,20 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 	oldRuntimeImageRef := pullBase + "/fugue-apps/" + imageRepoPath + ":git-111111111111"
 	newRuntimeImageRef := pullBase + "/fugue-apps/" + imageRepoPath + ":git-222222222222"
 	oldPinnedRuntimeImageRef := mustRuntimeDigestRefForAppImagesTest(t, pushBase, pullBase, oldImageRef, oldImageDigest)
-	oldSource := model.AppSource{
-		Type:              model.AppSourceTypeGitHubPublic,
-		RepoURL:           "https://github.com/example/demo",
-		RepoBranch:        "main",
-		BuildStrategy:     model.AppBuildStrategyStaticSite,
-		CommitSHA:         oldCommit,
-		CommitCommittedAt: "2026-03-01T08:00:00Z",
-		ImageNameSuffix:   "web",
-	}
+	oldSource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: oldCommit, CommitCommittedAt: "2026-03-01T08:00:00Z", ImageNameSuffix: "web"}
 	oldSpec := model.AppSpec{Image: oldRuntimeImageRef, Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
-	oldDeployOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "tester",
-		AppID:           app.ID,
-		DesiredSpec:     &oldSpec,
-		DesiredSource:   &oldSource,
-	}))(t)
+	oldDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "tester", AppID: app.ID, DesiredSpec: &oldSpec, DesiredSource: &oldSource}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
 	newSource := oldSource
 	newSource.CommitSHA = newCommit
 	newSource.CommitCommittedAt = "2026-03-02T08:00:00Z"
 	newSpec := oldSpec
 	newSpec.Image = newRuntimeImageRef
-	newDeployOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "tester",
-		AppID:           app.ID,
-		DesiredSpec:     &newSpec,
-		DesiredSource:   &newSource,
-	}))(t)
+	newDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "tester", AppID: app.ID, DesiredSpec: &newSpec, DesiredSource: &newSource}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(newDeployOp.ID, "/tmp/new.yaml", "new deployed", &newSpec, &newSource)), "complete new deploy operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		ControlPlaneNamespace:       "fugue-system",
-		ControlPlaneReleaseInstance: "fugue",
-		RegistryGCLeaseName:         "fugue-fugue-registry-gc",
-		RegistryPushBase:            pushBase,
-		RegistryPullBase:            pullBase,
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ControlPlaneNamespace: "fugue-system", ControlPlaneReleaseInstance: "fugue", RegistryGCLeaseName: "fugue-fugue-registry-gc", RegistryPushBase: pushBase, RegistryPullBase: pullBase})
 	// Image and release tests have no Kubernetes DNS; keep synthetic services on the default hostname.
 	server.dnsResolver = fakeServiceResolver{}
 	server.requestRegistryGC = func(context.Context, string) error { return nil }

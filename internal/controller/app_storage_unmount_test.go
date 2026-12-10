@@ -21,13 +21,7 @@ import (
 )
 
 func TestStorageUnmountPreservesLiveServiceFence(t *testing.T) {
-	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{
-		Image: "example.invalid/app:v1", Replicas: 1, Ports: []int{8080},
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, StorageSize: "4Gi",
-			Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/config"}, {Kind: "directory", Path: "/data"}},
-		},
-	}}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "example.invalid/app:v1", Replicas: 1, Ports: []int{8080}, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, StorageSize: "4Gi", Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/config"}, {Kind: "directory", Path: "/data"}}}}}
 	want, _, err := model.AppSpecWithoutPersistentMount(app.Spec, "/config")
 	mustNoErr(t, err)
 	candidate := app
@@ -127,10 +121,7 @@ func TestStorageUnmountTrafficProofRequiresExactReadyIdentities(t *testing.T) {
 func TestStorageUnmountCandidateMustActuallyExcludeTheRemovedMount(t *testing.T) {
 	mount := model.AppPersistentStorageMount{Kind: "directory", Path: "/data"}
 	spec := &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{mount}}
-	pod := &corev1.Pod{Spec: corev1.PodSpec{
-		Volumes:    []corev1.Volume{{Name: "persistent", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "original"}}}},
-		Containers: []corev1.Container{{Name: "app", VolumeMounts: []corev1.VolumeMount{{Name: "persistent", MountPath: mount.Path, SubPath: model.AppPersistentStorageMountSubPath(mount)}}}},
-	}}
+	pod := &corev1.Pod{Spec: corev1.PodSpec{Volumes: []corev1.Volume{{Name: "persistent", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "original"}}}}, Containers: []corev1.Container{{Name: "app", VolumeMounts: []corev1.VolumeMount{{Name: "persistent", MountPath: mount.Path, SubPath: model.AppPersistentStorageMountSubPath(mount)}}}}}}
 	testkit.Require(t, storageUnmountPodMountsMatch(pod, "original", spec, "/config"), "correct mount layout was rejected")
 	wrongPath := pod.DeepCopy()
 	wrongPath.Spec.Containers = append(wrongPath.Spec.Containers, corev1.Container{Name: "unexpected-sidecar", VolumeMounts: []corev1.VolumeMount{{Name: "different-volume", MountPath: "/config"}}})
@@ -166,9 +157,7 @@ func TestStorageUnmountProbeValidatesOnlyBusinessResponse(t *testing.T) {
 				testkit.Requiref(t, !(r.URL.String() != "http://10.0.0.8:8080/v1/catalog" || r.Header.Get("Authorization") != "Bearer test-key"), "probe was not targeted to the expected authenticated candidate")
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}
-			err := runStorageUnmountProbeWithClient(context.Background(), c, "10.0.0.8", 8080,
-				model.AppStorageUnmountProbe{Path: "/v1/catalog", BearerEnv: "PROBE_KEY", ExpectedBodyContains: "catalog_version"},
-				map[string]string{"PROBE_KEY": "test-key"})
+			err := runStorageUnmountProbeWithClient(context.Background(), c, "10.0.0.8", 8080, model.AppStorageUnmountProbe{Path: "/v1/catalog", BearerEnv: "PROBE_KEY", ExpectedBodyContains: "catalog_version"}, map[string]string{"PROBE_KEY": "test-key"})
 			testkit.Requiref(t, !((err == nil) != tc.pass || calls != 1), "unexpected probe outcome: calls=%d err=%v", calls, err)
 		})
 	}
@@ -195,9 +184,7 @@ func TestStorageUnmountHoldAndRetirementAreFencedWrites(t *testing.T) {
 		intent := storageUnmountTransition{OperationID: "exact-op", RetireAllowed: !tc.paused}
 		mustNoErr(t, setStorageUnmountDeploymentPaused(context.Background(), c, "/deployment", dep, intent, tc.paused))
 		patch := <-patches
-		testkit.Requiref(t, !(len(patch) != 6 || patch[0]["op"] != "test" || patch[0]["value"] != "dep-uid" ||
-			patch[1]["op"] != "test" || patch[1]["value"] != "7" || patch[3]["path"] != "/spec/paused" || patch[3]["value"] != tc.paused ||
-			patch[4]["path"] != "/spec/replicas" || patch[4]["value"] != tc.replicas || patch[5]["path"] != "/spec/strategy"), "unexpected Deployment hold or resume patch: %+v", patch)
+		testkit.Requiref(t, !(len(patch) != 6 || patch[0]["op"] != "test" || patch[0]["value"] != "dep-uid" || patch[1]["op"] != "test" || patch[1]["value"] != "7" || patch[3]["path"] != "/spec/paused" || patch[3]["value"] != tc.paused || patch[4]["path"] != "/spec/replicas" || patch[4]["value"] != tc.replicas || patch[5]["path"] != "/spec/strategy"), "unexpected Deployment hold or resume patch: %+v", patch)
 		rolling := patch[5]["value"].(map[string]any)["rollingUpdate"].(map[string]any)
 		testkit.Requiref(t, !(rolling["maxSurge"] != tc.surge || rolling["maxUnavailable"] != tc.unavailable), "unsafe state-specific surge envelope: %+v", rolling)
 		var marker storageUnmountTransition

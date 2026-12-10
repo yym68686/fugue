@@ -56,11 +56,7 @@ func TestHostedRestoreIgnoresOnlyAnExactRollbackOfTheVerifiedParent(t *testing.T
 func TestHostedRestoreNoOpRequiresExactDeclaration(t *testing.T) {
 	const target = "alias.example.test"
 	plan := pc.HostedDeclarationRestorePlan{Target: target, Family: "A", Held: pc.HostedAddressHold{Address: "192.0.2.2"}}
-	payload := pc.DNSArtifactPayload{Records: []pc.DNSIntent{
-		{Hostname: "other.example.test", Type: "A", Values: []string{"192.0.2.2"}},
-		{Hostname: target, Type: "AAAA", Values: []string{"2001:db8::2"}},
-		{Hostname: target, Type: "A", Values: []string{"192.0.2.1"}},
-	}}
+	payload := pc.DNSArtifactPayload{Records: []pc.DNSIntent{{Hostname: "other.example.test", Type: "A", Values: []string{"192.0.2.2"}}, {Hostname: target, Type: "AAAA", Values: []string{"2001:db8::2"}}, {Hostname: target, Type: "A", Values: []string{"192.0.2.1"}}}}
 	testkit.Require(t, !hostedRestoreDeclarationPresent(payload, target, plan), "a different name, family, or address is not the requested declaration")
 	payload.Records[2].Values = append(payload.Records[2].Values, plan.Held.Address)
 	testkit.Require(t, hostedRestoreDeclarationPresent(payload, target, plan), "the exact retained declaration was not recognized")
@@ -89,9 +85,7 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 				record.Values = append(record.Values, held)
 			}
 			payload := pc.DNSArtifactPayload{Schema: pc.SchemaVersion, Generation: lineage.IntentGeneration, Policy: policy, Lineage: lineage, Records: []pc.DNSIntent{record},
-				ReadinessPlan: &pc.DNSReadinessPlan{Probes: []pc.DNSReadinessProbe{probe}, Records: []pc.DNSReadinessRecord{{Hostname: target, MinimumHealthyEdges: 1,
-					Targets: []pc.DNSReadinessTarget{{EdgeID: probe.EdgeID, EdgeGroupID: probe.EdgeGroupID, Address: probe.Address, Family: "A", ProbeIDs: []string{probe.ID}}},
-				}}}}
+				ReadinessPlan: &pc.DNSReadinessPlan{Probes: []pc.DNSReadinessProbe{probe}, Records: []pc.DNSReadinessRecord{{Hostname: target, MinimumHealthyEdges: 1, Targets: []pc.DNSReadinessTarget{{EdgeID: probe.EdgeID, EdgeGroupID: probe.EdgeGroupID, Address: probe.Address, Family: "A", ProbeIDs: []string{probe.ID}}}}}}}
 			asJSON := func(v any) string {
 				t.Helper()
 				raw := testkit.Must(json.Marshal(v))(t)
@@ -101,9 +95,7 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 			mustNoErr(t, json.Unmarshal([]byte(asJSON(payload)), &content))
 			child, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Generation: "dns", Status: model.PlatformArtifactStatusValidated, Content: content, Metadata: pc.LineageMetadata(lineage)})
 			mustNoErr(t, err)
-			parent, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
-				Generation: "publication", Status: model.PlatformArtifactStatusValidated,
-				Content: map[string]any{"artifact_ids": []string{child.ID}, "artifact_kinds": []string{child.ArtifactKind}}})
+			parent, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet, Generation: "publication", Status: model.PlatformArtifactStatusValidated, Content: map[string]any{"artifact_ids": []string{child.ID}, "artifact_kinds": []string{child.ArtifactKind}}})
 			mustNoErr(t, err)
 			at := time.Now().UTC().Truncate(time.Microsecond)
 			lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "signed-lkg", ArtifactID: parent.ID,

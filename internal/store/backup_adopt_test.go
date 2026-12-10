@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"os"
 	"strings"
@@ -41,16 +40,12 @@ func TestAdoptBackupArtifactPostgresIntegration(t *testing.T) {
 	artifact := model.BackupArtifact{RunID: run.ID, BackendID: backend.ID, Target: run.Target, Kind: model.BackupArtifactKindLonghornSnapshot, Status: model.BackupArtifactStatusActive, Protected: true, LogicalBytes: 4096, SizeBytes: 1000}
 	stale := run
 	stale.UpdatedAt = stale.UpdatedAt.Add(-time.Second)
-	if _, err := s.AdoptBackupArtifact(artifact, stale); !errors.Is(err, ErrConflict) {
-		t.Fatalf("stale run accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.AdoptBackupArtifact(artifact, stale)), ErrConflict, "stale run accepted")
 	created, err := s.AdoptBackupArtifact(artifact, run)
 	mustNoErr(t, err)
 	defer s.db.Exec(`DELETE FROM fugue_backup_artifacts WHERE id=$1`, created.ID)
 	testkit.Requiref(t, !(!created.Protected || created.AppID != ""), "invalid platform artifact %+v", created)
-	if _, err := s.AdoptBackupArtifact(artifact, run); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate accepted: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(s.AdoptBackupArtifact(artifact, run)), ErrConflict, "duplicate accepted")
 	updated, err := s.GetBackupRun(run.ID, "", true)
 	testkit.Requiref(t, !(err != nil || updated.Status != model.BackupRunStatusFailed || updated.ErrorMessage != run.ErrorMessage || updated.ArtifactCount != 1 || updated.BytesWritten != 1000 || updated.LogicalBytes != 4096), "run=%+v error=%v", updated, err)
 }

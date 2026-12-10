@@ -55,9 +55,7 @@ func TestHTTPCacheGCCapacityConcurrentWrites(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := s.storeHTTPCacheFile(filepath.Join(s.Config.AssetCachePath, "sample.json"), []byte(strings.Repeat("x", 7000))); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, s.storeHTTPCacheFile(filepath.Join(s.Config.AssetCachePath, "sample.json"), []byte(strings.Repeat("x", 7000))))
 		}()
 	}
 	wg.Wait()

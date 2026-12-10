@@ -27,19 +27,7 @@ func TestAppPlatformEnvDriftReportsStalePlatformEnv(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Namespace: "fg-demo", Name: "demo"},
 		Spec: appsv1.DeploymentSpec{
 			Template: corev1.PodTemplateSpec{
-				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{{
-						Name: "demo",
-						Env: []corev1.EnvVar{
-							{Name: "ARGUS_KEEP", Value: "current"},
-							{Name: "ARGUS_FUGUE_RUNTIME_IMAGE", Value: "old"},
-							{Name: "FUGUE_TOKEN", Value: "injected"},
-							{Name: "FUGUE_OBSERVABILITY_ENDPOINT", Value: "http://telemetry-agent:7834"},
-							{Name: "FUGUE_OBSERVABILITY_APP_ID", Value: "app_demo"},
-							{Name: "USER_ENV", Value: "live-hotfix"},
-						},
-					}},
-				},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "demo", Env: []corev1.EnvVar{{Name: "ARGUS_KEEP", Value: "current"}, {Name: "ARGUS_FUGUE_RUNTIME_IMAGE", Value: "old"}, {Name: "FUGUE_TOKEN", Value: "injected"}, {Name: "FUGUE_OBSERVABILITY_ENDPOINT", Value: "http://telemetry-agent:7834"}, {Name: "FUGUE_OBSERVABILITY_APP_ID", Value: "app_demo"}, {Name: "USER_ENV", Value: "live-hotfix"}}}}},
 			},
 		},
 	}
@@ -72,44 +60,16 @@ func TestGetAppDiagnosisExplainsEvictionVolumeAffinityChain(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/nodes":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": "gcp1"},
-						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "True", "reason": "KubeletHasDiskPressure", "message": "node has disk pressure"}}},
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "gcp1"}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "True", "reason": "KubeletHasDiskPressure", "message": "node has disk pressure"}}}}}})
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{}})
 		case "/api/v1/nodes/gcp1/proxy/stats/summary":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"node": map[string]any{
-					"nodeName": "gcp1",
-					"cpu":      map[string]any{"usageNanoCores": 1},
-					"memory":   map[string]any{"availableBytes": 1024, "usageBytes": 2048, "workingSetBytes": 1536},
-					"fs":       map[string]any{"availableBytes": 1024, "capacityBytes": 4096, "usedBytes": 3072},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"node": map[string]any{"nodeName": "gcp1", "cpu": map[string]any{"usageNanoCores": 1}, "memory": map[string]any{"availableBytes": 1024, "usageBytes": 2048, "workingSetBytes": 1536}, "fs": map[string]any{"availableBytes": 1024, "capacityBytes": 4096, "usedBytes": 3072}}})
 		case "/api/v1/namespaces/" + namespace + "/events":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata":       map[string]any{"name": "demo-7c9d89d4c6-old.182739", "namespace": namespace},
-						"involvedObject": map[string]any{"kind": "Pod", "name": "demo-7c9d89d4c6-old", "namespace": namespace},
-						"type":           "Warning",
-						"reason":         "Evicted",
-						"message":        "The node had condition: [DiskPressure].",
-						"lastTimestamp":  "2026-04-16T00:00:00Z",
-					},
-					{
-						"metadata":       map[string]any{"name": "demo-7c9d89d4c6-new.182740", "namespace": namespace},
-						"involvedObject": map[string]any{"kind": "Pod", "name": "demo-7c9d89d4c6-new", "namespace": namespace},
-						"type":           "Warning",
-						"reason":         "FailedScheduling",
-						"message":        "0/4 nodes are available: 1 node(s) had volume node affinity conflict.",
-						"lastTimestamp":  "2026-04-16T00:01:00Z",
-					},
+					{"metadata": map[string]any{"name": "demo-7c9d89d4c6-old.182739", "namespace": namespace}, "involvedObject": map[string]any{"kind": "Pod", "name": "demo-7c9d89d4c6-old", "namespace": namespace}, "type": "Warning", "reason": "Evicted", "message": "The node had condition: [DiskPressure].", "lastTimestamp": "2026-04-16T00:00:00Z"},
+					{"metadata": map[string]any{"name": "demo-7c9d89d4c6-new.182740", "namespace": namespace}, "involvedObject": map[string]any{"kind": "Pod", "name": "demo-7c9d89d4c6-new", "namespace": namespace}, "type": "Warning", "reason": "FailedScheduling", "message": "0/4 nodes are available: 1 node(s) had volume node affinity conflict.", "lastTimestamp": "2026-04-16T00:01:00Z"},
 				},
 			})
 		default:
@@ -206,10 +166,7 @@ func TestGetAppDiagnosisIncludesStrictDrainEvidence(t *testing.T) {
 	pod.Status.InitContainerStatuses = []kubeContainerStatus{{Name: "fugue-drain-agent", Image: "ghcr.io/acme/fugue-drain-agent:live", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Image: "ghcr.io/example/demo:latest", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
 	fake.setPods(selector, []kubePodInfo{pod})
-	fake.setLogLines(namespace, pod.Metadata.Name, "fugue-drain-agent", false,
-		"2026/07/05 00:00:00 fugue_drain_start pod=demo-ready namespace="+namespace+" ports=8080 timeout_seconds=600 quiet_period_seconds=2 poll_interval_ms=200",
-		"2026/07/05 00:00:03 fugue_drain_complete reason=idle waited_ms=3200 active_connections=0 max_active_connections=2 observer_errors=0",
-	)
+	fake.setLogLines(namespace, pod.Metadata.Name, "fugue-drain-agent", false, "2026/07/05 00:00:00 fugue_drain_start pod=demo-ready namespace="+namespace+" ports=8080 timeout_seconds=600 quiet_period_seconds=2 poll_interval_ms=200", "2026/07/05 00:00:03 fugue_drain_complete reason=idle waited_ms=3200 active_connections=0 max_active_connections=2 observer_errors=0")
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
@@ -225,30 +182,9 @@ func TestGetAppDiagnosisIncludesStrictDrainEvidence(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{}})
 		case "/apis/apps/v1/namespaces/" + namespace + "/deployments/" + runtime.RuntimeAppResourceName(app):
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name":      runtime.RuntimeAppResourceName(app),
-					"namespace": namespace,
-					"annotations": map[string]string{
-						"fugue.io/drain-mode":                    "connection-aware",
-						"fugue.io/drain-timeout-seconds":         "600",
-						"fugue.io/drain-quiet-period-seconds":    "2",
-						"fugue.io/drain-agent-port":              "19090",
-						"fugue.io/termination-grace-min-seconds": "630",
-					},
-				},
+				"metadata": map[string]any{"name": runtime.RuntimeAppResourceName(app), "namespace": namespace, "annotations": map[string]string{"fugue.io/drain-mode": "connection-aware", "fugue.io/drain-timeout-seconds": "600", "fugue.io/drain-quiet-period-seconds": "2", "fugue.io/drain-agent-port": "19090", "fugue.io/termination-grace-min-seconds": "630"}},
 				"spec": map[string]any{
-					"template": map[string]any{
-						"metadata": map[string]any{
-							"annotations": map[string]string{
-								"fugue.io/drain-mode":                    "connection-aware",
-								"fugue.io/drain-timeout-seconds":         "600",
-								"fugue.io/drain-quiet-period-seconds":    "2",
-								"fugue.io/drain-agent-port":              "19090",
-								"fugue.io/termination-grace-min-seconds": "630",
-							},
-						},
-						"spec": map[string]any{"containers": []map[string]any{{"name": containerName}}},
-					},
+					"template": map[string]any{"metadata": map[string]any{"annotations": map[string]string{"fugue.io/drain-mode": "connection-aware", "fugue.io/drain-timeout-seconds": "600", "fugue.io/drain-quiet-period-seconds": "2", "fugue.io/drain-agent-port": "19090", "fugue.io/termination-grace-min-seconds": "630"}}, "spec": map[string]any{"containers": []map[string]any{{"name": containerName}}}},
 				},
 			})
 		default:
@@ -292,15 +228,7 @@ func TestLatestDrainAgentEventConclusionIgnoresOtherAppPods(t *testing.T) {
 
 func TestSameNodeOnlineMountUnsupportedDiagnosisEvidence(t *testing.T) {
 	t.Parallel()
-	app := model.App{
-		Spec: model.AppSpec{
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
-			},
-		},
-	}
+	app := model.App{Spec: model.AppSpec{PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueWorkspaceRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}}}}}
 	event := coreEventOrZero{Name: "demo-replacement", Message: "MountVolume.SetUp failed for volume \"pvc\" : verifyMount: device already mounted", Event: model.ClusterEvent{Reason: "FailedMount"}}
 	testkit.Require(t, isSameNodeOnlineMountUnsupportedEvent(event), "expected FailedMount verifyMount device already mounted to be classified")
 	evidence := sameNodeOnlineMountUnsupportedEvidence(app, event)
@@ -343,13 +271,7 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPTimeout(t *testing.T) {
 
 func TestGetAppDiagnosisTreatsRestrictedIngressProbeFailureAsInconclusive(t *testing.T) {
 	t.Parallel()
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:         "ghcr.io/example/demo:latest",
-		Ports:         []int{8080},
-		Replicas:      1,
-		RuntimeID:     "runtime_managed_shared",
-		NetworkPolicy: &model.AppNetworkPolicySpec{Ingress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted}},
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", NetworkPolicy: &model.AppNetworkPolicySpec{Ingress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted}}})
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
@@ -375,13 +297,7 @@ func TestGetAppDiagnosisTreatsRestrictedIngressProbeFailureAsInconclusive(t *tes
 
 func TestGetAppDiagnosisExplainsEstablishedTCPWithoutHTTPResponse(t *testing.T) {
 	t.Parallel()
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:         "ghcr.io/example/demo:latest",
-		Ports:         []int{7777},
-		Replicas:      1,
-		RuntimeID:     "runtime_managed_shared",
-		NetworkPolicy: &model.AppNetworkPolicySpec{Ingress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted}},
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{7777}, Replicas: 1, RuntimeID: "runtime_managed_shared", NetworkPolicy: &model.AppNetworkPolicySpec{Ingress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted}}})
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
@@ -498,18 +414,9 @@ func TestGetAppDiagnosisIncludesCrashLogSnippetForPodFailure(t *testing.T) {
 	fake := newFakeAppLogsClient()
 	pod := fakePod("demo-crash", "Running", time.Date(2026, 4, 16, 0, 2, 0, 0, time.UTC), containerName)
 	pod.Metadata.Namespace = namespace
-	pod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:      containerName,
-		Image:     "ghcr.io/example/demo:latest",
-		Ready:     false,
-		State:     kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "back-off restarting failed container"}},
-		LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", Message: "app boot failed", ExitCode: 1}},
-	}}
+	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Image: "ghcr.io/example/demo:latest", Ready: false, State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "back-off restarting failed container"}}, LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", Message: "app boot failed", ExitCode: 1}}}}
 	fake.setPods(selector, []kubePodInfo{pod})
-	fake.setLogLines(namespace, "demo-crash", containerName, true,
-		"INFO booting app",
-		`ERROR: Error loading ASGI app. Attribute "app" not found in module "mecgod_cloud.app".`,
-	)
+	fake.setLogLines(namespace, "demo-crash", containerName, true, "INFO booting app", `ERROR: Error loading ASGI app. Attribute "app" not found in module "mecgod_cloud.app".`)
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}

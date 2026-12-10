@@ -30,11 +30,7 @@ func TestPostgresMigrationReceiptDistinguishesNewRegistrationFromLostLegacyMappi
 	tx, err := db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer tx.Rollback()
-	for _, statement := range []string{
-		`CREATE TEMP TABLE fugue_meta (key text PRIMARY KEY, value text) ON COMMIT DROP`,
-		`CREATE TEMP TABLE fugue_edge_nodes (id text, edge_group_id text, created_at timestamptz) ON COMMIT DROP`,
-		`CREATE TEMP TABLE fugue_edge_node_instances (edge_id text, edge_group_id text, slot text, release_epoch text) ON COMMIT DROP`,
-	} {
+	for _, statement := range []string{`CREATE TEMP TABLE fugue_meta (key text PRIMARY KEY, value text) ON COMMIT DROP`, `CREATE TEMP TABLE fugue_edge_nodes (id text, edge_group_id text, created_at timestamptz) ON COMMIT DROP`, `CREATE TEMP TABLE fugue_edge_node_instances (edge_id text, edge_group_id text, slot text, release_epoch text) ON COMMIT DROP`} {
 		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, statement)))
 	}
 	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_meta VALUES ($1,$2),($3,$4)`, edgeInstanceFencingMetaKey, model.EdgeInstanceFencingSchemaV1, edgeInstanceFencingReceiptKey, testEdgeInstanceMigrationReceipt())))
@@ -48,12 +44,7 @@ func TestPostgresMigrationReceiptDistinguishesNewRegistrationFromLostLegacyMappi
 }
 
 func testEdgeInstanceMigrationReceipt() string {
-	raw, _ := json.Marshal(edgeInstanceMigrationReceipt{
-		Schema: edgeInstanceFencingReceiptSchema, Marker: model.EdgeInstanceFencingSchemaV1,
-		LegacyRowCount: 5, MigratedRowCount: 5, ActiveEpochCount: 0,
-		ActivationPhase: model.EdgeActivationPhaseLegacyAuthoritative, ActivationGeneration: 19,
-		InstanceUIDAlgorithm: edgeInstanceUIDAlgorithm, RecordedAt: time.Unix(1, 0).UTC(),
-	})
+	raw, _ := json.Marshal(edgeInstanceMigrationReceipt{Schema: edgeInstanceFencingReceiptSchema, Marker: model.EdgeInstanceFencingSchemaV1, LegacyRowCount: 5, MigratedRowCount: 5, ActiveEpochCount: 0, ActivationPhase: model.EdgeActivationPhaseLegacyAuthoritative, ActivationGeneration: 19, InstanceUIDAlgorithm: edgeInstanceUIDAlgorithm, RecordedAt: time.Unix(1, 0).UTC()})
 	return string(raw)
 }
 
@@ -78,19 +69,15 @@ func TestVerifyEdgeInstanceMigrationReceiptRequiresImmutableSchemaReceipt(t *tes
 			if tc.marker != "" {
 				markerRows.AddRow(tc.marker)
 			}
-			mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key=$1`)).
-				WithArgs(edgeInstanceFencingMetaKey).WillReturnRows(markerRows)
+			mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key=$1`)).WithArgs(edgeInstanceFencingMetaKey).WillReturnRows(markerRows)
 			if tc.marker != "" {
 				receiptRows := sqlmock.NewRows([]string{"value"})
 				if tc.receipt != "" {
 					receiptRows.AddRow(tc.receipt)
 				}
-				mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key=$1`)).
-					WithArgs(edgeInstanceFencingReceiptKey).WillReturnRows(receiptRows)
+				mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key=$1`)).WithArgs(edgeInstanceFencingReceiptKey).WillReturnRows(receiptRows)
 				if tc.receipt != "" {
-					mock.ExpectQuery(`SELECT count\(\*\) FROM fugue_edge_nodes AS n`).
-						WithArgs(edgeactivation.LegacySlot, edgeactivation.LegacyEpoch, time.Unix(1, 0).UTC()).
-						WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tc.missing))
+					mock.ExpectQuery(`SELECT count\(\*\) FROM fugue_edge_nodes AS n`).WithArgs(edgeactivation.LegacySlot, edgeactivation.LegacyEpoch, time.Unix(1, 0).UTC()).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tc.missing))
 				}
 			}
 			err = verifyEdgeInstanceMigrationReceipt(context.Background(), database)
@@ -112,9 +99,7 @@ func TestPgReadEdgeControlNodesUsesMigratedInstanceIdentities(t *testing.T) {
 FROM fugue_edge_node_instances
 GROUP BY edge_id, edge_group_id
 ORDER BY edge_id`)).WillReturnRows(
-		sqlmock.NewRows([]string{"edge_id", "edge_group_id"}).
-			AddRow("edge-de-1", "edge-group-country-de").
-			AddRow("edge-us-1", "edge-group-country-us"),
+		sqlmock.NewRows([]string{"edge_id", "edge_group_id"}).AddRow("edge-de-1", "edge-group-country-de").AddRow("edge-us-1", "edge-group-country-us"),
 	)
 	nodes := testkit.Must(edgeactivationpg.ReadControlNodes(context.Background(), database))(t)
 	testkit.Requiref(t, !(len(nodes) != 2 || nodes[0].ID != "edge-de-1" || nodes[1].EdgeGroupID != "edge-group-country-us"), "unexpected control identities: %+v", nodes)

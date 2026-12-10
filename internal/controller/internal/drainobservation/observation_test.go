@@ -107,9 +107,7 @@ func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T
 	testkit.NoErr(t, testkit.Err(json.Marshal(snapshot)))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Snapshot(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("snapshot ignored caller cancellation: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(Snapshot(ctx)), context.Canceled, "snapshot ignored caller cancellation")
 }
 
 func TestPodDrainBusyObservationRemainsPositiveAndReadOnly(t *testing.T) {
@@ -182,8 +180,7 @@ func TestPodDrainFallsBackOnlyForKubernetesProxyConnectionFailure(t *testing.T) 
 				drainDirectClient: &http.Client{Transport: drainEvidenceTransport(func(r *http.Request) (*http.Response, error) {
 					direct = true
 					nonce := r.URL.Query().Get("nonce")
-					testkit.Check(t, !(r.Method != http.MethodGet || r.URL.Host != "10.1.0.2:19090" || r.URL.Path != "/drain/observe" ||
-						r.Header.Get("Authorization") != "" || nonce == "" || nonce == proxyNonce), "alternate request was not restricted to the verified Pod")
+					testkit.Check(t, !(r.Method != http.MethodGet || r.URL.Host != "10.1.0.2:19090" || r.URL.Path != "/drain/observe" || r.Header.Get("Authorization") != "" || nonce == "" || nonce == proxyNonce), "alternate request was not restricted to the verified Pod")
 					if !tc.directNonce {
 						nonce = proxyNonce
 					}

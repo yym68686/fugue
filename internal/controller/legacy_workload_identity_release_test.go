@@ -63,11 +63,7 @@ func TestManagedAppLiveGuardLegacyIdentityDefaultRollout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &Service{}
-			current := managedAppLiveGuardTestApp(&model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueLocalRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			})
+			current := managedAppLiveGuardTestApp(&model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}})
 			desired := current
 			opType := model.OperationTypeDeploy
 			if tc.noImageChange {
@@ -95,8 +91,7 @@ func TestManagedAppLiveGuardLegacyIdentityDefaultRollout(t *testing.T) {
 				return
 			}
 			mustNoErr(t, err)
-			testkit.Require(t, !(prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate || prepared.Spec.Image != desired.Spec.Image ||
-				!zeroDowntimeDeploymentStrategyIsSafe(svc.zeroDowntimeManagedAppDeployment(prepared, scheduling))), "legacy predecessor was not prepared for a safe online image update")
+			testkit.Require(t, !(prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate || prepared.Spec.Image != desired.Spec.Image || !zeroDowntimeDeploymentStrategyIsSafe(svc.zeroDowntimeManagedAppDeployment(prepared, scheduling))), "legacy predecessor was not prepared for a safe online image update")
 			if _, exists := svc.Renderer.PrepareApp(prepared).Spec.Env["FUGUE_TOKEN"]; exists {
 				t.Fatal("legacy token escaped into the replacement")
 			}

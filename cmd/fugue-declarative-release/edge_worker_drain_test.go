@@ -85,8 +85,7 @@ func TestDrainingMemberDoesNotBlockIndependentReplacement(t *testing.T) {
 			}
 			return nil
 		})
-		testkit.Requiref(t, !(err == nil || errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) == uncertain ||
-			!uncertain && !slices.Equal(visited, nodes) || uncertain && !slices.Equal(visited, nodes[:2])), "uncertain=%t visited=%v err=%v", uncertain, visited, err)
+		testkit.Requiref(t, !(err == nil || errors.Is(err, declarativerelease.ErrInactiveWorkerDraining) == uncertain || !uncertain && !slices.Equal(visited, nodes) || uncertain && !slices.Equal(visited, nodes[:2])), "uncertain=%t visited=%v err=%v", uncertain, visited, err)
 	}
 }
 

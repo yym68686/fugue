@@ -85,12 +85,7 @@ func TestDynamicQualityRefreshPairsConsumersWithinEvidenceWindow(t *testing.T) {
 
 func TestDynamicQualityRefreshResumesPartiallyCapturedHost(t *testing.T) {
 	state := State{}
-	jobs := []Job{
-		{Key: "a-first", Route: platformconfig.PhysicalQualityRoute{Hostname: "first.example.test"}},
-		{Key: "a-second", Route: platformconfig.PhysicalQualityRoute{Hostname: "second.example.test"}},
-		{Key: "b-first", Route: platformconfig.PhysicalQualityRoute{Hostname: "first.example.test"}},
-		{Key: "b-second", Route: platformconfig.PhysicalQualityRoute{Hostname: "second.example.test"}},
-	}
+	jobs := []Job{{Key: "a-first", Route: platformconfig.PhysicalQualityRoute{Hostname: "first.example.test"}}, {Key: "a-second", Route: platformconfig.PhysicalQualityRoute{Hostname: "second.example.test"}}, {Key: "b-first", Route: platformconfig.PhysicalQualityRoute{Hostname: "first.example.test"}}, {Key: "b-second", Route: platformconfig.PhysicalQualityRoute{Hostname: "second.example.test"}}}
 	now := time.Now().UTC()
 	first := state.Schedule(jobs, 1)
 	state.Started(first[0].Key, now)

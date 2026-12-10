@@ -356,9 +356,7 @@ func TestAuthorityControllerRejectsBadCandidateWithoutChangingCurrent(t *testing
 
 func TestAuthorityControllerDoesNotSwitchWhenProductionActivationFails(t *testing.T) {
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{beginErr: errors.New("prewrite drift")})
-	if _, err := fixture.controller.VerifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest); err == nil || !strings.Contains(err.Error(), "prewrite drift") {
-		t.Fatalf("activation failure was not returned: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(fixture.controller.VerifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest)), "prewrite drift", "activation failure was not returned")
 	current, _, _, err := fixture.store.LoadCurrent(context.Background(), fixture.group)
 	testkit.Requiref(t, !(err != nil || current != fixture.current), "activation failure changed current: %+v err=%v", current, err)
 }
@@ -408,9 +406,7 @@ func TestAuthorityControllerPreservesHistoricalJournalWithoutWorkerIdentity(t *t
 func TestAuthorityControllerPersistsPreparedJournalBeforeTerminalCandidate(t *testing.T) {
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{})
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline, createErr: errors.New("journal unavailable")}
-	if _, err := fixture.controller.VerifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest); err == nil || !strings.Contains(err.Error(), "journal unavailable") {
-		t.Fatalf("missing journal error=%v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(fixture.controller.VerifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest)), "journal unavailable", "missing journal error")
 	candidate, _, _, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
 	testkit.Requiref(t, !(err != nil || candidate.State != CandidateAuthorityLoaded || candidate.CanaryResultDigest != ""), "journal failure terminalized candidate: %+v err=%v", candidate, err)
 }
@@ -488,9 +484,7 @@ func TestAuthorityControllerDropsResumedPreparedJournalAfterTypedPrewriteCASWith
 	journal := AuthorityTransitionJournal{}
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{beginErr: errTestAuthorityPrewriteCAS})
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline, journal: &journal}
-	if _, err := fixture.controller.VerifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest); !errors.Is(err, errTestAuthorityPrewriteCAS) {
-		t.Fatalf("prepared fixture did not stop at the typed prewrite CAS: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(fixture.controller.VerifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest)), errTestAuthorityPrewriteCAS, "prepared fixture did not stop at the typed prewrite CAS")
 	testkit.Requiref(t, !(journal.Phase != AuthorityTransitionPrepared || journal.JournalDigest == ""), "prepared fixture did not retain its journal: %+v", journal)
 	receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group)
 	testkit.Requiref(t, !(err != nil || changed || receipt.ReceiptDigest != "" || journal.JournalDigest != ""), "resumed typed prewrite CAS was not settled: receipt=%+v changed=%v journal=%+v err=%v", receipt, changed, journal, err)

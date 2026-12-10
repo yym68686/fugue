@@ -329,9 +329,7 @@ func runDataCLIInDirErr(t *testing.T, dir string, args ...string) (string, strin
 	testkit.NoErr(t, err)
 	testkit.NoErr(t, os.Chdir(dir))
 	defer func() {
-		if err := os.Chdir(previous); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, os.Chdir(previous))
 	}()
 	var stdout, stderr bytes.Buffer
 	err = cli.RunWithContext(t.Context(), args, &stdout, &stderr)

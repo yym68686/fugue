@@ -56,18 +56,14 @@ func TestIntentRuntimeResourceRollbackBindingsAreStrict(t *testing.T) {
 	intent := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, RuntimeResourcesFromForward: []RuntimeResourceTarget{target}, Rollback: "previous-git-lkg"}
 	mustNoErr(t, intent.Validate())
 	intent.RuntimeResourcesFromForward = []RuntimeResourceTarget{target, target}
-	if err := intent.Validate(); err == nil || !strings.Contains(err.Error(), "strictly identity ordered") {
-		t.Fatalf("duplicate runtime resource binding was accepted: %v", err)
-	}
+	testkit.ErrContains(t, intent.Validate(), "strictly identity ordered", "duplicate runtime resource binding was accepted")
 	intent.RuntimeResourcesFromForward = []RuntimeResourceTarget{target}
 	intent.ExpectedPreviousPresent = false
 	intent.ExpectedPreviousConfigSHA = ""
 	intent.ExpectedPreviousManifestSHA = ""
 	intent.ExpectedPreviousOCIRevision = ""
 	intent.ExpectedPreviousImageDigest = ""
-	if err := intent.Validate(); err == nil || !strings.Contains(err.Error(), "explicit predecessor") {
-		t.Fatalf("runtime resource binding without predecessor was accepted: %v", err)
-	}
+	testkit.ErrContains(t, intent.Validate(), "explicit predecessor", "runtime resource binding without predecessor was accepted")
 }
 
 func TestRegistryArtifactTargetsAreStrictAndContainPrimary(t *testing.T) {
@@ -75,18 +71,12 @@ func TestRegistryArtifactTargetsAreStrictAndContainPrimary(t *testing.T) {
 	registry.Components[0].ArtifactTargets = []ArtifactTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "bootstrap", ContainerType: "init-container"}, {APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api-worker", Container: "api-worker", ContainerType: "container"}}
 	mustNoErr(t, registry.Validate())
 	registry.Components[0].ArtifactTargets[0], registry.Components[0].ArtifactTargets[1] = registry.Components[0].ArtifactTargets[1], registry.Components[0].ArtifactTargets[0]
-	if err := registry.Validate(); err == nil || !strings.Contains(err.Error(), "strictly identity ordered") {
-		t.Fatalf("unordered artifact targets were accepted: %v", err)
-	}
+	testkit.ErrContains(t, registry.Validate(), "strictly identity ordered", "unordered artifact targets were accepted")
 	registry = testRegistry()
 	registry.Components[0].ArtifactTargets = []ArtifactTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api-worker", Container: "api-worker", ContainerType: "container"}}
-	if err := registry.Validate(); err == nil || !strings.Contains(err.Error(), "omit the primary") {
-		t.Fatalf("artifact targets without primary were accepted: %v", err)
-	}
+	testkit.ErrContains(t, registry.Validate(), "omit the primary", "artifact targets without primary were accepted")
 	registry.Components[0].ArtifactTargets[0].ContainerType = "sidecar"
-	if err := registry.Validate(); err == nil || !strings.Contains(err.Error(), "containerType") {
-		t.Fatalf("invalid artifact target container type was accepted: %v", err)
-	}
+	testkit.ErrContains(t, registry.Validate(), "containerType", "invalid artifact target container type was accepted")
 }
 
 func TestEdgeGroupABTransitionIsStrictAndArtifactBound(t *testing.T) {
@@ -103,21 +93,15 @@ func TestEdgeGroupABTransitionIsStrictAndArtifactBound(t *testing.T) {
 	registry.Components[0].Transition.EdgeGroupAB.GroupID = "cell-public-a"
 	mustNoErr(t, registry.Validate())
 	registry.Components[0].Transition.EdgeGroupAB.WorkerBName = "another-worker"
-	if err := registry.Validate(); err == nil || !strings.Contains(err.Error(), "not artifact-bound") {
-		t.Fatalf("unbound edge worker was accepted: %v", err)
-	}
+	testkit.ErrContains(t, registry.Validate(), "not artifact-bound", "unbound edge worker was accepted")
 	registry.Components[0].Transition.EdgeGroupAB.WorkerBName = "fugue-fugue-edge-country-us-worker-b"
 	registry.Components[0].Transition.EdgeGroupAB.CASBinary = "/bin/sh"
-	if err := registry.Validate(); err == nil || !strings.Contains(err.Error(), "identity is invalid") {
-		t.Fatalf("arbitrary transition command was accepted: %v", err)
-	}
+	testkit.ErrContains(t, registry.Validate(), "identity is invalid", "arbitrary transition command was accepted")
 }
 
 func TestBuildPlanRequiresSameCommitIntent(t *testing.T) {
 	registry := testRegistry()
-	if _, err := BuildPlan(registry, testSHA1, testSHA2, []string{"internal/api/server.go"}); err == nil || !strings.Contains(err.Error(), "same-commit production intent") {
-		t.Fatalf("runtime-only change did not fail closed: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/api/server.go"})), "same-commit production intent", "runtime-only change did not fail closed")
 	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/api/server.go", "deploy/releases/api/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "unexpected release plan: %+v", plan)
 	testkit.Requiref(t, !(len(plan.Releases[0].ChangedPaths) != 1 || plan.Releases[0].ChangedPaths[0] != "internal/api/server.go"), "unexpected API changed paths: %+v", plan.Releases[0].ChangedPaths)
@@ -192,9 +176,7 @@ func TestBuildPlanSerializesSharedCodeAcrossDistinctArtifacts(t *testing.T) {
 
 func TestManifestChangeAlsoRequiresSameCommitIntent(t *testing.T) {
 	registry := testRegistry()
-	if _, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/deployment.json"}); err == nil || !strings.Contains(err.Error(), "same-commit production intent") {
-		t.Fatalf("manifest-only change did not fail closed: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/deployment.json"})), "same-commit production intent", "manifest-only change did not fail closed")
 }
 
 func TestBindIntentsLocksPlanAndConsecutiveProductionAtom(t *testing.T) {

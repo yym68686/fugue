@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -55,15 +54,11 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	projectPrincipal := model.Principal{TenantID: tenant.ID, ProjectID: projectA.ID}
 	testkit.NoErr(t, testkit.Err(server.loadAuthorizedOperation(projectPrincipal, opA.ID)), "same-project operation unexpectedly denied")
-	if _, err := server.loadAuthorizedOperation(projectPrincipal, opB.ID); !errors.Is(err, errOperationNotVisible) {
-		t.Fatalf("cross-project operation must be denied, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(server.loadAuthorizedOperation(projectPrincipal, opB.ID)), errOperationNotVisible, "cross-project operation must be denied")
 	if effective, err := operationListProjectForPrincipal(projectPrincipal, ""); err != nil || effective != projectA.ID {
 		t.Fatalf("expected list project confinement to %s, got %q err=%v", projectA.ID, effective, err)
 	}
-	if _, err := operationListProjectForPrincipal(projectPrincipal, projectB.ID); !errors.Is(err, errOperationNotVisible) {
-		t.Fatalf("cross-project list filter must be denied, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(operationListProjectForPrincipal(projectPrincipal, projectB.ID)), errOperationNotVisible, "cross-project list filter must be denied")
 	for _, path := range []string{"/v1/operations/" + opA.ID, "/v1/operations?app_id=" + appA.ID + "&include_desired=true"} {
 		recorder := mustJSONRequest(t, server, http.MethodGet, path, apiKey, nil, http.StatusOK)
 		for _, secret := range []string{envSecret, fileSecret, mountSecret, postgresSecret, repositorySecret, repoQuerySecret, originSecret, restartSecret, "embedded-user", "embedded-password", "origin-user", "origin-password", "persistent-reset-secret-sentinel"} {

@@ -62,10 +62,7 @@ func TestCompilerDNSRecordsSurviveServingWireContract(t *testing.T) {
 
 func TestAuthoritativeNODATAIncludesSOA(t *testing.T) {
 	s := NewService(config.DNSConfig{Zone: "negative.example.test", TTL: 60}, log.New(io.Discard, "", 0))
-	s.setBundle(model.EdgeDNSBundle{Zone: s.Config.Zone, Records: []model.EdgeDNSRecord{
-		{Name: "existing.negative.example.test", Type: "A", Values: []string{"192.0.2.1"}, TTL: 60},
-		{Name: "_acme-challenge.negative.example.test", Type: "TXT", Values: []string{"expired"}, TTL: 60, ValueExpirations: map[string]time.Time{"expired": time.Now().Add(-time.Minute)}},
-	}}, "", false, "")
+	s.setBundle(model.EdgeDNSBundle{Zone: s.Config.Zone, Records: []model.EdgeDNSRecord{{Name: "existing.negative.example.test", Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}, {Name: "_acme-challenge.negative.example.test", Type: "TXT", Values: []string{"expired"}, TTL: 60, ValueExpirations: map[string]time.Time{"expired": time.Now().Add(-time.Minute)}}}}, "", false, "")
 	for _, test := range []struct {
 		name  string
 		kind  uint16

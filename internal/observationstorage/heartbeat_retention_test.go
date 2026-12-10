@@ -65,9 +65,7 @@ VALUES('business-audit','user','fixture','app.delete','app','fixture',clock_time
 	exec(`CREATE ROLE ` + role)
 	exec(`CREATE ROLE ` + legacyRole)
 	defer func() {
-		if _, err := admin.ExecContext(ctx, `DROP OWNED BY `+role+`,`+legacyRole+`; DROP ROLE `+role+`,`+legacyRole); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(admin.ExecContext(ctx, `DROP OWNED BY `+role+`,`+legacyRole+`; DROP ROLE `+role+`,`+legacyRole)))
 	}()
 	exec(`GRANT USAGE ON SCHEMA fugue_observation_maintenance TO ` + role + `;
 GRANT SELECT ON fugue_observation_maintenance.heartbeat_retention_worker_progress TO ` + role + `;

@@ -59,9 +59,7 @@ func TestBindGuardianLKGPreservesStableProvenanceAndRejectsRuntimeDrift(t *testi
 	workload := stable.Items[0]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	workload["containers"].([]any)[0].(map[string]any)["image"] = receipt.ImmutableRef
 	drifted, _ := CanonicalJSON(stable)
-	if _, err := BindGuardianLKG(plan, "api", rendered, drifted); err == nil || !strings.Contains(err.Error(), "artifact identity") {
-		t.Fatalf("runtime-drifted LKG was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(BindGuardianLKG(plan, "api", rendered, drifted)), "artifact identity", "runtime-drifted LKG was accepted")
 	directPlan := plan
 	directPlan.Releases[0].Delivery = nil
 	directPlan.PlanDigest = ""

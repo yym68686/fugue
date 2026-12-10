@@ -16,12 +16,10 @@ func TestReporterPersistsOnlyPreparedSnapshotAndPropagatesFailure(t *testing.T) 
 	calls := 0
 	reporter := NewReporter(func(in model.LocalPVInventory) (model.LocalPVInventory, error) {
 		calls++
-		testkit.Requiref(t, !(in.ReportedByNodeUpdaterID != "authenticated" || in.ClusterNodeName != "node" ||
-			in.BoundPVCountKnown || in.BoundPVCount != -1 || in.SafeToDecommission), "writer received unprepared or unsafe input: %+v", in)
+		testkit.Requiref(t, !(in.ReportedByNodeUpdaterID != "authenticated" || in.ClusterNodeName != "node" || in.BoundPVCountKnown || in.BoundPVCount != -1 || in.SafeToDecommission), "writer received unprepared or unsafe input: %+v", in)
 		return model.LocalPVInventory{}, storeError
 	})
-	_, err := reporter.Report(model.LocalPVInventory{ReportedByNodeUpdaterID: "untrusted", SafeToDecommission: true},
-		model.NodeUpdater{ID: "authenticated", ClusterNodeName: "node"}, &known, nil)
+	_, err := reporter.Report(model.LocalPVInventory{ReportedByNodeUpdaterID: "untrusted", SafeToDecommission: true}, model.NodeUpdater{ID: "authenticated", ClusterNodeName: "node"}, &known, nil)
 	testkit.Requiref(t, !(calls != 1 || !errors.Is(err, storeError)), "writes=%d, error=%v", calls, err)
 }
 
@@ -59,8 +57,7 @@ func TestPrepareReportChecksUnknownBindingsThroughReadAdapter(t *testing.T) {
 				report.BoundPVCount = 2
 				report.BoundPVCountKnown = true
 			})
-			testkit.Requiref(t, !(calls != 1 || got.BoundPVCount != 2 || !got.BoundPVCountKnown || !slices.Contains(got.UnsafeReasons, "bound_pvs_present") ||
-				in.UnsafeReasons[0] != tc.reason || !got.ObservedAt.Equal(at)), "observation or input isolation failed: calls=%d result=%+v source=%+v", calls, got, in)
+			testkit.Requiref(t, !(calls != 1 || got.BoundPVCount != 2 || !got.BoundPVCountKnown || !slices.Contains(got.UnsafeReasons, "bound_pvs_present") || in.UnsafeReasons[0] != tc.reason || !got.ObservedAt.Equal(at)), "observation or input isolation failed: calls=%d result=%+v source=%+v", calls, got, in)
 		})
 	}
 }

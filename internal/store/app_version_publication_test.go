@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fugue/internal/testkit"
 	"strings"
 	"testing"
@@ -38,15 +37,11 @@ func TestAppVersionPublicationRejectsChangedPredecessorAndExpiredProof(t *testin
 		t.Run(name, func(t *testing.T) {
 			invalid := binding
 			mutate(&invalid)
-			if err := check(invalid); !errors.Is(err, ErrConflict) {
-				t.Fatalf("accepted altered publication: %v", err)
-			}
+			testkit.ErrIs(t, check(invalid), ErrConflict, "accepted altered publication")
 		})
 	}
 	state.PlatformReleaseLanes[0].ActiveReleaseID = "other-full"
-	if err := check(binding); !errors.Is(err, ErrConflict) {
-		t.Fatalf("accepted superseded full: %v", err)
-	}
+	testkit.ErrIs(t, check(binding), ErrConflict, "accepted superseded full")
 }
 
 func TestAppTrafficPublicationInputDigestIncludesRuntimeAndTarget(t *testing.T) {

@@ -53,9 +53,7 @@ func TestLonghornErrorGCPaginatesAndPreservesArtifactsAndActiveRuns(t *testing.T
 			var options struct {
 				Preconditions struct{ UID, ResourceVersion string }
 			}
-			if err := json.NewDecoder(r.Body).Decode(&options); err != nil {
-				t.Error(err)
-			}
+			testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&options))
 			testkit.Checkf(t, !(options.Preconditions.UID != "error-uid" || options.Preconditions.ResourceVersion != "12"), "missing identity fence: %+v", options)
 			deletes++
 			deleted = true

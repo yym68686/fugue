@@ -56,11 +56,7 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 				if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/deployments/"+runtime.RuntimeAppResourceName(app)) {
 					return false
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{
-					"uid":         "canonical-uid",
-					"labels":      map[string]string{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue},
-					"annotations": map[string]string{safeCanonicalHandoffAnnotation: string(payload)},
-				}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"uid": "canonical-uid", "labels": map[string]string{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}, "annotations": map[string]string{safeCanonicalHandoffAnnotation: string(payload)}}})
 				return true
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
@@ -91,12 +87,8 @@ func TestStableTrafficRetriesDoNotStarveRetirement(t *testing.T) {
 	// elapse. Use the real abort/restore and Store paths, then the complete
 	// Kubernetes/edge/drain/UID retirement path, not a synthetic clock predicate.
 	for deadline := policy.UpdatedAt.Add(1100 * time.Millisecond); time.Now().Before(deadline); {
-		if _, err := service.AbortRelease(context.Background(), principal, app, model.AppRelease{}, false, "candidate failed before traffic"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := service.RestoreStableTraffic(context.Background(), principal, app); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(service.AbortRelease(context.Background(), principal, app, model.AppRelease{}, false, "candidate failed before traffic")))
+		testkit.NoErr(t, testkit.Err(service.RestoreStableTraffic(context.Background(), principal, app)))
 		time.Sleep(50 * time.Millisecond)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -112,15 +104,11 @@ func TestCanonicalStableBaselineRetriesPreserveTrafficVersion(t *testing.T) {
 	st, app, _, op := newSafeRolloutTestState(t)
 	s := &Service{Store: st}
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller"}
-	if _, err := s.ensureSafeRolloutCanonicalStableBaseline(context.Background(), op, app, principal); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ensureSafeRolloutCanonicalStableBaseline(context.Background(), op, app, principal)))
 	policy, err := st.GetAppTrafficPolicy(app.TenantID, true, app.ID)
 	mustNoErr(t, err)
 	for i := 0; i < 3; i++ {
-		if _, err := s.ensureSafeRolloutCanonicalStableBaseline(context.Background(), op, app, principal); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.ensureSafeRolloutCanonicalStableBaseline(context.Background(), op, app, principal)))
 		current, err := st.GetAppTrafficPolicy(app.TenantID, true, app.ID)
 		testkit.Require(t, !(err != nil || current != policy), "baseline retry restarted retirement grace", err)
 	}

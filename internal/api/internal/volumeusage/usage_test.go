@@ -161,9 +161,7 @@ func TestLoaderClosesFailedSourceAndDoesNotCacheFailure(t *testing.T) {
 	source := &usageSourceFixture{err: listErr}
 	loader := NewLoader()
 	open := func() (Source, error) { return source, nil }
-	if _, err := loader.Load(context.Background(), claims, open, nil); !errors.Is(err, listErr) {
-		t.Fatalf("expected list error, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(loader.Load(context.Background(), claims, open, nil)), listErr, "expected list error")
 	source.err = nil
 	if _, err := loader.Load(context.Background(), claims, open, nil); err != nil || source.closed != 2 {
 		t.Fatalf("failed load persisted: err=%v, closes=%d", err, source.closed)

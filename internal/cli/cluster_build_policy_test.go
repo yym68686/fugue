@@ -17,9 +17,7 @@ func TestNodeBuildPolicyCommandRejectsIgnoredOrUnappliedIntent(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				testkit.Checkf(t, !(r.Method != http.MethodPatch || r.URL.Path != "/v1/cluster/nodes/storage-node/policy"), "unexpected API request %s %s", r.Method, r.URL.Path)
 				var requested setClusterNodePolicyRequest
-				if err := json.NewDecoder(r.Body).Decode(&requested); err != nil {
-					t.Error(err)
-				}
+				testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&requested))
 				testkit.Checkf(t, !(requested.AllowBuilds == nil || *requested.AllowBuilds || requested.AllowAppRuntime != nil || requested.AllowSharedPool != nil), "changed unrelated policy: %+v", requested)
 				policy := &model.ClusterNodePolicy{AllowSharedPool: true, EffectiveSharedPool: true, AllowAppRuntime: true, EffectiveAppRuntime: true}
 				switch scenario {

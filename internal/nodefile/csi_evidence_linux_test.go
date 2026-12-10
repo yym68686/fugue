@@ -37,9 +37,7 @@ func TestCSIEvidenceComparesDerivedPathAndOpaqueIdentity(t *testing.T) {
 	} {
 		changed := w
 		alter(&changed)
-		if _, err := csiPodVolumeParent(root, changed); !errors.Is(err, ErrUnauthorized) {
-			t.Fatalf("different runtime path or identity accepted: %v", err)
-		}
+		testkit.ErrIs(t, testkit.Err(csiPodVolumeParent(root, changed)), ErrUnauthorized, "different runtime path or identity accepted")
 	}
 	for _, raw := range []string{
 		strings.Replace(csiFixtureMetadata, "fixture/handle", "fixture/another", 1),
@@ -51,9 +49,7 @@ func TestCSIEvidenceComparesDerivedPathAndOpaqueIdentity(t *testing.T) {
 		strings.Replace(csiFixtureMetadata, `"volumeLifecycleMode":"Persistent"`, `"volumeLifecycleMode":null`, 1),
 		csiFixtureMetadata + " {}",
 	} {
-		if err := matchKubeletCSIMetadata([]byte(raw), w); !errors.Is(err, ErrUnauthorized) {
-			t.Fatalf("ambiguous or mismatched metadata accepted: %v", err)
-		}
+		testkit.ErrIs(t, matchKubeletCSIMetadata([]byte(raw), w), ErrUnauthorized, "ambiguous or mismatched metadata accepted")
 	}
 }
 
@@ -88,7 +84,5 @@ func TestCSIEvidenceReadsOnlyPinnedRootOwnedMetadata(t *testing.T) {
 	check(ErrUnauthorized)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := checkKubeletCSIMetadata(ctx, root, w); !errors.Is(err, ErrUnauthorized) {
-		t.Fatal(err)
-	}
+	testkit.ErrIs(t, checkKubeletCSIMetadata(ctx, root, w), ErrUnauthorized)
 }

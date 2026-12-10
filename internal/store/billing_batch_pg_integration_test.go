@@ -34,9 +34,7 @@ func billingBatchPGTenant(t *testing.T, s *Store) model.Tenant {
 	t.Helper()
 	tenant := mustCreateTenant(t, s, model.NewID("billing_batch_test"))
 	t.Cleanup(func() {
-		if _, err := s.db.Exec(`DELETE FROM fugue_tenants WHERE id = $1`, tenant.ID); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_tenants WHERE id = $1`, tenant.ID)))
 	})
 	return tenant
 }

@@ -135,9 +135,7 @@ func testStoppedWorkloadUsesSignedProbeBeforeRetirement(t *testing.T, historical
 			f.extra = func(w http.ResponseWriter, r *http.Request) bool {
 				encode := func(v any) {
 					w.Header().Set("Content-Type", "application/json")
-					if err := json.NewEncoder(w).Encode(v); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, json.NewEncoder(w).Encode(v))
 				}
 				switch {
 				case r.URL.Path == "/api/v1/nodes/node-test":
@@ -188,17 +186,13 @@ func testStoppedWorkloadUsesSignedProbeBeforeRetirement(t *testing.T, historical
 					} else if r.Method == "GET" {
 						encode(lease)
 					} else {
-						if err := json.NewDecoder(r.Body).Decode(&lease); err != nil {
-							t.Error(err)
-						}
+						testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&lease))
 						lease.ResourceVersion = "1"
 						encode(lease)
 					}
 				case strings.HasPrefix(r.URL.Path, "/apis/batch/v1/namespaces/system-test/jobs"):
 					if r.Method == "POST" {
-						if err := json.NewDecoder(r.Body).Decode(&job); err != nil {
-							t.Error(err)
-						}
+						testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&job))
 						job.UID = "job-uid"
 						job.Status.Succeeded = 1
 						now := metav1.Now()
@@ -246,9 +240,7 @@ func testStoppedWorkloadUsesSignedProbeBeforeRetirement(t *testing.T, historical
 					if scenario == "policy_changed" {
 						policy, _ := s.Store.GetAppTrafficPolicy(app.TenantID, false, app.ID)
 						policy.StickyCookie = "changed"
-						if _, err := s.Store.UpsertAppTrafficPolicy(policy); err != nil {
-							t.Error(err)
-						}
+						testkit.CheckNoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(policy)))
 					}
 					encode(report)
 				default:

@@ -39,10 +39,7 @@ func TestIndependentCandidateAbortDoesNotRewriteRetainedCanonicalWorkload(t *tes
 	state.Candidate.DeploymentName, state.Candidate.ServiceName = "independent", "independent"
 	state.Candidate, err = st.UpdateAppRelease(state.Candidate)
 	mustNoErr(t, err)
-	state.Candidate, err = st.BindAppReleaseWorkload(context.Background(), state.Candidate, model.AppReleaseWorkload{
-		OperationID: op.ID, Namespace: runtime.NamespaceForTenant(candidate.TenantID), DeploymentName: "independent", DeploymentUID: "deployment-uid", DeploymentGeneration: 1,
-		ServiceName: "independent", ServiceUID: "service-uid", ReleaseKey: "release-key", RuntimeID: candidate.Spec.RuntimeID, ImageRef: candidate.Spec.Image,
-	})
+	state.Candidate, err = st.BindAppReleaseWorkload(context.Background(), state.Candidate, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(candidate.TenantID), DeploymentName: "independent", DeploymentUID: "deployment-uid", DeploymentGeneration: 1, ServiceName: "independent", ServiceUID: "service-uid", ReleaseKey: "release-key", RuntimeID: candidate.Spec.RuntimeID, ImageRef: candidate.Spec.Image})
 	mustNoErr(t, err)
 	mustNoErr(t, s.abortSafeZeroDowntimeRollout(context.Background(), op, state, "candidate could not be scheduled"))
 	failed, err := st.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)

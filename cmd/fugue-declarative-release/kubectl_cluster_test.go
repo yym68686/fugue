@@ -375,9 +375,7 @@ func TestMonitorAcceptsDeclarativeOwnershipWithoutDeletingManagedFields(t *testi
 	metadata["managedFields"] = []any{declarativeEntry, emergencyEntry}
 	testkit.NoErr(t, verifyNoEmergencyOwnership(release, identity, desired, live), "declarative ownership with harmless Update history was rejected")
 	metadata["managedFields"] = []any{emergencyEntry}
-	if err := verifyNoEmergencyOwnership(release, identity, desired, live); err == nil || !strings.Contains(err.Error(), "lacks declarative ownership") {
-		t.Fatalf("missing declarative ownership was accepted: %v", err)
-	}
+	testkit.ErrContains(t, verifyNoEmergencyOwnership(release, identity, desired, live), "lacks declarative ownership", "missing declarative ownership was accepted")
 }
 
 func TestEmergencyOwnershipAllowlistIncludesPrimaryWorkloadImageWithoutArtifactTargets(t *testing.T) {
@@ -524,14 +522,10 @@ func TestEmergencyOwnershipWitnessAcceptsStatusOnlyResourceVersionAdvance(t *tes
 	testkit.Requiref(t, !(err != nil || !found || len(patch) < 2 || patch[1]["path"] != "/metadata/resourceVersion" || patch[1]["value"] != "57"), "ownership transfer was not bound to the latest live RV: patch=%v found=%v err=%v", patch, found, err)
 	wrongUID := deepCopyJSONMap(t, live)
 	mapField(wrongUID, "metadata")["uid"] = "replacement-uid"
-	if err := validateEmergencyOwnershipConflictEvidence(desired, wrongUID, []string{pointer}, "declarative", applyErr); err == nil || !strings.Contains(err.Error(), "UID changed") {
-		t.Fatalf("replacement UID was accepted: %v", err)
-	}
+	testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, wrongUID, []string{pointer}, "declarative", applyErr), "UID changed", "replacement UID was accepted")
 	invalidRV := deepCopyJSONMap(t, live)
 	mapField(invalidRV, "metadata")["resourceVersion"] = "057"
-	if err := validateEmergencyOwnershipConflictEvidence(desired, invalidRV, []string{pointer}, "declarative", applyErr); err == nil || !strings.Contains(err.Error(), "valid resourceVersion") {
-		t.Fatalf("non-canonical live RV was accepted: %v", err)
-	}
+	testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, invalidRV, []string{pointer}, "declarative", applyErr), "valid resourceVersion", "non-canonical live RV was accepted")
 }
 
 func TestExistingBridgeOwnershipTransfersOnlyReviewedAssociativeValue(t *testing.T) {
@@ -550,9 +544,7 @@ func TestExistingBridgeOwnershipTransfersOnlyReviewedAssociativeValue(t *testing
 	expanded := deepCopyJSONMap(t, live)
 	entry := anySlice(mapField(expanded, "metadata")["managedFields"])[0].(map[string]any)
 	entry["fieldsV1"] = managedFieldsTree(t, []string{containerName, envName, enabled, "/spec/template/spec/containers[name=dns]/env[name=FUGUE_DNS_MAX_STALE]/name"})
-	if err := validateEmergencyOwnershipConflictEvidence(desired, expanded, []string{enabled}, "", applyErr); err == nil || !strings.Contains(err.Error(), "expands beyond") {
-		t.Fatalf("unreviewed associative ownership was accepted: %v", err)
-	}
+	testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, expanded, []string{enabled}, "", applyErr), "expands beyond", "unreviewed associative ownership was accepted")
 }
 
 func TestProbeOwnershipTransferAcceptsAlreadyDesiredBroadEmergencyManager(t *testing.T) {
@@ -778,9 +770,7 @@ func TestDeclarativeUpdateOwnershipTransfersOnlyExactEnvironmentValue(t *testing
 	expanded := deepCopyJSONMap(t, live)
 	entry := anySlice(mapField(expanded, "metadata")["managedFields"])[0].(map[string]any)
 	entry["fieldsV1"] = managedFieldsTree(t, []string{enabled, "/spec/template/spec/containers[name=dns]/env[name=FUGUE_DNS_MAX_STALE]/name"})
-	if err := validateEmergencyOwnershipConflictEvidence(desired, expanded, []string{enabled}, manager, applyErr); err == nil || !strings.Contains(err.Error(), "expands beyond") {
-		t.Fatalf("expanded declarative Update ownership was accepted: %v", err)
-	}
+	testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, expanded, []string{enabled}, manager, applyErr), "expands beyond", "expanded declarative Update ownership was accepted")
 }
 
 func TestProbeOwnershipConvergenceRecoversBroadKubectlPatchIntermediate(t *testing.T) {
@@ -910,9 +900,7 @@ func TestValidateEmergencyRollbackDriftAllowsOnlyExactOwnedRuntimePointer(t *tes
 	driftedContainer := anySlice(mapField(mapField(mapField(drifted, "spec"), "template"), "spec")["containers"])[0].(map[string]any)
 	anySlice(driftedContainer["env"])[0].(map[string]any)["value"] = "unsafe"
 	observation = writeLive(drifted)
-	if _, err := cluster.ValidateEmergencyRollbackDrift(context.Background(), release, manifest, observation); err == nil || !strings.Contains(err.Error(), "beyond the exact allowlist") {
-		t.Fatalf("unreviewed environment drift was accepted: %v", err)
-	}
+	testkit.ErrContains(t, testkit.Err(cluster.ValidateEmergencyRollbackDrift(context.Background(), release, manifest, observation)), "beyond the exact allowlist", "unreviewed environment drift was accepted")
 }
 
 func TestSanitizeObservedResourceDropsDaemonSetControllerGenerationAnnotation(t *testing.T) {
@@ -1070,9 +1058,7 @@ func TestEmergencyOwnershipConvergenceIsExactAndCASBound(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !found || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" || strings.Contains(string(mustJSON(t, patch)), "/managedFields/")), "unexpected exact scalar transfer patch: patch=%v found=%v err=%v", patch, found, err)
 	extra := append(append([]string(nil), allowed...), "/spec/replicas")
 	metadata["managedFields"].([]any)[1].(map[string]any)["fieldsV1"] = managedFieldsTree(t, extra)
-	if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "", applyErr); err == nil || !strings.Contains(err.Error(), "expands beyond") {
-		t.Fatalf("expanded emergency manager was accepted: %v", err)
-	}
+	testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "", applyErr), "expands beyond", "expanded emergency manager was accepted")
 }
 
 func TestScalarTransferRebindsOnlyFreshResourceVersion(t *testing.T) {
@@ -1130,9 +1116,7 @@ func TestOwnershipConvergenceTransfersOnlyDeclaredCaddyDataHostPath(t *testing.T
 	applyErr := errors.New(`Apply failed with 1 conflict: conflict with "kubectl-patch" using apps/v1: ` + ssaFieldForPointer(caddyDataHostPathPointer))
 	testkit.NoErr(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, release.Workload.FieldManager, applyErr), "exact caddy-data ownership transfer was rejected")
 	outside := errors.New(`Apply failed with 1 conflict: conflict with "kubectl-patch" using apps/v1: .spec.template.spec.volumes[name="worker-state"].hostPath.path`)
-	if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, release.Workload.FieldManager, outside); err == nil || !strings.Contains(err.Error(), "outside the exact allowlist") {
-		t.Fatalf("unreviewed worker-state hostPath conflict was accepted: %v", err)
-	}
+	testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, release.Workload.FieldManager, outside), "outside the exact allowlist", "unreviewed worker-state hostPath conflict was accepted")
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, release.Workload.FieldManager, applyErr)
 	testkit.Requiref(t, !(err != nil || !found || len(patch) != 5 || patch[2]["path"] != "/spec/template/spec/volumes/0/name" || patch[4]["path"] != "/spec/template/spec/volumes/0/hostPath/path"), "caddy-data ownership transfer patch=%v found=%v err=%v", patch, found, err)
 }
@@ -1142,9 +1126,7 @@ func TestEmergencyOwnershipRejectsUnknownManagerAndField(t *testing.T) {
 	for _, failure := range []error{errors.New(`Apply failed with 1 conflict: conflict with "controller" using apps/v1: .spec.template.spec.containers[name="edge-control"].image`), errors.New(`Apply failed with 1 conflict: conflict with "kubectl" using apps/v1: .spec.replicas`)} {
 		desired := map[string]any{"metadata": map[string]any{"uid": "u", "resourceVersion": "1"}}
 		live := map[string]any{"metadata": map[string]any{"uid": "u", "resourceVersion": "1", "managedFields": []any{}}}
-		if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "", failure); err == nil || !strings.Contains(err.Error(), "outside the exact allowlist") {
-			t.Fatalf("unknown ownership conflict was accepted: %v", err)
-		}
+		testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "", failure), "outside the exact allowlist", "unknown ownership conflict was accepted")
 	}
 }
 
@@ -1185,9 +1167,7 @@ func TestLegacyOwnershipTransferAllowsOnlyDeclaredEnvironmentScalar(t *testing.T
 				testkit.Requiref(t, !(strings.Contains(path, "managedFields") || path == "/spec/replicas"), "broad legacy witness expanded the exact environment write: %v", patch)
 			}
 			outside := errors.New(`Apply failed with 1 conflict: conflict with "` + manager + `" using apps/v1: .spec.template.spec.containers[name="controller"].image`)
-			if err := validateEmergencyOwnershipConflictEvidence(desired, live, []string{pointer, "/spec/template/spec/containers[name=controller]/image"}, "fugue-controller-declarative", outside); err == nil || !strings.Contains(err.Error(), "legacy scalar ownership") {
-				t.Fatalf("legacy image ownership conflict was accepted: %v", err)
-			}
+			testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, live, []string{pointer, "/spec/template/spec/containers[name=controller]/image"}, "fugue-controller-declarative", outside), "legacy scalar ownership", "legacy image ownership conflict was accepted")
 		})
 	}
 }
@@ -1319,9 +1299,7 @@ func TestArtifactIdentityOwnershipTransfersFromBroadKubectlPatch(t *testing.T) {
 	imagePointer := "/spec/template/spec/containers[name=edge]/image"
 	mapField(live, "metadata")["managedFields"] = []any{map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{imagePointer, "/spec/template/spec/nodeSelector"})}}
 	imageConflict := errors.New(`Apply failed with 1 conflict: conflict with "kubectl-patch" using apps/v1: ` + ssaFieldForPointer(imagePointer))
-	if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, release.Workload.FieldManager, imageConflict); err == nil || !strings.Contains(err.Error(), "expands beyond") {
-		t.Fatalf("broad kubectl-patch ownership escaped the artifact annotation boundary: %v", err)
-	}
+	testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, release.Workload.FieldManager, imageConflict), "expands beyond", "broad kubectl-patch ownership escaped the artifact annotation boundary")
 }
 
 func TestGuardianRoleRulesOwnershipTransfersByExactCAS(t *testing.T) {
@@ -1349,13 +1327,9 @@ func TestGuardianRoleRulesOwnershipTransfersByExactCAS(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(expectedStateAfterOwnershipTransfer(desired, live, fresh, allowed, "fugue-release-guardian-declarative", sameManagerErr)), "same-manager Role rules transfer did not use the structural expected-state path")
 	expanded := deepCopyJSONMap(t, live)
 	mapField(expanded, "metadata")["managedFields"] = []any{map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{"/rules", "/metadata/labels/emergency"})}}
-	if err := validateEmergencyOwnershipConflictEvidence(desired, expanded, allowed, "fugue-release-guardian-declarative", applyErr); err == nil || !strings.Contains(err.Error(), "expands beyond") {
-		t.Fatalf("expanded Role ownership was accepted: %v", err)
-	}
+	testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, expanded, allowed, "fugue-release-guardian-declarative", applyErr), "expands beyond", "expanded Role ownership was accepted")
 	legacyErr := errors.New(`Apply failed with 1 conflict: conflict with "helm" using rbac.authorization.k8s.io/v1: .rules`)
-	if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "fugue-release-guardian-declarative", legacyErr); err == nil || !strings.Contains(err.Error(), "outside the exact allowlist") {
-		t.Fatalf("removed legacy manager received structural Role takeover: %v", err)
-	}
+	testkit.ErrContains(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "fugue-release-guardian-declarative", legacyErr), "outside the exact allowlist", "removed legacy manager received structural Role takeover")
 }
 
 func TestEmergencyOwnershipVerificationAcceptsOpaqueKubernetesListSelectors(t *testing.T) {
@@ -1588,9 +1562,7 @@ func TestWaitHealthyTerminalErrorPreservesLastObservation(t *testing.T) {
 	lastFailure := errors.New("live registry identity mismatch")
 	err := waitHealthyTerminalError(context.DeadlineExceeded, lastFailure)
 	testkit.Requiref(t, !(!errors.Is(err, lastFailure) || !strings.Contains(err.Error(), "context deadline exceeded; last health observation: live registry identity mismatch")), "terminal health error lost its concrete observation: %v", err)
-	if err := waitHealthyTerminalError(context.DeadlineExceeded, nil); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("empty last observation changed the context error: %v", err)
-	}
+	testkit.ErrIs(t, waitHealthyTerminalError(context.DeadlineExceeded, nil), context.DeadlineExceeded, "empty last observation changed the context error")
 }
 
 func TestPodHTTPUsesBoundReadyPodIPAndNamedPort(t *testing.T) {
@@ -1655,9 +1627,7 @@ func TestTypedPrewriteAllowsOnlyExactLKGGroupAuthorityHealth(t *testing.T) {
 	target := declarativerelease.TargetIdentity{Present: true, ConfigSHA: release.ExpectedPreviousConfigSHA, ManifestSHA: release.ExpectedPreviousManifestSHA, OCIRevision: release.ExpectedPreviousOCIRevision, ImageRef: release.Artifact.Repository + "@" + release.ExpectedPreviousImageDigest}
 	healthErr := fmt.Errorf("%w: inventory is not current", errEdgeGroupAuthorityHealth)
 	ctx := declarativerelease.WithPrewritePredecessorHealthWait(context.Background())
-	if err := typedPrewritePredecessorHealth(ctx, release, target, healthErr); !errors.Is(err, declarativerelease.ErrDegradedPredecessorHealth) {
-		t.Fatalf("exact LKG group health was not typed: %v", err)
-	}
+	testkit.ErrIs(t, typedPrewritePredecessorHealth(ctx, release, target, healthErr), declarativerelease.ErrDegradedPredecessorHealth, "exact LKG group health was not typed")
 	testkit.NoErr(t, typedPrewritePredecessorHealth(context.Background(), release, target, healthErr), "ordinary health check gained degraded authority")
 	target.ConfigSHA = strings.Repeat("2", 40)
 	testkit.NoErr(t, typedPrewritePredecessorHealth(ctx, release, target, healthErr), "identity-drifted target gained degraded authority")

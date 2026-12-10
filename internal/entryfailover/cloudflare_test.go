@@ -34,9 +34,7 @@ func TestCloudflareBatchChangesOnlyAllowlistedAddressRecords(t *testing.T) {
 		var body struct {
 			Patches []map[string]any `json:"patches"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 		testkit.Checkf(t, len(body.Patches) == 2, "patches=%d", len(body.Patches))
 		for _, p := range body.Patches {
 			testkit.Checkf(t, !(len(p) != 3 || p["type"] != "CNAME" || p["content"] != "d-canonical.dns.fugue.test"), "unsafe patch: %v", p)

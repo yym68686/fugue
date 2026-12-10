@@ -15,9 +15,7 @@ import (
 
 func lkgInputRelease(t *testing.T, s *Store, id string) model.PlatformArtifactRelease {
 	t.Helper()
-	if _, err := s.ValidatePlatformArtifact(id, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact(id, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}})))
 	_, release, _, _, err := s.ReleasePlatformArtifact(id, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
 	mustNoErr(t, err)
 	return release
@@ -36,17 +34,13 @@ func assertLKGInputPromotionUnchanged(t *testing.T, s *Store, releaseID string, 
 func TestLKGInputPostgresPromotionRequiresFullReadbackAndWorksWithoutOldChunks(t *testing.T) {
 	s, _, pins := inputActivationFixture(t, 1)
 	release := lkgInputRelease(t, s, "activation-artifact-000")
-	if _, err := s.db.Exec(`DROP TABLE fugue_platform_input_chunks; UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks; UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`)))
 	request := completePlatformVerificationRequest(release.FencingToken, true)
 	if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(release.ID, request, testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
 		t.Fatal("pending readback pin permitted promotion", err)
 	}
 	assertLKGInputPromotionUnchanged(t, s, release.ID, 0, 1)
-	if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[0].Key, Digest: pins[0].Digest, MaxRawBytes: 1024, Apply: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[0].Key, Digest: pins[0].Digest, MaxRawBytes: 1024, Apply: true})))
 	// A fresh pool has no decoder/cache state and cannot read the old table.
 	db, err := openPostgresDatabase(s.databaseURL)
 	mustNoErr(t, err)
@@ -81,16 +75,9 @@ func TestLKGInputPostgresRechecksExactReleaseAndAllPreparedDependencies(t *testi
 			case "wrong-fence":
 				request.FencingToken++
 			default:
-				q := map[string]string{
-					"release":  `UPDATE fugue_platform_artifact_releases SET updated_at=updated_at`,
-					"artifact": `UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id='activation-artifact-000'`,
-					"pin":      `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`,
-					"epoch":    `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`,
-				}[change]
+				q := map[string]string{"release": `UPDATE fugue_platform_artifact_releases SET updated_at=updated_at`, "artifact": `UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id='activation-artifact-000'`, "pin": `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`, "epoch": `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`}[change]
 				if q != "" {
-					if _, err := s.db.Exec(q); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 				}
 			}
 			ctx, trace := startPlatformMutationTrace(context.Background(), "platform-lkg-verify")
@@ -105,14 +92,10 @@ func TestLKGInputPostgresRechecksExactReleaseAndAllPreparedDependencies(t *testi
 func TestLKGInputPostgresRollbackGenerationNeedsItsOwnPin(t *testing.T) {
 	s, _, pins := inputActivationFixture(t, 2)
 	first := lkgInputRelease(t, s, "activation-artifact-000")
-	if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err4(s.VerifyPlatformArtifactReleaseLKG(first.ID, completePlatformVerificationRequest(first.FencingToken, true), testPlatformPrincipal())))
 	second := lkgInputRelease(t, s, "activation-artifact-001")
 	testkit.Require(t, second.PinnedRollbackGeneration == "activation-artifact-000", "fixture did not pin rollback generation", second)
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key)))
 	if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(second.ID, completePlatformVerificationRequest(second.FencingToken, false), testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
 		t.Fatal("candidate pin hid unavailable rollback input", err)
 	}
@@ -139,8 +122,7 @@ func TestLKGInputPostgresPublicationLocksPrecedeDependencyRows(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				workerCtx, trace := startPlatformMutationTrace(ctx, "platform-lkg-verify")
-				_, _, _, _, err := s.pgVerifyPreparedPlatformArtifactReleaseLKG(workerCtx, release.ID,
-					completePlatformVerificationRequest(release.FencingToken, true), testPlatformPrincipal(), nil, proof, pins, trace)
+				_, _, _, _, err := s.pgVerifyPreparedPlatformArtifactReleaseLKG(workerCtx, release.ID, completePlatformVerificationRequest(release.FencingToken, true), testPlatformPrincipal(), nil, proof, pins, trace)
 				done <- err
 			}()
 			// Observe the exact blocking backend, not an unrelated test's lock.
@@ -166,9 +148,7 @@ func TestLKGInputPostgresPublicationLocksPrecedeDependencyRows(t *testing.T) {
 			mustNoErr(t, publisher.QueryRowContext(ctx, `SELECT id FROM fugue_platform_artifacts WHERE id=$1 FOR UPDATE NOWAIT`, release.ArtifactID).Scan(&id))
 			mustNoErr(t, publisher.QueryRowContext(ctx, `SELECT id FROM fugue_platform_artifact_releases WHERE id=$1 FOR UPDATE NOWAIT`, release.ID).Scan(&id))
 			if changed {
-				if _, err := publisher.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id=$1`, release.ArtifactID); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(publisher.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id=$1`, release.ArtifactID)))
 			}
 			mustNoErr(t, publisher.Commit())
 			err = <-done
@@ -183,8 +163,7 @@ func TestLKGInputPostgresPublicationLocksPrecedeDependencyRows(t *testing.T) {
 }
 
 func TestLKGInputReleaseSetIncludesScopedPromotionPolicy(t *testing.T) {
-	a := model.PlatformArtifact{ID: "neutral-parent", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "neutral-scope",
-		ContentHash: "sha256:" + strings.Repeat("a", 64), Content: map[string]any{"artifact_ids": []string{"neutral-child"}}, Metadata: map[string]string{"policy_generation": "neutral-policy"}}
+	a := model.PlatformArtifact{ID: "neutral-parent", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "neutral-scope", ContentHash: "sha256:" + strings.Repeat("a", 64), Content: map[string]any{"artifact_ids": []string{"neutral-child"}}, Metadata: map[string]string{"policy_generation": "neutral-policy"}}
 	node := testkit.Must(compilerInputArtifactHotNode(a))(t)
 	want := inputarchive.HotReference{Kind: "generation", ID: "neutral-policy", ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: "neutral-scope"}
 	for _, ref := range node.References {

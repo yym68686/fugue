@@ -39,9 +39,7 @@ func TestR2ObjectStorageIntegration(t *testing.T) {
 	}()
 	tokenName := "fugue-s3-test-" + suffix
 	defer func() {
-		if err := c.RevokeNamed(context.Background(), tokenName); err != nil {
-			t.Errorf("cleanup named credential: %v", err)
-		}
+		testkit.CheckNoErr(t, c.RevokeNamed(context.Background(), tokenName), "cleanup named credential")
 	}()
 	token, err := c.CreateCredential(ctx, tokenName, bucket, "read-write")
 	testkit.NoErr(t, err)

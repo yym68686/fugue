@@ -63,9 +63,7 @@ func TestCompilerInputWriteFenceExplicitlyUpgradesOriginTriggerAndRejectsReplica
 	defer conn.Close()
 	testkit.NoErr(t, testkit.Err(conn.ExecContext(t.Context(), `SET session_replication_role=replica`)), "disposable fixture requires permission to exercise replica mode")
 	defer func() {
-		if _, err := conn.ExecContext(t.Context(), `RESET session_replication_role`); err != nil {
-			t.Error(err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(conn.ExecContext(t.Context(), `RESET session_replication_role`)))
 	}()
 	for _, statement := range []string{`UPDATE fugue_platform_input_chunks SET data=data WHERE false`, `DELETE FROM fugue_platform_input_chunks WHERE false`, `INSERT INTO fugue_platform_input_chunks SELECT * FROM fugue_platform_input_chunks WHERE false`} {
 		_, err := conn.ExecContext(t.Context(), statement)

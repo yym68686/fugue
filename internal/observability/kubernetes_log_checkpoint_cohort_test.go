@@ -75,15 +75,11 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	mustNoErr(t, receiver.prepareCohortReceiver(ctx, predecessor, nodes, uid, binding))
 	activate := func() error { return receiver.activateCohort(ctx, predecessor, nodes, uid, binding) }
 	parent.updateErr = errors.New("predecessor CAS unavailable")
-	if err := activate(); !errors.Is(err, parent.updateErr) {
-		t.Fatalf("unexpected predecessor CAS result: %v", err)
-	}
+	testkit.ErrIs(t, activate(), parent.updateErr, "unexpected predecessor CAS result")
 	testkit.Require(t, !(!binding.matchesReleasedLease(parent.lease) || receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != ""), "failed predecessor CAS changed ownership")
 	parent.updateErr = nil
 	receiverAPI.updateErr = errors.New("receiver CAS unavailable")
-	if err := activate(); !errors.Is(err, receiverAPI.updateErr) {
-		t.Fatalf("unexpected receiver CAS result: %v", err)
-	}
+	testkit.ErrIs(t, activate(), receiverAPI.updateErr, "unexpected receiver CAS result")
 	testkit.Require(t, !(parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" || receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != ""), "partial commit did not fence predecessor while keeping receiver inactive")
 	if _, allowed, err := receiver.acquire(ctx, now); err != nil || allowed {
 		t.Fatalf("only prepared receiver may not collect: allowed=%t err=%v", allowed, err)
@@ -96,9 +92,7 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	p.directory = predecessor.directory
 	got, allowed, err := p.acquire(ctx, now)
 	testkit.Requiref(t, !(err != nil || !allowed || got.Cohorts[binding.NodeName].ReceiverUID != uid), "predecessor cannot resume its remaining selection: %+v allowed=%t err=%v", got.Cohorts, allowed, err)
-	if err := p.save(ctx, oldState, now, false); !errors.Is(err, errLogCheckpointOwnership) {
-		t.Fatalf("a regular save can remove the exclusion: %v", err)
-	}
+	testkit.ErrIs(t, p.save(ctx, oldState, now, false), errLogCheckpointOwnership, "a regular save can remove the exclusion")
 	receiverAPI.updateErr = nil
 	mustNoErr(t, activate())
 	rv := receiverAPI.lease.ResourceVersion
@@ -123,9 +117,7 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 		t.Fatal("ungranted cancellation reinstated a node after active collection")
 	}
 	delete(parent.lease.Annotations, cohortLeaseKey(binding.NodeName))
-	if err := receiver.save(ctx, received, now, false); !errors.Is(err, errLogCheckpointOwnership) {
-		t.Fatalf("would start a read after losing predecessor authority: %v", err)
-	}
+	testkit.ErrIs(t, receiver.save(ctx, received, now, false), errLogCheckpointOwnership, "would start a read after losing predecessor authority")
 }
 
 func TestDedicatedLogCollectorCannotAcquireIncumbentCheckpoint(t *testing.T) {
@@ -164,14 +156,10 @@ func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing
 	activate := func() error { return receiver.activateCohort(ctx, predecessor, nodes, uid, binding) }
 	cancel := func() error { return receiver.cancelPreparedCohort(ctx, predecessor, uid, binding) }
 	receiverAPI.updateErr = errors.New("receiver initially unavailable")
-	if err := activate(); !errors.Is(err, receiverAPI.updateErr) {
-		t.Fatalf("failed to exercise partial activation: %v", err)
-	}
+	testkit.ErrIs(t, activate(), receiverAPI.updateErr, "failed to exercise partial activation")
 	receiverAPI.updateErr = nil
 	parent.updateErr = errors.New("parent initially unavailable")
-	if err := cancel(); !errors.Is(err, parent.updateErr) {
-		t.Fatalf("failed to exercise partial cancellation: %v", err)
-	}
+	testkit.ErrIs(t, cancel(), parent.updateErr, "failed to exercise partial cancellation")
 	testkit.Require(t, !(receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" || parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == ""), "failed cancellation did not persist its fail-closed boundary")
 	if _, err := receiver.readDiskCheckpoint(receiverAPI.lease.Annotations[logCheckpointSeedPointerAnnotation]); err == nil ||
 		receiverAPI.lease.Annotations[logCheckpointSeedOriginAnnotation] != "" {
@@ -233,9 +221,7 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 	}
 	node.UID = b.NodeUID
 	receiverAPI.updateErr = errors.New("receiver CAS interrupted")
-	if err := grant(); !errors.Is(err, receiverAPI.updateErr) {
-		t.Fatalf("did not report the interrupted grant: %v", err)
-	}
+	testkit.ErrIs(t, grant(), receiverAPI.updateErr, "did not report the interrupted grant")
 	receiverAPI.updateErr = nil
 	mustNoErr(t, grant())
 	sourceRev, receiverRev := parentAPI.revision, receiverAPI.revision
@@ -277,9 +263,7 @@ func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *te
 	mustNoErr(t, source.withdrawRemoteCohort(ctx, &receiverView, nodes, uid, b))
 	cancel := func() error { return receiverView.cancelCohort(ctx, source, uid, b, true) }
 	parentAPI.updateErr = errors.New("source CAS interrupted")
-	if err := cancel(); !errors.Is(err, parentAPI.updateErr) {
-		t.Fatalf("did not report partial cancellation: %v", err)
-	}
+	testkit.ErrIs(t, cancel(), parentAPI.updateErr, "did not report partial cancellation")
 	testkit.Require(t, !(receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" || parentAPI.lease.Annotations[cohortLeaseKey(b.NodeName)] == ""), "partial cancellation did not fence receiver before restoring source")
 	testkit.Require(t, receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b) != nil, "cancelled receiver could still race a grant")
 	parentAPI.updateErr = nil

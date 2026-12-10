@@ -28,9 +28,7 @@ func TestConsumerArtifactReadsAreRequestScopedAndDoNotCacheFailures(t *testing.T
 	second, err := read("child")
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first, second) || calls != 1), "duplicate read not eliminated", calls, err)
 	for i := 0; i < 2; i++ {
-		if _, err := read("absent"); !errors.Is(err, store.ErrNotFound) {
-			t.Fatal(err)
-		}
+		testkit.ErrIs(t, testkit.Err(read("absent")), store.ErrNotFound)
 	}
 	testkit.Require(t, calls == 3, "failed lookup was cached")
 	value.Status = model.PlatformArtifactStatusDraft

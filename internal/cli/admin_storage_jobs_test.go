@@ -20,9 +20,7 @@ func TestStorageMaintenanceCommandPreviewAndTerminalFailure(t *testing.T) {
 						Execute bool   `json:"execute"`
 						Kind    string `json:"kind"`
 					}
-					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 					testkit.Checkf(t, !(body.Execute != confirm || body.Kind != "retention"), "unsafe request %+v", body)
 					w.Write([]byte(`{"id":"job","status":"queued"}`))
 				} else {

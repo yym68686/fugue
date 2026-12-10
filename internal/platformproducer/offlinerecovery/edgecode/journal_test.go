@@ -22,10 +22,7 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 	digest := func(value string) string { return "sha256:" + strings.Repeat(value, 64) }
 	uid := func(value string) string { return "00000000-0000-4000-8000-00000000000" + value }
 	start := time.Now().UTC()
-	previous := edgegroupfront.ActivationState{Schema: edgegroupfront.ActivationStateSchemaV1, GroupID: group, Generation: 11,
-		ActiveSlot: "a", BundleGeneration: "test.p1.r1", WorkerSourceCommit: strings.Repeat("a", 40),
-		WorkerImageDigest: digest("a"), Authority: edgegroupfront.ActivationAuthority,
-		Operation: edgegroupfront.ActivationOperationInit, Reason: "verified predecessor", UpdatedAt: start}
+	previous := edgegroupfront.ActivationState{Schema: edgegroupfront.ActivationStateSchemaV1, GroupID: group, Generation: 11, ActiveSlot: "a", BundleGeneration: "test.p1.r1", WorkerSourceCommit: strings.Repeat("a", 40), WorkerImageDigest: digest("a"), Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationInit, Reason: "verified predecessor", UpdatedAt: start}
 	j, err := (edgegroupfront.NodeWorkerJournal{
 		Schema: edgegroupfront.NodeWorkerJournalSchema, Recipient: edgegroupfront.NativeRecipient{Node: "edge-fixture", Group: group, PodUID: uid("1"), Incarnation: digest("b")},
 		NodeUID: uid("2"), ServiceUID: uid("3"), PredecessorWorkerUID: uid("4"), CandidateWorkerUID: uid("5"),
@@ -52,9 +49,7 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 	record := func(name, kind, key string, data any) corev1.ConfigMap {
 		raw := testkit.Must(declarativerelease.CanonicalJSON(data))(t)
 		immutable := true
-		return corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, UID: "fixture-uid", ResourceVersion: "1", Labels: map[string]string{
-			"app.kubernetes.io/managed-by": "fugue-release-guardian", "fugue.pro/authority-store": "true", "fugue.pro/group": group,
-			"fugue.pro/authority-kind": kind}}, Immutable: &immutable, Data: map[string]string{key: string(raw)}}
+		return corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, UID: "fixture-uid", ResourceVersion: "1", Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue-release-guardian", "fugue.pro/authority-store": "true", "fugue.pro/group": group, "fugue.pro/authority-kind": kind}}, Immutable: &immutable, Data: map[string]string{key: string(raw)}}
 	}
 	const base = "/api/v1/namespaces/system"
 	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: j.Recipient.Node, UID: "00000000-0000-4000-8000-000000000002"}}
@@ -97,9 +92,7 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 			if scenario == "wrong generation" {
 				generation++
 			}
-			index := record(indexName, "node-worker-index", "index.json", releaseguardian.NodeWorkerIndex{
-				Schema: "edge-node-worker-index/v1", Group: group, Nodes: map[string]releaseguardian.NodeWorkerIndexHead{j.NodeUID: {JournalDigest: j.Digest, Generation: generation}},
-			})
+			index := record(indexName, "node-worker-index", "index.json", releaseguardian.NodeWorkerIndex{Schema: "edge-node-worker-index/v1", Group: group, Nodes: map[string]releaseguardian.NodeWorkerIndexHead{j.NodeUID: {JournalDigest: j.Digest, Generation: generation}}})
 			index.Immutable = nil
 			indexReads := 0
 			if scenario == "tampered rollback" {

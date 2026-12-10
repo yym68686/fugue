@@ -247,9 +247,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 				control.Action, control.Generation = "release", control.Request.OperationID+":release"
 			}
 			a := save(model.PlatformArtifactKindPolicySnapshot, platformproducer.InputDeferralScope, control.Generation, control)
-			if _, _, _, _, err := state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: control.IdempotencyKey()}, principal); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err4(state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: control.IdempotencyKey()}, principal)))
 			deferNewInput = value
 		}
 	}

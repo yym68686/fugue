@@ -112,9 +112,7 @@ func TestAvailabilityCommandTransactionAndRetry(t *testing.T) {
 					writeJSONResponse(t, w, platformArtifactListEnvelope{Artifacts: list})
 				case path == "/v1/admin/artifacts" && r.Method == "POST":
 					var req model.PlatformArtifactCreateRequest
-					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&req))
 					creates++
 					artifact := model.PlatformArtifact{ID: fmt.Sprintf("draft-%d", creates), ArtifactKind: req.ArtifactKind, ScopeKey: req.Scope.Key, Generation: req.Generation, Content: req.Content, Status: "draft", ContentHash: digest}
 					artifacts[artifact.ID] = artifact
@@ -133,9 +131,7 @@ func TestAvailabilityCommandTransactionAndRetry(t *testing.T) {
 					writeJSONResponse(t, w, map[string]any{"preview_mode": r.URL.Query().Get("view"), "business_snapshot_revision": "synthetic-revision", "intent": intent, "issues": []any{}, "runtime_summary": map[string]any{"schema": "fugue.runtime-preview-summary/v1", "full_snapshot_digest": digest}, "policy": map[string]any{"dns_answer_rules": []any{map[string]any{"hostname": "app.example.test"}}}, "runtime_snapshot": map[string]any{"facts": map[string]any{"dynamic_quality_coverage": map[string]any{"mode": "all_dynamic", "query_count": 1}}, "dns_selections": []any{map[string]any{"hostname": "app.example.test", "node_id": "dns-a", "candidates": []any{map[string]any{"edge_id": "edge-a"}}}}}})
 				case strings.HasSuffix(path, "/release"):
 					var req model.PlatformArtifactReleaseRequest
-					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-						t.Error(err)
-					}
+					testkit.CheckNoErr(t, json.NewDecoder(r.Body).Decode(&req))
 					testkit.Check(t, !(req.ReleaseChannel != "shadow" || req.ProducerReconfiguration == nil || req.ProducerReconfiguration.Operation != "dns_availability_recovery" || req.SoftOverride || req.ForcePublish || req.KernelBreakGlass != nil || !strings.HasPrefix(req.IdempotencyKey, "producer-reconfiguration/sha256:")), "unsafe or incomplete transaction", req)
 					previousRef, _ := availabilityPublication(current)
 					fullRef, _ := availabilityPublication(full)

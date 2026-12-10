@@ -45,10 +45,7 @@ func legacyEvidenceSnapshot(snapshot RuntimeSnapshot) ([]byte, error) {
 }
 
 func FuzzRuntimeSnapshotPhysicalEvidenceV1(f *testing.F) {
-	for _, raw := range []string{
-		` {"z":[-0,9007199254740993,1e+10000],"a":"<&\u2028","a":"last","\u0061":"last again"} ` + "\t\r\n",
-		"null", "false", "[]", "{},", `{} {}`, "1\v", "1\u00a0", `1e`, `{"a":`, "\"\xff\"", "", "  ",
-	} {
+	for _, raw := range []string{` {"z":[-0,9007199254740993,1e+10000],"a":"<&\u2028","a":"last","\u0061":"last again"} ` + "\t\r\n", "null", "false", "[]", "{},", `{} {}`, "1\v", "1\u00a0", `1e`, `{"a":`, "\"\xff\"", "", "  "} {
 		f.Add([]byte(raw), []byte(raw))
 		f.Add([]byte(raw), []byte(`{"result":true}`))
 		f.Add([]byte(raw), []byte(nil))

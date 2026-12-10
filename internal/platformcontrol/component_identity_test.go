@@ -23,9 +23,7 @@ func TestPlatformComponentIdentitySupportsSigningKeyRotation(t *testing.T) {
 	rotated := PlatformComponentIdentityKeyring{ActiveKeyID: "identity-key-3", Keys: map[string]string{"identity-key-2": "current-signing-secret", "identity-key-3": "next-signing-secret"}}
 	testkit.NoErr(t, testkit.Err(ParsePlatformComponentIdentity(rotated, token, now.Add(2*time.Minute))), "retained verification key must validate an in-flight token")
 	delete(rotated.Keys, "identity-key-2")
-	if _, err := ParsePlatformComponentIdentity(rotated, token, now.Add(2*time.Minute)); !errors.Is(err, ErrPlatformComponentIdentityInvalid) {
-		t.Fatalf("removed verification key must revoke its tokens, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(ParsePlatformComponentIdentity(rotated, token, now.Add(2*time.Minute))), ErrPlatformComponentIdentityInvalid, "removed verification key must revoke its tokens")
 }
 
 func TestPlatformComponentIdentityAllowsRouteIntentWithoutConvergenceArtifact(t *testing.T) {
@@ -52,14 +50,10 @@ func TestDerivePlatformComponentIdentityKeyringSupportsRotationAndRevocation(t *
 	if _, ok := revoked.Keys["bundle-key-1"]; ok {
 		t.Fatal("revoked key must not remain in the component keyring")
 	}
-	if _, err := ParsePlatformComponentIdentity(revoked, oldToken, now.Add(time.Minute)); !errors.Is(err, ErrPlatformComponentIdentityInvalid) {
-		t.Fatalf("revoked component signing key must reject in-flight tokens, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(ParsePlatformComponentIdentity(revoked, oldToken, now.Add(time.Minute))), ErrPlatformComponentIdentityInvalid, "revoked component signing key must reject in-flight tokens")
 	activeRevoked := DerivePlatformComponentIdentityKeyring("active-bundle-secret", "bundle-key-2", "", "", []string{"bundle-key-2"})
 	testkit.Requiref(t, activeRevoked.ActiveKeyID == "", "revoked active key must disable token issuance: %+v", activeRevoked)
-	if _, err := IssuePlatformComponentIdentity(activeRevoked, platformComponentTestClaims(), now, time.Minute); !errors.Is(err, ErrPlatformComponentIdentityInvalid) {
-		t.Fatalf("revoked active key must fail issuance closed, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(IssuePlatformComponentIdentity(activeRevoked, platformComponentTestClaims(), now, time.Minute)), ErrPlatformComponentIdentityInvalid, "revoked active key must fail issuance closed")
 }
 
 func TestPlatformComponentIdentityRejectsExpiredAndTamperedTokens(t *testing.T) {
@@ -68,17 +62,13 @@ func TestPlatformComponentIdentityRejectsExpiredAndTamperedTokens(t *testing.T) 
 	keyring := platformComponentTestKeyring()
 	token, err := IssuePlatformComponentIdentity(keyring, platformComponentTestClaims(), now, time.Minute)
 	testkit.NoErrf(t, err, "issue component identity: %v", err)
-	if _, err := ParsePlatformComponentIdentity(keyring, token, now.Add(time.Minute)); !errors.Is(err, ErrPlatformComponentIdentityExpired) {
-		t.Fatalf("expired token must be rejected, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(ParsePlatformComponentIdentity(keyring, token, now.Add(time.Minute))), ErrPlatformComponentIdentityExpired, "expired token must be rejected")
 	replacement := "x"
 	if strings.HasSuffix(token, replacement) {
 		replacement = "y"
 	}
 	tampered := token[:len(token)-1] + replacement
-	if _, err := ParsePlatformComponentIdentity(keyring, tampered, now.Add(30*time.Second)); !errors.Is(err, ErrPlatformComponentIdentityInvalid) {
-		t.Fatalf("tampered token must be rejected, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(ParsePlatformComponentIdentity(keyring, tampered, now.Add(30*time.Second))), ErrPlatformComponentIdentityInvalid, "tampered token must be rejected")
 }
 
 func TestBindPlatformConsumerHeartbeatUsesCredentialClaims(t *testing.T) {
@@ -131,16 +121,12 @@ func TestBindPlatformConsumerHeartbeatToExpectedSetRejectsMismatchAndImpersonati
 	} {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := BindPlatformConsumerHeartbeatToExpectedSet(claims, set, test.heartbeat); !errors.Is(err, ErrPlatformConsumerHeartbeatExpectation) {
-				t.Fatalf("expected topology mismatch rejection, got %v", err)
-			}
+			testkit.ErrIs(t, testkit.Err(BindPlatformConsumerHeartbeatToExpectedSet(claims, set, test.heartbeat)), ErrPlatformConsumerHeartbeatExpectation, "expected topology mismatch rejection")
 		})
 	}
 	otherClaims := claims
 	otherClaims.NodeID = "edge-node-2"
-	if _, err := BindPlatformConsumerHeartbeatToExpectedSet(otherClaims, set, PlatformConsumerHeartbeatEnvelope{ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy}); !errors.Is(err, ErrPlatformConsumerHeartbeatImpersonation) {
-		t.Fatalf("credential outside the expected topology must be rejected, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(BindPlatformConsumerHeartbeatToExpectedSet(otherClaims, set, PlatformConsumerHeartbeatEnvelope{ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy})), ErrPlatformConsumerHeartbeatImpersonation, "credential outside the expected topology must be rejected")
 }
 
 func TestValidatePlatformConsumerHeartbeatRejectsReplayAndRollback(t *testing.T) {
@@ -278,9 +264,7 @@ func TestVerifyTrustedPlatformConsumerHeartbeatProducesVerifiedServerOwnedInstan
 	replayed := heartbeat
 	replayed.Sequence++
 	replayed.EvidenceHash = mustPlatformConsumerHeartbeatHash(t, replayed)
-	if _, _, err := VerifyTrustedPlatformConsumerHeartbeat(claims, set, replayed, &cursor, now.Add(time.Second), PlatformConsumerHeartbeatValidationPolicy{}); !errors.Is(err, ErrPlatformConsumerHeartbeatReplay) {
-		t.Fatalf("trusted verification must reject a reused nonce, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err2(VerifyTrustedPlatformConsumerHeartbeat(claims, set, replayed, &cursor, now.Add(time.Second), PlatformConsumerHeartbeatValidationPolicy{})), ErrPlatformConsumerHeartbeatReplay, "trusted verification must reject a reused nonce")
 }
 
 func TestPlatformConsumerHeartbeatCursorFromInstanceFailsClosedForCorruptVerifiedState(t *testing.T) {

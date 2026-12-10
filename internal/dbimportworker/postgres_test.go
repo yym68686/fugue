@@ -227,9 +227,7 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	mustExec(`INSERT INTO fugue_app_db_import_fence.rollout_drain_v1
 VALUES (true, '123:1', clock_timestamp() + interval '5 minutes')`)
 	mustExec(string(drain))
-	if _, err := adapter.Claim(ctx, "ready", "paused-lease"); !errors.Is(err, appdbimport.ErrUnclaimable) {
-		t.Fatalf("claim during rollout drain: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(adapter.Claim(ctx, "ready", "paused-lease")), appdbimport.ErrUnclaimable, "claim during rollout drain")
 	var readyStatus string
 	var orphan bool
 	if err := db.QueryRowContext(ctx, `SELECT status, EXISTS (SELECT FROM public.fugue_meta WHERE key='app-database-import/v1/attempt/ready')
@@ -402,9 +400,7 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	if job, err := adapter.Claim(ctx, "adapter-job", "adapter-lease"); err != nil || job.ID != "adapter-job" || job.Format != "sql" || job.Clean {
 		t.Fatalf("adapter claim mismatch: %q %q %v %v", job.ID, job.Format, job.Clean, err)
 	}
-	if _, err := adapter.Claim(ctx, "adapter-job", "duplicate"); !errors.Is(err, appdbimport.ErrUnclaimable) {
-		t.Fatalf("adapter did not recognize a lost claim: %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err(adapter.Claim(ctx, "adapter-job", "duplicate")), appdbimport.ErrUnclaimable, "adapter did not recognize a lost claim")
 	if archive, err := adapter.ReadArchive(ctx, "adapter-job", "adapter-lease", 16); err != nil || archive.Filename != "dump.sql" || string(archive.Bytes) != "select 1" {
 		t.Fatal("adapter did not read the claimed archive")
 	}
@@ -421,13 +417,9 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 		t.Fatalf("worker was allowed to reset ownership: %v", err)
 	}
 	mustExec("ALTER TABLE public.fugue_meta DISABLE TRIGGER fugue_app_db_import_meta_v1")
-	if err := activate(); err == nil || !strings.Contains(err.Error(), "without its metadata fence") {
-		t.Fatalf("activation retry accepted a missing metadata fence: %v", err)
-	}
+	testkit.ErrContains(t, activate(), "without its metadata fence", "activation retry accepted a missing metadata fence")
 	mustExec("ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER fugue_app_db_import_meta_v1")
 	mustExec("ALTER TABLE public.fugue_app_database_import_jobs DISABLE TRIGGER fugue_app_db_import_writer_v1")
-	if err := activate(); err == nil || !strings.Contains(err.Error(), "without its write fence") {
-		t.Fatalf("activation retry accepted a missing live fence: %v", err)
-	}
+	testkit.ErrContains(t, activate(), "without its write fence", "activation retry accepted a missing live fence")
 	testkit.Require(t, readOwner().Equal(first), "invalid fence silently restored API ownership")
 }

@@ -45,12 +45,7 @@ func TestParseArtifactRetentionConfigIsBoundedAndDataDriven(t *testing.T) {
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_ARTIFACT_PRUNE_INTERVAL", "2m")
 	config := testkit.Must(parseArtifactRetentionConfig())(t)
 	testkit.Requiref(t, !(config.Policy.MinimumAge != 36*time.Hour || config.Policy.MinimumHistory != 48 || config.Policy.MaximumDeletes != 256 || config.Interval != 2*time.Minute), "config=%+v", config)
-	for name, value := range map[string]string{
-		"FUGUE_RELEASE_GUARDIAN_ARTIFACT_MINIMUM_AGE":     "30m",
-		"FUGUE_RELEASE_GUARDIAN_ARTIFACT_MINIMUM_HISTORY": "7",
-		"FUGUE_RELEASE_GUARDIAN_ARTIFACT_MAXIMUM_DELETES": "1025",
-		"FUGUE_RELEASE_GUARDIAN_ARTIFACT_PRUNE_INTERVAL":  "10s",
-	} {
+	for name, value := range map[string]string{"FUGUE_RELEASE_GUARDIAN_ARTIFACT_MINIMUM_AGE": "30m", "FUGUE_RELEASE_GUARDIAN_ARTIFACT_MINIMUM_HISTORY": "7", "FUGUE_RELEASE_GUARDIAN_ARTIFACT_MAXIMUM_DELETES": "1025", "FUGUE_RELEASE_GUARDIAN_ARTIFACT_PRUNE_INTERVAL": "10s"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, value)
 			testkit.WantErrf(t, testkit.Err(parseArtifactRetentionConfig()), "accepted %s=%s", name, value)

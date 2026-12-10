@@ -15,9 +15,7 @@ func TestGapHistoryConcurrentProjection(t *testing.T) {
 		wg.Go(func() {
 			for range 100 {
 				p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: time.Now().UTC(), Outcome: "rotation_gap", GapEvents: 1, GapReason: "rotation_boundary_missing"})
-				if _, err := p.DiagnosticSources(t.Context()); err != nil {
-					t.Error(err)
-				}
+				testkit.CheckNoErr(t, testkit.Err(p.DiagnosticSources(t.Context())))
 			}
 		})
 	}

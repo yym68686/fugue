@@ -1,7 +1,6 @@
 package projectrouteplan
 
 import (
-	"errors"
 	"testing"
 
 	"fugue/internal/model"
@@ -22,11 +21,7 @@ func TestHostPlanPreservesDomainOwnerAndUnrelatedRoutes(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !changed || plan.After["/"] != "owner" || plan.After["/api"] != "api"), "unexpected plan: %+v, changed=%t, err=%v", plan, changed, err)
 	testkit.Requiref(t, !(len(base.Table.Entrypoints) != 1 || len(next.Entrypoints) != 2 || next.Entrypoints[0].Domain != "other.example.test" || next.Entrypoints[0].Routes[0].PathPrefix != "/other"), "updated the original or another hostname: %+v", next)
 	edit.Paths = map[string]string{"/": "api"}
-	if _, _, _, err := Build(base, edit); !errors.Is(err, ErrOwnerPath) {
-		t.Fatalf("expected the last owner route to be protected, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err3(Build(base, edit)), ErrOwnerPath, "expected the last owner route to be protected")
 	edit.Paths = map[string]string{"/api": "foreign"}
-	if _, _, _, err := Build(base, edit); !errors.Is(err, contract.ErrNotFound) {
-		t.Fatalf("expected a foreign application to be rejected, got %v", err)
-	}
+	testkit.ErrIs(t, testkit.Err3(Build(base, edit)), contract.ErrNotFound, "expected a foreign application to be rejected")
 }

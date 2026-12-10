@@ -29,11 +29,7 @@ func TestProbeReusesAuthenticatedConnectionButNeverProofOrNonce(t *testing.T) {
 		if requests.Add(1) == 3 {
 			nonce = "0123456789abcdef0123456789abcdef"
 		}
-		for k, v := range map[string]string{
-			routeproof.NonceHeader: nonce, routeproof.DigestHeader: "sha256:" + strings.Repeat("a", 64),
-			routeproof.VersionHeader: "actual", routeproof.ExpiryHeader: expires.Format(time.RFC3339Nano),
-			routeproof.EdgeHeader: "edge-a", routeproof.GroupHeader: "cell-a", "Cache-Control": "no-store",
-		} {
+		for k, v := range map[string]string{routeproof.NonceHeader: nonce, routeproof.DigestHeader: "sha256:" + strings.Repeat("a", 64), routeproof.VersionHeader: "actual", routeproof.ExpiryHeader: expires.Format(time.RFC3339Nano), routeproof.EdgeHeader: "edge-a", routeproof.GroupHeader: "cell-a", "Cache-Control": "no-store"} {
 			w.Header().Set(k, v)
 		}
 		w.WriteHeader(204)
@@ -219,13 +215,7 @@ func TestProbePoolBoundsConnectionAffinityAcrossBackendHandoff(t *testing.T) {
 			backend := func(version string) *httptest.Server {
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					testkit.Check(t, (r.ProtoMajor == 2) == http2, "fixture did not negotiate the requested HTTP version", r.Proto)
-					for key, value := range map[string]string{
-						routeproof.NonceHeader:   r.Header.Get(routeproof.NonceHeader),
-						routeproof.DigestHeader:  "sha256:" + strings.Repeat("a", 64),
-						routeproof.VersionHeader: version,
-						routeproof.ExpiryHeader:  time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),
-						routeproof.EdgeHeader:    "edge-a", routeproof.GroupHeader: "cell-a", "Cache-Control": "no-store",
-					} {
+					for key, value := range map[string]string{routeproof.NonceHeader: r.Header.Get(routeproof.NonceHeader), routeproof.DigestHeader: "sha256:" + strings.Repeat("a", 64), routeproof.VersionHeader: version, routeproof.ExpiryHeader: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano), routeproof.EdgeHeader: "edge-a", routeproof.GroupHeader: "cell-a", "Cache-Control": "no-store"} {
 						w.Header().Set(key, value)
 					}
 					w.WriteHeader(http.StatusNoContent)

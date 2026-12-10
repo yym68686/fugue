@@ -44,12 +44,8 @@ func TestImageCacheGraphEvidencePostgresIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
-		if _, err := baseDB.ExecContext(cleanupCtx, "DROP SCHEMA IF EXISTS "+quotedSchema+" CASCADE"); err != nil {
-			t.Errorf("drop disposable Postgres schema: %v", err)
-		}
-		if err := baseDB.Close(); err != nil {
-			t.Errorf("close disposable Postgres database: %v", err)
-		}
+		testkit.CheckNoErr(t, testkit.Err(baseDB.ExecContext(cleanupCtx, "DROP SCHEMA IF EXISTS "+quotedSchema+" CASCADE")), "drop disposable Postgres schema")
+		testkit.CheckNoErr(t, baseDB.Close(), "close disposable Postgres database")
 	})
 	legacyDB, err := sql.Open("pgx", schemaURL)
 	mustNoErr(t, err)

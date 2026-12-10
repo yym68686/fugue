@@ -162,11 +162,7 @@ func TestResponseBodyDiagnosticsPreserveErrorsAndHideDetails(t *testing.T) {
 func TestIncompleteResponseCannotPassCacheOrStreamOutcome(t *testing.T) {
 	service := NewService(config.EdgeConfig{}, nil)
 	decision := edgeHTTPCacheDecision{PolicyID: "cache-policy", Cacheable: true}
-	for _, observed := range []edgeProxyObservation{
-		{StatusCode: 200, OriginResponseBodyErrorKind: "unexpected_eof", UpstreamError: "origin response body: unexpected_eof"},
-		{StatusCode: 200, ResponseWriteErrorKind: "timeout"},
-		{StatusCode: 200, ResponseWriteErrorKind: "other", ClientCanceled: true},
-	} {
+	for _, observed := range []edgeProxyObservation{{StatusCode: 200, OriginResponseBodyErrorKind: "unexpected_eof", UpstreamError: "origin response body: unexpected_eof"}, {StatusCode: 200, ResponseWriteErrorKind: "timeout"}, {StatusCode: 200, ResponseWriteErrorKind: "other", ClientCanceled: true}} {
 		w := newEdgeProxyObservationResponseWriter(httptest.NewRecorder(), time.Now(), &observed)
 		w.WriteHeader(http.StatusOK)
 		testkit.Checkf(t, !service.edgeCacheShouldStore(decision, w), "incomplete response accepted for cache: %+v", observed)

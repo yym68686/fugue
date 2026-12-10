@@ -26,8 +26,7 @@ func TestFileClientConstrainsPrivateTransport(t *testing.T) {
 	c, err := NewFileClient("10.0.0.1:8443", node, cfg)
 	testkit.NoErr(t, err)
 	tr := c.client.Transport.(*http.Transport)
-	testkit.Require(t, !(tr.Proxy != nil || !tr.DisableKeepAlives || tr.TLSClientConfig.ServerName != node ||
-		tr.TLSClientConfig.MinVersion != tls.VersionTLS13 || !errors.Is(c.client.CheckRedirect(nil, nil), http.ErrUseLastResponse)), "unexpected transport boundary")
+	testkit.Require(t, !(tr.Proxy != nil || !tr.DisableKeepAlives || tr.TLSClientConfig.ServerName != node || tr.TLSClientConfig.MinVersion != tls.VersionTLS13 || !errors.Is(c.client.CheckRedirect(nil, nil), http.ErrUseLastResponse)), "unexpected transport boundary")
 	for _, san := range []string{node, "*.fixture.invalid", "other.fixture.invalid"} {
 		cert := &x509.Certificate{DNSNames: []string{san}}
 		err := tr.TLSClientConfig.VerifyConnection(tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}})
