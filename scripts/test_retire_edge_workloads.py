@@ -57,6 +57,11 @@ class RetireEdgeWorkloadsTests(unittest.TestCase):
             self.assertTrue(result['applied'])
             self.assertEqual(cluster.mutations, [('daemonset', 'fugue-dns-de-f'), ('deployment', 'fugue-dns-independent-a')])
 
+    def test_retire_patch_uses_add_for_daemonset_without_node_selector(self):
+        patch_type, payload = mod.retire_patch({'kind': 'DaemonSet', 'metadata': {'name': 'ds-no-selector'}, 'spec': {'template': {'spec': {}}}})
+        self.assertEqual(patch_type, 'json')
+        self.assertEqual(payload, [{'op': 'add', 'path': '/spec/template/spec/nodeSelector', 'value': mod.RETIRED_SELECTOR}])
+
     def test_production_declaration_valid(self):
         cfg = mod.strict_json(Path('deploy/environments/production/edge-workload-retire/config.json').read_text())
         mod.validate(cfg)

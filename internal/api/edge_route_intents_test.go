@@ -339,6 +339,7 @@ func verifyRouteIntentSnapshotEvaluationTime(t *testing.T) {
 	if time.Since(refreshedAt) <= time.Minute {
 		t.Fatal("snapshot did not straddle the observation expiry")
 	}
+	testkit.Requiref(t, snapshot.GeneratedAt.Sub(refreshedAt) <= time.Minute, "expected snapshot GeneratedAt (%s) to stay pinned within observation window of %s", snapshot.GeneratedAt, refreshedAt)
 	testkit.Requiref(t, len(snapshot.Routes) == 3, "expected 3 routes, got %d", len(snapshot.Routes))
 	for _, route := range snapshot.Routes {
 		testkit.Requiref(t, route.OriginStatus == model.EdgeRouteStatusActive, "route %s split status=%q reason=%q", route.Hostname, route.OriginStatus, route.OriginStatusReason)

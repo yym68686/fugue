@@ -87,7 +87,7 @@ def workload_already_retired(workload_obj):
 def retire_patch(workload_obj):
     if workload_obj['kind'] == 'Deployment':
         return 'merge', {'spec': {'replicas': 0}}
-    return 'json', [{'op': 'replace', 'path': '/spec/template/spec/nodeSelector', 'value': RETIRED_SELECTOR}]
+    return 'json', [{'op': 'add', 'path': '/spec/template/spec/nodeSelector', 'value': RETIRED_SELECTOR}]
 
 
 def wait_zero_scheduled(kube, namespace, kind, name, timeout_seconds=90, poll_seconds=3, sleep=time.sleep):

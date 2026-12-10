@@ -349,3 +349,27 @@ func TestAutonomyActiveInventoryUsesHeartbeatFreshnessAndFailsClosedWhenEmpty(t 
 		t.Fatalf("expected all-stale DNS inventory to be empty and fail closed, got %#v", got)
 	}
 }
+
+func TestDNSInventoryHealthyRespectsServingObservationOverLegacyHeartbeat(t *testing.T) {
+	now := time.Now().UTC()
+	stale := now.Add(-24 * time.Hour)
+	readyNode := model.DNSNode{
+		ID:                 "dns-enrolled-1",
+		Status:             model.EdgeHealthHealthy,
+		Healthy:            true,
+		DNSBundleVersion:   "dns-gen-live",
+		ServingGeneration:  "dns-gen-live",
+		CacheStatus:        "ready",
+		CacheWriteErrors:   3,
+		LastHeartbeatAt:    &stale,
+		LastSeenAt:         &stale,
+		ServingObservation: &model.DNSNodeServingObservation{Source: "selected_artifact_consumer", State: "ready", EvaluatedAt: now},
+	}
+	testkit.Requiref(t, dnsInventoryHealthy([]model.DNSNode{readyNode}), "expected enrolled DNS node with ready ServingObservation to pass despite stale legacy heartbeat and historical cache counters")
+
+	notReadyNode := readyNode
+	notReadyNode.LastHeartbeatAt = &now
+	notReadyNode.LastSeenAt = &now
+	notReadyNode.ServingObservation = &model.DNSNodeServingObservation{Source: "selected_artifact_consumer", State: "not_ready", EvaluatedAt: now}
+	testkit.Requiref(t, !dnsInventoryHealthy([]model.DNSNode{notReadyNode}), "expected enrolled DNS node with not_ready ServingObservation to fail")
+}

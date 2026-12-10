@@ -259,7 +259,7 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 		return intents[i].RouteKind < intents[j].RouteKind
 	})
 	sort.Slice(tlsAllowlist, func(i, j int) bool { return tlsAllowlist[i].Hostname < tlsAllowlist[j].Hostname })
-	snapshot := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, GeneratedAt: time.Now().UTC(), Routes: intents, TLSAllowlist: tlsAllowlist}
+	snapshot := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, GeneratedAt: evaluatedAt, Routes: intents, TLSAllowlist: tlsAllowlist}
 	for _, intent := range intents {
 		if strings.TrimSpace(intent.CachePolicyID) != "" {
 			snapshot.CachePolicies = defaultEdgeCachePolicies()

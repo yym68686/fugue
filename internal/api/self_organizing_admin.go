@@ -1228,10 +1228,17 @@ func dnsInventoryHealthy(nodes []model.DNSNode) bool {
 		if !node.Healthy || !strings.EqualFold(strings.TrimSpace(node.Status), model.EdgeHealthHealthy) {
 			return false
 		}
-		if !dnsNodeHeartbeatFresh(node, now) {
+		if strings.TrimSpace(node.LastError) != "" {
 			return false
 		}
-		if strings.TrimSpace(node.LastError) != "" {
+		if node.ServingObservation != nil {
+			if node.ServingObservation.State != "ready" || !strings.EqualFold(strings.TrimSpace(node.CacheStatus), "ready") || strings.TrimSpace(node.DNSBundleVersion) == "" {
+				return false
+			}
+			healthyCount++
+			continue
+		}
+		if !dnsNodeHeartbeatFresh(node, now) {
 			return false
 		}
 		if !dnsNodeCacheHealthy(node.CacheStatus, node.DNSBundleVersion, node.CacheWriteErrors, node.CacheLoadErrors) {

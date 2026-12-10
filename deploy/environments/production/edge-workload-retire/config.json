@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-workload-retire/v1",
-  "generation": 1,
+  "generation": 2,
   "namespace": "fugue-system",
   "protectedServices": [
     "fugue-front-serving-public-a",
@@ -10,7 +10,11 @@
     "fugue-dns-public-us",
     "fugue-dns-public-de",
     "fugue-dns-transport-us",
-    "fugue-dns-transport-de"
+    "fugue-dns-transport-de",
+    "fugue-front-serving-us-managed",
+    "fugue-front-probe-us-managed",
+    "fugue-front-serving-public-b-secondary",
+    "fugue-front-probe-public-b-secondary"
   ],
   "workloads": [
     {
@@ -47,6 +51,31 @@
       "kind": "Deployment",
       "name": "fugue-dns-independent-b",
       "reason": "isolated candidate DNS pod on vps-591f4447 returning HTTP 404 and consuming ~1400m CPU"
+    },
+    {
+      "kind": "DaemonSet",
+      "name": "fugue-fugue-edge-country-de-worker-b",
+      "reason": "retired legacy DE worker poisoning vps-84c8f0a9 heartbeats with bundle signature invalid and unknown field origin_binding"
+    },
+    {
+      "kind": "DaemonSet",
+      "name": "fugue-edge-worker-us-primary-a-vip",
+      "reason": "unselected idle US primary worker slot on vps-591f4447"
+    },
+    {
+      "kind": "DaemonSet",
+      "name": "fugue-edge-front-public-a",
+      "reason": "unselected legacy public-a front superseded by fugue-edge-front-public-a-drain"
+    },
+    {
+      "kind": "DaemonSet",
+      "name": "fugue-edge-front-public-b",
+      "reason": "unselected legacy public-b front superseded by fugue-edge-front-public-b-primary-drain and fugue-edge-front-public-b-secondary"
+    },
+    {
+      "kind": "DaemonSet",
+      "name": "fugue-edge-front-us-managed",
+      "reason": "unselected legacy us-managed front with repeated restarts superseded by fugue-edge-front-us-managed-quality"
     }
   ]
 }
