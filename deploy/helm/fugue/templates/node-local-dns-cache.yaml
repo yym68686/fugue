@@ -8,8 +8,9 @@ fc1c3faf47e46f9c257a17f9aae5abc6dd28c118.
 {{ .clusterDomain }}:53 {
     errors
     cache {
-        success 9984 30
-        denial 9984 5
+        success 9984 30 30
+        denial 9984 15 15
+        prefetch 1 1m 20%
     }
     reload
     loop

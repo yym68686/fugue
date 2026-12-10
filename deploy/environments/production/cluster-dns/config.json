@@ -1,6 +1,6 @@
 {
   "schema": "fugue.cluster-dns-reconcile/v1",
-  "generation": 1,
+  "generation": 2,
   "coredns": {
     "namespace": "kube-system",
     "deployment": "coredns",
@@ -32,6 +32,11 @@
       "vps-d6d20fa1",
       "vps-591f4447",
       "vps-84c8f0a9"
-    ]
+    ],
+    "clusterLocalCache": {
+      "success": "9984 30 30",
+      "denial": "9984 15 15",
+      "prefetch": "1 1m 20%"
+    }
   }
 }

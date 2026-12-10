@@ -1,6 +1,9 @@
 package controller
 
 import (
+	"fugue/internal/config"
+	"log"
+	"io"
 	"context"
 	"strings"
 	"testing"
@@ -149,4 +152,96 @@ func legacyIdentityFixture(t *testing.T, svc *Service, app model.App) (runtime.M
 	managed.Status.CurrentReleaseStartedAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	managed.Status.CurrentReleaseReadyAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	return managed, live, key
+}
+
+func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		legacy        bool
+		promoted      bool
+		wantCandidate bool
+	}{
+		{name: "legacy_baseline_awaits_promotion", legacy: true, wantCandidate: true},
+		{name: "legacy_already_promoted", legacy: true, promoted: true, wantCandidate: false},
+		{name: "non_legacy_unchanged", legacy: false, wantCandidate: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, app, _, op := newSafeRolloutTestState(t)
+			svc := &Service{
+				Store:    st,
+				Renderer: runtime.Renderer{},
+				Config:   config.ControllerConfig{KubectlApply: true},
+				Logger:   log.New(io.Discard, "", 0),
+			}
+			var managed runtime.ManagedAppObject
+			var live kubeDeployment
+			if tc.legacy {
+				managed, live, _ = legacyIdentityFixture(t, svc, app)
+			} else {
+				managed = managedAppLiveGuardObject(t, app, runtime.SchedulingConstraints{})
+				managed.Metadata.UID = "managed-app-uid"
+				prepared := svc.Renderer.PrepareApp(app)
+				var found bool
+				live, found = svc.expectedManagedAppDeployment(prepared, managed.Spec.Scheduling)
+				testkit.Require(t, found, "fixture Deployment missing")
+				key := svc.Renderer.ManagedAppReleaseKey(prepared, managed.Spec.Scheduling)
+				live.Metadata.UID = "live-deployment-uid"
+				live.Metadata.OwnerReferences = []runtime.OwnerReference{*runtime.ManagedAppOwnerReference(managed)}
+				live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = key
+				live.Spec.Template.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = key
+				managedAppLiveGuardMarkReady(&live, 1)
+			}
+			client := managedAppLiveGuardClientWithPods(t, managed, live, true, true, nil, nil)
+			svc.newKubeClient = func(string) (*kubeClient, error) { return client, nil }
+			if tc.promoted {
+				now := time.Now().UTC()
+				depName := runtime.RuntimeAppResourceName(app) + "-rev-ind"
+				svcName := runtime.RuntimeAppServiceName(app) + "-rev-ind"
+				rel := testkit.Must(st.CreateAppRelease(model.AppRelease{
+					ID:               "rel-promoted-ind",
+					TenantID:         app.TenantID,
+					AppID:            app.ID,
+					RuntimeID:        app.Spec.RuntimeID,
+					ResolvedImageRef: app.Spec.Image,
+					Role:             model.AppReleaseRoleCandidate,
+					Status:           model.AppReleaseStatusCreating,
+					DeploymentName:   depName,
+					ServiceName:      svcName,
+					SpecSnapshot:     cloneControllerAppSpec(&app.Spec),
+				}))(t)
+				bound := testkit.Must(st.BindAppReleaseWorkload(context.Background(), rel, model.AppReleaseWorkload{
+					OperationID:          op.ID,
+					Namespace:            runtime.NamespaceForTenant(app.TenantID),
+					DeploymentName:       depName,
+					DeploymentUID:        "rev-ind-uid",
+					DeploymentGeneration: 1,
+					ServiceName:          svcName,
+					ServiceUID:           "rev-ind-svc-uid",
+					ReleaseKey:           "rev-ind-key",
+					RuntimeID:            app.Spec.RuntimeID,
+					ImageRef:             app.Spec.Image,
+				}))(t)
+				bound.Role = model.AppReleaseRoleStable
+				bound.Status = model.AppReleaseStatusServing
+				bound.PromotedAt = &now
+				rel = testkit.Must(st.UpdateAppRelease(bound))(t)
+				testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
+					TenantID:        app.TenantID,
+					AppID:           app.ID,
+					Mode:            model.AppTrafficModeSingle,
+					StableReleaseID: rel.ID,
+					StableWeight:    100,
+				})))
+			}
+			state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, app, app)
+			mustNoErr(t, err)
+			if tc.wantCandidate {
+				if state == nil || !state.Enabled || state.Candidate.ID == "" {
+					t.Fatalf("expected candidate rollout state for legacy baseline, got %#v", state)
+				}
+			} else if state != nil {
+				t.Fatalf("expected nil safe rollout state, got %#v", state)
+			}
+		})
+	}
 }

@@ -32,7 +32,7 @@ type probeTransportEntry struct {
 
 const probeTransportMaxAge = time.Minute
 
-var probeTransports = probeTransportPool{limit: 512}
+var probeTransports = probeTransportPool{limit: 1024}
 
 // FanoutObserver shares one budget across the DNS serving, candidate, static
 // and renewal scans in this process. Limits bound reusable transports, not the
@@ -40,7 +40,7 @@ var probeTransports = probeTransportPool{limit: 512}
 type FanoutObserver struct{ pool probeTransportPool }
 
 func NewFanoutObserver() *FanoutObserver {
-	return &FanoutObserver{pool: probeTransportPool{limit: 512, perAddress: 32}}
+	return &FanoutObserver{pool: probeTransportPool{limit: 1024, perAddress: 320}}
 }
 
 func (p *probeTransportPool) remove(element *list.Element) {

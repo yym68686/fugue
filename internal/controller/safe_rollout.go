@@ -82,7 +82,15 @@ func (s *Service) prepareSafeZeroDowntimeRollout(ctx context.Context, op model.O
 	if len(schedulingValues) > 0 {
 		scheduling = schedulingValues[0]
 	}
-	if s.safeRolloutCandidateChangesPodTemplate(previous, candidate, scheduling) {
+	needsCandidate := s.safeRolloutCandidateChangesPodTemplate(previous, candidate, scheduling)
+	if !needsCandidate {
+		awaitsLegacyPromotion, err := s.safeRolloutAwaitsLegacyCanonicalPromotion(ctx, previous, candidate, scheduling)
+		if err != nil {
+			return nil, fmt.Errorf("check legacy canonical promotion baseline before safe rollout: %w", err)
+		}
+		needsCandidate = awaitsLegacyPromotion
+	}
+	if needsCandidate {
 		if err := s.checkSafeRolloutCandidateAdmission(ctx, candidate, ""); err != nil {
 			return nil, err
 		}
@@ -96,7 +104,7 @@ func (s *Service) prepareSafeZeroDowntimeRollout(ctx context.Context, op model.O
 	if err != nil {
 		return nil, fmt.Errorf("ensure canonical stable release before safe rollout: %w", err)
 	}
-	if !s.safeRolloutCandidateChangesPodTemplate(previous, candidate, scheduling) {
+	if !needsCandidate {
 		s.recordSafeRolloutReleaseStep(op, candidate, "candidate_create", model.ReleaseStepStatusSkipped, "safe rollout skipped: candidate pod template unchanged", stable.ID, map[string]any{
 			"stable_release_id":     stable.ID,
 			"previous_release_key":  strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(previous), scheduling)),

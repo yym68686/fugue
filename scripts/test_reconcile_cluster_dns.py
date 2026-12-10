@@ -44,11 +44,13 @@ class FakeCluster:
         self.setup_error_nodes = set()
         self.calls = []
 
-    def _make_nld_pod(self, node_name, mode):
+    def _make_nld_pod(self, node_name, mode, checksum=None):
         args = ['-localip', '169.254.20.10' if mode == 'shadow' else '169.254.20.10,10.43.0.10', '-conf', '/etc/Corefile', '-upstreamsvc', 'fugue-fugue-dns-upstream']
         key = 'Corefile.shadow' if mode == 'shadow' else 'Corefile.iptables'
+        if checksum is None:
+            checksum = self.ds['spec']['template']['metadata'].get('annotations', {}).get('checksum/node-local-dns-config', 'old')
         return {
-            'metadata': {'name': f'nld-{node_name}-{mode}', 'labels': {'fugue.io/node-local-dns-mode': mode}},
+            'metadata': {'name': f'nld-{node_name}-{mode}', 'labels': {'fugue.io/node-local-dns-mode': mode}, 'annotations': {'checksum/node-local-dns-config': checksum}},
             'spec': {'nodeName': node_name, 'containers': [{'name': 'node-cache', 'args': args}], 'volumes': [{'name': 'config-volume', 'configMap': {'name': 'fugue-fugue-node-local-dns', 'items': [{'key': key, 'path': 'Corefile.base'}]}}]},
             'status': {'phase': 'Running', 'conditions': [{'type': 'Ready', 'status': 'True'}]},
         }
@@ -90,6 +92,10 @@ class FakeCluster:
                         self.coredns_deploy['spec']['template']['spec']['nodeSelector'] = op['value']
                     elif op['path'] == '/spec/template/spec/affinity':
                         self.coredns_deploy['spec']['template']['spec']['affinity'] = op['value']
+                return '{}'
+            if rest[:3] == ('patch', 'configmap', 'fugue-fugue-node-local-dns'):
+                patch = json.loads(rest[-1])
+                self.cm.setdefault('data', {}).update(patch.get('data', {}))
                 return '{}'
             if rest[:3] == ('patch', 'daemonset', 'fugue-fugue-node-local-dns-active'):
                 patch = json.loads(rest[-1])
@@ -142,6 +148,42 @@ class ReconcileClusterDNSTests(unittest.TestCase):
     def test_production_declaration_is_valid(self):
         cfg = mod.strict_json(Path('deploy/environments/production/cluster-dns/config.json').read_text())
         mod.validate(cfg)
+
+
+
+    def test_apply_patches_configmap_cache_and_rolls_existing_iptables_pods_by_checksum(self):
+        cluster = FakeCluster()
+        corefile_body = '\n'.join([
+            'cluster.local:53 {',
+            '    errors',
+            '    cache {',
+            '        success 9984 30',
+            '        denial 9984 5',
+            '    }',
+            '    bind 169.254.20.10 10.43.0.10',
+            '    forward . __PILLAR__CLUSTER__DNS__ {',
+            '        force_tcp',
+            '    }',
+            '}',
+        ]) + '\n'
+        cluster.cm = {'data': {'Corefile': corefile_body, 'Corefile.shadow': corefile_body, 'Corefile.iptables': corefile_body}}
+        cluster.nld_pods = {
+            'node-worker-a': cluster._make_nld_pod('node-worker-a', 'iptables', checksum='old-sha'),
+            'node-edge-us': cluster._make_nld_pod('node-edge-us', 'iptables', checksum='old-sha'),
+            'node-edge-de': cluster._make_nld_pod('node-edge-de', 'iptables', checksum='old-sha'),
+        }
+        cluster.ds['spec']['template']['spec']['affinity']['nodeAffinity']['requiredDuringSchedulingIgnoredDuringExecution']['nodeSelectorTerms'][0]['matchExpressions'][0]['values'] = ['node-worker-a', 'node-edge-us', 'node-edge-de']
+        cfg = sample_config()
+        cfg['nodeLocalDNS']['clusterLocalCache'] = {'success': '9984 30 30', 'denial': '9984 15 15', 'prefetch': '1 1m 20%'}
+        result = mod.reconcile(cfg, '', apply=True, kube=cluster.kube, sleep=lambda _: None)
+        self.assertEqual(result['nodeLocalDNS']['configMapPatchKeys'], ['Corefile', 'Corefile.iptables', 'Corefile.shadow'])
+        self.assertEqual(result['nodeLocalDNS']['nodesNeedingUpdate'], ['node-worker-a', 'node-edge-us', 'node-edge-de'])
+        self.assertIn('success 9984 30 30', cluster.cm['data']['Corefile.iptables'])
+        self.assertIn('denial 9984 15 15', cluster.cm['data']['Corefile.iptables'])
+        self.assertIn('prefetch 1 1m 20%', cluster.cm['data']['Corefile.iptables'])
+        new_sha = result['nodeLocalDNS']['corefileSha']
+        for node in ('node-worker-a', 'node-edge-us', 'node-edge-de'):
+            self.assertEqual(cluster.nld_pods[node]['metadata']['annotations']['checksum/node-local-dns-config'], new_sha)
 
 
 if __name__ == '__main__':

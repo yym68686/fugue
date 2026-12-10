@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -67,4 +68,43 @@ func (s *Service) legacyCanonicalReplacementPromoted(app model.App) (bool, error
 		target.RevisionWorkload != nil && target.DeploymentName == target.RevisionWorkload.DeploymentName &&
 		target.DeploymentName != "" && target.DeploymentName != runtime.RuntimeAppResourceName(app) &&
 		s.safeRolloutBoundReleaseMatchesApp(app, target), nil
+}
+
+// An unchanged-spec deploy cannot bypass the independent promotion gate when
+// the canonical Deployment is still on a verified legacy workload identity.
+// Triggering a candidate rollout lets the normal safe-rollout flow promote an
+// independent revision before aligning the canonical target.
+func (s *Service) safeRolloutAwaitsLegacyCanonicalPromotion(ctx context.Context, previous, candidate model.App, scheduling runtime.SchedulingConstraints) (bool, error) {
+	if s == nil || !s.Config.KubectlApply {
+		return false, nil
+	}
+	promoted, err := s.legacyCanonicalReplacementPromoted(candidate)
+	if err != nil || promoted {
+		return false, err
+	}
+	client, err := s.kubeClient()
+	if err != nil {
+		return false, err
+	}
+	namespace := runtime.NamespaceForTenant(candidate.TenantID)
+	managed, found, err := client.getManagedApp(ctx, namespace, runtime.ManagedAppResourceName(candidate))
+	if err != nil || !found || managed.Metadata.UID == "" {
+		return false, err
+	}
+	deployment, found, err := client.getDeployment(ctx, namespace, runtime.RuntimeAppResourceName(candidate))
+	if err != nil || !found {
+		return false, err
+	}
+	liveKey := strings.TrimSpace(deployment.Metadata.Annotations[runtime.FugueAnnotationReleaseKey])
+	if liveKey == "" {
+		return false, nil
+	}
+	observedScheduling := runtime.SchedulingConstraints{
+		NodeSelector: clonePlacementStringMap(deployment.Spec.Template.Spec.NodeSelector),
+		Tolerations:  append([]runtime.Toleration(nil), deployment.Spec.Template.Spec.Tolerations...),
+	}
+	if s.matchesLegacyCanonicalRelease(previous, deployment, managed.Metadata.UID, liveKey, observedScheduling) {
+		return true, nil
+	}
+	return s.matchesLegacyCanonicalRelease(previous, deployment, managed.Metadata.UID, liveKey, scheduling), nil
 }

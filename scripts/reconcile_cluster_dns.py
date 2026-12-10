@@ -48,8 +48,16 @@ def validate(config):
         raise ValueError('non-empty valid preferredNodes required')
 
     nld = config['nodeLocalDNS']
-    if set(nld) != {'namespace', 'daemonSet', 'configMap', 'mode', 'localIP', 'kubeDNSServiceIP', 'upstreamService', 'targetNodes'}:
+    required_nld_keys = {'namespace', 'daemonSet', 'configMap', 'mode', 'localIP', 'kubeDNSServiceIP', 'upstreamService', 'targetNodes'}
+    if not required_nld_keys.issubset(set(nld)) or not set(nld).issubset(required_nld_keys | {'clusterLocalCache'}):
         raise ValueError('complete nodeLocalDNS section required')
+    if 'clusterLocalCache' in nld:
+        cache_cfg = nld['clusterLocalCache']
+        if not isinstance(cache_cfg, dict) or not {'success', 'denial'}.issubset(set(cache_cfg)) or not set(cache_cfg).issubset({'success', 'denial', 'prefetch'}):
+            raise ValueError('invalid nodeLocalDNS clusterLocalCache')
+        for ck, cv in cache_cfg.items():
+            if not isinstance(cv, str) or not cv.strip() or '\n' in cv or '{' in cv or '}' in cv:
+                raise ValueError(f'invalid clusterLocalCache {ck}')
     for key in ('namespace', 'daemonSet', 'configMap', 'upstreamService'):
         if not isinstance(nld[key], str) or not NAME_RE.fullmatch(nld[key]):
             raise ValueError(f'invalid nodeLocalDNS {key}')
@@ -92,10 +100,33 @@ def desired_corefile_key(nld):
     return 'Corefile.iptables' if nld['mode'] == 'iptables' else 'Corefile.shadow'
 
 
-def pod_matches_nld_spec(pod_obj, nld):
+CLUSTER_LOCAL_CACHE_RE = re.compile(r'(cluster\.local:53\s*\{[^{}]*?\bcache\s*\{)([^{}]*)(\})', re.DOTALL)
+
+
+def render_cluster_local_cache_corefile(corefile_text, cache_cfg):
+    if not cache_cfg:
+        return corefile_text
+    lines = [
+        f"        success {cache_cfg['success'].strip()}",
+        f"        denial {cache_cfg['denial'].strip()}",
+    ]
+    if cache_cfg.get('prefetch'):
+        lines.append(f"        prefetch {cache_cfg['prefetch'].strip()}")
+    replacement_body = '\n' + '\n'.join(lines) + '\n    '
+    updated, count = CLUSTER_LOCAL_CACHE_RE.subn(lambda m: m.group(1) + replacement_body + m.group(3), corefile_text, count=1)
+    if count != 1:
+        raise RuntimeError('cluster.local:53 cache block not found in Corefile')
+    return updated
+
+
+def pod_matches_nld_spec(pod_obj, nld, corefile_sha=None):
     labels = pod_obj.get('metadata', {}).get('labels', {})
     if labels.get('fugue.io/node-local-dns-mode') != nld['mode']:
         return False
+    if corefile_sha:
+        annotations = pod_obj.get('metadata', {}).get('annotations', {})
+        if annotations.get('checksum/node-local-dns-config') != corefile_sha:
+            return False
     containers = pod_obj.get('spec', {}).get('containers', [])
     if not containers or containers[0].get('args') != desired_node_local_args(nld):
         return False
@@ -269,14 +300,14 @@ def verify_coredns_ready(kube, cdns):
     return {'readyReplicas': ready_replicas, 'nodes': ready_nodes, 'upstreamEndpoints': up_ep, 'kubeDNSEndpoints': kd_ep}
 
 
-def verify_nld_node(kube, nld, node_name):
+def verify_nld_node(kube, nld, node_name, corefile_sha=None):
     ns = nld['namespace']
     pods = json.loads(kube('-n', ns, 'get', 'pods', '-l', 'app.kubernetes.io/component=node-local-dns-active', '-o', 'json')).get('items', [])
     candidates = [p for p in pods if p.get('spec', {}).get('nodeName') == node_name and not p.get('metadata', {}).get('deletionTimestamp')]
     if len(candidates) != 1:
         return None
     pod = candidates[0]
-    if not pod_ready(pod) or not pod_matches_nld_spec(pod, nld):
+    if not pod_ready(pod) or not pod_matches_nld_spec(pod, nld, corefile_sha=corefile_sha):
         return None
     pod_name = pod['metadata']['name']
     metrics = kube('get', '--raw', f'/api/v1/namespaces/{ns}/pods/{pod_name}:9253/proxy/metrics')
@@ -301,14 +332,26 @@ def reconcile(config, evidence_path, apply=False, kube=run_kubectl, sleep=time.s
     ds = json.loads(kube('-n', nld['namespace'], 'get', 'daemonset', nld['daemonSet'], '-o', 'json'))
     cm = json.loads(kube('-n', nld['namespace'], 'get', 'configmap', nld['configMap'], '-o', 'json'))
 
+    cm_data = dict(cm.get('data', {}))
+    cm_patch = {}
+    cache_cfg = nld.get('clusterLocalCache')
+    if cache_cfg:
+        for key in ('Corefile', 'Corefile.shadow', 'Corefile.iptables'):
+            if key in cm_data:
+                rendered = render_cluster_local_cache_corefile(cm_data[key], cache_cfg)
+                if rendered != cm_data[key]:
+                    cm_patch[key] = rendered
+                    cm_data[key] = rendered
+
     corefile_key = desired_corefile_key(nld)
-    corefile_text = cm.get('data', {}).get(corefile_key, '')
+    corefile_text = cm_data.get(corefile_key, '')
     if not corefile_text:
         raise RuntimeError(f'ConfigMap {nld["configMap"]} missing key {corefile_key}')
     if nld['mode'] == 'iptables':
         if nld['kubeDNSServiceIP'] not in corefile_text or 'force_tcp' not in corefile_text:
             raise RuntimeError(f'{corefile_key} must bind {nld["kubeDNSServiceIP"]} and enforce force_tcp')
     corefile_sha = hashlib.sha256(corefile_text.encode()).hexdigest()
+    check_sha = corefile_sha if cache_cfg else None
 
     coredns_patch = build_coredns_json_patch(deploy, cdns)
     existing_nodes = current_ds_target_nodes(ds)
@@ -327,11 +370,13 @@ def reconcile(config, evidence_path, apply=False, kube=run_kubectl, sleep=time.s
         },
         'nodeLocalDNS': {
             'mode': nld['mode'],
+            'corefileSha': corefile_sha,
+            'configMapPatchKeys': sorted(cm_patch.keys()),
             'existingNodes': existing_nodes,
             'targetNodes': nld['targetNodes'],
             'nodesNeedingUpdate': [
                 node for node in nld['targetNodes']
-                if node not in pods_by_node or not pod_matches_nld_spec(pods_by_node[node], nld)
+                if node not in pods_by_node or not pod_matches_nld_spec(pods_by_node[node], nld, corefile_sha=check_sha)
             ],
             'nodeVerifications': [],
         },
@@ -348,6 +393,9 @@ def reconcile(config, evidence_path, apply=False, kube=run_kubectl, sleep=time.s
             description='CoreDNS multi-node HA readiness',
         )
 
+        if cm_patch:
+            kube('-n', nld['namespace'], 'patch', 'configmap', nld['configMap'], '--type=merge', '-p', json.dumps({'data': cm_patch}))
+
         # Keep existing nodes first so OnDelete pods stay intact while template updates to target mode.
         active_nodes = list(existing_nodes)
         template_patch = build_nld_ds_patch(ds, nld, corefile_sha, active_nodes)
@@ -363,11 +411,11 @@ def reconcile(config, evidence_path, apply=False, kube=run_kubectl, sleep=time.s
                 current_pods = json.loads(kube('-n', nld['namespace'], 'get', 'pods', '-l', 'app.kubernetes.io/component=node-local-dns-active', '-o', 'json')).get('items', [])
                 for p in current_pods:
                     if p.get('spec', {}).get('nodeName') == node_name and not p.get('metadata', {}).get('deletionTimestamp'):
-                        if not pod_matches_nld_spec(p, nld):
+                        if not pod_matches_nld_spec(p, nld, corefile_sha=check_sha):
                             kube('-n', nld['namespace'], 'delete', 'pod', p['metadata']['name'], '--wait=false')
 
             verified = wait_for(
-                lambda n=node_name: verify_nld_node(kube, nld, n),
+                lambda n=node_name: verify_nld_node(kube, nld, n, corefile_sha=check_sha),
                 timeout_seconds=180,
                 poll_seconds=3,
                 sleep=sleep,

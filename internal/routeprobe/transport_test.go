@@ -94,13 +94,13 @@ func TestProbePoolIsBoundedAndSeparatesAddressAndTLSIdentity(t *testing.T) {
 func TestFanoutObserverBoundsRetentionPerPhysicalTarget(t *testing.T) {
 	p := &NewFanoutObserver().pool
 	peer := p.get("stable.example", "8.8.8.8")
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 400; i++ {
 		p.get(fmt.Sprintf("host-%d.example", i), "8.8.4.4")
 	}
-	testkit.Require(t, !(p.addresses["8.8.4.4"].Len() != 32 || len(p.entries) != 33 || p.get("stable.example", "8.8.8.8") != peer), "one target's name churn displaced other targets or exceeded its own limit")
-	hot := p.get("host-168.example", "8.8.4.4")
+	testkit.Require(t, !(p.addresses["8.8.4.4"].Len() != 320 || len(p.entries) != 321 || p.get("stable.example", "8.8.8.8") != peer), "one target's name churn displaced other targets or exceeded its own limit")
+	hot := p.get("host-80.example", "8.8.4.4")
 	p.get("new.example", "8.8.4.4")
-	testkit.Require(t, !(p.get("host-168.example", "8.8.4.4") != hot || p.entries["host-169.example\x008.8.4.4"] != nil), "per-address eviction is not LRU")
+	testkit.Require(t, !(p.get("host-80.example", "8.8.4.4") != hot || p.entries["host-81.example\x008.8.4.4"] != nil), "per-address eviction is not LRU")
 	for _, limit := range []int{1, 2, 3} {
 		small := &probeTransportPool{limit: limit, perAddress: 1}
 		for i := 0; i < 50; i++ {
