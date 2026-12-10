@@ -105,10 +105,7 @@ func TestLostPatchRecoveryVerifiesBeforeCompletionWithoutReapplying(t *testing.T
 	events := []string{}
 	ledger := &testLedger{events: &events}
 	checkedPatch := ""
-	platform := &testPlatform{events: &events, witness: pgimage.Witness{
-		Namespace: "tenant", Cluster: "db", ClusterUID: "cluster-id", PodUID: "original", SystemID: "system",
-		SpecHash: "spec", SourceImage: "old", TargetImage: "new", Volumes: map[string]string{"data": "volume"}, BootstrapPodPatch: &checkedPatch,
-	}}
+	platform := &testPlatform{events: &events, witness: pgimage.Witness{Namespace: "tenant", Cluster: "db", ClusterUID: "cluster-id", PodUID: "original", SystemID: "system", SpecHash: "spec", SourceImage: "old", TargetImage: "new", Volumes: map[string]string{"data": "volume"}, BootstrapPodPatch: &checkedPatch}}
 	target := Target{Namespace: "tenant", Cluster: "db", Image: "new"}
 	prepare := func(context.Context) (Target, Platform, error) { return target, platform, nil }
 	if err := Execute(context.Background(), ledger, prepare); !errors.Is(err, ErrUnsettled) || ledger.completed || ledger.intent == nil {

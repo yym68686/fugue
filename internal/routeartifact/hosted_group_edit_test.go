@@ -40,10 +40,7 @@ func TestHostedGroupCompareReplaceAndWithdraw(t *testing.T) {
 	web.CachePolicyID = "site-cache"
 	child := ready
 	child.PathPrefix = "/api"
-	p := pc.HostedScopeProposal{Schema: pc.HostedProposalSchema, Host: host, Base: baseRef, Before: old, Prepared: prepared,
-		After:    pc.HostedDispatchRows{Owner: owner, Routes: []model.EdgeRouteIntent{web, child}, Policies: []model.CachePolicy{policy, {ID: web.CachePolicyID, TTLSeconds: 10}}},
-		Physical: []pc.HostedAddressHold{{EdgeID: "held", EdgeGroupID: group, Address: "192.0.2.13"}},
-	}
+	p := pc.HostedScopeProposal{Schema: pc.HostedProposalSchema, Host: host, Base: baseRef, Before: old, Prepared: prepared, After: pc.HostedDispatchRows{Owner: owner, Routes: []model.EdgeRouteIntent{web, child}, Policies: []model.CachePolicy{policy, {ID: web.CachePolicyID, TTLSeconds: 10}}}, Physical: []pc.HostedAddressHold{{EdgeID: "held", EdgeGroupID: group, Address: "192.0.2.13"}}}
 	wire := func(c HostedGroupContent) model.EdgeRouteBundle {
 		return model.EdgeRouteBundle{EdgeGroupID: group, Routes: c.Routes, TLSAllowlist: c.TLSAllowlist, CachePolicies: c.CachePolicies}
 	}
@@ -54,8 +51,7 @@ func TestHostedGroupCompareReplaceAndWithdraw(t *testing.T) {
 	testkit.Require(t, e == nil, e)
 	out, e := ComposeHostedGroupEdit(wire(mid), p, "forward")
 	testkit.Require(t, e == nil, e)
-	testkit.Require(t, !(len(out.Routes) != 3 || !reflect.DeepEqual(out.Routes[0], start.Routes[0]) || !reflect.DeepEqual(start.TLSAllowlist, out.TLSAllowlist) ||
-		out.Routes[1].AppID != "site" || out.Routes[1].Status != model.EdgeRouteStatusUnavailable || out.Routes[2].PathPrefix != "/api" || out.Routes[2].RuntimeID != "updated-backend"), "foreign dispatch, TLS, or tenant failure rewritten")
+	testkit.Require(t, !(len(out.Routes) != 3 || !reflect.DeepEqual(out.Routes[0], start.Routes[0]) || !reflect.DeepEqual(start.TLSAllowlist, out.TLSAllowlist) || out.Routes[1].AppID != "site" || out.Routes[1].Status != model.EdgeRouteStatusUnavailable || out.Routes[2].PathPrefix != "/api" || out.Routes[2].RuntimeID != "updated-backend"), "foreign dispatch, TLS, or tenant failure rewritten")
 	back, e := ComposeHostedGroupEdit(wire(out), p, "withdraw")
 	testkit.Require(t, !(e != nil || !reflect.DeepEqual(mid, back)), "host-only reverse did not restore prepared content", e)
 	out.Routes[0].RuntimeID = "independent-update"

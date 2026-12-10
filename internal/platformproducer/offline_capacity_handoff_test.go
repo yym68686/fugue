@@ -78,8 +78,7 @@ func TestOfflineCapacityHandoffRequiresTheSameSignedExclusions(t *testing.T) {
 }
 
 func handoffRecoveredHold(h OfflineEdge, at time.Time) OfflineRecoveryObservation {
-	o := OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: OfflineRecoveryDigest(h), LastAttempt: at, LastSuccess: at,
-		ProofValidUntil: at.Add(time.Hour), FirstSuccess: at.Add(-10 * time.Minute), Successes: h.Recovery.SuccessThreshold, Admitted: true}
+	o := OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: OfflineRecoveryDigest(h), LastAttempt: at, LastSuccess: at, ProofValidUntil: at.Add(time.Hour), FirstSuccess: at.Add(-10 * time.Minute), Successes: h.Recovery.SuccessThreshold, Admitted: true}
 	if h.Recovery.Capacity != nil {
 		e := capacityEvidence(at)
 		o.Capacity, o.LastResult = &e, "capacity_verified"

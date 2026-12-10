@@ -27,9 +27,7 @@ func TestUnclaimedBackupExecutionQueueFiltersBeforeLimit(t *testing.T) {
 	if _, err := s.ListUnclaimedBackupExecutionIDs(context.Background(), time.Time{}, 1); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("missing due cutoff: %v", err)
 	}
-	mock.ExpectQuery(`(?s)SELECT id FROM fugue_backup_runs WHERE status = 'pending'.*trigger <> 'retry'.*lease_owner = ''.*locked_until IS NULL.*started_at IS NULL.*target_type <> \$1.*target_json->>'engine' IS DISTINCT FROM \$2.*next_retry_at <= \$3.*ORDER BY created_at, id LIMIT \$4`).
-		WithArgs(model.BackupTargetControlPlaneDatabase, model.BackupEngineLonghornSnapshot, now.UTC(), 1).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("durably-requested"))
+	mock.ExpectQuery(`(?s)SELECT id FROM fugue_backup_runs WHERE status = 'pending'.*trigger <> 'retry'.*lease_owner = ''.*locked_until IS NULL.*started_at IS NULL.*target_type <> \$1.*target_json->>'engine' IS DISTINCT FROM \$2.*next_retry_at <= \$3.*ORDER BY created_at, id LIMIT \$4`).WithArgs(model.BackupTargetControlPlaneDatabase, model.BackupEngineLonghornSnapshot, now.UTC(), 1).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("durably-requested"))
 	ids, err := s.ListUnclaimedBackupExecutionIDs(context.Background(), now, 1)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(ids, []string{"durably-requested"})), "unexpected initial queue: %v (%v)", ids, err)
 	assertBackupSchedulePGExpectations(t, mock)
@@ -39,14 +37,8 @@ func TestExpiredBackupExecutionQueueOnlyConsidersPreviouslyClaimedRuns(t *testin
 	s, mock := newBackupSchedulePGTestStore(t)
 	now := time.Date(2026, 11, 28, 5, 0, 0, 0, time.UTC)
 	ttl := 2 * time.Minute
-	claimed := model.NormalizeBackupRun(model.BackupRun{
-		ID: "old-claim", Status: model.BackupRunStatusRunning, Trigger: model.BackupRunTriggerManual,
-		LeaseOwner: "previous-executor", CreatedAt: now.Add(-2 * ttl), UpdatedAt: now.Add(-2 * ttl),
-		Target: model.BackupTarget{Type: model.BackupTargetRegistry},
-	})
-	mock.ExpectQuery(`(?s)SELECT .* FROM fugue_backup_runs WHERE status = 'running' AND COALESCE\(locked_until, COALESCE\(heartbeat_at, updated_at\) \+ \(\$2 \* INTERVAL '1 microsecond'\)\) < \$1 ORDER BY .*created_at, id LIMIT \$3`).
-		WithArgs(now, ttl.Microseconds(), 1).
-		WillReturnRows(backupScheduleRunRows(claimed))
+	claimed := model.NormalizeBackupRun(model.BackupRun{ID: "old-claim", Status: model.BackupRunStatusRunning, Trigger: model.BackupRunTriggerManual, LeaseOwner: "previous-executor", CreatedAt: now.Add(-2 * ttl), UpdatedAt: now.Add(-2 * ttl), Target: model.BackupTarget{Type: model.BackupTargetRegistry}})
+	mock.ExpectQuery(`(?s)SELECT .* FROM fugue_backup_runs WHERE status = 'running' AND COALESCE\(locked_until, COALESCE\(heartbeat_at, updated_at\) \+ \(\$2 \* INTERVAL '1 microsecond'\)\) < \$1 ORDER BY .*created_at, id LIMIT \$3`).WithArgs(now, ttl.Microseconds(), 1).WillReturnRows(backupScheduleRunRows(claimed))
 	runs, err := s.ListExpiredBackupExecutions(context.Background(), now, ttl, 1)
 	testkit.Requiref(t, !(err != nil || len(runs) != 1 || runs[0].ID != claimed.ID || runs[0].LeaseOwner != claimed.LeaseOwner), "invalid expired claimed execution: %v (%v)", runs, err)
 	assertBackupSchedulePGExpectations(t, mock)

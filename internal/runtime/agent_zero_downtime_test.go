@@ -169,20 +169,9 @@ func TestAgentZeroDowntimeRolloutAllowsInitialFailureRecovery(t *testing.T) {
 }
 
 func agentZeroDowntimeTestApp(storageClass string) model.App {
-	app := model.App{
-		ID:        "app_demo",
-		TenantID:  "tenant_demo",
-		ProjectID: "project_demo",
-		Name:      "demo",
-		Spec:      model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"MODE": "old"}},
-		Status:    model.AppStatus{CurrentReplicas: 1, CurrentRuntimeID: "runtime_demo"},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", ProjectID: "project_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"MODE": "old"}}, Status: model.AppStatus{CurrentReplicas: 1, CurrentRuntimeID: "runtime_demo"}}
 	if storageClass != "" {
-		app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{
-			Mode:             model.AppPersistentStorageModeMovableRWO,
-			StorageClassName: storageClass,
-			Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-		}
+		app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: storageClass, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}
 	}
 	return app
 }

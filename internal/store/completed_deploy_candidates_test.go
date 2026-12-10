@@ -41,9 +41,7 @@ func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) 
 		page := testkit.Must(s.ListCompletedDeployCandidates(t.Context(), tenant, app, now.Add(-time.Minute), cursor))(t)
 		testkit.Require(t, len(page) <= CompletedDeployCandidatePageSize, "unbounded page")
 		for _, op := range page {
-			if !strings.HasPrefix(op.ID, "candidate-") || seen[op.ID] || op.ConfigBaseSpec != nil || op.DesiredSource == nil {
-				t.Fatalf("unexpected candidate: id=%s duplicate=%t source=%t config baseline=%t", op.ID, seen[op.ID], op.DesiredSource != nil, op.ConfigBaseSpec != nil)
-			}
+			testkit.Requiref(t, !(!strings.HasPrefix(op.ID, "candidate-") || seen[op.ID] || op.ConfigBaseSpec != nil || op.DesiredSource == nil), "unexpected candidate: id=%s duplicate=%t source=%t config baseline=%t", op.ID, seen[op.ID], op.DesiredSource != nil, op.ConfigBaseSpec != nil)
 			seen[op.ID] = true
 		}
 		if len(page) < CompletedDeployCandidatePageSize {

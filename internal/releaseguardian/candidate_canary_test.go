@@ -12,11 +12,7 @@ var candidateCanaryTestKey = []byte("candidate-canary-test-key-material-32-bytes
 func candidateCanaryFixture(t *testing.T) (CandidateAuthority, CurrentAuthority, time.Time) {
 	t.Helper()
 	now := time.Unix(1_000, 0).UTC()
-	candidate := CandidateAuthority{
-		APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: "edge-pool-a",
-		RecordDigest: otherDigest, BundleGeneration: "candidate-bundle-7", WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest,
-		State: CandidateAuthorityLoaded, Generation: 7,
-	}
+	candidate := CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: "edge-pool-a", RecordDigest: otherDigest, BundleGeneration: "candidate-bundle-7", WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest, State: CandidateAuthorityLoaded, Generation: 7}
 	candidate = bindCandidatePromotionWitness(candidate)
 	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: candidate.GroupID, CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 11}
 	return candidate, current, now
@@ -24,11 +20,7 @@ func candidateCanaryFixture(t *testing.T) (CandidateAuthority, CurrentAuthority,
 
 func candidateWorkerCohortFixture(t *testing.T, candidate CandidateAuthority) CandidateWorkerCohort {
 	t.Helper()
-	cohort := testkit.Must((CandidateWorkerCohort{
-		GroupID: candidate.GroupID, WorkerSlot: candidate.WorkerSlot, BundleGeneration: candidate.BundleGeneration,
-		WorkerSourceSHA: candidate.WorkerSourceSHA, WorkerImageDigest: candidate.WorkerImageDigest,
-		Instances: []CandidateWorkerInstance{{NodeName: "edge-node-a", PodUID: "pod-uid-candidate-a"}},
-	}).Seal())(t)
+	cohort := testkit.Must((CandidateWorkerCohort{GroupID: candidate.GroupID, WorkerSlot: candidate.WorkerSlot, BundleGeneration: candidate.BundleGeneration, WorkerSourceSHA: candidate.WorkerSourceSHA, WorkerImageDigest: candidate.WorkerImageDigest, Instances: []CandidateWorkerInstance{{NodeName: "edge-node-a", PodUID: "pod-uid-candidate-a"}}}).Seal())(t)
 	return cohort
 }
 
@@ -39,13 +31,7 @@ func routeSamples(candidate CandidateAuthority, now time.Time, healthy, attested
 		if !healthy {
 			status, body = 404, otherDigest
 		}
-		samples[index] = CandidateRouteSample{
-			GroupID: candidate.GroupID, AuthorityRecordDigest: candidate.RecordDigest,
-			WorkerSlot: candidate.WorkerSlot, ReleaseRecordDigest: candidate.ReleaseRecordDigest,
-			Attested:   attested,
-			StatusCode: status, BodyDigest: body, ExpectedBodyDigest: testDigest,
-			OriginEvidenceDigest: testDigest, ObservedAt: now.Add(time.Duration(index-2) * time.Second).Format(time.RFC3339Nano),
-		}
+		samples[index] = CandidateRouteSample{GroupID: candidate.GroupID, AuthorityRecordDigest: candidate.RecordDigest, WorkerSlot: candidate.WorkerSlot, ReleaseRecordDigest: candidate.ReleaseRecordDigest, Attested: attested, StatusCode: status, BodyDigest: body, ExpectedBodyDigest: testDigest, OriginEvidenceDigest: testDigest, ObservedAt: now.Add(time.Duration(index-2) * time.Second).Format(time.RFC3339Nano)}
 		if attested {
 			samples[index].ObservedRecordDigest = candidate.RecordDigest
 			samples[index].ObservedReleaseDigest = candidate.ReleaseRecordDigest

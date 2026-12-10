@@ -24,10 +24,7 @@ import (
 func TestNodeCredentialsRemainScopedThroughRotation(test *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	target := managedssh.Target{TenantID: "tenant-a", AppID: "app-a", Namespace: "tenant-ns", PodName: "sandbox", PodUID: "pod-uid", Container: "workspace", ContainerID: "containerd://" + strings.Repeat("a", 64), User: "root", WorkingDirectory: "/workspace"}
-	slot := managedssh.ServingSlot{ID: "ssh-" + strings.Repeat("a", 32), Namespace: "serving",
-		Release:  managedssh.RuntimeRelease{NodeIdentity: "node.fixture.invalid"},
-		Artifact: managedssh.Artifact{Configuration: managedssh.Configuration{Target: target, ValidUntil: now.Add(5 * time.Minute)}},
-	}
+	slot := managedssh.ServingSlot{ID: "ssh-" + strings.Repeat("a", 32), Namespace: "serving", Release: managedssh.RuntimeRelease{NodeIdentity: "node.fixture.invalid"}, Artifact: managedssh.Artifact{Configuration: managedssh.Configuration{Target: target, ValidUntil: now.Add(5 * time.Minute)}}}
 	state, secrets, err := nodeTLSResources(slot, now, nil)
 	if err != nil || len(secrets) != 2 {
 		test.Fatal("issue slot credentials", err)
@@ -92,13 +89,7 @@ func TestNodeCredentialsRemainScopedThroughRotation(test *testing.T) {
 
 func TestPublishLocalNodeAuthorizationKeepsExactBinding(test *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	slot := managedssh.ServingSlot{ID: "ssh-" + strings.Repeat("a", 32), Namespace: "serving",
-		Release: managedssh.RuntimeRelease{NodeIdentity: "node.fixture.invalid"},
-		Artifact: managedssh.Artifact{Configuration: managedssh.Configuration{
-			Target:     managedssh.Target{TenantID: "tenant-a", AppID: "app-a", Namespace: "tenant-ns", PodName: "sandbox", PodUID: "pod-uid", Container: "workspace", ContainerID: "containerd://" + strings.Repeat("a", 64), User: "root", WorkingDirectory: "/workspace"},
-			ValidUntil: now.Add(managedssh.GrantLifetime),
-		}},
-	}
+	slot := managedssh.ServingSlot{ID: "ssh-" + strings.Repeat("a", 32), Namespace: "serving", Release: managedssh.RuntimeRelease{NodeIdentity: "node.fixture.invalid"}, Artifact: managedssh.Artifact{Configuration: managedssh.Configuration{Target: managedssh.Target{TenantID: "tenant-a", AppID: "app-a", Namespace: "tenant-ns", PodName: "sandbox", PodUID: "pod-uid", Container: "workspace", ContainerID: "containerd://" + strings.Repeat("a", 64), User: "root", WorkingDirectory: "/workspace"}, ValidUntil: now.Add(managedssh.GrantLifetime)}}}
 	_, secrets, err := nodeTLSResources(slot, now, nil)
 	if err != nil {
 		test.Fatal(err)

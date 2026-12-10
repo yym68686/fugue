@@ -33,9 +33,7 @@ func testAppTrafficPolicyIdempotency(t *testing.T, s *Store, app model.App) {
 		return r
 	}
 	stable, candidate := createRelease(), createRelease()
-	base := model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle,
-		StableReleaseID: stable.ID, StableWeight: 100, StickyCookie: "release-stickiness",
-		UpdatedByType: model.ActorTypeSystem, UpdatedByID: "promotion-controller"}
+	base := model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100, StickyCookie: "release-stickiness", UpdatedByType: model.ActorTypeSystem, UpdatedByID: "promotion-controller"}
 	policy, err := s.UpsertAppTrafficPolicy(base)
 	mustNoErr(t, err)
 	for i := 0; i < 3; i++ {

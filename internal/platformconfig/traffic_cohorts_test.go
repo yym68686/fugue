@@ -33,11 +33,7 @@ func TestTrafficCohortsAreCanonicalPolicyProjection(t *testing.T) {
 }
 
 func TestTrafficCohortSchemaAndReferenceFailClosed(t *testing.T) {
-	for _, cohorts := range [][]TrafficRolloutCohort{
-		{{ID: "a", EdgeGroupIDs: nil}}, {{ID: "A", EdgeGroupIDs: []string{"edge-group-a"}}}, {{ID: "a", EdgeGroupIDs: []string{"edge-group-a", "edge-group-a"}}},
-		{{ID: "a", EdgeGroupIDs: []string{"*"}}}, {{ID: strings.Repeat("a", 129), EdgeGroupIDs: []string{"edge-group-a"}}},
-		{{ID: "a", EdgeGroupIDs: []string{"edge-group-a"}}, {ID: "a", EdgeGroupIDs: []string{"edge-group-b"}}},
-	} {
+	for _, cohorts := range [][]TrafficRolloutCohort{{{ID: "a", EdgeGroupIDs: nil}}, {{ID: "A", EdgeGroupIDs: []string{"edge-group-a"}}}, {{ID: "a", EdgeGroupIDs: []string{"edge-group-a", "edge-group-a"}}}, {{ID: "a", EdgeGroupIDs: []string{"*"}}}, {{ID: strings.Repeat("a", 129), EdgeGroupIDs: []string{"edge-group-a"}}}, {{ID: "a", EdgeGroupIDs: []string{"edge-group-a"}}, {ID: "a", EdgeGroupIDs: []string{"edge-group-b"}}}} {
 		testkit.Require(t, ValidateTrafficRolloutCohorts(cohorts) != nil, "invalid cohort accepted", cohorts)
 	}
 	r := dnsQueryFixture()

@@ -53,11 +53,7 @@ func TestLogBoundaryObservationPreservesSatisfiedAndEmptyComparisons(t *testing.
 }
 
 func TestLogBoundaryReceiptCapturesActualMissingWitnessWithoutBehaviorChange(t *testing.T) {
-	for _, trial := range []struct{ name, retained, current, witness, phase string }{
-		{"newer", "B stdout F retained\n", "C stdout F after\n", "cursor", "newer_record"},
-		{"empty", "", "", "cursor", "eof"},
-		{"checkpoint", "B stdout F retained\n", "C stdout F after\n", "checkpoint", "newer_record"},
-	} {
+	for _, trial := range []struct{ name, retained, current, witness, phase string }{{"newer", "B stdout F retained\n", "C stdout F after\n", "cursor", "newer_record"}, {"empty", "", "", "cursor", "eof"}, {"checkpoint", "B stdout F retained\n", "C stdout F after\n", "checkpoint", "newer_record"}} {
 		t.Run(trial.name, func(t *testing.T) {
 			c, target, rotated, _ := rotationFixture(t, 10, trial.retained, trial.current)
 			rotationPoll(t, c, target)
@@ -110,9 +106,7 @@ func TestLogBoundaryObservationConcurrentProjectionAndResponseBudget(t *testing.
 	now := time.Now().UTC()
 	for i := range 512 {
 		target := logTargetObservation{PodPhase: "Failed", ContainerState: "terminated", StatusUnknown: true}
-		p.observeLogSource(logSourceObservation{Identity: fmt.Sprintf("source-%04d", i), Node: "node-a", ObservedAt: now,
-			CursorBefore: now, CursorAfter: now, Outcome: "rotation_recovery_error", ErrorClass: "not_found", Target: target, GapEvents: 1,
-			GapReason: "rotation_boundary_missing", GapLowerBound: now, GapUpperBound: now, BoundaryCheck: fact})
+		p.observeLogSource(logSourceObservation{Identity: fmt.Sprintf("source-%04d", i), Node: "node-a", ObservedAt: now, CursorBefore: now, CursorAfter: now, Outcome: "rotation_recovery_error", ErrorClass: "not_found", Target: target, GapEvents: 1, GapReason: "rotation_boundary_missing", GapLowerBound: now, GapUpperBound: now, BoundaryCheck: fact})
 	}
 	var wg sync.WaitGroup
 	for range 4 {

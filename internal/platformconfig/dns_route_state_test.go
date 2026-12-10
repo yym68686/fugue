@@ -63,20 +63,12 @@ func TestInactiveDNSRequiresExplicitPolicyAndExactStateEvidence(t *testing.T) {
 func TestDNSRouteStatePolicyIsBoundedAndCannotEnableDisallowedRoutes(t *testing.T) {
 	r := errorPageDNSFixture()
 	p := r.Policy
-	for _, rules := range [][]DNSRouteStateConstraint{
-		{{RecordKind: "unknown", InactiveBehavior: "serve_error_page"}},
-		{{RecordKind: "custom-domain-target", InactiveBehavior: "execute_origin"}},
-		{{RecordKind: "custom-domain-target", InactiveBehavior: "omit"}, {RecordKind: "custom-domain-target", InactiveBehavior: "serve_error_page"}},
-	} {
+	for _, rules := range [][]DNSRouteStateConstraint{{{RecordKind: "unknown", InactiveBehavior: "serve_error_page"}}, {{RecordKind: "custom-domain-target", InactiveBehavior: "execute_origin"}}, {{RecordKind: "custom-domain-target", InactiveBehavior: "omit"}, {RecordKind: "custom-domain-target", InactiveBehavior: "serve_error_page"}}} {
 		p.DNSRouteStateConstraints = rules
 		testkit.Require(t, ValidatePolicySnapshot(p) != nil, "invalid policy accepted", rules)
 	}
 	p = r.Policy
-	for _, route := range []CompiledRoute{
-		{RouteIntent: RouteIntent{Enabled: false, Status: "active", RoutePolicy: "route_a_only"}},
-		{RouteIntent: RouteIntent{Enabled: false, Status: "disabled", RoutePolicy: "route_a_only"}},
-		{RouteIntent: RouteIntent{Enabled: false, Status: "unknown", RoutePolicy: "edge_enabled"}},
-	} {
+	for _, route := range []CompiledRoute{{RouteIntent: RouteIntent{Enabled: false, Status: "active", RoutePolicy: "route_a_only"}}, {RouteIntent: RouteIntent{Enabled: false, Status: "disabled", RoutePolicy: "route_a_only"}}, {RouteIntent: RouteIntent{Enabled: false, Status: "unknown", RoutePolicy: "edge_enabled"}}} {
 		testkit.Require(t, !DNSRouteStateAllowed(r.Intent.DNS[0], route, p), "policy bypassed route state", route)
 	}
 	for _, status := range []string{"disabled", "unavailable"} {

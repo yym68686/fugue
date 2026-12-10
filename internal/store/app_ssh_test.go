@@ -89,9 +89,7 @@ func TestAppSSHAllocatesPortsAndRoutesByEdgeGroup(t *testing.T) {
 	appB := testkit.Must(s.CreateApp(tenant.ID, project.ID, "agent-b", "", model.AppSpec{Image: "example/agent:ssh", RuntimeID: runtimeObj.ID, Replicas: 1}))(t)
 	updatedA, endpointA := testkit.Must2(s.UpsertAppSSHConfig(appA.ID, AppSSHUpdate{Enabled: true, AuthorizedKeyIDs: []string{key.ID}, Hostname: "ssh.fugue.pro", PublicPortStart: 23000, PublicPortEnd: 23001}))(t)
 	testkit.Requiref(t, !(endpointA.PublicPort != 23000 || endpointA.EdgeGroupID != "edge-group-public-a"), "unexpected endpoint a: %+v", endpointA)
-	if updatedA.Spec.SSH == nil || len(updatedA.Spec.SSH.AuthorizedKeys) != 1 || updatedA.Spec.SSH.AuthorizedKeys[0] != key.PublicKey {
-		t.Fatalf("expected app spec to include resolved authorized key, got %+v", updatedA.Spec.SSH)
-	}
+	testkit.Requiref(t, !(updatedA.Spec.SSH == nil || len(updatedA.Spec.SSH.AuthorizedKeys) != 1 || updatedA.Spec.SSH.AuthorizedKeys[0] != key.PublicKey), "expected app spec to include resolved authorized key, got %+v", updatedA.Spec.SSH)
 	_, endpointB := testkit.Must2(s.UpsertAppSSHConfig(appB.ID, AppSSHUpdate{Enabled: true, AuthorizedKeys: []string{testOtherSSHPublicKey}, Hostname: "ssh.fugue.pro", PublicPortStart: 23000, PublicPortEnd: 23001}))(t)
 	testkit.Requiref(t, endpointB.PublicPort == 23001, "expected second app to get next public port, got %+v", endpointB)
 	routes := testkit.Must(s.ListEdgeSSHRoutes(AppSSHRouteOptions{EdgeGroupID: "edge-group-public-a"}))(t)

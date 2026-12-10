@@ -101,12 +101,7 @@ func TestDNSHandoffFieldsKeepIgnoredEncoderEffects(t *testing.T) {
 }
 
 func TestDNSHandoffFieldsOwnDecodedUnknownBehavior(t *testing.T) {
-	content := map[string]any{
-		"policy":         map[string]any{"future_behavior": map[string]any{"enabled": true}},
-		"consumer_views": []any{map[string]any{"future_view": []any{"first", "second"}}},
-		"query_views":    []any{map[string]any{"records": []any{map[string]any{"future_record": true}}}},
-		"ignored":        strings.Repeat("x", 256<<10),
-	}
+	content := map[string]any{"policy": map[string]any{"future_behavior": map[string]any{"enabled": true}}, "consumer_views": []any{map[string]any{"future_view": []any{"first", "second"}}}, "query_views": []any{map[string]any{"records": []any{map[string]any{"future_record": true}}}}, "ignored": strings.Repeat("x", 256<<10)}
 	before, _ := json.Marshal(content)
 	raw := testkit.Must(marshalDNSHandoffFields(content, false))(t)
 	var result map[string]any
@@ -120,19 +115,9 @@ func TestDNSHandoffFieldsOwnDecodedUnknownBehavior(t *testing.T) {
 
 func TestDNSHandoffDocumentsPreserveNodeBehaviorAndOwnership(t *testing.T) {
 	content := map[string]any{
-		"policy": map[string]any{
-			"dns_query_policy":    map[string]any{"future": []any{map[string]any{"edge_group_id": "legacy", "bytes": "\xff"}}},
-			"dns_authorities":     []any{map[string]any{"node_id": "first"}, map[string]any{"node_id": "second"}},
-			"dns_client_policies": []any{map[string]any{"node_id": "first"}, map[string]any{"node_id": "second"}},
-		},
+		"policy":         map[string]any{"dns_query_policy": map[string]any{"future": []any{map[string]any{"edge_group_id": "legacy", "bytes": "\xff"}}}, "dns_authorities": []any{map[string]any{"node_id": "first"}, map[string]any{"node_id": "second"}}, "dns_client_policies": []any{map[string]any{"node_id": "first"}, map[string]any{"node_id": "second"}}},
 		"consumer_views": []any{map[string]any{"node_id": "first", "edge_group_id": "legacy"}, map[string]any{"node_id": "second", "edge_group_id": "legacy"}},
-		"query_views": []any{
-			map[string]any{"node_id": "first", "edge_group_id": "legacy", "records": []any{
-				map[string]any{"name": "second.example.test", "future": []any{"one", "two"}},
-				map[string]any{"name": "first.example.test", "record_kind": model.EdgeDNSRecordKindProbe, "edge_group_id": "legacy"},
-			}},
-			map[string]any{"node_id": "second", "edge_group_id": "legacy", "records": []any{false}},
-		},
+		"query_views":    []any{map[string]any{"node_id": "first", "edge_group_id": "legacy", "records": []any{map[string]any{"name": "second.example.test", "future": []any{"one", "two"}}, map[string]any{"name": "first.example.test", "record_kind": model.EdgeDNSRecordKindProbe, "edge_group_id": "legacy"}}}, map[string]any{"node_id": "second", "edge_group_id": "legacy", "records": []any{false}}},
 	}
 	a := model.PlatformArtifact{Content: content}
 	before, _ := json.Marshal(content)
@@ -187,13 +172,7 @@ func FuzzDNSHandoffFieldsMatchFullEncoding(f *testing.F) {
 }
 
 func BenchmarkDNSHandoffFields(b *testing.B) {
-	content := map[string]any{
-		"policy":          map[string]any{"future_behavior": true},
-		"cell_dns_source": map[string]any{"intent": map[string]any{"scope": "global"}},
-		"consumer_views":  []any{map[string]any{"node_id": "dns-a"}},
-		"query_views":     []any{map[string]any{"node_id": "dns-a"}},
-		"retained":        map[string]any{"padding": strings.Repeat("x", 2<<20), "values": make([]any, 150000)},
-	}
+	content := map[string]any{"policy": map[string]any{"future_behavior": true}, "cell_dns_source": map[string]any{"intent": map[string]any{"scope": "global"}}, "consumer_views": []any{map[string]any{"node_id": "dns-a"}}, "query_views": []any{map[string]any{"node_id": "dns-a"}}, "retained": map[string]any{"padding": strings.Repeat("x", 2<<20), "values": make([]any, 150000)}}
 	for _, source := range []bool{false, true} {
 		for _, projected := range []bool{false, true} {
 			b.Run(fmt.Sprintf("source-%t/projected-%t", source, projected), func(b *testing.B) {

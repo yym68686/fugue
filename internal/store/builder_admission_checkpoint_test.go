@@ -33,9 +33,7 @@ func TestPostgresBuilderAdmissionCheckpointPortPreservesLegacyKeys(t *testing.T)
 	s.db.SetMaxOpenConns(4)
 	ctx := t.Context()
 	port := s.BuilderAdmissionCheckpoints()
-	entries := []struct {
-		key string
-	}{{contract.Memory("tenant", "app")}, {contract.Failure("tenant", "app")}, {contract.OOM("tenant", "app", "fingerprint")}}
+	entries := []struct{ key string }{{contract.Memory("tenant", "app")}, {contract.Failure("tenant", "app")}, {contract.OOM("tenant", "app", "fingerprint")}}
 	legacy := []byte(`{"version":1,"retained":"legacy"}`)
 	for _, entry := range entries {
 		t.Run(entry.key, func(t *testing.T) {

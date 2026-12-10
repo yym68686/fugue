@@ -74,12 +74,7 @@ func appDatabaseImportLifecycleFixture(t *testing.T) (*Store, model.App, model.B
 	tenant := mustCreateTenant(t, stateStore, "Database Import Lifecycle")
 	testkit.NoErr(t, testkit.Err(stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})), "raise tenant billing cap")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
-	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "database-import", "", model.AppSpec{
-		Image:     "ghcr.io/example/database-import:latest",
-		Replicas:  1,
-		RuntimeID: model.DefaultManagedRuntimeID,
-		Postgres:  &model.AppPostgresSpec{Database: "database_import", User: "importer", Password: "test-only-password", StorageSize: "1Gi"},
-	}))(t)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "database-import", "", model.AppSpec{Image: "ghcr.io/example/database-import:latest", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Postgres: &model.AppPostgresSpec{Database: "database_import", User: "importer", Password: "test-only-password", StorageSize: "1Gi"}}))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned managed postgres, got %+v", app.BackingServices)
 	zero := 0
 	scale := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
@@ -90,13 +85,5 @@ func appDatabaseImportLifecycleFixture(t *testing.T) (*Store, model.App, model.B
 }
 
 func appDatabaseImportLifecycleJob(app model.App, upload model.SourceUpload) model.AppDatabaseImportJob {
-	return model.AppDatabaseImportJob{
-		AppID:                app.ID,
-		TenantID:             app.TenantID,
-		SourceUploadID:       upload.ID,
-		SourceUploadFilename: upload.Filename,
-		SourceUploadSHA256:   upload.SHA256,
-		Format:               model.AppDatabaseImportFormatSQL,
-		Status:               model.OperationStatusPending,
-	}
+	return model.AppDatabaseImportJob{AppID: app.ID, TenantID: app.TenantID, SourceUploadID: upload.ID, SourceUploadFilename: upload.Filename, SourceUploadSHA256: upload.SHA256, Format: model.AppDatabaseImportFormatSQL, Status: model.OperationStatusPending}
 }

@@ -35,9 +35,7 @@ func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {
 	defer cancel()
 	var heartbeat, poll bool
 	transport := agentRestartTransport(func(r *http.Request) (*http.Response, error) {
-		if r.Header.Get("Authorization") != "Bearer "+runtimeKey {
-			t.Errorf("request %s did not use the persisted identity", r.URL.Path)
-		}
+		testkit.Checkf(t, r.Header.Get("Authorization") == "Bearer "+runtimeKey, "request %s did not use the persisted identity", r.URL.Path)
 		switch r.Method + " " + r.URL.Path {
 		case "POST /v1/agent/heartbeat":
 			heartbeat = true
@@ -73,16 +71,7 @@ func TestAgentPollFailureWritesRuntimeAutonomyWAL(t *testing.T) {
 	defer server.Close()
 	tempDir := t.TempDir()
 	walPath := filepath.Join(tempDir, "runtime.wal")
-	service := NewAgentService(config.AgentConfig{
-		ServerURL:        server.URL,
-		RuntimeKey:       "runtime_key",
-		RuntimeID:        "runtime_external",
-		RuntimeName:      "worker-1",
-		WorkDir:          filepath.Join(tempDir, "work"),
-		CellStorePath:    filepath.Join(tempDir, "cell-store.json"),
-		AutonomyWALPath:  walPath,
-		ApplyWithKubectl: false,
-	}, log.New(io.Discard, "", 0))
+	service := NewAgentService(config.AgentConfig{ServerURL: server.URL, RuntimeKey: "runtime_key", RuntimeID: "runtime_external", RuntimeName: "worker-1", WorkDir: filepath.Join(tempDir, "work"), CellStorePath: filepath.Join(tempDir, "cell-store.json"), AutonomyWALPath: walPath, ApplyWithKubectl: false}, log.New(io.Discard, "", 0))
 	testkit.Require(t, service.pollAndProcess(context.Background()) != nil, "expected poll failure")
 	records := testkit.Must(localwal.ReadAll(walPath))(t)
 	testkit.Requiref(t, !(len(records) != 1 || records[0].Component != "runtime-agent" || records[0].Action != "control_plane_poll_failed"), "unexpected wal records: %+v", records)
@@ -92,22 +81,7 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	desiredSpec := model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_external"}
-	task := AgentTask{
-		Operation: model.Operation{
-			ID:                "op_deploy_1",
-			TenantID:          "tenant_1",
-			Type:              model.OperationTypeDeploy,
-			Status:            model.OperationStatusWaitingAgent,
-			ExecutionMode:     model.ExecutionModeAgent,
-			AppID:             "app_1",
-			TargetRuntimeID:   "runtime_external",
-			AssignedRuntimeID: "runtime_external",
-			DesiredSpec:       &desiredSpec,
-			CreatedAt:         now,
-			UpdatedAt:         now,
-		},
-		App: model.App{ID: "app_1", TenantID: "tenant_1", ProjectID: "project_1", Name: "demo", Spec: desiredSpec, CreatedAt: now, UpdatedAt: now},
-	}
+	task := AgentTask{Operation: model.Operation{ID: "op_deploy_1", TenantID: "tenant_1", Type: model.OperationTypeDeploy, Status: model.OperationStatusWaitingAgent, ExecutionMode: model.ExecutionModeAgent, AppID: "app_1", TargetRuntimeID: "runtime_external", AssignedRuntimeID: "runtime_external", DesiredSpec: &desiredSpec, CreatedAt: now, UpdatedAt: now}, App: model.App{ID: "app_1", TenantID: "tenant_1", ProjectID: "project_1", Name: "demo", Spec: desiredSpec, CreatedAt: now, UpdatedAt: now}}
 	completeCalls := 0
 	completed := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,14 +109,7 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	defer server.Close()
 	tempDir := t.TempDir()
 	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
-	service := NewAgentService(config.AgentConfig{
-		ServerURL:        server.URL,
-		RuntimeKey:       "runtime_key",
-		RuntimeID:        "runtime_external",
-		WorkDir:          filepath.Join(tempDir, "work"),
-		CellStorePath:    filepath.Join(tempDir, "cell-store.json"),
-		ApplyWithKubectl: false,
-	}, log.New(io.Discard, "", 0))
+	service := NewAgentService(config.AgentConfig{ServerURL: server.URL, RuntimeKey: "runtime_key", RuntimeID: "runtime_external", WorkDir: filepath.Join(tempDir, "work"), CellStorePath: filepath.Join(tempDir, "cell-store.json"), ApplyWithKubectl: false}, log.New(io.Discard, "", 0))
 	service.CellStore = cellStore
 	mustNoErr(t, service.pollAndProcess(context.Background()))
 	testkit.Requiref(t, completeCalls == 1, "expected first completion attempt, got %d", completeCalls)
@@ -166,15 +133,7 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 	t.Parallel()
 	tempDir := t.TempDir()
 	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
-	service := NewAgentService(config.AgentConfig{
-		RuntimeKey:       "runtime_key",
-		RuntimeID:        "runtime_external",
-		RuntimeName:      "worker-1",
-		MachineName:      "worker-1",
-		WorkDir:          filepath.Join(tempDir, "work"),
-		CellStorePath:    filepath.Join(tempDir, "cell-store.json"),
-		ApplyWithKubectl: false,
-	}, log.New(io.Discard, "", 0))
+	service := NewAgentService(config.AgentConfig{RuntimeKey: "runtime_key", RuntimeID: "runtime_external", RuntimeName: "worker-1", MachineName: "worker-1", WorkDir: filepath.Join(tempDir, "work"), CellStorePath: filepath.Join(tempDir, "cell-store.json"), ApplyWithKubectl: false}, log.New(io.Discard, "", 0))
 	service.CellStore = cellStore
 	service.CommandRunner = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		command := name + " " + strings.Join(args, " ")
@@ -194,22 +153,7 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	desiredSpec := model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_external"}
-	task := AgentTask{
-		Operation: model.Operation{
-			ID:                "op_deploy_route",
-			TenantID:          "tenant_1",
-			Type:              model.OperationTypeDeploy,
-			Status:            model.OperationStatusWaitingAgent,
-			ExecutionMode:     model.ExecutionModeAgent,
-			AppID:             "app_1",
-			TargetRuntimeID:   "runtime_external",
-			AssignedRuntimeID: "runtime_external",
-			DesiredSpec:       &desiredSpec,
-			CreatedAt:         now,
-			UpdatedAt:         now,
-		},
-		App: model.App{ID: "app_1", TenantID: "tenant_1", ProjectID: "project_1", Name: "demo", Route: &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080}, Spec: desiredSpec, CreatedAt: now, UpdatedAt: now},
-	}
+	task := AgentTask{Operation: model.Operation{ID: "op_deploy_route", TenantID: "tenant_1", Type: model.OperationTypeDeploy, Status: model.OperationStatusWaitingAgent, ExecutionMode: model.ExecutionModeAgent, AppID: "app_1", TargetRuntimeID: "runtime_external", AssignedRuntimeID: "runtime_external", DesiredSpec: &desiredSpec, CreatedAt: now, UpdatedAt: now}, App: model.App{ID: "app_1", TenantID: "tenant_1", ProjectID: "project_1", Name: "demo", Route: &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080}, Spec: desiredSpec, CreatedAt: now, UpdatedAt: now}}
 	mustNoErr(t, cellStore.RecordDesiredTask(task))
 	snapshot := testkit.Must(service.RefreshCellSnapshot(context.Background()))(t)
 	testkit.Requiref(t, !(snapshot.Mesh.Provider != "tailscale" || snapshot.Mesh.IP != "100.64.0.10"), "expected tailscale mesh snapshot, got %+v", snapshot.Mesh)
@@ -237,22 +181,7 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	desiredSpec := model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_external"}
-	task := AgentTask{
-		Operation: model.Operation{
-			ID:                "op_deploy_route",
-			TenantID:          "tenant_1",
-			Type:              model.OperationTypeDeploy,
-			Status:            model.OperationStatusWaitingAgent,
-			ExecutionMode:     model.ExecutionModeAgent,
-			AppID:             "app_1",
-			TargetRuntimeID:   "runtime_external",
-			AssignedRuntimeID: "runtime_external",
-			DesiredSpec:       &desiredSpec,
-			CreatedAt:         now,
-			UpdatedAt:         now,
-		},
-		App: model.App{ID: "app_1", TenantID: "tenant_1", ProjectID: "project_1", Name: "demo", Route: &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080}, Spec: desiredSpec, CreatedAt: now, UpdatedAt: now},
-	}
+	task := AgentTask{Operation: model.Operation{ID: "op_deploy_route", TenantID: "tenant_1", Type: model.OperationTypeDeploy, Status: model.OperationStatusWaitingAgent, ExecutionMode: model.ExecutionModeAgent, AppID: "app_1", TargetRuntimeID: "runtime_external", AssignedRuntimeID: "runtime_external", DesiredSpec: &desiredSpec, CreatedAt: now, UpdatedAt: now}, App: model.App{ID: "app_1", TenantID: "tenant_1", ProjectID: "project_1", Name: "demo", Route: &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080}, Spec: desiredSpec, CreatedAt: now, UpdatedAt: now}}
 	mustNoErr(t, cellStore.RecordDesiredTask(task))
 	testkit.NoErr(t, testkit.Err(service.RefreshCellSnapshot(context.Background())), "refresh snapshot")
 	request := httptest.NewRequest(http.MethodGet, "/cell/bundle", nil)
@@ -277,34 +206,19 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		testkit.NoErr(t, json.NewEncoder(w).Encode(CellSnapshot{
-			RuntimeID:   "runtime_peer",
-			RuntimeName: "worker-2",
-			Endpoint:    "100.64.0.11",
-			Mesh:        CellMesh{Provider: "tailscale", IP: "100.64.0.11", Hostname: "worker-2", DiscoverySource: "tailscale"},
-			ObservedAt:  time.Now().UTC(),
-		}), "encode peer snapshot")
+		testkit.NoErr(t, json.NewEncoder(w).Encode(CellSnapshot{RuntimeID: "runtime_peer", RuntimeName: "worker-2", Endpoint: "100.64.0.11", Mesh: CellMesh{Provider: "tailscale", IP: "100.64.0.11", Hostname: "worker-2", DiscoverySource: "tailscale"}, ObservedAt: time.Now().UTC()}), "encode peer snapshot")
 	}))
 	defer peerServer.Close()
 	host, portRaw := testkit.Must2(net.SplitHostPort(strings.TrimPrefix(peerServer.URL, "http://")))(t)
 	port := testkit.Must(strconv.Atoi(portRaw))(t)
 	tempDir := t.TempDir()
 	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
-	service := NewAgentService(config.AgentConfig{
-		RuntimeID:         "runtime_external",
-		WorkDir:           filepath.Join(tempDir, "work"),
-		CellStorePath:     filepath.Join(tempDir, "cell-store.json"),
-		CellPeerProbe:     true,
-		CellPeerProbePort: port,
-		ApplyWithKubectl:  false,
-	}, log.New(io.Discard, "", 0))
+	service := NewAgentService(config.AgentConfig{RuntimeID: "runtime_external", WorkDir: filepath.Join(tempDir, "work"), CellStorePath: filepath.Join(tempDir, "cell-store.json"), CellPeerProbe: true, CellPeerProbePort: port, ApplyWithKubectl: false}, log.New(io.Discard, "", 0))
 	service.CellStore = cellStore
 	testkit.NoErr(t, service.RefreshCellPeers(context.Background(), CellSnapshot{Mesh: CellMesh{IP: "100.64.0.10"}, Peers: []CellPeer{{Hostname: "worker-2", IP: host, Online: true}}}))
 	observations := testkit.Must(cellStore.ListPeerObservations())(t)
 	testkit.Requiref(t, len(observations) == 1, "expected one peer observation, got %+v", observations)
-	if observations[0].Snapshot == nil || observations[0].Snapshot.RuntimeID != "runtime_peer" {
-		t.Fatalf("expected stored peer snapshot, got %+v", observations[0])
-	}
+	testkit.Requiref(t, !(observations[0].Snapshot == nil || observations[0].Snapshot.RuntimeID != "runtime_peer"), "expected stored peer snapshot, got %+v", observations[0])
 	count := testkit.Must(cellStore.CountPeerObservations())(t)
 	testkit.Requiref(t, count == 1, "expected one observed peer, got %d", count)
 }

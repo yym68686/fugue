@@ -26,18 +26,11 @@ func TestMaterializedCandidateMatchesRealGroupCompiler(t *testing.T) {
 			{Hostname: "pin.example.test", UpstreamURL: "http://pin", Enabled: true, EdgeGroupID: "edge-group-test-a", CachePolicyID: "pin", CacheNamespace: "pin-v1"},
 			{Hostname: "nocache.example.test", UpstreamURL: "http://nocache", Enabled: true, CachePolicyID: "OFF"},
 			{Hostname: "weighted.example.test", UpstreamURL: "http://fallback", AppID: "app-weighted", TenantID: "tenant", Enabled: true},
-		}, CachePolicies: []model.CachePolicy{
-			{ID: "assets", Kind: model.CachePolicyKindStaticAssets, HostnameScope: "app.example.test", PathPatterns: []string{"/api/*"}, TTLSeconds: 60},
-			{ID: "pin", Kind: model.CachePolicyKindStaticAssets, HostnameScope: "pin.example.test", TTLSeconds: 90},
-			{ID: "off", Kind: model.CachePolicyKindDisabled},
-		}},
+		}, CachePolicies: []model.CachePolicy{{ID: "assets", Kind: model.CachePolicyKindStaticAssets, HostnameScope: "app.example.test", PathPatterns: []string{"/api/*"}, TTLSeconds: 60}, {ID: "pin", Kind: model.CachePolicyKindStaticAssets, HostnameScope: "pin.example.test", TTLSeconds: 90}, {ID: "off", Kind: model.CachePolicyKindDisabled}}},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy", MinimumHealthyEdges: 2, RouteConstraints: []platformconfig.RoutePolicyConstraint{{ID: "exclude", Hostname: "app.example.test", AppID: "child-owner", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, MinHealthyEdgeNodes: 3, ExcludedEdgeIDs: []string{"excluded-node"}}}, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "traffic", AppID: "app-weighted", TenantID: "tenant", Mode: model.AppTrafficModeCanary, StableReleaseID: "stable", CandidateReleaseID: "candidate", StableWeight: 80, CandidateWeight: 20}}},
 		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now,
-			Origins: []platformconfig.OriginObservation{{Ref: "origin", RuntimeID: "runtime", RuntimeType: "managed", RuntimeEdgeGroupID: "edge-group-test-a", RuntimeClusterNode: "node", Status: model.EdgeRouteStatusActive, ObservedAt: now}},
-			Releases: []platformconfig.ReleaseObservation{
-				{ID: "stable", AppID: "app-weighted", TenantID: "tenant", RuntimeID: "runtime-stable", UpstreamURL: "http://stable", Status: model.EdgeRouteStatusActive, ObservedAt: now},
-				{ID: "candidate", AppID: "app-weighted", TenantID: "tenant", RuntimeID: "runtime-canary", UpstreamURL: "http://canary", Status: model.EdgeRouteStatusActive, ObservedAt: now},
-			}},
+			Origins:  []platformconfig.OriginObservation{{Ref: "origin", RuntimeID: "runtime", RuntimeType: "managed", RuntimeEdgeGroupID: "edge-group-test-a", RuntimeClusterNode: "node", Status: model.EdgeRouteStatusActive, ObservedAt: now}},
+			Releases: []platformconfig.ReleaseObservation{{ID: "stable", AppID: "app-weighted", TenantID: "tenant", RuntimeID: "runtime-stable", UpstreamURL: "http://stable", Status: model.EdgeRouteStatusActive, ObservedAt: now}, {ID: "candidate", AppID: "app-weighted", TenantID: "tenant", RuntimeID: "runtime-canary", UpstreamURL: "http://canary", Status: model.EdgeRouteStatusActive, ObservedAt: now}}},
 	})
 	testkit.NoErr(t, err)
 	before, _ := json.Marshal(compiled.RouteArtifact)

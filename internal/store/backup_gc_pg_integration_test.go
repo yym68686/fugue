@@ -38,12 +38,7 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 	})
 	createArtifact := func(label string) model.BackupArtifact {
 		t.Helper()
-		artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
-			ID:     testSuffix + "_" + label,
-			Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Component: "control-plane-postgres"},
-			Kind:   model.BackupArtifactKindControlPlanePGDump,
-			Status: model.BackupArtifactStatusActive,
-		}))(t)
+		artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{ID: testSuffix + "_" + label, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Component: "control-plane-postgres"}, Kind: model.BackupArtifactKindControlPlanePGDump, Status: model.BackupArtifactStatusActive}))(t)
 		artifactIDs = append(artifactIDs, artifact.ID)
 		return artifact
 	}

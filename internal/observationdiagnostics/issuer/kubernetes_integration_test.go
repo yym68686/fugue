@@ -46,15 +46,13 @@ func diagnosticKindClient(t *testing.T) (*kubernetes.Clientset, *rest.Config) {
 	mustRehearse(t, "load kind kubeconfig", err)
 	name := raw.CurrentContext
 	selected := raw.Contexts[name]
-	testkit.Require(t, !(!strings.HasPrefix(name, "kind-fugue-diagnostic-") || selected == nil ||
-		selected.Cluster != name || len(raw.Clusters) != 1 || len(raw.Contexts) != 1), "expected a single disposable kind-fugue-diagnostic-* context")
+	testkit.Require(t, !(!strings.HasPrefix(name, "kind-fugue-diagnostic-") || selected == nil || selected.Cluster != name || len(raw.Clusters) != 1 || len(raw.Contexts) != 1), "expected a single disposable kind-fugue-diagnostic-* context")
 	cluster := raw.Clusters[name]
 	testkit.Require(t, !(cluster == nil || cluster.ProxyURL != "" || cluster.InsecureSkipTLSVerify || len(cluster.CertificateAuthorityData) == 0), "expected an embedded kind API trust root without a proxy")
 	target, err := url.Parse(cluster.Server)
 	mustRehearse(t, "parse kind API URL", err)
 	ip, err := netip.ParseAddr(target.Hostname())
-	testkit.Require(t, !(err != nil || !ip.IsLoopback() || target.Scheme != "https" || target.Port() == "" ||
-		target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != ""), "kind API server must be a literal HTTPS loopback endpoint")
+	testkit.Require(t, !(err != nil || !ip.IsLoopback() || target.Scheme != "https" || target.Port() == "" || target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != ""), "kind API server must be a literal HTTPS loopback endpoint")
 	cfg, err := clientcmd.NewDefaultClientConfig(*raw, &clientcmd.ConfigOverrides{}).ClientConfig()
 	mustRehearse(t, "open kind kubeconfig", err)
 	cfg.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
@@ -103,10 +101,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	mustRehearse(t, "create TokenReview-only cluster role", err)
 	_, err = rbac.ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: ns.Name}, Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: group, Kind: "ClusterRole", Name: ns.Name}}, create)
 	mustRehearse(t, "bind TokenReview-only cluster role", err)
-	_, err = rbac.Roles(ns.Name).Create(ctx, &rbacv1.Role{
-		ObjectMeta: metav1.ObjectMeta{Name: "workload-identity"},
-		Rules:      []rbacv1.PolicyRule{{Verbs: []string{"get"}, APIGroups: []string{""}, Resources: []string{"pods"}}, {Verbs: []string{"get"}, APIGroups: []string{"apps"}, Resources: []string{"replicasets"}}},
-	}, create)
+	_, err = rbac.Roles(ns.Name).Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "workload-identity"}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"get"}, APIGroups: []string{""}, Resources: []string{"pods"}}, {Verbs: []string{"get"}, APIGroups: []string{"apps"}, Resources: []string{"replicasets"}}}}, create)
 	mustRehearse(t, "create read-only namespaced role", err)
 	_, err = rbac.RoleBindings(ns.Name).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "workload-identity"}, Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: group, Kind: "Role", Name: "workload-identity"}}, create)
 	mustRehearse(t, "bind read-only namespaced role", err)
@@ -131,10 +126,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	image := "registry.k8s.io/pause@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a"
 	no := false
 	template := corev1.PodSpec{ServiceAccountName: frontend.Name, AutomountServiceAccountToken: &no, Containers: []corev1.Container{{Name: "front", Image: image, ImagePullPolicy: corev1.PullNever}}}
-	deploy, err := admin.AppsV1().Deployments(ns.Name).Create(ctx, &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "fixture"},
-		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: labels}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: template}},
-	}, create)
+	deploy, err := admin.AppsV1().Deployments(ns.Name).Create(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "fixture"}, Spec: appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: labels}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: template}}}, create)
 	mustRehearse(t, "create fixture Deployment", err)
 	pods := admin.CoreV1().Pods(ns.Name)
 	running := func(selector, container string) corev1.Pod {
@@ -192,14 +184,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 		}
 	}
 	workerLabels := map[string]string{"app": "observer-fixture"}
-	daemon, err := admin.AppsV1().DaemonSets(ns.Name).Create(ctx, &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "observer"},
-		Spec: appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: workerLabels},
-			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: workerLabels}, Spec: corev1.PodSpec{
-				ServiceAccountName: worker.Name, AutomountServiceAccountToken: &no,
-				Containers: []corev1.Container{{Name: "observation", Image: image, ImagePullPolicy: corev1.PullNever}},
-			}}},
-	}, create)
+	daemon, err := admin.AppsV1().DaemonSets(ns.Name).Create(ctx, &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "observer"}, Spec: appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: workerLabels}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: workerLabels}, Spec: corev1.PodSpec{ServiceAccountName: worker.Name, AutomountServiceAccountToken: &no, Containers: []corev1.Container{{Name: "observation", Image: image, ImagePullPolicy: corev1.PullNever}}}}}}, create)
 	mustRehearse(t, "create the observer workload fixture", err)
 	workerPod := running("app=observer-fixture", "observation")
 	workerToken := mint(worker.Name, []string{Audience}, &authv1.BoundObjectReference{APIVersion: "v1", Kind: "Pod", Name: workerPod.Name, UID: workerPod.UID})
@@ -278,9 +263,7 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 			if resp != nil {
 				_ = resp.Body.Close()
 			}
-			if err == nil {
-				t.Fatalf("%s unexpectedly completed TLS", tc.label)
-			}
+			testkit.Requiref(t, err != nil, "%s unexpectedly completed TLS", tc.label)
 			continue
 		}
 		mustRehearse(t, tc.label, err)

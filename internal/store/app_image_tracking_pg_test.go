@@ -32,19 +32,7 @@ func TestPGUpsertAppImageTrackingCreatesMissingRow(t *testing.T) {
 WHERE id = $1
 `)).
 		WithArgs(appID).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
-			appID,
-			tenantID,
-			projectID,
-			"web",
-			"",
-			[]byte("null"),
-			[]byte("null"),
-			[]byte(appSpecJSON),
-			[]byte(appStatusJSON),
-			now,
-			now,
-		))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(appID, tenantID, projectID, "web", "", []byte("null"), []byte("null"), []byte(appSpecJSON), []byte(appStatusJSON), now, now))
 	mock.ExpectQuery(regexp.QuoteMeta(`
 	SELECT b.id, b.tenant_id, b.app_id, b.service_id, b.alias, b.env_json, b.created_at, b.updated_at,
 	       s.id, s.tenant_id, s.project_id, s.owner_app_id, s.name, s.description, s.type, s.provisioner, s.status, s.spec_json, s.current_runtime_started_at, s.current_runtime_ready_at, s.created_at, s.updated_at
@@ -93,24 +81,7 @@ RETURNING id, tenant_id, app_id, image_ref, enabled, last_seen_digest, last_queu
 			sqlmock.AnyArg(),
 			sqlmock.AnyArg(),
 		).
-		WillReturnRows(sqlmock.NewRows(appImageTrackingTestColumns()).AddRow(
-			"imgtrack_123",
-			tenantID,
-			appID,
-			imageRef,
-			true,
-			"",
-			"",
-			"",
-			"",
-			"",
-			"",
-			"",
-			nil,
-			nil,
-			now,
-			now,
-		))
+		WillReturnRows(sqlmock.NewRows(appImageTrackingTestColumns()).AddRow("imgtrack_123", tenantID, appID, imageRef, true, "", "", "", "", "", "", "", nil, nil, now, now))
 	mock.ExpectCommit()
 	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenantID, AppID: appID, ImageRef: imageRef, Enabled: true}))(t)
 	testkit.Requiref(t, !(tracking.ID != "imgtrack_123" || tracking.ImageRef != imageRef), "unexpected tracking row: %+v", tracking)
@@ -118,22 +89,5 @@ RETURNING id, tenant_id, app_id, image_ref, enabled, last_seen_digest, last_queu
 }
 
 func appImageTrackingTestColumns() []string {
-	return []string{
-		"id",
-		"tenant_id",
-		"app_id",
-		"image_ref",
-		"enabled",
-		"last_seen_digest",
-		"last_queued_digest",
-		"last_deployed_digest",
-		"last_operation_id",
-		"last_delivery_id",
-		"last_event",
-		"last_error",
-		"last_checked_at",
-		"last_triggered_at",
-		"created_at",
-		"updated_at",
-	}
+	return []string{"id", "tenant_id", "app_id", "image_ref", "enabled", "last_seen_digest", "last_queued_digest", "last_deployed_digest", "last_operation_id", "last_delivery_id", "last_event", "last_error", "last_checked_at", "last_triggered_at", "created_at", "updated_at"}
 }

@@ -44,12 +44,7 @@ func TestDNSOutputValidationObservation(t *testing.T) {
 	fingerprint := event{platformproducer.DNSOutputFingerprint, none}
 	cacheMiss := event{platformproducer.DNSOutputCacheLookup, platformproducer.DNSOutputCacheMiss}
 	childDecode := event{platformproducer.DNSOutputChildDecode, none}
-	testkit.NoErr(t, check(child, []event{
-		policy, fingerprint, cacheMiss, childDecode,
-		{platformproducer.DNSOutputAuthority, none}, {platformproducer.DNSOutputPredecessorDecode, none},
-		{platformproducer.DNSOutputPolicyComparison, none}, {platformproducer.DNSOutputMembership, none},
-		{platformproducer.DNSOutputHandoffComparison, none}, {platformproducer.DNSOutputCacheStore, none},
-	}))
+	testkit.NoErr(t, check(child, []event{policy, fingerprint, cacheMiss, childDecode, {platformproducer.DNSOutputAuthority, none}, {platformproducer.DNSOutputPredecessorDecode, none}, {platformproducer.DNSOutputPolicyComparison, none}, {platformproducer.DNSOutputMembership, none}, {platformproducer.DNSOutputHandoffComparison, none}, {platformproducer.DNSOutputCacheStore, none}}))
 	testkit.NoErr(t, check(child, []event{policy, fingerprint, {platformproducer.DNSOutputCacheLookup, platformproducer.DNSOutputCacheHit}}))
 	raw := testkit.Must(json.Marshal(child))(t)
 	var changed model.PlatformArtifact

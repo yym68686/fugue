@@ -66,10 +66,7 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 		testkit.Require(t, before[i] == after[i], "idempotent migration rebuilt indexes")
 	}
 	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `ANALYZE fugue_audit_events`)))
-	for _, q := range []struct{ query, index string }{
-		{`EXPLAIN SELECT id FROM fugue_audit_events WHERE target_type='platform_consumer' AND target_id='consumer-1' ORDER BY created_at DESC,id DESC LIMIT 1`, runtimeFactIndexes[0].name},
-		{`EXPLAIN SELECT id FROM fugue_audit_events WHERE metadata_json @> '{"release_set_id":"release-1"}' ORDER BY created_at DESC,id DESC LIMIT 1`, runtimeFactIndexes[1].name},
-	} {
+	for _, q := range []struct{ query, index string }{{`EXPLAIN SELECT id FROM fugue_audit_events WHERE target_type='platform_consumer' AND target_id='consumer-1' ORDER BY created_at DESC,id DESC LIMIT 1`, runtimeFactIndexes[0].name}, {`EXPLAIN SELECT id FROM fugue_audit_events WHERE metadata_json @> '{"release_set_id":"release-1"}' ORDER BY created_at DESC,id DESC LIMIT 1`, runtimeFactIndexes[1].name}} {
 		rows := testkit.Must(db.QueryContext(ctx, q.query))(t)
 		plan := ""
 		for rows.Next() {

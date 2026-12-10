@@ -38,10 +38,7 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("cutover accepted a snapshot outside the copy: %v", err)
 	}
-	uncovered, err := s.CreateDataSnapshot(model.DataSnapshot{
-		WorkspaceID: workspace.ID, Version: "uncopied-content",
-		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "fixture", RelativePath: "uncopied", Kind: model.DataManifestEntryKindFile, SHA256: strings.Repeat("b", 64), Size: 5}}},
-	})
+	uncovered, err := s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "uncopied-content", Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "fixture", RelativePath: "uncopied", Kind: model.DataManifestEntryKindFile, SHA256: strings.Repeat("b", 64), Size: 5}}}})
 	mustNoErr(t, err)
 	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID, uncovered.ID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("cutover accepted a named snapshot with uncopied contents: %v", err)
@@ -76,10 +73,7 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_data_transfers DROP CONSTRAINT test_block_cutover`)))
 	testkit.NoErr(t, testkit.Err(s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID})))
 	cutover := assertState(target.ID, model.DataTransferStatusCompleted, 1)
-	targetOnly := testkit.Must(s.CreateDataSnapshot(model.DataSnapshot{
-		WorkspaceID: workspace.ID, Version: "added-after-cutover", CreatedAt: now.Add(-time.Hour),
-		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "fixture", RelativePath: "only-on-target", Kind: model.DataManifestEntryKindFile, SHA256: strings.Repeat("a", 64), Size: 5}}},
-	}))(t)
+	targetOnly := testkit.Must(s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "added-after-cutover", CreatedAt: now.Add(-time.Hour), Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "fixture", RelativePath: "only-on-target", Kind: model.DataManifestEntryKindFile, SHA256: strings.Repeat("a", 64), Size: 5}}}}))(t)
 	if _, _, err := s.RollbackDataBackendMigration(cutover, transfer.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("rollback lost a live target-only object: %v", err)
 	}

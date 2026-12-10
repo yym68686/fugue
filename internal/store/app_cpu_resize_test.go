@@ -15,10 +15,7 @@ func cpuResizeStoreFixture(t *testing.T) (*Store, model.App) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Resize Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "services", "")
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{
-		Image: "registry.example/service:one", RuntimeID: "runtime_managed_shared", Replicas: 1,
-		Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:one", RuntimeID: "runtime_managed_shared", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}}))(t)
 	now := time.Now().UTC()
 	mustNoErr(t, s.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", &now, &now, nil))
 	app = testkit.Must(s.GetApp(app.ID))(t)
@@ -50,9 +47,7 @@ func TestAppCPUResizePreservesServingStateAndFencesOtherOperations(t *testing.T)
 	}
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil)))
 	current := testkit.Must(s.GetApp(app.ID))(t)
-	if current.Spec.Resources.CPUMilliCores != 75 || current.Spec.CPURequestTemplateMilliCores == nil || *current.Spec.CPURequestTemplateMilliCores != 100 {
-		t.Fatalf("target/template: %+v", current.Spec)
-	}
+	testkit.Requiref(t, !(current.Spec.Resources.CPUMilliCores != 75 || current.Spec.CPURequestTemplateMilliCores == nil || *current.Spec.CPURequestTemplateMilliCores != 100), "target/template: %+v", current.Spec)
 	testkit.Require(t, !(!reflect.DeepEqual(app.Status, current.Status) || current.Spec.Image != app.Spec.Image || !reflect.DeepEqual(app.Route, current.Route)), "serving identity/status changed")
 	deploy := testkit.Must(s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &current.Spec}))(t)
 	testkit.Require(t, !(deploy.DesiredSpec.CPURequestTemplateMilliCores != nil || deploy.DesiredSpec.Resources.CPUMilliCores != 75), "new release restored old CPU template")

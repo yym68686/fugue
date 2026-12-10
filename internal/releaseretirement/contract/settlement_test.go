@@ -9,11 +9,7 @@ import (
 
 func TestSettleDrainedRequiresMatchingReleaseAndTrafficFacts(t *testing.T) {
 	now := time.Unix(60, 123456789).UTC()
-	current := Snapshot{
-		Previous: model.AppRelease{ID: "previous", AppID: "app", TenantID: "tenant", Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining},
-		Stable:   model.AppRelease{ID: "stable", AppID: "app", TenantID: "tenant", Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing},
-		Traffic:  model.AppTrafficPolicy{AppID: "app", TenantID: "tenant", StableReleaseID: "stable", Mode: model.AppTrafficModeSingle, StableWeight: 100},
-	}
+	current := Snapshot{Previous: model.AppRelease{ID: "previous", AppID: "app", TenantID: "tenant", Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining}, Stable: model.AppRelease{ID: "stable", AppID: "app", TenantID: "tenant", Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing}, Traffic: model.AppTrafficPolicy{AppID: "app", TenantID: "tenant", StableReleaseID: "stable", Mode: model.AppTrafficModeSingle, StableWeight: 100}}
 	if retired, ok := SettleDrained(current, current, now); !ok || retired.Role != model.AppReleaseRoleRetired ||
 		retired.Status != model.AppReleaseStatusRetired || retired.RetiredAt == nil ||
 		!retired.RetiredAt.Equal(now.Truncate(time.Microsecond)) || current.Previous.Status != model.AppReleaseStatusDraining {

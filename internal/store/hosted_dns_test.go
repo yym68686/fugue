@@ -51,9 +51,7 @@ $1,$2,$3,$4,$5,$6,'["1.1.1.1"]'::jsonb,'[]'::jsonb,$7,$8,$9,'','')`,
 		t.Fatalf("current answer did not commit: changed=%t err=%v", changed, err)
 	}
 	current := testkit.Must(s.GetDNSRecord(zone.ID, record.ID))(t)
-	testkit.Requiref(t, !(current.TTL != 420 || current.FlattenTarget != "new.example.net" ||
-		len(current.FlattenedA) != 1 || current.FlattenedA[0] != "1.1.1.1" ||
-		!current.UpdatedAt.After(changedIntent.UpdatedAt)), "wrong persisted intent or answer: %+v", current)
+	testkit.Requiref(t, !(current.TTL != 420 || current.FlattenTarget != "new.example.net" || len(current.FlattenedA) != 1 || current.FlattenedA[0] != "1.1.1.1" || !current.UpdatedAt.After(changedIntent.UpdatedAt)), "wrong persisted intent or answer: %+v", current)
 	if changed, err := commit(changedIntent); err != nil || changed {
 		t.Fatalf("competing observation reused a consumed revision: changed=%t err=%v", changed, err)
 	}
@@ -158,15 +156,7 @@ func TestHostedDNSRecordsDeleteBySourceRef(t *testing.T) {
 	t.Parallel()
 	s := newHostedDNSTestStore(t)
 	zone := putHostedDNSTestZone(t, s, createHostedDNSTestTenant(t, s, "tenant-a"), "example.com")
-	managed := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{
-		Name:          "@",
-		Type:          model.DNSRecordTypeFUGUEAPP,
-		Values:        []string{"app_123"},
-		Source:        model.DNSRecordSourceAppDomain,
-		SourceRefType: model.DNSRecordSourceRefTypeAppDomain,
-		SourceRefID:   "example.com",
-		Status:        model.DNSRecordStatusActive,
-	})
+	managed := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeFUGUEAPP, Values: []string{"app_123"}, Source: model.DNSRecordSourceAppDomain, SourceRefType: model.DNSRecordSourceRefTypeAppDomain, SourceRefID: "example.com", Status: model.DNSRecordStatusActive})
 	manual := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{Name: "www", Type: model.DNSRecordTypeA, Values: []string{"203.0.113.30"}, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive})
 	deleted := testkit.Must(s.DeleteDNSRecordsBySourceRef(zone.ID, model.DNSRecordSourceAppDomain, model.DNSRecordSourceRefTypeAppDomain, "example.com"))(t)
 	testkit.Requiref(t, !(len(deleted) != 1 || deleted[0].ID != managed.ID), "expected only managed source ref record to be deleted, got %+v", deleted)
@@ -188,15 +178,7 @@ func newHostedDNSTestStore(t *testing.T) *Store {
 func putHostedDNSTestZone(t *testing.T, s *Store, tenantID, zoneName string) model.HostedZone {
 	t.Helper()
 	now := time.Now().UTC()
-	zone := testkit.Must(s.PutHostedZone(model.HostedZone{
-		TenantID:            tenantID,
-		ZoneName:            zoneName,
-		Status:              model.HostedZoneStatusActive,
-		DelegationStatus:    model.HostedZoneDelegationStatusReady,
-		ExpectedNameservers: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"},
-		CreatedAt:           now,
-		UpdatedAt:           now,
-	}))(t)
+	zone := testkit.Must(s.PutHostedZone(model.HostedZone{TenantID: tenantID, ZoneName: zoneName, Status: model.HostedZoneStatusActive, DelegationStatus: model.HostedZoneDelegationStatusReady, ExpectedNameservers: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"}, CreatedAt: now, UpdatedAt: now}))(t)
 	return zone
 }
 

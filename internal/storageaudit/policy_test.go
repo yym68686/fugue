@@ -10,9 +10,7 @@ import (
 )
 
 func TestPolicyCannotAuthorizeDeletionOrWeakenProtection(t *testing.T) {
-	p := Policy{Version: 1, Mode: "audit", EffectiveFrom: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
-		IntervalSeconds: 300, SourcePageRows: 2, HistoryDays: 7, MinimumVerifiedVersions: 3,
-		UnusedUploadHours: 24, UnreferencedUploadDays: 30, WarningFreePercent: 20, PressureFreePercent: 15, CriticalFreePercent: 10}
+	p := Policy{Version: 1, Mode: "audit", EffectiveFrom: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), IntervalSeconds: 300, SourcePageRows: 2, HistoryDays: 7, MinimumVerifiedVersions: 3, UnusedUploadHours: 24, UnreferencedUploadDays: 30, WarningFreePercent: 20, PressureFreePercent: 15, CriticalFreePercent: 10}
 	raw, _ := json.Marshal(p)
 	testkit.NoErr(t, testkit.Err(ParsePolicy(raw)))
 	for _, change := range []func(*Policy){

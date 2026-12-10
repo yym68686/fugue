@@ -91,16 +91,7 @@ func TestBackupRetentionKeepsLatestSuccessfulArtifacts(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"})
 	mustNoErr(t, err)
-	policy, err := stateStore.UpsertBackupPolicy(model.BackupPolicy{
-		Name:        "retain-two",
-		Target:      model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID:   backend.ID,
-		Enabled:     true,
-		Status:      model.BackupPolicyStatusActive,
-		Schedule:    model.BackupDefaultSchedule,
-		RetainCount: 2,
-		Retention:   model.BackupRetentionPolicy{RetainCount: 2, ProtectLatest: 2},
-	})
+	policy, err := stateStore.UpsertBackupPolicy(model.BackupPolicy{Name: "retain-two", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive, Schedule: model.BackupDefaultSchedule, RetainCount: 2, Retention: model.BackupRetentionPolicy{RetainCount: 2, ProtectLatest: 2}})
 	mustNoErr(t, err)
 	base := time.Date(2026, 6, 13, 10, 0, 0, 0, time.UTC)
 	var ids []string
@@ -108,17 +99,7 @@ func TestBackupRetentionKeepsLatestSuccessfulArtifacts(t *testing.T) {
 		run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending}))(t)
 		claimedAt := time.Now().UTC()
 		claimed := testkit.Must(stateStore.ClaimBackupRun(run.ID, "retention-worker", claimedAt, 2*time.Minute))(t)
-		artifact := testkit.Must(stateStore.CreateBackupArtifactForRun(model.BackupArtifact{
-			RunID:     claimed.ID,
-			PolicyID:  policy.ID,
-			Target:    policy.Target,
-			BackendID: backend.ID,
-			Kind:      model.BackupArtifactKindControlPlanePGDump,
-			ObjectKey: "dump-" + string(rune('a'+i)),
-			SizeBytes: int64(100 + i),
-			Status:    model.BackupArtifactStatusActive,
-			CreatedAt: base.Add(time.Duration(i) * time.Minute),
-		}, claimed.LeaseOwner))(t)
+		artifact := testkit.Must(stateStore.CreateBackupArtifactForRun(model.BackupArtifact{RunID: claimed.ID, PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: "dump-" + string(rune('a'+i)), SizeBytes: int64(100 + i), Status: model.BackupArtifactStatusActive, CreatedAt: base.Add(time.Duration(i) * time.Minute)}, claimed.LeaseOwner))(t)
 		ids = append(ids, artifact.ID)
 		if _, err := stateStore.FinishBackupRun(claimed.ID, claimed.LeaseOwner, BackupRunFinish{Status: model.BackupRunStatusSucceeded, BytesWritten: artifact.SizeBytes, ArtifactCount: 1, FinishedAt: claimedAt.Add(time.Second)}); err != nil {
 			t.Fatalf("finish backup run %d: %v", i, err)
@@ -139,14 +120,7 @@ func TestMarkBackupArtifactDeletedEnforcesTenantOwnership(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	createArtifact := func(id, tenantID string) model.BackupArtifact {
 		t.Helper()
-		artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
-			ID:        id,
-			TenantID:  tenantID,
-			Target:    model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenantID},
-			Kind:      model.BackupArtifactKindAppPGDump,
-			ObjectKey: id + ".dump",
-			Status:    model.BackupArtifactStatusActive,
-		}))(t)
+		artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{ID: id, TenantID: tenantID, Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenantID}, Kind: model.BackupArtifactKindAppPGDump, ObjectKey: id + ".dump", Status: model.BackupArtifactStatusActive}))(t)
 		return artifact
 	}
 	attacker := mustCreateTenant(t, stateStore, "backup-attacker")
@@ -159,9 +133,7 @@ func TestMarkBackupArtifactDeletedEnforcesTenantOwnership(t *testing.T) {
 			t.Fatalf("expected tenant deletion of artifact %q to be hidden, got %v", artifact.ID, err)
 		}
 		unchanged := testkit.Must(stateStore.GetBackupArtifact(artifact.ID, "", true))(t)
-		if unchanged.Status != model.BackupArtifactStatusActive || unchanged.DeletedAt != nil {
-			t.Fatalf("artifact %q changed after rejected deletion: %+v", artifact.ID, unchanged)
-		}
+		testkit.Requiref(t, !(unchanged.Status != model.BackupArtifactStatusActive || unchanged.DeletedAt != nil), "artifact %q changed after rejected deletion: %+v", artifact.ID, unchanged)
 	}
 	deleted := testkit.Must(stateStore.MarkBackupArtifactDeleted(attackerArtifact.ID, attacker.ID, false))(t)
 	testkit.Requiref(t, !(deleted.Status != model.BackupArtifactStatusDeleted || deleted.DeletedAt == nil), "expected tenant-owned artifact to be deleted, got %+v", deleted)
@@ -182,13 +154,7 @@ func TestUpsertBackupPolicyValidatesAndRecalculatesSchedule(t *testing.T) {
 	}
 	defaulted := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{Name: "defaulted", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, AppID: "app_c"}, Enabled: true, Status: model.BackupPolicyStatusActive}))(t)
 	testkit.Requiref(t, !(defaulted.Schedule != model.BackupDefaultSchedule || defaulted.NextRunAt == nil), "expected missing schedule to default safely, got %+v", defaulted)
-	invalidDisabled := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
-		Name:     "invalid-disabled",
-		Target:   model.BackupTarget{Type: model.BackupTargetAppDatabase, AppID: "app_d"},
-		Enabled:  false,
-		Status:   model.BackupPolicyStatusDisabled,
-		Schedule: "not cron",
-	}))(t)
+	invalidDisabled := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{Name: "invalid-disabled", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, AppID: "app_d"}, Enabled: false, Status: model.BackupPolicyStatusDisabled, Schedule: "not cron"}))(t)
 	if _, err := stateStore.SetBackupPolicyEnabled(invalidDisabled.ID, "", true, true, ""); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected enabling invalid policy to fail validation, got %v", err)
 	}
@@ -337,10 +303,7 @@ func TestBackupExecutionTransferRejectsWritesFromAnOldClaim(t *testing.T) {
 	if _, err := state.HeartbeatBackupRun(run.ID, claimed.LeaseOwner, now.Add(time.Second), 2*time.Minute); !errors.Is(err, ErrConflict) {
 		t.Fatalf("old API renewed its claim: %v", err)
 	}
-	if _, err := state.CreateBackupArtifactForRun(model.BackupArtifact{
-		RunID: run.ID, PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID,
-		Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: "old.dump", Status: model.BackupArtifactStatusActive,
-	}, claimed.LeaseOwner); !errors.Is(err, ErrConflict) {
+	if _, err := state.CreateBackupArtifactForRun(model.BackupArtifact{RunID: run.ID, PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: "old.dump", Status: model.BackupArtifactStatusActive}, claimed.LeaseOwner); !errors.Is(err, ErrConflict) {
 		t.Fatalf("old API persisted an artifact: %v", err)
 	}
 	if _, err := state.FinishBackupRun(run.ID, claimed.LeaseOwner, BackupRunFinish{Status: model.BackupRunStatusSucceeded, FinishedAt: now.Add(time.Second)}); !errors.Is(err, ErrConflict) {
@@ -437,11 +400,7 @@ func TestRecoverStaleLonghornBackupRunRequeuesWithoutFinishing(t *testing.T) {
 	policy = testkit.Must(stateStore.UpsertBackupPolicy(policy))(t)
 	staleHeartbeat := time.Now().UTC().Add(-10 * time.Minute)
 	staleLock := staleHeartbeat.Add(time.Minute)
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID,
-		Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusRunning,
-		LeaseOwner: "worker-owner", LockedUntil: &staleLock, HeartbeatAt: &staleHeartbeat,
-	}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusRunning, LeaseOwner: "worker-owner", LockedUntil: &staleLock, HeartbeatAt: &staleHeartbeat}))(t)
 	recovered := testkit.Must(stateStore.RecoverStaleBackupRun(run, time.Now().UTC(), 2*time.Minute))(t)
 	testkit.Requiref(t, !(recovered.Status != model.BackupRunStatusPending || recovered.LeaseOwner != "" || recovered.FinishedAt != nil || recovered.ErrorCode != "" || recovered.NextRetryAt == nil), "Longhorn run was not safely requeued: %+v", recovered)
 }
@@ -453,17 +412,7 @@ func TestCreateBackupArtifactForRunFencesLeaseAndDefersPolicySuccess(t *testing.
 		run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending}))(t)
 		claimedAt := time.Now().UTC().Truncate(time.Microsecond)
 		claimed := testkit.Must(stateStore.ClaimBackupRun(run.ID, "artifact-worker", claimedAt, 2*time.Minute))(t)
-		artifactInput := model.BackupArtifact{
-			RunID:        claimed.ID,
-			PolicyID:     policy.ID,
-			Target:       policy.Target,
-			BackendID:    backend.ID,
-			Kind:         model.BackupArtifactKindControlPlanePGDump,
-			ObjectKey:    "fenced.dump",
-			SizeBytes:    42,
-			LogicalBytes: 84,
-			Status:       model.BackupArtifactStatusActive,
-		}
+		artifactInput := model.BackupArtifact{RunID: claimed.ID, PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: "fenced.dump", SizeBytes: 42, LogicalBytes: 84, Status: model.BackupArtifactStatusActive}
 		if _, err := stateStore.CreateBackupArtifactForRun(artifactInput, "wrong-worker"); !errors.Is(err, ErrConflict) {
 			t.Fatalf("expected wrong artifact owner to conflict, got %v", err)
 		}
@@ -480,15 +429,7 @@ func TestCreateBackupArtifactForRunFencesLeaseAndDefersPolicySuccess(t *testing.
 		run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending}))(t)
 		claimedAt := time.Now().UTC().Add(-2 * time.Minute)
 		claimed := testkit.Must(stateStore.ClaimBackupRun(run.ID, "expired-artifact-worker", claimedAt, time.Minute))(t)
-		if _, err := stateStore.CreateBackupArtifactForRun(model.BackupArtifact{
-			RunID:     claimed.ID,
-			PolicyID:  policy.ID,
-			Target:    policy.Target,
-			BackendID: backend.ID,
-			Kind:      model.BackupArtifactKindControlPlanePGDump,
-			ObjectKey: "must-not-persist.dump",
-			Status:    model.BackupArtifactStatusActive,
-		}, claimed.LeaseOwner); !errors.Is(err, ErrConflict) {
+		if _, err := stateStore.CreateBackupArtifactForRun(model.BackupArtifact{RunID: claimed.ID, PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: "must-not-persist.dump", Status: model.BackupArtifactStatusActive}, claimed.LeaseOwner); !errors.Is(err, ErrConflict) {
 			t.Fatalf("expected expired artifact writer to conflict, got %v", err)
 		}
 		artifacts := testkit.Must(stateStore.ListBackupArtifacts(BackupArtifactFilter{RunID: claimed.ID, PlatformAdmin: true}))(t)
@@ -500,14 +441,7 @@ func newBackupClaimTestStore(t *testing.T) (*Store, model.BackupBackend, model.B
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
 	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "claim-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "claim-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
-	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
-		Name:      "claim-policy",
-		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID: backend.ID,
-		Enabled:   true,
-		Status:    model.BackupPolicyStatusActive,
-		Schedule:  model.BackupDefaultSchedule,
-	}))(t)
+	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{Name: "claim-policy", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive, Schedule: model.BackupDefaultSchedule}))(t)
 	return stateStore, backend, policy
 }
 
@@ -517,12 +451,7 @@ func newManagedPostgresBackupInterlockTestStore(t *testing.T) (*Store, model.App
 	tenant := mustCreateTenant(t, stateStore, "Backup Suspend Interlock")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	testkit.NoErr(t, testkit.Err(stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})), "raise tenant capacity")
-	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "postgres-app", "", model.AppSpec{
-		Image:     "ghcr.io/example/app:latest",
-		RuntimeID: model.DefaultManagedRuntimeID,
-		Replicas:  1,
-		Postgres:  &model.AppPostgresSpec{Database: "appdb", User: "appuser", Password: "secret", StorageSize: "1Gi"},
-	}))(t)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "postgres-app", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "appdb", User: "appuser", Password: "secret", StorageSize: "1Gi"}}))(t)
 	zero := 0
 	scale := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(scale.ID, "", "app disabled")), "complete scale-to-zero operation")
@@ -541,39 +470,15 @@ func newManagedPostgresBackupInterlockTestStore(t *testing.T) (*Store, model.App
 }
 
 func managedPostgresInterlockBackupRun(app model.App, service model.BackingService, backend model.BackupBackend, trigger string) model.BackupRun {
-	return model.BackupRun{
-		TenantID:  app.TenantID,
-		ProjectID: app.ProjectID,
-		AppID:     app.ID,
-		Target:    model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, ServiceName: service.Spec.Postgres.ServiceName, Database: service.Spec.Postgres.Database},
-		BackendID: backend.ID,
-		Trigger:   trigger,
-		Status:    model.BackupRunStatusPending,
-	}
+	return model.BackupRun{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, ServiceName: service.Spec.Postgres.ServiceName, Database: service.Spec.Postgres.Database}, BackendID: backend.ID, Trigger: trigger, Status: model.BackupRunStatusPending}
 }
 
 func TestBackupUsageCountsBillableR2BytesWithMarkup(t *testing.T) {
 	clearDefaultDataBackendEnv(t)
 	stateStore := newStoreTestDatabase(t, "")
 	for _, artifact := range []model.BackupArtifact{
-		{
-			TenantID:     "tenant_a",
-			Target:       model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_a", AppID: "app_a"},
-			Kind:         model.BackupArtifactKindAppPGDump,
-			SizeBytes:    100,
-			Status:       model.BackupArtifactStatusActive,
-			Billable:     true,
-			BillingClass: "r2-standard",
-		},
-		{
-			TenantID:     "tenant_a",
-			Target:       model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_a", AppID: "app_a"},
-			Kind:         model.BackupArtifactKindAppPGDump,
-			SizeBytes:    50,
-			Status:       model.BackupArtifactStatusDeleted,
-			Billable:     true,
-			BillingClass: "r2-standard",
-		},
+		{TenantID: "tenant_a", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_a", AppID: "app_a"}, Kind: model.BackupArtifactKindAppPGDump, SizeBytes: 100, Status: model.BackupArtifactStatusActive, Billable: true, BillingClass: "r2-standard"},
+		{TenantID: "tenant_a", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_a", AppID: "app_a"}, Kind: model.BackupArtifactKindAppPGDump, SizeBytes: 50, Status: model.BackupArtifactStatusDeleted, Billable: true, BillingClass: "r2-standard"},
 		{TenantID: "tenant_b", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_b", AppID: "app_b"}, Kind: model.BackupArtifactKindAppPGDump, SizeBytes: 75, Status: model.BackupArtifactStatusActive, Billable: true},
 		{TenantID: "tenant_a", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_a", AppID: "app_a"}, Kind: model.BackupArtifactKindAppPGDump, SizeBytes: 25, Status: model.BackupArtifactStatusActive, Billable: false},
 	} {
@@ -606,18 +511,7 @@ func TestListBackupUsageArtifactsIsUnpaginatedTenantScopedAndIncludesCleanupMark
 			status = model.BackupArtifactStatusDeleted
 			artifactDeletedAt = &deletedAt
 		}
-		testkit.NoErr(t, testkit.Err(stateStore.CreateBackupArtifact(model.BackupArtifact{
-			ID:                fmt.Sprintf("usage-artifact-%03d", index),
-			RunID:             run.ID,
-			TenantID:          tenantID,
-			Target:            model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenantID, AppID: "app_usage"},
-			BackendID:         "backup_backend_usage",
-			Kind:              model.BackupArtifactKindAppPGDump,
-			ObjectKey:         fmt.Sprintf("apps/%s/project/app/backup_run_usage_%03d/database.dump", tenantID, index),
-			ManifestObjectKey: fmt.Sprintf("apps/%s/project/app/backup_run_usage_%03d/manifest.json", tenantID, index),
-			Status:            status,
-			DeletedAt:         artifactDeletedAt,
-		})))
+		testkit.NoErr(t, testkit.Err(stateStore.CreateBackupArtifact(model.BackupArtifact{ID: fmt.Sprintf("usage-artifact-%03d", index), RunID: run.ID, TenantID: tenantID, Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenantID, AppID: "app_usage"}, BackendID: "backup_backend_usage", Kind: model.BackupArtifactKindAppPGDump, ObjectKey: fmt.Sprintf("apps/%s/project/app/backup_run_usage_%03d/database.dump", tenantID, index), ManifestObjectKey: fmt.Sprintf("apps/%s/project/app/backup_run_usage_%03d/manifest.json", tenantID, index), Status: status, DeletedAt: artifactDeletedAt})))
 	}
 	physicalDeletedAt := time.Now().UTC().Truncate(time.Microsecond)
 	mustNoErr(t, stateStore.MarkBackupArtifactPhysicalDeleted("usage-artifact-000", physicalDeletedAt))
@@ -639,19 +533,7 @@ func TestBackupArtifactManifestIsSelfDescribing(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Component: "control-plane-postgres"}
 	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupRun(model.BackupRun{ID: "backup_run_123", Target: target})))
-	artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
-		RunID:             "backup_run_123",
-		PolicyID:          stateStore.DefaultControlPlaneBackupPolicyID(),
-		Target:            target,
-		Kind:              model.BackupArtifactKindControlPlanePGDump,
-		Version:           "before-upgrade",
-		ObjectKey:         "backups/control-plane/run/control-plane.dump",
-		ManifestObjectKey: "backups/control-plane/run/manifest.json",
-		SHA256:            "0123456789abcdef",
-		SizeBytes:         1024,
-		LogicalBytes:      2048,
-		Status:            model.BackupArtifactStatusActive,
-	}))(t)
+	artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{RunID: "backup_run_123", PolicyID: stateStore.DefaultControlPlaneBackupPolicyID(), Target: target, Kind: model.BackupArtifactKindControlPlanePGDump, Version: "before-upgrade", ObjectKey: "backups/control-plane/run/control-plane.dump", ManifestObjectKey: "backups/control-plane/run/manifest.json", SHA256: "0123456789abcdef", SizeBytes: 1024, LogicalBytes: 2048, Status: model.BackupArtifactStatusActive}))(t)
 	testkit.Requiref(t, artifact.ManifestDigest != "", "expected manifest digest, got %+v", artifact)
 	testkit.Requiref(t, artifact.Manifest.SchemaVersion == "fugue.backup/v1", "expected manifest schema version, got %+v", artifact.Manifest)
 	testkit.Requiref(t, !(artifact.Manifest.RunID != artifact.RunID || artifact.Manifest.PolicyID != artifact.PolicyID), "expected manifest to reference run and policy, got %+v", artifact.Manifest)
@@ -675,39 +557,9 @@ func TestBackupListWithoutTargetTypeIncludesAppScopedItems(t *testing.T) {
 	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	target := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_a", ProjectID: "project_a", AppID: "app_a", Database: "appdb"}
 	seedStoreTestIdentity(t, stateStore, target.TenantID, target.ProjectID, target.AppID)
-	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
-		TenantID:  "tenant_a",
-		ProjectID: "project_a",
-		AppID:     "app_a",
-		Name:      "app-db",
-		Target:    target,
-		BackendID: backend.ID,
-		Enabled:   true,
-		Status:    model.BackupPolicyStatusActive,
-		Schedule:  model.BackupDefaultSchedule,
-	}))(t)
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		PolicyID:  policy.ID,
-		TenantID:  "tenant_a",
-		ProjectID: "project_a",
-		AppID:     "app_a",
-		Target:    target,
-		BackendID: backend.ID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusFailed,
-	}))(t)
-	artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
-		RunID:     run.ID,
-		PolicyID:  policy.ID,
-		TenantID:  "tenant_a",
-		ProjectID: "project_a",
-		AppID:     "app_a",
-		Target:    target,
-		BackendID: backend.ID,
-		Kind:      model.BackupArtifactKindAppPGDump,
-		ObjectKey: "app.dump",
-		Status:    model.BackupArtifactStatusActive,
-	}))(t)
+	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{TenantID: "tenant_a", ProjectID: "project_a", AppID: "app_a", Name: "app-db", Target: target, BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive, Schedule: model.BackupDefaultSchedule}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, TenantID: "tenant_a", ProjectID: "project_a", AppID: "app_a", Target: target, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusFailed}))(t)
+	artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, PolicyID: policy.ID, TenantID: "tenant_a", ProjectID: "project_a", AppID: "app_a", Target: target, BackendID: backend.ID, Kind: model.BackupArtifactKindAppPGDump, ObjectKey: "app.dump", Status: model.BackupArtifactStatusActive}))(t)
 	policies := testkit.Must(stateStore.ListBackupPolicies(BackupPolicyFilter{AppID: "app_a", PlatformAdmin: true}))(t)
 	testkit.Requiref(t, !(len(policies) != 1 || policies[0].ID != policy.ID), "expected app policy without target type filter, got %+v", policies)
 	runs := testkit.Must(stateStore.ListBackupRuns(BackupRunFilter{AppID: "app_a", PlatformAdmin: true}))(t)
@@ -722,46 +574,18 @@ func TestPolicyBackedAppDatabaseRunPersistsCurrentPlacementWithoutChangingIdenti
 	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	oldTarget := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_a", ProjectID: "project_a", AppID: "app_a", RuntimeID: "runtime_old", ServiceName: "postgres-old", Database: "app_old"}
 	seedStoreTestIdentity(t, stateStore, oldTarget.TenantID, oldTarget.ProjectID, oldTarget.AppID)
-	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
-		TenantID:  oldTarget.TenantID,
-		ProjectID: oldTarget.ProjectID,
-		AppID:     oldTarget.AppID,
-		Name:      "app-db",
-		Target:    oldTarget,
-		BackendID: backend.ID,
-		Enabled:   true,
-		Status:    model.BackupPolicyStatusActive,
-		Schedule:  model.BackupDefaultSchedule,
-	}))(t)
+	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{TenantID: oldTarget.TenantID, ProjectID: oldTarget.ProjectID, AppID: oldTarget.AppID, Name: "app-db", Target: oldTarget, BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive, Schedule: model.BackupDefaultSchedule}))(t)
 	currentTarget := oldTarget
 	currentTarget.RuntimeID = "runtime_current"
 	currentTarget.ServiceName = "postgres-current"
 	currentTarget.Database = "app_current"
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		PolicyID:  policy.ID,
-		TenantID:  policy.TenantID,
-		ProjectID: policy.ProjectID,
-		AppID:     policy.AppID,
-		Target:    currentTarget,
-		BackendID: backend.ID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusFailed,
-	}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, TenantID: policy.TenantID, ProjectID: policy.ProjectID, AppID: policy.AppID, Target: currentTarget, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusFailed}))(t)
 	testkit.Requiref(t, backuppg.TargetsEqual(run.Target, currentTarget), "expected run to persist current placement, got %+v", run.Target)
 	saved := testkit.Must(stateStore.GetBackupPolicy(policy.ID, "", true))(t)
 	testkit.Requiref(t, backuppg.TargetsEqual(saved.Target, currentTarget), "expected policy placement to be rebound atomically with run creation, got %+v", saved.Target)
 	spoofed := currentTarget
 	spoofed.AppID = "app_other"
 	spoofed.RuntimeID = "runtime_other"
-	second := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		PolicyID:  policy.ID,
-		TenantID:  policy.TenantID,
-		ProjectID: policy.ProjectID,
-		AppID:     policy.AppID,
-		Target:    spoofed,
-		BackendID: backend.ID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusFailed,
-	}))(t)
+	second := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, TenantID: policy.TenantID, ProjectID: policy.ProjectID, AppID: policy.AppID, Target: spoofed, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusFailed}))(t)
 	testkit.Requiref(t, backuppg.TargetsEqual(second.Target, currentTarget), "expected stable policy identity to reject proposed target replacement, got %+v", second.Target)
 }

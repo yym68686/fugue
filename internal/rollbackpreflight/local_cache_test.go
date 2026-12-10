@@ -17,21 +17,13 @@ func TestCollectLocalCacheObservationsPassesExactRouteAndDNSGenerations(t *testi
 	t.Parallel()
 	now := time.Date(2026, 7, 11, 13, 0, 0, 0, time.UTC)
 	requirements := localCacheRequirementsForTest()
-	inventory := LocalCacheInventory{
-		SourceID:         "edge-node-a",
-		ObservedAt:       now,
-		ValidFor:         2 * time.Minute,
-		ClockUncertainty: 2 * time.Second,
-		Candidates:       []LocalCacheCandidate{localRouteCacheCandidate(t, requirements[0], "route-current", now, 10*time.Minute, time.Hour), localDNSCacheCandidate(t, requirements[1], "dns-current", now, 10*time.Minute, time.Hour, true)},
-	}
+	inventory := LocalCacheInventory{SourceID: "edge-node-a", ObservedAt: now, ValidFor: 2 * time.Minute, ClockUncertainty: 2 * time.Second, Candidates: []LocalCacheCandidate{localRouteCacheCandidate(t, requirements[0], "route-current", now, 10*time.Minute, time.Hour), localDNSCacheCandidate(t, requirements[1], "dns-current", now, 10*time.Minute, time.Hour, true)}}
 	observations := CollectLocalCacheObservations(requirements, inventory, testKeyring())
 	testkit.Requiref(t, len(observations) == 2, "local cache observation count = %d, want 2: %+v", len(observations), observations)
 	result := platformsafety.EvaluateRollbackAssetPreflight(requirements, LocalCacheEvidence(observations), now)
 	testkit.Requiref(t, result.Pass, "verified exact local cache generations must pass: %+v", result)
 	for _, observation := range observations {
-		testkit.Requiref(t, !(observation.Evidence.State != model.InvariantEvidenceStatePass ||
-			!strings.Contains(observation.Detail, "verified local cache candidate") &&
-				!strings.Contains(observation.Detail, "verified local cache candidate(s)")), "unexpected passing observation: %+v", observation)
+		testkit.Requiref(t, !(observation.Evidence.State != model.InvariantEvidenceStatePass || !strings.Contains(observation.Detail, "verified local cache candidate") && !strings.Contains(observation.Detail, "verified local cache candidate(s)")), "unexpected passing observation: %+v", observation)
 	}
 }
 
@@ -41,16 +33,7 @@ func TestCollectLocalCacheObservationsSelectsPinnedGenerationInsteadOfPreviousFi
 	requirement := localCacheRequirementsForTest()[0]
 	newer := requirement
 	newer.Identity = "routegen_newer"
-	inventory := LocalCacheInventory{
-		SourceID:   "edge-node-a",
-		ObservedAt: now,
-		ValidFor:   time.Minute,
-		Candidates: []LocalCacheCandidate{
-			localRouteCacheCandidate(t, newer, "current", now, 10*time.Minute, time.Hour),
-			localRouteCacheCandidate(t, newer, "previous", now.Add(-time.Second), 10*time.Minute, time.Hour),
-			localRouteCacheCandidate(t, requirement, "versions/routegen_rollback", now.Add(-time.Minute), 10*time.Minute, time.Hour),
-		},
-	}
+	inventory := LocalCacheInventory{SourceID: "edge-node-a", ObservedAt: now, ValidFor: time.Minute, Candidates: []LocalCacheCandidate{localRouteCacheCandidate(t, newer, "current", now, 10*time.Minute, time.Hour), localRouteCacheCandidate(t, newer, "previous", now.Add(-time.Second), 10*time.Minute, time.Hour), localRouteCacheCandidate(t, requirement, "versions/routegen_rollback", now.Add(-time.Minute), 10*time.Minute, time.Hour)}}
 	observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "pinned archived generation must be selected by content, not filename ordering: %+v", observations)
 }
@@ -191,8 +174,7 @@ func TestCollectLocalCacheObservationsFailsClosed(t *testing.T) {
 			inventory := LocalCacheInventory{SourceID: "edge-node-a", ObservedAt: now, ValidFor: time.Minute, Candidates: []LocalCacheCandidate{localRouteCacheCandidate(t, requirement, "current", now, 10*time.Minute, time.Hour)}}
 			test.mutate(&inventory)
 			observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, test.keyring)
-			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
-				!strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
+			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState || !strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
 			result := platformsafety.EvaluateRollbackAssetPreflight([]platformsafety.RollbackAssetRequirement{requirement}, LocalCacheEvidence(observations), now)
 			testkit.Requiref(t, !result.Pass, "invalid local cache evidence must fail closed: %+v", result)
 		})
@@ -212,13 +194,7 @@ func TestCollectLocalCacheObservationsAllowsConfiguredClockUncertainty(t *testin
 	t.Parallel()
 	now := time.Date(2026, 7, 11, 13, 0, 0, 0, time.UTC)
 	requirement := localCacheRequirementsForTest()[0]
-	inventory := LocalCacheInventory{
-		SourceID:         "edge-node-a",
-		ObservedAt:       now,
-		ValidFor:         time.Minute,
-		ClockUncertainty: 2 * time.Second,
-		Candidates:       []LocalCacheCandidate{localRouteCacheCandidate(t, requirement, "current", now.Add(time.Second), 10*time.Minute, time.Hour)},
-	}
+	inventory := LocalCacheInventory{SourceID: "edge-node-a", ObservedAt: now, ValidFor: time.Minute, ClockUncertainty: 2 * time.Second, Candidates: []LocalCacheCandidate{localRouteCacheCandidate(t, requirement, "current", now.Add(time.Second), 10*time.Minute, time.Hour)}}
 	observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "generation time inside explicit clock uncertainty must pass: %+v", observations)
 }
@@ -233,15 +209,9 @@ func TestCollectLocalCacheObservationsUsesVerifiedCopyWhenAnotherCopyIsCorrupt(t
 	cached.Bundle.Signature = "invalid"
 	cached.Bundle.Signatures = nil
 	corrupt.Data, _ = json.Marshal(cached)
-	inventory := LocalCacheInventory{
-		SourceID:   "edge-node-a",
-		ObservedAt: now,
-		ValidFor:   time.Minute,
-		Candidates: []LocalCacheCandidate{corrupt, localRouteCacheCandidate(t, requirement, "versions/routegen_rollback", now.Add(-time.Minute), 10*time.Minute, time.Hour)},
-	}
+	inventory := LocalCacheInventory{SourceID: "edge-node-a", ObservedAt: now, ValidFor: time.Minute, Candidates: []LocalCacheCandidate{corrupt, localRouteCacheCandidate(t, requirement, "versions/routegen_rollback", now.Add(-time.Minute), 10*time.Minute, time.Hour)}}
 	observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
-	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass ||
-		!strings.Contains(observations[0].Detail, "matching_fail=1")), "one independently verified copy must prove availability while retaining degraded detail: %+v", observations)
+	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass || !strings.Contains(observations[0].Detail, "matching_fail=1")), "one independently verified copy must prove availability while retaining degraded detail: %+v", observations)
 }
 
 func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testing.T) {
@@ -346,17 +316,13 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 			t.Parallel()
 			inventory := LocalCacheInventory{SourceID: "dns-node-a", ObservedAt: now, ValidFor: time.Minute, Candidates: []LocalCacheCandidate{test.candidate(t)}}
 			observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
-			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
-				!strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
+			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState || !strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
 		})
 	}
 }
 
 func localCacheRequirementsForTest() []platformsafety.RollbackAssetRequirement {
-	return []platformsafety.RollbackAssetRequirement{
-		{Kind: platformsafety.RollbackAssetKindEdgeRouteBundle, ScopeKey: "edge:node-a", Reference: "route-cache", Identity: "routegen_rollback"},
-		{Kind: platformsafety.RollbackAssetKindDNSBundle, ScopeKey: "dns:node-a:example.test", Reference: "dns-cache", Identity: "dnsgen_rollback"},
-	}
+	return []platformsafety.RollbackAssetRequirement{{Kind: platformsafety.RollbackAssetKindEdgeRouteBundle, ScopeKey: "edge:node-a", Reference: "route-cache", Identity: "routegen_rollback"}, {Kind: platformsafety.RollbackAssetKindDNSBundle, ScopeKey: "dns:node-a:example.test", Reference: "dns-cache", Identity: "dnsgen_rollback"}}
 }
 
 func localRouteCacheCandidate(
@@ -368,14 +334,7 @@ func localRouteCacheCandidate(
 	maxStale time.Duration,
 ) LocalCacheCandidate {
 	t.Helper()
-	bundle := bundleauth.SignEdgeRouteBundleWithKeyring(model.EdgeRouteBundle{
-		Version:      requirement.Identity,
-		Generation:   requirement.Identity,
-		GeneratedAt:  generatedAt,
-		EdgeID:       "edge-node-a",
-		Routes:       []model.EdgeRouteBinding{},
-		TLSAllowlist: []model.EdgeTLSAllowlistEntry{},
-	}, testKeyring(), validFor)
+	bundle := bundleauth.SignEdgeRouteBundleWithKeyring(model.EdgeRouteBundle{Version: requirement.Identity, Generation: requirement.Identity, GeneratedAt: generatedAt, EdgeID: "edge-node-a", Routes: []model.EdgeRouteBinding{}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{}}, testKeyring(), validFor)
 	data, err := json.Marshal(localEdgeRouteCacheFile{Version: 1, CachedAt: generatedAt, Bundle: bundle})
 	testkit.NoErrf(t, err, "marshal edge route cache fixture: %v", err)
 	return LocalCacheCandidate{Kind: requirement.Kind, ScopeKey: requirement.ScopeKey, Reference: requirement.Reference, CandidateID: candidateID, Data: data, MaxStale: maxStale}

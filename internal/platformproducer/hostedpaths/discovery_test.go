@@ -13,12 +13,7 @@ import (
 
 func TestPendingPathsCachesOnlyVerifiedLineageAndReturnsIndependentSlices(t *testing.T) {
 	const host = "app.example.test"
-	before := platformconfig.PlatformIntent{
-		Generation: "old-generation", Scope: platformconfig.GlobalScopeKey,
-		DNS:    []platformconfig.DNSIntent{{Hostname: "target.example.test", Type: "FUGUE_ROUTE", RecordKind: model.EdgeDNSRecordKindCustomDomainTarget, AppID: "app", TenantID: "tenant", Route: &platformconfig.DNSRouteIntent{Hostnames: []string{host}}}},
-		Routes: []platformconfig.RouteIntent{{Hostname: host, PathPrefix: "/", AppID: "app", TenantID: "tenant"}},
-		TLS:    []platformconfig.TLSIntent{{Hostname: host, AppID: "app", TenantID: "tenant", DomainRef: "certificate"}},
-	}
+	before := platformconfig.PlatformIntent{Generation: "old-generation", Scope: platformconfig.GlobalScopeKey, DNS: []platformconfig.DNSIntent{{Hostname: "target.example.test", Type: "FUGUE_ROUTE", RecordKind: model.EdgeDNSRecordKindCustomDomainTarget, AppID: "app", TenantID: "tenant", Route: &platformconfig.DNSRouteIntent{Hostnames: []string{host}}}}, Routes: []platformconfig.RouteIntent{{Hostname: host, PathPrefix: "/", AppID: "app", TenantID: "tenant"}}, TLS: []platformconfig.TLSIntent{{Hostname: host, AppID: "app", TenantID: "tenant", DomainRef: "certificate"}}}
 	after := before
 	after.Generation = "new-generation"
 	after.Routes = append(slices.Clone(before.Routes), platformconfig.RouteIntent{Hostname: host, PathPrefix: "/docs", AppID: "app", TenantID: "tenant"})

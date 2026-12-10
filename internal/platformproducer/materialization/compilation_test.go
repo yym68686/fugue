@@ -35,11 +35,7 @@ func (m memoryArtifacts) ValidatePlatformArtifactContext(_ context.Context, id s
 
 func TestMaterializerPreservesTrustedAppVersionBinding(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	want := platformconfig.AppVersionPublication{
-		TenantID: "tenant", AppID: "application", Revision: 3, BusinessDigest: digest,
-		Predecessor: model.PlatformPublicationPrecondition{ArtifactID: "set", ReleaseID: "previous", ContentHash: digest, FencingToken: 7},
-		LKGID:       "lkg", LKGEvidence: digest, ValidUntil: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
-	}
+	want := platformconfig.AppVersionPublication{TenantID: "tenant", AppID: "application", Revision: 3, BusinessDigest: digest, Predecessor: model.PlatformPublicationPrecondition{ArtifactID: "set", ReleaseID: "previous", ContentHash: digest, FencingToken: 7}, LKGID: "lkg", LKGEvidence: digest, ValidUntil: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}
 	encoded, err := want.Encode()
 	testkit.NoErr(t, err)
 	compiled := platformconfig.CompileResult{
@@ -73,8 +69,7 @@ func TestMaterializerPreservesTrustedAppVersionBinding(t *testing.T) {
 			}
 			value := compiled
 			value.ReleaseSet.Scope = tc.scope
-			got, err := m.Persist(t.Context(), value, tc.principal, &store.PlatformProducerInputs{},
-				Source{PolicyReleaseID: "policy", SourceDigest: digest, AppVersion: tc.binding})
+			got, err := m.Persist(t.Context(), value, tc.principal, &store.PlatformProducerInputs{}, Source{PolicyReleaseID: "policy", SourceDigest: digest, AppVersion: tc.binding})
 			if tc.wantConflict {
 				if _, written := artifacts[model.PlatformArtifactKindReleaseSet]; !errors.Is(err, store.ErrConflict) || written {
 					t.Fatalf("invalid authority persisted a parent: err=%v written=%v", err, written)

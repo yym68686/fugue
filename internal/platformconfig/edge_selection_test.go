@@ -82,16 +82,9 @@ func edgeSelectionFixture() CompileRequest {
 		SchemaVersion: edgetopology.SchemaVersion,
 		Cells:         []edgetopology.AuthorityCell{{ID: "cell-a", LegacyGroupID: "edge-group-a"}, {ID: "cell-b", LegacyGroupID: "edge-group-b"}},
 		Pools:         []edgetopology.ServingPool{{ID: "pool-public"}},
-		Edges: []edgetopology.Edge{
-			{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}, Labels: map[string]string{"country": "de"}},
-			{ID: "edge-b", AuthorityCellID: "cell-b", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-b"}, Labels: map[string]string{"country": "us"}},
-		},
+		Edges:         []edgetopology.Edge{{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}, Labels: map[string]string{"country": "de"}}, {ID: "edge-b", AuthorityCellID: "cell-b", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-b"}, Labels: map[string]string{"country": "us"}}},
 	}
-	r.Policy.EdgeSelectionConstraints = []EdgeSelectionConstraint{{
-		TenantID: "tenant-a", Hostname: "app.example.test", AllowedPoolIDs: []string{"pool-public"},
-		RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 2,
-		MinDistinctCells: 2, MinDistinctDomains: map[string]int{"host": 2}, FactMaxAgeSeconds: 60,
-	}}
+	r.Policy.EdgeSelectionConstraints = []EdgeSelectionConstraint{{TenantID: "tenant-a", Hostname: "app.example.test", AllowedPoolIDs: []string{"pool-public"}, RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 2, MinDistinctCells: 2, MinDistinctDomains: map[string]int{"host": 2}, FactMaxAgeSeconds: 60}}
 	r.Intent.Routes = append(r.Intent.Routes, RouteIntent{Hostname: "app.example.test", PathPrefix: "/api", AppID: "app-a", TenantID: "tenant-a", UpstreamURL: "http://origin:8080", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled})
 	rebindPlacement(&r)
 	return r
@@ -110,14 +103,10 @@ func TestEdgeSelectionGrantsBindEveryPathToEachCell(t *testing.T) {
 	mustNoErr(t, err)
 	for _, cell := range r.Intent.EdgeTopology.Cells {
 		digests := grants[0].RequiredRouteDigestsByCell[cell.ID]
-		if len(digests) != 2 {
-			t.Fatalf("cell %s lost a route path: %+v", cell.ID, digests)
-		}
+		testkit.Requiref(t, len(digests) == 2, "cell %s lost a route path: %+v", cell.ID, digests)
 		for _, route := range projected.Routes {
 			digest, err := routeproof.Digest(routebinding.FromIntent(route, cell.ServingGroupID()))
-			if err != nil || !slices.Contains(digests, digest) {
-				t.Fatalf("cell %s proof differs from executor: %v", cell.ID, err)
-			}
+			testkit.Requiref(t, !(err != nil || !slices.Contains(digests, digest)), "cell %s proof differs from executor: %v", cell.ID, err)
 		}
 	}
 	testkit.Require(t, !slices.Equal(grants[0].RequiredRouteDigestsByCell["cell-a"], grants[0].RequiredRouteDigestsByCell["cell-b"]), "serving group was omitted from route proofs")

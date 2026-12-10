@@ -11,10 +11,7 @@ import (
 
 func TestEvidenceRedactionRespectsAudienceWithoutChangingStoredPayload(t *testing.T) {
 	const fixture = "fixture-value"
-	items := []model.OperationEvidence{{
-		Summary: "Authorization: Bearer " + fixture,
-		Payload: map[string]any{"builder_diagnostics": map[string]any{"worker": "fixture-worker", "token": fixture}, "env": map[string]string{"DATABASE_URL": fixture}, "attempt": 9007199254740993},
-	}}
+	items := []model.OperationEvidence{{Summary: "Authorization: Bearer " + fixture, Payload: map[string]any{"builder_diagnostics": map[string]any{"worker": "fixture-worker", "token": fixture}, "env": map[string]string{"DATABASE_URL": fixture}, "attempt": 9007199254740993}}}
 	tenant := RedactEvidence(items, true, false)[0]
 	admin := RedactEvidence(items, true, true)[0]
 	timeline := RedactTimeline([]model.OperationTimelineEntry{{Payload: items[0].Payload}}, true)[0]
@@ -34,6 +31,5 @@ func TestMalformedDebugBundleUsesOnlySafeOperationProjection(t *testing.T) {
 		return model.Operation{ID: op.ID, ErrorMessage: RedactDiagnosticString(op.ErrorMessage)}
 	}
 	bundle := RedactDebugBundle(model.OperationDebugBundle{Operation: model.Operation{ID: "op", ErrorMessage: "PASSWORD=fixture-value"}, Metadata: map[string]any{"invalid": make(chan struct{})}, Evidence: []model.OperationEvidence{{Message: "fixture-value"}}}, project)
-	testkit.Requiref(t, !(bundle.Operation.ID != "op" || bundle.Operation.ErrorMessage != "PASSWORD="+RedactedSecretValue ||
-		bundle.Metadata != nil || len(bundle.Evidence) != 0), "malformed bundle bypassed fallback projection: %+v", bundle)
+	testkit.Requiref(t, !(bundle.Operation.ID != "op" || bundle.Operation.ErrorMessage != "PASSWORD="+RedactedSecretValue || bundle.Metadata != nil || len(bundle.Evidence) != 0), "malformed bundle bypassed fallback projection: %+v", bundle)
 }

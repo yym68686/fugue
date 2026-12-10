@@ -23,8 +23,7 @@ func physicalQueryFixture() CompileRequest {
 	fact.ScopedCandidates = nil
 	fact.RankingVersion = model.DNSPhysicalSelectionVersion
 	digest := "sha256:" + strings.Repeat("a", 64)
-	fact.PhysicalSelection = &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion, PrimaryEdgeID: "edge-b", OrderedEdgeIDs: []string{"edge-b", "edge-a"},
-		EvidenceDigest: digest, DNSReceiptID: "actual-answer-1", LoadedDigest: digest, PolicyDigest: digest, Scope: "global", CapturedAt: fact.ObservedAt}
+	fact.PhysicalSelection = &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion, PrimaryEdgeID: "edge-b", OrderedEdgeIDs: []string{"edge-b", "edge-a"}, EvidenceDigest: digest, DNSReceiptID: "actual-answer-1", LoadedDigest: digest, PolicyDigest: digest, Scope: "global", CapturedAt: fact.ObservedAt}
 	rebindPlacement(&request)
 	return request
 }

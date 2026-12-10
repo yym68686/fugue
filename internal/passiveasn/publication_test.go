@@ -18,12 +18,7 @@ func TestPassiveASNObservationAssignmentAndExploration(t *testing.T) {
 	b := edgequality.PassiveEndpoint{EdgeID: "b", GroupID: "g2", Address: "9.9.9.9"}
 	c := edgequality.PassiveEndpoint{EdgeID: "c", GroupID: "g3", Address: "1.1.1.1"}
 	d := edgequality.PassiveEndpoint{EdgeID: "d", GroupID: "g4", Address: "8.8.4.4"}
-	p := Publication{
-		Mode: "active", DNSArtifactID: "artifact", DNSDigest: "digest", ReleaseSetID: "release", ConsumerSetID: "set",
-		FencingToken: 1, NodeID: "authority", ObservedAt: now, ExpiresAt: now.Add(PublicationTTL),
-		ResolverSourceAt: now.Add(-time.Hour), Resolvers: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")},
-		Bindings: []Binding{{prefix, 64496}}, Pairs: []edgequality.PassiveASNComparison{{ASN: 64496, Family: 4, Left: a, Right: b, Preferred: "a", ObservedAt: now.Add(-7 * 24 * time.Hour), SharedWindows: 3, LeftWinWindows: 3, Prefixes: []netip.Prefix{prefix}}},
-	}
+	p := Publication{Mode: "active", DNSArtifactID: "artifact", DNSDigest: "digest", ReleaseSetID: "release", ConsumerSetID: "set", FencingToken: 1, NodeID: "authority", ObservedAt: now, ExpiresAt: now.Add(PublicationTTL), ResolverSourceAt: now.Add(-time.Hour), Resolvers: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}, Bindings: []Binding{{prefix, 64496}}, Pairs: []edgequality.PassiveASNComparison{{ASN: 64496, Family: 4, Left: a, Right: b, Preferred: "a", ObservedAt: now.Add(-7 * 24 * time.Hour), SharedWindows: 3, LeftWinWindows: 3, Prefixes: []netip.Prefix{prefix}}}}
 	assignment := model.PlatformConsumerAssignment{ArtifactID: p.DNSArtifactID, ContentHash: p.DNSDigest, ReleaseSetID: p.ReleaseSetID, ExpectedConsumerSetID: p.ConsumerSetID, FencingToken: p.FencingToken}
 	keys := bundleauth.NewKeyring("observation-key", "key-id", "", "", nil)
 	artifact := testkit.Must(Sign(p, keys))(t)

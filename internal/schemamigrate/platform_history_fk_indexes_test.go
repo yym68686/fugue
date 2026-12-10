@@ -20,8 +20,7 @@ func TestPlatformHistoryFKIndexesPostgres(t *testing.T) {
 		t.Skip("set FUGUE_HISTORY_FK_INDEX_TEST_DATABASE_URL to a disposable loopback database")
 	}
 	u, err := url.Parse(dsn)
-	testkit.Require(t, !(err != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" ||
-		!strings.HasPrefix(u.Path, "/fugue_test_history_fk_index")), "requires a disposable loopback fugue_test_history_fk_index database")
+	testkit.Require(t, !(err != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test_history_fk_index")), "requires a disposable loopback fugue_test_history_fk_index database")
 	db, err := sql.Open("pgx", dsn)
 	testkit.NoErr(t, err)
 	defer db.Close()

@@ -18,10 +18,7 @@ func placementFixture(t *testing.T) (Policy, platformconfig.PolicySnapshot, Stat
 	previous := edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion,
 		Cells: []edgetopology.AuthorityCell{{ID: "cell-a", LegacyGroupID: "edge-group-first"}, {ID: "cell-b", LegacyGroupID: "edge-group-second"}},
 		Pools: []edgetopology.ServingPool{{ID: "pool-public"}},
-		Edges: []edgetopology.Edge{
-			{ID: "node-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a", "provider": "provider-a"}, Labels: map[string]string{"country": "us"}},
-			{ID: "node-b", AuthorityCellID: "cell-b", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-b", "provider": "provider-b"}, Labels: map[string]string{"country": "us"}},
-		}}
+		Edges: []edgetopology.Edge{{ID: "node-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a", "provider": "provider-a"}, Labels: map[string]string{"country": "us"}}, {ID: "node-b", AuthorityCellID: "cell-b", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-b", "provider": "provider-b"}, Labels: map[string]string{"country": "us"}}}}
 	next := previous.Clone()
 	for i := range next.Cells {
 		next.Cells[i].LegacyGroupID = ""

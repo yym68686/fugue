@@ -18,17 +18,10 @@ func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing
 		return &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture", RepoBranch: "main", CommitSHA: commit, ComposeService: service}
 	}
 	web := model.App{ID: "web", TenantID: "tenant", ProjectID: "project", Source: source("web", "old")}
-	api := model.App{ID: "api", TenantID: "tenant", ProjectID: "project", Source: source("api", "old"),
-		Spec:   model.AppSpec{Replicas: 1, ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, Readiness: &model.AppExecReadiness{Command: []string{"true"}}}},
-		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1, CurrentReleaseReadyAt: &now}}
-	op := model.Operation{ID: "deploy", AppID: web.ID, Type: model.OperationTypeDeploy,
-		RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now,
-		DesiredSource: source("web", "target"), DesiredSpec: &model.AppSpec{ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"api": api.ID}, HealthyServices: []string{"api"}}},
-	}
+	api := model.App{ID: "api", TenantID: "tenant", ProjectID: "project", Source: source("api", "old"), Spec: model.AppSpec{Replicas: 1, ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, Readiness: &model.AppExecReadiness{Command: []string{"true"}}}}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1, CurrentReleaseReadyAt: &now}}
+	op := model.Operation{ID: "deploy", AppID: web.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now, DesiredSource: source("web", "target"), DesiredSpec: &model.AppSpec{ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"api": api.ID}, HealthyServices: []string{"api"}}}}
 	claim := func(at time.Time, pending ...model.Operation) (bool, string) {
-		return pendingOperationReadyForClaim(op, web, true, map[string][]model.Operation{api.ID: pending},
-			map[string]map[string]model.App{web.ProjectID: {"api": {ID: "another-app-with-the-same-service-name"}}},
-			map[string]model.App{api.ID: api}, at)
+		return pendingOperationReadyForClaim(op, web, true, map[string][]model.Operation{api.ID: pending}, map[string]map[string]model.App{web.ProjectID: {"api": {ID: "another-app-with-the-same-service-name"}}}, map[string]model.App{api.ID: api}, at)
 	}
 	if ready, reason := claim(now); ready || reason != "" {
 		t.Fatalf("old healthy release should wait, got %v %q", ready, reason)
@@ -149,16 +142,12 @@ func TestClaimRefreshesAfterConcurrentTransitionAndIsolatesLanes(t *testing.T) {
 }
 
 func TestClaimCombinesDependencyAndDeletionRulesWithQueueWrites(t *testing.T) {
-	r := &testRepository{
-		ops:  []model.Operation{pending("obsolete", "removed", model.OperationTypeDeploy), pending("blocked", "compose", model.OperationTypeDeploy), pending("delete", "removed", model.OperationTypeDelete)},
-		apps: []model.App{{ID: "compose", ProjectID: "same", Source: &model.AppSource{ComposeService: "web", ComposeDependsOn: []string{"db"}}}, {ID: "database", ProjectID: "other", Source: &model.AppSource{ComposeService: "db"}}},
-	}
+	r := &testRepository{ops: []model.Operation{pending("obsolete", "removed", model.OperationTypeDeploy), pending("blocked", "compose", model.OperationTypeDeploy), pending("delete", "removed", model.OperationTypeDelete)}, apps: []model.App{{ID: "compose", ProjectID: "same", Source: &model.AppSource{ComposeService: "web", ComposeDependsOn: []string{"db"}}}, {ID: "database", ProjectID: "other", Source: &model.AppSource{ComposeService: "db"}}}}
 	var q Queue
 	var kinds []EventKind
 	claimed, found, err := q.Claim(r, ForegroundActivate, nil, func(e Event) { kinds = append(kinds, e.Kind) })
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != "delete"), "claim = %q, %v, %v", claimed.ID, found, err)
-	testkit.Requiref(t, !(!slices.Equal(r.writes, []string{"cancel:obsolete", "fail:blocked", "claim:delete"}) ||
-		!slices.Equal(kinds, []EventKind{Blocking, Failed, Claimed})), "writes=%v, events=%v", r.writes, kinds)
+	testkit.Requiref(t, !(!slices.Equal(r.writes, []string{"cancel:obsolete", "fail:blocked", "claim:delete"}) || !slices.Equal(kinds, []EventKind{Blocking, Failed, Claimed})), "writes=%v, events=%v", r.writes, kinds)
 }
 
 func TestComposeHealthyDependencyRequiresCompletedReadinessDeployment(t *testing.T) {

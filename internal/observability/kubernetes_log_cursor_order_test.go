@@ -40,11 +40,7 @@ func TestCursorBoundaryContainsOnlyItsTimestamp(t *testing.T) {
 	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: 10, KubernetesLogMaxLinesPerCycle: 10, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
-	target := kubernetesLogTarget{pod: corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod-a", UID: types.UID("uid-a")},
-		Spec:       corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{Name: "app"}}},
-		Status:     corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://container-a"}}},
-	}, container: "app"}
+	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod-a", UID: types.UID("uid-a")}, Spec: corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{Name: "app"}}}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://container-a"}}}}, container: "app"}
 	poll := func() {
 		var budget atomic.Int64
 		budget.Store(10)

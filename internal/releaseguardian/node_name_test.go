@@ -34,30 +34,16 @@ func TestAuthorityWitnessesUseKubernetesNodeNames(t *testing.T) {
 			candidate, before, now := candidateCanaryFixture(t)
 			cohort := candidateWorkerCohortFixture(t, candidate)
 			cohort.Instances[0].NodeName = test.name
-			witness := AuthorityBaselineNodeWitness{
-				NodeName: test.name, FrontPodUID: "front-pod-uid", FrontResourceVersion: "10",
-				WorkerPodUID: "worker-pod-uid", WorkerResourceVersion: "11", ActivationGeneration: 1,
-				BundleGeneration: "serving.p1.r0", ServingGeneration: "serving.p1.r0",
-				WorkerSourceSHA: testSHA, WorkerImageDigest: testDigest,
-			}
+			witness := AuthorityBaselineNodeWitness{NodeName: test.name, FrontPodUID: "front-pod-uid", FrontResourceVersion: "10", WorkerPodUID: "worker-pod-uid", WorkerResourceVersion: "11", ActivationGeneration: 1, BundleGeneration: "serving.p1.r0", ServingGeneration: "serving.p1.r0", WorkerSourceSHA: testSHA, WorkerImageDigest: testDigest}
 			before.BaselineReceiptDigest = testDigest
 			after := before
 			after.CurrentRecordDigest, after.CurrentWorkerSlot, after.AuthorityEpoch = otherDigest, AuthoritySlotB, before.AuthorityEpoch+1
 			after.CurrentFrontGeneration, after.CurrentBundleGeneration = witness.ActivationGeneration, witness.BundleGeneration
 			after.CurrentWorkerSourceSHA, after.CurrentWorkerImageDigest = witness.WorkerSourceSHA, witness.WorkerImageDigest
 			candidate.State, candidate.CanaryResultDigest = CandidateAuthorityVerified, testDigest
-			baseline := AuthorityBaselineReceipt{
-				GroupID: before.GroupID, BeforeRecordDigest: before.CurrentRecordDigest, BeforeWorkerSlot: before.CurrentWorkerSlot,
-				BeforeAuthorityEpoch: before.AuthorityEpoch, RecordDigest: after.CurrentRecordDigest,
-				WorkerSlot: after.CurrentWorkerSlot, AuthorityEpoch: after.AuthorityEpoch,
-				Nodes: []AuthorityBaselineNodeWitness{witness}, ObservedAt: now.Format(time.RFC3339Nano),
-			}
+			baseline := AuthorityBaselineReceipt{GroupID: before.GroupID, BeforeRecordDigest: before.CurrentRecordDigest, BeforeWorkerSlot: before.CurrentWorkerSlot, BeforeAuthorityEpoch: before.AuthorityEpoch, RecordDigest: after.CurrentRecordDigest, WorkerSlot: after.CurrentWorkerSlot, AuthorityEpoch: after.AuthorityEpoch, Nodes: []AuthorityBaselineNodeWitness{witness}, ObservedAt: now.Format(time.RFC3339Nano)}
 			normalization := AuthorityNormalizationReceipt{GroupID: before.GroupID, BaselineReceiptDigest: testDigest, Before: before, After: after, Nodes: []AuthorityBaselineNodeWitness{witness}, ObservedAt: baseline.ObservedAt}
-			journal := AuthorityTransitionJournal{
-				GroupID: before.GroupID, Phase: AuthorityTransitionPrepared, CurrentUID: "authority-uid", CurrentRV: "12",
-				Before: before, Candidate: candidate, CanaryResultDigest: candidate.CanaryResultDigest,
-				PreviousNodes: []AuthorityBaselineNodeWitness{witness}, CreatedAt: baseline.ObservedAt,
-			}
+			journal := AuthorityTransitionJournal{GroupID: before.GroupID, Phase: AuthorityTransitionPrepared, CurrentUID: "authority-uid", CurrentRV: "12", Before: before, Candidate: candidate, CanaryResultDigest: candidate.CanaryResultDigest, PreviousNodes: []AuthorityBaselineNodeWitness{witness}, CreatedAt: baseline.ObservedAt}
 			for kind, verify := range map[string]func() error{
 				"cohort": func() error {
 					value, err := cohort.Seal()

@@ -16,8 +16,7 @@ import (
 func TestFixedNodeWorkerIsolatedDaemonSetScope(t *testing.T) {
 	j := edgegroupfront.NodeWorkerJournal{FixedTransport: true, FixedRotation: true, Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "node-a"}, Candidate: edgegroupfront.ActivationRepairRelease{Slot: "a"}}
 	r := declarativerelease.PlanRelease{ComponentID: "edge-worker-fixture", Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "worker-a", Namespace: "test", Container: "edge", RolloutMode: "on-delete"}}
-	testkit.Require(t, !(!fixedWorkerReleaseScope(r, j, "worker-a", "test", true) || fixedWorkerReleaseScope(r, j, "different-worker", "test", true) ||
-		fixedWorkerReleaseScope(r, j, "worker-a", "foreign", true)), "isolated release was not bound to its exact controller")
+	testkit.Require(t, !(!fixedWorkerReleaseScope(r, j, "worker-a", "test", true) || fixedWorkerReleaseScope(r, j, "different-worker", "test", true) || fixedWorkerReleaseScope(r, j, "worker-a", "foreign", true)), "isolated release was not bound to its exact controller")
 	legacy := j
 	legacy.FixedRotation = false
 	testkit.Require(t, !fixedWorkerReleaseScope(r, legacy, "worker-a", "test", true), "legacy fixed Front accepted an independently rotated release")
@@ -28,14 +27,10 @@ func TestFixedNodeWorkerIsolatedDaemonSetScope(t *testing.T) {
 	testkit.Require(t, !fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true), "nonfixed candidate accepted a fixed workload receipt")
 	group := r
 	group.Transition = &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: j.Recipient.Group}}
-	testkit.Require(t, !(!fixedWorkerReleaseScope(group, j, "worker-a", "test", false) ||
-		fixedWorkerReleaseScope(group, j, "worker-a", "test", true)), "a different component must not use a group receipt to claim a fixed Worker")
+	testkit.Require(t, !(!fixedWorkerReleaseScope(group, j, "worker-a", "test", false) || fixedWorkerReleaseScope(group, j, "worker-a", "test", true)), "a different component must not use a group receipt to claim a fixed Worker")
 	template := corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"fugue.io/edge-node": j.Recipient.Node, "fugue.io/edge-group-id": j.Recipient.Group, "fugue.io/edge-slot": "a"}},
-		Spec: corev1.PodSpec{NodeSelector: map[string]string{"kubernetes.io/hostname": j.Recipient.Node},
-			Affinity: &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
-				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{j.Recipient.Node}}}}},
-			}}}},
+		Spec:       corev1.PodSpec{NodeSelector: map[string]string{"kubernetes.io/hostname": j.Recipient.Node}, Affinity: &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{j.Recipient.Node}}}}}}}}},
 	}
 	testkit.Require(t, fixedWorkerNodeTemplate(template, j), "pinned node template rejected")
 	for _, change := range []func(*corev1.PodTemplateSpec){
@@ -67,9 +62,7 @@ func TestFixedNodeWorkerRevisionAcceptsNumericHashWithExactOwnership(t *testing.
 	for _, invalid := range []string{"", "../old-worker", "57B9C47F56"} {
 		testkit.WantErrf(t, testkit.Err(store.readFixedNodeWorkerRevision(ctx, invalid, &owner)), "invalid revision hash accepted: %q", invalid)
 	}
-	if len(client.Actions()) != 1 {
-		t.Fatalf("invalid hashes reached the Kubernetes client: %v", client.Actions())
-	}
+	testkit.Requiref(t, len(client.Actions()) == 1, "invalid hashes reached the Kubernetes client: %v", client.Actions())
 	owner.UID = "replacement-controller-uid"
 	testkit.WantErr(t, testkit.Err(store.readFixedNodeWorkerRevision(ctx, hash, &owner)), "revision from a different DaemonSet incarnation accepted")
 }

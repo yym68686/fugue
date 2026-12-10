@@ -65,26 +65,7 @@ func TestBuildManagedAppStateObjectsEncodesDesiredState(t *testing.T) {
 }
 
 func TestBuildManagedAppObjectOmitsInjectedFugueEnvFromSnapshot(t *testing.T) {
-	app := model.App{
-		ID:        "app_demo_123",
-		TenantID:  "tenant_demo",
-		ProjectID: "project_demo",
-		Name:      "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Env: map[string]string{
-				"APP_ENV":                      "prod",
-				"FUGUE_TOKEN":                  "injected-token",
-				"FUGUE_PROJECT_ID":             "project_demo",
-				"FUGUE_OBSERVABILITY_ENDPOINT": "http://telemetry-agent:7834",
-				"OTEL_EXPORTER_OTLP_ENDPOINT":  "http://telemetry-agent:7834",
-				"FUGUE_ONLY":                   "user-defined",
-			},
-		},
-	}
+	app := model.App{ID: "app_demo_123", TenantID: "tenant_demo", ProjectID: "project_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"APP_ENV": "prod", "FUGUE_TOKEN": "injected-token", "FUGUE_PROJECT_ID": "project_demo", "FUGUE_OBSERVABILITY_ENDPOINT": "http://telemetry-agent:7834", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://telemetry-agent:7834", "FUGUE_ONLY": "user-defined"}}}
 	managed := testkit.Must(ManagedAppObjectFromMap(BuildManagedAppObject(app, SchedulingConstraints{})))(t)
 	env := managed.Spec.AppSpec.Env
 	if got := env["APP_ENV"]; got != "prod" {
@@ -146,23 +127,13 @@ func TestRuntimeServiceNamesUseDNS1035Labels(t *testing.T) {
 }
 
 func TestManagedAppRoundTripPreservesSourceForComposeAliases(t *testing.T) {
-	app := model.App{
-		ID:        "app_demo_123",
-		TenantID:  "tenant_demo",
-		ProjectID: "project_demo",
-		Name:      "demo-mongodb",
-		Source:    &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "mongo:7.0", ComposeService: "mongodb"},
-		Spec:      model.AppSpec{Image: "ghcr.io/example/mongo:latest", Ports: []int{27017}, Replicas: 1, RuntimeID: "runtime_demo", RolloutIntent: model.AppRolloutIntentOnlineResourceUpdate},
-		Route:     &model.AppRoute{Hostname: "mongo.example.com", PublicURL: "https://mongo.example.com", BaseDomain: "example.com", ServicePort: 27017},
-	}
+	app := model.App{ID: "app_demo_123", TenantID: "tenant_demo", ProjectID: "project_demo", Name: "demo-mongodb", Source: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "mongo:7.0", ComposeService: "mongodb"}, Spec: model.AppSpec{Image: "ghcr.io/example/mongo:latest", Ports: []int{27017}, Replicas: 1, RuntimeID: "runtime_demo", RolloutIntent: model.AppRolloutIntentOnlineResourceUpdate}, Route: &model.AppRoute{Hostname: "mongo.example.com", PublicURL: "https://mongo.example.com", BaseDomain: "example.com", ServicePort: 27017}}
 	managedMap := BuildManagedAppObject(app, SchedulingConstraints{})
 	managed := testkit.Must(ManagedAppObjectFromMap(managedMap))(t)
 	roundTrip := AppFromManagedApp(managed)
 	testkit.Require(t, roundTrip.Source != nil, "expected source to survive managed app round-trip")
 	testkit.Requiref(t, roundTrip.Source.ComposeService == "mongodb", "expected compose service mongodb, got %q", roundTrip.Source.ComposeService)
-	if roundTrip.Route == nil || roundTrip.Route.PublicURL != "https://mongo.example.com" {
-		t.Fatalf("expected route to survive managed app round-trip, got %+v", roundTrip.Route)
-	}
+	testkit.Requiref(t, !(roundTrip.Route == nil || roundTrip.Route.PublicURL != "https://mongo.example.com"), "expected route to survive managed app round-trip, got %+v", roundTrip.Route)
 	if got := roundTrip.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineResourceUpdate {
 		t.Fatalf("expected rollout intent to survive managed app round-trip, got %q", got)
 	}
@@ -207,44 +178,12 @@ func TestOverlayAppStatusFromManagedAppOverlaysRuntimeTimestamps(t *testing.T) {
 	releaseReadyAt := releaseStartedAt.Add(2 * time.Minute)
 	serviceStartedAt := releaseStartedAt.Add(30 * time.Second)
 	serviceReadyAt := releaseReadyAt
-	app := model.App{
-		TenantID:        "tenant_demo",
-		Name:            "demo",
-		Spec:            model.AppSpec{RuntimeID: "runtime_demo", Replicas: 1},
-		Status:          model.AppStatus{Phase: "deployed", CurrentRuntimeID: "runtime_demo", CurrentReplicas: 1},
-		BackingServices: []model.BackingService{{ID: "service_demo"}},
-	}
-	updated := OverlayAppStatusFromManagedApp(app, ManagedAppObject{
-		Status: ManagedAppStatus{
-			Phase:                   ManagedAppPhaseReady,
-			ReadyReplicas:           1,
-			CurrentReleaseStartedAt: releaseStartedAt.Format(time.RFC3339Nano),
-			CurrentReleaseReadyAt:   releaseReadyAt.Format(time.RFC3339Nano),
-			BackingServices: []ManagedBackingServiceStatus{
-				{
-					ServiceID:               "service_demo",
-					Phase:                   model.ManagedPostgresRuntimePhaseSuspended,
-					Message:                 "cluster hibernated",
-					ReadyInstances:          0,
-					DesiredInstances:        1,
-					CurrentRuntimeStartedAt: serviceStartedAt.Format(time.RFC3339Nano),
-					CurrentRuntimeReadyAt:   serviceReadyAt.Format(time.RFC3339Nano),
-				},
-			},
-		},
-	})
-	if updated.Status.CurrentReleaseStartedAt == nil || !updated.Status.CurrentReleaseStartedAt.Equal(releaseStartedAt) {
-		t.Fatalf("expected release started at %s, got %#v", releaseStartedAt.Format(time.RFC3339Nano), updated.Status.CurrentReleaseStartedAt)
-	}
-	if updated.Status.CurrentReleaseReadyAt == nil || !updated.Status.CurrentReleaseReadyAt.Equal(releaseReadyAt) {
-		t.Fatalf("expected release ready at %s, got %#v", releaseReadyAt.Format(time.RFC3339Nano), updated.Status.CurrentReleaseReadyAt)
-	}
-	if updated.BackingServices[0].CurrentRuntimeStartedAt == nil || !updated.BackingServices[0].CurrentRuntimeStartedAt.Equal(serviceStartedAt) {
-		t.Fatalf("expected service started at %s, got %#v", serviceStartedAt.Format(time.RFC3339Nano), updated.BackingServices[0].CurrentRuntimeStartedAt)
-	}
-	if updated.BackingServices[0].CurrentRuntimeReadyAt == nil || !updated.BackingServices[0].CurrentRuntimeReadyAt.Equal(serviceReadyAt) {
-		t.Fatalf("expected service ready at %s, got %#v", serviceReadyAt.Format(time.RFC3339Nano), updated.BackingServices[0].CurrentRuntimeReadyAt)
-	}
+	app := model.App{TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{RuntimeID: "runtime_demo", Replicas: 1}, Status: model.AppStatus{Phase: "deployed", CurrentRuntimeID: "runtime_demo", CurrentReplicas: 1}, BackingServices: []model.BackingService{{ID: "service_demo"}}}
+	updated := OverlayAppStatusFromManagedApp(app, ManagedAppObject{Status: ManagedAppStatus{Phase: ManagedAppPhaseReady, ReadyReplicas: 1, CurrentReleaseStartedAt: releaseStartedAt.Format(time.RFC3339Nano), CurrentReleaseReadyAt: releaseReadyAt.Format(time.RFC3339Nano), BackingServices: []ManagedBackingServiceStatus{{ServiceID: "service_demo", Phase: model.ManagedPostgresRuntimePhaseSuspended, Message: "cluster hibernated", ReadyInstances: 0, DesiredInstances: 1, CurrentRuntimeStartedAt: serviceStartedAt.Format(time.RFC3339Nano), CurrentRuntimeReadyAt: serviceReadyAt.Format(time.RFC3339Nano)}}}})
+	testkit.Requiref(t, !(updated.Status.CurrentReleaseStartedAt == nil || !updated.Status.CurrentReleaseStartedAt.Equal(releaseStartedAt)), "expected release started at %s, got %#v", releaseStartedAt.Format(time.RFC3339Nano), updated.Status.CurrentReleaseStartedAt)
+	testkit.Requiref(t, !(updated.Status.CurrentReleaseReadyAt == nil || !updated.Status.CurrentReleaseReadyAt.Equal(releaseReadyAt)), "expected release ready at %s, got %#v", releaseReadyAt.Format(time.RFC3339Nano), updated.Status.CurrentReleaseReadyAt)
+	testkit.Requiref(t, !(updated.BackingServices[0].CurrentRuntimeStartedAt == nil || !updated.BackingServices[0].CurrentRuntimeStartedAt.Equal(serviceStartedAt)), "expected service started at %s, got %#v", serviceStartedAt.Format(time.RFC3339Nano), updated.BackingServices[0].CurrentRuntimeStartedAt)
+	testkit.Requiref(t, !(updated.BackingServices[0].CurrentRuntimeReadyAt == nil || !updated.BackingServices[0].CurrentRuntimeReadyAt.Equal(serviceReadyAt)), "expected service ready at %s, got %#v", serviceReadyAt.Format(time.RFC3339Nano), updated.BackingServices[0].CurrentRuntimeReadyAt)
 	testkit.Require(t, updated.BackingServices[0].RuntimeStatus != nil, "expected observed backing service runtime status")
 	if got := updated.BackingServices[0].RuntimeStatus.Phase; got != model.ManagedPostgresRuntimePhaseSuspended {
 		t.Fatalf("expected suspended runtime phase, got %q", got)

@@ -144,10 +144,7 @@ func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {
 		testkit.NoErr(t, conn.QueryRowContext(ctx, "SELECT fugue_workspace_maintenance.finish_transfer_expiry_v1($1,$2,$3,$4,$5,NULL)", id, version, token, status, message).Scan(&accepted))
 		return accepted
 	}
-	testkit.Require(t, !(finish(job.ID, job.UpdatedAt.Add(-time.Microsecond), job.Token, "succeeded", "") ||
-		finish(job.ID, job.UpdatedAt, "00000000-0000-0000-0000-000000000000", "succeeded", "") ||
-		finish(backup, job.UpdatedAt, job.Token, "succeeded", "") ||
-		!finish(job.ID, job.UpdatedAt, job.Token, "retrying", "provider unavailable")), "retry did not honor the exact claim or crossed the workspace boundary")
+	testkit.Require(t, !(finish(job.ID, job.UpdatedAt.Add(-time.Microsecond), job.Token, "succeeded", "") || finish(job.ID, job.UpdatedAt, "00000000-0000-0000-0000-000000000000", "succeeded", "") || finish(backup, job.UpdatedAt, job.Token, "succeeded", "") || !finish(job.ID, job.UpdatedAt, job.Token, "retrying", "provider unavailable")), "retry did not honor the exact claim or crossed the workspace boundary")
 	if got := claim(); got.ID != "" {
 		t.Fatal("replacement ignored a live retry deadline")
 	}

@@ -84,8 +84,7 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	if err := activate(); !errors.Is(err, receiverAPI.updateErr) {
 		t.Fatalf("unexpected receiver CAS result: %v", err)
 	}
-	testkit.Require(t, !(parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" ||
-		receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != ""), "partial commit did not fence predecessor while keeping receiver inactive")
+	testkit.Require(t, !(parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" || receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != ""), "partial commit did not fence predecessor while keeping receiver inactive")
 	if _, allowed, err := receiver.acquire(ctx, now); err != nil || allowed {
 		t.Fatalf("only prepared receiver may not collect: allowed=%t err=%v", allowed, err)
 	}
@@ -117,8 +116,7 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	}
 	node.UID = binding.NodeUID
 	received, allowed, err := receiver.acquire(ctx, now)
-	testkit.Requiref(t, !(err != nil || !allowed || !reflect.DeepEqual(received.Sources, oldState.Sources) ||
-		received.ReplayFloor != oldState.ReplayFloor || !reflect.DeepEqual(received.ReplayFilter, oldState.ReplayFilter)), "activated receiver changed its exact or compacted progress: allowed=%t err=%v", allowed, err)
+	testkit.Requiref(t, !(err != nil || !allowed || !reflect.DeepEqual(received.Sources, oldState.Sources) || received.ReplayFloor != oldState.ReplayFloor || !reflect.DeepEqual(received.ReplayFilter, oldState.ReplayFilter)), "activated receiver changed its exact or compacted progress: allowed=%t err=%v", allowed, err)
 	mustNoErr(t, p.save(ctx, got, now, true))
 	mustNoErr(t, receiver.save(ctx, received, now, true))
 	if err := receiver.cancelPreparedCohort(ctx, predecessor, uid, binding); err == nil || parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" {
@@ -189,9 +187,7 @@ func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing
 	p := checkpointStore(t, parent)
 	p.directory = predecessor.directory
 	state, allowed, err := p.acquire(ctx, now)
-	testkit.Requiref(t, !(err != nil || !allowed || len(state.Cohorts) != 0 || state.Version != 2 ||
-		!reflect.DeepEqual(state.Sources, original.Sources) || state.ReplayFloor != original.ReplayFloor ||
-		!reflect.DeepEqual(state.ReplayFilter, original.ReplayFilter)), "predecessor did not recover its durable progress: allowed=%t err=%v", allowed, err)
+	testkit.Requiref(t, !(err != nil || !allowed || len(state.Cohorts) != 0 || state.Version != 2 || !reflect.DeepEqual(state.Sources, original.Sources) || state.ReplayFloor != original.ReplayFloor || !reflect.DeepEqual(state.ReplayFilter, original.ReplayFilter)), "predecessor did not recover its durable progress: allowed=%t err=%v", allowed, err)
 }
 
 func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T) {
@@ -250,8 +246,7 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 		t.Fatalf("grant retry was not an exact readback: %v", err)
 	}
 	got, allowed, err := receiver.acquire(ctx, now)
-	testkit.Requiref(t, !(err != nil || !allowed || !reflect.DeepEqual(got.Sources, original.Sources) || got.ReplayFloor != original.ReplayFloor ||
-		!reflect.DeepEqual(got.ReplayFilter, original.ReplayFilter)), "remote grant changed or failed to authorize the saved progress: %t, %v", allowed, err)
+	testkit.Requiref(t, !(err != nil || !allowed || !reflect.DeepEqual(got.Sources, original.Sources) || got.ReplayFloor != original.ReplayFloor || !reflect.DeepEqual(got.ReplayFilter, original.ReplayFilter)), "remote grant changed or failed to authorize the saved progress: %t, %v", allowed, err)
 	got.Sources[logCheckpointKey("new-source")] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
 	mustNoErr(t, receiver.save(ctx, got, now, true))
 	mustNoErr(t, grant())
@@ -285,14 +280,12 @@ func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *te
 	if err := cancel(); !errors.Is(err, parentAPI.updateErr) {
 		t.Fatalf("did not report partial cancellation: %v", err)
 	}
-	testkit.Require(t, !(receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" ||
-		parentAPI.lease.Annotations[cohortLeaseKey(b.NodeName)] == ""), "partial cancellation did not fence receiver before restoring source")
+	testkit.Require(t, !(receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" || parentAPI.lease.Annotations[cohortLeaseKey(b.NodeName)] == ""), "partial cancellation did not fence receiver before restoring source")
 	testkit.Require(t, receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b) != nil, "cancelled receiver could still race a grant")
 	parentAPI.updateErr = nil
 	mustNoErr(t, cancel())
 	restored, err := source.readCommittedCheckpoint(parentAPI.lease)
-	testkit.Requiref(t, !(err != nil || len(restored.Cohorts) != 0 || !reflect.DeepEqual(restored.Sources, original.Sources) ||
-		restored.ReplayFloor != original.ReplayFloor || !reflect.DeepEqual(restored.ReplayFilter, original.ReplayFilter)), "cancellation did not restore exact incumbent progress: %v", err)
+	testkit.Requiref(t, !(err != nil || len(restored.Cohorts) != 0 || !reflect.DeepEqual(restored.Sources, original.Sources) || restored.ReplayFloor != original.ReplayFloor || !reflect.DeepEqual(restored.ReplayFilter, original.ReplayFilter)), "cancellation did not restore exact incumbent progress: %v", err)
 	parentRev, receiverRev := parentAPI.revision, receiverAPI.revision
 	if err := cancel(); err != nil || parentAPI.revision != parentRev || receiverAPI.revision != receiverRev {
 		t.Fatalf("cancel retry was not a readback: %v", err)

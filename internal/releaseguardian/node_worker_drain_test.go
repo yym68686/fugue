@@ -54,8 +54,7 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	restarted, _ := NewAuthorityStore(client, "test-system")
 	now := start.Add(time.Minute)
 	fresh, err := restarted.ProjectNodeWorkerDrain(ctx, f, now)
-	testkit.Requiref(t, !(err != nil || fresh.Start != first.Start || fresh.Deadline != first.Deadline || fresh.HealthyAt != now ||
-		first.Previous != j.Expected || first.Serving != active || !first.Deadline.Equal(start.Add(10*time.Minute))), "wrong grant after restart: first=%+v refreshed=%+v err=%v", first, fresh, err)
+	testkit.Requiref(t, !(err != nil || fresh.Start != first.Start || fresh.Deadline != first.Deadline || fresh.HealthyAt != now || first.Previous != j.Expected || first.Serving != active || !first.Deadline.Equal(start.Add(10*time.Minute))), "wrong grant after restart: first=%+v refreshed=%+v err=%v", first, fresh, err)
 	testkit.WantErr(t, testkit.Err(restarted.ProjectNodeWorkerDrain(ctx, f, start)), "older health overwrote a fresh witness")
 	status, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
 	testkit.Requiref(t, !(err != nil || status.Phase != "claimed" || status.Result == nil || status.FrontDrain != nil), "verified cutover was conflated with completed drain: %+v, %v", status, err)
@@ -68,6 +67,5 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	testkit.Require(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 0, fresh.Deadline.Add(time.Second)) != nil, "rewrote the verified forced count")
 	mustNoErr(t, restarted.FinalizeNodeWorker(ctx, f))
 	status, err = restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
-	testkit.Requiref(t, !(err != nil || status.Phase != "archived" || status.FrontDrain == nil ||
-		status.FrontDrain.Forced != 2 || !status.FrontDrain.ObservedAt.Equal(fresh.Deadline)), "drain evidence was lost or rewritten after archival: %+v, %v", status, err)
+	testkit.Requiref(t, !(err != nil || status.Phase != "archived" || status.FrontDrain == nil || status.FrontDrain.Forced != 2 || !status.FrontDrain.ObservedAt.Equal(fresh.Deadline)), "drain evidence was lost or rewritten after archival: %+v, %v", status, err)
 }

@@ -13,14 +13,7 @@ func TestBuildExpectedConsumerSetIsDeterministicAndScoped(t *testing.T) {
 	now := time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
 	edgeUS := model.EdgeNode{ID: "edge-us-1", EdgeGroupID: "edge-group-us", Country: "us", Region: "us-west", Status: model.EdgeHealthHealthy}
 	edgeDE := model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-de", Country: "de", Region: "eu-central", Status: model.EdgeHealthHealthy}
-	req := ExpectedConsumerSetBuildRequest{
-		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
-		Scope:        model.PlatformArtifactScope{Country: "US"},
-		ScopeKey:     "country:us",
-		Generation:   "route-gen-7",
-		PreparedAt:   now,
-		Topology:     ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{edgeDE, edgeUS}},
-	}
+	req := ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Scope: model.PlatformArtifactScope{Country: "US"}, ScopeKey: "country:us", Generation: "route-gen-7", PreparedAt: now, Topology: ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{edgeDE, edgeUS}}}
 	first, err := BuildExpectedConsumerSet(req)
 	testkit.NoErrf(t, err, "build expected consumer set: %v", err)
 	req.Topology.EdgeNodes = []model.EdgeNode{edgeUS, edgeDE}
@@ -29,9 +22,7 @@ func TestBuildExpectedConsumerSetIsDeterministicAndScoped(t *testing.T) {
 	testkit.Requiref(t, !(first.TopologyRevision != second.TopologyRevision || first.ID != second.ID), "topology revision must be order-independent: first=%+v second=%+v", first, second)
 	testkit.Requiref(t, !(!first.RequiresConsumers || first.RequiredCardinality != 1 || first.OptionalCardinality != 0), "expected one edge worker owner for one scoped edge, got %+v", first)
 	for _, consumer := range first.Consumers {
-		testkit.Requiref(t, !(consumer.NodeID != edgeUS.ID || consumer.FailureDomain == "" || consumer.Cohort != edgeUS.EdgeGroupID ||
-			consumer.ExpectedProtocolVersion != model.PlatformConsumerProtocolVersionV1 || consumer.ExpectedSchemaVersion != model.PlatformConsumerSchemaVersionV1 ||
-			consumer.HeartbeatDeadline.IsZero() || consumer.ConvergenceDeadline.IsZero()), "unexpected scoped consumer: %+v", consumer)
+		testkit.Requiref(t, !(consumer.NodeID != edgeUS.ID || consumer.FailureDomain == "" || consumer.Cohort != edgeUS.EdgeGroupID || consumer.ExpectedProtocolVersion != model.PlatformConsumerProtocolVersionV1 || consumer.ExpectedSchemaVersion != model.PlatformConsumerSchemaVersionV1 || consumer.HeartbeatDeadline.IsZero() || consumer.ConvergenceDeadline.IsZero()), "unexpected scoped consumer: %+v", consumer)
 	}
 }
 
@@ -46,13 +37,7 @@ func TestProjectExpectedConsumerSetToTopologyDropsRemovedNodesWithoutMutatingSet
 func TestEvaluateConsumerConvergenceRequiresAllExpectedConsumers(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 10, 1, 0, 0, 0, time.UTC)
-	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
-		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
-		ScopeKey:     "global",
-		Generation:   "route-gen-8",
-		PreparedAt:   now,
-		Topology:     ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-1", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy}, {ID: "edge-2", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy}}},
-	})
+	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: "global", Generation: "route-gen-8", PreparedAt: now, Topology: ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-1", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy}, {ID: "edge-2", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy}}}})
 	observed := []model.PlatformConsumerInstance{passingConsumer(set.Consumers[0], now.Add(20*time.Second)), passingConsumer(set.Consumers[1], now.Add(20*time.Second))}
 	status := EvaluateConsumerConvergence(set, observed, now.Add(30*time.Second))
 	testkit.Requiref(t, !(!status.Pass || status.State != model.InvariantEvidenceStatePass || status.RequiredPassing != 2 || status.RequiredObserved != 2), "expected complete convergence, got %+v", status)
@@ -63,13 +48,7 @@ func TestEvaluateConsumerConvergenceRequiresAllExpectedConsumers(t *testing.T) {
 func TestEvaluateConsumerConvergenceBlocksCardinalityMismatch(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 10, 1, 30, 0, 0, time.UTC)
-	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
-		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
-		ScopeKey:     "global",
-		Generation:   "route-gen-cardinality",
-		PreparedAt:   now,
-		Topology:     ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-cardinality-1", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy}, {ID: "edge-cardinality-2", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy}}},
-	})
+	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: "global", Generation: "route-gen-cardinality", PreparedAt: now, Topology: ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-cardinality-1", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy}, {ID: "edge-cardinality-2", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy}}}})
 	observed := []model.PlatformConsumerInstance{passingConsumer(set.Consumers[0], now), passingConsumer(set.Consumers[1], now)}
 	t.Run("missing required heartbeat", func(t *testing.T) {
 		status := EvaluateConsumerConvergence(set, observed[:1], now)
@@ -95,13 +74,7 @@ func TestEvaluateConsumerConvergenceRejectsZeroConsumerStaleAndEmptyEvidence(t *
 	emptySet := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "dns-gen-2", PreparedAt: now})
 	emptyStatus := EvaluateConsumerConvergence(emptySet, nil, now)
 	testkit.Requiref(t, !(emptyStatus.Pass || emptyStatus.State != model.InvariantEvidenceStateUnknown), "zero expected consumers for a consumer-backed artifact must not pass: %+v", emptyStatus)
-	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
-		ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
-		ScopeKey:     "global",
-		Generation:   "dns-gen-2",
-		PreparedAt:   now,
-		Topology:     ExpectedConsumerTopology{DNSNodes: []model.DNSNode{{ID: "dns-1", EdgeGroupID: "edge-group-1", Zone: "fugue.pro", Status: model.EdgeHealthHealthy}}},
-	})
+	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "dns-gen-2", PreparedAt: now, Topology: ExpectedConsumerTopology{DNSNodes: []model.DNSNode{{ID: "dns-1", EdgeGroupID: "edge-group-1", Zone: "fugue.pro", Status: model.EdgeHealthHealthy}}}})
 	stale := passingConsumer(set.Consumers[0], now.Add(-5*time.Minute))
 	status := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{stale}, now)
 	testkit.Requiref(t, !(status.Pass || status.State != model.InvariantEvidenceStateStale), "stale heartbeat must not pass: %+v", status)
@@ -116,13 +89,7 @@ func TestEvaluateConsumerConvergenceRejectsZeroConsumerStaleAndEmptyEvidence(t *
 func TestEvaluateConsumerConvergenceRejectsDriftIdentityAndExpiredLKG(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 10, 3, 0, 0, 0, time.UTC)
-	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
-		ArtifactKind: model.PlatformArtifactKindNodeDesiredState,
-		ScopeKey:     "global",
-		Generation:   "node-gen-4",
-		PreparedAt:   now,
-		Topology:     ExpectedConsumerTopology{NodeUpdaters: []model.NodeUpdater{{ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive}}},
-	})
+	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindNodeDesiredState, ScopeKey: "global", Generation: "node-gen-4", PreparedAt: now, Topology: ExpectedConsumerTopology{NodeUpdaters: []model.NodeUpdater{{ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive}}}})
 	testkit.Requiref(t, !(len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentNodeUpdater), "node desired state must target the node-updater identity, got %+v", set.Consumers)
 	bad := passingConsumer(set.Consumers[0], now)
 	bad.Component = model.PlatformConsumerComponentRuntimeAgent
@@ -135,26 +102,14 @@ func TestEvaluateConsumerConvergenceRejectsDriftIdentityAndExpiredLKG(t *testing
 func TestNodeGuardianPolicyUsesDedicatedGuardianIdentity(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 10, 3, 30, 0, 0, time.UTC)
-	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
-		ArtifactKind: model.PlatformArtifactKindNodeGuardianPolicy,
-		ScopeKey:     "global",
-		Generation:   "guardian-gen-2",
-		PreparedAt:   now,
-		Topology:     ExpectedConsumerTopology{NodeUpdaters: []model.NodeUpdater{{ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive}}},
-	})
+	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindNodeGuardianPolicy, ScopeKey: "global", Generation: "guardian-gen-2", PreparedAt: now, Topology: ExpectedConsumerTopology{NodeUpdaters: []model.NodeUpdater{{ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive}}}})
 	testkit.Requiref(t, !(len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentNodeGuardian), "guardian policy must target the dedicated guardian identity, got %+v", set.Consumers)
 }
 
 func TestEvaluateConsumerConvergenceSupportsExplicitNNMinusOneCompatibility(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 10, 4, 0, 0, 0, time.UTC)
-	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
-		ArtifactKind: model.PlatformArtifactKindRuntimePlacementPlan,
-		ScopeKey:     "global",
-		Generation:   "placement-gen-5",
-		PreparedAt:   now,
-		Topology:     ExpectedConsumerTopology{Runtimes: []model.Runtime{{ID: "runtime-1", ClusterNodeName: "node-1", Status: model.RuntimeStatusActive}}},
-	})
+	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindRuntimePlacementPlan, ScopeKey: "global", Generation: "placement-gen-5", PreparedAt: now, Topology: ExpectedConsumerTopology{Runtimes: []model.Runtime{{ID: "runtime-1", ClusterNodeName: "node-1", Status: model.RuntimeStatusActive}}}})
 	set.Consumers[0].ExpectedProtocolVersion = "v2"
 	set.Consumers[0].AcceptedProtocolVersions = []string{"v2", "v1"}
 	set.Consumers[0].ExpectedSchemaVersion = "v2"
@@ -171,13 +126,7 @@ func TestEvaluateConsumerConvergenceSupportsExplicitNNMinusOneCompatibility(t *t
 func TestOptionalOfflineConsumerDoesNotBlockRequiredConsumer(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 10, 5, 0, 0, 0, time.UTC)
-	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
-		ArtifactKind: model.PlatformArtifactKindRuntimeContinuityPlan,
-		ScopeKey:     "global",
-		Generation:   "continuity-gen-3",
-		PreparedAt:   now,
-		Topology:     ExpectedConsumerTopology{Runtimes: []model.Runtime{{ID: "runtime-active", Status: model.RuntimeStatusActive}, {ID: "runtime-offline", Status: model.RuntimeStatusOffline}}},
-	})
+	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindRuntimeContinuityPlan, ScopeKey: "global", Generation: "continuity-gen-3", PreparedAt: now, Topology: ExpectedConsumerTopology{Runtimes: []model.Runtime{{ID: "runtime-active", Status: model.RuntimeStatusActive}, {ID: "runtime-offline", Status: model.RuntimeStatusOffline}}}})
 	testkit.Requiref(t, !(set.RequiredCardinality != 1 || set.OptionalCardinality != 1), "expected one required and one optional runtime, got %+v", set)
 	var required model.PlatformExpectedConsumer
 	for _, consumer := range set.Consumers {
@@ -218,18 +167,9 @@ func passingConsumer(expected model.PlatformExpectedConsumer, observedAt time.Ti
 
 func TestProjectExpectedConsumerSetProjectsLegacyCaddyOwnerToWorker(t *testing.T) {
 	now := time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
-	set := model.PlatformExpectedConsumerSet{
-		ArtifactKind:        model.PlatformArtifactKindEdgeRouteBundle,
-		RequiredCardinality: 2,
-		RequiresConsumers:   true,
-		Consumers: []model.PlatformExpectedConsumer{
-			{ConsumerID: "edge-worker:edge-1", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-1", Required: true},
-			{ConsumerID: "caddy-edge-front:edge-1", Component: model.PlatformConsumerComponentCaddyEdgeFront, NodeID: "edge-1", Required: true},
-		},
-	}
+	set := model.PlatformExpectedConsumerSet{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, RequiredCardinality: 2, RequiresConsumers: true, Consumers: []model.PlatformExpectedConsumer{{ConsumerID: "edge-worker:edge-1", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-1", Required: true}, {ConsumerID: "caddy-edge-front:edge-1", Component: model.PlatformConsumerComponentCaddyEdgeFront, NodeID: "edge-1", Required: true}}}
 	projected := ProjectExpectedConsumerSetToTopology(set, ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-1"}}})
-	testkit.Requiref(t, !(len(projected.Consumers) != 1 || projected.Consumers[0].Component != model.PlatformConsumerComponentEdgeWorker ||
-		len(projected.Consumers[0].CompatibilityCapabilities) != 1 || projected.Consumers[0].CompatibilityCapabilities[0] != "caddy_apply_probe"), "legacy caddy owner was not projected to worker capability: %+v", projected)
+	testkit.Requiref(t, !(len(projected.Consumers) != 1 || projected.Consumers[0].Component != model.PlatformConsumerComponentEdgeWorker || len(projected.Consumers[0].CompatibilityCapabilities) != 1 || projected.Consumers[0].CompatibilityCapabilities[0] != "caddy_apply_probe"), "legacy caddy owner was not projected to worker capability: %+v", projected)
 	if len(set.Consumers) != 2 || set.RequiredCardinality != 2 || now.IsZero() {
 		// Keep the persisted input untouched; now only documents deterministic test time.
 		t.Fatalf("legacy expected set was mutated: %+v", set)

@@ -9,13 +9,7 @@ import (
 
 func TestValidateAppVersionRouteEdit(t *testing.T) {
 	const service = model.EdgeRouteUpstreamKindKubernetesService
-	stable := CompiledRoute{RouteIntent: RouteIntent{
-		Hostname: "example.test", PathPrefix: "/", TenantID: "tenant", AppID: "app", RuntimeID: "local",
-		Enabled: true, Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled,
-		UpstreamKind: service, UpstreamURL: "http://canonical:8080", ServicePort: 8080,
-		CachePolicyID: "assets", CacheNamespace: "app_previous", DeploymentGeneration: "previous",
-		Upstreams: []UpstreamIntent{{ReleaseID: "old", Role: model.AppReleaseRoleStable, Weight: 100, UpstreamKind: service, UpstreamURL: "http://old:8080", ServicePort: 8080, RuntimeID: "local", DeploymentGeneration: "old-image"}},
-	}, ExcludedEdgeIDs: []string{"excluded"}}
+	stable := CompiledRoute{RouteIntent: RouteIntent{Hostname: "example.test", PathPrefix: "/", TenantID: "tenant", AppID: "app", RuntimeID: "local", Enabled: true, Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: service, UpstreamURL: "http://canonical:8080", ServicePort: 8080, CachePolicyID: "assets", CacheNamespace: "app_previous", DeploymentGeneration: "previous", Upstreams: []UpstreamIntent{{ReleaseID: "old", Role: model.AppReleaseRoleStable, Weight: 100, UpstreamKind: service, UpstreamURL: "http://old:8080", ServicePort: 8080, RuntimeID: "local", DeploymentGeneration: "old-image"}}}, ExcludedEdgeIDs: []string{"excluded"}}
 	canary := stable
 	canary.CacheNamespace, canary.DeploymentGeneration = "app_next", "next"
 	canary.Upstreams = append([]UpstreamIntent(nil), stable.Upstreams...)

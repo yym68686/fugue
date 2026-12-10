@@ -37,15 +37,7 @@ func TestImportEnvironmentPreservesAllStaticDNSRecords(t *testing.T) {
 }
 
 func TestImportEnvironmentRejectsPartialOrUnsupportedInput(t *testing.T) {
-	for name, raw := range map[string]string{
-		"unknown envelope": `{"unknown":[]}`,
-		"null envelope":    `{"records":null}`,
-		"unknown field":    `[{"name":"a.example","type":"A","values":["192.0.2.1"],"new_option":true}]`,
-		"mixed IP family":  `[{"name":"a.example","type":"A","values":["192.0.2.1","2001:db8::1"]}]`,
-		"unsupported type": `[{"name":"a.example","type":"HTTPS","values":["1 ."]}]`,
-		"empty value":      `[{"name":"a.example","type":"TXT","values":[" "]}]`,
-		"trailing JSON":    `[] []`,
-	} {
+	for name, raw := range map[string]string{"unknown envelope": `{"unknown":[]}`, "null envelope": `{"records":null}`, "unknown field": `[{"name":"a.example","type":"A","values":["192.0.2.1"],"new_option":true}]`, "mixed IP family": `[{"name":"a.example","type":"A","values":["192.0.2.1","2001:db8::1"]}]`, "unsupported type": `[{"name":"a.example","type":"HTTPS","values":["1 ."]}]`, "empty value": `[{"name":"a.example","type":"TXT","values":[" "]}]`, "trailing JSON": `[] []`} {
 		t.Run(name, func(t *testing.T) {
 			result, err := ImportEnvironment(map[string]string{"FUGUE_DNS_STATIC_RECORDS_JSON": raw}, "invalid-import")
 			testkit.Requiref(t, !(err == nil || len(result.ImportedKeys) != 0), "partial import accepted: %+v %v", result, err)
@@ -54,13 +46,7 @@ func TestImportEnvironmentRejectsPartialOrUnsupportedInput(t *testing.T) {
 }
 
 func TestImportEnvironmentRejectsUnknownRoutePolicy(t *testing.T) {
-	for _, raw := range []string{
-		`[{"hostname":"a.example","upstream_url":"http://origin","route_policy":"unknown"}]`,
-		`[{"hostname":"a.example","upstream_url":"http://origin","edge_group_mode":"pinned"}]`,
-		`[{"hostname":"a.example","upstream_url":"http://origin","status":"unknown"}]`,
-		`[{"hostname":"a.example","upstream_url":"http://origin","unknown_field":true}]`,
-		`[{"hostname":"a.example","upstream_url":"http://origin"},{"hostname":"a.example","upstream_url":"http://other"}]`,
-	} {
+	for _, raw := range []string{`[{"hostname":"a.example","upstream_url":"http://origin","route_policy":"unknown"}]`, `[{"hostname":"a.example","upstream_url":"http://origin","edge_group_mode":"pinned"}]`, `[{"hostname":"a.example","upstream_url":"http://origin","status":"unknown"}]`, `[{"hostname":"a.example","upstream_url":"http://origin","unknown_field":true}]`, `[{"hostname":"a.example","upstream_url":"http://origin"},{"hostname":"a.example","upstream_url":"http://other"}]`} {
 		testkit.WantErrf(t, testkit.Err(ImportEnvironment(map[string]string{"FUGUE_PLATFORM_ROUTES_JSON": raw}, "invalid-routes")), "invalid routes accepted: %s", raw)
 	}
 }

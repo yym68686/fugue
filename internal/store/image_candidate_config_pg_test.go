@@ -43,9 +43,7 @@ func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 		sort.Slice(all[app.ID], func(i, j int) bool { return all[app.ID][i].CreatedAt.Before(all[app.ID][j].CreatedAt) })
 		want := CompactImageCandidateOperations(all[app.ID])
 		got, err := s.ListImageCandidateOperationsByApps(tenant.ID, false, []string{app.ID})
-		if err != nil || !reflect.DeepEqual(got[app.ID], want) {
-			t.Fatalf("candidate folding changed: got=%+v want=%+v err=%v", got[app.ID], want, err)
-		}
+		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got[app.ID], want)), "candidate folding changed: got=%+v want=%+v err=%v", got[app.ID], want, err)
 		foundCompleted := false
 		for _, op := range got[app.ID] {
 			foundCompleted = foundCompleted || op.ID == ids[2] && op.Status == model.OperationStatusCompleted

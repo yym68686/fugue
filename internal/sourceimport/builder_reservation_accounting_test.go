@@ -54,12 +54,7 @@ func TestBuilderReservationAccountingUsesOnlyMatchingPodRequestsAndUsage(t *test
 			pod.Metadata.Annotations = map[string]string{builderAnnotationAttempt: attempt}
 			pod.Metadata.OwnerReferences = []builderKubePodOwner{{APIVersion: "batch/v1", Kind: "Job", Name: "build-one", UID: "job-uid", Controller: true}}
 			cpu, mem, storage := uint64(200_000_000), uint64(4*gib), uint64(3*gib)
-			summary := &builderKubeNodeSummary{Pods: []builderKubeSummaryPod{{
-				PodRef:           builderKubeSummaryPodRef{Namespace: "build-system", UID: tc.statsUID},
-				CPU:              builderKubeSummaryCPU{UsageNanoCores: &cpu},
-				Memory:           builderKubeSummaryMem{WorkingSetBytes: &mem},
-				EphemeralStorage: builderKubeSummaryFS{UsedBytes: &storage},
-			}}}
+			summary := &builderKubeNodeSummary{Pods: []builderKubeSummaryPod{{PodRef: builderKubeSummaryPodRef{Namespace: "build-system", UID: tc.statsUID}, CPU: builderKubeSummaryCPU{UsageNanoCores: &cpu}, Memory: builderKubeSummaryMem{WorkingSetBytes: &mem}, EphemeralStorage: builderKubeSummaryFS{UsedBytes: &storage}}}}
 			node := builderNodeSnapshot{Name: "worker", Used: builderResourceDemand{CPUMilli: 100, MemoryBytes: 5 * gib, EphemeralBytes: 2 * gib}}
 			node.observePodRequests("build-system", []builderKubePod{pod}, summary)
 			if got := node.Requested.MemoryBytes == 8*gib; got != tc.counted {

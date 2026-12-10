@@ -39,13 +39,7 @@ func replicaBatchRows() []model.ImageReplica {
 
 func checkReplicaBatchMatchesIndividualReads(t *testing.T, s *Store) {
 	t.Helper()
-	for _, filter := range []model.ImageReplicaFilter{
-		{PlatformAdmin: true}, {TenantID: "tenant-1"}, {PlatformAdmin: true, TenantID: "ignored-by-existing-admin-filter"},
-		{PlatformAdmin: true, Status: model.ImageReplicaStatusPresent}, {PlatformAdmin: true, Status: model.ImageReplicaStatusStale},
-		{PlatformAdmin: true, NodeID: "node-0", RuntimeID: "runtime", ClusterNodeName: "worker"},
-		{TenantID: "tenant-1", AppID: "app-1"}, {PlatformAdmin: true, ImageID: "image-1"},
-		{PlatformAdmin: true, Digest: "sha256:" + strings.Repeat("a", 64)},
-	} {
+	for _, filter := range []model.ImageReplicaFilter{{PlatformAdmin: true}, {TenantID: "tenant-1"}, {PlatformAdmin: true, TenantID: "ignored-by-existing-admin-filter"}, {PlatformAdmin: true, Status: model.ImageReplicaStatusPresent}, {PlatformAdmin: true, Status: model.ImageReplicaStatusStale}, {PlatformAdmin: true, NodeID: "node-0", RuntimeID: "runtime", ClusterNodeName: "worker"}, {TenantID: "tenant-1", AppID: "app-1"}, {PlatformAdmin: true, ImageID: "image-1"}, {PlatformAdmin: true, Digest: "sha256:" + strings.Repeat("a", 64)}} {
 		got := testkit.Must(s.ListImageReplicasByImageIDs(filter, []string{" image-2 ", "image-0", "image-2", "", "missing"}))(t)
 		for _, id := range []string{"image-0", "image-2", "missing"} {
 			individual := filter
@@ -54,9 +48,7 @@ func checkReplicaBatchMatchesIndividualReads(t *testing.T, s *Store) {
 				individual.ImageID = id
 				want = testkit.Must(s.ListImageReplicas(individual))(t)
 			}
-			if len(got[id]) != len(want) || len(want) > 0 && !reflect.DeepEqual(got[id], want) {
-				t.Fatalf("scope/order/fields changed for %s filter=%+v: got %+v want %+v", id, filter, got[id], want)
-			}
+			testkit.Requiref(t, !(len(got[id]) != len(want) || len(want) > 0 && !reflect.DeepEqual(got[id], want)), "scope/order/fields changed for %s filter=%+v: got %+v want %+v", id, filter, got[id], want)
 		}
 		if _, exists := got["image-1"]; exists {
 			t.Fatal("unselected image leaked into batch")

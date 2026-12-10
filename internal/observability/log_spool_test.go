@@ -273,8 +273,7 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 	t.Cleanup(func() { stop(first) })
 	tracker := &logDeliveryTracker{}
 	ts := time.Now()
-	testkit.Require(t, first.ingestLogLineWithTransport(t.Context(), "fixture/source", "node log",
-		map[string]string{"tenant_id": "fixture-tenant", "password": "do-not-store"}, ts, true, nil, tracker.begin("fixture", ts), true), "local record not admitted")
+	testkit.Require(t, first.ingestLogLineWithTransport(t.Context(), "fixture/source", "node log", map[string]string{"tenant_id": "fixture-tenant", "password": "do-not-store"}, ts, true, nil, tracker.begin("fixture", ts), true), "local record not admitted")
 	await(func() bool { return tracker.sourceDelivered("fixture") && attempts.Load() > 0 })
 	_, payload := testkit.Must2(first.logSpool.Load().head())(t)
 	var events []Event

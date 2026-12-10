@@ -289,21 +289,9 @@ func TestSourceObservationRetainsFailureTransportMetadataAndClonesIt(t *testing.
 func TestLogReadTransportTimingsFitSourceSnapshotResponseBudget(t *testing.T) {
 	p := NewPipeline(Config{}, nil)
 	now := time.Date(2026, time.January, 2, 3, 4, 5, 123456789, time.UTC)
-	fact := &logReadTransportObservation{Phase: "rotation_inventory_before", Attempts: 65535,
-		ConnectionReady: true, ConnectionReused: true, RequestWritten: true, FirstResponseByte: true,
-		StreamOpened: true, OpenMillis: 5000, BodyBytes: 64 << 20, BodyReadError: true,
-		StartOffsetMillis: 15000, DeadlineMillis: 5000, ConnectionMillis: 5000,
-		RequestMillis: 5000, FirstByteMillis: 5000, BodyReadMillis: 5000,
-		ChainStreams: 65535, ChainOpenMillis: 15000, ChainBodyBytes: 64 << 20, ChainReadMillis: 15000}
+	fact := &logReadTransportObservation{Phase: "rotation_inventory_before", Attempts: 65535, ConnectionReady: true, ConnectionReused: true, RequestWritten: true, FirstResponseByte: true, StreamOpened: true, OpenMillis: 5000, BodyBytes: 64 << 20, BodyReadError: true, StartOffsetMillis: 15000, DeadlineMillis: 5000, ConnectionMillis: 5000, RequestMillis: 5000, FirstByteMillis: 5000, BodyReadMillis: 5000, ChainStreams: 65535, ChainOpenMillis: 15000, ChainBodyBytes: 64 << 20, ChainReadMillis: 15000}
 	for i := range 512 {
-		p.observeLogSource(logSourceObservation{
-			Identity: fmt.Sprintf("namespace/pod-%04d/container/pod-uid/containerd://%s", i, strings.Repeat("a", 64)),
-			Node:     "node-a", Previous: true, ObservedAt: now, CursorBefore: now, CursorAfter: now,
-			PendingAt: now, NextAttempt: now, DrainedThrough: now, OpenMillis: 5000, TotalMillis: 15000,
-			Outcome: "rotation_recovery_error", ErrorClass: "deadline", LastErrorRead: fact,
-			RotationFiles: 5, RotationBytes: 64 << 20, RecoveryUnproven: true,
-			GapEvents: 1, GapReason: "runtime_log_unavailable", GapLowerBound: now, GapUpperBound: now,
-		})
+		p.observeLogSource(logSourceObservation{Identity: fmt.Sprintf("namespace/pod-%04d/container/pod-uid/containerd://%s", i, strings.Repeat("a", 64)), Node: "node-a", Previous: true, ObservedAt: now, CursorBefore: now, CursorAfter: now, PendingAt: now, NextAttempt: now, DrainedThrough: now, OpenMillis: 5000, TotalMillis: 15000, Outcome: "rotation_recovery_error", ErrorClass: "deadline", LastErrorRead: fact, RotationFiles: 5, RotationBytes: 64 << 20, RecoveryUnproven: true, GapEvents: 1, GapReason: "runtime_log_unavailable", GapLowerBound: now, GapUpperBound: now})
 	}
 	collector := newKubernetesLogCollectorWithClient(p, nil)
 	collector.clock = func() time.Time { return now }

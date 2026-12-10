@@ -32,9 +32,7 @@ func TestCompiledExclusionLifecycleUsesFixedTimeAndNeverClears(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			expires := now.Add(scenario.expires)
-			original := model.EdgeRoutePolicy{ID: "exclusion-policy", Hostname: "route.example.test", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled,
-				ExcludedEdgeIDs: []string{"edge-excluded"}, ExcludedEdgeGroupIDs: []string{"edge-group-excluded"}, ExclusionReason: "maintenance",
-				ExclusionOwnerDigest: "sha256:" + strings.Repeat("a", 64), ExclusionGeneration: 2, ExclusionFence: "fence-2", ExclusionExpiresAt: &expires}
+			original := model.EdgeRoutePolicy{ID: "exclusion-policy", Hostname: "route.example.test", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled, ExcludedEdgeIDs: []string{"edge-excluded"}, ExcludedEdgeGroupIDs: []string{"edge-group-excluded"}, ExclusionReason: "maintenance", ExclusionOwnerDigest: "sha256:" + strings.Repeat("a", 64), ExclusionGeneration: 2, ExclusionFence: "fence-2", ExclusionExpiresAt: &expires}
 			if scenario.clear {
 				original.ExcludedEdgeIDs, original.ExcludedEdgeGroupIDs = nil, nil
 			}
@@ -55,9 +53,7 @@ func TestCompiledExclusionLifecycleUsesFixedTimeAndNeverClears(t *testing.T) {
 			projection, err := Project(compiled.RouteArtifact)
 			testkit.Require(t, !(err != nil || len(projection.Routes) != 1), "compiled artifact projection failed", err)
 			route := projection.Routes[0]
-			testkit.Requiref(t, !(route.ExclusionLifecycle != scenario.want || !reflect.DeepEqual(route.ExcludedEdgeIDs, original.ExcludedEdgeIDs) ||
-				!reflect.DeepEqual(route.ExcludedEdgeGroupIDs, original.ExcludedEdgeGroupIDs) || route.ExclusionReason != original.ExclusionReason ||
-				!reflect.DeepEqual(route.ExclusionExpiresAt, original.ExclusionExpiresAt)), "exclusion lifecycle changed safety or omitted diagnostics: %+v", route)
+			testkit.Requiref(t, !(route.ExclusionLifecycle != scenario.want || !reflect.DeepEqual(route.ExcludedEdgeIDs, original.ExcludedEdgeIDs) || !reflect.DeepEqual(route.ExcludedEdgeGroupIDs, original.ExcludedEdgeGroupIDs) || route.ExclusionReason != original.ExclusionReason || !reflect.DeepEqual(route.ExclusionExpiresAt, original.ExclusionExpiresAt)), "exclusion lifecycle changed safety or omitted diagnostics: %+v", route)
 			after, _ := json.Marshal(request)
 			testkit.Require(t, string(before) == string(after), "compiler mutated intent or policy")
 			request.CreatedAt = now.Add(90 * 24 * time.Hour)
@@ -75,8 +71,7 @@ func TestCompiledExclusionLifecycleUsesFixedTimeAndNeverClears(t *testing.T) {
 			expired, err := platformconfig.Compile(request)
 			testkit.NoErr(t, err)
 			lateProjection, err := Project(expired.RouteArtifact)
-			testkit.Require(t, !(err != nil || lateProjection.Routes[0].ExclusionLifecycle != model.EdgeExclusionLifecycleExpiredHold ||
-				len(lateProjection.Routes[0].ExcludedEdgeIDs) != 1 || len(lateProjection.Routes[0].ExcludedEdgeGroupIDs) != 1), "expired authorization cleared exclusion", err)
+			testkit.Require(t, !(err != nil || lateProjection.Routes[0].ExclusionLifecycle != model.EdgeExclusionLifecycleExpiredHold || len(lateProjection.Routes[0].ExcludedEdgeIDs) != 1 || len(lateProjection.Routes[0].ExcludedEdgeGroupIDs) != 1), "expired authorization cleared exclusion", err)
 			testkit.Require(t, !(expired.Lineage.PolicyDigest != compiled.Lineage.PolicyDigest || expired.Lineage.IntentDigest != compiled.Lineage.IntentDigest || expired.Lineage.InputSnapshotDigest == compiled.Lineage.InputSnapshotDigest), "runtime evaluation time changed desired policy identity")
 		})
 	}

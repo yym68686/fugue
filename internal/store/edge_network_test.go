@@ -17,9 +17,7 @@ func TestNetworkSamplesImmutableDeduplicatedBoundedAndScoped(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
 	now := time.Now().UTC()
 	value := 7.25
-	sample := model.EdgeNetworkSample{ID: "sample-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test",
-		PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-one",
-		ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_info_v1", ServiceRTTMS: &value, ObservedAt: now}
+	sample := model.EdgeNetworkSample{ID: "sample-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-one", ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_info_v1", ServiceRTTMS: &value, ObservedAt: now}
 	ctx := context.Background()
 	mustNoErr(t, state.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{sample}, now.Add(-time.Hour)))
 	changed := sample
@@ -44,9 +42,7 @@ func TestNetworkSamplesImmutableDeduplicatedBoundedAndScoped(t *testing.T) {
 func TestNetworkWitnessCollectionDoesNotBreakPreviousReaders(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
 	now := time.Now().UTC()
-	witness := model.EdgeNetworkSample{ID: "witness-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/",
-		TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-one", Source: "route_tls_witness_v1", ObservedAt: now,
-		RouteWitness: &model.EdgeNetworkRouteWitness{Address: "203.0.113.5", ValidUntil: now.Add(time.Minute)}}
+	witness := model.EdgeNetworkSample{ID: "witness-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-one", Source: "route_tls_witness_v1", ObservedAt: now, RouteWitness: &model.EdgeNetworkRouteWitness{Address: "203.0.113.5", ValidUntil: now.Add(time.Minute)}}
 	ctx := context.Background()
 	testkit.Require(t, state.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{witness}, time.Time{}) != nil, "new evidence polluted previous-reader collection")
 	mustNoErr(t, state.RecordEdgeNetworkRouteWitnesses(ctx, []model.EdgeNetworkSample{witness}, time.Time{}))
@@ -61,12 +57,10 @@ func TestNetworkWitnessCollectionDoesNotBreakPreviousReaders(t *testing.T) {
 	state = &Store{databaseURL: "postgres://example", db: database, dbReady: true}
 	raw, _ := json.Marshal(witness)
 	mock.ExpectBegin()
-	mock.ExpectExec(`INSERT INTO fugue_edge_network_samples (edge_id, id, hostname, observed_at, sample_json) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (edge_id, id) DO NOTHING`).
-		WithArgs(witness.EdgeID, witness.ID, "route-witness:"+witness.Hostname, witness.ObservedAt, raw).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`INSERT INTO fugue_edge_network_samples (edge_id, id, hostname, observed_at, sample_json) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (edge_id, id) DO NOTHING`).WithArgs(witness.EdgeID, witness.ID, "route-witness:"+witness.Hostname, witness.ObservedAt, raw).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	mustNoErr(t, state.RecordEdgeNetworkRouteWitnesses(ctx, []model.EdgeNetworkSample{witness}, time.Time{}))
-	mock.ExpectQuery(`SELECT sample_json FROM fugue_edge_network_samples WHERE hostname = $1 AND observed_at >= $2 ORDER BY observed_at DESC, edge_id, id LIMIT $3`).
-		WithArgs("route-witness:"+witness.Hostname, now, 10).WillReturnRows(sqlmock.NewRows([]string{"sample_json"}).AddRow(raw))
+	mock.ExpectQuery(`SELECT sample_json FROM fugue_edge_network_samples WHERE hostname = $1 AND observed_at >= $2 ORDER BY observed_at DESC, edge_id, id LIMIT $3`).WithArgs("route-witness:"+witness.Hostname, now, 10).WillReturnRows(sqlmock.NewRows([]string{"sample_json"}).AddRow(raw))
 	if samples, err := state.ListEdgeNetworkRouteWitnesses(ctx, witness.Hostname, now, 10); err != nil || len(samples) != 1 || samples[0].Hostname != witness.Hostname {
 		t.Fatal(samples, err)
 	}

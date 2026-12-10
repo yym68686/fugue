@@ -17,10 +17,7 @@ import (
 func dnsReadinessFixture() CompileRequest {
 	r := placementFixture()
 	r.Policy.DNSReadiness = &DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 8, MaxProbes: 4096}
-	r.RuntimeSnapshot.DNSEdgeEndpoints = []DNSEdgeEndpoint{
-		{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", ObservedAt: *r.RuntimeSnapshot.CapturedAt, A: []string{"93.184.216.34"}, AAAA: []string{"2606:4700:4700::1111"}},
-		{EdgeID: "edge-b", EdgeGroupID: "edge-group-b", ObservedAt: *r.RuntimeSnapshot.CapturedAt, A: []string{"93.184.216.35"}, AAAA: []string{"2606:4700:4700::1001"}},
-	}
+	r.RuntimeSnapshot.DNSEdgeEndpoints = []DNSEdgeEndpoint{{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", ObservedAt: *r.RuntimeSnapshot.CapturedAt, A: []string{"93.184.216.34"}, AAAA: []string{"2606:4700:4700::1111"}}, {EdgeID: "edge-b", EdgeGroupID: "edge-group-b", ObservedAt: *r.RuntimeSnapshot.CapturedAt, A: []string{"93.184.216.35"}, AAAA: []string{"2606:4700:4700::1001"}}}
 	r.RuntimeSnapshot.DNSPlacements[0].Candidates[0].EdgeGroupID = "edge-group-a"
 	r.RuntimeSnapshot.DNSPlacements[0].Candidates[1].EdgeGroupID = "edge-group-b"
 	rebindPlacement(&r)

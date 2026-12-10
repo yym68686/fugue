@@ -13,10 +13,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "configuration isolation")
 	project := mustCreateProject(t, s, tenant.ID, "site", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "site", "", model.AppSpec{
-		Image: "registry.example/site:old", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-		Env: map[string]string{"EDIT": "before", "REMOVE": "before", "KEEP": "before"},
-	})
+	app, err := s.CreateApp(tenant.ID, project.ID, "site", "", model.AppSpec{Image: "registry.example/site:old", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Env: map[string]string{"EDIT": "before", "REMOVE": "before", "KEEP": "before"}})
 	mustNoErr(t, err)
 	requested := *cloneAppSpec(&app.Spec)
 	requested.Env["BUILD_SETTING"] = "requested"
@@ -56,9 +53,7 @@ func TestImportConfigRebaseNestedDeletionAndImmutableInputs(t *testing.T) {
 	current.Env = nil
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired}
 	mustNoErr(t, rebaseImportDeployConfiguration(&op, model.App{Spec: current}, &base))
-	if op.DesiredSpec.Env != nil || op.DesiredSpec.Resources.CPUMilliCores != 200 || op.DesiredSpec.Resources.MemoryMebibytes != 256 || op.DesiredSpec.Image != "new" {
-		t.Fatalf("wrong nested rebase: %+v", op.DesiredSpec)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec.Env != nil || op.DesiredSpec.Resources.CPUMilliCores != 200 || op.DesiredSpec.Resources.MemoryMebibytes != 256 || op.DesiredSpec.Image != "new"), "wrong nested rebase: %+v", op.DesiredSpec)
 	testkit.Require(t, !(base.Resources.CPUMilliCores != 100 || desired.Env["B"] != "build" || desired.Resources.CPUMilliCores != 100), "rebase mutated inputs")
 }
 
@@ -86,9 +81,7 @@ func TestImportConfigurationBaselinePostgres(t *testing.T) {
 	// private envelope field must never apply jsonb deletion to a scalar.
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_operations SET desired_source_json='null'::jsonb WHERE id=$1`, deploy.ID)))
 	images, err := s.ListImageOperationsByApps(tenant.ID, false, []string{app.ID})
-	if err != nil || len(images[app.ID]) != 2 {
-		t.Fatalf("image history failed with JSON-null source: %d %v", len(images[app.ID]), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(images[app.ID]) != 2), "image history failed with JSON-null source: %d %v", len(images[app.ID]), err)
 	for _, operation := range images[app.ID] {
 		testkit.Require(t, operation.ConfigBaseSpec == nil, "image history retained configuration baseline")
 	}

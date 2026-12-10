@@ -84,9 +84,7 @@ func TestOfflineNodeBackoffBoundsAllSourcesAndPreservesRecoveryCursors(t *testin
 	testkit.Requiref(t, !(offlineReads.Load() != first || healthyReads.Load() != 11 || p.kubernetesLogBackoffNodes.Load() != 1), "offline siblings bypassed node circuit: offline=%d healthy=%d", offlineReads.Load(), healthyReads.Load())
 	now = now.Add(6 * time.Minute)
 	c.collectOnce(t.Context())
-	if offlineReads.Load() != first+1 {
-		t.Fatalf("half-open probe multiplied by pod count: %d", offlineReads.Load()-first)
-	}
+	testkit.Requiref(t, offlineReads.Load() == first+1, "half-open probe multiplied by pod count: %d", offlineReads.Load()-first)
 	for key, want := range cursors {
 		testkit.Require(t, c.cursors[key].Time.Equal(want), "backoff advanced an unacknowledged cursor")
 	}
@@ -94,9 +92,7 @@ func TestOfflineNodeBackoffBoundsAllSourcesAndPreservesRecoveryCursors(t *testin
 	now = now.Add(6 * time.Minute)
 	c.collectOnce(t.Context())
 	c.collectOnce(t.Context())
-	if p.kubernetesLogBackoffNodes.Load() != 0 || len(recoveredSince) != 24 || p.kubernetesLogLines.Load() != 24 {
-		t.Fatalf("recovery did not drain all preserved sources: reads=%d lines=%d", len(recoveredSince), p.kubernetesLogLines.Load())
-	}
+	testkit.Requiref(t, !(p.kubernetesLogBackoffNodes.Load() != 0 || len(recoveredSince) != 24 || p.kubernetesLogLines.Load() != 24), "recovery did not drain all preserved sources: reads=%d lines=%d", len(recoveredSince), p.kubernetesLogLines.Load())
 	for _, since := range recoveredSince {
 		got, err := time.Parse(time.RFC3339Nano, since)
 		testkit.Requiref(t, !(err != nil || !got.Equal(now.Add(-17*time.Minute))), "recovery skipped outage: %q", since)

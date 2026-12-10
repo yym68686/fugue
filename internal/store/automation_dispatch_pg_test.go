@@ -33,24 +33,12 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	dispatch.WALHash = automationActionDispatchWALHash(dispatch)
 	decisionJSON := testkit.Must(json.Marshal(dispatch.SafetyDecision))(t)
 	mock.ExpectBegin()
-	mock.ExpectExec(`SELECT pg_advisory_xact_lock\(hashtextextended\(\$1, 0\)\)`).
-		WithArgs(dispatch.IdempotencyKey).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE id = \$1 FOR UPDATE`).
-		WithArgs(intent.ID).
-		WillReturnRows(automationActionIntentSQLRows(t, intent))
-	mock.ExpectQuery(`(?s)FROM fugue_automation_action_dispatches\s+WHERE intent_id = \$1\s+FOR UPDATE`).
-		WithArgs(intent.ID).
-		WillReturnRows(automationActionDispatchSQLRows(t))
-	mock.ExpectQuery(`(?s)FROM fugue_automation_action_dispatches\s+WHERE idempotency_key = \$1\s+FOR UPDATE`).
-		WithArgs(dispatch.IdempotencyKey).
-		WillReturnRows(automationActionDispatchSQLRows(t))
-	mock.ExpectExec(`(?s)INSERT INTO fugue_automation_action_fencing .*ON CONFLICT`).
-		WithArgs(automationActionDispatchSubjectKey(dispatch), dispatch.TenantID, sqlmock.AnyArg()).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)UPDATE fugue_automation_action_fencing\s+SET last_token = last_token \+ 1`).
-		WithArgs(automationActionDispatchSubjectKey(dispatch), sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"last_token"}).AddRow(int64(1)))
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock\(hashtextextended\(\$1, 0\)\)`).WithArgs(dispatch.IdempotencyKey).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE id = \$1 FOR UPDATE`).WithArgs(intent.ID).WillReturnRows(automationActionIntentSQLRows(t, intent))
+	mock.ExpectQuery(`(?s)FROM fugue_automation_action_dispatches\s+WHERE intent_id = \$1\s+FOR UPDATE`).WithArgs(intent.ID).WillReturnRows(automationActionDispatchSQLRows(t))
+	mock.ExpectQuery(`(?s)FROM fugue_automation_action_dispatches\s+WHERE idempotency_key = \$1\s+FOR UPDATE`).WithArgs(dispatch.IdempotencyKey).WillReturnRows(automationActionDispatchSQLRows(t))
+	mock.ExpectExec(`(?s)INSERT INTO fugue_automation_action_fencing .*ON CONFLICT`).WithArgs(automationActionDispatchSubjectKey(dispatch), dispatch.TenantID, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`(?s)UPDATE fugue_automation_action_fencing\s+SET last_token = last_token \+ 1`).WithArgs(automationActionDispatchSubjectKey(dispatch), sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"last_token"}).AddRow(int64(1)))
 	mock.ExpectQuery(`(?s)INSERT INTO fugue_automation_action_dispatches .*ON CONFLICT DO NOTHING.*RETURNING`).
 		WithArgs(
 			dispatch.ID, dispatch.IntentID, dispatch.TenantID, dispatch.ProjectID, dispatch.PolicyID,
@@ -67,15 +55,9 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	// A replay is serialized on the idempotency key and the intent row, so it
 	// cannot consume another fencing token.
 	mock.ExpectBegin()
-	mock.ExpectExec(`SELECT pg_advisory_xact_lock\(hashtextextended\(\$1, 0\)\)`).
-		WithArgs(dispatch.IdempotencyKey).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE id = \$1 FOR UPDATE`).
-		WithArgs(intent.ID).
-		WillReturnRows(automationActionIntentSQLRows(t, intent))
-	mock.ExpectQuery(`(?s)FROM fugue_automation_action_dispatches\s+WHERE intent_id = \$1\s+FOR UPDATE`).
-		WithArgs(intent.ID).
-		WillReturnRows(automationActionDispatchSQLRows(t, dispatch))
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock\(hashtextextended\(\$1, 0\)\)`).WithArgs(dispatch.IdempotencyKey).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE id = \$1 FOR UPDATE`).WithArgs(intent.ID).WillReturnRows(automationActionIntentSQLRows(t, intent))
+	mock.ExpectQuery(`(?s)FROM fugue_automation_action_dispatches\s+WHERE intent_id = \$1\s+FOR UPDATE`).WithArgs(intent.ID).WillReturnRows(automationActionDispatchSQLRows(t, dispatch))
 	mock.ExpectCommit()
 	replay := dispatch
 	replay.SafetyDecision.GeneratedAt = replay.SafetyDecision.GeneratedAt.Add(time.Second)
@@ -93,40 +75,17 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	claimed.UpdatedAt = claimedAt
 	claimed.WALHash = automationActionDispatchWALHash(claimed)
 	mock.ExpectBegin()
-	mock.ExpectQuery(`(?s)FROM fugue_automation_action_dispatches\s+WHERE id = \$1\s+FOR UPDATE`).
-		WithArgs(dispatch.ID).
-		WillReturnRows(automationActionDispatchSQLRows(t, dispatch))
-	mock.ExpectQuery(`(?s)FROM fugue_automation_action_fencing\s+WHERE subject_key = \$1\s+FOR UPDATE`).
-		WithArgs(automationActionDispatchSubjectKey(dispatch)).
-		WillReturnRows(sqlmock.NewRows([]string{"last_token"}).AddRow(int64(1)))
-	mock.ExpectExec(`(?s)INSERT INTO fugue_automation_action_fencing .*ON CONFLICT`).
-		WithArgs(automationActionDispatchSubjectKey(dispatch), dispatch.TenantID, sqlmock.AnyArg()).
-		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`(?s)UPDATE fugue_automation_action_fencing\s+SET last_token = last_token \+ 1`).
-		WithArgs(automationActionDispatchSubjectKey(dispatch), sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"last_token"}).AddRow(int64(2)))
-	mock.ExpectQuery(`(?s)UPDATE fugue_automation_action_dispatches\s+SET status = \$2, fencing_token = \$3, version = \$4.*WHERE id = \$1 AND version = \$10.*RETURNING`).
-		WithArgs(
-			dispatch.ID, claimed.Status, claimed.FencingToken, claimed.Version, claimed.LeaseOwner,
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), claimed.WALHash, int64(1),
-		).
-		WillReturnRows(automationActionDispatchSQLRows(t, claimed))
+	mock.ExpectQuery(`(?s)FROM fugue_automation_action_dispatches\s+WHERE id = \$1\s+FOR UPDATE`).WithArgs(dispatch.ID).WillReturnRows(automationActionDispatchSQLRows(t, dispatch))
+	mock.ExpectQuery(`(?s)FROM fugue_automation_action_fencing\s+WHERE subject_key = \$1\s+FOR UPDATE`).WithArgs(automationActionDispatchSubjectKey(dispatch)).WillReturnRows(sqlmock.NewRows([]string{"last_token"}).AddRow(int64(1)))
+	mock.ExpectExec(`(?s)INSERT INTO fugue_automation_action_fencing .*ON CONFLICT`).WithArgs(automationActionDispatchSubjectKey(dispatch), dispatch.TenantID, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(`(?s)UPDATE fugue_automation_action_fencing\s+SET last_token = last_token \+ 1`).WithArgs(automationActionDispatchSubjectKey(dispatch), sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"last_token"}).AddRow(int64(2)))
+	mock.ExpectQuery(`(?s)UPDATE fugue_automation_action_dispatches\s+SET status = \$2, fencing_token = \$3, version = \$4.*WHERE id = \$1 AND version = \$10.*RETURNING`).WithArgs(dispatch.ID, claimed.Status, claimed.FencingToken, claimed.Version, claimed.LeaseOwner, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), claimed.WALHash, int64(1)).WillReturnRows(automationActionDispatchSQLRows(t, claimed))
 	mock.ExpectCommit()
 	gotClaim, didClaim := testkit.Must2(stateStore.ClaimAutomationActionDispatch(dispatch.ID, "executor-a", claimedAt, 10*time.Second))(t)
 	testkit.Requiref(t, !(!didClaim || gotClaim.FencingToken != 2 || gotClaim.Version != 2), "unexpected claim: %+v claimed=%t", gotClaim, didClaim)
-	mock.ExpectQuery(`(?s)SELECT d\.tenant_id .*FROM fugue_automation_action_dispatches d\s+WHERE d\.id = \$1`).
-		WithArgs(dispatch.ID).
-		WillReturnRows(sqlmock.NewRows([]string{"subject_key", "status", "fencing_token", "version", "expires_at", "lease_expires_at", "last_token"}).AddRow(
-			automationActionDispatchSubjectKey(claimed), claimed.Status, claimed.FencingToken, claimed.Version,
-			claimed.ExpiresAt, claimed.LeaseExpiresAt, claimed.FencingToken,
-		))
+	mock.ExpectQuery(`(?s)SELECT d\.tenant_id .*FROM fugue_automation_action_dispatches d\s+WHERE d\.id = \$1`).WithArgs(dispatch.ID).WillReturnRows(sqlmock.NewRows([]string{"subject_key", "status", "fencing_token", "version", "expires_at", "lease_expires_at", "last_token"}).AddRow(automationActionDispatchSubjectKey(claimed), claimed.Status, claimed.FencingToken, claimed.Version, claimed.ExpiresAt, claimed.LeaseExpiresAt, claimed.FencingToken))
 	testkit.NoErr(t, stateStore.ValidateAutomationActionDispatchFence(claimed.ID, claimed.FencingToken, claimed.Version, claimedAt.Add(time.Second)), "validate current fence")
-	mock.ExpectQuery(`(?s)SELECT d\.tenant_id .*FROM fugue_automation_action_dispatches d\s+WHERE d\.id = \$1`).
-		WithArgs(dispatch.ID).
-		WillReturnRows(sqlmock.NewRows([]string{"subject_key", "status", "fencing_token", "version", "expires_at", "lease_expires_at", "last_token"}).AddRow(
-			automationActionDispatchSubjectKey(claimed), claimed.Status, claimed.FencingToken, claimed.Version,
-			claimed.ExpiresAt, claimed.LeaseExpiresAt, claimed.FencingToken,
-		))
+	mock.ExpectQuery(`(?s)SELECT d\.tenant_id .*FROM fugue_automation_action_dispatches d\s+WHERE d\.id = \$1`).WithArgs(dispatch.ID).WillReturnRows(sqlmock.NewRows([]string{"subject_key", "status", "fencing_token", "version", "expires_at", "lease_expires_at", "last_token"}).AddRow(automationActionDispatchSubjectKey(claimed), claimed.Status, claimed.FencingToken, claimed.Version, claimed.ExpiresAt, claimed.LeaseExpiresAt, claimed.FencingToken))
 	if err := stateStore.ValidateAutomationActionDispatchFence(claimed.ID, 1, 1, claimedAt.Add(time.Second)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale fence error=%v, want conflict", err)
 	}
@@ -138,14 +97,7 @@ func automationActionDispatchSQLRows(
 	dispatches ...model.AutomationActionDispatch,
 ) *sqlmock.Rows {
 	t.Helper()
-	rows := sqlmock.NewRows([]string{
-		"id", "intent_id", "tenant_id", "project_id", "policy_id", "policy_generation", "rule_id",
-		"scope_type", "scope_id", "action_type", "contract_id", "trigger_invariant", "subject",
-		"source_generation", "rollback_target", "idempotency_key", "wal_hash",
-		"safety_decision_json", "status", "fencing_token", "version", "expires_at",
-		"lease_owner", "lease_expires_at", "cooldown_until", "last_error",
-		"created_at", "updated_at", "claimed_at", "completed_at",
-	})
+	rows := sqlmock.NewRows([]string{"id", "intent_id", "tenant_id", "project_id", "policy_id", "policy_generation", "rule_id", "scope_type", "scope_id", "action_type", "contract_id", "trigger_invariant", "subject", "source_generation", "rollback_target", "idempotency_key", "wal_hash", "safety_decision_json", "status", "fencing_token", "version", "expires_at", "lease_owner", "lease_expires_at", "cooldown_until", "last_error", "created_at", "updated_at", "claimed_at", "completed_at"})
 	for _, dispatch := range dispatches {
 		safetyJSON := testkit.Must(json.Marshal(dispatch.SafetyDecision))(t)
 		rows.AddRow(

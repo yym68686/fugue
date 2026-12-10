@@ -20,9 +20,7 @@ import (
 )
 
 func runningLogPod(name string) corev1.Pod {
-	return corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns"},
-		Spec:   corev1.PodSpec{NodeName: "node", Containers: []corev1.Container{{Name: "app"}}},
-		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+	return corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns"}, Spec: corev1.PodSpec{NodeName: "node", Containers: []corev1.Container{{Name: "app"}}}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
 }
 
 func coverageCollector(t *testing.T, cfg Config, handler http.HandlerFunc) (*kubernetesLogCollector, *Pipeline) {
@@ -55,9 +53,7 @@ func TestUnstartedPodsDoNotConsumeBudgetAndEmptyDiscoveryResetsCoverage(t *testi
 		testkit.Checkf(t, strings.Contains(r.URL.Path, "/z-running/"), "read unstarted pod: %s", r.URL.Path)
 	})
 	c.collectOnce(t.Context())
-	if reads != 1 || p.kubernetesLogPods.Load() != 1201 || p.kubernetesLogUnstartedPods.Load() != 1200 || p.kubernetesLogEligibleTargets.Load() != 1 || p.kubernetesLogErrors.Load() != 0 {
-		t.Fatalf("incorrect coverage: %s", p.PrometheusMetrics())
-	}
+	testkit.Requiref(t, !(reads != 1 || p.kubernetesLogPods.Load() != 1201 || p.kubernetesLogUnstartedPods.Load() != 1200 || p.kubernetesLogEligibleTargets.Load() != 1 || p.kubernetesLogErrors.Load() != 0), "incorrect coverage: %s", p.PrometheusMetrics())
 	for _, sample := range []string{"log_pods 1201\n", "log_unstarted_pods 1200\n", "log_eligible_pods 1\n", "log_selected_targets 1\n", "log_pod_budget 1\n", "log_discovery_complete 1\n"} {
 		testkit.Checkf(t, strings.Contains(p.PrometheusMetrics(), sample), "missing coverage metric %q", sample)
 	}
@@ -96,9 +92,7 @@ func TestPodBudgetRotatesAcrossFullPaginatedInventoryAndChurn(t *testing.T) {
 	now := time.Now().UTC()
 	c.clock = func() time.Time { return now }
 	c.collectOnce(t.Context())
-	if len(reads) != 500 || p.kubernetesLogDeferredTargets.Load() != 700 {
-		t.Fatalf("incorrect first cycle reads=%d deferred=%d", len(reads), p.kubernetesLogDeferredTargets.Load())
-	}
+	testkit.Requiref(t, !(len(reads) != 500 || p.kubernetesLogDeferredTargets.Load() != 700), "incorrect first cycle reads=%d deferred=%d", len(reads), p.kubernetesLogDeferredTargets.Load())
 	// Remove the next source and insert earlier names. A numeric offset would
 	// move backwards; stable identity must continue at the old successor.
 	pods = append(append([]corev1.Pod{runningLogPod("a-new")}, pods[:500]...), pods[501:]...)

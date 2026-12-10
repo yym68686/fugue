@@ -29,8 +29,7 @@ type reservationRecoveryFixture struct {
 
 func newReservationRecoveryFixture(t *testing.T) (*reservationRecoveryFixture, *builderScheduler) {
 	t.Helper()
-	lease := newBuilderLease("build-example", builderReservationComponentValue, "attempt-current", 35*time.Minute,
-		map[string]string{builderAnnotationNodeName: "worker-a", builderAnnotationMemoryBytes: "2147483648"}, time.Now().Add(-5*time.Minute))
+	lease := newBuilderLease("build-example", builderReservationComponentValue, "attempt-current", 35*time.Minute, map[string]string{builderAnnotationNodeName: "worker-a", builderAnnotationMemoryBytes: "2147483648"}, time.Now().Add(-5*time.Minute))
 	lease.Metadata.UID = "lease-uid"
 	lease.Metadata.ResourceVersion = "7"
 	f := &reservationRecoveryFixture{lease: &lease, jobStatus: 404, nodeReady: true}
@@ -101,9 +100,7 @@ func newReservationRecoveryFixture(t *testing.T) (*reservationRecoveryFixture, *
 			}
 			writeBuilderTestJSON(t, w, map[string]any{"status": map[string]any{"conditions": conditions}})
 		case strings.HasSuffix(r.URL.Path, "/pods"):
-			if r.URL.Query().Get("labelSelector") != "job-name=build-example" {
-				t.Errorf("unexpected pod selector: %s", r.URL.RawQuery)
-			}
+			testkit.Checkf(t, r.URL.Query().Get("labelSelector") == "job-name=build-example", "unexpected pod selector: %s", r.URL.RawQuery)
 			if f.podStatus != 0 {
 				w.WriteHeader(f.podStatus)
 				return
@@ -159,9 +156,7 @@ func TestBuilderReservationRecoveryAfterInterruptedCleanup(t *testing.T) {
 			tc.setup(f)
 			err := scheduler.reconcileReservations(context.Background(), time.Now())
 			testkit.Requiref(t, (err != nil) == tc.wantErr, "error = %v, wantErr=%t", err, tc.wantErr)
-			if (f.lease != nil) != tc.keep {
-				t.Fatalf("reservation retained=%t, want=%t", f.lease != nil, tc.keep)
-			}
+			testkit.Requiref(t, (f.lease != nil) == tc.keep, "reservation retained=%t, want=%t", f.lease != nil, tc.keep)
 			testkit.Require(t, !(strings.HasPrefix(tc.name, "fresh") && f.workloadReads != 0), "recovery inspected an in-progress admission")
 		})
 	}
@@ -171,9 +166,7 @@ func TestBuilderReservationReleaseRetriesAndPeriodicRecovery(t *testing.T) {
 	f, scheduler := newReservationRecoveryFixture(t)
 	f.deleteFailures = 2
 	mustNoErr(t, scheduler.releaseReservationWithRetry(context.Background(), "build-example", 0))
-	if f.lease != nil || f.deleteAttempts != 3 {
-		t.Fatalf("lease=%+v attempts=%d", f.lease, f.deleteAttempts)
-	}
+	testkit.Requiref(t, !(f.lease != nil || f.deleteAttempts != 3), "lease=%+v attempts=%d", f.lease, f.deleteAttempts)
 	// A persistent outage survives the local retry budget, then is recovered by
 	// the next sweep without waiting for the 35-minute reservation expiry.
 	f, scheduler = newReservationRecoveryFixture(t)

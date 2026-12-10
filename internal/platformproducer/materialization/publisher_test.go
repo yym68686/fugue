@@ -85,9 +85,7 @@ func TestPublisherPreservesAuthorityAndPreparationOrder(t *testing.T) {
 					return nil, step("prepare")
 				},
 				Audit: func(_ model.Principal, action, target, id, tenant string, fields map[string]string) {
-					testkit.Check(t, !(action != "platform_config.shadow_produced" || target != "platform_release_set" || id != parent.ID || tenant != "" ||
-						fields["policy_release_id"] != publication.Authority.ID || fields["source_digest"] != publication.Source.SourceDigest ||
-						fields["business_snapshot_revision"] != publication.BusinessRevision || fields["release_id"] != shadowID), "existing audit identity or provenance changed")
+					testkit.Check(t, !(action != "platform_config.shadow_produced" || target != "platform_release_set" || id != parent.ID || tenant != "" || fields["policy_release_id"] != publication.Authority.ID || fields["source_digest"] != publication.Source.SourceDigest || fields["business_snapshot_revision"] != publication.BusinessRevision || fields["release_id"] != shadowID), "existing audit identity or provenance changed")
 					_ = step("audit")
 				},
 				Stage: func(_ context.Context, _ platformproducer.Policy, authority model.PlatformArtifactRelease, got model.PlatformArtifact) error {

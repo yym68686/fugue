@@ -63,10 +63,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	app.Spec.Workspace = &model.AppWorkspaceSpec{StorageSize: "3Gi"}
 	app.Spec.Env = map[string]string{"CONFIG": "private"}
 	app.Spec.Files = []model.AppFile{{Path: "/config.txt", Content: strings.Repeat("config", 1024), Secret: true}}
-	app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{
-		Mode: model.AppPersistentStorageModeMovableRWO, StorageSize: "4Gi",
-		Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/data/config", SeedContent: strings.Repeat("private", 8192), Secret: true, Mode: 0600}, {Kind: "directory", Path: "/data/files"}},
-	}
+	app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageSize: "4Gi", Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/data/config", SeedContent: strings.Repeat("private", 8192), Secret: true, Mode: 0600}, {Kind: "directory", Path: "/data/files"}}}
 	spec, _ := json.Marshal(app.Spec)
 	status, _ := json.Marshal(app.Status)
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET status_json = $2, spec_json = $3 WHERE id = $1`, app.ID, status, spec)))
@@ -101,11 +98,8 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	expectedStorage.Mounts[0].SeedContent = ""
 	testkit.Require(t, !(!reflect.DeepEqual(*projectedStorage, expectedStorage) || appEffectiveResources(inputs.Apps[0].Spec) != appEffectiveResources(app.Spec)), "billing projection changed storage settings or commitment")
 	projectedStatus := inputs.Apps[0].Status
-	testkit.Require(t, !(projectedStatus.LastMessage != "" || projectedStatus.LastFailedOperation == nil ||
-		projectedStatus.LastFailedOperation.ErrorMessage != "" || projectedStatus.LastFailedOperation.ResultMessage != ""), "billing input transferred operation diagnostic payloads")
-	testkit.Require(t, !(projectedStatus.CurrentRuntimeID != app.Status.CurrentRuntimeID || projectedStatus.CurrentReplicas != app.Status.CurrentReplicas ||
-		projectedStatus.LastFailedOperation.ID != app.Status.LastFailedOperation.ID ||
-		!projectedStatus.LastFailedOperation.UpdatedAt.Equal(app.Status.LastFailedOperation.UpdatedAt)), "billing input changed accounting or failure identity")
+	testkit.Require(t, !(projectedStatus.LastMessage != "" || projectedStatus.LastFailedOperation == nil || projectedStatus.LastFailedOperation.ErrorMessage != "" || projectedStatus.LastFailedOperation.ResultMessage != ""), "billing input transferred operation diagnostic payloads")
+	testkit.Require(t, !(projectedStatus.CurrentRuntimeID != app.Status.CurrentRuntimeID || projectedStatus.CurrentReplicas != app.Status.CurrentReplicas || projectedStatus.LastFailedOperation.ID != app.Status.LastFailedOperation.ID || !projectedStatus.LastFailedOperation.UpdatedAt.Equal(app.Status.LastFailedOperation.UpdatedAt)), "billing input changed accounting or failure identity")
 	mustNoErr(t, s.WarmBillingStatements(ctx, 2))
 	started := time.Now()
 	result, missing, err := s.GetTenantBillingSummaries(ctx, []string{owner.ID, consumer.ID, "absent", idle.ID, consumer.ID})
@@ -115,9 +109,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	testkit.Requiref(t, !(result[0].AppCount != 0 || result[1].AppCount != 1 || result[2].AppCount != 0), "incorrect per-tenant application counts: %+v", result)
 	transfer := result[1].HourlyRateMicroCents * result[1].LastAccruedAt.Sub(stale).Nanoseconds() / int64(time.Hour)
 	testkit.Requiref(t, !(transfer <= 0 || result[1].BalanceMicroCents != seed[1].BalanceMicroCents-transfer || result[0].BalanceMicroCents != seed[0].BalanceMicroCents+transfer), "unbalanced public runtime transfer %d: owner=%d consumer=%d", transfer, result[0].BalanceMicroCents, result[1].BalanceMicroCents)
-	if len(result[1].Events) != billingHistoryLimit || result[1].Events[0].Type != model.BillingEventTypePublicRuntimeDebit || result[0].Events[0].Type != model.BillingEventTypePublicRuntimeCredit {
-		t.Fatalf("missing/truncated events: owner=%+v consumer=%+v", result[0].Events, result[1].Events)
-	}
+	testkit.Requiref(t, !(len(result[1].Events) != billingHistoryLimit || result[1].Events[0].Type != model.BillingEventTypePublicRuntimeDebit || result[0].Events[0].Type != model.BillingEventTypePublicRuntimeCredit), "missing/truncated events: owner=%+v consumer=%+v", result[0].Events, result[1].Events)
 	var persisted int64
 	if err := s.db.QueryRow(`SELECT balance_microcents FROM fugue_tenant_billing WHERE tenant_id = $1`, owner.ID).Scan(&persisted); err != nil || persisted != result[0].BalanceMicroCents {
 		t.Fatalf("owner credit not committed: %d %v", persisted, err)

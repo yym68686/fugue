@@ -11,12 +11,7 @@ import (
 func TestRecommendAppReadsOnlyOwnedPostgresAndVersionedReplicaSamples(t *testing.T) {
 	since := time.Unix(200, 0)
 	postgres := model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{}}
-	app := model.App{ID: "app", TenantID: "tenant", BackingServices: []model.BackingService{
-		{ID: "foreign", TenantID: "tenant", OwnerAppID: "other-app", Type: model.BackingServiceTypePostgres, Spec: postgres},
-		{ID: "nil-postgres", TenantID: "tenant", OwnerAppID: "app", Type: model.BackingServiceTypePostgres},
-		{ID: "other-type", TenantID: "tenant", OwnerAppID: "app", Type: "other", Spec: postgres},
-		{ID: "database", TenantID: "tenant", OwnerAppID: "app", Type: model.BackingServiceTypePostgres, Spec: postgres},
-	}}
+	app := model.App{ID: "app", TenantID: "tenant", BackingServices: []model.BackingService{{ID: "foreign", TenantID: "tenant", OwnerAppID: "other-app", Type: model.BackingServiceTypePostgres, Spec: postgres}, {ID: "nil-postgres", TenantID: "tenant", OwnerAppID: "app", Type: model.BackingServiceTypePostgres}, {ID: "other-type", TenantID: "tenant", OwnerAppID: "app", Type: "other", Spec: postgres}, {ID: "database", TenantID: "tenant", OwnerAppID: "app", Type: model.BackingServiceTypePostgres, Spec: postgres}}}
 	want := map[string]string{"app": "right_sizing_app_per_replica_v1", "database": "right_sizing_backing_service_per_replica_v1"}
 	out, err := RecommendApp(app, 2, 1, since, func(tenant, kind, id string, captured time.Time) ([]model.ResourceUsageSample, error) {
 		testkit.Requiref(t, !(tenant != app.TenantID || !captured.Equal(since) || want[id] != kind), "unexpected sample scope: %s %s %s %v", tenant, kind, id, captured)
@@ -29,17 +24,7 @@ func TestRecommendAppReadsOnlyOwnedPostgresAndVersionedReplicaSamples(t *testing
 func TestBuildRightSizingRecommendationUsesUsagePercentilesAndClassPolicy(t *testing.T) {
 	t.Parallel()
 	samples := rightSizingUsageSamples("tenant_a", model.ClusterNodeWorkloadKindApp, "app_a", []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 80}, {cpuMilli: 50, memoryMiB: 100}})
-	recommendation := Recommend(
-		model.ClusterNodeWorkloadKindApp,
-		"app_a",
-		"demo",
-		"",
-		model.WorkloadClassService,
-		24,
-		3,
-		&model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512},
-		samples,
-	)
+	recommendation := Recommend(model.ClusterNodeWorkloadKindApp, "app_a", "demo", "", model.WorkloadClassService, 24, 3, &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512}, samples)
 	testkit.Requiref(t, recommendation.Ready, "expected recommendation to be ready: %+v", recommendation)
 	testkit.Require(t, recommendation.Recommended != nil, "expected recommended resources")
 	testkit.Equal(t, recommendation.Recommended.CPUMilliCores, 75, "expected p95 CPU recommendation 75m, got")
@@ -56,48 +41,24 @@ func TestBuildRightSizingRecommendationPreservesUnobservedResourceDimensions(t *
 	now := time.Now().UTC()
 	firstCPU := int64(20)
 	secondCPU := int64(40)
-	recommendation := Recommend(
-		model.ClusterNodeWorkloadKindApp,
-		"app_a",
-		"demo",
-		"",
-		model.WorkloadClassService,
-		24,
-		2,
-		&model.ResourceSpec{CPUMilliCores: 500, CPULimitMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 768},
-		[]model.ResourceUsageSample{{ObservedAt: now.Add(-time.Minute), CPUMilliCores: &firstCPU}, {ObservedAt: now, CPUMilliCores: &secondCPU}},
-	)
+	recommendation := Recommend(model.ClusterNodeWorkloadKindApp, "app_a", "demo", "", model.WorkloadClassService, 24, 2, &model.ResourceSpec{CPUMilliCores: 500, CPULimitMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 768}, []model.ResourceUsageSample{{ObservedAt: now.Add(-time.Minute), CPUMilliCores: &firstCPU}, {ObservedAt: now, CPUMilliCores: &secondCPU}})
 	testkit.Requiref(t, !(!recommendation.Ready || recommendation.Recommended == nil), "expected ready recommendation, got %+v", recommendation)
 	testkit.Equal(t, recommendation.Recommended.CPUMilliCores, 60, "expected CPU recommendation 60m, got")
 	testkit.Equal(t, recommendation.Recommended.CPULimitMilliCores, 0, "expected service CPU limit to be cleared, got")
 	testkit.Equal(t, recommendation.Recommended.MemoryMebibytes, 0, "expected unobserved memory capacity to remain unknown, got")
 	testkit.Equal(t, recommendation.Recommended.MemoryLimitMebibytes, 0, "expected unobserved memory limit to remain unknown, got")
-	if recommendation.RequestTarget == nil || recommendation.RequestTarget.CPUMilliCores != 20 {
-		t.Fatalf("expected p50 CPU request target 20m, got %+v", recommendation.RequestTarget)
-	}
+	testkit.Requiref(t, !(recommendation.RequestTarget == nil || recommendation.RequestTarget.CPUMilliCores != 20), "expected p50 CPU request target 20m, got %+v", recommendation.RequestTarget)
 	testkit.Requiref(t, recommendation.RequestTarget.CPULimitMilliCores == 500, "expected explicit CPU limit to be preserved, got %+v", recommendation.RequestTarget)
 	testkit.Requiref(t, !(recommendation.RequestTarget.MemoryMebibytes != 512 || recommendation.RequestTarget.MemoryLimitMebibytes != 768), "expected request target to preserve unobserved memory settings, got %+v", recommendation.RequestTarget)
 }
 
 func TestBuildRightSizingRecommendationAddsPostgresMemoryLimitHeadroom(t *testing.T) {
 	t.Parallel()
-	recommendation := Recommend(
-		model.ClusterNodeWorkloadKindBackingService,
-		"svc_pg",
-		"demo-postgres",
-		model.BackingServiceTypePostgres,
-		model.WorkloadClassCritical,
-		24,
-		3,
-		&model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512},
-		rightSizingUsageSamples("tenant_a", model.ClusterNodeWorkloadKindBackingService, "svc_pg", []rightSizingUsageValue{{cpuMilli: 50, memoryMiB: 380}, {cpuMilli: 80, memoryMiB: 420}, {cpuMilli: 100, memoryMiB: 432}}),
-	)
+	recommendation := Recommend(model.ClusterNodeWorkloadKindBackingService, "svc_pg", "demo-postgres", model.BackingServiceTypePostgres, model.WorkloadClassCritical, 24, 3, &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}, rightSizingUsageSamples("tenant_a", model.ClusterNodeWorkloadKindBackingService, "svc_pg", []rightSizingUsageValue{{cpuMilli: 50, memoryMiB: 380}, {cpuMilli: 80, memoryMiB: 420}, {cpuMilli: 100, memoryMiB: 432}}))
 	testkit.Requiref(t, !(!recommendation.Ready || recommendation.Recommended == nil), "expected ready postgres recommendation, got %+v", recommendation)
 	testkit.Equal(t, recommendation.Recommended.MemoryMebibytes, 656, "expected postgres memory request 656Mi, got")
 	testkit.Equal(t, recommendation.Recommended.MemoryLimitMebibytes, 784, "expected postgres memory limit with headroom 784Mi, got")
-	if recommendation.RequestTarget == nil || recommendation.RequestTarget.CPUMilliCores != 100 {
-		t.Fatalf("expected postgres p75 CPU request target 100m, got %+v", recommendation.RequestTarget)
-	}
+	testkit.Requiref(t, !(recommendation.RequestTarget == nil || recommendation.RequestTarget.CPUMilliCores != 100), "expected postgres p75 CPU request target 100m, got %+v", recommendation.RequestTarget)
 }
 
 func TestBuildRightSizingRecommendationUsesOneMilliCPUFloor(t *testing.T) {
@@ -114,11 +75,7 @@ func TestBuildRightSizingRecommendationUsesOneMilliCPUFloor(t *testing.T) {
 					{cpuMilli: 1, want: 5}, // Preserve the existing 5m rounding step.
 					{cpuMilli: 20, want: 20},
 				} {
-					recommendation := Recommend(
-						model.ClusterNodeWorkloadKindApp, "app_a", "demo", serviceType, workloadClass,
-						24, 3, &model.ResourceSpec{CPUMilliCores: 100},
-						rightSizingUsageSamples("tenant_a", model.ClusterNodeWorkloadKindApp, "app_a", []rightSizingUsageValue{{cpuMilli: usage.cpuMilli, memoryMiB: 64}, {cpuMilli: usage.cpuMilli, memoryMiB: 64}, {cpuMilli: usage.cpuMilli, memoryMiB: 64}}),
-					)
+					recommendation := Recommend(model.ClusterNodeWorkloadKindApp, "app_a", "demo", serviceType, workloadClass, 24, 3, &model.ResourceSpec{CPUMilliCores: 100}, rightSizingUsageSamples("tenant_a", model.ClusterNodeWorkloadKindApp, "app_a", []rightSizingUsageValue{{cpuMilli: usage.cpuMilli, memoryMiB: 64}, {cpuMilli: usage.cpuMilli, memoryMiB: 64}, {cpuMilli: usage.cpuMilli, memoryMiB: 64}}))
 					testkit.Requiref(t, !(!recommendation.Ready || recommendation.RequestTarget == nil), "expected ready recommendation, got %+v", recommendation)
 					testkit.Requiref(t, !(recommendation.Policy.CPUFloorMilli != 1 || recommendation.RequestTarget.CPUMilliCores != usage.want), "CPU usage %dm: expected floor 1m and request %dm, got policy %+v, target %+v", usage.cpuMilli, usage.want, recommendation.Policy, recommendation.RequestTarget)
 				}

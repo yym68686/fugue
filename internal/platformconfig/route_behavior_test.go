@@ -37,10 +37,7 @@ func TestValidateRouteBehaviorBindsCacheAndRequestPolicies(t *testing.T) {
 }
 
 func TestCachePoliciesAreSortedWithoutChangingRuleOrder(t *testing.T) {
-	input := PlatformIntent{Generation: "cache-order", CachePolicies: []model.CachePolicy{
-		{ID: "z", Kind: model.CachePolicyKindStaticAssets, PathPatterns: []string{"/z", "/a"}},
-		{ID: "a", Kind: model.CachePolicyKindHTMLDocuments, PathPatterns: []string{"/", "/*.html"}},
-	}}
+	input := PlatformIntent{Generation: "cache-order", CachePolicies: []model.CachePolicy{{ID: "z", Kind: model.CachePolicyKindStaticAssets, PathPatterns: []string{"/z", "/a"}}, {ID: "a", Kind: model.CachePolicyKindHTMLDocuments, PathPatterns: []string{"/", "/*.html"}}}}
 	normalized := NormalizePlatformIntent(input)
 	testkit.Requiref(t, !(normalized.CachePolicies[0].ID != "a" || normalized.CachePolicies[1].ID != "z" || !reflect.DeepEqual(normalized.CachePolicies[1].PathPatterns, []string{"/z", "/a"})), "cache policies were not canonically sorted: %+v", normalized.CachePolicies)
 	testkit.Require(t, input.CachePolicies[0].ID == "z", "normalization mutated caller input")

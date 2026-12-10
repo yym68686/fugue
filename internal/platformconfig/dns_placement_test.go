@@ -19,10 +19,7 @@ func placementFixture() CompileRequest {
 	intent.DNS[0].Application.TTLPolicy = "min"
 	policy := PolicySnapshot{Generation: "placement-policy", MinimumHealthyEdges: 2, MaxStaleSeconds: 120}
 	digest, _ := DNSPlacementInputDigest(intent.DNS[0], []CompiledRoute{{RouteIntent: intent.Routes[0]}}, policy)
-	return CompileRequest{Intent: intent, Policy: policy, RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &now, DNSPlacements: []DNSPlacementObservation{{InputDigest: digest, CheckedAt: now, Status: "resolved", TargetTTL: 45, Candidates: []DNSPlacementCandidate{
-		{EdgeID: "edge-a", EdgeGroupID: "group-a", ServingGeneration: "serving-a", ObservedAt: now.Add(-10 * time.Second), ValidUntil: now.Add(40 * time.Second), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"93.184.216.34"}, AAAA: []string{"2606:4700:4700::1111"}},
-		{EdgeID: "edge-b", EdgeGroupID: "group-b", ServingGeneration: "serving-b", ObservedAt: now.Add(-110 * time.Second), ValidUntil: now.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"93.184.216.35"}, AAAA: []string{"2606:4700:4700::1001"}},
-	}}}}}
+	return CompileRequest{Intent: intent, Policy: policy, RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &now, DNSPlacements: []DNSPlacementObservation{{InputDigest: digest, CheckedAt: now, Status: "resolved", TargetTTL: 45, Candidates: []DNSPlacementCandidate{{EdgeID: "edge-a", EdgeGroupID: "group-a", ServingGeneration: "serving-a", ObservedAt: now.Add(-10 * time.Second), ValidUntil: now.Add(40 * time.Second), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"93.184.216.34"}, AAAA: []string{"2606:4700:4700::1111"}}, {EdgeID: "edge-b", EdgeGroupID: "group-b", ServingGeneration: "serving-b", ObservedAt: now.Add(-110 * time.Second), ValidUntil: now.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"93.184.216.35"}, AAAA: []string{"2606:4700:4700::1001"}}}}}}}
 }
 func rebindPlacement(r *CompileRequest) {
 	routes, _ := ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy)
@@ -104,9 +101,7 @@ func TestDNSPlacementRejectsUnboundInvalidAndInsufficientEvidence(t *testing.T) 
 			r := placementFixture()
 			mutate(&r)
 			got, err := Compile(r)
-			if err == nil || got.DNSArtifact.Content != nil {
-				t.Fatal("invalid placement compiled", got.DNSArtifact, err)
-			}
+			testkit.Require(t, !(err == nil || got.DNSArtifact.Content != nil), "invalid placement compiled", got.DNSArtifact, err)
 		})
 	}
 }

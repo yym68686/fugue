@@ -143,8 +143,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 				r.PromotedAt = &now
 				r = testkit.Must(s.UpdateAppRelease(r))(t)
 			}
-			event := model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: action, TargetType: "app_release", TargetID: r.ID,
-				Metadata: map[string]string{"app_id": app.ID, "app_release_id": r.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}
+			event := model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: action, TargetType: "app_release", TargetID: r.ID, Metadata: map[string]string{"app_id": app.ID, "app_release_id": r.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}
 			if scenario == "wrong_actor" {
 				event.ActorID = "unrelated-controller"
 			}

@@ -23,13 +23,7 @@ func TestDisabledRouteRetainsPolicyAndOriginFactsWithoutServing(t *testing.T) {
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-			request := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "disabled-intent", Routes: []platformconfig.RouteIntent{{
-				Hostname: "disabled.example.test", UpstreamURL: "http://origin", Enabled: false, RuntimeID: "runtime", OriginRef: "origin",
-				RoutePolicy: scenario.policy, Status: scenario.intentStatus, StatusReason: scenario.intentReason,
-				Upstreams: []platformconfig.UpstreamIntent{{Role: "stable", Weight: 100, UpstreamURL: "http://weighted-origin"}},
-			}}}, Policy: platformconfig.PolicySnapshot{Generation: "disabled-policy"}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{
-				CapturedAt: &now, Origins: []platformconfig.OriginObservation{{Ref: "origin", RuntimeID: "runtime", ObservedAt: now, Status: scenario.observed, StatusReason: scenario.reason}},
-			}}
+			request := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "disabled-intent", Routes: []platformconfig.RouteIntent{{Hostname: "disabled.example.test", UpstreamURL: "http://origin", Enabled: false, RuntimeID: "runtime", OriginRef: "origin", RoutePolicy: scenario.policy, Status: scenario.intentStatus, StatusReason: scenario.intentReason, Upstreams: []platformconfig.UpstreamIntent{{Role: "stable", Weight: 100, UpstreamURL: "http://weighted-origin"}}}}}, Policy: platformconfig.PolicySnapshot{Generation: "disabled-policy"}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, Origins: []platformconfig.OriginObservation{{Ref: "origin", RuntimeID: "runtime", ObservedAt: now, Status: scenario.observed, StatusReason: scenario.reason}}}}
 			before, _ := json.Marshal(request)
 			compiled, err := platformconfig.Compile(request)
 			testkit.NoErr(t, err)

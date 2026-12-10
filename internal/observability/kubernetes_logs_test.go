@@ -15,13 +15,7 @@ func TestKubernetesLogCollectorInjectsIdentityAndDeduplicates(t *testing.T) {
 	pipeline := NewPipeline(Config{Enabled: true, QueueSize: 4, MemoryLimitBytes: 4096, KubernetesLogsEnabled: true, KubernetesLogMaxLinesPerCycle: 10, MaxPayloadBytes: 1024}, nil)
 	pipeline.ctx = context.Background()
 	collector := newKubernetesLogCollectorWithClient(pipeline, nil)
-	pod := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "fg-tenant",
-			Name:      "demo-abc",
-			Labels:    map[string]string{kubernetesLabelFugueTenantID: "tenant_123", kubernetesLabelFugueProjectID: "project_123", kubernetesLabelFugueAppID: "app_123", kubernetesLabelComponent: "runtime"},
-		},
-	}
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "fg-tenant", Name: "demo-abc", Labels: map[string]string{kubernetesLabelFugueTenantID: "tenant_123", kubernetesLabelFugueProjectID: "project_123", kubernetesLabelFugueAppID: "app_123", kubernetesLabelComponent: "runtime"}}}
 	line := "2026-06-06T01:02:03Z request finished\n"
 	testkit.Equal(t, collector.ingestLogStream(context.Background(), strings.NewReader(line), pod, "app", 10), 1, "expected one ingested line, got")
 	testkit.Equal(t, collector.ingestLogStream(context.Background(), strings.NewReader(line), pod, "app", 10), 0, "expected duplicate line to be skipped, got")
@@ -58,13 +52,7 @@ func TestKubernetesLogNamespaceFilter(t *testing.T) {
 }
 
 func TestKubernetesLogAttributesUseOwnerAppForBackingService(t *testing.T) {
-	pod := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "fg-tenant",
-			Name:      "postgres-1",
-			Labels:    map[string]string{kubernetesLabelFugueTenantID: "tenant_123", kubernetesLabelFugueProjectID: "project_123", kubernetesLabelFugueOwnerAppID: "app_123", kubernetesLabelBackingServiceType: "postgres"},
-		},
-	}
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "fg-tenant", Name: "postgres-1", Labels: map[string]string{kubernetesLabelFugueTenantID: "tenant_123", kubernetesLabelFugueProjectID: "project_123", kubernetesLabelFugueOwnerAppID: "app_123", kubernetesLabelBackingServiceType: "postgres"}}}
 	attrs := kubernetesLogAttributes(pod, "postgres")
 	testkit.Requiref(t, !(attrs["app_id"] != "app_123" || attrs["component"] != "postgres"), "expected owner app and component attrs, got %+v", attrs)
 }
@@ -99,11 +87,7 @@ func TestKubernetesLogCollectorClassifiesPriorityFactsInTheSinglePass(t *testing
 	pipeline.ctx = context.Background()
 	collector := newKubernetesLogCollectorWithClient(pipeline, nil)
 	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "fg-tenant", Name: "edge-abc"}}
-	lines := strings.Join([]string{
-		`2026-06-06T01:02:01Z {"event_type":"request_fact","trace_id":"trace_123","request_id":"req_123","summary_json":"{\"edge_request_id\":\"edge_req_123\"}"}`,
-		"2026-06-06T01:02:02Z noisy-one",
-		"2026-06-06T01:02:03Z noisy-two",
-	}, "\n") + "\n"
+	lines := strings.Join([]string{`2026-06-06T01:02:01Z {"event_type":"request_fact","trace_id":"trace_123","request_id":"req_123","summary_json":"{\"edge_request_id\":\"edge_req_123\"}"}`, "2026-06-06T01:02:02Z noisy-one", "2026-06-06T01:02:03Z noisy-two"}, "\n") + "\n"
 	testkit.Equal(t, collector.ingestLogStream(context.Background(), strings.NewReader(lines), pod, "edge", 3), 3, "expected all three single-pass records, got")
 	first := mustReadQueuedEvent(t, pipeline)
 	second := mustReadQueuedEvent(t, pipeline)

@@ -18,9 +18,7 @@ func TestCompactOnlyInputIsExplicitPreservesCommitmentAndOldContracts(t *testing
 	req.OmitOriginalInput = true
 	c, err := Compile(req)
 	mustNoErr(t, err)
-	testkit.Require(t, !(c.Lineage.CompilerVersion != CompactOnlyInputCompilerVersion || c.RuntimeInput == nil || c.QualityInput == nil ||
-		c.Lineage.InputSnapshotDigest != old.Lineage.InputSnapshotDigest || c.Lineage.RuntimeInputDigest != old.Lineage.RuntimeInputDigest ||
-		c.ReleaseArtifact.Generation == old.ReleaseArtifact.Generation || c.RuntimeInput.Facts != nil), "new contract lost original commitment, changed retained facts or reused old identity")
+	testkit.Require(t, !(c.Lineage.CompilerVersion != CompactOnlyInputCompilerVersion || c.RuntimeInput == nil || c.QualityInput == nil || c.Lineage.InputSnapshotDigest != old.Lineage.InputSnapshotDigest || c.Lineage.RuntimeInputDigest != old.Lineage.RuntimeInputDigest || c.ReleaseArtifact.Generation == old.ReleaseArtifact.Generation || c.RuntimeInput.Facts != nil), "new contract lost original commitment, changed retained facts or reused old identity")
 	for _, a := range []model.PlatformArtifact{c.RouteArtifact, c.DNSArtifact, c.TLSArtifact, c.ReleaseArtifact} {
 		if retained, err := ArtifactRetainsOriginalInput(a); err != nil || retained {
 			t.Fatal(a.ArtifactKind, err)
@@ -40,9 +38,7 @@ func TestCompactOnlyInputIsExplicitPreservesCommitmentAndOldContracts(t *testing
 
 func TestQualityEvidenceProjectionOmitsArbitraryReplayAndPreservesClocks(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Hour)
-	in := RuntimeSnapshot{IntentGeneration: "i", PolicyGeneration: "p", CapturedAt: &at, Facts: map[string]any{"secret": true},
-		DNSSelections: []DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", ObservedAt: at, PhysicalEvidence: json.RawMessage(`{"evidence":1}`)}, {NodeID: "dns-b", Hostname: "app.example.test"}},
-		Origins:       []OriginObservation{{Ref: "origin-a"}}}
+	in := RuntimeSnapshot{IntentGeneration: "i", PolicyGeneration: "p", CapturedAt: &at, Facts: map[string]any{"secret": true}, DNSSelections: []DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", ObservedAt: at, PhysicalEvidence: json.RawMessage(`{"evidence":1}`)}, {NodeID: "dns-b", Hostname: "app.example.test"}}, Origins: []OriginObservation{{Ref: "origin-a"}}}
 	out := QualityEvidenceInput(in)
 	testkit.Require(t, !(out.Facts != nil || len(out.Origins) != 0 || len(out.DNSSelections) != 1 || !out.DNSSelections[0].ObservedAt.Equal(at) || !out.CapturedAt.Equal(at) || !reflect.DeepEqual(out.DNSSelections[0], in.DNSSelections[0])), "quality projection leaked replay data or changed evidence")
 }

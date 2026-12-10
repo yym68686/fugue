@@ -17,50 +17,13 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 	publicRuntime := model.Runtime{ID: "runtime_public", TenantID: ownerTenantID, Name: "public-runtime", Type: model.RuntimeTypeManagedOwned, AccessMode: model.RuntimeAccessModePublic, PublicOffer: &offer}
 	managedRuntime := model.Runtime{ID: model.DefaultManagedRuntimeID, Name: "managed-shared", Type: model.RuntimeTypeManagedShared}
 	publicResources := model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}
-	publicApp := model.App{
-		ID:        "app_public",
-		TenantID:  consumerTenantID,
-		Spec:      model.AppSpec{Resources: &publicResources, RuntimeID: publicRuntime.ID},
-		Status:    model.AppStatus{CurrentRuntimeID: publicRuntime.ID, CurrentReplicas: 2},
-		CreatedAt: now,
-	}
+	publicApp := model.App{ID: "app_public", TenantID: consumerTenantID, Spec: model.AppSpec{Resources: &publicResources, RuntimeID: publicRuntime.ID}, Status: model.AppStatus{CurrentRuntimeID: publicRuntime.ID, CurrentReplicas: 2}, CreatedAt: now}
 	managedResources := model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}
-	managedApp := model.App{
-		ID:        "app_managed",
-		TenantID:  consumerTenantID,
-		Spec:      model.AppSpec{Resources: &managedResources, RuntimeID: model.DefaultManagedRuntimeID},
-		Status:    model.AppStatus{CurrentRuntimeID: model.DefaultManagedRuntimeID, CurrentReplicas: 1},
-		CreatedAt: now.Add(time.Second),
-	}
+	managedApp := model.App{ID: "app_managed", TenantID: consumerTenantID, Spec: model.AppSpec{Resources: &managedResources, RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{CurrentRuntimeID: model.DefaultManagedRuntimeID, CurrentReplicas: 1}, CreatedAt: now.Add(time.Second)}
 	serviceResources := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 256}
-	service := model.BackingService{
-		ID:          "svc_postgres",
-		TenantID:    consumerTenantID,
-		OwnerAppID:  managedApp.ID,
-		Type:        model.BackingServiceTypePostgres,
-		Provisioner: model.BackingServiceProvisionerManaged,
-		Status:      model.BackingServiceStatusActive,
-		Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Resources: &serviceResources, StorageSize: "2Gi"}},
-		CreatedAt:   now,
-	}
-	state := &storeProjection{
-		Runtimes:        []model.Runtime{managedRuntime, publicRuntime},
-		Apps:            []model.App{publicApp, managedApp},
-		BackingServices: []model.BackingService{service},
-		ServiceBindings: []model.ServiceBinding{
-			{ID: "binding_one", TenantID: consumerTenantID, AppID: managedApp.ID, ServiceID: service.ID, CreatedAt: now},
-			{ID: "binding_duplicate", TenantID: consumerTenantID, AppID: managedApp.ID, ServiceID: service.ID, CreatedAt: now.Add(time.Second)},
-		},
-	}
-	record := model.TenantBilling{
-		TenantID:          consumerTenantID,
-		ManagedCap:        model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20},
-		PriceBook:         model.DefaultBillingPriceBook(),
-		BalanceMicroCents: 1000 * microCentsPerCent,
-		LastAccruedAt:     now,
-		CreatedAt:         now,
-		UpdatedAt:         now,
-	}
+	service := model.BackingService{ID: "svc_postgres", TenantID: consumerTenantID, OwnerAppID: managedApp.ID, Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Status: model.BackingServiceStatusActive, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Resources: &serviceResources, StorageSize: "2Gi"}}, CreatedAt: now}
+	state := &storeProjection{Runtimes: []model.Runtime{managedRuntime, publicRuntime}, Apps: []model.App{publicApp, managedApp}, BackingServices: []model.BackingService{service}, ServiceBindings: []model.ServiceBinding{{ID: "binding_one", TenantID: consumerTenantID, AppID: managedApp.ID, ServiceID: service.ID, CreatedAt: now}, {ID: "binding_duplicate", TenantID: consumerTenantID, AppID: managedApp.ID, ServiceID: service.ID, CreatedAt: now.Add(time.Second)}}}
+	record := model.TenantBilling{TenantID: consumerTenantID, ManagedCap: model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20}, PriceBook: model.DefaultBillingPriceBook(), BalanceMicroCents: 1000 * microCentsPerCent, LastAccruedAt: now, CreatedAt: now, UpdatedAt: now}
 	index := newBillingStateIndex(state)
 	summary := buildTenantBillingSummaryWithIndex(state, index, record)
 	wantCommitted := addResourceSpec(appEffectiveResources(managedApp.Spec), backingServiceResources(service))

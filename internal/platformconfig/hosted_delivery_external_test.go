@@ -301,9 +301,7 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 			peer.NodeID += "-new"
 			retired := a
 			retired.FencingToken++
-			testkit.Require(t, !(verify(wire, p.Host, claims, a, 4, pin, now) == nil || verify(wire, p.Host, claims, a, 3, img.Digest, now) == nil ||
-				verify(wire, p.Host, peer, a, 0, "", now) == nil || verify(wire, "another.example.test", claims, a, 0, "", now) == nil ||
-				verify(wire, p.Host, claims, retired, 0, "", now) == nil || verify(wire, p.Host, claims, a, 0, "", packet.ValidUntil) == nil), "stale or foreign command accepted")
+			testkit.Require(t, !(verify(wire, p.Host, claims, a, 4, pin, now) == nil || verify(wire, p.Host, claims, a, 3, img.Digest, now) == nil || verify(wire, p.Host, peer, a, 0, "", now) == nil || verify(wire, "another.example.test", claims, a, 0, "", now) == nil || verify(wire, p.Host, claims, retired, 0, "", now) == nil || verify(wire, p.Host, claims, a, 0, "", packet.ValidUntil) == nil), "stale or foreign command accepted")
 			wire.Content["host_decision"] = draft
 			testkit.Require(t, verify(wire, p.Host, claims, a, 0, "", now) != nil, "modified signed command accepted")
 			for _, part := range out.Parts {

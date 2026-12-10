@@ -23,11 +23,7 @@ import (
 func newNodeReaderFixture(t *testing.T) (*nodeLogReader, kubernetesLogTarget, string) {
 	t.Helper()
 	root := t.TempDir()
-	target := kubernetesLogTarget{pod: corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "fixture-ns", Name: "fixture-pod", UID: "fixture-uid"},
-		Spec:       corev1.PodSpec{NodeName: "fixture-node"},
-		Status:     corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", RestartCount: 1, LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}}}},
-	}, container: "app"}
+	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "fixture-ns", Name: "fixture-pod", UID: "fixture-uid"}, Spec: corev1.PodSpec{NodeName: "fixture-node"}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", RestartCount: 1, LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}}}}}, container: "app"}
 	dir := filepath.Join(root, "fixture-ns_fixture-pod_fixture-uid", "app")
 	mustNoErr(t, os.MkdirAll(dir, 0700))
 	reader := testkit.Must(newNodeLogReader(root, "fixture-node"))(t)

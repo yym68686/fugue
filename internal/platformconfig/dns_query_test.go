@@ -17,10 +17,7 @@ func dnsQueryFixture() CompileRequest {
 	r.Intent.DNSConsumers = []DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}
 	r.RuntimeSnapshot.DNSConsumers = []DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", ObservedAt: *r.RuntimeSnapshot.CapturedAt, A: []string{"8.8.8.8"}}}
 	r.Policy.DNSAnswerRules = []DNSAnswerRule{{NodeID: "dns-a", Hostname: "app.example.test", Type: "A", SelectionMode: "latency_aware", ScopedSelectionMode: "latency_aware", PreferredEdgeGroups: []string{"edge-group-a"}, FallbackEdgeGroups: []string{"edge-group-b"}, TTLSeconds: 90, ECSEnabled: true, ExplorationPercent: 5, SwitchCooldownSeconds: 1800}}
-	r.RuntimeSnapshot.DNSSelections = []DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", Type: "A", SourceGeneration: "signed-source", SourceDigest: "sha256:" + strings.Repeat("a", 64), ObservedAt: *r.RuntimeSnapshot.CapturedAt, SelectedEdgeGroupID: "edge-group-b", RankingVersion: "rank-v1", RankingScope: "global", Candidates: []DNSSelectionCandidate{
-		{IP: "93.184.216.34", EdgeID: "edge-a", EdgeGroupID: "edge-group-a", Country: "aa", Region: "region-a", Weight: 100, Priority: 0, Score: 200},
-		{IP: "93.184.216.35", EdgeID: "edge-b", EdgeGroupID: "edge-group-b", Country: "bb", Region: "region-b", Weight: 150, Priority: 50, Score: 100},
-	}}}
+	r.RuntimeSnapshot.DNSSelections = []DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", Type: "A", SourceGeneration: "signed-source", SourceDigest: "sha256:" + strings.Repeat("a", 64), ObservedAt: *r.RuntimeSnapshot.CapturedAt, SelectedEdgeGroupID: "edge-group-b", RankingVersion: "rank-v1", RankingScope: "global", Candidates: []DNSSelectionCandidate{{IP: "93.184.216.34", EdgeID: "edge-a", EdgeGroupID: "edge-group-a", Country: "aa", Region: "region-a", Weight: 100, Priority: 0, Score: 200}, {IP: "93.184.216.35", EdgeID: "edge-b", EdgeGroupID: "edge-group-b", Country: "bb", Region: "region-b", Weight: 150, Priority: 50, Score: 100}}}}
 	r.RuntimeSnapshot.DNSSelections[0].ScopedCandidates = []DNSSelectionScope{{ScopeKey: "country:aa", Country: "aa", SelectedEdgeGroupID: "edge-group-a", Candidates: append([]DNSSelectionCandidate(nil), r.RuntimeSnapshot.DNSSelections[0].Candidates...)}}
 	rebindPlacement(&r)
 	return r

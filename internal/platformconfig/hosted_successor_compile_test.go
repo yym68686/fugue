@@ -150,8 +150,7 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 			for _, record := range view.Records {
 				if record.Name == peer {
 					seen = true
-					testkit.Require(t, !(!slices.Equal(record.AnswerPolicy.PhysicalSelection.OrderedEdgeIDs, []string{"edge-a"}) ||
-						len(record.Candidates) != 1 || record.Candidates[0].EdgeID != "edge-a"), "fresh baseline did not use exactly the authorized endpoint")
+					testkit.Require(t, !(!slices.Equal(record.AnswerPolicy.PhysicalSelection.OrderedEdgeIDs, []string{"edge-a"}) || len(record.Candidates) != 1 || record.Candidates[0].EdgeID != "edge-a"), "fresh baseline did not use exactly the authorized endpoint")
 				}
 			}
 		}

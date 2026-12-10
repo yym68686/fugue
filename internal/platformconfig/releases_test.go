@@ -13,12 +13,9 @@ import (
 func releaseCompileFixture() CompileRequest {
 	captured := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	return CompileRequest{
-		Intent: PlatformIntent{Generation: "release-intent", Routes: []RouteIntent{{Hostname: "release.example", UpstreamURL: "http://fallback:8080", AppID: "app", TenantID: "tenant", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled, ServicePort: 8080}}},
-		Policy: PolicySnapshot{Generation: "release-policy", MaxStaleSeconds: 60, TrafficConstraints: []TrafficPolicyConstraint{{ID: "traffic", AppID: "app", TenantID: "tenant", Mode: model.AppTrafficModeCanary, StableReleaseID: "stable", CandidateReleaseID: "candidate", StableWeight: 80, CandidateWeight: 20, UnavailableCandidate: "stable"}}},
-		RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &captured, Releases: []ReleaseObservation{
-			{ID: "stable", AppID: "app", TenantID: "tenant", ObservedAt: captured.Add(-time.Second), Status: model.EdgeRouteStatusActive, UpstreamURL: "http://stable:8080", RuntimeID: "runtime-stable"},
-			{ID: "candidate", AppID: "app", TenantID: "tenant", ObservedAt: captured.Add(-time.Second), Status: model.EdgeRouteStatusActive, UpstreamURL: "http://candidate:8080", RuntimeID: "runtime-candidate"},
-		}},
+		Intent:          PlatformIntent{Generation: "release-intent", Routes: []RouteIntent{{Hostname: "release.example", UpstreamURL: "http://fallback:8080", AppID: "app", TenantID: "tenant", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled, ServicePort: 8080}}},
+		Policy:          PolicySnapshot{Generation: "release-policy", MaxStaleSeconds: 60, TrafficConstraints: []TrafficPolicyConstraint{{ID: "traffic", AppID: "app", TenantID: "tenant", Mode: model.AppTrafficModeCanary, StableReleaseID: "stable", CandidateReleaseID: "candidate", StableWeight: 80, CandidateWeight: 20, UnavailableCandidate: "stable"}}},
+		RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &captured, Releases: []ReleaseObservation{{ID: "stable", AppID: "app", TenantID: "tenant", ObservedAt: captured.Add(-time.Second), Status: model.EdgeRouteStatusActive, UpstreamURL: "http://stable:8080", RuntimeID: "runtime-stable"}, {ID: "candidate", AppID: "app", TenantID: "tenant", ObservedAt: captured.Add(-time.Second), Status: model.EdgeRouteStatusActive, UpstreamURL: "http://candidate:8080", RuntimeID: "runtime-candidate"}}},
 	}
 }
 

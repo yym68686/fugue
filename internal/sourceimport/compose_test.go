@@ -148,9 +148,7 @@ func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T)
 	service := stack.Services[0]
 	testkit.Requiref(t, !(len(service.EnvFiles) != 1 || service.EnvFiles[0] != "env/app.env"), "unexpected env files: %#v", service.EnvFiles)
 	testkit.Requiref(t, !(service.Environment["FROM_FILE"] != "true" || service.Environment["SHARED"] != "inline"), "expected env_file values to merge with inline env, got %#v", service.Environment)
-	if service.PersistentStorage == nil || len(service.PersistentStorage.Mounts) != 2 {
-		t.Fatalf("expected persistent storage mounts, got %+v", service.PersistentStorage)
-	}
+	testkit.Requiref(t, !(service.PersistentStorage == nil || len(service.PersistentStorage.Mounts) != 2), "expected persistent storage mounts, got %+v", service.PersistentStorage)
 	fileMounts := 0
 	dirMounts := 0
 	for _, mount := range service.PersistentStorage.Mounts {
@@ -161,9 +159,7 @@ func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T)
 			dirMounts++
 		}
 	}
-	if fileMounts != 1 || dirMounts != 1 {
-		t.Fatalf("expected one file and one directory mount, got %+v", service.PersistentStorage.Mounts)
-	}
+	testkit.Requiref(t, !(fileMounts != 1 || dirMounts != 1), "expected one file and one directory mount, got %+v", service.PersistentStorage.Mounts)
 	for _, field := range service.IgnoredFields {
 		testkit.Requiref(t, field != "volumes", "expected supported bind mounts not to remain in ignored fields, got %#v", service.IgnoredFields)
 	}
@@ -254,9 +250,7 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoOwner: "example", RepoName: "demo", RepoDir: repoDir, Branch: "main", CommitSHA: "abcdef123456", DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
 	service := stack.Services[0]
-	if service.PersistentStorage == nil || len(service.PersistentStorage.Mounts) != 3 {
-		t.Fatalf("expected inferred persistent storage mounts, got %+v", service.PersistentStorage)
-	}
+	testkit.Requiref(t, !(service.PersistentStorage == nil || len(service.PersistentStorage.Mounts) != 3), "expected inferred persistent storage mounts, got %+v", service.PersistentStorage)
 	fileMount := service.PersistentStorage.Mounts[0]
 	testkit.Requiref(t, !(fileMount.Kind != model.AppPersistentStorageMountKindFile || fileMount.Path != "/home/api.yaml"), "unexpected inferred file mount: %+v", fileMount)
 	testkit.Requiref(t, fileMount.SeedContent == "", "expected missing file mount to be empty, got %q", fileMount.SeedContent)
@@ -277,11 +271,7 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 		reportMessages = append(reportMessages, inference.Message)
 	}
 	reportText := strings.Join(reportMessages, "\n")
-	for _, expected := range []string{
-		`inferred missing repository bind mount "./api.yaml" -> "/home/api.yaml" as empty persistent file storage because the source path does not exist in the repository`,
-		`inferred missing repository bind mount "./data" -> "/home/data" as empty persistent directory storage because the source path does not exist in the repository`,
-		`inferred missing repository bind mount "./Dockerfile" -> "/workspace/Dockerfile" as empty persistent file storage because the source path does not exist in the repository`,
-	} {
+	for _, expected := range []string{`inferred missing repository bind mount "./api.yaml" -> "/home/api.yaml" as empty persistent file storage because the source path does not exist in the repository`, `inferred missing repository bind mount "./data" -> "/home/data" as empty persistent directory storage because the source path does not exist in the repository`, `inferred missing repository bind mount "./Dockerfile" -> "/workspace/Dockerfile" as empty persistent file storage because the source path does not exist in the repository`} {
 		testkit.Requiref(t, strings.Contains(reportText, expected), "expected inference report to contain %q, got %s", expected, reportText)
 	}
 }

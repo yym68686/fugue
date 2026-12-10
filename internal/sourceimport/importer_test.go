@@ -80,11 +80,7 @@ func TestIsInsecureRegistryHostTreatsClusterServiceAsInsecure(t *testing.T) {
 
 func TestKanikoDestinationArgsIncludeInsecureFlagsForClusterService(t *testing.T) {
 	t.Parallel()
-	args := kanikoDestinationArgs(
-		"fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123",
-		"--context=dir:///workspace/generated",
-		"--dockerfile=/workspace/generated/Dockerfile",
-	)
+	args := kanikoDestinationArgs("fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123", "--context=dir:///workspace/generated", "--dockerfile=/workspace/generated/Dockerfile")
 	joined := strings.Join(args, " ")
 	testkit.Requiref(t, strings.Contains(joined, "--insecure"), "expected --insecure in args: %v", args)
 	testkit.Requiref(t, strings.Contains(joined, "--insecure-registry=fugue-fugue-registry.fugue-system.svc.cluster.local:5000"), "expected --insecure-registry in args: %v", args)
@@ -92,11 +88,7 @@ func TestKanikoDestinationArgsIncludeInsecureFlagsForClusterService(t *testing.T
 
 func TestKanikoDestinationArgsIncludeDefaultRegistryMirror(t *testing.T) {
 	t.Parallel()
-	args := kanikoDestinationArgs(
-		"fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123",
-		"--context=dir:///workspace/generated",
-		"--dockerfile=/workspace/generated/Dockerfile",
-	)
+	args := kanikoDestinationArgs("fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123", "--context=dir:///workspace/generated", "--dockerfile=/workspace/generated/Dockerfile")
 	joined := strings.Join(args, " ")
 	testkit.Requiref(t, strings.Contains(joined, "--registry-mirror="+defaultKanikoRegistryMirror), "expected default registry mirror in args: %v", args)
 }
@@ -104,11 +96,7 @@ func TestKanikoDestinationArgsIncludeDefaultRegistryMirror(t *testing.T) {
 func TestKanikoDestinationArgsUseRedoSnapshotModeByDefault(t *testing.T) {
 	t.Setenv("FUGUE_KANIKO_SNAPSHOT_MODE", "")
 	t.Setenv("FUGUE_KANIKO_EXTRA_ARGS", "")
-	args := kanikoDestinationArgs(
-		"fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123",
-		"--context=dir:///workspace/generated",
-		"--dockerfile=/workspace/generated/Dockerfile",
-	)
+	args := kanikoDestinationArgs("fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123", "--context=dir:///workspace/generated", "--dockerfile=/workspace/generated/Dockerfile")
 	joined := strings.Join(args, " ")
 	testkit.Requiref(t, strings.Contains(joined, "--snapshot-mode=redo"), "expected redo snapshot mode in args: %v", args)
 }
@@ -116,11 +104,7 @@ func TestKanikoDestinationArgsUseRedoSnapshotModeByDefault(t *testing.T) {
 func TestKanikoDestinationArgsAllowSnapshotModeAndExtraArgsOverrides(t *testing.T) {
 	t.Setenv("FUGUE_KANIKO_SNAPSHOT_MODE", "full")
 	t.Setenv("FUGUE_KANIKO_EXTRA_ARGS", "--cache=true --cache-run-layers")
-	args := kanikoDestinationArgs(
-		"fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123",
-		"--context=dir:///workspace/generated",
-		"--dockerfile=/workspace/generated/Dockerfile",
-	)
+	args := kanikoDestinationArgs("fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123", "--context=dir:///workspace/generated", "--dockerfile=/workspace/generated/Dockerfile")
 	joined := strings.Join(args, " ")
 	for _, want := range []string{"--snapshot-mode=full", "--cache=true", "--cache-run-layers"} {
 		testkit.Requiref(t, strings.Contains(joined, want), "expected %s in args: %v", want, args)
@@ -129,14 +113,7 @@ func TestKanikoDestinationArgsAllowSnapshotModeAndExtraArgsOverrides(t *testing.
 
 func TestBuildKanikoJobObjectUsesDockerfileRelativeToContextSubPath(t *testing.T) {
 	t.Parallel()
-	jobObject := testkit.Must(buildKanikoJobObject("fugue-system", "build-demo", dockerfileBuildRequest{
-		RepoURL:         "https://github.com/yym68686/sample-api-web",
-		Branch:          "main",
-		CommitSHA:       "2251810595260b7ffbdbb1e45bbc875cb13ff631",
-		DockerfilePath:  "apps/api/Dockerfile",
-		BuildContextDir: "apps/api",
-		ImageRef:        "10.128.0.2:30500/fugue-apps/yym68686-sample-api-web-api:git-225181059526",
-	}))(t)
+	jobObject := testkit.Must(buildKanikoJobObject("fugue-system", "build-demo", dockerfileBuildRequest{RepoURL: "https://github.com/yym68686/sample-api-web", Branch: "main", CommitSHA: "2251810595260b7ffbdbb1e45bbc875cb13ff631", DockerfilePath: "apps/api/Dockerfile", BuildContextDir: "apps/api", ImageRef: "10.128.0.2:30500/fugue-apps/yym68686-sample-api-web-api:git-225181059526"}))(t)
 	spec := jobObject["spec"].(map[string]any)
 	template := spec["template"].(map[string]any)
 	podSpec := template["spec"].(map[string]any)

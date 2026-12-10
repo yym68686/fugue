@@ -47,12 +47,8 @@ LEFT JOIN fugue_edge_node_instances AS i
 WHERE i.edge_id IS NULL
 ORDER BY n.id FOR UPDATE OF n`)).
 		WithArgs(edgeLegacyMigrationSlot, edgeLegacyMigrationEpoch).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "edge_group_id", "node_json", "last_heartbeat_at"}).
-			AddRow("edge-us-1", "group-us", []byte(`{"id":"edge-us-1","token_hash":"secret"}`), nil))
-	mock.ExpectExec(`INSERT INTO fugue_edge_node_instances \(\s*edge_id, edge_group_id, slot, instance_uid, release_epoch`).
-		WithArgs("edge-us-1", "group-us", edgeLegacyMigrationSlot, legacyInstanceUID("edge-us-1"), edgeLegacyMigrationEpoch,
-			jsonArgument{want: map[string]any{"id": "edge-us-1", "token_hash": ""}}, nil).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "edge_group_id", "node_json", "last_heartbeat_at"}).AddRow("edge-us-1", "group-us", []byte(`{"id":"edge-us-1","token_hash":"secret"}`), nil))
+	mock.ExpectExec(`INSERT INTO fugue_edge_node_instances \(\s*edge_id, edge_group_id, slot, instance_uid, release_epoch`).WithArgs("edge-us-1", "group-us", edgeLegacyMigrationSlot, legacyInstanceUID("edge-us-1"), edgeLegacyMigrationEpoch, jsonArgument{want: map[string]any{"id": "edge-us-1", "token_hash": ""}}, nil).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	tx := testkit.Must(database.BeginTx(context.Background(), nil))(t)
 	testkit.NoErr(t, copyLegacyEdgeInstances(context.Background(), tx), "copyLegacyEdgeInstances")
@@ -61,12 +57,7 @@ ORDER BY n.id FOR UPDATE OF n`)).
 }
 
 func TestEdgeInstanceFencingReceiptRoundTripsWithoutSecrets(t *testing.T) {
-	receipt := EdgeInstanceFencingReceipt{
-		Schema: edgeInstanceFencingReceiptSchema, Marker: edgeInstanceFencingSchema,
-		LegacyRowCount: 5, MigratedRowCount: 5, ActiveEpochCount: 0,
-		ActivationPhase: edgeActivationLegacyPhase, ActivationGeneration: 19,
-		InstanceUIDAlgorithm: "sha256(normalized-edge-id)-first-12-bytes", RecordedAt: time.Unix(1, 0).UTC(),
-	}
+	receipt := EdgeInstanceFencingReceipt{Schema: edgeInstanceFencingReceiptSchema, Marker: edgeInstanceFencingSchema, LegacyRowCount: 5, MigratedRowCount: 5, ActiveEpochCount: 0, ActivationPhase: edgeActivationLegacyPhase, ActivationGeneration: 19, InstanceUIDAlgorithm: "sha256(normalized-edge-id)-first-12-bytes", RecordedAt: time.Unix(1, 0).UTC()}
 	raw := testkit.Must(json.Marshal(receipt))(t)
 	testkit.Require(t, string(raw) != "", "receipt JSON is empty")
 	var decoded EdgeInstanceFencingReceipt

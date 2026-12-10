@@ -55,8 +55,7 @@ func externalFourRouteEditWithThirdEndpoint(t *testing.T, extra bool) (HostedAdd
 		testkit.Require(t, !(e != nil || json.Unmarshal(b, out) != nil), "invalid compiler output", e)
 	}
 	hash := "sha256:" + strings.Repeat("a", 64)
-	src := HostedAddressSource{Publication: PreviousTrafficPublicationReference{ReleaseSetID: "parent", ReleaseSetDigest: hash, ReleaseID: "published", FencingToken: 1,
-		RouteArtifactID: "routes", RouteArtifactDigest: hash, TLSArtifactID: "certs", TLSArtifactDigest: hash, DNSArtifactID: "dns", DNSArtifactDigest: hash}}
+	src := HostedAddressSource{Publication: PreviousTrafficPublicationReference{ReleaseSetID: "parent", ReleaseSetDigest: hash, ReleaseID: "published", FencingToken: 1, RouteArtifactID: "routes", RouteArtifactDigest: hash, TLSArtifactID: "certs", TLSArtifactDigest: hash, DNSArtifactID: "dns", DNSArtifactDigest: hash}}
 	decode(prior.IntentArtifact, &src.PriorIntent)
 	decode(prior.DNSArtifact, &src.Prior)
 	src.PriorDNSSelections = slices.Clone(prior.InputSnapshot.DNSSelections)
@@ -103,14 +102,12 @@ func TestExternalPathThreeAddressReplaySeparatesDeclarationAndEligibility(t *tes
 	mustNoErr(t, err)
 	_, err = BuildHostedScopeProposals(source, stage, capture)
 	var conflict *ExternalTargetConflict
-	testkit.Requiref(t, !(!errors.As(err, &conflict) || conflict.Target != target || conflict.RecordType != "A" ||
-		conflict.Field != "addresses" || conflict.ExpectedAddresses != 3 || conflict.CandidateAddresses != 2), "unexplained address removal lacks a precise refusal: %v", err)
+	testkit.Requiref(t, !(!errors.As(err, &conflict) || conflict.Target != target || conflict.RecordType != "A" || conflict.Field != "addresses" || conflict.ExpectedAddresses != 3 || conflict.CandidateAddresses != 2), "unexplained address removal lacks a precise refusal: %v", err)
 	source.EffectiveHolds = []HostedAddressHold{held}
 	proposals, err := BuildHostedScopeProposals(source, stage, capture)
 	testkit.Require(t, !(err != nil || len(proposals) != 1), "same effective candidate with a declared hold must remain publishable", err)
 	p := proposals[0]
-	testkit.Requiref(t, !(len(p.Physical) != 3 || len(p.Eligible) != 2 || len(p.Records) != 1 || len(p.Records[0].Values) != 3 ||
-		!slices.Contains(p.Records[0].Values, held.Address) || !slices.Equal(p.ExternalPath.Held, []HostedAddressHold{held})), "expected three declared addresses and two eligible: %+v", p)
+	testkit.Requiref(t, !(len(p.Physical) != 3 || len(p.Eligible) != 2 || len(p.Records) != 1 || len(p.Records[0].Values) != 3 || !slices.Contains(p.Records[0].Values, held.Address) || !slices.Equal(p.ExternalPath.Held, []HostedAddressHold{held})), "expected three declared addresses and two eligible: %+v", p)
 }
 
 // Keep the physical RR in the real selected compiler output. Derive the
@@ -176,9 +173,7 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 		fresh.Intent.Routes = slices.Clone(fresh.Intent.Routes)
 		fresh.Intent.Routes[0].DeploymentGeneration = "current-origin"
 		staged := testkit.Must(stageBaselineExternalPaths(src.PriorIntent, fresh, captured.ExternalHosts))(t)
-		testkit.Require(t, !(len(staged.Intent.Routes) != 1 || staged.Intent.Routes[0].PathPrefix != "/" ||
-			staged.Intent.Routes[0].DeploymentGeneration != "current-origin" || len(staged.Intent.DNS[0].Route.Bindings) != 0 ||
-			len(fresh.Intent.Routes) != 4 || len(fresh.Intent.DNS[0].Route.Bindings) != 4), "external baseline replaced live origin or retained a pending binding")
+		testkit.Require(t, !(len(staged.Intent.Routes) != 1 || staged.Intent.Routes[0].PathPrefix != "/" || staged.Intent.Routes[0].DeploymentGeneration != "current-origin" || len(staged.Intent.DNS[0].Route.Bindings) != 0 || len(fresh.Intent.Routes) != 4 || len(fresh.Intent.DNS[0].Route.Bindings) != 4), "external baseline replaced live origin or retained a pending binding")
 		testkit.NoErr(t, testkit.Err(Compile(staged)), "ordinary baseline cannot compile")
 		fresh.Intent.Routes[0].AppID = "different-owner"
 		testkit.WantErr(t, testkit.Err(stageBaselineExternalPaths(src.PriorIntent, fresh, captured.ExternalHosts)), "ordinary baseline revived a previous path with no current owner binding")
@@ -247,8 +242,7 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 			t.Fatal("duplicate ownership returned a draft")
 		}
 	})
-	testkit.Require(t, !(p.ExternalPath == nil || p.ExternalPath.Target.Target != d.Hostname || len(p.Before.Routes) != 1 || len(p.After.Routes) != 4 ||
-		len(p.Hold) != 0 || !reflect.DeepEqual(p.Physical, p.Eligible)), "incorrect scope or address reservation")
+	testkit.Require(t, !(p.ExternalPath == nil || p.ExternalPath.Target.Target != d.Hostname || len(p.Before.Routes) != 1 || len(p.After.Routes) != 4 || len(p.Hold) != 0 || !reflect.DeepEqual(p.Physical, p.Eligible)), "incorrect scope or address reservation")
 	dns := src.Prior
 	scoped, e := HostedDNSProgramSource(dns, p)
 	testkit.Require(t, !(e != nil || len(scoped.Records) != len(p.Records)), "external target could not be resolved from the compiled wire records", e)

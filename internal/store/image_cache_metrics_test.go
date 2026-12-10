@@ -57,18 +57,7 @@ func metricsProjectionTestDB(tb testing.TB) *Store {
 
 func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testing.T) {
 	s := metricsProjectionTestDB(t)
-	plan, err := s.UpsertImageCachePrunePlan(model.ImageCachePrunePlan{
-		ID:                     "automatic-summary",
-		NodeID:                 "node",
-		ClusterNodeName:        "worker",
-		RuntimeID:              "runtime",
-		Mode:                   model.ImageCachePruneModeDryRun,
-		CandidateManifestCount: 1,
-		CandidateSummary:       map[string]int{"stale_replica": 1},
-		Candidates:             []model.ImageCachePruneCandidate{{Repo: "fugue-apps/demo", Target: "release", Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Reason: "stale_replica"}},
-		CreatedAt:              time.Now().UTC(),
-		Status:                 model.ImageCachePrunePlanStatusPlanned,
-	})
+	plan, err := s.UpsertImageCachePrunePlan(model.ImageCachePrunePlan{ID: "automatic-summary", NodeID: "node", ClusterNodeName: "worker", RuntimeID: "runtime", Mode: model.ImageCachePruneModeDryRun, CandidateManifestCount: 1, CandidateSummary: map[string]int{"stale_replica": 1}, Candidates: []model.ImageCachePruneCandidate{{Repo: "fugue-apps/demo", Target: "release", Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Reason: "stale_replica"}}, CreatedAt: time.Now().UTC(), Status: model.ImageCachePrunePlanStatusPlanned})
 	mustNoErr(t, err)
 	fullPlanHash := plan.PlanHash
 	testkit.Require(t, fullPlanHash != "", "full plan hash was not sealed")
@@ -165,10 +154,7 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			var history []model.NodeUpdateTask
 			add := func(id, node, runtime, dryRun, reason string, created, updated int) {
-				history = append(history, model.NodeUpdateTask{ID: id, MachineID: node, ClusterNodeName: "worker", RuntimeID: runtime,
-					Type: model.NodeUpdateTaskTypePruneImageCache, Status: model.NodeUpdateTaskStatusCompleted,
-					Payload:       map[string]string{"dry_run": dryRun, "allow_delete": "true", "prune_reason": reason},
-					ResultMessage: "deleted_bytes=" + fmt.Sprint(updated), CreatedAt: now.Add(time.Duration(created) * time.Second), UpdatedAt: now.Add(time.Duration(updated) * time.Second)})
+				history = append(history, model.NodeUpdateTask{ID: id, MachineID: node, ClusterNodeName: "worker", RuntimeID: runtime, Type: model.NodeUpdateTaskTypePruneImageCache, Status: model.NodeUpdateTaskStatusCompleted, Payload: map[string]string{"dry_run": dryRun, "allow_delete": "true", "prune_reason": reason}, ResultMessage: "deleted_bytes=" + fmt.Sprint(updated), CreatedAt: now.Add(time.Duration(created) * time.Second), UpdatedAt: now.Add(time.Duration(updated) * time.Second)})
 			}
 			for i := 0; i < 2000; i++ {
 				add(fmt.Sprintf("history-%04d", i), "node", "runtime", "false", "image-cache-orphan", i, i)

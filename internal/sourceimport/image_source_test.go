@@ -25,35 +25,14 @@ func TestDetectExposedPortFromImageConfigPrefersSmallestNumericPort(t *testing.T
 
 func TestDefaultMirroredImageRefUsesDigestTagAndSluggedRepoName(t *testing.T) {
 	t.Parallel()
-	got := defaultMirroredImageRef(
-		"registry.internal.example",
-		"fugue-apps",
-		"",
-		"ghcr.io/example/demo:1.2.3",
-		"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		"",
-	)
+	got := defaultMirroredImageRef("registry.internal.example", "fugue-apps", "", "ghcr.io/example/demo:1.2.3", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "")
 	testkit.Requiref(t, strings.HasPrefix(got, "registry.internal.example/fugue-apps/ghcr-io-example-demo:image-0123456789ab"), "unexpected mirrored image ref: %q", got)
 }
 
 func TestDefaultMirroredImageRefIgnoresAppNameForSameDockerSource(t *testing.T) {
 	t.Parallel()
-	left := defaultMirroredImageRef(
-		"registry.internal.example",
-		"fugue-apps",
-		"agent-session-a",
-		"ghcr.io/example/runtime:latest",
-		"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		"",
-	)
-	right := defaultMirroredImageRef(
-		"registry.internal.example",
-		"fugue-apps",
-		"agent-session-b",
-		"ghcr.io/example/runtime:latest",
-		"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		"",
-	)
+	left := defaultMirroredImageRef("registry.internal.example", "fugue-apps", "agent-session-a", "ghcr.io/example/runtime:latest", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "")
+	right := defaultMirroredImageRef("registry.internal.example", "fugue-apps", "agent-session-b", "ghcr.io/example/runtime:latest", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "")
 	testkit.Requiref(t, left == right, "expected mirrored ref to stay stable across app names, got %q vs %q", left, right)
 }
 
@@ -159,10 +138,7 @@ func TestMirroredImageReferenceMatchesDigestWithClientsDetectsMismatch(t *testin
 
 func TestDigestReferenceFromImageRef(t *testing.T) {
 	t.Parallel()
-	got := testkit.Must(DigestReferenceFromImageRef(
-		"registry.internal.example/fugue-apps/demo:image-0123456789ab",
-		"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-	))(t)
+	got := testkit.Must(DigestReferenceFromImageRef("registry.internal.example/fugue-apps/demo:image-0123456789ab", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"))(t)
 	want := "registry.internal.example/fugue-apps/demo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	testkit.Requiref(t, got == want, "unexpected digest reference %q want %q", got, want)
 }

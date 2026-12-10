@@ -74,10 +74,7 @@ func TestPassiveASNWriterDefersTransportAndEnforcesPersistedCustody(t *testing.T
 func TestPassiveASNWriterSchedulerStopsDuringPass(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	w := testkit.Must(NewScheduler(&passiveASNWriterInputs{projected: observationstorage.PassiveASNInputs{
-		Owner:    observationstorage.PassiveASNObservationWriter,
-		Mappings: []platformconfig.DNSClientPolicy{{NodeID: "test", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}},
-	}}, func() Backends { return passTestBackends{} }, writerCommit(func(ctx context.Context, _ time.Time) (bool, error) {
+	w := testkit.Must(NewScheduler(&passiveASNWriterInputs{projected: observationstorage.PassiveASNInputs{Owner: observationstorage.PassiveASNObservationWriter, Mappings: []platformconfig.DNSClientPolicy{{NodeID: "test", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}}}}, func() Backends { return passTestBackends{} }, writerCommit(func(ctx context.Context, _ time.Time) (bool, error) {
 		cancel()
 		<-ctx.Done()
 		return false, ctx.Err()
@@ -99,16 +96,11 @@ func TestPassiveASNWriterMetricsSeparateLocalResultAndDurableState(t *testing.T)
 	failed := PassFailed
 	w.status.Store(&failed)
 	w.WriteMetrics(&out, progress, nil)
-	for _, want := range []string{
-		`fugue_passive_asn_writer_status{status="failed"} 1`,
-		`fugue_passive_asn_writer_persisted_owner{owner="api"} 1`,
-		`fugue_passive_asn_writer_committed_timestamp_seconds 1234`,
-	} {
+	for _, want := range []string{`fugue_passive_asn_writer_status{status="failed"} 1`, `fugue_passive_asn_writer_persisted_owner{owner="api"} 1`, `fugue_passive_asn_writer_committed_timestamp_seconds 1234`} {
 		testkit.Requiref(t, strings.Contains(out.String(), want), "metrics omitted %q: %s", want, out.String())
 	}
 	out.Reset()
 	w.status.Store(nil)
 	w.WriteMetrics(&out, progress, errors.New("private connection details"))
-	testkit.Requiref(t, !(strings.Contains(out.String(), "private connection details") || strings.Contains(out.String(), "persisted_owner") ||
-		!strings.Contains(out.String(), "fugue_passive_asn_writer_progress_storage_available 0")), "reported stale or sensitive data on failed progress read: %s", out.String())
+	testkit.Requiref(t, !(strings.Contains(out.String(), "private connection details") || strings.Contains(out.String(), "persisted_owner") || !strings.Contains(out.String(), "fugue_passive_asn_writer_progress_storage_available 0")), "reported stale or sensitive data on failed progress read: %s", out.String())
 }

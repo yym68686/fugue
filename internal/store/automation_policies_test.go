@@ -326,11 +326,7 @@ func TestAutomationPolicyPostgresPurgesAppScopedPolicies(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Automation App Purge")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Imports", "")
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "pending-import", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/pending-import",
-		BuildStrategy: model.AppBuildStrategyBuildpacks,
-	}, model.AppRoute{}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "pending-import", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/pending-import", BuildStrategy: model.AppBuildStrategyBuildpacks}, model.AppRoute{}))(t)
 	policy := testAutomationPolicy(tenant.ID, project.ID, "Pending Import Recovery")
 	policy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	created := testkit.Must(stateStore.CreateAutomationPolicy(policy))(t)
@@ -388,28 +384,10 @@ func testAutomationPolicy(tenantID, projectID, name string) model.AutomationPoli
 		Priority:  100,
 		Managed:   false,
 		Rules: []model.AutomationRule{{
-			ID: "restart-on-unavailability",
-			Trigger: model.AutomationTrigger{
-				Type:                  model.AutomationTriggerRequestMetric,
-				Source:                "request_outcomes",
-				RequestMetric:         &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{504, 503, 503}},
-				RequiredEvidence:      []string{" http_status ", "failure_domain", "http_status"},
-				MinimumSamples:        3,
-				MinimumFailureDomains: 2,
-			},
-			Action: model.AutomationAction{Type: "restart_app", Parameters: map[string]string{"reason": " restart unhealthy app "}},
-			Safety: model.AutomationSafetyPolicy{
-				ActionContractID:       "app.restart",
-				GatePolicyID:           "automation.app-restart",
-				TTL:                    "5m",
-				RecoveryCondition:      "application request probes are healthy",
-				RollbackAction:         "restore previous application revision",
-				RequiresRollbackTarget: true,
-				RequiresAudit:          true,
-				RequiresWAL:            true,
-				RequiresIdempotencyKey: true,
-				RequiresFencingToken:   true,
-			},
+			ID:      "restart-on-unavailability",
+			Trigger: model.AutomationTrigger{Type: model.AutomationTriggerRequestMetric, Source: "request_outcomes", RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{504, 503, 503}}, RequiredEvidence: []string{" http_status ", "failure_domain", "http_status"}, MinimumSamples: 3, MinimumFailureDomains: 2},
+			Action:  model.AutomationAction{Type: "restart_app", Parameters: map[string]string{"reason": " restart unhealthy app "}},
+			Safety:  model.AutomationSafetyPolicy{ActionContractID: "app.restart", GatePolicyID: "automation.app-restart", TTL: "5m", RecoveryCondition: "application request probes are healthy", RollbackAction: "restore previous application revision", RequiresRollbackTarget: true, RequiresAudit: true, RequiresWAL: true, RequiresIdempotencyKey: true, RequiresFencingToken: true},
 		}},
 		Metadata: map[string]string{"team": " platform "},
 	}

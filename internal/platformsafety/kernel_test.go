@@ -16,20 +16,7 @@ func testPlatformSafetyKeyring() bundleauth.Keyring {
 
 func testSignedPlatformArtifact(t *testing.T, content map[string]any) model.PlatformArtifact {
 	t.Helper()
-	artifact := model.PlatformArtifact{
-		ID:                 "artifact-test",
-		ArtifactKind:       model.PlatformArtifactKindEdgeRouteBundle,
-		Scope:              model.PlatformArtifactScope{ScopeType: "global", Key: "global"},
-		ScopeKey:           "global",
-		SchemaVersion:      model.PlatformArtifactSchemaVersionV1,
-		Generation:         "generation-test",
-		GenerationSequence: 1,
-		Status:             model.PlatformArtifactStatusValidated,
-		Content:            content,
-		Metadata:           map[string]string{},
-		CreatedAt:          time.Date(2026, 7, 10, 1, 0, 0, 0, time.UTC),
-		UpdatedAt:          time.Date(2026, 7, 10, 1, 0, 0, 0, time.UTC),
-	}
+	artifact := model.PlatformArtifact{ID: "artifact-test", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, ScopeKey: "global", SchemaVersion: model.PlatformArtifactSchemaVersionV1, Generation: "generation-test", GenerationSequence: 1, Status: model.PlatformArtifactStatusValidated, Content: content, Metadata: map[string]string{}, CreatedAt: time.Date(2026, 7, 10, 1, 0, 0, 0, time.UTC), UpdatedAt: time.Date(2026, 7, 10, 1, 0, 0, 0, time.UTC)}
 	artifact.ContentHash = artifactContentHash(artifact.Content)
 	signed, err := SignPlatformArtifact(artifact, testPlatformSafetyKeyring())
 	testkit.NoErrf(t, err, "sign artifact: %v", err)
@@ -88,57 +75,16 @@ func TestOrdinaryReleaseRequiresMonotonicSequenceButRollbackDoesNot(t *testing.T
 func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *testing.T) {
 	artifact := testSignedPlatformArtifact(t, map[string]any{"version": "v1"})
 	artifact.Status = model.PlatformArtifactStatusDraft
-	soft := EvaluateArtifactReleaseWithOverride(
-		artifact,
-		model.PlatformArtifactReleaseChannelShadow,
-		"",
-		"",
-		0,
-		model.PlatformArtifactOverrideModeSoft,
-		testPlatformSafetyKeyring(),
-	)
-	testkit.Requiref(t, !(!soft.Pass ||
-		!decisionHasBypassedInvariant(soft, InvariantArtifactValidated) ||
-		len(soft.Violations) != 0), "soft override must bypass only ordinary validation status: %+v", soft)
+	soft := EvaluateArtifactReleaseWithOverride(artifact, model.PlatformArtifactReleaseChannelShadow, "", "", 0, model.PlatformArtifactOverrideModeSoft, testPlatformSafetyKeyring())
+	testkit.Requiref(t, !(!soft.Pass || !decisionHasBypassedInvariant(soft, InvariantArtifactValidated) || len(soft.Violations) != 0), "soft override must bypass only ordinary validation status: %+v", soft)
 	tampered := artifact
 	tampered.Content = map[string]any{"version": "tampered"}
-	soft = EvaluateArtifactReleaseWithOverride(
-		tampered,
-		model.PlatformArtifactReleaseChannelShadow,
-		"",
-		"",
-		0,
-		model.PlatformArtifactOverrideModeSoft,
-		testPlatformSafetyKeyring(),
-	)
-	testkit.Requiref(t, !(soft.Pass ||
-		!decisionHasInvariant(soft, InvariantArtifactContentHash) ||
-		decisionHasBypassedInvariant(soft, InvariantArtifactContentHash)), "soft override must not bypass content integrity: %+v", soft)
-	kernel := EvaluateArtifactReleaseWithOverride(
-		artifact,
-		model.PlatformArtifactReleaseChannelFull,
-		"",
-		"",
-		artifact.GenerationSequence,
-		model.PlatformArtifactOverrideModeKernelBreakGlass,
-		testPlatformSafetyKeyring(),
-	)
-	testkit.Requiref(t, !(!kernel.Pass ||
-		!decisionHasBypassedInvariant(kernel, InvariantArtifactValidated) ||
-		!decisionHasBypassedInvariant(kernel, InvariantGenerationMonotonic) ||
-		!decisionHasBypassedInvariant(kernel, InvariantFullPinnedRollback)), "kernel break-glass must bypass only its explicit recovery allowlist: %+v", kernel)
-	kernel = EvaluateArtifactReleaseWithOverride(
-		artifact,
-		model.PlatformArtifactReleaseChannelGray,
-		"",
-		"*",
-		0,
-		model.PlatformArtifactOverrideModeKernelBreakGlass,
-		testPlatformSafetyKeyring(),
-	)
-	testkit.Requiref(t, !(kernel.Pass ||
-		!decisionHasInvariant(kernel, InvariantCanaryScopeIsolation) ||
-		decisionHasBypassedInvariant(kernel, InvariantCanaryScopeIsolation)), "kernel break-glass must not bypass canary isolation: %+v", kernel)
+	soft = EvaluateArtifactReleaseWithOverride(tampered, model.PlatformArtifactReleaseChannelShadow, "", "", 0, model.PlatformArtifactOverrideModeSoft, testPlatformSafetyKeyring())
+	testkit.Requiref(t, !(soft.Pass || !decisionHasInvariant(soft, InvariantArtifactContentHash) || decisionHasBypassedInvariant(soft, InvariantArtifactContentHash)), "soft override must not bypass content integrity: %+v", soft)
+	kernel := EvaluateArtifactReleaseWithOverride(artifact, model.PlatformArtifactReleaseChannelFull, "", "", artifact.GenerationSequence, model.PlatformArtifactOverrideModeKernelBreakGlass, testPlatformSafetyKeyring())
+	testkit.Requiref(t, !(!kernel.Pass || !decisionHasBypassedInvariant(kernel, InvariantArtifactValidated) || !decisionHasBypassedInvariant(kernel, InvariantGenerationMonotonic) || !decisionHasBypassedInvariant(kernel, InvariantFullPinnedRollback)), "kernel break-glass must bypass only its explicit recovery allowlist: %+v", kernel)
+	kernel = EvaluateArtifactReleaseWithOverride(artifact, model.PlatformArtifactReleaseChannelGray, "", "*", 0, model.PlatformArtifactOverrideModeKernelBreakGlass, testPlatformSafetyKeyring())
+	testkit.Requiref(t, !(kernel.Pass || !decisionHasInvariant(kernel, InvariantCanaryScopeIsolation) || decisionHasBypassedInvariant(kernel, InvariantCanaryScopeIsolation)), "kernel break-glass must not bypass canary isolation: %+v", kernel)
 }
 
 func TestKernelBreakGlassAuthorizationRequiresBoundedTTLAndDualConfirmation(t *testing.T) {
@@ -165,32 +111,9 @@ func TestKernelBreakGlassAuthorizationRequiresBoundedTTLAndDualConfirmation(t *t
 
 func TestTamperEvidentAuditChainRejectsMutationAndBrokenLinks(t *testing.T) {
 	now := time.Date(2026, 7, 10, 4, 0, 0, 0, time.UTC)
-	first, err := SignTamperEvidentAuditEvent(model.AuditEvent{
-		ID:            "audit-1",
-		ActorType:     model.ActorTypeAPIKey,
-		ActorID:       "operator-1",
-		Action:        "platform_artifact.kernel_break_glass",
-		TargetType:    "platform_artifact_release",
-		TargetID:      "release-1",
-		Metadata:      map[string]string{"reason": "recovery"},
-		ChainID:       PlatformSafetyAuditChainID,
-		ChainSequence: 1,
-		CreatedAt:     now,
-	}, testPlatformSafetyKeyring())
+	first, err := SignTamperEvidentAuditEvent(model.AuditEvent{ID: "audit-1", ActorType: model.ActorTypeAPIKey, ActorID: "operator-1", Action: "platform_artifact.kernel_break_glass", TargetType: "platform_artifact_release", TargetID: "release-1", Metadata: map[string]string{"reason": "recovery"}, ChainID: PlatformSafetyAuditChainID, ChainSequence: 1, CreatedAt: now}, testPlatformSafetyKeyring())
 	testkit.NoErrf(t, err, "sign first audit event: %v", err)
-	second, err := SignTamperEvidentAuditEvent(model.AuditEvent{
-		ID:            "audit-2",
-		ActorType:     model.ActorTypeAPIKey,
-		ActorID:       "operator-2",
-		Action:        "platform_artifact.soft_override",
-		TargetType:    "platform_artifact_release",
-		TargetID:      "release-2",
-		Metadata:      map[string]string{"reason": "validation exception"},
-		ChainID:       PlatformSafetyAuditChainID,
-		ChainSequence: 2,
-		PreviousHash:  first.EventHash,
-		CreatedAt:     now.Add(time.Second),
-	}, testPlatformSafetyKeyring())
+	second, err := SignTamperEvidentAuditEvent(model.AuditEvent{ID: "audit-2", ActorType: model.ActorTypeAPIKey, ActorID: "operator-2", Action: "platform_artifact.soft_override", TargetType: "platform_artifact_release", TargetID: "release-2", Metadata: map[string]string{"reason": "validation exception"}, ChainID: PlatformSafetyAuditChainID, ChainSequence: 2, PreviousHash: first.EventHash, CreatedAt: now.Add(time.Second)}, testPlatformSafetyKeyring())
 	testkit.NoErrf(t, err, "sign second audit event: %v", err)
 	chain := []model.AuditEvent{first, second}
 	testkit.NoErr(t, VerifyTamperEvidentAuditChain(chain, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()), "valid audit chain was rejected")
@@ -241,23 +164,7 @@ func TestArtifactIntegrityRejectsSchemaSequenceSignatureAndRevocation(t *testing
 func TestLKGSnapshotRejectsExpiredCorruptAndSignatureInvalidState(t *testing.T) {
 	artifact := testSignedPlatformArtifact(t, map[string]any{"version": "v1"})
 	now := time.Date(2026, 7, 10, 2, 0, 0, 0, time.UTC)
-	snapshot, err := SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
-		ID:                       "lkg-test",
-		ArtifactID:               artifact.ID,
-		ArtifactKind:             artifact.ArtifactKind,
-		Scope:                    artifact.Scope,
-		ScopeKey:                 artifact.ScopeKey,
-		SchemaVersion:            artifact.SchemaVersion,
-		Generation:               artifact.Generation,
-		GenerationSequence:       artifact.GenerationSequence,
-		ContentHash:              artifact.ContentHash,
-		ArtifactProvenance:       artifact.Provenance,
-		VerifiedByReleaseID:      "release-test",
-		VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
-		ExpiresAt:                now.Add(time.Hour),
-		CreatedAt:                now,
-		UpdatedAt:                now,
-	}, testPlatformSafetyKeyring())
+	snapshot, err := SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "lkg-test", ArtifactID: artifact.ID, ArtifactKind: artifact.ArtifactKind, Scope: artifact.Scope, ScopeKey: artifact.ScopeKey, SchemaVersion: artifact.SchemaVersion, Generation: artifact.Generation, GenerationSequence: artifact.GenerationSequence, ContentHash: artifact.ContentHash, ArtifactProvenance: artifact.Provenance, VerifiedByReleaseID: "release-test", VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, testPlatformSafetyKeyring())
 	testkit.NoErrf(t, err, "sign LKG snapshot: %v", err)
 	if decision := EvaluatePlatformLKGSnapshot(snapshot, artifact, testPlatformSafetyKeyring(), now); !decision.Pass {
 		t.Fatalf("expected signed fresh LKG snapshot to pass: %+v", decision)
@@ -295,26 +202,8 @@ func TestPlatformSignaturesCanonicalizePostgresTimestampPrecision(t *testing.T) 
 	artifact.UpdatedAt = rawTime
 	artifact, err := SignPlatformArtifact(artifact, testPlatformSafetyKeyring())
 	testkit.NoErrf(t, err, "sign artifact with nanosecond timestamp: %v", err)
-	testkit.Requiref(t, !(artifact.CreatedAt.Location() != time.UTC ||
-		artifact.CreatedAt.Nanosecond()%int(time.Microsecond) != 0 ||
-		artifact.Provenance.SignedAt != artifact.CreatedAt), "artifact signature time was not canonicalized to PostgreSQL precision: %+v", artifact)
-	snapshot, err := SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
-		ID:                       "lkg-timestamp-precision",
-		ArtifactID:               artifact.ID,
-		ArtifactKind:             artifact.ArtifactKind,
-		Scope:                    artifact.Scope,
-		ScopeKey:                 artifact.ScopeKey,
-		SchemaVersion:            artifact.SchemaVersion,
-		Generation:               artifact.Generation,
-		GenerationSequence:       artifact.GenerationSequence,
-		ContentHash:              artifact.ContentHash,
-		ArtifactProvenance:       artifact.Provenance,
-		VerifiedByReleaseID:      "release-timestamp-precision",
-		VerificationEvidenceHash: "sha256:" + strings.Repeat("c", 64),
-		ExpiresAt:                rawTime.Add(time.Hour),
-		CreatedAt:                rawTime,
-		UpdatedAt:                rawTime,
-	}, testPlatformSafetyKeyring())
+	testkit.Requiref(t, !(artifact.CreatedAt.Location() != time.UTC || artifact.CreatedAt.Nanosecond()%int(time.Microsecond) != 0 || artifact.Provenance.SignedAt != artifact.CreatedAt), "artifact signature time was not canonicalized to PostgreSQL precision: %+v", artifact)
+	snapshot, err := SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "lkg-timestamp-precision", ArtifactID: artifact.ID, ArtifactKind: artifact.ArtifactKind, Scope: artifact.Scope, ScopeKey: artifact.ScopeKey, SchemaVersion: artifact.SchemaVersion, Generation: artifact.Generation, GenerationSequence: artifact.GenerationSequence, ContentHash: artifact.ContentHash, ArtifactProvenance: artifact.Provenance, VerifiedByReleaseID: "release-timestamp-precision", VerificationEvidenceHash: "sha256:" + strings.Repeat("c", 64), ExpiresAt: rawTime.Add(time.Hour), CreatedAt: rawTime, UpdatedAt: rawTime}, testPlatformSafetyKeyring())
 	testkit.NoErrf(t, err, "sign LKG with nanosecond timestamp: %v", err)
 	for name, value := range map[string]time.Time{"created_at": snapshot.CreatedAt, "updated_at": snapshot.UpdatedAt, "expires_at": snapshot.ExpiresAt, "signed_at": snapshot.SnapshotProvenance.SignedAt} {
 		testkit.Requiref(t, !(value.Location() != time.UTC || value.Nanosecond()%int(time.Microsecond) != 0), "%s was not canonicalized to PostgreSQL precision: %s", name, value)
@@ -344,12 +233,7 @@ func decisionHasBypassedInvariant(decision Decision, invariant string) bool {
 
 func TestLKGPromotionRequiresCurrentFenceAndCompleteEvidence(t *testing.T) {
 	release := model.PlatformArtifactRelease{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, FencingToken: 7}
-	req := model.PlatformArtifactVerifyLKGRequest{
-		FencingToken:    7,
-		Reason:          "verified after canary",
-		AllowInitialLKG: true,
-		Evidence:        model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true},
-	}
+	req := model.PlatformArtifactVerifyLKGRequest{FencingToken: 7, Reason: "verified after canary", AllowInitialLKG: true, Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true}}
 	if decision := EvaluateLKGPromotion(release, req, false); !decision.Pass {
 		t.Fatalf("expected complete verification evidence to pass: %+v", decision)
 	}

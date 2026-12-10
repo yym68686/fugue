@@ -34,9 +34,7 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	prepare := edgeRemediationTestAdvance(state, 0, model.EdgeRemediationPhasePrepared, target)
 	state, err := s.AdvanceEdgeRemediation(prepare)
 	mustNoErr(t, err)
-	if state.Remediation == nil || state.Remediation.Phase != model.EdgeRemediationPhasePrepared || state.Remediation.Sequence != 1 {
-		t.Fatalf("remediation prepare was not durable: %+v", state.Remediation)
-	}
+	testkit.Requiref(t, !(state.Remediation == nil || state.Remediation.Phase != model.EdgeRemediationPhasePrepared || state.Remediation.Sequence != 1), "remediation prepare was not durable: %+v", state.Remediation)
 	if _, err := s.AdvanceEdgeActivation(edgeActivationTestAdvance(state, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("release must not race a prepared remediation: %v", err)
 	}
@@ -46,9 +44,7 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	commit.AuthorizationDigest = state.Remediation.AuthorizationDigest
 	state, err = s.AdvanceEdgeRemediation(commit)
 	mustNoErr(t, err)
-	if state.Remediation == nil || state.Remediation.Phase != model.EdgeRemediationPhaseCommitted {
-		t.Fatalf("remediation commit missing: %+v", state.Remediation)
-	}
+	testkit.Requiref(t, !(state.Remediation == nil || state.Remediation.Phase != model.EdgeRemediationPhaseCommitted), "remediation commit missing: %+v", state.Remediation)
 	if _, err := s.AdvanceEdgeActivation(edgeActivationTestAdvance(state, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("committed remediation must remain fenced until verification: %v", err)
 	}

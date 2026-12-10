@@ -48,11 +48,7 @@ CREATE UNIQUE INDEX ON fugue_audit_events(chain_id,chain_sequence) WHERE chain_i
 		}
 		exec(`INSERT INTO fugue_security_audit_chain_state(chain_id,last_sequence,last_hash,updated_at) VALUES($1,3,'fixture',$2)`, chain, now)
 		for i := 1; i <= 3; i++ {
-			event := testkit.Must(platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{
-				ID: fmt.Sprintf("%s-%d", target, i), ActorType: "platform_component", ActorID: "synthetic",
-				Action: action, TargetType: kind, TargetID: target,
-				ChainID: chain, ChainSequence: int64(i), PreviousHash: prior, CreatedAt: now.Add(-10 * 24 * time.Hour),
-			}, keys))(t)
+			event := testkit.Must(platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{ID: fmt.Sprintf("%s-%d", target, i), ActorType: "platform_component", ActorID: "synthetic", Action: action, TargetType: kind, TargetID: target, ChainID: chain, ChainSequence: int64(i), PreviousHash: prior, CreatedAt: now.Add(-10 * 24 * time.Hour)}, keys))(t)
 			prior = event.EventHash
 			provenance, _ := json.Marshal(event.Provenance)
 			exec(`INSERT INTO fugue_audit_events(id,tenant_id,actor_type,actor_id,action,target_type,target_id,metadata_json,chain_id,chain_sequence,previous_hash,event_hash,provenance_json,created_at)
@@ -90,11 +86,7 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 	}
 	worker, closeWorker := open()
 	defer closeWorker()
-	for _, query := range []string{
-		`SELECT * FROM fugue_audit_events`, `DELETE FROM fugue_audit_events`,
-		`UPDATE fugue_meta SET value='worker'`, `SELECT * FROM fugue_security_audit_chain_state`,
-		`SELECT fugue_observation_maintenance.next_heartbeat_retention_chain_v1()`,
-	} {
+	for _, query := range []string{`SELECT * FROM fugue_audit_events`, `DELETE FROM fugue_audit_events`, `UPDATE fugue_meta SET value='worker'`, `SELECT * FROM fugue_security_audit_chain_state`, `SELECT fugue_observation_maintenance.next_heartbeat_retention_chain_v1()`} {
 		testkit.WantErrf(t, testkit.Err(worker.db.ExecContext(ctx, query)), "restricted role could run %s", query)
 	}
 	check(worker, "standby", 0)

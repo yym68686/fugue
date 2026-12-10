@@ -25,8 +25,7 @@ func TestHostnameWriteChecksTenantWhileHoldingTheAppLock(t *testing.T) {
 		return tenant, err
 	}, func(err error) error { return err })
 	mock.ExpectBegin()
-	mock.ExpectQuery(`SELECT tenant_id FROM fugue_apps WHERE id = \$1 FOR UPDATE`).WithArgs("app-a").
-		WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("tenant-a"))
+	mock.ExpectQuery(`SELECT tenant_id FROM fugue_apps WHERE id = \$1 FOR UPDATE`).WithArgs("app-a").WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("tenant-a"))
 	mock.ExpectRollback()
 	_, err = repository.PutAppDomain(model.AppDomain{Hostname: "example.test", AppID: "app-a", TenantID: "tenant-b", DNSMode: model.AppDomainDNSModeExternal})
 	testkit.Requiref(t, !(!locked || !errors.Is(err, contract.ErrInvalidInput)), "foreign tenant write: app locked=%t, error=%v", locked, err)

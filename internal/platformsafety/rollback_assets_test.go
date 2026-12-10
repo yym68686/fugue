@@ -38,12 +38,7 @@ func TestEvaluateRollbackAssetPreflightFailsClosed(t *testing.T) {
 	}{
 		{name: "empty requirements", wantState: model.InvariantEvidenceStateUnknown, wantMessage: "requirements are empty"},
 		{name: "missing evidence", requirements: []RollbackAssetRequirement{base}, wantState: model.InvariantEvidenceStateUnknown, wantMessage: "evidence is missing"},
-		{
-			name:         "malformed image digest",
-			requirements: []RollbackAssetRequirement{{Kind: RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/api", Identity: "sha256:short"}},
-			wantState:    model.InvariantEvidenceStateFail,
-			wantMessage:  "full sha256 digest",
-		},
+		{name: "malformed image digest", requirements: []RollbackAssetRequirement{{Kind: RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/api", Identity: "sha256:short"}}, wantState: model.InvariantEvidenceStateFail, wantMessage: "full sha256 digest"},
 		{
 			name:         "identity mismatch",
 			requirements: []RollbackAssetRequirement{base},
@@ -153,8 +148,7 @@ func TestEvaluateRollbackAssetPreflightRejectsDuplicateRequirements(t *testing.T
 	evidence := passingRollbackAssetEvidenceForTest(requirement, now)
 	result := EvaluateRollbackAssetPreflight([]RollbackAssetRequirement{requirement, requirement}, []RollbackAssetEvidence{evidence}, now)
 	testkit.Requiref(t, !(result.Pass || len(result.Checks) != 2 || !result.Checks[0].Pass || result.Checks[1].Pass), "duplicate requirement must fail closed without hiding the first result: %+v", result)
-	testkit.Requiref(t, !(result.Checks[1].State != model.InvariantEvidenceStateFail ||
-		!strings.Contains(result.Checks[1].Message, "duplicated")), "duplicate requirement check = %+v", result.Checks[1])
+	testkit.Requiref(t, !(result.Checks[1].State != model.InvariantEvidenceStateFail || !strings.Contains(result.Checks[1].Message, "duplicated")), "duplicate requirement check = %+v", result.Checks[1])
 }
 
 func rollbackAssetRequirementsForTest() []RollbackAssetRequirement {
@@ -168,14 +162,5 @@ func rollbackAssetRequirementsForTest() []RollbackAssetRequirement {
 }
 
 func passingRollbackAssetEvidenceForTest(requirement RollbackAssetRequirement, now time.Time) RollbackAssetEvidence {
-	return RollbackAssetEvidence{
-		Kind:       requirement.Kind,
-		ScopeKey:   requirement.ScopeKey,
-		Reference:  requirement.Reference,
-		Identity:   requirement.Identity,
-		State:      model.InvariantEvidenceStatePass,
-		SourceID:   "preflight-probe-a",
-		ObservedAt: now.Add(-time.Minute),
-		ExpiresAt:  now.Add(5 * time.Minute),
-	}
+	return RollbackAssetEvidence{Kind: requirement.Kind, ScopeKey: requirement.ScopeKey, Reference: requirement.Reference, Identity: requirement.Identity, State: model.InvariantEvidenceStatePass, SourceID: "preflight-probe-a", ObservedAt: now.Add(-time.Minute), ExpiresAt: now.Add(5 * time.Minute)}
 }

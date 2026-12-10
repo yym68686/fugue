@@ -19,8 +19,7 @@ func TestBuilderAdmissionRejectionHasEvidenceWithoutPod(t *testing.T) {
 	})
 	failure := &BuilderResourceFailure{Resource: "memory", LimitBytes: 6 << 30, Preflight: true}
 	recordBuilderAttempt(ctx, "test-job", builderJobAttempt{Number: 3}, time.Now(), failure)
-	testkit.Require(t, !(len(facts) != 1 || facts[0].Outcome != "rejected" || len(facts[0].MissingEvidence) != 0 ||
-		!hasBuilderCause(facts[0], "builder_memory_policy_exhausted") || facts[0].MemoryLimitBytes != 6<<30), "incorrect preflight evidence", facts)
+	testkit.Require(t, !(len(facts) != 1 || facts[0].Outcome != "rejected" || len(facts[0].MissingEvidence) != 0 || !hasBuilderCause(facts[0], "builder_memory_policy_exhausted") || facts[0].MemoryLimitBytes != 6<<30), "incorrect preflight evidence", facts)
 	if retry, _ := shouldRetryBuilderJobFailure(failure); retry {
 		t.Fatal("rejected policy retried")
 	}

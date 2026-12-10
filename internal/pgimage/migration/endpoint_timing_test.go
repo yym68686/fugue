@@ -16,14 +16,7 @@ func TestEndpointEvidenceRecordsFirstRecoveryWindow(t *testing.T) {
 		observation.add(start.Add(time.Duration(i)*time.Second), successful)
 	}
 	status, evidence := observation.Evidence()
-	want := map[string]any{
-		"status": "sampled", "samples": 5, "probe_interval_ms": 1000,
-		"last_success_before_failure":     start.Add(time.Second),
-		"first_failed_probe":              start.Add(2 * time.Second),
-		"last_failed_probe":               start.Add(3 * time.Second),
-		"first_recovered_probe":           start.Add(4 * time.Second),
-		"observed_failure_to_recovery_ms": int64(2000),
-	}
+	want := map[string]any{"status": "sampled", "samples": 5, "probe_interval_ms": 1000, "last_success_before_failure": start.Add(time.Second), "first_failed_probe": start.Add(2 * time.Second), "last_failed_probe": start.Add(3 * time.Second), "first_recovered_probe": start.Add(4 * time.Second), "observed_failure_to_recovery_ms": int64(2000)}
 	testkit.Requiref(t, !(status != "sampled" || !reflect.DeepEqual(evidence, want)), "cutover evidence = %q, %v; want %v", status, evidence, want)
 }
 

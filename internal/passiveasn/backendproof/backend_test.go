@@ -22,8 +22,7 @@ func TestFrontEvidenceBindsTheVerifiedPodAndFiltersAddressFamilies(t *testing.T)
 	v6.ConnectionID, v6.Scope = "v6", "tcp_peer:2001:db8:aa::/48"
 	batch := frontnetwork.PassiveBatch{Schema: frontnetwork.PassiveSchema, EdgeID: node.ID, GroupID: node.EdgeGroupID, Samples: []model.EdgeClientNetworkSample{v4, v6}}
 	first, status := BindFrontBatch(batch, node, &front, now)
-	testkit.Requiref(t, !(status != "ready" || len(first) != 1 || first[0].ClientNetwork.ConnectionID != v4.ConnectionID ||
-		*first[0].ClientNetwork.Backend != front.Backend || batch.Samples[0].Backend != nil), "valid v4 sample was not independently bound: %s, count %d", status, len(first))
+	testkit.Requiref(t, !(status != "ready" || len(first) != 1 || first[0].ClientNetwork.ConnectionID != v4.ConnectionID || *first[0].ClientNetwork.Backend != front.Backend || batch.Samples[0].Backend != nil), "valid v4 sample was not independently bound: %s, count %d", status, len(first))
 	replay, _ := BindFrontBatch(batch, node, &front, now)
 	other := front
 	other.Backend.PodUID = "pod-b"
@@ -80,9 +79,7 @@ func TestDNSProofDoesNotTreatLoadedStateAsWireEvidence(t *testing.T) {
 	loaded := dnsserver.DNSDecisionPublication{ArtifactID: "candidate", Digest: "digest", ReleaseSetID: "release", ReleaseChannel: model.PlatformArtifactReleaseChannelFull}
 	snapshot := dnsserver.DNSDecisionSnapshot{ProcessID: "dns-process", Publication: dnsserver.DNSDecisionPublicationState{Loaded: &loaded}, Receipts: []dnsserver.DNSDecisionReceipt{{ProcessID: "dns-process", ObservedAt: now, AnswerPublication: &loaded}}}
 	got := ObserveDNS(snapshot, "uid-fixture", "global", now, now)
-	testkit.Require(t, !(got.Proof.Process != "dns-process" || got.Proof.PodUID != "uid-fixture" || got.Proof.ScopeKey != "global" ||
-		got.Proof.Publication != loaded || got.Proof.WireVerified || got.Proof.Verified ||
-		got.Answers != 0 || got.ECS != 0 || got.ASNHints != 0), "loaded release and an unverified receipt are not wire evidence")
+	testkit.Require(t, !(got.Proof.Process != "dns-process" || got.Proof.PodUID != "uid-fixture" || got.Proof.ScopeKey != "global" || got.Proof.Publication != loaded || got.Proof.WireVerified || got.Proof.Verified || got.Answers != 0 || got.ECS != 0 || got.ASNHints != 0), "loaded release and an unverified receipt are not wire evidence")
 	snapshot.Publication.ServingLKG = true
 	got = ObserveDNS(snapshot, "uid-fixture", "global", now, now)
 	testkit.Require(t, got.Proof.Publication.ArtifactID == "", "LKG fallback must not be represented as the active release")

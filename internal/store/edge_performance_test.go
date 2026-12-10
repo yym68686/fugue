@@ -13,22 +13,7 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	now := time.Date(2026, 5, 18, 10, 0, 0, 0, time.UTC)
 	testkit.NoErr(t, s.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
-		{
-			ID:                    "old-us",
-			EdgeID:                "edge-us-1",
-			EdgeGroupID:           "edge-group-country-us",
-			Hostname:              "Demo.Fugue.Pro.",
-			ClientRegion:          "na",
-			RuntimeRegion:         "us",
-			TTFBMS:                400,
-			UpstreamMS:            300,
-			TotalMS:               450,
-			StatusCode:            200,
-			SampleCount:           2,
-			CacheHitCount:         1,
-			CacheObservationCount: 2,
-			SampledAt:             now.Add(-3 * time.Hour),
-		},
+		{ID: "old-us", EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Hostname: "Demo.Fugue.Pro.", ClientRegion: "na", RuntimeRegion: "us", TTFBMS: 400, UpstreamMS: 300, TotalMS: 450, StatusCode: 200, SampleCount: 2, CacheHitCount: 1, CacheObservationCount: 2, SampledAt: now.Add(-3 * time.Hour)},
 		{
 			ID:                        "recent-hk",
 			EdgeID:                    "edge-hk-1",
@@ -114,47 +99,12 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 		return session.Commit(rollups, retention, nil)
 	}
 	testkit.NoErr(t, writeRollups([]model.EdgeQualityRollup{
-		{
-			Window:                "5m",
-			WindowStartedAt:       now.Add(-10 * time.Minute),
-			WindowEndedAt:         now.Add(-5 * time.Minute),
-			Hostname:              "Old.Fugue.Pro.",
-			ClientScopeKind:       "global",
-			ClientScopeValue:      "global",
-			EdgeGroupID:           "edge-group-country-us",
-			RequestCount:          10,
-			CacheObservationCount: 10,
-			CacheHitRate:          0.5,
-			ScoreBreakdown:        map[string]float64{"latency": 10},
-		},
-		{
-			Window:                "5m",
-			WindowStartedAt:       now.Add(-5 * time.Minute),
-			WindowEndedAt:         now,
-			Hostname:              "Demo.Fugue.Pro.",
-			TrafficClass:          "STATIC_CACHEABLE",
-			Method:                "get",
-			PathPrefixBucket:      "/assets/*",
-			ClientScopeKind:       "ASN",
-			ClientScopeValue:      "AS4134",
-			EdgeGroupID:           "edge-group-country-us",
-			EdgeID:                "edge-us-1",
-			RequestCount:          20,
-			CacheObservationCount: 20,
-			CacheHitRate:          0.9,
-			Score:                 42,
-			ScoreBreakdown:        map[string]float64{"cache": 24},
-		},
+		{Window: "5m", WindowStartedAt: now.Add(-10 * time.Minute), WindowEndedAt: now.Add(-5 * time.Minute), Hostname: "Old.Fugue.Pro.", ClientScopeKind: "global", ClientScopeValue: "global", EdgeGroupID: "edge-group-country-us", RequestCount: 10, CacheObservationCount: 10, CacheHitRate: 0.5, ScoreBreakdown: map[string]float64{"latency": 10}},
+		{Window: "5m", WindowStartedAt: now.Add(-5 * time.Minute), WindowEndedAt: now, Hostname: "Demo.Fugue.Pro.", TrafficClass: "STATIC_CACHEABLE", Method: "get", PathPrefixBucket: "/assets/*", ClientScopeKind: "ASN", ClientScopeValue: "AS4134", EdgeGroupID: "edge-group-country-us", EdgeID: "edge-us-1", RequestCount: 20, CacheObservationCount: 20, CacheHitRate: 0.9, Score: 42, ScoreBreakdown: map[string]float64{"cache": 24}},
 	}, nil), "upsert rollups")
 	mustNoErr(t, writeRollups(nil, map[string]time.Time{"5m": now.Add(-2 * time.Minute)}))
 	rollups := testkit.Must(s.ListEdgeQualityRollups("demo.fugue.pro", "5m", now.Add(-time.Minute)))(t)
 	testkit.Requiref(t, len(rollups) == 1, "expected one retained rollup, got %+v", rollups)
 	rollup := rollups[0]
-	testkit.Requiref(t, !(rollup.Hostname != "demo.fugue.pro" ||
-		rollup.TrafficClass != "static_cacheable" ||
-		rollup.Method != "GET" ||
-		rollup.ClientScopeKind != "asn" ||
-		rollup.ClientScopeValue != "as4134" ||
-		rollup.EdgeID != "edge-us-1" ||
-		rollup.ScoreBreakdown["cache"] != 24), "unexpected normalized rollup: %+v", rollup)
+	testkit.Requiref(t, !(rollup.Hostname != "demo.fugue.pro" || rollup.TrafficClass != "static_cacheable" || rollup.Method != "GET" || rollup.ClientScopeKind != "asn" || rollup.ClientScopeValue != "as4134" || rollup.EdgeID != "edge-us-1" || rollup.ScoreBreakdown["cache"] != 24), "unexpected normalized rollup: %+v", rollup)
 }

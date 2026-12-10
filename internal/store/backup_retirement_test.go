@@ -48,12 +48,7 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 	create := func(status, source, suffix string, age time.Duration) model.BackupArtifact {
 		t.Helper()
 		run := testkit.Must(s.CreateBackupRun(model.BackupRun{PolicyID: p.ID, Target: target, BackendID: backend.ID, Status: status, CreatedAt: now.Add(-age)}))(t)
-		m := model.BackupManifest{RunID: run.ID, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", Target: target, Metadata: map[string]string{
-			"volume_name": volume, "snapshot_name": "snapshot-" + suffix,
-			"longhorn_backup_name": "backup-" + suffix, "backup_target_name": "default",
-			"backup_target_url": "s3://fixture-bucket@auto", "longhorn_backup_url": "s3://fixture-bucket@auto?backup=backup-" + suffix + "&volume=" + volume,
-			"reconciliation_source": source,
-		}}
+		m := model.BackupManifest{RunID: run.ID, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", Target: target, Metadata: map[string]string{"volume_name": volume, "snapshot_name": "snapshot-" + suffix, "longhorn_backup_name": "backup-" + suffix, "backup_target_name": "default", "backup_target_url": "s3://fixture-bucket@auto", "longhorn_backup_url": "s3://fixture-bucket@auto?backup=backup-" + suffix + "&volume=" + volume, "reconciliation_source": source}}
 		a := testkit.Must(s.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, PolicyID: p.ID, Target: target, BackendID: backend.ID, Kind: m.Kind, Protected: source != "", Manifest: m, CreatedAt: now.Add(-age)}))(t)
 		return a
 	}
@@ -78,8 +73,7 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 		t.Fatalf("ordinary delete bypassed protection: %v", err)
 	}
 	preview, err := s.RecoveredBackupRetirement(ctx, old.ID, req, admin)
-	testkit.Requiref(t, !(err != nil || preview.Confirmation == "" || preview.Retired || len(preview.Blockers) != 0 || preview.RestoreEvidenceStatus != "not_provided" ||
-		strings.Join(preview.RetainedArtifactIDs, ",") != strings.Join([]string{replacement.ID, second.ID, third.ID}, ",")), "bad preview: %+v, %v", preview, err)
+	testkit.Requiref(t, !(err != nil || preview.Confirmation == "" || preview.Retired || len(preview.Blockers) != 0 || preview.RestoreEvidenceStatus != "not_provided" || strings.Join(preview.RetainedArtifactIDs, ",") != strings.Join([]string{replacement.ID, second.ID, third.ID}, ",")), "bad preview: %+v, %v", preview, err)
 	withEvidence := req
 	withEvidence.RestoreEvidenceSHA256 = strings.Repeat("a", 64)
 	if got, err := s.RecoveredBackupRetirement(ctx, old.ID, withEvidence, admin); err != nil || got.RestoreEvidenceStatus != "operator_attested" || got.Confirmation == "" || got.Confirmation == preview.Confirmation {
@@ -115,9 +109,7 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 	for _, event := range events {
 		if event.TargetID == old.ID && event.Action == recoveredBackupRetirementAction {
 			matching++
-			testkit.Requiref(t, !(event.ID != retired.AuditID || event.Metadata["restore_evidence_sha256"] != req.RestoreEvidenceSHA256 ||
-				event.Metadata["evidence_source"] != "not_provided" ||
-				event.Metadata["retained_artifact_ids"] != strings.Join(preview.RetainedArtifactIDs, ",") || event.ActorID != admin.ActorID), "bad audit event: %+v", event)
+			testkit.Requiref(t, !(event.ID != retired.AuditID || event.Metadata["restore_evidence_sha256"] != req.RestoreEvidenceSHA256 || event.Metadata["evidence_source"] != "not_provided" || event.Metadata["retained_artifact_ids"] != strings.Join(preview.RetainedArtifactIDs, ",") || event.ActorID != admin.ActorID), "bad audit event: %+v", event)
 		}
 	}
 	testkit.Requiref(t, matching == 1, "got %d matching audit events", matching)

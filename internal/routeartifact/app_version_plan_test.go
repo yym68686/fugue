@@ -23,11 +23,7 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 	const app, tenant, cluster = "app", "tenant", "cluster"
 	options := pc.DNSApplicationIntent{IPv4Policy: "dual_stack_required", IPv6Policy: "dual_stack_required", TTLPolicy: "record", FallbackPolicy: "fail_closed"}
 	stable := pc.TrafficPolicyConstraint{ID: "traffic", TenantID: tenant, AppID: app, Mode: model.AppTrafficModeSingle, StableReleaseID: "old", StableWeight: 100}
-	routeIntent := pc.RouteIntent{
-		Hostname: host, AppID: app, TenantID: tenant, RuntimeID: cluster, Enabled: true, Status: model.EdgeRouteStatusActive,
-		UpstreamURL: "http://canonical:8080", UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService,
-		UpstreamScope: model.EdgeRouteUpstreamScopeCluster, ServicePort: 8080, DeploymentGeneration: "old-image",
-	}
+	routeIntent := pc.RouteIntent{Hostname: host, AppID: app, TenantID: tenant, RuntimeID: cluster, Enabled: true, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://canonical:8080", UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeCluster, ServicePort: 8080, DeploymentGeneration: "old-image"}
 	policy := pc.PolicySnapshot{
 		Generation: "policy", DNSPlacementMode: pc.DNSPlacementConsumerReadiness, TrafficConstraints: []pc.TrafficPolicyConstraint{stable},
 		DNSReadiness:          &pc.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 2, MaxProbes: 16},
@@ -39,10 +35,7 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 	policy.TLSReadiness = policy.DNSReadiness
 	req := pc.CompileRequest{
 		Intent: pc.PlatformIntent{Generation: "intent", Routes: []pc.RouteIntent{routeIntent},
-			DNS: []pc.DNSIntent{
-				{Hostname: host, AppID: app, TenantID: tenant, Type: "FUGUE_APP", Values: []string{app}, TTL: 60, Application: &options},
-				{Hostname: alias, AppID: app, TenantID: tenant, Type: "FUGUE_ROUTE", TTL: 60, Route: &pc.DNSRouteIntent{DNSApplicationIntent: options, Hostnames: []string{host}, Bindings: []pc.DNSRouteBinding{{Hostname: host, PathPrefix: "/", AppID: app}}}},
-			},
+			DNS:          []pc.DNSIntent{{Hostname: host, AppID: app, TenantID: tenant, Type: "FUGUE_APP", Values: []string{app}, TTL: 60, Application: &options}, {Hostname: alias, AppID: app, TenantID: tenant, Type: "FUGUE_ROUTE", TTL: 60, Route: &pc.DNSRouteIntent{DNSApplicationIntent: options, Hostnames: []string{host}, Bindings: []pc.DNSRouteBinding{{Hostname: host, PathPrefix: "/", AppID: app}}}}},
 			DNSConsumers: []pc.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: group, Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}},
 		},
 		Policy: policy, CreatedAt: now,
@@ -50,20 +43,13 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 			CapturedAt: &now, IntentGeneration: "intent", PolicyGeneration: "policy",
 			DNSConsumers:     []pc.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: group, ObservedAt: now, A: []string{"8.8.8.8"}}},
 			DNSEdgeEndpoints: []pc.DNSEdgeEndpoint{{EdgeID: "edge-a", EdgeGroupID: group, ObservedAt: now, A: []string{"93.184.216.34"}, AAAA: []string{"2606:4700:4700::1111"}}},
-			Releases: []pc.ReleaseObservation{
-				{ID: "old", TenantID: tenant, AppID: app, RuntimeID: cluster, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://old:8080", DeploymentGeneration: "old-image", ObservedAt: now},
-				{ID: "new", TenantID: tenant, AppID: app, RuntimeID: cluster, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://new:8080", DeploymentGeneration: "new-image", ObservedAt: now},
-			},
+			Releases:         []pc.ReleaseObservation{{ID: "old", TenantID: tenant, AppID: app, RuntimeID: cluster, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://old:8080", DeploymentGeneration: "old-image", ObservedAt: now}, {ID: "new", TenantID: tenant, AppID: app, RuntimeID: cluster, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://new:8080", DeploymentGeneration: "new-image", ObservedAt: now}},
 		},
 	}
 	for _, name := range []string{host, alias} {
 		for _, family := range []struct{ name, ip string }{{"A", "93.184.216.34"}, {"AAAA", "2606:4700:4700::1111"}} {
 			req.Policy.DNSAnswerRules = append(req.Policy.DNSAnswerRules, pc.DNSAnswerRule{NodeID: "dns-a", Hostname: name, Type: family.name, SelectionMode: "global", TTLSeconds: 60})
-			req.RuntimeSnapshot.DNSSelections = append(req.RuntimeSnapshot.DNSSelections, pc.DNSSelectionObservation{
-				NodeID: "dns-a", Hostname: name, Type: family.name, SourceGeneration: "signed", SourceDigest: "sha256:" + strings.Repeat("a", 64),
-				ObservedAt: now, SelectedEdgeGroupID: group,
-				Candidates: []pc.DNSSelectionCandidate{{IP: family.ip, EdgeID: "edge-a", EdgeGroupID: group, Weight: 100}},
-			})
+			req.RuntimeSnapshot.DNSSelections = append(req.RuntimeSnapshot.DNSSelections, pc.DNSSelectionObservation{NodeID: "dns-a", Hostname: name, Type: family.name, SourceGeneration: "signed", SourceDigest: "sha256:" + strings.Repeat("a", 64), ObservedAt: now, SelectedEdgeGroupID: group, Candidates: []pc.DNSSelectionCandidate{{IP: family.ip, EdgeID: "edge-a", EdgeGroupID: group, Weight: 100}}})
 		}
 	}
 	old, err := pc.Compile(req)
@@ -78,17 +64,8 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 		return a
 	}
 	parent := sign(pc.BuildReleaseSetArtifact(old.ReleaseSet, []string{"route", "dns", "tls"}, now), "parent")
-	base := AppVersionBase{Parent: parent, Route: sign(old.RouteArtifact, "route"), DNS: sign(old.DNSArtifact, "dns"), Intent: pc.NormalizePlatformIntent(req.Intent),
-		Release: model.PlatformArtifactRelease{ID: "full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, ScopeKey: parent.ScopeKey,
-			Generation: parent.Generation, VerifiedLKGGeneration: parent.Generation, Status: model.PlatformArtifactReleaseStatusActive,
-			VerificationState: model.PlatformArtifactVerificationStateVerified, ReleaseChannel: model.PlatformArtifactReleaseChannelFull, FencingToken: 8},
-	}
-	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
-		ID: "positive", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey,
-		SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence,
-		ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: base.Release.ID,
-		VerificationEvidenceHash: "sha256:" + strings.Repeat("b", 64), ExpiresAt: now.Add(2 * time.Minute), CreatedAt: now, UpdatedAt: now,
-	}, keys)
+	base := AppVersionBase{Parent: parent, Route: sign(old.RouteArtifact, "route"), DNS: sign(old.DNSArtifact, "dns"), Intent: pc.NormalizePlatformIntent(req.Intent), Release: model.PlatformArtifactRelease{ID: "full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, ScopeKey: parent.ScopeKey, Generation: parent.Generation, VerifiedLKGGeneration: parent.Generation, Status: model.PlatformArtifactReleaseStatusActive, VerificationState: model.PlatformArtifactVerificationStateVerified, ReleaseChannel: model.PlatformArtifactReleaseChannelFull, FencingToken: 8}}
+	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "positive", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: base.Release.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("b", 64), ExpiresAt: now.Add(2 * time.Minute), CreatedAt: now, UpdatedAt: now}, keys)
 	testkit.NoErr(t, err)
 	base.LKG = lkg
 	dns, err := pc.DecodeDNSArtifact(base.DNS)
@@ -110,11 +87,7 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 	proof, err := pc.PlanAppVersionProofs(base.Intent, base.Route, dns, desired, cluster, "new-image", routes(base.Route), after)
 	testkit.Require(t, !(err != nil || proof.DNSDelta == nil), "missing app delta", err)
 	edgeDigest := testkit.Must(pc.AppVersionEdgeSelectionDigest(proof.Edge, after))(t)
-	return base, AppVersionPlan{
-		Parent: appVersionParent(base), LKGID: lkg.ID, LKGEvidence: lkg.VerificationEvidenceHash, RouteDigest: base.Route.ContentHash, DNSDigest: base.DNS.ContentHash,
-		Revision: 1<<53 + 1, Runtime: cluster, Epoch: "new-image", Policy: desired, Routes: after, DNS: *proof.DNSDelta, EdgeDigest: edgeDigest,
-		ObservedAt: now, ExpiresAt: now.Add(time.Minute),
-	}, keys, now
+	return base, AppVersionPlan{Parent: appVersionParent(base), LKGID: lkg.ID, LKGEvidence: lkg.VerificationEvidenceHash, RouteDigest: base.Route.ContentHash, DNSDigest: base.DNS.ContentHash, Revision: 1<<53 + 1, Runtime: cluster, Epoch: "new-image", Policy: desired, Routes: after, DNS: *proof.DNSDelta, EdgeDigest: edgeDigest, ObservedAt: now, ExpiresAt: now.Add(time.Minute)}, keys, now
 }
 
 func TestAppVersionPlanSignatureReplaysAliasAndDualStack(t *testing.T) {

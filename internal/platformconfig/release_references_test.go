@@ -47,16 +47,8 @@ func TestReleaseSetReferencesPreserveValidationBoundary(t *testing.T) {
 		}, wantCheck: "release_set.cohorts", wantReads: []string{"route"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			parent := model.PlatformArtifact{
-				ArtifactKind: model.PlatformArtifactKindReleaseSet, Generation: "g1",
-				Content:  map[string]any{"artifact_ids": []any{"route"}, "artifact_kinds": []any{route}},
-				Metadata: map[string]string{"intent_digest": "i1", "policy_digest": "p1"},
-			}
-			child := model.PlatformArtifact{
-				ID: "route", ArtifactKind: route, Status: model.PlatformArtifactStatusValidated,
-				Content:  map[string]any{"policy": map[string]any{}},
-				Metadata: map[string]string{"release_set_generation": "g1", "intent_digest": "i1", "policy_digest": "p1"},
-			}
+			parent := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet, Generation: "g1", Content: map[string]any{"artifact_ids": []any{"route"}, "artifact_kinds": []any{route}}, Metadata: map[string]string{"intent_digest": "i1", "policy_digest": "p1"}}
+			child := model.PlatformArtifact{ID: "route", ArtifactKind: route, Status: model.PlatformArtifactStatusValidated, Content: map[string]any{"policy": map[string]any{}}, Metadata: map[string]string{"release_set_generation": "g1", "intent_digest": "i1", "policy_digest": "p1"}}
 			if tc.change != nil {
 				tc.change(&parent, &child)
 			}

@@ -107,10 +107,7 @@ func (activator testFrontActivator) BeginPromote(_ context.Context, target Front
 	if transaction == nil {
 		transaction = &testFrontTransaction{}
 	}
-	transaction.receipt = FrontAuthorityReceipt{GroupID: target.GroupID, PreviousSlot: target.PreviousSlot, PreviousGeneration: target.PreviousFrontGeneration,
-		PreviousBundleGeneration: target.PreviousBundleGeneration, PreviousWorkerSourceSHA: target.PreviousWorkerSourceSHA, PreviousWorkerImageDigest: target.PreviousWorkerImageDigest,
-		TargetSlot: target.TargetSlot, TargetGeneration: target.PreviousFrontGeneration + 1, TargetBundleGeneration: target.ServingGeneration + ".p8.r0",
-		TargetWorkerSourceSHA: target.WorkerSourceSHA, TargetWorkerImageDigest: target.WorkerImageDigest}
+	transaction.receipt = FrontAuthorityReceipt{GroupID: target.GroupID, PreviousSlot: target.PreviousSlot, PreviousGeneration: target.PreviousFrontGeneration, PreviousBundleGeneration: target.PreviousBundleGeneration, PreviousWorkerSourceSHA: target.PreviousWorkerSourceSHA, PreviousWorkerImageDigest: target.PreviousWorkerImageDigest, TargetSlot: target.TargetSlot, TargetGeneration: target.PreviousFrontGeneration + 1, TargetBundleGeneration: target.ServingGeneration + ".p8.r0", TargetWorkerSourceSHA: target.WorkerSourceSHA, TargetWorkerImageDigest: target.WorkerImageDigest}
 	return transaction, nil
 }
 func (activator testFrontActivator) CompensationSettled(context.Context, AuthorityTransitionJournal) (bool, error) {
@@ -124,10 +121,7 @@ func (testFrontActivator) BeginRestore(_ context.Context, current CurrentAuthori
 	if base, publication, recovery, ok := splitAuthorityBundleGeneration(targetBundle); ok {
 		targetBundle = base + ".p" + strconv.FormatUint(publication+1, 10) + ".r" + strconv.FormatUint(recovery+1, 10)
 	}
-	return &testFrontTransaction{receipt: FrontAuthorityReceipt{GroupID: current.GroupID, PreviousSlot: current.CurrentWorkerSlot, PreviousGeneration: current.CurrentFrontGeneration,
-		PreviousBundleGeneration: current.CurrentBundleGeneration, PreviousWorkerSourceSHA: current.CurrentWorkerSourceSHA, PreviousWorkerImageDigest: current.CurrentWorkerImageDigest,
-		TargetSlot: current.PreviousWorkerSlot, TargetGeneration: current.CurrentFrontGeneration + 1, TargetBundleGeneration: targetBundle,
-		TargetWorkerSourceSHA: current.PreviousWorkerSourceSHA, TargetWorkerImageDigest: current.PreviousWorkerImageDigest}}, nil
+	return &testFrontTransaction{receipt: FrontAuthorityReceipt{GroupID: current.GroupID, PreviousSlot: current.CurrentWorkerSlot, PreviousGeneration: current.CurrentFrontGeneration, PreviousBundleGeneration: current.CurrentBundleGeneration, PreviousWorkerSourceSHA: current.CurrentWorkerSourceSHA, PreviousWorkerImageDigest: current.CurrentWorkerImageDigest, TargetSlot: current.PreviousWorkerSlot, TargetGeneration: current.CurrentFrontGeneration + 1, TargetBundleGeneration: targetBundle, TargetWorkerSourceSHA: current.PreviousWorkerSourceSHA, TargetWorkerImageDigest: current.PreviousWorkerImageDigest}}, nil
 }
 func (transaction *testFrontTransaction) Receipt() FrontAuthorityReceipt { return transaction.receipt }
 func (transaction *testFrontTransaction) Commit(context.Context) error {
@@ -146,11 +140,7 @@ func TestAuthorityControllerSwitchesAndRevertsOneGroupWithExactCAS(t *testing.T)
 	store, err := NewAuthorityStore(client, "fugue-system")
 	mustNoErr(t, err)
 	group := "edge-pool-a"
-	candidate := CandidateAuthority{
-		APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: group,
-		RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest,
-		State: CandidateAuthorityLoaded, Generation: 1,
-	}
+	candidate := CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: group, RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest, State: CandidateAuthorityLoaded, Generation: 1}
 	candidate = bindCandidatePromotionWitness(candidate)
 	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, candidate, "", "")))
 	setAuthorityObjectCAS(t, client, candidateAuthorityName(group), "candidate-a", "10")
@@ -165,24 +155,19 @@ func TestAuthorityControllerSwitchesAndRevertsOneGroupWithExactCAS(t *testing.T)
 	mustNoErr(t, store.CreateCandidateCanaryResult(ctx, result, now))
 	publicKey, err := CandidateCanaryPublicKey(candidateCanaryTestKey)
 	mustNoErr(t, err)
-	decisionStore := testAuthorityDecisionStore{AuthorityStore: store, baseline: AuthorityBaselineReceipt{WorkerSlot: AuthoritySlotA,
-		Nodes: []AuthorityBaselineNodeWitness{{NodeName: "edge-node-a", FrontPodUID: "front-pod-uid", FrontResourceVersion: "10",
-			WorkerPodUID: "worker-pod-uid", WorkerResourceVersion: "11", ActivationGeneration: 7, BundleGeneration: "previous-bundle-7",
-			ServingGeneration: "previous-serving-7", WorkerSourceSHA: testSHA, WorkerImageDigest: testDigest}}}}
+	decisionStore := testAuthorityDecisionStore{AuthorityStore: store, baseline: AuthorityBaselineReceipt{WorkerSlot: AuthoritySlotA, Nodes: []AuthorityBaselineNodeWitness{{NodeName: "edge-node-a", FrontPodUID: "front-pod-uid", FrontResourceVersion: "10", WorkerPodUID: "worker-pod-uid", WorkerResourceVersion: "11", ActivationGeneration: 7, BundleGeneration: "previous-bundle-7", ServingGeneration: "previous-serving-7", WorkerSourceSHA: testSHA, WorkerImageDigest: testDigest}}}}
 	controller, err := NewAuthorityControllerWithActivators(decisionStore, map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: publicKey}}, map[string]FrontAuthorityActivator{group: testFrontActivator{}})
 	mustNoErr(t, err)
 	controller.now = func() time.Time { return now.Add(time.Second) }
 	switched, changed, err := controller.Reconcile(ctx, group)
 	mustNoErr(t, err)
 	testkit.Require(t, changed, "fresh immutable candidate canary did not trigger an authority switch")
-	testkit.Requiref(t, !(switched.Action != AuthorityCurrentSwitched || switched.Before != current || switched.After.CurrentRecordDigest != candidate.RecordDigest ||
-		switched.After.CurrentWorkerSlot != AuthoritySlotB || switched.After.PreviousRecordDigest != current.CurrentRecordDigest || switched.Validate() != nil), "switch receipt is invalid: %+v", switched)
+	testkit.Requiref(t, !(switched.Action != AuthorityCurrentSwitched || switched.Before != current || switched.After.CurrentRecordDigest != candidate.RecordDigest || switched.After.CurrentWorkerSlot != AuthoritySlotB || switched.After.PreviousRecordDigest != current.CurrentRecordDigest || switched.Validate() != nil), "switch receipt is invalid: %+v", switched)
 	live, _, _, err := store.LoadCurrent(ctx, group)
 	testkit.Requiref(t, !(err != nil || live != switched.After), "current authority did not switch: live=%+v err=%v", live, err)
 	reverted, err := controller.Revert(ctx, group, candidate.RecordDigest, result.ResultDigest)
 	mustNoErr(t, err)
-	testkit.Requiref(t, !(reverted.Action != AuthorityCurrentReverted || reverted.After.CurrentRecordDigest != current.CurrentRecordDigest ||
-		reverted.After.CurrentWorkerSlot != AuthoritySlotA || reverted.After.AuthorityEpoch != current.AuthorityEpoch+2 || reverted.Validate() != nil), "revert receipt is invalid: %+v", reverted)
+	testkit.Requiref(t, !(reverted.Action != AuthorityCurrentReverted || reverted.After.CurrentRecordDigest != current.CurrentRecordDigest || reverted.After.CurrentWorkerSlot != AuthoritySlotA || reverted.After.AuthorityEpoch != current.AuthorityEpoch+2 || reverted.Validate() != nil), "revert receipt is invalid: %+v", reverted)
 	untouched, _, _, err := store.LoadCurrent(ctx, otherGroup.GroupID)
 	testkit.Requiref(t, !(err != nil || untouched != otherGroup), "group-local A->B->A changed another group: %+v err=%v", untouched, err)
 }
@@ -193,18 +178,11 @@ func TestAuthorityControllerRevertsOnlyAfterThreeCandidateOnlyRouteFailures(t *t
 	client := fake.NewSimpleClientset()
 	store, _ := NewAuthorityStore(client, "fugue-system")
 	group := "edge-pool-health-a"
-	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group,
-		CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotB, CurrentFrontGeneration: 8,
-		CurrentBundleGeneration: "candidate-bundle.p8.r0", CurrentWorkerSourceSHA: strings.Repeat("2", 40),
-		CurrentWorkerImageDigest: otherDigest, PreviousRecordDigest: testDigest, PreviousWorkerSlot: AuthoritySlotA,
-		PreviousFrontGeneration: 7, PreviousBundleGeneration: "previous-bundle.p7.r0", PreviousWorkerSourceSHA: testSHA,
-		PreviousWorkerImageDigest: testDigest, AuthorityEpoch: 5}
+	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotB, CurrentFrontGeneration: 8, CurrentBundleGeneration: "candidate-bundle.p8.r0", CurrentWorkerSourceSHA: strings.Repeat("2", 40), CurrentWorkerImageDigest: otherDigest, PreviousRecordDigest: testDigest, PreviousWorkerSlot: AuthoritySlotA, PreviousFrontGeneration: 7, PreviousBundleGeneration: "previous-bundle.p7.r0", PreviousWorkerSourceSHA: testSHA, PreviousWorkerImageDigest: testDigest, AuthorityEpoch: 5}
 	_, _, _ = store.SwitchCurrent(ctx, current, "", "")
 	setAuthorityObjectCAS(t, client, currentAuthorityName(group), "current-health-a", "90")
 	observer := testAuthorityHealthObserver{currentHealthy: false, lkgHealthy: true, digest: testDigest}
-	controller, err := NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store},
-		map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}},
-		map[string]FrontAuthorityActivator{group: testFrontActivator{}})
+	controller, err := NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store}, map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}}, map[string]FrontAuthorityActivator{group: testFrontActivator{}})
 	testkit.Requiref(t, !(err != nil || controller.SetHealthObservers(map[string]AuthorityHealthObserver{group: observer}) != nil), "create health controller: %v", err)
 	controller.now = func() time.Time { return now }
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -213,8 +191,7 @@ func TestAuthorityControllerRevertsOnlyAfterThreeCandidateOnlyRouteFailures(t *t
 		}
 	}
 	receipt, changed, err := controller.ObserveAndRevert(ctx, group)
-	testkit.Requiref(t, !(err != nil || !changed || receipt.Action != AuthorityCurrentReverted || receipt.Before != current ||
-		receipt.After.CurrentRecordDigest != current.PreviousRecordDigest || receipt.After.CurrentFrontGeneration != current.CurrentFrontGeneration+1), "bounded rollback receipt=%+v changed=%v err=%v", receipt, changed, err)
+	testkit.Requiref(t, !(err != nil || !changed || receipt.Action != AuthorityCurrentReverted || receipt.Before != current || receipt.After.CurrentRecordDigest != current.PreviousRecordDigest || receipt.After.CurrentFrontGeneration != current.CurrentFrontGeneration+1), "bounded rollback receipt=%+v changed=%v err=%v", receipt, changed, err)
 }
 
 func TestAuthorityControllerDoesNotRevertSharedDependencyFailure(t *testing.T) {
@@ -225,9 +202,7 @@ func TestAuthorityControllerDoesNotRevertSharedDependencyFailure(t *testing.T) {
 	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotB, PreviousRecordDigest: testDigest, PreviousWorkerSlot: AuthoritySlotA, AuthorityEpoch: 5}
 	_, _, _ = store.SwitchCurrent(ctx, current, "", "")
 	setAuthorityObjectCAS(t, client, currentAuthorityName(group), "current-health-b", "91")
-	controller, err := NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store},
-		map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}},
-		map[string]FrontAuthorityActivator{group: testFrontActivator{}})
+	controller, err := NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store}, map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}}, map[string]FrontAuthorityActivator{group: testFrontActivator{}})
 	testkit.Requiref(t, !(err != nil || controller.SetHealthObservers(map[string]AuthorityHealthObserver{group: testAuthorityHealthObserver{currentHealthy: false, lkgHealthy: false, digest: testDigest}}) != nil), "create dependency health controller: %v", err)
 	for attempt := 0; attempt < 5; attempt++ {
 		if _, changed, err := controller.ObserveAndRevert(ctx, group); err != nil || changed {
@@ -245,12 +220,7 @@ func TestRestoredBundleGenerationAllowsNewerSignedConfiguration(t *testing.T) {
 	testkit.Require(t, restoredBundleGenerationMatches(previous, previous), "unchanged exact LKG was rejected")
 	testkit.Require(t, restoredBundleGenerationMatches("standby-generation.p11486.r0", previous), "completed rollback to a newer standby envelope was rejected")
 	testkit.Require(t, restoredBundleGenerationMatches("standby-generation.p24.r0", "standby-generation.p20.r0"), "newer standby epoch in the same candidate family was rejected")
-	for name, value := range map[string]string{
-		"changed same publication": "other-generation.p11377.r131",
-		"stale publication":        "route-generation.p11376.r131", "stale recovery": "route-generation.p11486.r127",
-		"older changed recovery": "other-generation.p11486.r126", "malformed": "route-generation",
-		"same standby publication": "standby-generation.p11377.r0", "older standby publication": "standby-generation.p11376.r0",
-	} {
+	for name, value := range map[string]string{"changed same publication": "other-generation.p11377.r131", "stale publication": "route-generation.p11376.r131", "stale recovery": "route-generation.p11486.r127", "older changed recovery": "other-generation.p11486.r126", "malformed": "route-generation", "same standby publication": "standby-generation.p11377.r0", "older standby publication": "standby-generation.p11376.r0"} {
 		t.Run(name, func(t *testing.T) {
 			testkit.Require(t, !restoredBundleGenerationMatches(value, previous), "invalid restored LKG generation was accepted")
 		})
@@ -265,10 +235,7 @@ func TestAuthorityControllerRetiresPreparedJournalAfterCommittedCurrentCAS(t *te
 	verified := candidate
 	verified.State, verified.Generation, verified.CanaryResultDigest = CandidateAuthorityVerified, candidate.Generation+1, fixture.result.ResultDigest
 	testkit.NoErr(t, testkit.Err2(fixture.store.PutCandidate(context.Background(), verified, candidateUID, candidateRV)))
-	journal := testkit.Must((AuthorityTransitionJournal{GroupID: fixture.group, Phase: AuthorityTransitionPrepared,
-		CurrentUID: "current-failure", CurrentRV: "80", Before: fixture.current, Candidate: verified,
-		CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: append([]AuthorityBaselineNodeWitness(nil), fixture.baseline.Nodes...),
-		CreatedAt: time.Unix(5_000, 0).UTC().Format(time.RFC3339Nano)}).Seal())(t)
+	journal := testkit.Must((AuthorityTransitionJournal{GroupID: fixture.group, Phase: AuthorityTransitionPrepared, CurrentUID: "current-failure", CurrentRV: "80", Before: fixture.current, Candidate: verified, CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: append([]AuthorityBaselineNodeWitness(nil), fixture.baseline.Nodes...), CreatedAt: time.Unix(5_000, 0).UTC().Format(time.RFC3339Nano)}).Seal())(t)
 	committed := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: fixture.group,
 		CurrentRecordDigest: verified.RecordDigest, CurrentWorkerSlot: verified.WorkerSlot,
 		CurrentFrontGeneration: 100, CurrentBundleGeneration: verified.ServingGeneration + ".p8.r0",
@@ -289,8 +256,7 @@ func TestAuthorityControllerRetiresPreparedJournalAfterCommittedCurrentCAS(t *te
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline, journal: &journal, deleteCount: &deleted}
 	if receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group); err != nil || changed ||
 		receipt.ReceiptDigest != "" || deleted != 1 || beginCount != 0 || journal.JournalDigest != "" {
-		t.Fatalf("committed prepared journal was not retired: receipt=%+v changed=%v deleted=%d begins=%d journal=%+v err=%v",
-			receipt, changed, deleted, beginCount, journal, err)
+		t.Fatalf("committed prepared journal was not retired: receipt=%+v changed=%v deleted=%d begins=%d journal=%+v err=%v", receipt, changed, deleted, beginCount, journal, err)
 	}
 }
 
@@ -314,15 +280,11 @@ func TestAuthorityControllerDoesNotReplayRevertedVerifiedCandidate(t *testing.T)
 		receipt.ReceiptDigest != "" || beginCount != 0 {
 		t.Fatalf("reverted verified candidate was replayed: receipt=%+v changed=%v begins=%d err=%v", receipt, changed, beginCount, err)
 	}
-	journal := testkit.Must((AuthorityTransitionJournal{GroupID: fixture.group, Phase: AuthorityTransitionPrepared,
-		CurrentUID: "current-failure", CurrentRV: "80", Before: reverted, Candidate: verified,
-		CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: append([]AuthorityBaselineNodeWitness(nil), fixture.baseline.Nodes...),
-		CreatedAt: time.Unix(5_000, 0).UTC().Format(time.RFC3339Nano)}).Seal())(t)
+	journal := testkit.Must((AuthorityTransitionJournal{GroupID: fixture.group, Phase: AuthorityTransitionPrepared, CurrentUID: "current-failure", CurrentRV: "80", Before: reverted, Candidate: verified, CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: append([]AuthorityBaselineNodeWitness(nil), fixture.baseline.Nodes...), CreatedAt: time.Unix(5_000, 0).UTC().Format(time.RFC3339Nano)}).Seal())(t)
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline, journal: &journal, deleteCount: &deleted}
 	if receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group); err != nil || changed ||
 		receipt.ReceiptDigest != "" || deleted != 1 || beginCount != 0 || journal.JournalDigest != "" {
-		t.Fatalf("reverted candidate journal was not retired: receipt=%+v changed=%v deleted=%d begins=%d journal=%+v err=%v",
-			receipt, changed, deleted, beginCount, journal, err)
+		t.Fatalf("reverted candidate journal was not retired: receipt=%+v changed=%v deleted=%d begins=%d journal=%+v err=%v", receipt, changed, deleted, beginCount, journal, err)
 	}
 }
 
@@ -332,11 +294,7 @@ func TestAuthorityControllerWaitsForBoundCandidateCanary(t *testing.T) {
 	store, err := NewAuthorityStore(client, "fugue-system")
 	mustNoErr(t, err)
 	group := "edge-pool-c"
-	candidate := CandidateAuthority{
-		APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: group,
-		RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest,
-		State: CandidateAuthorityLoaded, Generation: 1,
-	}
+	candidate := CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: group, RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest, State: CandidateAuthorityLoaded, Generation: 1}
 	candidate = bindCandidatePromotionWitness(candidate)
 	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, candidate, "", "")))
 	setAuthorityObjectCAS(t, client, candidateAuthorityName(group), "candidate-c", "50")
@@ -435,10 +393,7 @@ func TestAuthorityControllerPreservesHistoricalJournalWithoutWorkerIdentity(t *t
 	testkit.Require(t, !(err != nil || object.UID != uid || object.ResourceVersion != rv), err)
 	object.Data["candidate.json"] = mustCanonicalJSON(t, candidate)
 	testkit.NoErr(t, testkit.Err(fixture.client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{})))
-	journal, err := (AuthorityTransitionJournal{GroupID: fixture.group, Phase: AuthorityTransitionPrepared,
-		CurrentUID: "current-uid", CurrentRV: "80", Before: fixture.current, Candidate: candidate,
-		CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: fixture.baseline.Nodes,
-		CreatedAt: time.Unix(5_001, 0).UTC().Format(time.RFC3339Nano)}).Seal()
+	journal, err := (AuthorityTransitionJournal{GroupID: fixture.group, Phase: AuthorityTransitionPrepared, CurrentUID: "current-uid", CurrentRV: "80", Before: fixture.current, Candidate: candidate, CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: fixture.baseline.Nodes, CreatedAt: time.Unix(5_001, 0).UTC().Format(time.RFC3339Nano)}).Seal()
 	mustNoErr(t, err)
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline, journal: &journal}
 	before := fixture.current
@@ -549,20 +504,13 @@ func TestAuthorityControllerRetiresOnlyProvenCompensatedActivatedJournal(t *test
 	deleted := 0
 	controller := &AuthorityController{store: testAuthorityDecisionStore{deleteCount: &deleted}, activators: map[string]FrontAuthorityActivator{"edge-pool-a": testFrontActivator{settled: true}}, now: time.Now}
 	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-a", CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 7}
-	candidate := bindCandidatePromotionWitness(CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: current.GroupID,
-		RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest,
-		State: CandidateAuthorityLoaded, Generation: 1})
+	candidate := bindCandidatePromotionWitness(CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: current.GroupID, RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest, State: CandidateAuthorityLoaded, Generation: 1})
 	candidate.State, candidate.Generation, candidate.CanaryResultDigest = CandidateAuthorityVerified, 2, testDigest
 	journal := testkit.Must((AuthorityTransitionJournal{GroupID: current.GroupID, Phase: AuthorityTransitionActivated,
 		CurrentUID: "current-uid", CurrentRV: "20", Before: current, Candidate: candidate, CanaryResultDigest: testDigest,
-		PreviousNodes: []AuthorityBaselineNodeWitness{{NodeName: "edge-node-a", FrontPodUID: "front-pod-uid", FrontResourceVersion: "10",
-			WorkerPodUID: "worker-pod-uid", WorkerResourceVersion: "11", ActivationGeneration: 7, BundleGeneration: "previous-bundle-7",
-			ServingGeneration: "previous-serving-7", WorkerSourceSHA: testSHA, WorkerImageDigest: testDigest}},
-		Activation: &FrontAuthorityReceipt{GroupID: current.GroupID, PreviousSlot: AuthoritySlotA, PreviousGeneration: 7,
-			PreviousBundleGeneration: "previous-bundle-7", PreviousWorkerSourceSHA: testSHA, PreviousWorkerImageDigest: testDigest,
-			TargetSlot: AuthoritySlotB, TargetGeneration: 8, TargetBundleGeneration: "candidate-serving.p8.r0",
-			TargetWorkerSourceSHA: testSHA, TargetWorkerImageDigest: otherDigest},
-		CreatedAt: time.Unix(8_000, 0).UTC().Format(time.RFC3339Nano)}).Seal())(t)
+		PreviousNodes: []AuthorityBaselineNodeWitness{{NodeName: "edge-node-a", FrontPodUID: "front-pod-uid", FrontResourceVersion: "10", WorkerPodUID: "worker-pod-uid", WorkerResourceVersion: "11", ActivationGeneration: 7, BundleGeneration: "previous-bundle-7", ServingGeneration: "previous-serving-7", WorkerSourceSHA: testSHA, WorkerImageDigest: testDigest}},
+		Activation:    &FrontAuthorityReceipt{GroupID: current.GroupID, PreviousSlot: AuthoritySlotA, PreviousGeneration: 7, PreviousBundleGeneration: "previous-bundle-7", PreviousWorkerSourceSHA: testSHA, PreviousWorkerImageDigest: testDigest, TargetSlot: AuthoritySlotB, TargetGeneration: 8, TargetBundleGeneration: "candidate-serving.p8.r0", TargetWorkerSourceSHA: testSHA, TargetWorkerImageDigest: otherDigest},
+		CreatedAt:     time.Unix(8_000, 0).UTC().Format(time.RFC3339Nano)}).Seal())(t)
 	if _, changed, err := controller.resumeTransition(context.Background(), current, journal); err != nil || changed || deleted != 1 {
 		t.Fatalf("settled journal changed=%v deleted=%d err=%v", changed, deleted, err)
 	}
@@ -583,11 +531,8 @@ func TestAuthorityControllerActivatedResumeUsesJournalFrontGeneration(t *testing
 	journal := testkit.Must((AuthorityTransitionJournal{GroupID: fixture.group, Phase: AuthorityTransitionActivated,
 		CurrentUID: "current-failure", CurrentRV: "80", Before: fixture.current, Candidate: verified,
 		CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: append([]AuthorityBaselineNodeWitness(nil), fixture.baseline.Nodes...),
-		Activation: &FrontAuthorityReceipt{GroupID: fixture.group, PreviousSlot: fixture.current.CurrentWorkerSlot, PreviousGeneration: 9,
-			PreviousBundleGeneration: fixture.current.CurrentBundleGeneration, PreviousWorkerSourceSHA: fixture.current.CurrentWorkerSourceSHA,
-			PreviousWorkerImageDigest: fixture.current.CurrentWorkerImageDigest, TargetSlot: verified.WorkerSlot, TargetGeneration: 10,
-			TargetBundleGeneration: verified.ServingGeneration + ".p8.r0", TargetWorkerSourceSHA: testSHA, TargetWorkerImageDigest: testDigest},
-		CreatedAt: time.Unix(5_000, 0).UTC().Format(time.RFC3339Nano)}).Seal())(t)
+		Activation: &FrontAuthorityReceipt{GroupID: fixture.group, PreviousSlot: fixture.current.CurrentWorkerSlot, PreviousGeneration: 9, PreviousBundleGeneration: fixture.current.CurrentBundleGeneration, PreviousWorkerSourceSHA: fixture.current.CurrentWorkerSourceSHA, PreviousWorkerImageDigest: fixture.current.CurrentWorkerImageDigest, TargetSlot: verified.WorkerSlot, TargetGeneration: 10, TargetBundleGeneration: verified.ServingGeneration + ".p8.r0", TargetWorkerSourceSHA: testSHA, TargetWorkerImageDigest: testDigest},
+		CreatedAt:  time.Unix(5_000, 0).UTC().Format(time.RFC3339Nano)}).Seal())(t)
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline}
 	if _, err := fixture.controller.verifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest, &journal); err != nil {
 		t.Fatalf("%v expected=%+v actual=%+v", err, *journal.Activation, transaction.receipt)
@@ -620,24 +565,17 @@ func newAuthoritySwitchFixture(t *testing.T, activator FrontAuthorityActivator) 
 	group := "edge-pool-failure"
 	client := fake.NewSimpleClientset()
 	store, _ := NewAuthorityStore(client, "fugue-system")
-	candidate := bindCandidatePromotionWitness(CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: group,
-		RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest,
-		State: CandidateAuthorityLoaded, Generation: 1})
+	candidate := bindCandidatePromotionWitness(CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: group, RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest, State: CandidateAuthorityLoaded, Generation: 1})
 	_, _, _ = store.PutCandidate(ctx, candidate, "", "")
 	setAuthorityObjectCAS(t, client, candidateAuthorityName(group), "candidate-failure", "70")
-	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group,
-		CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 4,
-		CurrentFrontGeneration: 7, CurrentBundleGeneration: "previous-bundle-7", CurrentWorkerSourceSHA: testSHA,
-		CurrentWorkerImageDigest: testDigest}
+	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 4, CurrentFrontGeneration: 7, CurrentBundleGeneration: "previous-bundle-7", CurrentWorkerSourceSHA: testSHA, CurrentWorkerImageDigest: testDigest}
 	_, _, _ = store.SwitchCurrent(ctx, current, "", "")
 	setAuthorityObjectCAS(t, client, currentAuthorityName(group), "current-failure", "80")
 	baseline := AuthorityBaselineReceipt{
 		APIVersion: APIVersion, Kind: AuthorityBaselineReceiptKind, GroupID: group,
 		BeforeRecordDigest: otherDigest, BeforeWorkerSlot: AuthoritySlotB, BeforeAuthorityEpoch: 3,
 		RecordDigest: testDigest, WorkerSlot: AuthoritySlotA, AuthorityEpoch: 4, ObservedAt: now.Add(-time.Minute).Format(time.RFC3339Nano),
-		Nodes: []AuthorityBaselineNodeWitness{{ActivationGeneration: 7, BundleGeneration: "previous-bundle-7",
-			NodeName: "edge-node-a", FrontPodUID: "front-pod-uid", FrontResourceVersion: "10", WorkerPodUID: "worker-pod-uid", WorkerResourceVersion: "11",
-			ServingGeneration: "previous-serving-7", WorkerSourceSHA: testSHA, WorkerImageDigest: testDigest}}}
+		Nodes: []AuthorityBaselineNodeWitness{{ActivationGeneration: 7, BundleGeneration: "previous-bundle-7", NodeName: "edge-node-a", FrontPodUID: "front-pod-uid", FrontResourceVersion: "10", WorkerPodUID: "worker-pod-uid", WorkerResourceVersion: "11", ServingGeneration: "previous-serving-7", WorkerSourceSHA: testSHA, WorkerImageDigest: testDigest}}}
 	baseline, _ = baseline.Seal()
 	current.BaselineReceiptDigest = baseline.ReceiptDigest
 	currentObject, _ := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, currentAuthorityName(group), metav1.GetOptions{})
@@ -648,9 +586,7 @@ func newAuthoritySwitchFixture(t *testing.T, activator FrontAuthorityActivator) 
 	result, _ := SignCandidateCanaryResult(candidateResultFixture(candidate, now, HealthHealthy, HealthHealthy), candidateCanaryTestKey)
 	_ = store.CreateCandidateCanaryResult(ctx, result, now)
 	publicKey, _ := CandidateCanaryPublicKey(candidateCanaryTestKey)
-	controller := testkit.Must(NewAuthorityControllerWithActivators(decisionStore,
-		map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: publicKey}},
-		map[string]FrontAuthorityActivator{group: activator}))(t)
+	controller := testkit.Must(NewAuthorityControllerWithActivators(decisionStore, map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: publicKey}}, map[string]FrontAuthorityActivator{group: activator}))(t)
 	controller.now = func() time.Time { return now.Add(time.Second) }
 	return authoritySwitchFixture{group: group, client: client, store: store, controller: controller, current: current, result: result, baseline: decisionStore.baseline}
 }

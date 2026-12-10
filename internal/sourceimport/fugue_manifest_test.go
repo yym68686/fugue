@@ -73,9 +73,7 @@ services:
 	testkit.Requiref(t, !(apiService.Kind != ComposeServiceKindApp || apiService.DockerfilePath != "apps/api/Dockerfile" || apiService.BuildContextDir != "apps/api" || apiService.InternalPort != 8000), "unexpected api service: %+v", apiService)
 	testkit.Requiref(t, !(dbService.Kind != ComposeServiceKindPostgres || dbService.Postgres == nil), "unexpected db service: %+v", dbService)
 	testkit.Requiref(t, dbService.Postgres.ServiceName == "explicit-db", "unexpected explicit postgres service name: %q", dbService.Postgres.ServiceName)
-	if dbService.Postgres.Database != "demo" || dbService.Postgres.User != "demo" || dbService.Postgres.Password != "secret" {
-		t.Fatalf("unexpected postgres spec: %+v", *dbService.Postgres)
-	}
+	testkit.Requiref(t, !(dbService.Postgres.Database != "demo" || dbService.Postgres.User != "demo" || dbService.Postgres.Password != "secret"), "unexpected postgres spec: %+v", *dbService.Postgres)
 }
 
 func TestInspectFugueManifestV2ParsesProjectPolicies(t *testing.T) {
@@ -471,12 +469,8 @@ services:
 	policy := parsed.Services[0].NetworkPolicy
 	testkit.Requiref(t, !(policy == nil || policy.Egress == nil || policy.Ingress == nil), "expected network policy to be parsed, got %+v", policy)
 	testkit.Equal(t, policy.Egress.Mode, "restricted", "expected egress mode restricted, got")
-	if !policy.Egress.AllowDNS || !policy.Egress.AllowPublicInternet {
-		t.Fatalf("expected DNS and public internet egress, got %+v", *policy.Egress)
-	}
-	if !policy.Egress.AllowBackingServices {
-		t.Fatalf("expected backing service egress, got %+v", *policy.Egress)
-	}
+	testkit.Requiref(t, !(!policy.Egress.AllowDNS || !policy.Egress.AllowPublicInternet), "expected DNS and public internet egress, got %+v", *policy.Egress)
+	testkit.Requiref(t, policy.Egress.AllowBackingServices, "expected backing service egress, got %+v", *policy.Egress)
 	testkit.Requiref(t, !(len(policy.Egress.AllowApps) != 1 || policy.Egress.AllowApps[0].AppID != "app_gateway" || len(policy.Egress.AllowApps[0].Ports) != 1 || policy.Egress.AllowApps[0].Ports[0] != 8080), "unexpected egress app allow list: %+v", policy.Egress.AllowApps)
 	testkit.Requiref(t, !(len(policy.Ingress.AllowApps) != 1 || policy.Ingress.AllowApps[0].Ports[0] != 7777), "unexpected ingress app allow list: %+v", policy.Ingress.AllowApps)
 }

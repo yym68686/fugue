@@ -30,18 +30,7 @@ func TestIdleTransferRetirementResumesProviderCleanup(t *testing.T) {
 		fmt.Fprint(w, `<Error><Code>NoSuchUpload</Code></Error>`)
 	}))
 	defer server.Close()
-	fixture := &idleTransferFixture{
-		transfer: model.DataTransfer{
-			ID: "fixture", WorkspaceID: "workspace", Status: model.DataTransferStatusPlanned,
-			UpdatedAt: time.Now().Add(-31 * 24 * time.Hour),
-			PlanBlobs: []model.DataTransferPlanBlob{{ObjectKey: "objects/fixture", UploadID: "fixture-upload"}},
-		},
-		backend: model.DataBackend{
-			Provider: model.DataBackendProviderS3, Bucket: "fixture-bucket", Endpoint: server.URL,
-			Region: "us-east-1", Capabilities: model.DataBackendCapabilities{S3Compatible: true},
-			Credentials: model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"},
-		},
-	}
+	fixture := &idleTransferFixture{transfer: model.DataTransfer{ID: "fixture", WorkspaceID: "workspace", Status: model.DataTransferStatusPlanned, UpdatedAt: time.Now().Add(-31 * 24 * time.Hour), PlanBlobs: []model.DataTransferPlanBlob{{ObjectKey: "objects/fixture", UploadID: "fixture-upload"}}}, backend: model.DataBackend{Provider: model.DataBackendProviderS3, Bucket: "fixture-bucket", Endpoint: server.URL, Region: "us-east-1", Capabilities: model.DataBackendCapabilities{S3Compatible: true}, Credentials: model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"}}}
 	if result, err := RetireIdleDataTransfers(t.Context(), fixture, false); err != nil || result["preview"] != true || calls.Load() != 0 || fixture.updates != 0 {
 		t.Fatalf("preview changed the transfer: result=%v err=%v", result, err)
 	}

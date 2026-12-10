@@ -14,11 +14,7 @@ import (
 func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {
 	const sourceID = "policy-input"
 	digest := "sha256:" + strings.Repeat("b", 64)
-	policy := platformproducer.Policy{
-		SchemaVersion: platformproducer.Schema, Generation: "policy", Mode: "shadow", InputSource: "business-static-intent",
-		StaticIntentArtifactID: "base", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64), TargetScope: "global",
-		IntervalSeconds: 60, RefreshSeconds: 300, DNSPolicyArtifactID: sourceID, DNSPolicyDigest: digest,
-	}
+	policy := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "policy", Mode: "shadow", InputSource: "business-static-intent", StaticIntentArtifactID: "base", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64), TargetScope: "global", IntervalSeconds: 60, RefreshSeconds: 300, DNSPolicyArtifactID: sourceID, DNSPolicyDigest: digest}
 	gate := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: platformproducer.Scope, Status: model.PlatformArtifactStatusValidated, Generation: policy.Generation}
 	setPolicy := func() {
 		t.Helper()
@@ -31,11 +27,7 @@ func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {
 	testkit.WantErr(t, testkit.Err(MappingPolicy(gate, untrusted)), "untrusted gate was accepted")
 	pinned, err := MappingPolicy(gate, trusted)
 	testkit.Requiref(t, !(err != nil || pinned.DNSPolicyArtifactID != sourceID), "valid gate: %v", err)
-	source := model.PlatformArtifact{
-		ID: sourceID, ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: "global",
-		ContentHash: digest, Status: model.PlatformArtifactStatusValidated,
-		Content: map[string]any{"dns_client_policies": []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}},
-	}
+	source := model.PlatformArtifact{ID: sourceID, ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: "global", ContentHash: digest, Status: model.PlatformArtifactStatusValidated, Content: map[string]any{"dns_client_policies": []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}}}
 	if clients, err := MappingClients(pinned, source, trusted); err != nil || len(clients) != 1 || clients[0].NodeID != "dns-a" {
 		t.Fatalf("valid input: clients=%+v err=%v", clients, err)
 	}

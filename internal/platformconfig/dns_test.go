@@ -8,11 +8,7 @@ import (
 )
 
 func TestDNSCompilerDeterministicRRsetsAndTXTBytes(t *testing.T) {
-	intent := PlatformIntent{Generation: "dns", DNS: []DNSIntent{
-		{Hostname: "records.example", Type: "TXT", Values: []string{"  exact text  ", strings.Repeat("x", 600)}, TTL: 60},
-		{Hostname: "records.example", Type: "MX", Values: []string{"10 mail.example."}, TTL: 60},
-		{Hostname: "records.example", Type: "A", Values: []string{"192.0.2.2", "192.0.2.1"}, TTL: 60},
-	}}
+	intent := PlatformIntent{Generation: "dns", DNS: []DNSIntent{{Hostname: "records.example", Type: "TXT", Values: []string{"  exact text  ", strings.Repeat("x", 600)}, TTL: 60}, {Hostname: "records.example", Type: "MX", Values: []string{"10 mail.example."}, TTL: 60}, {Hostname: "records.example", Type: "A", Values: []string{"192.0.2.2", "192.0.2.1"}, TTL: 60}}}
 	request := CompileRequest{Intent: intent, Policy: PolicySnapshot{Generation: "policy"}}
 	first := testkit.Must(Compile(request))(t)
 	request.Intent.DNS = append([]DNSIntent(nil), intent.DNS...)

@@ -13,8 +13,7 @@ import (
 func TestHostedPhysicalRosterSurvivesRepeatedCaptureButCannotGrantAdmission(t *testing.T) {
 	pin := func(id string, fence int64) PreviousTrafficPublicationReference {
 		d := "sha256:" + strings.Repeat("1", 64)
-		return PreviousTrafficPublicationReference{ReleaseSetID: "parent-" + id, ReleaseSetDigest: d, ReleaseID: "full-" + id, FencingToken: fence,
-			RouteArtifactID: "route-" + id, RouteArtifactDigest: d, TLSArtifactID: "tls-" + id, TLSArtifactDigest: d, DNSArtifactID: "dns-" + id, DNSArtifactDigest: d}
+		return PreviousTrafficPublicationReference{ReleaseSetID: "parent-" + id, ReleaseSetDigest: d, ReleaseID: "full-" + id, FencingToken: fence, RouteArtifactID: "route-" + id, RouteArtifactDigest: d, TLSArtifactID: "tls-" + id, TLSArtifactDigest: d, DNSArtifactID: "dns-" + id, DNSArtifactDigest: d}
 	}
 	const group = "edge-group-test"
 	full := DNSIntent{Hostname: "host.example.test", Type: "A", RecordKind: "hosted", TenantID: "tenant", AppID: "owner", TTL: 60, Values: []string{"1.1.1.1", "8.8.8.8"}}

@@ -14,12 +14,7 @@ import (
 func TestRecentOOMEvidenceKeepsExistingKeys(t *testing.T) {
 	now := time.Date(2026, time.June, 10, 12, 0, 0, 0, time.UTC)
 	recent, old := now.Add(-2*time.Minute), now.Add(-time.Hour)
-	observations := []Termination{
-		{Pod: " pod ", Container: "main", State: "last-state", Reason: " OOMKilled ", Restarts: 1, FinishedAt: &recent},
-		{Pod: "pod", Container: "sidecar", State: "last-state", Reason: "Error", FinishedAt: &recent},
-		{Pod: "pod", Container: "old", State: "last-state", Reason: "OOMKilled", FinishedAt: &old},
-		{Pod: "pod", Container: "init", State: "state", Reason: "OOMKilled", PodCreatedAt: recent},
-	}
+	observations := []Termination{{Pod: " pod ", Container: "main", State: "last-state", Reason: " OOMKilled ", Restarts: 1, FinishedAt: &recent}, {Pod: "pod", Container: "sidecar", State: "last-state", Reason: "Error", FinishedAt: &recent}, {Pod: "pod", Container: "old", State: "last-state", Reason: "OOMKilled", FinishedAt: &old}, {Pod: "pod", Container: "init", State: "state", Reason: "OOMKilled", PodCreatedAt: recent}}
 	want := []string{"pod/main/last-state/1/2026-06-10T11:58:00Z", "pod/init/state/0/2026-06-10T11:58:00Z"}
 	if got := recentOOMEventKeys(observations, now.Add(-lookback), now); !slices.Equal(got, want) {
 		t.Fatalf("historical event encoding changed: %q", got)

@@ -23,16 +23,13 @@ func TestWorkspaceRetirementPolicyEnableRechecksTargetInsideFence(t *testing.T) 
 	policy.Enabled = false
 	policy.Target = model.BackupTarget{Type: model.BackupTargetDataWorkspace, WorkspaceID: "active-dataset"}
 	expectGetBackupSchedulePolicy(mock, policy)
-	mock.ExpectQuery(`SELECT pg_try_advisory_lock`).WithArgs(DataReferenceLock).
-		WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
+	mock.ExpectQuery(`SELECT pg_try_advisory_lock`).WithArgs(DataReferenceLock).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
 	policy.Target.WorkspaceID = "retiring-dataset"
 	expectGetBackupSchedulePolicy(mock, policy)
 	raw, err := json.Marshal(model.StorageMaintenanceJob{ID: "retirement-task", Kind: "workspace-retire", ScopeID: "retiring-dataset", Execute: true})
 	mustNoErr(t, err)
-	mock.ExpectQuery(`SELECT body FROM fugue_storage_maintenance_jobs`).WithArgs("retiring-dataset").
-		WillReturnRows(sqlmock.NewRows([]string{"body"}).AddRow(raw))
-	mock.ExpectQuery(`SELECT pg_advisory_unlock`).WithArgs(DataReferenceLock).
-		WillReturnRows(sqlmock.NewRows([]string{"released"}).AddRow(true))
+	mock.ExpectQuery(`SELECT body FROM fugue_storage_maintenance_jobs`).WithArgs("retiring-dataset").WillReturnRows(sqlmock.NewRows([]string{"body"}).AddRow(raw))
+	mock.ExpectQuery(`SELECT pg_advisory_unlock`).WithArgs(DataReferenceLock).WillReturnRows(sqlmock.NewRows([]string{"released"}).AddRow(true))
 	if _, err = s.SetBackupPolicyEnabled(policy.ID, "", true, true, ""); !errors.Is(err, ErrDataWorkspaceRetiring) {
 		t.Fatal("changed target escaped the retirement fence", err)
 	}

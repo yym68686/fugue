@@ -32,12 +32,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		_, _ = admin.Exec("DROP OWNED BY " + quotedRole)
 		_, _ = admin.Exec("DROP ROLE " + quotedRole)
 	})
-	for _, statement := range []string{
-		"GRANT USAGE ON SCHEMA public TO " + quotedRole,
-		"GRANT SELECT ON fugue_edge_quality_rollup_owner, fugue_edge_performance_samples TO " + quotedRole,
-		"GRANT SELECT, INSERT, UPDATE, DELETE ON fugue_edge_quality_rollups TO " + quotedRole,
-		"GRANT SELECT, INSERT, UPDATE ON fugue_edge_quality_rollup_watermarks TO " + quotedRole,
-	} {
+	for _, statement := range []string{"GRANT USAGE ON SCHEMA public TO " + quotedRole, "GRANT SELECT ON fugue_edge_quality_rollup_owner, fugue_edge_performance_samples TO " + quotedRole, "GRANT SELECT, INSERT, UPDATE, DELETE ON fugue_edge_quality_rollups TO " + quotedRole, "GRANT SELECT, INSERT, UPDATE ON fugue_edge_quality_rollup_watermarks TO " + quotedRole} {
 		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, statement)))
 	}
 	if _, closeAdmin, err := observationstorage.OpenWorker(ctx, dsn); err == nil {

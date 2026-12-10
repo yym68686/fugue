@@ -10,10 +10,7 @@ import (
 )
 
 func TestProjectRouteArtifactCacheOwnsResultAndRevalidatesMutation(t *testing.T) {
-	compiled := testkit.Must(Compile(CompileRequest{
-		Intent: PlatformIntent{Generation: "intent-cache-test", Scope: "global", Routes: []RouteIntent{{Hostname: "a.example.test", UpstreamURL: "http://a:8080", Enabled: true}, {Hostname: "b.example.test", UpstreamURL: "http://b:8080", Enabled: true}}},
-		Policy: PolicySnapshot{Generation: "policy-cache-test", Scope: "global"},
-	}))(t)
+	compiled := testkit.Must(Compile(CompileRequest{Intent: PlatformIntent{Generation: "intent-cache-test", Scope: "global", Routes: []RouteIntent{{Hostname: "a.example.test", UpstreamURL: "http://a:8080", Enabled: true}, {Hostname: "b.example.test", UpstreamURL: "http://b:8080", Enabled: true}}}, Policy: PolicySnapshot{Generation: "policy-cache-test", Scope: "global"}}))(t)
 	artifact := compiled.RouteArtifact
 	artifact.CreatedAt = time.Date(2026, 12, 7, 1, 2, 3, 0, time.UTC)
 	first := testkit.Must(ProjectRouteArtifact(artifact))(t)

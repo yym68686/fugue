@@ -63,9 +63,7 @@ func TestExplicitProtocolWaitNeedsCompleteEvidence(t *testing.T) {
 	time.Sleep(time.Millisecond)
 	o.Event("h2_window_wait_end", 1, 1)
 	r, _ := o.Snapshot()
-	if len(Explain(r)) != 2 || Explain(r)[1].State != "confirmed" {
-		t.Fatal(Explain(r))
-	}
+	testkit.Require(t, !(len(Explain(r)) != 2 || Explain(r)[1].State != "confirmed"), Explain(r))
 	r.EventsDropped = 1
 	testkit.Require(t, len(Explain(r)) == 1, "claimed protocol attribution despite loss")
 }

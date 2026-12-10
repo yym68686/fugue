@@ -29,12 +29,7 @@ func nodeWorkerFenceFixture(t *testing.T) edgegroupfront.NodeWorkerJournal {
 		Recipient: edgegroupfront.NativeRecipient{PodUID: uid(1), Node: "pilot", Group: "edge-group-test", Incarnation: digest("a")},
 		NodeUID:   uid(2), ServiceUID: uid(3), PredecessorWorkerUID: uid(4), CandidateWorkerUID: uid(5),
 		PredecessorProcess: digest("e"), CandidateProcess: digest("f"), CandidateComponent: "test-candidate",
-		Expected: edgegroupfront.ActivationState{
-			Schema: edgegroupfront.ActivationStateSchemaV1, GroupID: "edge-group-test", Generation: 912, ActiveSlot: "b",
-			BundleGeneration: "previous.p45.r1", WorkerSourceCommit: strings.Repeat("b", 40), WorkerImageDigest: digest("b"),
-			Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationInit,
-			UpdatedAt: now, Reason: "verified physical predecessor",
-		},
+		Expected:      edgegroupfront.ActivationState{Schema: edgegroupfront.ActivationStateSchemaV1, GroupID: "edge-group-test", Generation: 912, ActiveSlot: "b", BundleGeneration: "previous.p45.r1", WorkerSourceCommit: strings.Repeat("b", 40), WorkerImageDigest: digest("b"), Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationInit, UpdatedAt: now, Reason: "verified physical predecessor"},
 		Candidate:     edgegroupfront.ActivationRepairRelease{Slot: "a", BundleGeneration: "current.p46.r1", WorkerSourceCommit: strings.Repeat("c", 40), WorkerImageDigest: digest("c")},
 		ReleaseDigest: digest("d"), CreatedAt: now.Add(time.Second),
 	}).Seal())(t)
@@ -115,10 +110,7 @@ func TestNodeWorkerFenceRejectsActivatedGroupTransitionAndMalformedProjection(t 
 	client := fake.NewSimpleClientset(object)
 	store, _ := NewAuthorityStore(client, ns)
 	testkit.WantErr(t, testkit.Err(store.ClaimNodeWorker(ctx, j)), "node writer proceeded while ordinary activated journal was still present")
-	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: FrontRepairFenceName(j.Recipient.Group), Labels: map[string]string{"fugue.pro/group": j.Recipient.Group, "fugue.pro/authority-kind": nodeWorkerJournalKind}},
-		Data:       map[string]string{"journal.json": "{invalid}"},
-	}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: FrontRepairFenceName(j.Recipient.Group), Labels: map[string]string{"fugue.pro/group": j.Recipient.Group, "fugue.pro/authority-kind": nodeWorkerJournalKind}}, Data: map[string]string{"journal.json": "{invalid}"}}
 	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps(ns).Create(ctx, cm, metav1.CreateOptions{})))
 	if _, found, err := store.LoadNodeWorker(ctx, j.Recipient.Group); found || err == nil {
 		t.Fatal("Guardian resumed a malformed journal")

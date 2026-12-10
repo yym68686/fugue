@@ -38,9 +38,7 @@ func TestDisableEnableAndDeleteAPIKey(t *testing.T) {
 	enabled, err := s.EnableAPIKey(key.ID)
 	testkit.NoErrf(t, err, "enable api key: %v", err)
 	testkit.Requiref(t, enabled.Status == model.APIKeyStatusActive, "expected active status after enable, got %q", enabled.Status)
-	if enabled.DisabledAt != nil {
-		t.Fatalf("expected disabled_at to be cleared, got %v", enabled.DisabledAt)
-	}
+	testkit.Requiref(t, enabled.DisabledAt == nil, "expected disabled_at to be cleared, got %v", enabled.DisabledAt)
 	testkit.NoErr(t, testkit.Err(s.AuthenticateAPIKey(secret)), "authenticate api key after enable")
 	deleted, err := s.DeleteAPIKey(key.ID)
 	testkit.NoErrf(t, err, "delete api key: %v", err)

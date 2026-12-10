@@ -14,15 +14,7 @@ func TestBillingPauseTargetsUseBalanceAndPaidPlacement(t *testing.T) {
 	offer := &model.RuntimePublicOffer{PriceBook: model.BillingPriceBook{CPUMicroCentsPerMilliCoreHour: 100}}
 	free := *offer
 	free.Free = true
-	snapshot := TenantBillingSnapshot{
-		Billings: []model.TenantBillingSummary{{TenantID: "tenant", Status: model.BillingStatusOverCap}, {TenantID: "positive", BalanceMicroCents: 1}},
-		Runtimes: []model.Runtime{
-			{ID: "shared", Type: model.RuntimeTypeManagedShared},
-			{ID: "private", TenantID: "tenant", Type: model.RuntimeTypeManagedOwned},
-			{ID: "public", TenantID: "owner", Type: model.RuntimeTypeManagedOwned, AccessMode: model.RuntimeAccessModePublic, PublicOffer: offer},
-			{ID: "free", TenantID: "owner", Type: model.RuntimeTypeManagedOwned, AccessMode: model.RuntimeAccessModePublic, PublicOffer: &free},
-		},
-	}
+	snapshot := TenantBillingSnapshot{Billings: []model.TenantBillingSummary{{TenantID: "tenant", Status: model.BillingStatusOverCap}, {TenantID: "positive", BalanceMicroCents: 1}}, Runtimes: []model.Runtime{{ID: "shared", Type: model.RuntimeTypeManagedShared}, {ID: "private", TenantID: "tenant", Type: model.RuntimeTypeManagedOwned}, {ID: "public", TenantID: "owner", Type: model.RuntimeTypeManagedOwned, AccessMode: model.RuntimeAccessModePublic, PublicOffer: offer}, {ID: "free", TenantID: "owner", Type: model.RuntimeTypeManagedOwned, AccessMode: model.RuntimeAccessModePublic, PublicOffer: &free}}}
 	for _, runtime := range snapshot.Runtimes {
 		snapshot.Apps = append(snapshot.Apps, model.App{ID: runtime.ID, TenantID: "tenant", Spec: model.AppSpec{RuntimeID: runtime.ID, Resources: &model.ResourceSpec{CPUMilliCores: 100}}})
 	}

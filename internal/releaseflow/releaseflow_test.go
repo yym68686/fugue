@@ -20,12 +20,7 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 	t.Parallel()
 	stateStore := newStoreTestDatabase(t, "")
 	app := seedReleaseflowApp(t, stateStore, releaseflowTestApp())
-	app.Spec.Continuity = &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{
-		Enabled:               true,
-		Mode:                  model.AppZeroDowntimeModeSafe,
-		Strategy:              model.AppZeroDowntimeStrategyStableCandidate,
-		RollbackWindowSeconds: 300,
-	}}
+	app.Spec.Continuity = &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate, RollbackWindowSeconds: 300}}
 	now := time.Unix(1000, 0).UTC()
 	service := AppReleaseService{
 		Store: stateStore,
@@ -49,9 +44,7 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 	updatedStable, err := stateStore.GetAppRelease(app.TenantID, true, stable.ID)
 	testkit.NoErrf(t, err, "get old stable: %v", err)
 	testkit.Requiref(t, !(updatedStable.Role != model.AppReleaseRolePrevious || updatedStable.Status != model.AppReleaseStatusDraining), "expected old stable previous, got %+v", updatedStable)
-	if updatedStable.RetentionUntil == nil || !updatedStable.RetentionUntil.Equal(now.Add(300*time.Second)) {
-		t.Fatalf("expected old stable retention window, got %+v", updatedStable.RetentionUntil)
-	}
+	testkit.Requiref(t, !(updatedStable.RetentionUntil == nil || !updatedStable.RetentionUntil.Equal(now.Add(300*time.Second))), "expected old stable retention window, got %+v", updatedStable.RetentionUntil)
 	testkit.Requiref(t, !(updatedCandidate.RollbackTargetID != stable.ID || updatedCandidate.ReleaseMessage == ""), "expected promoted candidate to remember rollback target, got %+v", updatedCandidate)
 	firstPromotedAt := *updatedCandidate.PromotedAt
 	now = now.Add(time.Minute)
@@ -162,24 +155,10 @@ func TestReleaseGateEvaluatorFailsOnMetricsAndProbe(t *testing.T) {
 		http.Error(w, "broken", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(upstream.Close)
-	evaluator := ReleaseGateEvaluator{MetricsQuerier: staticMetricsQuerier{metrics: map[string]any{
-		"request_count":            10,
-		"error_5xx_rate":           0.2,
-		"edge_upstream_error_rate": 0.1,
-		"p95_ttfb_ms":              2500,
-		"p99_duration_ms":          35000,
-	}}}
+	evaluator := ReleaseGateEvaluator{MetricsQuerier: staticMetricsQuerier{metrics: map[string]any{"request_count": 10, "error_5xx_rate": 0.2, "edge_upstream_error_rate": 0.1, "p95_ttfb_ms": 2500, "p99_duration_ms": 35000}}}
 	app := releaseflowTestApp()
 	release := model.AppRelease{ID: "rel_candidate", AppID: app.ID, Role: model.AppReleaseRoleCandidate, UpstreamURL: upstream.URL, Status: model.AppReleaseStatusReady}
-	gate := evaluator.Evaluate(context.Background(), app, release, model.AppReleaseGatePolicy{
-		WindowSeconds:              60,
-		MinCandidateRequests:       20,
-		Max5xxRate:                 0.01,
-		MaxEdgeUpstreamErrorRate:   0.005,
-		MaxP95TTFBMilliseconds:     2000,
-		MaxP99DurationMilliseconds: 30000,
-		Probes:                     []model.AppReleaseProbe{{Name: "health", Method: http.MethodGet, Path: "/health", ExpectedStatus: http.StatusOK}},
-	})
+	gate := evaluator.Evaluate(context.Background(), app, release, model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 20, Max5xxRate: 0.01, MaxEdgeUpstreamErrorRate: 0.005, MaxP95TTFBMilliseconds: 2000, MaxP99DurationMilliseconds: 30000, Probes: []model.AppReleaseProbe{{Name: "health", Method: http.MethodGet, Path: "/health", ExpectedStatus: http.StatusOK}}})
 	testkit.Requiref(t, gate.Status == model.AppReleaseGateStatusFail, "expected gate fail, got %+v", gate)
 	for _, want := range []string{"below minimum", "5xx rate", "edge upstream error rate", "p95 ttfb", "p99 duration", "probe health failed"} {
 		testkit.Requiref(t, releaseflowStringsContain(gate.Failures, want), "expected gate failures to contain %q, got %+v", want, gate.Failures)
@@ -188,10 +167,7 @@ func TestReleaseGateEvaluatorFailsOnMetricsAndProbe(t *testing.T) {
 
 func TestReleaseGateComparisonFailsWhenCandidateStatusRatioRegresses(t *testing.T) {
 	t.Parallel()
-	comparison := BuildReleaseGateComparisonMetrics(
-		map[string]any{"request_count": 20, "error_5xx_rate": 0.02, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 0.94, "has_status_class_counts": true, "p95_ttfb_ms": 120.0, "p99_duration_ms": 200.0},
-		map[string]any{"request_count": 200, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 1.0, "has_status_class_counts": true, "p95_ttfb_ms": 100.0, "p99_duration_ms": 150.0},
-	)
+	comparison := BuildReleaseGateComparisonMetrics(map[string]any{"request_count": 20, "error_5xx_rate": 0.02, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 0.94, "has_status_class_counts": true, "p95_ttfb_ms": 120.0, "p99_duration_ms": 200.0}, map[string]any{"request_count": 200, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 1.0, "has_status_class_counts": true, "p95_ttfb_ms": 100.0, "p99_duration_ms": 150.0})
 	failures := ReleaseGateComparisonFailures(comparison, model.AppReleaseGatePolicy{Max5xxRate: 0.10})
 	for _, want := range []string{"candidate 5xx rate", "candidate 2xx rate"} {
 		testkit.Requiref(t, releaseflowStringsContain(failures, want), "expected comparison failure containing %q, got %+v", want, failures)
@@ -203,10 +179,7 @@ func TestReleaseGateComparisonFailsWhenCandidateStatusRatioRegresses(t *testing.
 
 func TestReleaseGateComparisonPassesWhenCandidateMatchesStable(t *testing.T) {
 	t.Parallel()
-	comparison := BuildReleaseGateComparisonMetrics(
-		map[string]any{"request_count": 20, "error_5xx_rate": 0.001, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 0.999, "has_status_class_counts": true, "p95_ttfb_ms": 120.0, "p99_duration_ms": 200.0},
-		map[string]any{"request_count": 200, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 1.0, "has_status_class_counts": true, "p95_ttfb_ms": 100.0, "p99_duration_ms": 150.0},
-	)
+	comparison := BuildReleaseGateComparisonMetrics(map[string]any{"request_count": 20, "error_5xx_rate": 0.001, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 0.999, "has_status_class_counts": true, "p95_ttfb_ms": 120.0, "p99_duration_ms": 200.0}, map[string]any{"request_count": 200, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 1.0, "has_status_class_counts": true, "p95_ttfb_ms": 100.0, "p99_duration_ms": 150.0})
 	if failures := ReleaseGateComparisonFailures(comparison, model.AppReleaseGatePolicy{Max5xxRate: 0.10}); len(failures) != 0 {
 		t.Fatalf("expected comparison gate pass, got %+v", failures)
 	}
@@ -271,15 +244,7 @@ func TestReleaseEvidenceViewBuilderIncludesReleaseSections(t *testing.T) {
 	release := model.AppRelease{ID: "rel_stable", TenantID: "tenant_demo", AppID: "app_demo", Role: model.AppReleaseRoleStable}
 	policy := model.AppTrafficPolicy{ID: "policy_123", TenantID: "tenant_demo", AppID: "app_demo", StableReleaseID: release.ID, StableWeight: 100}
 	gate := model.AppReleaseGateResult{Status: model.AppReleaseGateStatusPass, ReleaseID: release.ID}
-	bundle := (ReleaseEvidenceViewBuilder{Now: func() time.Time { return time.Unix(1, 0).UTC() }}).ReleaseBundle(ReleaseEvidenceView{
-		Metadata:        map[string]any{"release_attempt_id": attempt.ID},
-		ReleaseAttempt:  &attempt,
-		AppReleases:     []model.AppRelease{release},
-		TrafficPolicies: []model.AppTrafficPolicy{policy},
-		GateResults:     []model.AppReleaseGateResult{gate},
-		ReleaseTimeline: []model.ReleaseTimelineEntry{{ID: "step_1", ReleaseAttemptID: attempt.ID, Type: model.ReleaseStepTypeHealthCheck}},
-		Evidence:        []model.OperationEvidence{{ID: "evidence_1", TenantID: "tenant_demo", OperationID: "op_123"}},
-	})
+	bundle := (ReleaseEvidenceViewBuilder{Now: func() time.Time { return time.Unix(1, 0).UTC() }}).ReleaseBundle(ReleaseEvidenceView{Metadata: map[string]any{"release_attempt_id": attempt.ID}, ReleaseAttempt: &attempt, AppReleases: []model.AppRelease{release}, TrafficPolicies: []model.AppTrafficPolicy{policy}, GateResults: []model.AppReleaseGateResult{gate}, ReleaseTimeline: []model.ReleaseTimelineEntry{{ID: "step_1", ReleaseAttemptID: attempt.ID, Type: model.ReleaseStepTypeHealthCheck}}, Evidence: []model.OperationEvidence{{ID: "evidence_1", TenantID: "tenant_demo", OperationID: "op_123"}}})
 	testkit.Requiref(t, !(bundle.Metadata["redacted"] != true || len(bundle.RedactionReport) == 0), "expected redacted bundle metadata, got %+v report=%+v", bundle.Metadata, bundle.RedactionReport)
 	testkit.Requiref(t, !(len(bundle.AppReleases) != 1 || bundle.AppReleases[0].ID != release.ID), "expected release records section, got %+v", bundle.AppReleases)
 	testkit.Requiref(t, !(len(bundle.TrafficPolicies) != 1 || bundle.TrafficPolicies[0].ID != policy.ID), "expected traffic policy section, got %+v", bundle.TrafficPolicies)
@@ -309,14 +274,7 @@ func (q staticMetricsQuerier) QueryReleaseGateMetrics(context.Context, string, s
 }
 
 func releaseflowTestApp() model.App {
-	return model.App{
-		ID:        "app_demo",
-		TenantID:  "tenant_demo",
-		ProjectID: "project_demo",
-		Name:      "demo",
-		Spec:      model.AppSpec{Image: "ghcr.io/example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
-		Status:    model.AppStatus{CurrentReplicas: 1},
-	}
+	return model.App{ID: "app_demo", TenantID: "tenant_demo", ProjectID: "project_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"}, Status: model.AppStatus{CurrentReplicas: 1}}
 }
 
 func releaseflowStringsContain(values []string, needle string) bool {

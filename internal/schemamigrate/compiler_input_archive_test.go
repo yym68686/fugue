@@ -54,11 +54,7 @@ func TestCompilerInputArchiveSchemaCompatibilityAndFences(t *testing.T) {
 	}
 	// A pre-existing incompatible table must make the additive migration fail
 	// atomically rather than leave a partially installed ledger behind.
-	for i, ddl := range []string{
-		`CREATE TABLE fugue_platform_input_archive_segments(content_hash text,ordinal text)`,
-		`CREATE TABLE fugue_platform_input_archive_control(singleton text)`,
-		`CREATE TABLE fugue_platform_input_history_admission(singleton boolean,phase integer,plan_sha256 text,enforced_at timestamptz)`,
-	} {
+	for i, ddl := range []string{`CREATE TABLE fugue_platform_input_archive_segments(content_hash text,ordinal text)`, `CREATE TABLE fugue_platform_input_archive_control(singleton text)`, `CREATE TABLE fugue_platform_input_history_admission(singleton boolean,phase integer,plan_sha256 text,enforced_at timestamptz)`} {
 		schema := fmt.Sprintf("archive_schema_test_%d_%d", time.Now().UnixNano(), i)
 		testkit.NoErr(t, testkit.Err(db.Exec("CREATE SCHEMA "+schema)))
 		defer db.Exec("DROP SCHEMA " + schema + " CASCADE")

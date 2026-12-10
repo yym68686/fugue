@@ -9,10 +9,7 @@ import (
 )
 
 func appTrafficRoute() model.EdgeRouteBinding {
-	return model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/api", AppID: "app", TenantID: "tenant", Upstreams: []model.EdgeRouteUpstream{
-		{Role: "stable", ReleaseID: "release-old", Weight: 80, UpstreamURL: "http://old:8080", RuntimeID: "runtime-a", DeploymentGeneration: "old-generation"},
-		{Role: "candidate", ReleaseID: "release-new", Weight: 20, UpstreamURL: "http://new:8080", RuntimeID: "runtime-a", DeploymentGeneration: "new-generation"},
-	}}
+	return model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/api", AppID: "app", TenantID: "tenant", Upstreams: []model.EdgeRouteUpstream{{Role: "stable", ReleaseID: "release-old", Weight: 80, UpstreamURL: "http://old:8080", RuntimeID: "runtime-a", DeploymentGeneration: "old-generation"}, {Role: "candidate", ReleaseID: "release-new", Weight: 20, UpstreamURL: "http://new:8080", RuntimeID: "runtime-a", DeploymentGeneration: "new-generation"}}}
 }
 
 func TestAppTrafficDigestBindsActualReleasePartition(t *testing.T) {

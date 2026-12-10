@@ -24,11 +24,7 @@ func renewedLeaf(t *testing.T, a testAuthority, csrDER []byte, name string, usag
 		key = a.key.Public()
 	}
 	now := time.Now().Truncate(time.Second)
-	der := testkit.Must(x509.CreateCertificate(rand.Reader, &x509.Certificate{
-		SerialNumber: big.NewInt(2), DNSNames: []string{name},
-		NotBefore: now.Add(-time.Second), NotAfter: now.Add(ttl - time.Second),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: usage,
-	}, a.cert, key, a.key))(t)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(2), DNSNames: []string{name}, NotBefore: now.Add(-time.Second), NotAfter: now.Add(ttl - time.Second), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: usage}, a.cert, key, a.key))(t)
 	return der
 }
 

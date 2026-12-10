@@ -20,8 +20,7 @@ func TestPassiveFleetRanksOnlySupportedRelationships(t *testing.T) {
 	}
 	pairs = append(pairs, edgequality.PassiveASNComparison{Family: 4, ASN: 64501, Left: b, Right: c, Preferred: c.EdgeID, ObservedAt: now})
 	rows := RankFleet(4, []edgequality.PassiveEndpoint{c, d, b, a}, pairs)
-	testkit.Requiref(t, !(len(rows) != 4 || rows[0].Edge != a || rows[0].Tier != 2 || rows[1].Edge != b || rows[1].Tier != 1 ||
-		rows[2].Tier != 0 || rows[2].Basis != "insufficient_aggregate_evidence" || rows[3].Tier != 0 || rows[3].Basis != "no_matched_evidence"), "fabricated an unsupported ranking: %+v", rows)
+	testkit.Requiref(t, !(len(rows) != 4 || rows[0].Edge != a || rows[0].Tier != 2 || rows[1].Edge != b || rows[1].Tier != 1 || rows[2].Tier != 0 || rows[2].Basis != "insufficient_aggregate_evidence" || rows[3].Tier != 0 || rows[3].Basis != "no_matched_evidence"), "fabricated an unsupported ranking: %+v", rows)
 	for _, asn := range []uint32{64501, 64502, 64503} {
 		pairs = append(pairs, edgequality.PassiveASNComparison{Family: 4, ASN: asn, Left: a, Right: c, Preferred: a.EdgeID, ObservedAt: now})
 		if asn != 64501 {
@@ -52,6 +51,5 @@ func TestComparableFleetRequiresEveryPairAndCountsEachASNOnce(t *testing.T) {
 		t.Fatal("missing pair was counted")
 	}
 	scores := RankComparableFleet(rows, confident, estimates)
-	testkit.Requiref(t, !(len(scores) != 3 || scores[0].Tier != 1 || scores[1].Tier != 2 || scores[2].Tier != 3 ||
-		scores[0].Basis != "provisional_asn_votes" || scores[0].VoteScore != 1500 || scores[1].VoteScore != 0 || scores[2].VoteScore != -1500), "unexpected scores: %+v", scores)
+	testkit.Requiref(t, !(len(scores) != 3 || scores[0].Tier != 1 || scores[1].Tier != 2 || scores[2].Tier != 3 || scores[0].Basis != "provisional_asn_votes" || scores[0].VoteScore != 1500 || scores[1].VoteScore != 0 || scores[2].VoteScore != -1500), "unexpected scores: %+v", scores)
 }

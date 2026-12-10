@@ -44,23 +44,7 @@ func TestInvariantRegistryCoversSafetyKernelAndActionBindings(t *testing.T) {
 		testkit.Requiref(t, ok, "platform safety invariant %s is missing from the registry", invariantID)
 		testkit.Requiref(t, definition.DefaultMode == model.GatePolicyModeEnforced, "platform safety invariant %s must be enforced, got %s", invariantID, definition.DefaultMode)
 	}
-	for _, invariantID := range []string{
-		"node.pod_dns_to_kube_dns_service",
-		"node.pod_dns_to_coredns_pod",
-		"node.kubernetes_default_dns",
-		"node.same_namespace_service_dns_tcp",
-		"node.managed_iptables_provenance",
-		"node.podcidr_matches_kubernetes",
-		"node.conntrack_safe",
-		"runtime.no_quarantined_node_placement",
-		"runtime.stateless_replacement_ready_before_route",
-		"runtime.stateful_fence_before_failover",
-		"dns.answer_policy_generation_visible",
-		"release.no_block_rollout_incident",
-		"release.artifact_shadow_validated",
-		"request.error_class_attributed",
-		"platform_state.lkg_hash_and_expiry_checked",
-	} {
+	for _, invariantID := range []string{"node.pod_dns_to_kube_dns_service", "node.pod_dns_to_coredns_pod", "node.kubernetes_default_dns", "node.same_namespace_service_dns_tcp", "node.managed_iptables_provenance", "node.podcidr_matches_kubernetes", "node.conntrack_safe", "runtime.no_quarantined_node_placement", "runtime.stateless_replacement_ready_before_route", "runtime.stateful_fence_before_failover", "dns.answer_policy_generation_visible", "release.no_block_rollout_incident", "release.artifact_shadow_validated", "request.error_class_attributed", "platform_state.lkg_hash_and_expiry_checked"} {
 		if _, ok := byID[invariantID]; !ok {
 			t.Fatalf("compatibility invariant %s is missing from the registry", invariantID)
 		}
@@ -92,16 +76,7 @@ func TestAutomaticActionContractsAreBoundedAndAuditable(t *testing.T) {
 	}
 	appRestart, ok := AutomaticActionContractByID(ActionContractAppRestart)
 	testkit.Require(t, ok, "app restart action contract is missing")
-	testkit.Requiref(t, !(appRestart.ActionType != "restart_app" ||
-		appRestart.Scope != model.GatePolicyScopeApp ||
-		appRestart.TriggerInvariant != "app.request_unavailability" ||
-		appRestart.GatePolicyID != "automation.app-restart" ||
-		appRestart.BlastRadius.MaxApps != 1 ||
-		!appRestart.RequiresRollbackTarget ||
-		!appRestart.RequiresAudit ||
-		!appRestart.RequiresWAL ||
-		!appRestart.RequiresIdempotencyKey ||
-		!appRestart.RequiresFencingToken), "app restart contract is not fail-closed: %+v", appRestart)
+	testkit.Requiref(t, !(appRestart.ActionType != "restart_app" || appRestart.Scope != model.GatePolicyScopeApp || appRestart.TriggerInvariant != "app.request_unavailability" || appRestart.GatePolicyID != "automation.app-restart" || appRestart.BlastRadius.MaxApps != 1 || !appRestart.RequiresRollbackTarget || !appRestart.RequiresAudit || !appRestart.RequiresWAL || !appRestart.RequiresIdempotencyKey || !appRestart.RequiresFencingToken), "app restart contract is not fail-closed: %+v", appRestart)
 	byAction, ok := AutomaticActionContractByActionType("restart_app")
 	testkit.Requiref(t, !(!ok || byAction.ID != appRestart.ID), "action-type lookup did not resolve app restart: %+v ok=%v", byAction, ok)
 }
@@ -116,13 +91,7 @@ func TestConsumerAndLKGInventoriesCoverPlatformArtifactKinds(t *testing.T) {
 			t.Fatalf("duplicate platform consumer component %q", contract.Component)
 		}
 		components[contract.Component] = struct{}{}
-		testkit.Requiref(t, !(!contract.Required ||
-			!contract.LoadLKGFirst ||
-			!contract.AtomicApply ||
-			!contract.LocalProbe ||
-			!contract.HeartbeatGeneration ||
-			strings.TrimSpace(contract.IdentityKind) == "" ||
-			strings.TrimSpace(contract.ExpectedConsumerSource) == ""), "consumer contract is incomplete: %+v", contract)
+		testkit.Requiref(t, !(!contract.Required || !contract.LoadLKGFirst || !contract.AtomicApply || !contract.LocalProbe || !contract.HeartbeatGeneration || strings.TrimSpace(contract.IdentityKind) == "" || strings.TrimSpace(contract.ExpectedConsumerSource) == ""), "consumer contract is incomplete: %+v", contract)
 	}
 	policyKinds := map[string]struct{}{}
 	for _, policy := range LKGPolicies() {

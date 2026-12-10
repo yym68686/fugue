@@ -18,13 +18,7 @@ func TestHydrateAppBackingServicesWithIndexPreservesBindingsAndDedupesServices(t
 	deletedService := model.BackingService{ID: "svc_deleted", TenantID: "tenant_one", Name: "deleted", Status: model.BackingServiceStatusDeleted, CreatedAt: now.Add(2 * time.Second)}
 	state := &storeProjection{
 		BackingServices: []model.BackingService{firstService, secondService, deletedService},
-		ServiceBindings: []model.ServiceBinding{
-			{ID: "binding_late", AppID: app.ID, ServiceID: firstService.ID, CreatedAt: now.Add(2 * time.Second)},
-			{ID: "binding_early", AppID: app.ID, ServiceID: secondService.ID, CreatedAt: now},
-			{ID: "binding_duplicate", AppID: app.ID, ServiceID: firstService.ID, CreatedAt: now.Add(3 * time.Second)},
-			{ID: "binding_deleted", AppID: app.ID, ServiceID: deletedService.ID, CreatedAt: now.Add(4 * time.Second)},
-			{ID: "binding_other_app", AppID: otherApp.ID, ServiceID: firstService.ID, CreatedAt: now},
-		},
+		ServiceBindings: []model.ServiceBinding{{ID: "binding_late", AppID: app.ID, ServiceID: firstService.ID, CreatedAt: now.Add(2 * time.Second)}, {ID: "binding_early", AppID: app.ID, ServiceID: secondService.ID, CreatedAt: now}, {ID: "binding_duplicate", AppID: app.ID, ServiceID: firstService.ID, CreatedAt: now.Add(3 * time.Second)}, {ID: "binding_deleted", AppID: app.ID, ServiceID: deletedService.ID, CreatedAt: now.Add(4 * time.Second)}, {ID: "binding_other_app", AppID: otherApp.ID, ServiceID: firstService.ID, CreatedAt: now}},
 	}
 	index := newAppBackingServiceIndex(state)
 	hydrateAppBackingServicesWithIndex(index, &app)

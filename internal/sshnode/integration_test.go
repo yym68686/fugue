@@ -64,10 +64,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	testkit.NoErr(t, err)
 	defer client.CoreV1().Namespaces().Delete(context.Background(), namespace.Name, metav1.DeleteOptions{})
 	pods := client.CoreV1().Pods(namespace.Name)
-	pod, err := pods.Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "sandbox", Labels: map[string]string{"fugue.pro/tenant-id": "tenant_fixture", "fugue.pro/app-id": "app_fixture"}},
-		Spec:       corev1.PodSpec{NodeName: nodeName, Containers: []corev1.Container{{Name: "workspace", Image: "alpine:3.22", ImagePullPolicy: corev1.PullNever, Command: []string{"sleep", "3600"}}}},
-	}, metav1.CreateOptions{})
+	pod, err := pods.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "sandbox", Labels: map[string]string{"fugue.pro/tenant-id": "tenant_fixture", "fugue.pro/app-id": "app_fixture"}}, Spec: corev1.PodSpec{NodeName: nodeName, Containers: []corev1.Container{{Name: "workspace", Image: "alpine:3.22", ImagePullPolicy: corev1.PullNever, Command: []string{"sleep", "3600"}}}}}, metav1.CreateOptions{})
 	testkit.NoErr(t, err)
 	for len(pod.Status.ContainerStatuses) == 0 || pod.Status.ContainerStatuses[0].State.Running == nil {
 		select {
@@ -77,9 +74,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 		}
 		pod = testkit.Must(pods.Get(ctx, pod.Name, metav1.GetOptions{}))(t)
 	}
-	target := managedssh.Target{TenantID: "tenant_fixture", AppID: "app_fixture", Namespace: namespace.Name,
-		PodName: pod.Name, PodUID: string(pod.UID), Container: "workspace", ContainerID: pod.Status.ContainerStatuses[0].ContainerID,
-		User: "root", WorkingDirectory: "/root"}
+	target := managedssh.Target{TenantID: "tenant_fixture", AppID: "app_fixture", Namespace: namespace.Name, PodName: pod.Name, PodUID: string(pod.UID), Container: "workspace", ContainerID: pod.Status.ContainerStatuses[0].ContainerID, User: "root", WorkingDirectory: "/root"}
 	helper, err := os.ReadFile(helperPath)
 	testkit.NoErr(t, err)
 	sum := sha256.Sum256(helper)
@@ -119,9 +114,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	testkit.NoErr(t, err)
 	userSigner, err := keyring.Signer(userKey)
 	testkit.NoErr(t, err)
-	policy := managedssh.Configuration{Schema: "fugue.managed-ssh/v1", Generation: 1, Identity: host.Identity, Target: target,
-		Keys:       []managedssh.KeyGrant{{ID: "fixture", PublicKey: userKey.Identity.PublicKey, ExpiresAt: time.Now().Add(3 * time.Minute)}},
-		ValidUntil: time.Now().Add(4 * time.Minute), MaxConnections: 4, MaxConnectionsPerIP: 4, MaxChannels: 4}
+	policy := managedssh.Configuration{Schema: "fugue.managed-ssh/v1", Generation: 1, Identity: host.Identity, Target: target, Keys: []managedssh.KeyGrant{{ID: "fixture", PublicKey: userKey.Identity.PublicKey, ExpiresAt: time.Now().Add(3 * time.Minute)}}, ValidUntil: time.Now().Add(4 * time.Minute), MaxConnections: 4, MaxConnectionsPerIP: 4, MaxChannels: 4}
 	testkit.NoErr(t, server.Activate(ctx, policy, hostSigner), "direct runtime probe failed")
 	sshListener, err := net.Listen("tcp", "127.0.0.1:0")
 	testkit.NoErr(t, err)
@@ -150,9 +143,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 		go func() { line, err := reader.ReadString('\n'); done <- response{line, err} }()
 		select {
 		case got := <-done:
-			if got.line != sequence+"\n" || got.err != nil {
-				t.Fatalf("heartbeat %s: %q %v", sequence, got.line, got.err)
-			}
+			testkit.Requiref(t, !(got.line != sequence+"\n" || got.err != nil), "heartbeat %s: %q %v", sequence, got.line, got.err)
 		case <-time.After(5 * time.Second):
 			t.Fatal("heartbeat timed out")
 		}

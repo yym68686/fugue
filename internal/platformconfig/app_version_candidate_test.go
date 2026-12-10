@@ -14,12 +14,7 @@ import (
 
 func TestAppVersionCandidateRejoinsSplitInput(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	in := RuntimeSnapshot{IntentGeneration: "intent", PolicyGeneration: "policy", CapturedAt: &at,
-		DNSSelections: []DNSSelectionObservation{
-			{NodeID: "dns", Hostname: "one.example", Type: "A", ObservedAt: at, PhysicalEvidence: json.RawMessage(`{"sample":1}`)},
-			{NodeID: "dns", Hostname: "one.example", Type: "AAAA", ObservedAt: at, RetainedPhysicalEvidence: json.RawMessage(`{"sample":2}`)},
-			{NodeID: "dns", Hostname: "two.example", Type: "AAAA", ObservedAt: at},
-		}}
+	in := RuntimeSnapshot{IntentGeneration: "intent", PolicyGeneration: "policy", CapturedAt: &at, DNSSelections: []DNSSelectionObservation{{NodeID: "dns", Hostname: "one.example", Type: "A", ObservedAt: at, PhysicalEvidence: json.RawMessage(`{"sample":1}`)}, {NodeID: "dns", Hostname: "one.example", Type: "AAAA", ObservedAt: at, RetainedPhysicalEvidence: json.RawMessage(`{"sample":2}`)}, {NodeID: "dns", Hostname: "two.example", Type: "AAAA", ObservedAt: at}}}
 	compact, quality := ConfigurationRuntimeInput(in), QualityEvidenceInput(in)
 	cd, _ := RuntimeSnapshotDigest(compact)
 	qd, _ := RuntimeSnapshotDigest(quality)
@@ -85,12 +80,7 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 			mustNoErr(t, err)
 		}
 		payload := testkit.Must(DecodeDNSArtifact(c.DNSArtifact))(t)
-		return payload, PreviousTrafficPublicationReference{
-			ReleaseSetID: id, ReleaseSetDigest: "sha256:" + strings.Repeat("b", 64), ReleaseID: "full-" + id, FencingToken: fence,
-			RouteArtifactID: c.RouteArtifact.ID, RouteArtifactDigest: c.RouteArtifact.ContentHash,
-			DNSArtifactID: c.DNSArtifact.ID, DNSArtifactDigest: c.DNSArtifact.ContentHash,
-			TLSArtifactID: c.TLSArtifact.ID, TLSArtifactDigest: c.TLSArtifact.ContentHash,
-		}
+		return payload, PreviousTrafficPublicationReference{ReleaseSetID: id, ReleaseSetDigest: "sha256:" + strings.Repeat("b", 64), ReleaseID: "full-" + id, FencingToken: fence, RouteArtifactID: c.RouteArtifact.ID, RouteArtifactDigest: c.RouteArtifact.ContentHash, DNSArtifactID: c.DNSArtifact.ID, DNSArtifactDigest: c.DNSArtifact.ContentHash, TLSArtifactID: c.TLSArtifact.ID, TLSArtifactDigest: c.TLSArtifact.ContentHash}
 	}
 	base, pin := bind(&first, "first", 1)
 	hold := []HostedAddressHold{{"edge-b", "edge-group-b", "93.184.216.35"}}
@@ -120,14 +110,10 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	now := at.Add(time.Second)
 	next.ObservedAt = now
 	prior := CompileRequest{Intent: intent, RuntimeSnapshot: *withHold.RuntimeInput, OmitOriginalInput: true}
-	candidate := testkit.Must(CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact,
-		newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source))(t)
-	testkit.Require(t, !(!sameHostedFleetCustody(source.Inherited, candidate.InputSnapshot.HostedAddressReservations, pin) ||
-		!reflect.DeepEqual(candidate.DNSArtifact.Content["records"], withHold.DNSArtifact.Content["records"]) ||
-		!reflect.DeepEqual(candidate.DNSArtifact.Content["query_views"], withHold.DNSArtifact.Content["query_views"])), "application version edit changed hosted addresses or their selectors")
+	candidate := testkit.Must(CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact, newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source))(t)
+	testkit.Require(t, !(!sameHostedFleetCustody(source.Inherited, candidate.InputSnapshot.HostedAddressReservations, pin) || !reflect.DeepEqual(candidate.DNSArtifact.Content["records"], withHold.DNSArtifact.Content["records"]) || !reflect.DeepEqual(candidate.DNSArtifact.Content["query_views"], withHold.DNSArtifact.Content["query_views"])), "application version edit changed hosted addresses or their selectors")
 	source.EffectiveHolds = nil
-	if _, err := CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact,
-		newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+	if _, err := CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact, newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 		t.Fatalf("changed address holds were accepted: %v", err)
 	}
 }

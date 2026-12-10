@@ -16,16 +16,7 @@ func BenchmarkReleaseGateEvaluator(b *testing.B) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	b.Cleanup(upstream.Close)
-	evaluator := ReleaseGateEvaluator{
-		MetricsQuerier: staticReleaseGateMetricsQuerier{metrics: map[string]any{
-			"request_count":             100,
-			"error_5xx_rate":            0.001,
-			"edge_upstream_error_rate":  0.001,
-			"p95_ttfb_ms":               80,
-			"p99_duration_ms":           250,
-			"edge_upstream_error_count": 0,
-		}},
-	}
+	evaluator := ReleaseGateEvaluator{MetricsQuerier: staticReleaseGateMetricsQuerier{metrics: map[string]any{"request_count": 100, "error_5xx_rate": 0.001, "edge_upstream_error_rate": 0.001, "p95_ttfb_ms": 80, "p99_duration_ms": 250, "edge_upstream_error_count": 0}}}
 	app := model.App{ID: "app_bench", TenantID: "tenant_bench"}
 	release := model.AppRelease{ID: "rel_bench", AppID: app.ID, Role: model.AppReleaseRoleCandidate, UpstreamURL: upstream.URL, Status: model.AppReleaseStatusReady}
 	policy := evaluator.NormalizePolicy(&model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 10, Max5xxRate: 0.01})

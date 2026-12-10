@@ -9,14 +9,7 @@ import (
 func TestRendererInjectsMetadataWithoutDefaultToken(t *testing.T) {
 	t.Parallel()
 	renderer := Renderer{WorkloadIdentity: WorkloadIdentityConfig{APIBaseURL: "api.example.com", SigningKey: "signing-secret"}, AppObservability: AppObservabilityConfig{Endpoint: "fugue-telemetry-agent.fugue-system.svc.cluster.local:7834"}}
-	app := model.App{
-		ID:        "app_demo",
-		TenantID:  "tenant_demo",
-		ProjectID: "project_demo",
-		Name:      "demo",
-		Route:     &model.AppRoute{Hostname: "demo.example.com", PublicURL: "https://demo.example.com"},
-		Spec:      model.AppSpec{RuntimeID: "runtime_hk", Env: map[string]string{"APP_ENV": "production"}},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", ProjectID: "project_demo", Name: "demo", Route: &model.AppRoute{Hostname: "demo.example.com", PublicURL: "https://demo.example.com"}, Spec: model.AppSpec{RuntimeID: "runtime_hk", Env: map[string]string{"APP_ENV": "production"}}}
 	rendered := renderer.PrepareApp(app)
 	if got := rendered.Spec.Env["APP_ENV"]; got != "production" {
 		t.Fatalf("expected existing env to be preserved, got %q", got)

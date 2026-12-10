@@ -128,9 +128,7 @@ WHERE id = $1
 		mustNoErr(t, legacyBlocker.Commit())
 		select {
 		case result := <-demotionCh:
-			if result.err != nil || result.image.LifecycleState != model.ImageLifecycleLost {
-				t.Fatalf("serialized demotion = image=%+v err=%v", result.image, result.err)
-			}
+			testkit.Requiref(t, !(result.err != nil || result.image.LifecycleState != model.ImageLifecycleLost), "serialized demotion = image=%+v err=%v", result.image, result.err)
 		case <-ctx.Done():
 			t.Fatalf("wait for demotion after releasing legacy row: %v", ctx.Err())
 		}

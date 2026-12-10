@@ -8,10 +8,7 @@ import (
 )
 
 func TestAppCPUResizeLeavesTheDeploymentTemplateUnchanged(t *testing.T) {
-	app := model.App{ID: "app_example", TenantID: "tenant_example", Name: "service", Spec: model.AppSpec{
-		Image: "registry.example/service:one", Replicas: 1, RuntimeID: "runtime_managed_shared",
-		Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256},
-	}}
+	app := model.App{ID: "app_example", TenantID: "tenant_example", Name: "service", Spec: model.AppSpec{Image: "registry.example/service:one", Replicas: 1, RuntimeID: "runtime_managed_shared", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}}}
 	before := buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)
 	cpu := int64(100)
 	app.Spec.CPURequestTemplateMilliCores = &cpu
@@ -38,10 +35,7 @@ func TestAppMemoryResizeLeavesImplicitLimitAndTemplateUnchanged(t *testing.T) {
 
 func TestAppMemoryLimitResizePreservesTheDeploymentTemplate(t *testing.T) {
 	for _, limit := range []int64{0, 256} {
-		app := model.App{ID: "app_example", TenantID: "tenant_example", Name: "service", Spec: model.AppSpec{
-			Image: "registry.example/service:one", Replicas: 1, RuntimeID: "runtime_managed_shared",
-			Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: limit},
-		}}
+		app := model.App{ID: "app_example", TenantID: "tenant_example", Name: "service", Spec: model.AppSpec{Image: "registry.example/service:one", Replicas: 1, RuntimeID: "runtime_managed_shared", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: limit}}}
 		before := buildAppDeploymentObject("tenant_example", app, nil, SchedulingConstraints{}, nil)
 		template := model.EffectiveAppMemoryLimitMebibytes(app.Spec)
 		app.Spec.MemoryLimitTemplateMebibytes = &template

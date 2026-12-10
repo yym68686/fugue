@@ -26,17 +26,7 @@ func TestTrackedPlatformSourcesContainNoBusinessCoupling(t *testing.T) {
 	zeroApp := strings.Join([]string{"0", "-", "0"}, "")
 	legacyResponsePath := "/v1/" + strings.Join([]string{"res", "ponses"}, "")
 	legacySynthetic := strings.Join([]string{"responses", "synthetic"}, "_")
-	terms := []string{
-		zeroApp + ".pro",
-		"api." + zeroApp + ".pro",
-		strings.Join([]string{"uni", "api"}, "-"),
-		legacyResponsePath,
-		legacySynthetic,
-		strings.Join([]string{"gpt", "5.6", "sol"}, "-"),
-		strings.Join([]string{"gpt", "5.4", "mini"}, "-"),
-		strings.Join([]string{"Reply", "with", "exactly", "ok."}, " "),
-		strings.Join([]string{"0652", "cb2"}, ""),
-	}
+	terms := []string{zeroApp + ".pro", "api." + zeroApp + ".pro", strings.Join([]string{"uni", "api"}, "-"), legacyResponsePath, legacySynthetic, strings.Join([]string{"gpt", "5.6", "sol"}, "-"), strings.Join([]string{"gpt", "5.4", "mini"}, "-"), strings.Join([]string{"Reply", "with", "exactly", "ok."}, " "), strings.Join([]string{"0652", "cb2"}, "")}
 	for _, rawPath := range strings.Split(strings.TrimSuffix(string(output), "\x00"), "\x00") {
 		if rawPath == "" {
 			continue
@@ -220,16 +210,8 @@ func TestWildcardRenewalExceptionOnlyCoversValidatedProbeHosts(t *testing.T) {
 	const path = "deploy/environments/production/platform-wildcard/renewal.json"
 	const valid = `{"schema":"fugue.platform-wildcard-renewal/v1","domain":"example.test","probe_host":"api.example.test","additional_probes":[{"host":"console.example.test","path":"/console"}],"other":"console.example.test"}`
 	masked := string(businessCouplingSource(path, []byte(valid)))
-	testkit.Require(t, !(!strings.Contains(masked, `"host":"configuration-hostname","path":"/console"`) ||
-		!strings.Contains(masked, `"other":"console.example.test"`)), "wildcard renewal exception must preserve paths and surrounding values")
-	for _, invalid := range []string{
-		strings.Replace(valid, "fugue.platform-wildcard-renewal/v1", "unknown/v1", 1),
-		strings.Replace(valid, `"host":"console.example.test"`, `"host":"console.other.test"`, 1),
-		strings.Replace(valid, `"host":"console.example.test"`, `"host":"console.deep.example.test"`, 1),
-		strings.Replace(valid, `"host":"console.example.test"`, `"host":"api.example.test"`, 1),
-		strings.Replace(valid, `"path":"/console"`, `"path":"/with?query=value"`, 1),
-		strings.Replace(valid, `"path":"/console"`, `"path":"/console","command":"console.example.test"`, 1),
-	} {
+	testkit.Require(t, !(!strings.Contains(masked, `"host":"configuration-hostname","path":"/console"`) || !strings.Contains(masked, `"other":"console.example.test"`)), "wildcard renewal exception must preserve paths and surrounding values")
+	for _, invalid := range []string{strings.Replace(valid, "fugue.platform-wildcard-renewal/v1", "unknown/v1", 1), strings.Replace(valid, `"host":"console.example.test"`, `"host":"console.other.test"`, 1), strings.Replace(valid, `"host":"console.example.test"`, `"host":"console.deep.example.test"`, 1), strings.Replace(valid, `"host":"console.example.test"`, `"host":"api.example.test"`, 1), strings.Replace(valid, `"path":"/console"`, `"path":"/with?query=value"`, 1), strings.Replace(valid, `"path":"/console"`, `"path":"/console","command":"console.example.test"`, 1)} {
 		testkit.Require(t, string(businessCouplingSource(path, []byte(invalid))) == invalid, "invalid wildcard probe declaration escaped the scan")
 	}
 	testkit.Require(t, string(businessCouplingSource(path+".bak", []byte(valid))) == valid, "wildcard probe exception escaped its declaration")
@@ -381,14 +363,7 @@ func allowedRegistryRangeToken(path, text string, index int, token string) bool 
 		lineEnd += index
 	}
 	line := strings.TrimSpace(text[lineStart:lineEnd])
-	allowed := map[string]map[string]struct{}{
-		"cmd/fugue-image-cache/main.go":    {`return "` + token + `"`: {}},
-		"scripts/verify_registry_image.py": {`{"range": "bytes=` + token + `"},`: {}, `match = re.fullmatch(r"bytes\s+` + token + `/(\d+)", content_range, flags=re.ignorecase)`: {}},
-		"scripts/test_verify_registry_image.py": {
-			`if self.headers.get("range") == "bytes=` + token + `" and body:`: {},
-			`content_range = f"bytes ` + token + `/{len(body)}"`:              {},
-		},
-	}
+	allowed := map[string]map[string]struct{}{"cmd/fugue-image-cache/main.go": {`return "` + token + `"`: {}}, "scripts/verify_registry_image.py": {`{"range": "bytes=` + token + `"},`: {}, `match = re.fullmatch(r"bytes\s+` + token + `/(\d+)", content_range, flags=re.ignorecase)`: {}}, "scripts/test_verify_registry_image.py": {`if self.headers.get("range") == "bytes=` + token + `" and body:`: {}, `content_range = f"bytes ` + token + `/{len(body)}"`: {}}}
 	lines, ok := allowed[path]
 	if !ok {
 		return false

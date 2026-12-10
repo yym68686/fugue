@@ -49,11 +49,7 @@ func (a testAuthority) issue(t *testing.T, name string, usage x509.ExtKeyUsage) 
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, cert, a.cert, &k.PublicKey, a.key))(t)
 	key := testkit.Must(x509.MarshalPKCS8PrivateKey(k))(t)
 	dir := t.TempDir()
-	for file, data := range map[string][]byte{
-		"ca.crt": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.raw}),
-		credentialBundle: append(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}),
-			pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...),
-	} {
+	for file, data := range map[string][]byte{"ca.crt": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.raw}), credentialBundle: append(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)} {
 		testkit.NoErr(t, os.WriteFile(filepath.Join(dir, file), data, 0600))
 	}
 	return dir
@@ -152,9 +148,7 @@ func TestListenerRefusesBeforeEnrollmentAndLoadsFirstBundleWithoutRestart(t *tes
 }
 
 func TestDiagnosticSelectEndpointRejectsAmbiguousPorts(t *testing.T) {
-	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "system", UID: "uid-a"},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: "dns", Ports: []corev1.ContainerPort{{Name: PortName, Protocol: corev1.ProtocolTCP, ContainerPort: 9443}}}}},
-		Status: corev1.PodStatus{PodIP: "10.0.0.7"}}
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "system", UID: "uid-a"}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dns", Ports: []corev1.ContainerPort{{Name: PortName, Protocol: corev1.ProtocolTCP, ContainerPort: 9443}}}}}, Status: corev1.PodStatus{PodIP: "10.0.0.7"}}
 	ep, err := SelectEndpoint(pod, "dns", DNS)
 	testkit.Requiref(t, !(err != nil || ep.Address != pod.Status.PodIP || ep.Port != 9443 || ep.PodUID != "uid-a"), "bad selected endpoint: %+v %v", ep, err)
 	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "sidecar", Ports: []corev1.ContainerPort{{Name: PortName, Protocol: corev1.ProtocolTCP, ContainerPort: 9444}}})

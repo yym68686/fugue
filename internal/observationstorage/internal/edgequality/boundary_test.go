@@ -18,13 +18,7 @@ func TestEdgeQualityWritesStayOnTheirDomainPorts(t *testing.T) {
 	const repository = "internal/observationstorage/internal/edgequality/"
 	const adapter = "internal/store/edge_quality.go"
 	const facade = "internal/observationstorage/worker.go"
-	ports := map[string]map[string]bool{
-		"NewControlPlaneQuality":             {"internal/store/edge_quality.go": true},
-		"RecordEdgePerformanceSamples":       {"internal/api/edge_nodes.go": true, "internal/qualityrollup/rolluptest/fixtures.go": true},
-		"BeginEdgeQualityRollupBuild":        {},
-		"BeginRollupPass":                    {"cmd/fugue-observation-worker/main.go": true},
-		"TransferEdgeQualityRollupsToWorker": {},
-	}
+	ports := map[string]map[string]bool{"NewControlPlaneQuality": {"internal/store/edge_quality.go": true}, "RecordEdgePerformanceSamples": {"internal/api/edge_nodes.go": true, "internal/qualityrollup/rolluptest/fixtures.go": true}, "BeginEdgeQualityRollupBuild": {}, "BeginRollupPass": {"cmd/fugue-observation-worker/main.go": true}, "TransferEdgeQualityRollupsToWorker": {}}
 	for _, tree := range []string{"internal", "cmd"} {
 		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {

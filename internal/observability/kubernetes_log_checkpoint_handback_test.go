@@ -131,8 +131,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	parentAPI.updateErr = nil
 	mustNoErr(t, restore())
 	got, err := parent.readCommittedCheckpoint(parentAPI.lease)
-	testkit.Requiref(t, !(err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time ||
-		got.Sources[otherKey].Time != parentState.Sources[otherKey].Time), "handback did not preserve both frontiers: %v", err)
+	testkit.Requiref(t, !(err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time || got.Sources[otherKey].Time != parentState.Sources[otherKey].Time), "handback did not preserve both frontiers: %v", err)
 	parentRev, receiverRev := parentAPI.revision, receiverAPI.revision
 	if err := errors.Join(retire(), restore()); err != nil || parentAPI.revision != parentRev || receiverAPI.revision != receiverRev {
 		t.Fatalf("exact handback retry was not read-only: %v", err)
@@ -145,8 +144,5 @@ func TestLogHandbackMergePreservesCompactedRecoveryFloor(t *testing.T) {
 	final := logCheckpointState{Version: 2, Sources: map[string]logCheckpointPosition{contested: {Time: 30, Visited: 4, Complete: true}, identical: {Time: 20, Visited: 4, Complete: true}}, ReplayFloor: 10, ReplayFilter: make([]byte, logCheckpointFilterBytes)}
 	logCheckpointMembership(final.ReplayFilter, compacted, true)
 	got, err := mergeHandbackCheckpoint(parent, final)
-	testkit.Requiref(t, !(err != nil || got.ReplayFloor != 10 || got.Sources[contested].Time != 30 || got.Sources[contested].Complete ||
-		got.Sources[compacted].Time != 10 || !got.Sources[compacted].Unproven ||
-		!got.Sources[identical].Complete || got.Sources[identical].Visited != 4 ||
-		parent.Sources[compacted].Time != 40), "handback lost a conservative frontier: %v", err)
+	testkit.Requiref(t, !(err != nil || got.ReplayFloor != 10 || got.Sources[contested].Time != 30 || got.Sources[contested].Complete || got.Sources[compacted].Time != 10 || !got.Sources[compacted].Unproven || !got.Sources[identical].Complete || got.Sources[identical].Visited != 4 || parent.Sources[compacted].Time != 40), "handback lost a conservative frontier: %v", err)
 }

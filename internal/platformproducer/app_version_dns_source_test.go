@@ -53,16 +53,9 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 		}
 	}
 	src.Intent.Generation = "app-version-intent"
-	src.Policy.TrafficConstraints = []pc.TrafficPolicyConstraint{{
-		ID: "app-traffic", TenantID: record.TenantID, AppID: record.AppID,
-		Mode: model.AppTrafficModeCanary, StableReleaseID: "stable", CandidateReleaseID: "candidate",
-		StableWeight: 95, CandidateWeight: 5,
-	}}
+	src.Policy.TrafficConstraints = []pc.TrafficPolicyConstraint{{ID: "app-traffic", TenantID: record.TenantID, AppID: record.AppID, Mode: model.AppTrafficModeCanary, StableReleaseID: "stable", CandidateReleaseID: "candidate", StableWeight: 95, CandidateWeight: 5}}
 	for _, id := range []string{"stable", "candidate"} {
-		src.RuntimeSnapshot.Releases = append(src.RuntimeSnapshot.Releases, pc.ReleaseObservation{
-			ID: id, AppID: record.AppID, TenantID: record.TenantID, Status: model.EdgeRouteStatusActive,
-			ObservedAt: *src.RuntimeSnapshot.CapturedAt, UpstreamURL: "http://" + id + ":8080",
-		})
+		src.RuntimeSnapshot.Releases = append(src.RuntimeSnapshot.Releases, pc.ReleaseObservation{ID: id, AppID: record.AppID, TenantID: record.TenantID, Status: model.EdgeRouteStatusActive, ObservedAt: *src.RuntimeSnapshot.CapturedAt, UpstreamURL: "http://" + id + ":8080"})
 	}
 	compile := func(gen string, fence int64, weight int) pc.DNSArtifactPayload {
 		t.Helper()
@@ -78,12 +71,7 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 		parent := pc.BuildReleaseSetArtifact(c.ReleaseSet, []string{source.Route.ID, source.DNS.ID, source.TLS.ID}, src.CreatedAt)
 		parent.Metadata[platformproducer.PolicyReleaseMetadata] = source.ProducerPolicy.ReleaseID
 		source.Parent = celldns.Sign(t, parent, gen+"-parent", fence)
-		source.Reference = pc.PreviousTrafficPublicationReference{
-			ReleaseSetID: source.Parent.ID, ReleaseSetDigest: source.Parent.ContentHash, ReleaseID: gen + "-full", FencingToken: fence,
-			RouteArtifactID: source.Route.ID, RouteArtifactDigest: source.Route.ContentHash,
-			TLSArtifactID: source.TLS.ID, TLSArtifactDigest: source.TLS.ContentHash,
-			DNSArtifactID: source.DNS.ID, DNSArtifactDigest: source.DNS.ContentHash,
-		}
+		source.Reference = pc.PreviousTrafficPublicationReference{ReleaseSetID: source.Parent.ID, ReleaseSetDigest: source.Parent.ContentHash, ReleaseID: gen + "-full", FencingToken: fence, RouteArtifactID: source.Route.ID, RouteArtifactDigest: source.Route.ContentHash, TLSArtifactID: source.TLS.ID, TLSArtifactDigest: source.TLS.ContentHash, DNSArtifactID: source.DNS.ID, DNSArtifactDigest: source.DNS.ContentHash}
 		projected := testkit.Must(platformproducer.ComposeDNSProjection(p, source, src.Intent, src.Policy, c.InputSnapshot))(t)
 		cell := celldns.Compile(t, projected)
 		testkit.NoErr(t, platformproducer.ValidateDNSProducerOutput(p, cell.DNSArtifact))
@@ -102,10 +90,7 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 	newIDs := map[string]bool{}
 	for _, p := range after.ReadinessPlan.Probes {
 		prev, ok := old[key(p)]
-		testkit.Requiref(t, !(!ok || prev.ID == p.ID || prev.RouteDigest == p.RouteDigest ||
-			p.PreviousAuthority == nil || prev.PreviousAuthority == nil ||
-			prev.PreviousAuthority.PublicationDigest == p.PreviousAuthority.PublicationDigest ||
-			prev.PreviousAuthority.RouteDigest == p.PreviousAuthority.RouteDigest), "Cell did not rebind the exact old and new route requirements: %+v", p)
+		testkit.Requiref(t, !(!ok || prev.ID == p.ID || prev.RouteDigest == p.RouteDigest || p.PreviousAuthority == nil || prev.PreviousAuthority == nil || prev.PreviousAuthority.PublicationDigest == p.PreviousAuthority.PublicationDigest || prev.PreviousAuthority.RouteDigest == p.PreviousAuthority.RouteDigest), "Cell did not rebind the exact old and new route requirements: %+v", p)
 		newIDs[p.ID] = true
 	}
 	for _, hostname := range []string{record.Hostname, alias} {

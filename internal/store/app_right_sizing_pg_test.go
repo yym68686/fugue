@@ -49,9 +49,7 @@ WHERE b.app_id = $1
 ORDER BY b.created_at ASC, s.created_at ASC
 `)
 	mock.ExpectBegin()
-	mock.ExpectQuery(`(?s)SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at.*FROM fugue_apps.*WHERE id = \$1.*FOR UPDATE`).
-		WithArgs(appID).
-		WillReturnRows(appRows())
+	mock.ExpectQuery(`(?s)SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at.*FROM fugue_apps.*WHERE id = \$1.*FOR UPDATE`).WithArgs(appID).WillReturnRows(appRows())
 	mock.ExpectQuery(bindingQuery).WithArgs(appID).WillReturnRows(bindingRows())
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*SET tenant_id = \$2`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()

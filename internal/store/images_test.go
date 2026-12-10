@@ -13,36 +13,10 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 	t.Parallel()
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "image-store")
-	image := testkit.Must(s.UpsertImage(model.Image{
-		TenantID:                 tenant.ID,
-		AppID:                    "app_1",
-		ImageRef:                 "registry.fugue.internal:5000/fugue-apps/demo:git-abc",
-		CanonicalDigest:          "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		LifecycleState:           model.ImageLifecycleAvailable,
-		RequiredReplicaCount:     2,
-		MinAvailableReplicaCount: 2,
-	}))(t)
+	image := testkit.Must(s.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-abc", CanonicalDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", LifecycleState: model.ImageLifecycleAvailable, RequiredReplicaCount: 2, MinAvailableReplicaCount: 2}))(t)
 	now := time.Now().UTC()
-	first := testkit.Must(s.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        image.TenantID,
-		AppID:           image.AppID,
-		RuntimeID:       "runtime_1",
-		ClusterNodeName: "worker-1",
-		CacheEndpoint:   "http://worker-1.example.com:5000/",
-		Status:          model.ImageReplicaStatusPresent,
-		LastVerifiedAt:  &now,
-	}))(t)
-	second := testkit.Must(s.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        image.TenantID,
-		AppID:           image.AppID,
-		RuntimeID:       "runtime_1",
-		ClusterNodeName: "worker-1",
-		CacheEndpoint:   "http://worker-1.example.com:5000",
-		Status:          model.ImageReplicaStatusPresent,
-		LastVerifiedAt:  &now,
-	}))(t)
+	first := testkit.Must(s.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, RuntimeID: "runtime_1", ClusterNodeName: "worker-1", CacheEndpoint: "http://worker-1.example.com:5000/", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now}))(t)
+	second := testkit.Must(s.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, RuntimeID: "runtime_1", ClusterNodeName: "worker-1", CacheEndpoint: "http://worker-1.example.com:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now}))(t)
 	testkit.Requiref(t, second.ID == first.ID, "expected duplicate target to update same replica, got %s and %s", first.ID, second.ID)
 	staleCutoff := now.Add(time.Minute)
 	stale := testkit.Must(s.MarkStaleImageReplicas(staleCutoff, staleCutoff))(t)
@@ -53,34 +27,10 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 	mustNoErr(t, s.DeleteImagePin(pin.ID, image.TenantID, false))
 	pins := testkit.Must(s.ListImagePins(model.ImagePinFilter{ImageID: image.ID, TenantID: image.TenantID}))(t)
 	testkit.Requiref(t, len(pins) == 0, "expected pin deleted, got %+v", pins)
-	task := testkit.Must(s.UpsertImageReplicationTask(model.ImageReplicationTask{
-		ImageID:               image.ID,
-		TenantID:              image.TenantID,
-		AppID:                 image.AppID,
-		TargetRuntimeID:       "runtime_2",
-		TargetClusterNodeName: "worker-2",
-		Priority:              model.ImageReplicationPriorityRepair,
-		Status:                model.ImageReplicationTaskStatusPending,
-	}))(t)
-	duplicate := testkit.Must(s.UpsertImageReplicationTask(model.ImageReplicationTask{
-		ImageID:               image.ID,
-		TenantID:              image.TenantID,
-		AppID:                 image.AppID,
-		TargetRuntimeID:       "runtime_2",
-		TargetClusterNodeName: "worker-2",
-		Priority:              model.ImageReplicationPriorityRepair,
-		Status:                model.ImageReplicationTaskStatusPending,
-	}))(t)
+	task := testkit.Must(s.UpsertImageReplicationTask(model.ImageReplicationTask{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, TargetRuntimeID: "runtime_2", TargetClusterNodeName: "worker-2", Priority: model.ImageReplicationPriorityRepair, Status: model.ImageReplicationTaskStatusPending}))(t)
+	duplicate := testkit.Must(s.UpsertImageReplicationTask(model.ImageReplicationTask{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, TargetRuntimeID: "runtime_2", TargetClusterNodeName: "worker-2", Priority: model.ImageReplicationPriorityRepair, Status: model.ImageReplicationTaskStatusPending}))(t)
 	testkit.Requiref(t, duplicate.ID == task.ID, "expected task dedupe, got %s and %s", task.ID, duplicate.ID)
-	deployBlocking := testkit.Must(s.UpsertImageReplicationTask(model.ImageReplicationTask{
-		ImageID:               image.ID,
-		TenantID:              image.TenantID,
-		AppID:                 image.AppID,
-		TargetRuntimeID:       "runtime_3",
-		TargetClusterNodeName: "worker-3",
-		Priority:              model.ImageReplicationPriorityDeployBlocking,
-		Status:                model.ImageReplicationTaskStatusPending,
-	}))(t)
+	deployBlocking := testkit.Must(s.UpsertImageReplicationTask(model.ImageReplicationTask{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, TargetRuntimeID: "runtime_3", TargetClusterNodeName: "worker-3", Priority: model.ImageReplicationPriorityDeployBlocking, Status: model.ImageReplicationTaskStatusPending}))(t)
 	pendingTasks := testkit.Must(s.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, TenantID: image.TenantID, Status: model.ImageReplicationTaskStatusPending}))(t)
 	testkit.Requiref(t, len(pendingTasks) == 2, "expected repair and deploy-blocking pending tasks, got %+v", pendingTasks)
 	foundDeployBlocking := false
@@ -95,11 +45,7 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 func TestImageMetadataStripsNULBytesBeforePersistence(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	seedStoreTestIdentity(t, s, "tenant", "", "")
-	image := testkit.Must(s.UpsertImage(model.Image{
-		TenantID: "tenant\x00", AppID: "app\x00", ImageRef: " registry.fugue.internal:5000/fugue-apps/demo:tag\x00 ",
-		CanonicalDigest: "sha256:" + "a" + strings.Repeat("a", 63) + "\x00", MediaType: "application/vnd.oci.image.manifest.v1+json\x00",
-		ManifestJSON: "{\"config\":null}\x00", LifecycleState: model.ImageLifecycleAvailable,
-	}))(t)
+	image := testkit.Must(s.UpsertImage(model.Image{TenantID: "tenant\x00", AppID: "app\x00", ImageRef: " registry.fugue.internal:5000/fugue-apps/demo:tag\x00 ", CanonicalDigest: "sha256:" + "a" + strings.Repeat("a", 63) + "\x00", MediaType: "application/vnd.oci.image.manifest.v1+json\x00", ManifestJSON: "{\"config\":null}\x00", LifecycleState: model.ImageLifecycleAvailable}))(t)
 	testkit.Requiref(t, !strings.ContainsAny(image.ImageRef+image.CanonicalDigest+image.MediaType+image.ManifestJSON, "\x00"), "persisted image metadata still contains NUL: %+v", image)
 	got := testkit.Must(s.GetImage(image.ID, "", true))(t)
 	testkit.Requiref(t, !strings.ContainsAny(got.ImageRef+got.CanonicalDigest+got.MediaType+got.ManifestJSON, "\x00"), "read image metadata still contains NUL: %+v", got)

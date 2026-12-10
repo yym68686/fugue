@@ -13,10 +13,7 @@ import (
 func inputDeferralFixture(t *testing.T) (InputDeferral, model.PlatformArtifact) {
 	t.Helper()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	p := InputDeferral{SchemaVersion: InputDeferralSchema, Generation: "finite-alpha", Action: "defer", Request: CaptureDeferralRequest{
-		SchemaVersion: CaptureDeferralSchema, OperationID: "finite-alpha", RequestedAt: at, ExpiresAt: at.Add(30 * time.Minute),
-		Authorities: []CaptureDeferralAuthority{{Scope: Scope, Policy: model.PlatformPublicationPrecondition{ArtifactID: "policy-alpha", ContentHash: "sha256:" + strings.Repeat("a", 64), ReleaseID: "release-alpha", FencingToken: 3}}},
-	}}
+	p := InputDeferral{SchemaVersion: InputDeferralSchema, Generation: "finite-alpha", Action: "defer", Request: CaptureDeferralRequest{SchemaVersion: CaptureDeferralSchema, OperationID: "finite-alpha", RequestedAt: at, ExpiresAt: at.Add(30 * time.Minute), Authorities: []CaptureDeferralAuthority{{Scope: Scope, Policy: model.PlatformPublicationPrecondition{ArtifactID: "policy-alpha", ContentHash: "sha256:" + strings.Repeat("a", 64), ReleaseID: "release-alpha", FencingToken: 3}}}}}
 	p.RequestDigest, _ = p.Request.Digest()
 	raw, _ := json.Marshal(p)
 	a := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: InputDeferralScope, Generation: p.Generation}

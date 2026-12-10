@@ -23,9 +23,7 @@ func TestActionSafetyEvaluatorEnforcedAllowsBoundedAction(t *testing.T) {
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	decision := evaluator.Evaluate(passingActionRequest(now))
 	testkit.Requiref(t, !(!decision.Pass || !decision.Allowed || decision.WouldAction || !decision.ProductionMutationAllowed), "enforced bounded action should pass: %+v", decision)
-	if decision.ExpiresAt == nil || !decision.ExpiresAt.Equal(now.Add(5*time.Minute)) {
-		t.Fatalf("expected bounded action expiry, got %+v", decision.ExpiresAt)
-	}
+	testkit.Requiref(t, !(decision.ExpiresAt == nil || !decision.ExpiresAt.Equal(now.Add(5*time.Minute))), "expected bounded action expiry, got %+v", decision.ExpiresAt)
 }
 
 func TestActionSafetyEvaluatorRejectsUnknownEvidenceAndBlastRadius(t *testing.T) {
@@ -178,15 +176,7 @@ func actionEvaluatorFixture(now time.Time, mode string) ActionSafetyEvaluator {
 		RequiresIdempotencyKey: true,
 		RequiresFencingToken:   true,
 	}
-	policy := model.GatePolicy{
-		ID:                    "test.gate",
-		Mode:                  mode,
-		Scope:                 model.GatePolicyScopeHostname,
-		MinimumSamples:        2,
-		MinimumFailureDomains: 2,
-		SoakMinDuration:       "1m",
-		BlastRadius:           model.GateBlastRadiusPolicy{PreserveMinEligibleEdgesPerHost: 1, MaxEdgesPerGroup: 1},
-	}
+	policy := model.GatePolicy{ID: "test.gate", Mode: mode, Scope: model.GatePolicyScopeHostname, MinimumSamples: 2, MinimumFailureDomains: 2, SoakMinDuration: "1m", BlastRadius: model.GateBlastRadiusPolicy{PreserveMinEligibleEdgesPerHost: 1, MaxEdgesPerGroup: 1}}
 	return ActionSafetyEvaluator{
 		Contracts: []model.AutomaticActionContract{contract},
 		Policies:  []model.GatePolicy{policy},

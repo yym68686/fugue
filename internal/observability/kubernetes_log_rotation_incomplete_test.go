@@ -52,18 +52,12 @@ func TestRotationIncompleteCRIDoesNotMaskGzipTruncation(t *testing.T) {
 	}
 	t.Cleanup(func() { r.Close() })
 	_, err := io.ReadAll(r)
-	if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errIncompleteKubernetesLogRecord) || !logNodeUnavailable(err) {
-		t.Fatalf("CRI parser masked gzip truncation: class=%s node_failure=%t err=%v", logReadErrorClass(err), logNodeUnavailable(err), err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errIncompleteKubernetesLogRecord) || !logNodeUnavailable(err)), "CRI parser masked gzip truncation: class=%s node_failure=%t err=%v", logReadErrorClass(err), logNodeUnavailable(err), err)
 }
 
 func TestRotationIncompleteCRIDoesNotMaskBodyTransportFailure(t *testing.T) {
 	for _, cause := range []error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF} {
-		reader := &rotationLogReader{
-			files:   []rotationLogFile{{"0.log", "0.log"}},
-			current: io.NopCloser(io.MultiReader(strings.NewReader("2026-01-01T00:00:00Z stdout F incomplete"), rotationErrorReader{cause})),
-			maxLine: 128, partial: map[string]*rotationCRIRecord{},
-		}
+		reader := &rotationLogReader{files: []rotationLogFile{{"0.log", "0.log"}}, current: io.NopCloser(io.MultiReader(strings.NewReader("2026-01-01T00:00:00Z stdout F incomplete"), rotationErrorReader{cause})), maxLine: 128, partial: map[string]*rotationCRIRecord{}}
 		_, err := io.ReadAll(reader)
 		reader.Close()
 		testkit.Requiref(t, !(!errors.Is(err, cause) || errors.Is(err, errIncompleteKubernetesLogRecord)), "CRI parser masked body transport failure: got=%v want=%v", err, cause)

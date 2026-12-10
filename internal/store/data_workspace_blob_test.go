@@ -58,9 +58,7 @@ func TestWriteDataBlobExactEnforcesPlannedSizeBeforeCommit(t *testing.T) {
 	file, info := testkit.Must2(stateStore.OpenDataBlob(digest))(t)
 	defer file.Close()
 	got := testkit.Must(io.ReadAll(file))(t)
-	if string(got) != content || info.Size() != int64(len(content)) {
-		t.Fatalf("stored blob = %q size=%d, want %q size=%d", got, info.Size(), content, len(content))
-	}
+	testkit.Requiref(t, !(string(got) != content || info.Size() != int64(len(content))), "stored blob = %q size=%d, want %q size=%d", got, info.Size(), content, len(content))
 }
 
 func dataBlobTestDigest(value string) string {

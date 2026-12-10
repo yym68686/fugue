@@ -20,8 +20,7 @@ func TestStagedHostedAliasPreservesOtherDependenciesAndCustody(t *testing.T) {
 				return DNSRouteBinding{Hostname: host, PathPrefix: path, AppID: app}
 			}
 			hostRoute, nearby := route(h, "/", "old"), route(other, "/", "old")
-			record := DNSIntent{Hostname: alias, Type: "FUGUE_ROUTE", Values: []string{}, TTL: 60, AppID: "old", TenantID: "tenant-a", RecordKind: "custom-domain-target",
-				Route: &DNSRouteIntent{Hostnames: []string{h, other}, DNSApplicationIntent: DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}
+			record := DNSIntent{Hostname: alias, Type: "FUGUE_ROUTE", Values: []string{}, TTL: 60, AppID: "old", TenantID: "tenant-a", RecordKind: "custom-domain-target", Route: &DNSRouteIntent{Hostnames: []string{h, other}, DNSApplicationIntent: DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}
 			if scenario == "old-explicit" {
 				record.Route.Bindings = []DNSRouteBinding{bind(h, "/", "old"), bind(other, "/", "old")}
 			}

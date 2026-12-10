@@ -17,8 +17,7 @@ func TestReadClosedWindowsCapsEachEdgeAndKeepsIntervalsSeparate(t *testing.T) {
 	edges := []string{"a", "b"}
 	calls := 0
 	read := func(_ context.Context, got []string, since, end time.Time, limit int) ([]model.EdgeNetworkSample, error) {
-		testkit.Require(t, !(calls >= len(ends) || end != ends[calls] || since != ends[calls].Add(-30*time.Minute) ||
-			limit != 1024 || !slices.Equal(got, edges)), "unexpected closed window request")
+		testkit.Require(t, !(calls >= len(ends) || end != ends[calls] || since != ends[calls].Add(-30*time.Minute) || limit != 1024 || !slices.Equal(got, edges)), "unexpected closed window request")
 		calls++
 		rows := make([]model.EdgeNetworkSample, 1025)
 		for i := range 1024 {
@@ -28,9 +27,7 @@ func TestReadClosedWindowsCapsEachEdgeAndKeepsIntervalsSeparate(t *testing.T) {
 		return rows, nil
 	}
 	out, err := ReadClosedWindows(t.Context(), now, edges, read)
-	testkit.Requiref(t, !(err != nil || calls != 2 || out.CurrentEnd != ends[0] || out.PriorEnd != ends[1] ||
-		out.CappedEdges != 1 || len(out.Current) != 1024 || len(out.Prior) != 1024 ||
-		out.Current[1023].EdgeID != "b" || out.Prior[1023].EdgeID != "b"), "unexpected shared cap or time windows: calls=%d capped=%d err=%v", calls, out.CappedEdges, err)
+	testkit.Requiref(t, !(err != nil || calls != 2 || out.CurrentEnd != ends[0] || out.PriorEnd != ends[1] || out.CappedEdges != 1 || len(out.Current) != 1024 || len(out.Prior) != 1024 || out.Current[1023].EdgeID != "b" || out.Prior[1023].EdgeID != "b"), "unexpected shared cap or time windows: calls=%d capped=%d err=%v", calls, out.CappedEdges, err)
 }
 
 func TestReadClosedWindowsDiscardsPartialResults(t *testing.T) {

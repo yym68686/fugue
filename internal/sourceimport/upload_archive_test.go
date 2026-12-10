@@ -12,13 +12,7 @@ import (
 func TestExtractUploadArchiveSupportsZipAndNormalizesSingleRoot(t *testing.T) {
 	t.Parallel()
 	rootDir := t.TempDir()
-	extractedRoot := testkit.Must(extractUploadArchive(rootDir, "demo-main.zip", mustUploadZipArchive(t, map[string]string{
-		"demo-main/package.json":       "{\"name\":\"demo\"}\n",
-		"demo-main/src/index.js":       "console.log('demo')\n",
-		"demo-main/.DS_Store":          "ignored\n",
-		"__MACOSX/._src/index.js":      "ignored\n",
-		"demo-main/.well-known/ok.txt": "ok\n",
-	})))(t)
+	extractedRoot := testkit.Must(extractUploadArchive(rootDir, "demo-main.zip", mustUploadZipArchive(t, map[string]string{"demo-main/package.json": "{\"name\":\"demo\"}\n", "demo-main/src/index.js": "console.log('demo')\n", "demo-main/.DS_Store": "ignored\n", "__MACOSX/._src/index.js": "ignored\n", "demo-main/.well-known/ok.txt": "ok\n"})))(t)
 	expectedRoot := filepath.Join(rootDir, "demo-main")
 	testkit.Requiref(t, extractedRoot == expectedRoot, "expected extracted root %q, got %q", expectedRoot, extractedRoot)
 	testkit.NoErr(t, testkit.Err(os.Stat(filepath.Join(extractedRoot, "package.json"))), "expected package.json in extracted root")

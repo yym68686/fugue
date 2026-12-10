@@ -51,13 +51,7 @@ func TestDNSChildValidationFieldsMatchFullEncoding(t *testing.T) {
 			}
 		}
 	}
-	for _, content := range []map[string]any{
-		nil, {}, {"padding": strings.Repeat("x", 64<<10)},
-		{"padding": strings.Repeat("x", 64<<10), "lineage": false, "POLICY": false, "policy": nil},
-		{"padding": strings.Repeat("x", 64<<10), "POLICY": map[string]any{"generation": "before"}, "policy": map[string]any{"scope": "after"}},
-		{"padding": strings.Repeat("x", 64<<10), "LiNeAgE": map[string]any{"compiler_version": "before"}, "lineage": nil},
-		{"padding": string([]byte{0xff, '<', '&'}), "number": math.Inf(1)},
-	} {
+	for _, content := range []map[string]any{nil, {}, {"padding": strings.Repeat("x", 64<<10)}, {"padding": strings.Repeat("x", 64<<10), "lineage": false, "POLICY": false, "policy": nil}, {"padding": strings.Repeat("x", 64<<10), "POLICY": map[string]any{"generation": "before"}, "policy": map[string]any{"scope": "after"}}, {"padding": strings.Repeat("x", 64<<10), "LiNeAgE": map[string]any{"compiler_version": "before"}, "lineage": nil}, {"padding": string([]byte{0xff, '<', '&'}), "number": math.Inf(1)}} {
 		checkDNSChildValidationView(t, content)
 	}
 	// Real signed composition fixtures exercise the complete public validators

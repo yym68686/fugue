@@ -61,11 +61,7 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	movedPolicy, err := stateStore.GetAutomationPolicy(appPolicy.ID, tenant.ID, false)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(movedPolicy.ProjectID != targetProject.ID || movedPolicy.Generation != 2), "Postgres policy did not follow app move: %+v", movedPolicy)
-	pendingApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "automation-pg-pending-"+suffix, "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/automation-pg-pending",
-		BuildStrategy: model.AppBuildStrategyBuildpacks,
-	}, model.AppRoute{})
+	pendingApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "automation-pg-pending-"+suffix, "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/automation-pg-pending", BuildStrategy: model.AppBuildStrategyBuildpacks}, model.AppRoute{})
 	mustNoErr(t, err)
 	purgePolicy := testAutomationPolicy(tenant.ID, project.ID, "Postgres App Purge")
 	purgePolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: pendingApp.ID}

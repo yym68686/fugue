@@ -14,13 +14,8 @@ import (
 func tlsLifecycleFixture() platformconfig.CompileRequest {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	verified := now.Add(-180 * 24 * time.Hour)
-	return platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "tls-intent", Routes: []platformconfig.RouteIntent{
-		{Hostname: "domain.example.test", AppID: "app", TenantID: "tenant", UpstreamURL: "http://origin", Enabled: true, TLSPolicy: model.EdgeRouteTLSPolicyCustomDomain, EdgeGroupMode: model.PlatformRouteEdgeGroupModePinned, EdgeGroupID: "edge-group-a"},
-		{Hostname: "plain.example.test", UpstreamURL: "http://plain", Enabled: true},
-	}, TLS: []platformconfig.TLSIntent{{Hostname: "domain.example.test", Policy: model.EdgeRouteTLSPolicyCustomDomain, DomainRef: "domain-ref", AppID: "app", TenantID: "tenant"}}},
-		Policy: platformconfig.PolicySnapshot{Generation: "tls-policy", MaxStaleSeconds: 60}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now,
-			TLSDomains: []platformconfig.TLSDomainObservation{{Ref: "domain-ref", Hostname: "domain.example.test", AppID: "app", TenantID: "tenant", Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady, VerifiedAt: &verified, TLSReadyAt: &verified}},
-		}}
+	return platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "tls-intent", Routes: []platformconfig.RouteIntent{{Hostname: "domain.example.test", AppID: "app", TenantID: "tenant", UpstreamURL: "http://origin", Enabled: true, TLSPolicy: model.EdgeRouteTLSPolicyCustomDomain, EdgeGroupMode: model.PlatformRouteEdgeGroupModePinned, EdgeGroupID: "edge-group-a"}, {Hostname: "plain.example.test", UpstreamURL: "http://plain", Enabled: true}}, TLS: []platformconfig.TLSIntent{{Hostname: "domain.example.test", Policy: model.EdgeRouteTLSPolicyCustomDomain, DomainRef: "domain-ref", AppID: "app", TenantID: "tenant"}}},
+		Policy: platformconfig.PolicySnapshot{Generation: "tls-policy", MaxStaleSeconds: 60}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, TLSDomains: []platformconfig.TLSDomainObservation{{Ref: "domain-ref", Hostname: "domain.example.test", AppID: "app", TenantID: "tenant", Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady, VerifiedAt: &verified, TLSReadyAt: &verified}}}}
 }
 
 func TestTLSDomainLifecycleBindsArtifactsWithoutRenewingEvidence(t *testing.T) {
@@ -53,8 +48,7 @@ func TestTLSDomainLifecycleBindsArtifactsWithoutRenewingEvidence(t *testing.T) {
 	// Lifecycle ready cannot authorize DNS without the independent placement
 	// facts required for the same app and compiled route.
 	request = tlsLifecycleFixture()
-	request.Intent.DNS = []platformconfig.DNSIntent{{Hostname: "domain.example.test", AppID: "app", TenantID: "tenant", Type: "FUGUE_APP", Values: []string{"app"}, TTL: 60,
-		Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}
+	request.Intent.DNS = []platformconfig.DNSIntent{{Hostname: "domain.example.test", AppID: "app", TenantID: "tenant", Type: "FUGUE_APP", Values: []string{"app"}, TTL: 60, Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}
 	testkit.WantErr(t, testkit.Err(platformconfig.Compile(request)), "historical TLS ready bypassed independent DNS placement")
 }
 
@@ -94,12 +88,7 @@ func TestTLSDomainLifecycleRejectsUnboundOrFabricatedFacts(t *testing.T) {
 		})
 	}
 	compiled := testkit.Must(platformconfig.Compile(tlsLifecycleFixture()))(t)
-	for name, entries := range map[string][]model.EdgeTLSAllowlistEntry{
-		"foreign owner":    {{Hostname: "domain.example.test", AppID: "other", TenantID: "tenant", Status: "verified", TLSStatus: "ready"}},
-		"foreign tenant":   {{Hostname: "domain.example.test", AppID: "app", TenantID: "other", Status: "verified", TLSStatus: "ready"}},
-		"absent route":     {{Hostname: "absent.example.test", AppID: "app", TenantID: "tenant", Status: "verified"}},
-		"unverified ready": {{Hostname: "domain.example.test", AppID: "app", TenantID: "tenant", Status: "pending", TLSStatus: "ready"}},
-	} {
+	for name, entries := range map[string][]model.EdgeTLSAllowlistEntry{"foreign owner": {{Hostname: "domain.example.test", AppID: "other", TenantID: "tenant", Status: "verified", TLSStatus: "ready"}}, "foreign tenant": {{Hostname: "domain.example.test", AppID: "app", TenantID: "other", Status: "verified", TLSStatus: "ready"}}, "absent route": {{Hostname: "absent.example.test", AppID: "app", TenantID: "tenant", Status: "verified"}}, "unverified ready": {{Hostname: "domain.example.test", AppID: "app", TenantID: "tenant", Status: "pending", TLSStatus: "ready"}}} {
 		t.Run("projection "+name, func(t *testing.T) {
 			compiled.RouteArtifact.Content["tls_allowlist"] = entries
 			testkit.WantErr(t, testkit.Err(Project(compiled.RouteArtifact)), "executor accepted invalid signed allowlist semantics")

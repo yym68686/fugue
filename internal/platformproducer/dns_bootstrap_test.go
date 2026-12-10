@@ -11,13 +11,7 @@ import (
 func TestDNSBootstrapOnlyDelta(t *testing.T) {
 	fixture := func() ProjectionPolicyInput {
 		seed := model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}
-		return ProjectionPolicyInput{Generation: "before", DNSQueryPolicy: &platformconfig.DNSQueryPolicy{
-			DynamicQuality: &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic"},
-			OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: seed, Overrides: []platformconfig.DNSOrderOverride{
-				{NodeID: "dns-a", Hostname: "a.example.test", Type: "A", Order: *model.CloneDNSPhysicalOrder(&seed)},
-				{NodeID: "dns-a", Hostname: "b.example.test", Type: "A", Order: *model.CloneDNSPhysicalOrder(&seed)},
-			}},
-		}}
+		return ProjectionPolicyInput{Generation: "before", DNSQueryPolicy: &platformconfig.DNSQueryPolicy{DynamicQuality: &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic"}, OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: seed, Overrides: []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: "a.example.test", Type: "A", Order: *model.CloneDNSPhysicalOrder(&seed)}, {NodeID: "dns-a", Hostname: "b.example.test", Type: "A", Order: *model.CloneDNSPhysicalOrder(&seed)}}}}}
 	}
 	for _, tc := range []struct {
 		name   string

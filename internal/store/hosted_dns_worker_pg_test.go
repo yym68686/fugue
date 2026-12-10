@@ -36,30 +36,15 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, "GRANT USAGE ON SCHEMA fugue_hosted_dns_maintenance TO "+role+
-		"; GRANT EXECUTE ON FUNCTION fugue_hosted_dns_maintenance.progress_v1(integer,text), "+
-		"fugue_hosted_dns_maintenance.records_v1(text), "+
-		"fugue_hosted_dns_maintenance.commit_v1(text,text,text,text,timestamptz,timestamptz,jsonb,jsonb,text,text,timestamptz,text,text) TO "+role)))
+	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, "GRANT USAGE ON SCHEMA fugue_hosted_dns_maintenance TO "+role+"; GRANT EXECUTE ON FUNCTION fugue_hosted_dns_maintenance.progress_v1(integer,text), "+"fugue_hosted_dns_maintenance.records_v1(text), "+"fugue_hosted_dns_maintenance.commit_v1(text,text,text,text,timestamptz,timestamptz,jsonb,jsonb,text,text,timestamptz,text,text) TO "+role)))
 	dsn.User = url.UserPassword(roleName, "disposable-testing-only")
 	restricted, err := openPostgresDatabase(dsn.String())
 	mustNoErr(t, err)
 	defer restricted.Close()
-	for _, query := range []string{
-		"SELECT id FROM public.fugue_dns_records LIMIT 1",
-		"UPDATE public.fugue_dns_records SET ttl=60 WHERE false",
-		"SELECT key FROM public.fugue_meta LIMIT 1",
-		"SELECT id FROM public.fugue_tenants LIMIT 1",
-		"SELECT fugue_hosted_dns_maintenance.public_answers_v1('[]',4)",
-	} {
+	for _, query := range []string{"SELECT id FROM public.fugue_dns_records LIMIT 1", "UPDATE public.fugue_dns_records SET ttl=60 WHERE false", "SELECT key FROM public.fugue_meta LIMIT 1", "SELECT id FROM public.fugue_tenants LIMIT 1", "SELECT fugue_hosted_dns_maintenance.public_answers_v1('[]',4)"} {
 		testkit.WantErrf(t, testkit.Err(restricted.ExecContext(ctx, query)), "worker had general database privileges: %q", query)
 	}
-	for _, raw := range []string{
-		"8.8.8.8", "1.1.1.1", "0.0.0.1", "10.0.1.1", "100.127.0.1", "127.8.9.1", "169.254.169.254",
-		"172.31.0.1", "192.0.0.9", "192.0.2.1", "192.168.0.1", "198.19.0.1", "198.51.100.1",
-		"203.0.113.1", "224.0.0.1", "255.255.255.255", "2606:4700:4700::1111",
-		"::", "::1", "::ffff:8.8.8.8", "64:ff9b:1::1", "100::1", "2001:db8::1", "fd00::1", "fe80::1", "ff02::1",
-		"8.8.8.0/24", "999.1.2.3", "::abcd::1",
-	} {
+	for _, raw := range []string{"8.8.8.8", "1.1.1.1", "0.0.0.1", "10.0.1.1", "100.127.0.1", "127.8.9.1", "169.254.169.254", "172.31.0.1", "192.0.0.9", "192.0.2.1", "192.168.0.1", "198.19.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "255.255.255.255", "2606:4700:4700::1111", "::", "::1", "::ffff:8.8.8.8", "64:ff9b:1::1", "100::1", "2001:db8::1", "fd00::1", "fe80::1", "ff02::1", "8.8.8.0/24", "999.1.2.3", "::abcd::1"} {
 		ip, parseErr := netip.ParseAddr(raw)
 		expected := parseErr == nil && platformconfig.PublicDNSFlattenIP(ip)
 		family := 4
@@ -118,8 +103,7 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 	observed, err := api.GetDNSRecord(zone.ID, record.ID)
 	testkit.Requiref(t, !(err != nil || observed.FlattenStatus != model.DNSRecordFlattenStatusError || observed.ResolveError != "flatten target is empty"), "worker did not publish the bounded DNS result: %+v %v", observed, err)
 	committed, err := worker.Progress(ctx)
-	testkit.Requiref(t, !(err != nil || committed.Owner != "worker" || !committed.CompletedAt.Valid ||
-		!committed.Updated.Valid || committed.Updated.Int64 != 1 || committed.Cursor != record.ID), "worker did not persist the committed page: %+v %v", committed, err)
+	testkit.Requiref(t, !(err != nil || committed.Owner != "worker" || !committed.CompletedAt.Valid || !committed.Updated.Valid || committed.Updated.Int64 != 1 || committed.Cursor != record.ID), "worker did not persist the committed page: %+v %v", committed, err)
 	// A second Pod may be Ready before the first has drained. Hold the
 	// same session lock as an old in-flight pass, then disconnect it.
 	old, err := restricted.Conn(ctx)
@@ -133,8 +117,7 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 		t.Fatalf("replacement did not defer to the old pass: more=%t err=%v", more, err)
 	}
 	progress, err = replacement.Progress(ctx)
-	testkit.Requiref(t, !(err != nil || progress.Owner != committed.Owner || progress.Cursor != committed.Cursor ||
-		!progress.CompletedAt.Valid || !progress.CompletedAt.Time.Equal(committed.CompletedAt.Time) || progress.Updated != committed.Updated), "replacement changed the committed DNS pass while the old writer held the lock: %+v %v", progress, err)
+	testkit.Requiref(t, !(err != nil || progress.Owner != committed.Owner || progress.Cursor != committed.Cursor || !progress.CompletedAt.Valid || !progress.CompletedAt.Time.Equal(committed.CompletedAt.Time) || progress.Updated != committed.Updated), "replacement changed the committed DNS pass while the old writer held the lock: %+v %v", progress, err)
 	// Closing a pooled Conn alone would return the locked session to its
 	// pool. Terminate the simulated old process's connection explicitly.
 	var oldPID int
@@ -147,8 +130,7 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 		t.Fatalf("last page did not finish the sweep: more=%t err=%v", more, err)
 	}
 	progress, err = replacement.Progress(ctx)
-	testkit.Requiref(t, !(err != nil || progress.Owner != "worker" || progress.Cursor != "" || !progress.Updated.Valid ||
-		progress.Updated.Int64 != 0 || !progress.CompletedAt.Valid || !progress.CompletedAt.Time.After(committed.CompletedAt.Time)), "worker did not start its next traversal: %+v %v", progress, err)
+	testkit.Requiref(t, !(err != nil || progress.Owner != "worker" || progress.Cursor != "" || !progress.Updated.Valid || progress.Updated.Int64 != 0 || !progress.CompletedAt.Valid || !progress.CompletedAt.Time.After(committed.CompletedAt.Time)), "worker did not start its next traversal: %+v %v", progress, err)
 	after, err := api.GetDNSRecord(zone.ID, record.ID)
 	testkit.Requiref(t, !(err != nil || !after.UpdatedAt.Equal(observed.UpdatedAt)), "replacement replayed the committed page: %+v %v", after, err)
 }

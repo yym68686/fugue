@@ -81,9 +81,7 @@ func admissionTestScheduler(t *testing.T, resource string, recoverAfter int32) (
 		}
 	}))
 	t.Cleanup(server.Close)
-	s := &builderScheduler{client: &builderKubeClient{client: server.Client(), baseURL: server.URL, namespace: "fugue-system"},
-		policy: policy, profile: builderWorkloadProfileHeavy, candidateCount: 3,
-		selectionTimeout: time.Second, retryInterval: time.Millisecond, reservationLeaseDuration: 35 * time.Minute}
+	s := &builderScheduler{client: &builderKubeClient{client: server.Client(), baseURL: server.URL, namespace: "fugue-system"}, policy: policy, profile: builderWorkloadProfileHeavy, candidateCount: 3, selectionTimeout: time.Second, retryInterval: time.Millisecond, reservationLeaseDuration: 35 * time.Minute}
 	return s, &reads
 }
 
@@ -92,11 +90,7 @@ func admissionTestContext() context.Context {
 }
 
 func TestPlacementAfterOOMReportsActualConstraintAndRetryInputs(t *testing.T) {
-	for _, test := range []struct{ resource, cause string }{
-		{"cpu", "builder_cpu_unavailable"}, {"memory", "builder_memory_unavailable"},
-		{"storage", "builder_storage_unavailable"}, {"disabled", "placement_constraints_unsatisfied"},
-		{"summary", "evidence_unavailable"},
-	} {
+	for _, test := range []struct{ resource, cause string }{{"cpu", "builder_cpu_unavailable"}, {"memory", "builder_memory_unavailable"}, {"storage", "builder_storage_unavailable"}, {"disabled", "placement_constraints_unsatisfied"}, {"summary", "evidence_unavailable"}} {
 		t.Run(test.resource, func(t *testing.T) {
 			s, _ := admissionTestScheduler(t, test.resource, 0)
 			ctx := admissionTestContext()
@@ -119,9 +113,7 @@ func TestPlacementAfterOOMReportsActualConstraintAndRetryInputs(t *testing.T) {
 func TestPlacementAfterOOMWaitsForCapacityAndReservesEscalatedStorage(t *testing.T) {
 	s, reads := admissionTestScheduler(t, "cpu", 2)
 	placement, reservation, err := s.reservePlacement(admissionTestContext(), "build-a")
-	if err != nil || reservation == "" || reads.Load() < 4 {
-		t.Fatalf("did not wait and revalidate: %+v %s %v reads=%d", placement, reservation, err, reads.Load())
-	}
+	testkit.Requiref(t, !(err != nil || reservation == "" || reads.Load() < 4), "did not wait and revalidate: %+v %s %v reads=%d", placement, reservation, err, reads.Load())
 	testkit.Requiref(t, !(placement.AllocatedDemand.MemoryBytes <= 2<<30 || placement.AllocatedDemand.EphemeralBytes != 12<<30), "unsafe retry allocation: %+v", placement)
 }
 

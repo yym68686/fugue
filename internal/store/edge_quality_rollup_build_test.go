@@ -59,17 +59,7 @@ INSERT INTO fugue_edge_performance_samples (
 	if got := got[dimensionBucket][contract.EdgeQualityPercentileTTFB]; got != (contract.EdgeQualityPercentiles{P10: 444, P50: 444, P95: 444, P99: 444}) {
 		t.Fatalf("Postgres dimension expansion changed rollup key or percentile: %+v", got)
 	}
-	oldRollup := model.EdgeQualityRollup{
-		Window:           "5m",
-		WindowStartedAt:  now.Add(-5 * time.Minute),
-		WindowEndedAt:    now,
-		Hostname:         "service.example.test",
-		ClientScopeKind:  "global",
-		ClientScopeValue: "global",
-		EdgeGroupID:      "edge-group-a",
-		Score:            1,
-		UpdatedAt:        now,
-	}
+	oldRollup := model.EdgeQualityRollup{Window: "5m", WindowStartedAt: now.Add(-5 * time.Minute), WindowEndedAt: now, Hostname: "service.example.test", ClientScopeKind: "global", ClientScopeValue: "global", EdgeGroupID: "edge-group-a", Score: 1, UpdatedAt: now}
 	mustNoErr(t, session.Commit([]model.EdgeQualityRollup{oldRollup}, nil, map[string]time.Time{"5m": now}))
 	testkit.NoErr(t, testkit.Err(schemaDB.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollup_watermarks ADD CHECK (window_ended_at <= '2026-09-05T12:00:00Z')`)), "install test constraint for future watermarks")
 	failed := testkit.Must(stateStore.BeginEdgeQualityRollupBuild(ctx))(t)
@@ -97,9 +87,7 @@ func TestPostgresSchemaSeedsWatermarksFromExistingRollupLKG(t *testing.T) {
 			watermarkTable = index
 		case strings.Contains(statement, "INSERT INTO fugue_edge_quality_rollup_watermarks"):
 			watermarkSeed = index
-			testkit.Requiref(t, !(!strings.Contains(statement, "MAX(window_ended_at)") ||
-				!strings.Contains(statement, "WHERE NOT EXISTS (SELECT 1 FROM fugue_edge_quality_rollup_watermarks)") ||
-				!strings.Contains(statement, "ON CONFLICT (window_name) DO NOTHING")), "watermark seed must preserve existing values and initialize from rollup LKG: %s", statement)
+			testkit.Requiref(t, !(!strings.Contains(statement, "MAX(window_ended_at)") || !strings.Contains(statement, "WHERE NOT EXISTS (SELECT 1 FROM fugue_edge_quality_rollup_watermarks)") || !strings.Contains(statement, "ON CONFLICT (window_name) DO NOTHING")), "watermark seed must preserve existing values and initialize from rollup LKG: %s", statement)
 		}
 	}
 	testkit.Requiref(t, !(watermarkTable < 0 || watermarkSeed <= watermarkTable), "watermark schema ordering invalid: table=%d seed=%d", watermarkTable, watermarkSeed)

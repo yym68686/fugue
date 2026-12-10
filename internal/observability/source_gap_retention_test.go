@@ -34,9 +34,7 @@ func TestGapHistoryConcurrentProjection(t *testing.T) {
 func TestGapHistorySurvivesDetailTruncationAndSourceEviction(t *testing.T) {
 	p := NewPipeline(Config{}, nil)
 	now := time.Now().UTC()
-	p.observeLogSource(logSourceObservation{Identity: "gap-source", Node: "node-a", ObservedAt: now, Outcome: "queue_rejected",
-		Target:    logTargetObservation{PodPhase: "Failed", ContainerState: "terminated", StatusUnknown: true},
-		GapEvents: 1, GapReason: "rotation_boundary_missing", GapLowerBound: now.Add(-time.Minute), GapUpperBound: now})
+	p.observeLogSource(logSourceObservation{Identity: "gap-source", Node: "node-a", ObservedAt: now, Outcome: "queue_rejected", Target: logTargetObservation{PodPhase: "Failed", ContainerState: "terminated", StatusUnknown: true}, GapEvents: 1, GapReason: "rotation_boundary_missing", GapLowerBound: now.Add(-time.Minute), GapUpperBound: now})
 	for i := range 2100 {
 		p.observeLogSource(logSourceObservation{Identity: fmt.Sprintf("pending-%04d", i), ObservedAt: now.Add(time.Second), PendingAt: now, Outcome: "cycle_budget"})
 	}

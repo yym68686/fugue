@@ -32,9 +32,7 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 	app, err := s.CreateApp(tenant, project.ID, "catalog", "", model.AppSpec{
 		Image: "registry.invalid/catalog:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080},
 		Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}, Env: map[string]string{"CATALOG_KEY": "kept"},
-		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO,
-			StorageClassName: model.AppStorageClassFugueLocalRWO, StorageSize: "1Gi", ClaimName: "catalog-data",
-			Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/catalog.conf", Mode: 0o400, SeedContent: "keep-on-volume"}, {Kind: "directory", Path: "/data", Mode: 0o755}}},
+		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, StorageSize: "1Gi", ClaimName: "catalog-data", Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/catalog.conf", Mode: 0o400, SeedContent: "keep-on-volume"}, {Kind: "directory", Path: "/data", Mode: 0o755}}},
 	})
 	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)

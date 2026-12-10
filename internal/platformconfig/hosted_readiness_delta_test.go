@@ -60,8 +60,7 @@ func TestHostedReadinessDeltaIsolatesSharedRequirements(t *testing.T) {
 	backView, _, e := ComposeHostedReadinessRequirements(h, overlay, base, policy, after, before)
 	testkit.Require(t, !(e != nil || len(backView.Probes) != len(base.Probes)), "cannot restore original requirements", e)
 	for i, rec := range base.Records {
-		testkit.Require(t, !(!reflect.DeepEqual(rec.Targets[0].ProbeIDs, backView.Records[i].Targets[0].ProbeIDs) &&
-			!slices.Equal(slices.Sorted(slices.Values(rec.Targets[0].ProbeIDs)), slices.Sorted(slices.Values(backView.Records[i].Targets[0].ProbeIDs)))), "restored a different dependency set")
+		testkit.Require(t, !(!reflect.DeepEqual(rec.Targets[0].ProbeIDs, backView.Records[i].Targets[0].ProbeIDs) && !slices.Equal(slices.Sorted(slices.Values(rec.Targets[0].ProbeIDs)), slices.Sorted(slices.Values(backView.Records[i].Targets[0].ProbeIDs)))), "restored a different dependency set")
 	}
 	overlay.Records[2].Targets[0].ProbeIDs[0] = "changed in caller"
 	testkit.Require(t, !(base.Records[2].Targets[0].ProbeIDs[0] == "changed in caller" || want.Records[2].Targets[0].ProbeIDs[0] == "changed in caller"), "overlay aliases immutable source storage")

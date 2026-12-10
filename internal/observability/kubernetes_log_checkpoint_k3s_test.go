@@ -178,8 +178,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			live, err := api.Get(ctx, source.name, metav1.GetOptions{})
 			mustNoErr(t, err)
 			got, err := source.readCommittedCheckpoint(live)
-			testkit.Requiref(t, !(err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time ||
-				got.Sources[otherKey].Time != parentState.Sources[otherKey].Time), "handback did not preserve both collectors' final progress: %v", err)
+			testkit.Requiref(t, !(err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time || got.Sources[otherKey].Time != parentState.Sources[otherKey].Time), "handback did not preserve both collectors' final progress: %v", err)
 			if _, acquired, err := receiver.acquire(ctx, now); acquired || !errors.Is(err, errLogCheckpointOwnership) {
 				t.Fatalf("the retired receiver could reacquire after handback: %v", err)
 			}

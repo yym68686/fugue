@@ -14,12 +14,7 @@ import (
 func TestWalkEdgePerformanceSamplesPreservesRowsAndStopsOnError(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	samples := []model.EdgePerformanceSample{
-		{ID: "b", Hostname: "one.example.test", EdgeID: "a", EdgeGroupID: "a", SampledAt: now, SampleCount: 3, TTFBMS: 42, ClientTCPRTTMS: 7.5},
-		{ID: "a", Hostname: "one.example.test", EdgeID: "b", EdgeGroupID: "a", SampledAt: now, SampleCount: 2},
-		{ID: "old", Hostname: "one.example.test", EdgeGroupID: "a", SampledAt: now.Add(-time.Hour)},
-		{ID: "future", Hostname: "two.example.test", EdgeGroupID: "a", SampledAt: now.Add(time.Hour)},
-	}
+	samples := []model.EdgePerformanceSample{{ID: "b", Hostname: "one.example.test", EdgeID: "a", EdgeGroupID: "a", SampledAt: now, SampleCount: 3, TTFBMS: 42, ClientTCPRTTMS: 7.5}, {ID: "a", Hostname: "one.example.test", EdgeID: "b", EdgeGroupID: "a", SampledAt: now, SampleCount: 2}, {ID: "old", Hostname: "one.example.test", EdgeGroupID: "a", SampledAt: now.Add(-time.Hour)}, {ID: "future", Hostname: "two.example.test", EdgeGroupID: "a", SampledAt: now.Add(time.Hour)}}
 	mustNoErr(t, s.RecordEdgePerformanceSamples(samples, time.Time{}))
 	for _, host := range []string{"", "One.Example.Test."} {
 		want, err := s.ListEdgePerformanceSamples(host, now)

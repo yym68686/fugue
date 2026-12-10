@@ -23,14 +23,12 @@ func TestArtifactPrunerDefersDuringNodeWorkerHandoff(t *testing.T) {
 	j := nodeWorkerFenceFixture(t)
 	now := j.CreatedAt.Add(time.Minute)
 	raw, _ := json.Marshal(j)
-	claim := retentionConfigMap(FrontRepairFenceName(j.Recipient.Group), now, authorityLabels(j.Recipient.Group),
-		map[string]string{"fugue.pro/authority-kind": nodeWorkerJournalKind}, map[string]string{"journal.json": string(raw)}, true)
+	claim := retentionConfigMap(FrontRepairFenceName(j.Recipient.Group), now, authorityLabels(j.Recipient.Group), map[string]string{"fugue.pro/authority-kind": nodeWorkerJournalKind}, map[string]string{"journal.json": string(raw)}, true)
 	objects := []runtime.Object{claim}
 	for i := 0; i < 9; i++ {
 		route := sealedRouteRecord(t, j.Recipient.Group, int64(i+1))
 		record, _ := declarativerelease.CanonicalJSON(route)
-		objects = append(objects, retentionConfigMap(routeBundleRecordName(route.GroupID, route.RecordDigest), now.Add(-48*time.Hour),
-			authorityLabels(route.GroupID), map[string]string{"fugue.pro/authority-kind": "route-bundle"}, map[string]string{"record.json": string(record)}, true))
+		objects = append(objects, retentionConfigMap(routeBundleRecordName(route.GroupID, route.RecordDigest), now.Add(-48*time.Hour), authorityLabels(route.GroupID), map[string]string{"fugue.pro/authority-kind": "route-bundle"}, map[string]string{"record.json": string(record)}, true))
 	}
 	client := fake.NewSimpleClientset(objects...)
 	pruner, err := NewArtifactPruner(client, ns, ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 2})
@@ -76,20 +74,12 @@ func TestArtifactPrunerKeepsMonitorReferencedByRetainedGuardianRecord(t *testing
 		name := monitorRecordNameFromDigest(key.Component, monitor.RecordDigest)
 		monitorNames = append(monitorNames, name)
 		monitorRecords = append(monitorRecords, monitor)
-		objects = append(objects, retentionConfigMap(name, now.Add(time.Duration(index-48)*time.Hour), map[string]string{
-			"app.kubernetes.io/managed-by": "fugue-declarative-release",
-			"fugue.pro/component":          key.Component,
-			"fugue.pro/config-sha":         monitor.ConfigSHA,
-		}, nil, data, true))
+		objects = append(objects, retentionConfigMap(name, now.Add(time.Duration(index-48)*time.Hour), map[string]string{"app.kubernetes.io/managed-by": "fugue-declarative-release", "fugue.pro/component": key.Component, "fugue.pro/config-sha": monitor.ConfigSHA}, nil, data, true))
 	}
 	state, _, err := declarativerelease.NewMonitorState(monitorRecords[9], declarativerelease.MonitorState{}, true, "", now)
 	mustNoErr(t, err)
 	stateRaw, _ := declarativerelease.CanonicalJSON(state)
-	objects = append(objects, retentionConfigMap("fugue-release-monitor-"+key.Component, now, map[string]string{
-		"app.kubernetes.io/managed-by": "fugue-declarative-release",
-		"fugue.pro/component":          key.Component,
-		"fugue.pro/config-sha":         state.ConfigSHA,
-	}, nil, map[string]string{"recordName": monitorNames[9], "state.json": string(stateRaw)}, false))
+	objects = append(objects, retentionConfigMap("fugue-release-monitor-"+key.Component, now, map[string]string{"app.kubernetes.io/managed-by": "fugue-declarative-release", "fugue.pro/component": key.Component, "fugue.pro/config-sha": state.ConfigSHA}, nil, map[string]string{"recordName": monitorNames[9], "state.json": string(stateRaw)}, false))
 	guardian, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
 	mustNoErr(t, err)
 	guardianRaw, _ := declarativerelease.CanonicalJSON(guardian)
@@ -141,11 +131,7 @@ func retentionConfigMap(name string, created time.Time, baseLabels, extraLabels,
 		labels[key] = value
 	}
 	value := immutable
-	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "fugue-system", UID: types.UID("uid-" + name), ResourceVersion: fmt.Sprintf("%d", created.Unix()), CreationTimestamp: metav1.NewTime(created), Labels: labels},
-		Immutable:  &value,
-		Data:       data,
-	}
+	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "fugue-system", UID: types.UID("uid-" + name), ResourceVersion: fmt.Sprintf("%d", created.Unix()), CreationTimestamp: metav1.NewTime(created), Labels: labels}, Immutable: &value, Data: data}
 }
 
 func TestArtifactRetentionReferenceClosureIsOrderIndependent(t *testing.T) {

@@ -10,23 +10,7 @@ import (
 func TestZeroDowntimePolicyNeverRendersRecreateForDurableService(t *testing.T) {
 	for _, mode := range []string{model.AppZeroDowntimeModeDrainOnly, model.AppZeroDowntimeModeSafe} {
 		t.Run(mode, func(t *testing.T) {
-			app := model.App{
-				ID:       "app_demo",
-				TenantID: "tenant_demo",
-				Name:     "demo",
-				Spec: model.AppSpec{
-					Image:      "ghcr.io/example/demo:latest",
-					Ports:      []int{8080},
-					Replicas:   1,
-					RuntimeID:  "runtime_demo",
-					Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: mode}},
-					PersistentStorage: &model.AppPersistentStorageSpec{
-						Mode:             model.AppPersistentStorageModeMovableRWO,
-						StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
-						Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-					},
-				},
-			}
+			app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: mode}}, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueWorkspaceRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}}
 			deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
 			spec := deployment["spec"].(map[string]any)
 			strategy := spec["strategy"].(map[string]any)
@@ -46,23 +30,7 @@ func TestZeroDowntimePolicyNeverRendersRecreateForDurableService(t *testing.T) {
 }
 
 func TestEnvironmentRolloutIntentHasPreciseReason(t *testing.T) {
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:         "ghcr.io/example/demo:latest",
-			Ports:         []int{8080},
-			Replicas:      1,
-			RuntimeID:     "runtime_demo",
-			RolloutIntent: model.AppRolloutIntentOnlineEnvironmentUpdate,
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueLocalRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			},
-		},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", RolloutIntent: model.AppRolloutIntentOnlineEnvironmentUpdate, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}}
 	deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
 	if got := annotations["fugue.io/rollout-reason"]; got != "environment-only" {

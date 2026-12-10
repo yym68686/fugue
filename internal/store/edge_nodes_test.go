@@ -27,8 +27,7 @@ func TestEdgeNodeControlProjectsOnlyTheSelectedNodeToInstances(t *testing.T) {
 	for _, instance := range instances {
 		switch instance.EdgeID {
 		case selected.EdgeID:
-			testkit.Checkf(t, !(!instance.Node.Draining || instance.Node.CanaryState != model.EdgeCanaryStateDrained ||
-				instance.EffectiveHealthy || instance.ConsecutiveHealthy != 0), "selected instance did not receive the control patch: %+v", instance)
+			testkit.Checkf(t, !(!instance.Node.Draining || instance.Node.CanaryState != model.EdgeCanaryStateDrained || instance.EffectiveHealthy || instance.ConsecutiveHealthy != 0), "selected instance did not receive the control patch: %+v", instance)
 		case unrelated.EdgeID:
 			testkit.Checkf(t, !(instance.Node.Draining || !instance.EffectiveHealthy), "the control patch changed an unrelated instance: %+v", instance)
 		default:
@@ -50,29 +49,9 @@ func TestEdgeGroupExistsDoesNotRequireEdgeNodeInventory(t *testing.T) {
 func TestEdgeNodeControlStateSurvivesHeartbeat(t *testing.T) {
 	t.Parallel()
 	s := newStoreTestDatabase(t, "")
-	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{
-		ID:              "edge-jp-1",
-		EdgeGroupID:     "edge-group-country-jp",
-		WorkloadMode:    model.EdgeWorkloadModeDynamic,
-		CanaryState:     model.EdgeCanaryStateJoined,
-		PublicIPv4:      "203.0.113.44",
-		Status:          model.EdgeHealthHealthy,
-		Healthy:         true,
-		CaddyRouteCount: 1,
-		TLSStatus:       model.EdgeTLSStatusReady,
-	})), "create dynamic edge heartbeat")
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-jp-1", EdgeGroupID: "edge-group-country-jp", WorkloadMode: model.EdgeWorkloadModeDynamic, CanaryState: model.EdgeCanaryStateJoined, PublicIPv4: "203.0.113.44", Status: model.EdgeHealthHealthy, Healthy: true, CaddyRouteCount: 1, TLSStatus: model.EdgeTLSStatusReady})), "create dynamic edge heartbeat")
 	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeNodeControlState("edge-jp-1", model.EdgeNode{Draining: true, CanaryState: model.EdgeCanaryStateDrained})), "drain dynamic edge")
-	heartbeat, _ := testkit.Must2(s.UpdateEdgeHeartbeat(model.EdgeNode{
-		ID:              "edge-jp-1",
-		EdgeGroupID:     "edge-group-country-jp",
-		WorkloadMode:    model.EdgeWorkloadModeDynamic,
-		PublicIPv4:      "203.0.113.44",
-		Status:          model.EdgeHealthHealthy,
-		Healthy:         true,
-		Draining:        false,
-		CaddyRouteCount: 1,
-		TLSStatus:       model.EdgeTLSStatusReady,
-	}))(t)
+	heartbeat, _ := testkit.Must2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-jp-1", EdgeGroupID: "edge-group-country-jp", WorkloadMode: model.EdgeWorkloadModeDynamic, PublicIPv4: "203.0.113.44", Status: model.EdgeHealthHealthy, Healthy: true, Draining: false, CaddyRouteCount: 1, TLSStatus: model.EdgeTLSStatusReady}))(t)
 	testkit.Requiref(t, !(!heartbeat.Draining || heartbeat.CanaryState != model.EdgeCanaryStateDrained), "expected control-plane drain to survive heartbeat, got %+v", heartbeat)
 	undrained, _ := testkit.Must2(s.UpdateEdgeNodeControlState("edge-jp-1", model.EdgeNode{Draining: false, CanaryState: model.EdgeCanaryStateCanary, CanaryWeight: 1}))(t)
 	testkit.Requiref(t, !(undrained.Draining || undrained.CanaryState != model.EdgeCanaryStateCanary || undrained.CanaryWeight != 1), "expected explicit undrain to restore canary, got %+v", undrained)
@@ -81,17 +60,7 @@ func TestEdgeNodeControlStateSurvivesHeartbeat(t *testing.T) {
 func TestEdgeNodePassingProbeClearsPreviousError(t *testing.T) {
 	t.Parallel()
 	s := newStoreTestDatabase(t, "")
-	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{
-		ID:                   "edge-jp-1",
-		EdgeGroupID:          "edge-group-country-jp",
-		WorkloadMode:         model.EdgeWorkloadModeDynamic,
-		Status:               model.EdgeHealthHealthy,
-		Healthy:              true,
-		CaddyRouteCount:      1,
-		TLSStatus:            model.EdgeTLSStatusReady,
-		PublicProbeStatus:    model.EdgePublicProbeStatusFailing,
-		PublicProbeLastError: "tls443=remote error",
-	})), "create dynamic edge heartbeat")
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-jp-1", EdgeGroupID: "edge-group-country-jp", WorkloadMode: model.EdgeWorkloadModeDynamic, Status: model.EdgeHealthHealthy, Healthy: true, CaddyRouteCount: 1, TLSStatus: model.EdgeTLSStatusReady, PublicProbeStatus: model.EdgePublicProbeStatusFailing, PublicProbeLastError: "tls443=remote error"})), "create dynamic edge heartbeat")
 	updated, _ := testkit.Must2(s.UpdateEdgeNodeControlState("edge-jp-1", model.EdgeNode{PublicProbeStatus: model.EdgePublicProbeStatusPassing}))(t)
 	testkit.Requiref(t, !(updated.PublicProbeStatus != model.EdgePublicProbeStatusPassing || updated.PublicProbeLastError != ""), "expected passing probe to clear stale error, got %+v", updated)
 }

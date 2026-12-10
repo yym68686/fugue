@@ -96,22 +96,13 @@ func newFixture(t *testing.T, dns bool) *fixture {
 		container, manager = "dns-server", servingidentity.DNSTransportManager
 		ports = []corev1.ServicePort{{Name: "dns-udp", Port: 53, TargetPort: intstr.FromInt32(53), Protocol: corev1.ProtocolUDP}, {Name: "dns-tcp", Port: 53, TargetPort: intstr.FromInt32(53), Protocol: corev1.ProtocolTCP}}
 	}
-	svc := corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "public", Namespace: namespace, UID: "service-uid", ResourceVersion: "11",
-		Labels: map[string]string{"app.kubernetes.io/managed-by": manager}, Annotations: map[string]string{"transport.fugue.dev/generation": "1"}},
-		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal, ExternalIPs: []string{publicIP}, Selector: labels, Ports: ports}}
+	svc := corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "public", Namespace: namespace, UID: "service-uid", ResourceVersion: "11", Labels: map[string]string{"app.kubernetes.io/managed-by": manager}, Annotations: map[string]string{"transport.fugue.dev/generation": "1"}}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal, ExternalIPs: []string{publicIP}, Selector: labels, Ports: ports}}
 	image := "ghcr.io/example/backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "backend", Namespace: namespace, UID: "pod-uid", ResourceVersion: "12", Labels: map[string]string{"app": "backend", "fugue.io/edge-group-id": "group-a"}},
-		Spec: corev1.PodSpec{NodeName: nodeName, ServiceAccountName: "backend-account", Containers: []corev1.Container{{Name: container,
-			Command: []string{"/usr/local/bin/fugue-edge-front"}, Image: image,
-			Ports: []corev1.ContainerPort{{Name: observationdiagnostics.PortName, ContainerPort: 19443, Protocol: corev1.ProtocolTCP}, {Name: "health", ContainerPort: 8080, Protocol: corev1.ProtocolTCP}}}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: address, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-			ContainerStatuses: []corev1.ContainerStatus{{Name: container, Ready: true, ImageID: image, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-time.Minute))}}}}}}
-	slice := discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "public-ipv4", Namespace: namespace, UID: "slice-uid", ResourceVersion: "13",
-		Labels:          map[string]string{discoveryv1.LabelServiceName: svc.Name},
-		OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: svc.Name, UID: svc.UID, Controller: ptr.To(true)}}},
-		AddressType: discoveryv1.AddressTypeIPv4, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{address}, NodeName: ptr.To(nodeName),
-			TargetRef:  &corev1.ObjectReference{Kind: "Pod", Namespace: namespace, Name: pod.Name, UID: pod.UID},
-			Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)}}}}
+		Spec:   corev1.PodSpec{NodeName: nodeName, ServiceAccountName: "backend-account", Containers: []corev1.Container{{Name: container, Command: []string{"/usr/local/bin/fugue-edge-front"}, Image: image, Ports: []corev1.ContainerPort{{Name: observationdiagnostics.PortName, ContainerPort: 19443, Protocol: corev1.ProtocolTCP}, {Name: "health", ContainerPort: 8080, Protocol: corev1.ProtocolTCP}}}}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: address, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: container, Ready: true, ImageID: image, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-time.Minute))}}}}}}
+	slice := discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "public-ipv4", Namespace: namespace, UID: "slice-uid", ResourceVersion: "13", Labels: map[string]string{discoveryv1.LabelServiceName: svc.Name}, OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: svc.Name, UID: svc.UID, Controller: ptr.To(true)}}},
+		AddressType: discoveryv1.AddressTypeIPv4, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{address}, NodeName: ptr.To(nodeName), TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: namespace, Name: pod.Name, UID: pod.UID}, Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)}}}}
 	var projected []map[string]any
 	for _, port := range ports {
 		projected = append(projected, map[string]any{"name": port.Name, "protocol": port.Protocol, "port": port.Port, "targetPort": port.TargetPort.IntVal})
@@ -191,9 +182,7 @@ func TestReadFrontBindsToTheSelectedServingPod(t *testing.T) {
 				return nil
 			}})
 			got, err := r.ReadFront(t.Context(), model.EdgeNode{ID: nodeName, EdgeGroupID: "group-a", PublicIPv4: publicIP})
-			if !errors.Is(err, tt.want) || tt.before != nil && calls != 0 || tt.before == nil && calls != 1 {
-				t.Fatalf("read error = %v, calls = %d; want error %v", err, calls, tt.want)
-			}
+			testkit.Requiref(t, !(!errors.Is(err, tt.want) || tt.before != nil && calls != 0 || tt.before == nil && calls != 1), "read error = %v, calls = %d; want error %v", err, calls, tt.want)
 			testkit.Requiref(t, !(tt.want == nil && (got.Status != "ready" || got.Identity.Backend.PodUID != "pod-uid" || got.Identity.Backend.EndpointsDigest == "")), "missing bound result: %+v", got)
 		})
 	}
@@ -203,9 +192,7 @@ func dnsCandidate(now time.Time) evidence.DNSCandidate {
 	kind := model.PlatformArtifactKindDNSAnswerBundle
 	claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:" + namespace + ":backend-account:pod-uid", Component: model.PlatformConsumerComponentDNSServer, NodeID: nodeName, ScopeKey: "global", ArtifactKinds: []string{kind}}
 	id := claims.ConsumerID()
-	return evidence.DNSCandidate{Consumer: model.PlatformConsumerInstance{ConsumerID: id, CredentialID: claims.CredentialID, Component: claims.Component,
-		NodeID: nodeName, ScopeKey: claims.ScopeKey, SupportedKinds: claims.ArtifactKinds, IdentityVerified: true, LastHeartbeatAt: now, ExpectedConsumerSetID: "expected"},
-		Expected: &model.PlatformExpectedConsumerSet{ID: "expected", ArtifactKind: kind, Consumers: []model.PlatformExpectedConsumer{{ConsumerID: id, Component: claims.Component, NodeID: nodeName, ScopeKey: claims.ScopeKey, HeartbeatFreshnessSeconds: 60}}}}
+	return evidence.DNSCandidate{Consumer: model.PlatformConsumerInstance{ConsumerID: id, CredentialID: claims.CredentialID, Component: claims.Component, NodeID: nodeName, ScopeKey: claims.ScopeKey, SupportedKinds: claims.ArtifactKinds, IdentityVerified: true, LastHeartbeatAt: now, ExpectedConsumerSetID: "expected"}, Expected: &model.PlatformExpectedConsumerSet{ID: "expected", ArtifactKind: kind, Consumers: []model.PlatformExpectedConsumer{{ConsumerID: id, Component: claims.Component, NodeID: nodeName, ScopeKey: claims.ScopeKey, HeartbeatFreshnessSeconds: 60}}}}
 }
 
 func TestReadDNSRequiresFreshConsumerAndStableServingMetadata(t *testing.T) {
@@ -249,11 +236,8 @@ func TestReadDNSRequiresFreshConsumerAndStableServingMetadata(t *testing.T) {
 				return nil
 			}})
 			got, err := r.ReadDNS(t.Context(), nodeName, candidates, now)
-			if !errors.Is(err, tt.want) || tt.before != nil && calls != 0 || tt.before == nil && calls != 1 {
-				t.Fatalf("read error = %v, calls = %d; want error %v", err, calls, tt.want)
-			}
-			testkit.Requiref(t, !(tt.want == nil && (got.Proof.Process != "process-1" || got.Proof.PodUID != "pod-uid" || got.Proof.ScopeKey != "global" ||
-				got.Proof.WireVerified || got.Proof.Verified)), "unearned wire evidence or missing identity: %+v", got.Proof)
+			testkit.Requiref(t, !(!errors.Is(err, tt.want) || tt.before != nil && calls != 0 || tt.before == nil && calls != 1), "read error = %v, calls = %d; want error %v", err, calls, tt.want)
+			testkit.Requiref(t, !(tt.want == nil && (got.Proof.Process != "process-1" || got.Proof.PodUID != "pod-uid" || got.Proof.ScopeKey != "global" || got.Proof.WireVerified || got.Proof.Verified)), "unearned wire evidence or missing identity: %+v", got.Proof)
 		})
 	}
 }

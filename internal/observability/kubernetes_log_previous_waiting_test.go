@@ -28,11 +28,7 @@ func TestKubernetesLogCollectionReadsPreviousWhileReplacementWaiting(t *testing.
 			ts := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
 			pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "retrying", Namespace: "ns", UID: "pod-uid"}}
 			container := corev1.Container{Name: "app"}
-			status := corev1.ContainerStatus{
-				Name: "app", RestartCount: 2,
-				State:                corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
-				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: "containerd://previous", ExitCode: 1, FinishedAt: metav1.NewTime(ts.Add(time.Second))}},
-			}
+			status := corev1.ContainerStatus{Name: "app", RestartCount: 2, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}, LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: "containerd://previous", ExitCode: 1, FinishedAt: metav1.NewTime(ts.Add(time.Second))}}}
 			if init {
 				pod.Spec.InitContainers = []corev1.Container{container}
 				pod.Status.InitContainerStatuses = []corev1.ContainerStatus{status}

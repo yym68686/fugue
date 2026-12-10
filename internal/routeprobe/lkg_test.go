@@ -16,10 +16,7 @@ func TestRetainedProofRequiresExplicitModeAndOriginalExpiredLease(t *testing.T) 
 	for _, scenario := range []string{"valid", "unsolicited", "missing original", "future original", "duplicate mode", "unknown mode", "application proof", "past offline deadline"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := http.Header{}
-			for k, v := range map[string]string{routeproof.NonceHeader: nonce, routeproof.DigestHeader: "sha256:" + strings.Repeat("a", 64),
-				routeproof.VersionHeader: "applied", routeproof.EdgeHeader: "edge-a", routeproof.GroupHeader: "group-a", "Cache-Control": "no-store",
-				routeproof.ModeHeader: routeproof.RetainedLKGMode, routeproof.BundleExpiryHeader: now.Add(-time.Minute).Format(time.RFC3339Nano),
-				routeproof.ExpiryHeader: now.Add(time.Hour).Format(time.RFC3339Nano)} {
+			for k, v := range map[string]string{routeproof.NonceHeader: nonce, routeproof.DigestHeader: "sha256:" + strings.Repeat("a", 64), routeproof.VersionHeader: "applied", routeproof.EdgeHeader: "edge-a", routeproof.GroupHeader: "group-a", "Cache-Control": "no-store", routeproof.ModeHeader: routeproof.RetainedLKGMode, routeproof.BundleExpiryHeader: now.Add(-time.Minute).Format(time.RFC3339Nano), routeproof.ExpiryHeader: now.Add(time.Hour).Format(time.RFC3339Nano)} {
 				h.Set(k, v)
 			}
 			switch scenario {

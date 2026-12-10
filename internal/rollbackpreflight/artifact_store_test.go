@@ -149,18 +149,10 @@ func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			artifact, content, snapshot := artifactStoreFixture(t, requirement, now, now.Add(time.Hour))
-			inventory := ArtifactStoreInventory{
-				Artifacts:    []model.PlatformArtifact{artifact},
-				Contents:     []model.PlatformArtifactContent{content},
-				LKGSnapshots: []model.PlatformLKGSnapshot{snapshot},
-				SourceID:     "platform-store-primary",
-				ObservedAt:   now,
-				ValidFor:     5 * time.Minute,
-			}
+			inventory := ArtifactStoreInventory{Artifacts: []model.PlatformArtifact{artifact}, Contents: []model.PlatformArtifactContent{content}, LKGSnapshots: []model.PlatformLKGSnapshot{snapshot}, SourceID: "platform-store-primary", ObservedAt: now, ValidFor: 5 * time.Minute}
 			test.mutate(&inventory, t)
 			observations := CollectArtifactStoreObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
-			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
-				!strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
+			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState || !strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
 			result := platformsafety.EvaluateRollbackAssetPreflight([]platformsafety.RollbackAssetRequirement{requirement}, Evidence(observations), now)
 			testkit.Requiref(t, !(result.Pass || len(result.Checks) != 1), "artifact store observation must fail closed: %+v", result)
 		})
@@ -180,21 +172,13 @@ func TestCollectArtifactStoreObservationsUsesNewestMatchingLKG(t *testing.T) {
 	var err error
 	older, err = platformsafety.SignPlatformLKGSnapshot(older, testKeyring())
 	testkit.NoErrf(t, err, "sign older LKG fixture: %v", err)
-	inventory := ArtifactStoreInventory{
-		Artifacts:    []model.PlatformArtifact{artifact},
-		Contents:     []model.PlatformArtifactContent{content},
-		LKGSnapshots: []model.PlatformLKGSnapshot{latest, older},
-		SourceID:     "platform-store-primary",
-		ObservedAt:   now,
-		ValidFor:     5 * time.Minute,
-	}
+	inventory := ArtifactStoreInventory{Artifacts: []model.PlatformArtifact{artifact}, Contents: []model.PlatformArtifactContent{content}, LKGSnapshots: []model.PlatformLKGSnapshot{latest, older}, SourceID: "platform-store-primary", ObservedAt: now, ValidFor: 5 * time.Minute}
 	observations := CollectArtifactStoreObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "newest fresh LKG must supersede older expired history: %+v", observations)
 	latest.SnapshotProvenance.Signature = "invalid"
 	inventory.LKGSnapshots = []model.PlatformLKGSnapshot{older, latest}
 	observations = CollectArtifactStoreObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
-	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStateFail ||
-		!strings.Contains(observations[0].Detail, platformsafety.InvariantLKGSignature)), "latest corrupt LKG must not be hidden by older history: %+v", observations)
+	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStateFail || !strings.Contains(observations[0].Detail, platformsafety.InvariantLKGSignature)), "latest corrupt LKG must not be hidden by older history: %+v", observations)
 }
 
 func artifactStoreFixture(
@@ -205,20 +189,7 @@ func artifactStoreFixture(
 ) (model.PlatformArtifact, model.PlatformArtifactContent, model.PlatformLKGSnapshot) {
 	t.Helper()
 	contentMap := map[string]any{"generation": requirement.Identity, "kind": requirement.Kind}
-	artifact := model.PlatformArtifact{
-		ID:                 "artifact-" + requirement.Identity,
-		ArtifactKind:       requirement.Kind,
-		Scope:              model.PlatformArtifactScope{ScopeType: "test", Key: requirement.ScopeKey},
-		ScopeKey:           requirement.ScopeKey,
-		SchemaVersion:      model.PlatformArtifactSchemaVersionV1,
-		Generation:         requirement.Identity,
-		GenerationSequence: 7,
-		Status:             model.PlatformArtifactStatusValidated,
-		Content:            contentMap,
-		Metadata:           map[string]string{},
-		CreatedAt:          now.Add(-2 * time.Minute),
-		UpdatedAt:          now.Add(-2 * time.Minute),
-	}
+	artifact := model.PlatformArtifact{ID: "artifact-" + requirement.Identity, ArtifactKind: requirement.Kind, Scope: model.PlatformArtifactScope{ScopeType: "test", Key: requirement.ScopeKey}, ScopeKey: requirement.ScopeKey, SchemaVersion: model.PlatformArtifactSchemaVersionV1, Generation: requirement.Identity, GenerationSequence: 7, Status: model.PlatformArtifactStatusValidated, Content: contentMap, Metadata: map[string]string{}, CreatedAt: now.Add(-2 * time.Minute), UpdatedAt: now.Add(-2 * time.Minute)}
 	artifact.ContentHash = contentHash(artifact.Content)
 	var err error
 	artifact, err = platformsafety.SignPlatformArtifact(artifact, testKeyring())
@@ -226,23 +197,7 @@ func artifactStoreFixture(
 	raw, err := json.Marshal(artifact.Content)
 	testkit.NoErrf(t, err, "marshal rollback artifact fixture: %v", err)
 	content := model.PlatformArtifactContent{ContentHash: artifact.ContentHash, Content: artifact.Content, SizeBytes: int64(len(raw)), CreatedAt: artifact.CreatedAt, UpdatedAt: artifact.UpdatedAt}
-	snapshot, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
-		ID:                       "lkg-" + requirement.Identity,
-		ArtifactID:               artifact.ID,
-		ArtifactKind:             artifact.ArtifactKind,
-		Scope:                    artifact.Scope,
-		ScopeKey:                 artifact.ScopeKey,
-		SchemaVersion:            artifact.SchemaVersion,
-		Generation:               artifact.Generation,
-		GenerationSequence:       artifact.GenerationSequence,
-		ContentHash:              artifact.ContentHash,
-		ArtifactProvenance:       artifact.Provenance,
-		VerifiedByReleaseID:      "release-" + requirement.Identity,
-		VerificationEvidenceHash: "sha256:" + strings.Repeat("c", 64),
-		ExpiresAt:                expiresAt,
-		CreatedAt:                now.Add(-time.Minute),
-		UpdatedAt:                now.Add(-time.Minute),
-	}, testKeyring())
+	snapshot, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "lkg-" + requirement.Identity, ArtifactID: artifact.ID, ArtifactKind: artifact.ArtifactKind, Scope: artifact.Scope, ScopeKey: artifact.ScopeKey, SchemaVersion: artifact.SchemaVersion, Generation: artifact.Generation, GenerationSequence: artifact.GenerationSequence, ContentHash: artifact.ContentHash, ArtifactProvenance: artifact.Provenance, VerifiedByReleaseID: "release-" + requirement.Identity, VerificationEvidenceHash: "sha256:" + strings.Repeat("c", 64), ExpiresAt: expiresAt, CreatedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute)}, testKeyring())
 	testkit.NoErrf(t, err, "sign rollback LKG fixture: %v", err)
 	return artifact, content, snapshot
 }
@@ -258,16 +213,7 @@ func requirementsForTest() []platformsafety.RollbackAssetRequirement {
 }
 
 func passingImageEvidence(requirement platformsafety.RollbackAssetRequirement, now time.Time) platformsafety.RollbackAssetEvidence {
-	return platformsafety.RollbackAssetEvidence{
-		Kind:       requirement.Kind,
-		ScopeKey:   requirement.ScopeKey,
-		Reference:  requirement.Reference,
-		Identity:   requirement.Identity,
-		State:      model.InvariantEvidenceStatePass,
-		SourceID:   "registry-verifier",
-		ObservedAt: now.Add(-time.Minute),
-		ExpiresAt:  now.Add(5 * time.Minute),
-	}
+	return platformsafety.RollbackAssetEvidence{Kind: requirement.Kind, ScopeKey: requirement.ScopeKey, Reference: requirement.Reference, Identity: requirement.Identity, State: model.InvariantEvidenceStatePass, SourceID: "registry-verifier", ObservedAt: now.Add(-time.Minute), ExpiresAt: now.Add(5 * time.Minute)}
 }
 
 func testKeyring() bundleauth.Keyring {

@@ -41,10 +41,7 @@ func TestCompilerInputSharedSchemaCompatibilityAndFences(t *testing.T) {
 	if err = db.QueryRow(`SELECT convalidated FROM pg_constraint WHERE conrelid='fugue_platform_input_manifests'::regclass AND conname='fugue_platform_input_manifests_format_check'`).Scan(&valid); err != nil || !valid {
 		t.Fatal("format constraint not validated", err)
 	}
-	for i, ddl := range []string{
-		`CREATE TABLE fugue_platform_input_shared_refs(content_hash text,pack_id bigint)`,
-		`CREATE TABLE fugue_platform_input_shared_refs(content_hash text,pack_id text)`,
-	} {
+	for i, ddl := range []string{`CREATE TABLE fugue_platform_input_shared_refs(content_hash text,pack_id bigint)`, `CREATE TABLE fugue_platform_input_shared_refs(content_hash text,pack_id text)`} {
 		// Isolated disposable schemas keep malformed-schema testing off the
 		// shared test tables. Names contain only our generated numeric suffix.
 		schema := fmt.Sprintf("shared_schema_test_%d_%d", time.Now().UnixNano(), i)

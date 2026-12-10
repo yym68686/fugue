@@ -292,9 +292,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	reopened := New(databaseURL)
 	mustNoErr(t, reopened.Init())
 	crashState, _ := reopened.GetEdgeActivationState()
-	if crashState.Remediation == nil || crashState.Remediation.Phase != model.EdgeRemediationPhasePrepared || crashState.Remediation.Nonce != prepare.Nonce {
-		t.Fatalf("prepared action did not survive reopen: %+v", crashState.Remediation)
-	}
+	testkit.Requiref(t, !(crashState.Remediation == nil || crashState.Remediation.Phase != model.EdgeRemediationPhasePrepared || crashState.Remediation.Nonce != prepare.Nonce), "prepared action did not survive reopen: %+v", crashState.Remediation)
 	commit := edgeRemediationTestAdvance(prepared, prepared.Remediation.Sequence, model.EdgeRemediationPhaseCommitted, target)
 	commit.ReleaseFence = prepared.Remediation.ReleaseFence
 	commit.Nonce = prepared.Remediation.Nonce
@@ -345,9 +343,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	finalReopen := New(databaseURL)
 	mustNoErr(t, finalReopen.Init())
 	final, _ := finalReopen.GetEdgeActivationState()
-	if final.Remediation == nil || final.Remediation.Phase != model.EdgeRemediationPhaseRollbackPending || final.Remediation.Sequence != 2 {
-		t.Fatalf("rollback-pending action did not survive reopen: %+v", final.Remediation)
-	}
+	testkit.Requiref(t, !(final.Remediation == nil || final.Remediation.Phase != model.EdgeRemediationPhaseRollbackPending || final.Remediation.Sequence != 2), "rollback-pending action did not survive reopen: %+v", final.Remediation)
 }
 
 func resetPostgresEdgeActivationTestState(t *testing.T, s *Store, groupID string) {

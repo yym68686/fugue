@@ -10,10 +10,7 @@ import (
 
 func physicalPolicyFixture() DNSQueryPolicy {
 	return DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120,
-		PhysicalRoutes: []PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: model.PhysicalEdgeQualityPolicy{
-			Version: model.PhysicalNetworkPolicyVersion, MaximumNodeUtilization: 0.85, WindowSeconds: 1800, BucketSeconds: 300, RequiredBuckets: 3, MinimumRecords: 3,
-			CooldownSeconds: 900, EvidenceMaxAgeSeconds: 600, AdvantageMS: 20, AdvantageRatio: 0.15, UnknownCostMS: 30, UncertaintyMS: 5, FailureCostMS: 1000,
-			CapacityCostMS: 200, ThroughputCostMS: 100, ThroughputTargetBPS: 1048576, ProbeIntervalSeconds: 300, ProbeBudgetPerInterval: 1}}}}
+		PhysicalRoutes: []PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: model.PhysicalEdgeQualityPolicy{Version: model.PhysicalNetworkPolicyVersion, MaximumNodeUtilization: 0.85, WindowSeconds: 1800, BucketSeconds: 300, RequiredBuckets: 3, MinimumRecords: 3, CooldownSeconds: 900, EvidenceMaxAgeSeconds: 600, AdvantageMS: 20, AdvantageRatio: 0.15, UnknownCostMS: 30, UncertaintyMS: 5, FailureCostMS: 1000, CapacityCostMS: 200, ThroughputCostMS: 100, ThroughputTargetBPS: 1048576, ProbeIntervalSeconds: 300, ProbeBudgetPerInterval: 1}}}}
 }
 
 func TestPhysicalDNSQueryPolicyRequiresCompleteExplicitOptIn(t *testing.T) {

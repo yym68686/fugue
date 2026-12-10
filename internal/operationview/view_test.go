@@ -49,15 +49,7 @@ func (r *representativeReads) ListOperationSummariesFiltered(_ string, _ bool, f
 
 func TestProjectAuthorizationIsBoundToBothOperationAndApp(t *testing.T) {
 	principal := model.Principal{TenantID: "tenant", ProjectID: "project"}
-	reads := &representativeReads{
-		operations: map[string]model.Operation{
-			"visible":   {ID: "visible", TenantID: "tenant", AppID: "visible"},
-			"foreign":   {ID: "foreign", TenantID: "foreign", AppID: "visible"},
-			"confused":  {ID: "confused", TenantID: "tenant", AppID: "foreign"},
-			"unrelated": {ID: "unrelated", TenantID: "tenant", AppID: "unrelated"},
-		},
-		apps: map[string]model.App{"visible": {ID: "visible", TenantID: "tenant", ProjectID: "project"}, "foreign": {ID: "foreign", TenantID: "foreign", ProjectID: "project"}, "unrelated": {ID: "unrelated", TenantID: "tenant", ProjectID: "other"}},
-	}
+	reads := &representativeReads{operations: map[string]model.Operation{"visible": {ID: "visible", TenantID: "tenant", AppID: "visible"}, "foreign": {ID: "foreign", TenantID: "foreign", AppID: "visible"}, "confused": {ID: "confused", TenantID: "tenant", AppID: "foreign"}, "unrelated": {ID: "unrelated", TenantID: "tenant", AppID: "unrelated"}}, apps: map[string]model.App{"visible": {ID: "visible", TenantID: "tenant", ProjectID: "project"}, "foreign": {ID: "foreign", TenantID: "foreign", ProjectID: "project"}, "unrelated": {ID: "unrelated", TenantID: "tenant", ProjectID: "other"}}}
 	if op, err := LoadAuthorized(reads, principal, " visible "); err != nil || op.ID != "visible" {
 		t.Fatalf("op=%v err=%v", op, err)
 	}
@@ -80,16 +72,8 @@ func TestProjectAuthorizationIsBoundToBothOperationAndApp(t *testing.T) {
 func TestProjectionNeverLinksADifferentTenantOrApp(t *testing.T) {
 	op := model.Operation{ID: "parent", AppID: "app", TenantID: "tenant", Type: model.OperationTypeImport, Status: model.OperationStatusCompleted}
 	read := &representativeReads{
-		operations: map[string]model.Operation{
-			"foreign":   {TenantID: "foreign", AppID: op.AppID, Type: model.OperationTypeDeploy},
-			"unrelated": {TenantID: op.TenantID, AppID: "different", Type: model.OperationTypeDeploy},
-			"related":   {TenantID: op.TenantID, AppID: op.AppID, Type: model.OperationTypeDeploy},
-		},
-		evidence: []model.OperationEvidence{
-			{OperationID: op.ID, Payload: map[string]any{"queued_deploy_operation_id": "foreign"}},
-			{OperationID: op.ID, Payload: map[string]any{"queued_deploy_operation_id": "unrelated"}},
-			{OperationID: op.ID, Payload: map[string]any{"queued_deploy_operation_id": "related"}},
-		},
+		operations: map[string]model.Operation{"foreign": {TenantID: "foreign", AppID: op.AppID, Type: model.OperationTypeDeploy}, "unrelated": {TenantID: op.TenantID, AppID: "different", Type: model.OperationTypeDeploy}, "related": {TenantID: op.TenantID, AppID: op.AppID, Type: model.OperationTypeDeploy}},
+		evidence:   []model.OperationEvidence{{OperationID: op.ID, Payload: map[string]any{"queued_deploy_operation_id": "foreign"}}, {OperationID: op.ID, Payload: map[string]any{"queued_deploy_operation_id": "unrelated"}}, {OperationID: op.ID, Payload: map[string]any{"queued_deploy_operation_id": "related"}}},
 	}
 	AttachQueuedDeploy(read, &op)
 	testkit.Requiref(t, op.QueuedDeployOperationID == "related", "linked %q", op.QueuedDeployOperationID)

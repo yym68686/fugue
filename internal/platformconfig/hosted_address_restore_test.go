@@ -24,9 +24,7 @@ func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t 
 	mustNoErr(t, err)
 	for _, a := range []model.PlatformArtifact{c.DNSArtifact, c.ReleaseArtifact} {
 		got, err := HostedDeclarationRestoreAuthority(a)
-		if err != nil || got == nil || *got != plan {
-			t.Fatalf("missing pinned restore plan on %s: %+v %v", a.ArtifactKind, got, err)
-		}
+		testkit.Requiref(t, !(err != nil || got == nil || *got != plan), "missing pinned restore plan on %s: %+v %v", a.ArtifactKind, got, err)
 		a.Metadata = maps.Clone(a.Metadata)
 		a.Metadata[HostedDeclarationRestoreMetadata] += " "
 		testkit.WantErr(t, testkit.Err(HostedDeclarationRestoreAuthority(a)), "noncanonical signed restore claim")
@@ -43,14 +41,11 @@ func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t 
 	unbound, err := Compile(newCapture)
 	testkit.Require(t, !(err != nil || reflect.DeepEqual(unbound.DNSArtifact.Content["query_views"], c.DNSArtifact.Content["query_views"])), "test did not reproduce query selector drift", err)
 	retained, err := CompileHostedDeclarationRestore(newCapture, source, plan, historical.Prior)
-	testkit.Require(t, !(err != nil || !reflect.DeepEqual(retained.DNSArtifact.Content, c.DNSArtifact.Content) ||
-		!reflect.DeepEqual(retained.InputSnapshot.DNSSelections, c.InputSnapshot.DNSSelections) ||
-		retained.InputSnapshot.DNSSelections[0].ObservedAt != source.PriorDNSSelections[0].ObservedAt), "restoration changed the bound configuration or redated selector evidence", err)
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(retained.DNSArtifact.Content, c.DNSArtifact.Content) || !reflect.DeepEqual(retained.InputSnapshot.DNSSelections, c.InputSnapshot.DNSSelections) || retained.InputSnapshot.DNSSelections[0].ObservedAt != source.PriorDNSSelections[0].ObservedAt), "restoration changed the bound configuration or redated selector evidence", err)
 	edit.Policy.DNSAnswerRules = slices.Clone(edit.Policy.DNSAnswerRules)
 	edit.Policy.DNSAnswerRules[0].TTLSeconds++
 	isolated, err := CompileHostedDeclarationRestore(edit, source, plan, historical.Prior)
-	testkit.Require(t, !(err != nil || !reflect.DeepEqual(isolated.DNSArtifact.Content, c.DNSArtifact.Content) ||
-		!reflect.DeepEqual(isolated.RouteArtifact.Content, c.RouteArtifact.Content) || !reflect.DeepEqual(isolated.TLSArtifact.Content, c.TLSArtifact.Content)), "restore incorporated independently pending route, policy or TLS changes", err)
+	testkit.Require(t, !(err != nil || !reflect.DeepEqual(isolated.DNSArtifact.Content, c.DNSArtifact.Content) || !reflect.DeepEqual(isolated.RouteArtifact.Content, c.RouteArtifact.Content) || !reflect.DeepEqual(isolated.TLSArtifact.Content, c.TLSArtifact.Content)), "restore incorporated independently pending route, policy or TLS changes", err)
 	changed := source
 	changed.PriorRuntime.DNSSelections = slices.Clone(source.PriorRuntime.DNSSelections)
 	changed.PriorRuntime.DNSSelections[0].Reason = "not the signed selector input"
@@ -168,8 +163,7 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 	refresh, err := CompileIndependentManagedBaseline(source, baselineReq)
 	mustNoErr(t, err)
 	got := refresh.InputSnapshot.HostedAddressReservations
-	testkit.Requiref(t, !(len(got) != 1 || got[0].Source != source.Publication || !reflect.DeepEqual(got[0].Record, custody.Record) ||
-		!reflect.DeepEqual(got[0].Physical, custody.Physical) || !reflect.DeepEqual(got[0].Shared, custody.Shared)), "plain refresh lost shared custody: %+v", got)
+	testkit.Requiref(t, !(len(got) != 1 || got[0].Source != source.Publication || !reflect.DeepEqual(got[0].Record, custody.Record) || !reflect.DeepEqual(got[0].Physical, custody.Physical) || !reflect.DeepEqual(got[0].Shared, custody.Shared)), "plain refresh lost shared custody: %+v", got)
 	compiled, capture, err := CompileHostedPathWithCapture(pending, source)
 	mustNoErr(t, err)
 	p, err := BuildHostedScopeProposals(source, compiled, capture)

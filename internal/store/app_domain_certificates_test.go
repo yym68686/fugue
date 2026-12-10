@@ -23,9 +23,7 @@ func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 	mustNoErr(t, err)
 	now := time.Now().UTC()
 	firstExpiry := now.Add(30 * 24 * time.Hour)
-	first := model.EdgeTLSCertificate{Hostname: host, TenantID: tenant.ID, AppID: app.ID,
-		CertificatePEM: "first-certificate", PrivateKeyPEM: "first-key", IssuerStorage: tlscertificate.ImportedIssuerStorage,
-		CertificateSHA256: strings.Repeat("a", 64), NotAfter: &firstExpiry}
+	first := model.EdgeTLSCertificate{Hostname: host, TenantID: tenant.ID, AppID: app.ID, CertificatePEM: "first-certificate", PrivateKeyPEM: "first-key", IssuerStorage: tlscertificate.ImportedIssuerStorage, CertificateSHA256: strings.Repeat("a", 64), NotAfter: &firstExpiry}
 	stored, err := s.ImportAppDomainCertificate(first, project.ID, "", []string{host})
 	testkit.Requiref(t, !(err != nil || stored.CertificateSHA256 != first.CertificateSHA256), "initial import: %+v %v", stored, err)
 	testkit.NoErr(t, testkit.Err(s.ImportAppDomainCertificate(first, project.ID, "", []string{host})), "identical retry")

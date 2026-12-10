@@ -147,24 +147,7 @@ WHERE id = $1
 		incompleteDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 		incompleteBlob   = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	)
-	if _, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
-		NodeID:           incompleteNodeID,
-		ClusterNodeName:  "worker-incomplete-graph",
-		RuntimeID:        "runtime-incomplete-graph",
-		ObservedAt:       now.Add(time.Second),
-		SnapshotComplete: true,
-	}, []model.ImageCacheManifest{{
-		Repo:               "fugue-apps/demo",
-		Target:             "incomplete",
-		Digest:             incompleteDigest,
-		ManifestSizeBytes:  999,
-		TotalBlobBytes:     999,
-		ReferencedBlobs:    []string{incompleteBlob},
-		GraphStatus:        imagecacheevidence.GraphStatusIncomplete,
-		GraphFailureReason: imagecacheevidence.ReasonMissingBlob,
-		LastSeenAt:         now.Add(time.Second),
-		Present:            true,
-	}}); err != nil {
+	if _, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: incompleteNodeID, ClusterNodeName: "worker-incomplete-graph", RuntimeID: "runtime-incomplete-graph", ObservedAt: now.Add(time.Second), SnapshotComplete: true}, []model.ImageCacheManifest{{Repo: "fugue-apps/demo", Target: "incomplete", Digest: incompleteDigest, ManifestSizeBytes: 999, TotalBlobBytes: 999, ReferencedBlobs: []string{incompleteBlob}, GraphStatus: imagecacheevidence.GraphStatusIncomplete, GraphFailureReason: imagecacheevidence.ReasonMissingBlob, LastSeenAt: now.Add(time.Second), Present: true}}); err != nil {
 		_ = stateStore.db.Close()
 		_ = legacyDB.Close()
 		t.Fatalf("upsert incomplete image-cache graph evidence: %v", err)

@@ -9,8 +9,7 @@ import (
 )
 
 func orderedPolicyFixture() DNSQueryPolicy {
-	return DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120,
-		OrderedProjection: &DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, Overrides: []DNSOrderOverride{}}}
+	return DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, OrderedProjection: &DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, Overrides: []DNSOrderOverride{}}}
 }
 
 func TestOrderedProjectionPolicyRejectsIncompleteAuthority(t *testing.T) {

@@ -80,9 +80,7 @@ func TestCollectionResumesAtFirstUnscheduledSourceAndReturnsUnusedBudget(t *test
 	p = NewPipeline(Config{Enabled: true, QueueSize: 32, KubernetesLogMaxLinesPerCycle: 1, KubernetesLogPollInterval: 5 * time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	c.collectOnce(t.Context())
-	if len(opened) != 2 || p.kubernetesLogLines.Load() != 1 || c.targetOffset != 2 {
-		t.Fatalf("in-flight blocked source did not get next turn: requests=%d lines=%d offset=%d", len(opened), p.kubernetesLogLines.Load(), c.targetOffset)
-	}
+	testkit.Requiref(t, !(len(opened) != 2 || p.kubernetesLogLines.Load() != 1 || c.targetOffset != 2), "in-flight blocked source did not get next turn: requests=%d lines=%d offset=%d", len(opened), p.kubernetesLogLines.Load(), c.targetOffset)
 }
 
 func TestCollectionReservesBudgetForSlowerInFlightSource(t *testing.T) {
@@ -178,9 +176,7 @@ func TestCursorOpenFailurePreservesStartAndRecoveryEvidence(t *testing.T) {
 	c.cursors[key] = cur
 	unavailable.Store(false)
 	c.collectCursorTarget(t.Context(), target, &budget)
-	if len(requestedSince) != 2 || requestedSince[0] != requestedSince[1] || !c.cursors[key].PendingAt.IsZero() || p.kubernetesLogLines.Load() != 1 || p.kubernetesLogErrors.Load() != 1 {
-		t.Fatalf("recovery skipped/replayed data or hid failure: since=%v cursor=%+v lines=%d errors=%d", requestedSince, c.cursors[key], p.kubernetesLogLines.Load(), p.kubernetesLogErrors.Load())
-	}
+	testkit.Requiref(t, !(len(requestedSince) != 2 || requestedSince[0] != requestedSince[1] || !c.cursors[key].PendingAt.IsZero() || p.kubernetesLogLines.Load() != 1 || p.kubernetesLogErrors.Load() != 1), "recovery skipped/replayed data or hid failure: since=%v cursor=%+v lines=%d errors=%d", requestedSince, c.cursors[key], p.kubernetesLogLines.Load(), p.kubernetesLogErrors.Load())
 }
 
 func TestCursorOpenFailurePreservesExistingProgressAndPendingBoundary(t *testing.T) {
@@ -327,8 +323,7 @@ func TestMovingRetentionFloorReportsOneContinuousGapUntilRecovery(t *testing.T) 
 		now = now.Add(5 * time.Minute)
 	}
 	row := p.sourceObservations[key]
-	testkit.Requiref(t, !(p.kubernetesLogCursorGaps.Load() != 1 || row.GapEvents != 1 || row.GapReason != "retention_window" ||
-		!row.GapLowerBound.Equal(first) || !row.GapUpperBound.Equal(now.Add(-65*time.Minute))), "continuous outage lost its interval or counted again: %+v", row)
+	testkit.Requiref(t, !(p.kubernetesLogCursorGaps.Load() != 1 || row.GapEvents != 1 || row.GapReason != "retention_window" || !row.GapLowerBound.Equal(first) || !row.GapUpperBound.Equal(now.Add(-65*time.Minute))), "continuous outage lost its interval or counted again: %+v", row)
 	testkit.Require(t, p.kubernetesLogLines.Load() == 0, "an unavailable source produced log records")
 	now = now.Add(5 * time.Minute)
 	availableAt.Store(now.Add(-time.Second).Unix())
