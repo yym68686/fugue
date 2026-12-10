@@ -237,13 +237,9 @@ func TestHistoricalSelectionAuditAttributesOnlyTheExactExplorationCandidate(t *t
 		}
 	}
 	testkit.Require(t, !exploredAt.IsZero(), "expected a deterministic bucket that explores the DE candidate")
-	answered, filtered, decision := historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool {
-		return ip != "5.102.124.125"
-	}, nil)
+	answered, filtered, decision := historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool { return ip != "5.102.124.125" }, nil)
 	testkit.Equal(t, edgeDNSSelectionResult(decision, answered, filtered), "selected_cross_group_exploration", "unrelated HK filtering must not be attributed to the DE explorer, got result")
-	answered, filtered, decision = historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool {
-		return ip != "51.38.126.103"
-	}, nil)
+	answered, filtered, decision = historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool { return ip != "51.38.126.103" }, nil)
 	testkit.Equal(t, edgeDNSSelectionResult(decision, answered, filtered), "selected_primary_after_exploration_filtered", "filtering the exact DE explorer must be attributed precisely, got result")
 }
 
@@ -265,13 +261,9 @@ func TestHistoricalSelectionAuditAttributesExactSameGroupExplorationCandidate(t 
 		}
 	}
 	testkit.Require(t, !exploredAt.IsZero(), "expected a deterministic bucket that explores the same-group sibling")
-	answered, filtered, decision := historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool {
-		return ip != "51.38.126.103"
-	}, nil)
+	answered, filtered, decision := historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool { return ip != "51.38.126.103" }, nil)
 	testkit.Equal(t, edgeDNSSelectionResult(decision, answered, filtered), "selected_same_group_exploration", "unrelated DE filtering must not be attributed to the same-group explorer, got result")
-	answered, filtered, decision = historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool {
-		return ip != "95.169.10.156"
-	}, nil)
+	answered, filtered, decision = historicalDNSAnswerCandidatesForTest(record, dnsGeoHint{}, exploredAt, func(_ string, ip string) bool { return ip != "95.169.10.156" }, nil)
 	testkit.Equal(t, edgeDNSSelectionResult(decision, answered, filtered), "selected_primary_after_exploration_filtered", "filtering the exact same-group explorer must be attributed precisely, got result")
 }
 
@@ -350,13 +342,9 @@ func TestEdgeDNSLiveTLSProbeSupersedesNodeTLSReadiness(t *testing.T) {
 	now := time.Date(2026, 8, 26, 0, 0, 0, 0, time.UTC)
 	withoutProbe, _, _ := edgeDNSAnswerCandidateDecision(record, dnsGeoHint{}, now, nil, nil)
 	testkit.Requiref(t, len(withoutProbe) == 0, "expected node TLS readiness to remain fail-closed without a live probe, got %+v", withoutProbe)
-	withHealthyProbe, filtered, _ := edgeDNSAnswerCandidateDecision(record, dnsGeoHint{}, now, func(hostname, ip string) bool {
-		return hostname == "app.dns.fugue.pro" && ip == "15.204.94.71"
-	}, nil)
+	withHealthyProbe, filtered, _ := edgeDNSAnswerCandidateDecision(record, dnsGeoHint{}, now, func(hostname, ip string) bool { return hostname == "app.dns.fugue.pro" && ip == "15.204.94.71" }, nil)
 	testkit.Requiref(t, !(len(withHealthyProbe) != 1 || withHealthyProbe[0].IP != "15.204.94.71" || len(filtered) != 0), "expected healthy hostname probe to supersede pending node TLS readiness, got answers=%+v filtered=%+v", withHealthyProbe, filtered)
-	withFailedProbe, filtered, _ := edgeDNSAnswerCandidateDecision(record, dnsGeoHint{}, now, func(string, string) bool {
-		return false
-	}, nil)
+	withFailedProbe, filtered, _ := edgeDNSAnswerCandidateDecision(record, dnsGeoHint{}, now, func(string, string) bool { return false }, nil)
 	testkit.Requiref(t, !(len(withFailedProbe) != 0 || len(filtered) != 1 || filtered[0].Reason != "local_edge_probe_unhealthy"), "expected failed hostname probe to remain fail-closed, got answers=%+v filtered=%+v", withFailedProbe, filtered)
 }
 
@@ -393,9 +381,7 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 	first, ok := answer.Answer[0].(*miekgdns.A)
 	testkit.Requiref(t, !(!ok || first.A.String() != "51.38.126.103"), "expected unhealthy primary filtered and fallback edge answered, got %+v", answer.Answer)
 	logText := logs.String()
-	for _, want := range []string{`"event_type":"dns_answer_audit"`, `"answered_edge_ids":["edge-de"]`, `"filtered_edge_ids":["edge-us"]`, `"filter_reasons":{"edge-us":"local_edge_probe_unhealthy"}`, `"selection_result":"physical_order_readiness_failover"`, `"lkg_generation":"dnsgen_live"`} {
-		testkit.Requiref(t, strings.Contains(logText, want), "expected audit log to contain %s, got %s", want, logText)
-	}
+	testkit.ContainsAll(t, logText, `"event_type":"dns_answer_audit"`, `"answered_edge_ids":["edge-de"]`, `"filtered_edge_ids":["edge-us"]`, `"filter_reasons":{"edge-us":"local_edge_probe_unhealthy"}`, `"selection_result":"physical_order_readiness_failover"`, `"lkg_generation":"dnsgen_live"`)
 	records := testkit.Must(localwal.ReadAll(walPath))(t)
 	testkit.Requiref(t, len(records) == 1, "expected one temporary filter WAL record, got %+v", records)
 	record := records[0]
@@ -403,9 +389,7 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 	testkit.Requiref(t, !(record.Generation != "dnsgen_live" || record.Subject != "edge-us"), "unexpected WAL generation/subject: %+v", record)
 	testkit.Requiref(t, !(record.ExpiresAt == nil || record.ExpiresAt.Before(time.Now().UTC())), "expected future WAL expiry, got %+v", record.ExpiresAt)
 	for key, want := range map[string]string{"query_name": "app.dns.fugue.pro", "candidate_ip": "15.204.94.71", "edge_id": "edge-us", "reason": "local_edge_probe_unhealthy", "source": "dns_answer_time_filter", "ttl_seconds": "15", "record_type": model.EdgeDNSRecordTypeA, "record_kind": model.EdgeDNSRecordKindPlatform, "record_name": "app.dns.fugue.pro", "policy_kind": model.DNSAnswerPolicyKindPhysicalOrder, "edge_group_id": "edge-group-country-us"} {
-		if got := record.Evidence[key]; got != want {
-			t.Fatalf("expected WAL evidence %s=%q, got %q in %+v", key, want, got, record.Evidence)
-		}
+		testkit.Equal(t, record.Evidence[key], want)
 	}
 	_ = dnsQuery(t, service, "app.dns.fugue.pro.", miekgdns.TypeA)
 	records = testkit.Must(localwal.ReadAll(walPath))(t)
@@ -441,9 +425,7 @@ func TestServiceFiltersPeerHealthTemporaryFilteredCandidatesAtAnswerTime(t *test
 	first, ok := answer.Answer[0].(*miekgdns.A)
 	testkit.Requiref(t, !(!ok || first.A.String() != "51.38.126.103"), "expected peer-filtered fallback edge, got %+v", answer.Answer)
 	logText := logs.String()
-	for _, want := range []string{`"filtered_edge_ids":["edge-us"]`, `"filter_reasons":{"edge-us":"peer_health_temporary_filter"}`} {
-		testkit.Requiref(t, strings.Contains(logText, want), "expected audit log to contain %s, got %s", want, logText)
-	}
+	testkit.ContainsAll(t, logText, `"filtered_edge_ids":["edge-us"]`, `"filter_reasons":{"edge-us":"peer_health_temporary_filter"}`)
 	records := testkit.Must(localwal.ReadAll(walPath))(t)
 	testkit.Requiref(t, !(len(records) != 1 || records[0].Evidence["reason"] != "peer_health_temporary_filter"), "expected peer health temporary filter WAL, got %+v", records)
 }
@@ -620,22 +602,12 @@ func TestHeartbeatOnceReportsDNSInventory(t *testing.T) {
 	mustNoErr(t, service.HeartbeatOnce(context.Background()))
 	testkit.Requiref(t, gotToken == "edge-secret", "expected edge token, got %q", gotToken)
 	for key, want := range map[string]any{"dns_node_id": "dns-us-1", "edge_group_id": "edge-group-country-us", "public_ipv4": "203.0.113.10", "mesh_ip": "100.64.0.10", "zone": "dns.fugue.pro", "dns_bundle_version": "dnsgen_heartbeat", "cache_status": "ready", "status": model.EdgeHealthHealthy, "healthy": true, "udp_listen": true, "tcp_listen": true} {
-		if got := gotBody[key]; got != want {
-			t.Fatalf("heartbeat field %s: expected %#v, got %#v in %#v", key, want, got, gotBody)
-		}
+		testkit.Equal(t, gotBody[key], want)
 	}
-	if got := gotBody["record_count"]; got != float64(1) {
-		t.Fatalf("expected record_count 1, got %#v", got)
-	}
-	if got := gotBody["query_count"]; got != float64(2) {
-		t.Fatalf("expected query_count 2, got %#v", got)
-	}
-	if got := gotBody["query_error_count"]; got != float64(1) {
-		t.Fatalf("expected query_error_count 1, got %#v", got)
-	}
-	if got := gotBody["cache_write_errors"]; got != float64(1) {
-		t.Fatalf("expected cache_write_errors 1, got %#v", got)
-	}
+	testkit.Equal[any](t, gotBody["record_count"], float64(1))
+	testkit.Equal[any](t, gotBody["query_count"], float64(2))
+	testkit.Equal[any](t, gotBody["query_error_count"], float64(1))
+	testkit.Equal[any](t, gotBody["cache_write_errors"], float64(1))
 }
 
 func dnsQuery(t *testing.T, service *Service, name string, qtype uint16) *miekgdns.Msg {

@@ -26,9 +26,7 @@ func TestFinalizeEdgeRouteDecisionIsBehaviorNeutralAndStable(t *testing.T) {
 	routes[0].DecisionID = ""
 	testkit.Requiref(t, reflect.DeepEqual(routes[0], before), "observability changed route behavior\nbefore=%+v\nafter=%+v", before, routes[0])
 	routes[0].DecisionID = decisionID
-	if got := trafficepoch.EdgeRouteGeneration(routes[0]); got != beforeGeneration {
-		t.Fatalf("decision metadata changed route generation: before=%s after=%s", beforeGeneration, got)
-	}
+	testkit.Equal(t, trafficepoch.EdgeRouteGeneration(routes[0]), beforeGeneration)
 	repeated := finalizeEdgeRouteDecisions([]model.EdgeRouteBinding{route}, map[string]model.App{app.ID: app}, map[string]managedAppObservationProvenance{app.ID: provenance})
 	testkit.Requiref(t, repeated[0].DecisionID == decisionID, "decision id is not stable: first=%s repeated=%s", decisionID, repeated[0].DecisionID)
 }
@@ -104,26 +102,8 @@ func TestEdgeRouteDecisionEventBindsRefreshSequenceWithoutRawRefs(t *testing.T) 
 	server := &Server{log: log.New(&output, "", 0)}
 	server.logEdgeRouteDecisionChanges(bundle, map[string]model.App{app.ID: app}, map[string]managedAppObservationProvenance{app.ID: provenance})
 	logLine := output.String()
-	for _, want := range []string{
-		`"event_type":"edge_route_decision"`,
-		`"bundle_version":"routegen_bundle"`,
-		`"decision_id":"` + route.DecisionID + `"`,
-		`"correlation_key":"[\"` + route.DecisionID + `\",\"routegen_bundle\",\"routegen_observed\"]"`,
-		`"tenant_id":"tenant_observation"`,
-		`"project_id":"project_observation"`,
-		`"deployment_generation_digest":"` + edgeObservationDigest(route.DeploymentGeneration) + `"`,
-		`"durable_image_digest":"` + edgeObservationDigest(app.Spec.Image) + `"`,
-		`"refresh_started_sequence":10`,
-		`"managed_apps_read_sequence":11`,
-		`"kube_snapshot_read_sequence":12`,
-		`"durable_apps_read_sequence":13`,
-		`"refresh_completed_sequence":14`,
-	} {
-		testkit.Requiref(t, strings.Contains(logLine, want), "decision event missing %s: %s", want, logLine)
-	}
-	for _, forbidden := range []string{"registry/new", "registry.example/private/image:secret", "op_sensitive_value", "deployment_op_sensitive_value"} {
-		testkit.Requiref(t, !strings.Contains(logLine, forbidden), "decision event leaked raw reference %q: %s", forbidden, logLine)
-	}
+	testkit.ContainsAll(t, logLine, `"event_type":"edge_route_decision"`, `"bundle_version":"routegen_bundle"`, `"decision_id":"`+route.DecisionID+`"`, `"correlation_key":"[\"`+route.DecisionID+`\",\"routegen_bundle\",\"routegen_observed\"]"`, `"tenant_id":"tenant_observation"`, `"project_id":"project_observation"`, `"deployment_generation_digest":"`+edgeObservationDigest(route.DeploymentGeneration)+`"`, `"durable_image_digest":"`+edgeObservationDigest(app.Spec.Image)+`"`, `"refresh_started_sequence":10`, `"managed_apps_read_sequence":11`, `"kube_snapshot_read_sequence":12`, `"durable_apps_read_sequence":13`, `"refresh_completed_sequence":14`)
+	testkit.NotContainsAny(t, logLine, "registry/new", "registry.example/private/image:secret", "op_sensitive_value", "deployment_op_sensitive_value")
 }
 
 func TestEdgeRouteInvariantDecisionBypassesChangeLogDedup(t *testing.T) {
@@ -140,9 +120,7 @@ func TestEdgeRouteInvariantDecisionBypassesChangeLogDedup(t *testing.T) {
 	for range 2 {
 		server.logEdgeRouteDecisionChanges(bundle, map[string]model.App{app.ID: app}, map[string]managedAppObservationProvenance{app.ID: provenance})
 	}
-	if got := strings.Count(output.String(), `"event_type":"edge_route_decision"`); got != 2 {
-		t.Fatalf("invariant decision material was deduplicated: got %d events: %s", got, output.String())
-	}
+	testkit.Equal(t, strings.Count(output.String(), `"event_type":"edge_route_decision"`), 2)
 	testkit.Requiref(t, strings.Contains(output.String(), `"invariant_violations_json":"[\"current_image_mismatch\",\"image_missing\"]"`), "missing persistable invariant material: %s", output.String())
 	testkit.Requiref(t, reflect.DeepEqual(bundle, before), "persistence logging changed route/bundle behavior: before=%+v after=%+v", before, bundle)
 }
@@ -161,9 +139,7 @@ func TestEdgeRouteActiveDecisionStillUsesChangeLogDedup(t *testing.T) {
 	for range 2 {
 		server.logEdgeRouteDecisionChanges(bundle, map[string]model.App{app.ID: app}, map[string]managedAppObservationProvenance{app.ID: provenance})
 	}
-	if got := strings.Count(output.String(), `"event_type":"edge_route_decision"`); got != 1 {
-		t.Fatalf("active decision dedup changed: got %d events: %s", got, output.String())
-	}
+	testkit.Equal(t, strings.Count(output.String(), `"event_type":"edge_route_decision"`), 1)
 }
 
 func edgeRouteObservationTestApp(phase, operationID string) model.App {

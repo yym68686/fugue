@@ -292,13 +292,9 @@ func TestManagedHandoffAdmissionRechecksDurableOperationAndExactSource(t *testin
 				copy.InputSnapshot.Facts[platformconfig.ManagedServingHandoffsFact] = []platformconfig.ManagedServingHandoff{{TenantID: "tenant-a", AppID: "app-a", ReleaseID: "release-a", OperationID: "forged"}}
 			case "revoked source":
 				source, e := s.readRetainedTrafficSource(context.Background(), "global")
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				_, e = s.store.ValidatePlatformArtifact(source.route.ID, []model.PlatformArtifactValidationResult{{Name: "revoked", Pass: false}})
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				defer func() {
 					_, _ = s.store.ValidatePlatformArtifact(source.route.ID, []model.PlatformArtifactValidationResult{{Name: "restore", Pass: true}})
 				}()

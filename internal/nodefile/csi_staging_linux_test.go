@@ -72,9 +72,7 @@ func TestStagedAndPublishedCSIRoot(t *testing.T) {
 	mount := func(source, target, fsType string, flags uintptr) {
 		t.Helper()
 		testkit.NoErr(t, unix.Mount(source, target, fsType, flags, ""))
-		t.Cleanup(func() {
-			testkit.CheckNoErr(t, unix.Unmount(target, 0))
-		})
+		t.Cleanup(func() { testkit.CheckNoErr(t, unix.Unmount(target, 0)) })
 	}
 	// Run only in an isolated disposable mount namespace with CAP_SYS_ADMIN.
 	mount(device, stage, "ext4", unix.MS_NODEV|unix.MS_NOSUID|unix.MS_NOEXEC)

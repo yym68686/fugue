@@ -98,9 +98,7 @@ func TestSummarizeAuthoritativeAnswerSetsReportsUSDEAnswerSplit(t *testing.T) {
 	testkit.Require(t, !consistent, "expected divergent US/DE answers to fail authoritative consistency")
 	testkit.Requiref(t, len(sets) == 2, "expected two authoritative answer sets, got %+v", sets)
 	joined := strings.Join(reasons, " | ")
-	for _, want := range []string{"authoritative answer split", "edge-group-country-us", "edge-group-country-de", "<empty>", "15.204.94.71"} {
-		testkit.Requiref(t, strings.Contains(joined, want), "expected split reason to contain %q, got %q", want, joined)
-	}
+	testkit.ContainsAll(t, joined, "authoritative answer split", "edge-group-country-us", "edge-group-country-de", "<empty>", "15.204.94.71")
 }
 
 func TestSummarizeAuthoritativeAnswerSetsIgnoresAnswerOrder(t *testing.T) {

@@ -462,22 +462,12 @@ func TestMigrateOperationAppliesDesiredSpecAndSource(t *testing.T) {
 	recordTestMigrationCutover(t, s, migrateOp, app, externalRuntime.ID)
 	testkit.NoErr(t, testkit.Err(s.CompleteAgentOperation(migrateOp.ID, externalRuntime.ID, "/tmp/nginx-external.yaml", "migrated")), "complete agent migrate operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
-	if got := app.Spec.RuntimeID; got != externalRuntime.ID {
-		t.Fatalf("expected runtime %q, got %q", externalRuntime.ID, got)
-	}
-	if got := app.Spec.Image; got != desiredSpec.Image {
-		t.Fatalf("expected image %q, got %q", desiredSpec.Image, got)
-	}
-	if got := app.Route.ServicePort; got != 8080 {
-		t.Fatalf("expected route service port 8080, got %d", got)
-	}
+	testkit.Equal(t, app.Spec.RuntimeID, externalRuntime.ID)
+	testkit.Equal(t, app.Spec.Image, desiredSpec.Image)
+	testkit.Equal(t, app.Route.ServicePort, 8080)
 	testkit.Require(t, app.Source != nil, "expected source to be updated")
-	if got := app.Source.CommitSHA; got != desiredSource.CommitSHA {
-		t.Fatalf("expected commit %q, got %q", desiredSource.CommitSHA, got)
-	}
-	if got := app.Source.ResolvedImageRef; got != desiredSource.ResolvedImageRef {
-		t.Fatalf("expected resolved image ref %q, got %q", desiredSource.ResolvedImageRef, got)
-	}
+	testkit.Equal(t, app.Source.CommitSHA, desiredSource.CommitSHA)
+	testkit.Equal(t, app.Source.ResolvedImageRef, desiredSource.ResolvedImageRef)
 	testkit.Requiref(t, app.Status.Phase == "migrated", "expected phase migrated, got %q", app.Status.Phase)
 }
 
@@ -532,12 +522,8 @@ func TestStatefulFailoverOperationUsesAppFailoverPolicy(t *testing.T) {
 	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: sourceRuntime.ID, Workspace: &model.AppWorkspaceSpec{}, Postgres: &model.AppPostgresSpec{Database: "demo"}, Failover: &model.AppFailoverSpec{TargetRuntimeID: targetRuntime.ID, Auto: true}}))(t)
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID}))(t)
-	if got := op.SourceRuntimeID; got != sourceRuntime.ID {
-		t.Fatalf("expected source runtime %q, got %q", sourceRuntime.ID, got)
-	}
-	if got := op.TargetRuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected target runtime %q, got %q", targetRuntime.ID, got)
-	}
+	testkit.Equal(t, op.SourceRuntimeID, sourceRuntime.ID)
+	testkit.Equal(t, op.TargetRuntimeID, targetRuntime.ID)
 	testkit.ErrIs(t, testkit.Err(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID})), ErrConflict, "expected failover conflict while another operation is in flight")
 }
 
@@ -553,19 +539,13 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 	currentApp := testkit.Must(s.GetApp(app.ID))(t)
 	currentDatabase := OwnedManagedPostgresSpec(currentApp)
 	testkit.Requiref(t, currentDatabase != nil, "expected owned managed postgres spec, got app=%+v", currentApp)
-	if got := currentDatabase.RuntimeID; got != databaseSource.ID {
-		t.Fatalf("expected owned managed postgres runtime %q, got %q", databaseSource.ID, got)
-	}
+	testkit.Equal(t, currentDatabase.RuntimeID, databaseSource.ID)
 	deploySpec := app.Spec
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
 	switchoverOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseSwitchover, AppID: app.ID, TargetRuntimeID: databaseTarget.ID}))(t)
-	if got := switchoverOp.SourceRuntimeID; got != databaseSource.ID {
-		t.Fatalf("expected database source runtime %q, got %q", databaseSource.ID, got)
-	}
-	if got := switchoverOp.TargetRuntimeID; got != databaseTarget.ID {
-		t.Fatalf("expected database target runtime %q, got %q", databaseTarget.ID, got)
-	}
+	testkit.Equal(t, switchoverOp.SourceRuntimeID, databaseSource.ID)
+	testkit.Equal(t, switchoverOp.TargetRuntimeID, databaseTarget.ID)
 	finalSpec := deploySpec
 	finalSpec.Postgres = &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseTarget.ID, FailoverTargetRuntimeID: databaseSource.ID, Instances: 2, SynchronousReplicas: 1}
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(switchoverOp.ID, "/tmp/demo-db.yaml", "managed postgres switched over", &finalSpec, nil)), "complete database switchover operation")
@@ -578,19 +558,11 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 	}
 	currentDatabase = OwnedManagedPostgresSpec(app)
 	testkit.Require(t, currentDatabase != nil, "expected owned managed postgres spec after switchover")
-	if got := currentDatabase.RuntimeID; got != databaseTarget.ID {
-		t.Fatalf("expected owned managed postgres runtime %q, got %q", databaseTarget.ID, got)
-	}
-	if got := currentDatabase.FailoverTargetRuntimeID; got != databaseSource.ID {
-		t.Fatalf("expected owned managed postgres failover runtime %q, got %q", databaseSource.ID, got)
-	}
+	testkit.Equal(t, currentDatabase.RuntimeID, databaseTarget.ID)
+	testkit.Equal(t, currentDatabase.FailoverTargetRuntimeID, databaseSource.ID)
 	testkit.Requiref(t, !(len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil), "expected one managed postgres backing service, got %+v", app.BackingServices)
-	if got := app.BackingServices[0].Spec.Postgres.RuntimeID; got != databaseTarget.ID {
-		t.Fatalf("expected backing service postgres runtime %q, got %q", databaseTarget.ID, got)
-	}
-	if got := app.BackingServices[0].Spec.Postgres.FailoverTargetRuntimeID; got != databaseSource.ID {
-		t.Fatalf("expected backing service postgres failover runtime %q, got %q", databaseSource.ID, got)
-	}
+	testkit.Equal(t, app.BackingServices[0].Spec.Postgres.RuntimeID, databaseTarget.ID)
+	testkit.Equal(t, app.BackingServices[0].Spec.Postgres.FailoverTargetRuntimeID, databaseSource.ID)
 }
 
 func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
@@ -608,39 +580,25 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 		t.Fatalf("expected failover desired spec to consume app failover config, got %+v", failoverSpec.Failover)
 	}
 	testkit.Require(t, failoverSpec.Postgres != nil, "expected failover desired postgres spec")
-	if got := failoverSpec.Postgres.RuntimeID; got != sourceRuntime.ID {
-		t.Fatalf("expected failover desired postgres runtime %q, got %q", sourceRuntime.ID, got)
-	}
+	testkit.Equal(t, failoverSpec.Postgres.RuntimeID, sourceRuntime.ID)
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil)), "complete failover operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
-	if got := app.Spec.RuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected app runtime %q after failover, got %q", targetRuntime.ID, got)
-	}
+	testkit.Equal(t, app.Spec.RuntimeID, targetRuntime.ID)
 	if app.Spec.Failover != nil {
 		t.Fatalf("expected app failover config to be consumed after failover, got %+v", app.Spec.Failover)
 	}
 	if app.Spec.Postgres != nil {
 		t.Fatalf("expected app spec postgres to remain externalized, got %+v", app.Spec.Postgres)
 	}
-	if got := app.Status.Phase; got != "failed-over" {
-		t.Fatalf("expected failed-over phase, got %q", got)
-	}
-	if got := app.Status.CurrentRuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected current runtime %q, got %q", targetRuntime.ID, got)
-	}
+	testkit.Equal(t, app.Status.Phase, "failed-over")
+	testkit.Equal(t, app.Status.CurrentRuntimeID, targetRuntime.ID)
 	currentDatabase := OwnedManagedPostgresSpec(app)
 	testkit.Require(t, currentDatabase != nil, "expected managed postgres spec after failover")
-	if got := currentDatabase.RuntimeID; got != sourceRuntime.ID {
-		t.Fatalf("expected managed postgres runtime to stay pinned to %q, got %q", sourceRuntime.ID, got)
-	}
-	if got := currentDatabase.Instances; got != 1 {
-		t.Fatalf("expected managed postgres instances 1, got %d", got)
-	}
+	testkit.Equal(t, currentDatabase.RuntimeID, sourceRuntime.ID)
+	testkit.Equal(t, currentDatabase.Instances, 1)
 	testkit.Requiref(t, !(len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil), "expected one managed postgres backing service, got %+v", app.BackingServices)
-	if got := app.BackingServices[0].Spec.Postgres.RuntimeID; got != sourceRuntime.ID {
-		t.Fatalf("expected backing service postgres runtime %q, got %q", sourceRuntime.ID, got)
-	}
+	testkit.Equal(t, app.BackingServices[0].Spec.Postgres.RuntimeID, sourceRuntime.ID)
 }
 
 func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) {
@@ -657,18 +615,10 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 		t.Fatalf("expected failover desired spec to consume app failover config, got %+v", failoverSpec.Failover)
 	}
 	testkit.Require(t, failoverSpec.Postgres != nil, "expected failover desired postgres spec")
-	if got := failoverSpec.Postgres.RuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected failover desired postgres runtime %q, got %q", targetRuntime.ID, got)
-	}
-	if got := failoverSpec.Postgres.FailoverTargetRuntimeID; got != "" {
-		t.Fatalf("expected failover desired postgres target to be cleared, got %q", got)
-	}
-	if got := failoverSpec.Postgres.Instances; got != 1 {
-		t.Fatalf("expected failover desired postgres instances 1, got %d", got)
-	}
-	if got := failoverSpec.Postgres.SynchronousReplicas; got != 0 {
-		t.Fatalf("expected failover desired postgres synchronous replicas 0, got %d", got)
-	}
+	testkit.Equal(t, failoverSpec.Postgres.RuntimeID, targetRuntime.ID)
+	testkit.Equal(t, failoverSpec.Postgres.FailoverTargetRuntimeID, "")
+	testkit.Equal(t, failoverSpec.Postgres.Instances, 1)
+	testkit.Equal(t, failoverSpec.Postgres.SynchronousReplicas, 0)
 	testkit.Requiref(t, !failoverSpec.Postgres.PrimaryPlacementPendingRebalance, "expected failover desired postgres pending rebalance to clear, got %+v", failoverSpec.Postgres)
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil)), "complete failover operation")
@@ -678,26 +628,14 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 	}
 	currentDatabase := OwnedManagedPostgresSpec(app)
 	testkit.Require(t, currentDatabase != nil, "expected managed postgres spec after failover")
-	if got := currentDatabase.RuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected managed postgres runtime %q after failover, got %q", targetRuntime.ID, got)
-	}
-	if got := currentDatabase.FailoverTargetRuntimeID; got != "" {
-		t.Fatalf("expected managed postgres failover target to be cleared, got %q", got)
-	}
-	if got := currentDatabase.Instances; got != 1 {
-		t.Fatalf("expected managed postgres instances 1 after failover, got %d", got)
-	}
-	if got := currentDatabase.SynchronousReplicas; got != 0 {
-		t.Fatalf("expected managed postgres synchronous replicas 0 after failover, got %d", got)
-	}
+	testkit.Equal(t, currentDatabase.RuntimeID, targetRuntime.ID)
+	testkit.Equal(t, currentDatabase.FailoverTargetRuntimeID, "")
+	testkit.Equal(t, currentDatabase.Instances, 1)
+	testkit.Equal(t, currentDatabase.SynchronousReplicas, 0)
 	testkit.Requiref(t, !currentDatabase.PrimaryPlacementPendingRebalance, "expected managed postgres pending rebalance to clear after failover, got %+v", currentDatabase)
 	testkit.Requiref(t, !(len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil), "expected one managed postgres backing service, got %+v", app.BackingServices)
-	if got := app.BackingServices[0].Spec.Postgres.RuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected backing service postgres runtime %q, got %q", targetRuntime.ID, got)
-	}
-	if got := app.BackingServices[0].Spec.Postgres.FailoverTargetRuntimeID; got != "" {
-		t.Fatalf("expected backing service postgres target to be cleared, got %q", got)
-	}
+	testkit.Equal(t, app.BackingServices[0].Spec.Postgres.RuntimeID, targetRuntime.ID)
+	testkit.Equal(t, app.BackingServices[0].Spec.Postgres.FailoverTargetRuntimeID, "")
 }
 
 func TestOwnedManagedPostgresSpecPreservesPendingPlacementWhileFailoverEnabled(t *testing.T) {
@@ -878,24 +816,12 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 	service := app.BackingServices[0]
 	testkit.Requiref(t, service.OwnerAppID == app.ID, "expected owner_app_id=%s, got %s", app.ID, service.OwnerAppID)
 	testkit.Require(t, service.Spec.Postgres != nil, "expected postgres backing service spec")
-	if got := service.Spec.Postgres.Database; got != "demo" {
-		t.Fatalf("expected database demo, got %q", got)
-	}
-	if got := service.Spec.Postgres.RuntimeID; got != app.Spec.RuntimeID {
-		t.Fatalf("expected postgres runtime %q, got %q", app.Spec.RuntimeID, got)
-	}
-	if got := service.Spec.Postgres.Image; got != "" {
-		t.Fatalf("expected official postgres image to be stripped, got %q", got)
-	}
-	if got := service.Spec.Postgres.Instances; got != 1 {
-		t.Fatalf("expected default postgres instances 1, got %d", got)
-	}
-	if got := service.Spec.Postgres.SynchronousReplicas; got != 0 {
-		t.Fatalf("expected default synchronous replicas 0 for single-instance postgres, got %d", got)
-	}
-	if got := app.Bindings[0].Env["DB_HOST"]; got != service.Spec.Postgres.ServiceName {
-		t.Fatalf("expected binding DB_HOST=%q, got %q", service.Spec.Postgres.ServiceName, got)
-	}
+	testkit.Equal(t, service.Spec.Postgres.Database, "demo")
+	testkit.Equal(t, service.Spec.Postgres.RuntimeID, app.Spec.RuntimeID)
+	testkit.Equal(t, service.Spec.Postgres.Image, "")
+	testkit.Equal(t, service.Spec.Postgres.Instances, 1)
+	testkit.Equal(t, service.Spec.Postgres.SynchronousReplicas, 0)
+	testkit.Equal(t, app.Bindings[0].Env["DB_HOST"], service.Spec.Postgres.ServiceName)
 	persisted := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Require(t, persisted.Spec.Postgres == nil, "expected persisted app spec without inline postgres")
 	testkit.Requiref(t, !(len(persisted.BackingServices) != 1 || len(persisted.Bindings) != 1), "expected persisted backing resources, got services=%d bindings=%d", len(persisted.BackingServices), len(persisted.Bindings))
@@ -950,15 +876,9 @@ func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *test
 	testkit.Requiref(t, len(persisted.BackingServices) == 1, "expected 1 backing service after deploy, got %d", len(persisted.BackingServices))
 	testkit.Requiref(t, len(persisted.Bindings) == 1, "expected 1 binding after deploy, got %d", len(persisted.Bindings))
 	testkit.Require(t, persisted.BackingServices[0].Spec.Postgres != nil, "expected postgres backing service spec after deploy")
-	if got := persisted.BackingServices[0].Spec.Postgres.Database; got != "demo" {
-		t.Fatalf("expected database demo after deploy, got %q", got)
-	}
-	if got := persisted.BackingServices[0].Spec.Postgres.RuntimeID; got != app.Spec.RuntimeID {
-		t.Fatalf("expected postgres runtime %q after deploy, got %q", app.Spec.RuntimeID, got)
-	}
-	if got := persisted.BackingServices[0].Spec.Postgres.Image; got != "" {
-		t.Fatalf("expected official postgres image to be stripped after deploy, got %q", got)
-	}
+	testkit.Equal(t, persisted.BackingServices[0].Spec.Postgres.Database, "demo")
+	testkit.Equal(t, persisted.BackingServices[0].Spec.Postgres.RuntimeID, app.Spec.RuntimeID)
+	testkit.Equal(t, persisted.BackingServices[0].Spec.Postgres.Image, "")
 }
 
 func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *testing.T) {
@@ -993,9 +913,7 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 	if redeployOp.DesiredSpec == nil || redeployOp.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on redeploy operation, got %+v", redeployOp.DesiredSpec)
 	}
-	if got := redeployOp.DesiredSpec.Postgres.Password; got != generatedPassword {
-		t.Fatalf("expected redeploy to reuse generated password %q, got %q", generatedPassword, got)
-	}
+	testkit.Equal(t, redeployOp.DesiredSpec.Postgres.Password, generatedPassword)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim redeploy operation: %v", err)
 	} else if !found {
@@ -1004,9 +922,7 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(redeployOp.ID, "/tmp/demo.yaml", "redeployed")), "complete redeploy operation")
 	persisted = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(len(persisted.BackingServices) != 1 || persisted.BackingServices[0].Spec.Postgres == nil), "expected one postgres backing service after redeploy, got %+v", persisted.BackingServices)
-	if got := persisted.BackingServices[0].Spec.Postgres.Password; got != generatedPassword {
-		t.Fatalf("expected persisted postgres password %q after redeploy, got %q", generatedPassword, got)
-	}
+	testkit.Equal(t, persisted.BackingServices[0].Spec.Postgres.Password, generatedPassword)
 }
 
 func TestDeployOperationRejectsReservedCNPGPostgresUser(t *testing.T) {
@@ -1111,9 +1027,7 @@ func TestBootstrapClusterNodeSeedsEdgeOnlyMachinePolicyFromJoinLabels(t *testing
 	machine := testkit.Must(s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName))(t)
 	testkit.Requiref(t, !machine.Policy.AllowAppRuntime, "expected edge-only join labels to disable app runtime, got %#v", machine.Policy)
 	testkit.Requiref(t, machine.Policy.AllowEdge, "expected edge role enabled from join labels, got %#v", machine.Policy)
-	if got := model.MachinePolicyDedicatedMode(machine.Policy); got != model.MachineDedicatedModeEdge {
-		t.Fatalf("expected dedicated edge mode, got %q from %#v", got, machine.Policy)
-	}
+	testkit.Equal(t, model.MachinePolicyDedicatedMode(machine.Policy), model.MachineDedicatedModeEdge)
 }
 
 func TestRuntimeSharingGrantControlsVisibilityAndUsage(t *testing.T) {
@@ -1179,18 +1093,12 @@ func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testi
 	s := newStoreTestDatabase(t, "")
 	testkit.NoErr(t, s.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "HK"}, {runtimepkg.LocationCountryCodeLabelKey: "JP"}, {runtimepkg.LocationCountryCodeLabelKey: "hk"}}), "sync managed shared location runtimes")
 	baseRuntime := testkit.Must(s.GetRuntime(model.DefaultManagedRuntimeID))(t)
-	if got := baseRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey]; got != "" {
-		t.Fatalf("expected base managed shared runtime to stay unconstrained, got country code %q", got)
-	}
+	testkit.Equal(t, baseRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey], "")
 	hkRuntime := testkit.Must(s.GetRuntime("runtime_managed_shared_loc_country-hk-56a83941"))(t)
 	testkit.Requiref(t, hkRuntime.Type == model.RuntimeTypeManagedShared, "expected hong kong runtime type %q, got %q", model.RuntimeTypeManagedShared, hkRuntime.Type)
-	if got := hkRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey]; got != "hk" {
-		t.Fatalf("expected hong kong runtime country code %q, got %q", "hk", got)
-	}
+	testkit.Equal(t, hkRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey], "hk")
 	jpRuntime := testkit.Must(s.GetRuntime("runtime_managed_shared_loc_country-jp-a0543d60"))(t)
-	if got := jpRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey]; got != "jp" {
-		t.Fatalf("expected japan runtime country code %q, got %q", "jp", got)
-	}
+	testkit.Equal(t, jpRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey], "jp")
 }
 
 func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferencedOnesOffline(t *testing.T) {
@@ -1660,26 +1568,14 @@ func TestSyncObservedManagedAppBaselineUpdatesSpecAndSource(t *testing.T) {
 	desiredSource.CommitSHA = "newcommit"
 	desiredSource.ResolvedImageRef = "registry.push.example/fugue-apps/demo:git-newcommit"
 	updated := testkit.Must(s.SyncObservedManagedAppBaseline(app.ID, desiredSpec, &desiredSource))(t)
-	if got := updated.Spec.Image; got != desiredSpec.Image {
-		t.Fatalf("expected updated spec image %q, got %q", desiredSpec.Image, got)
-	}
+	testkit.Equal(t, updated.Spec.Image, desiredSpec.Image)
 	testkit.Require(t, updated.Source != nil, "expected updated source")
-	if got := updated.Source.CommitSHA; got != "newcommit" {
-		t.Fatalf("expected updated source commit newcommit, got %q", got)
-	}
-	if got := updated.Source.ResolvedImageRef; got != desiredSource.ResolvedImageRef {
-		t.Fatalf("expected updated resolved image ref %q, got %q", desiredSource.ResolvedImageRef, got)
-	}
-	if got := updated.Spec.Env["APP_ENV"]; got != "prod" {
-		t.Fatalf("expected APP_ENV to be synced, got %q", got)
-	}
-	if got := updated.Spec.Env["FUGUE_ONLY"]; got != "user-defined" {
-		t.Fatalf("expected non-injected FUGUE_ONLY to be synced, got %q", got)
-	}
+	testkit.Equal(t, updated.Source.CommitSHA, "newcommit")
+	testkit.Equal(t, updated.Source.ResolvedImageRef, desiredSource.ResolvedImageRef)
+	testkit.Equal(t, updated.Spec.Env["APP_ENV"], "prod")
+	testkit.Equal(t, updated.Spec.Env["FUGUE_ONLY"], "user-defined")
 	for _, key := range []string{"FUGUE_PROJECT_ID", "FUGUE_TOKEN"} {
-		if got := updated.Spec.Env[key]; got != "" {
-			t.Fatalf("expected injected env %s to be stripped from synced baseline, got %q", key, got)
-		}
+		testkit.Equal(t, updated.Spec.Env[key], "")
 	}
 }
 
@@ -1693,16 +1589,10 @@ func TestCreateOperationStripsInjectedFugueEnvFromDesiredSpec(t *testing.T) {
 	desiredSpec.Env = map[string]string{"APP_ENV": "prod", "FUGUE_APP_ID": app.ID, "FUGUE_TOKEN": "runtime-token", "FUGUE_ONLY": "user-defined"}
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec}))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec")
-	if got := op.DesiredSpec.Env["APP_ENV"]; got != "prod" {
-		t.Fatalf("expected APP_ENV in operation desired spec, got %q", got)
-	}
-	if got := op.DesiredSpec.Env["FUGUE_ONLY"]; got != "user-defined" {
-		t.Fatalf("expected FUGUE_ONLY in operation desired spec, got %q", got)
-	}
+	testkit.Equal(t, op.DesiredSpec.Env["APP_ENV"], "prod")
+	testkit.Equal(t, op.DesiredSpec.Env["FUGUE_ONLY"], "user-defined")
 	for _, key := range []string{"FUGUE_APP_ID", "FUGUE_TOKEN"} {
-		if got := op.DesiredSpec.Env[key]; got != "" {
-			t.Fatalf("expected injected env %s to be stripped from operation desired spec, got %q", key, got)
-		}
+		testkit.Equal(t, op.DesiredSpec.Env[key], "")
 	}
 }
 
@@ -1924,9 +1814,7 @@ func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 	if events[0].TargetID != project.ID {
 		t.Fatalf("expected deleted project target %q, got %q", project.ID, events[0].TargetID)
 	}
-	if got := events[0].Metadata["finalized_from_request"]; got != "true" {
-		t.Fatalf("expected finalized_from_request metadata, got %+v", events[0].Metadata)
-	}
+	testkit.Equal(t, events[0].Metadata["finalized_from_request"], "true")
 }
 
 func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
@@ -2133,15 +2021,9 @@ func TestSyncTenantBillingImageStorageContributesToCommittedStorageAndEstimate(t
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Image Billing Tenant")
 	summary := testkit.Must(s.syncTenantBillingImageStorage(tenant.ID, 5))(t)
-	if got := summary.ManagedCommitted.StorageGibibytes; got != 5 {
-		t.Fatalf("expected committed image storage 5 GiB, got %d", got)
-	}
-	if got := summary.HourlyRateMicroCents; got != billingHourlyRateMicroCentsWithCommittedStorage(model.TenantBilling{ManagedCap: model.DefaultTenantFreeManagedCap(), PriceBook: model.DefaultBillingPriceBook()}, 5) {
-		t.Fatalf("expected hourly rate to include image storage, got %d", got)
-	}
-	if got := summary.MonthlyEstimateMicroCents; got != billingMonthlyEstimateMicroCentsWithCommittedStorage(model.TenantBilling{ManagedCap: model.DefaultTenantFreeManagedCap(), PriceBook: model.DefaultBillingPriceBook()}, 5) {
-		t.Fatalf("expected monthly estimate to include image storage, got %d", got)
-	}
+	testkit.Equal(t, summary.ManagedCommitted.StorageGibibytes, 5)
+	testkit.Equal(t, summary.HourlyRateMicroCents, billingHourlyRateMicroCentsWithCommittedStorage(model.TenantBilling{ManagedCap: model.DefaultTenantFreeManagedCap(), PriceBook: model.DefaultBillingPriceBook()}, 5))
+	testkit.Equal(t, summary.MonthlyEstimateMicroCents, billingMonthlyEstimateMicroCentsWithCommittedStorage(model.TenantBilling{ManagedCap: model.DefaultTenantFreeManagedCap(), PriceBook: model.DefaultBillingPriceBook()}, 5))
 	testkit.Require(t, !summary.OverCap, "expected image storage matching the default saved envelope not to mark billing over-cap")
 }
 

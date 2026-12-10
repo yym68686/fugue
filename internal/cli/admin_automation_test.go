@@ -57,10 +57,8 @@ func TestAdminAutomationCommands(t *testing.T) {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			args := append([]string{"--base-url", server.URL, "--token", "token"}, test.args...)
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
-			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
-			if output := stdout.String(); !strings.Contains(output, test.want) {
+			stdoutStr, _ := mustRunCLI(t, args...)
+			if output := stdoutStr; !strings.Contains(output, test.want) {
 				t.Fatalf("expected output to contain %q, got %q", test.want, output)
 			}
 		})

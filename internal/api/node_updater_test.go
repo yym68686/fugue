@@ -154,9 +154,7 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 	policy := edgeidentity.PolicyWithCredentialLabels(&model.ClusterNodePolicyStatus{NodeName: "dmit", Policy: &model.ClusterNodePolicy{AllowEdge: true, AllowDNS: false, DedicatedMode: "edge"}, Labels: map[string]string{"fugue.io/public-ip": "191.222.213.223", "fugue.io/role.edge": "true"}}, credential)
 	testkit.Requiref(t, policy != nil, "expected policy labels to be augmented")
 	for key, want := range map[string]string{"fugue.io/location-country-code": "us", "fugue.io/edge-group-id": "edge-group-public-a", "fugue.io/edge-workload": "dynamic", "fugue.io/edge-location-status": "ready"} {
-		if got := policy.Labels[key]; got != want {
-			t.Fatalf("expected augmented label %s=%s, got %q labels=%v", key, want, got, policy.Labels)
-		}
+		testkit.Equal(t, policy.Labels[key], want)
 	}
 	node, _ := testkit.Must2(s.GetEdgeNode("dmit"))(t)
 	testkit.Requiref(t, !(node.EdgeGroupID != "edge-group-public-a" || node.Country != "us" || node.WorkloadMode != "dynamic"), "unexpected stored edge node: %+v", node)
@@ -393,117 +391,14 @@ func TestNodeUpdaterInstallScriptHasValidBashSyntax(t *testing.T) {
 	}
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
-	for _, want := range []string{
-		`/v1/discovery/bundle`,
-		`/v1/node-updater/desired-state`,
-		`refresh-join-config`,
-		`rejoin-k3s-node`,
-		`safe-k3s-node-rejoin`,
-		`reconcile_cluster_rejoin_credential`,
-		`quarantine_stale_k3s_client_identity_for_rejoin`,
-		`short_lived_kubernetes_bootstrap_token`,
-		`k3s_cluster_membership`,
-		`prepull-app-images`,
-		`FUGUE_NODE_UPDATER_SCRIPT_VERSION="` + nodeinstaller.Version + `"`,
-		`export FUGUE_NODE_UPDATER_SCRIPT_VERSION FUGUE_NODE_UPDATER_VERSION FUGUE_NODE_UPDATER_CAPABILITIES`,
-		`restore_node_updater_static_env`,
-		`FUGUE_NODE_UPDATER_CAPABILITIES=`,
-		`FUGUE_NODE_GUARDIAN_AUTONOMY_WAL_PATH=`,
-		`verify_image_cache_manifest`,
-		`pre-pull succeeded but node image cache does not serve registry manifest`,
-		`restart_k3s_agent_for_config_reload`,
-		`request_k3s_agent_restart_for_cluster_rejoin`,
-		`systemctl --no-block restart k3s-agent`,
-		`restarting k3s-agent so containerd reloads updated join/registry configuration`,
-		`time-sync`,
-		`render_desired_k3s_policy_lists`,
-		`reconcile_node_policy_k3s_config`,
-		`node-external-ip`,
-		`flannel-iface`,
-		`--data-urlencode "capabilities=${FUGUE_NODE_UPDATER_CAPABILITIES}"`,
-		`capabilities)`,
-		`/etc/rancher/k3s/config.yaml`,
-		`/etc/rancher/k3s/registries.yaml`,
-		`/etc/systemd/timesyncd.conf.d/10-fugue-managed.conf`,
-		`PollIntervalMaxSec=%ss`,
-		`control_plane_date_epoch`,
-		`reconcile_cni_bridge_mtu`,
-		`FLANNEL_MTU`,
-		`fugue-edge.env`,
-		`fugue-dns.env`,
-		`reconcile_node_dns_escape_hatch`,
-		`FUGUE_NODE_UPDATER_DNS_ESCAPE_HATCH_ENABLED="${FUGUE_NODE_UPDATER_DNS_ESCAPE_HATCH_ENABLED:-false}"`,
-		`disable_node_dns_escape_hatch`,
-		`disabled local DNS escape hatch so pod DNS uses Kubernetes CoreDNS`,
-		`discovery_generation=`,
-		`import os`,
-		`image-cache inventory produced no chunks`,
-		`image-cache inventory chunk list count ${chunk_file_count} did not match expected ${expected_chunks}`,
-		`--data-binary @"${chunk_file}"`,
-		`image-cache inventory POST failed for chunk ${next_chunk_number}/${expected_chunks}`,
-		`image-cache inventory posted ${posted_chunks} chunks, expected ${expected_chunks}`,
-		`raw_unreferenced_blobs = inventory.get("unreferenced_blobs") or []`,
-		`base["unreferenced_blobs"] = unreferenced_blobs`,
-		`base = {"disk": disk, "pins": pins}`,
-		`"unreferenced_blob_count": unreferenced_blob_count`,
-		`"unreferenced_blob_bytes": unreferenced_blob_bytes`,
-		`"planned_delete_bytes"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\)`,
-		`image-cache prune delete completed; reporting post-prune inventory`,
-		`repair-managed-iptables`,
-		`refresh-desired-state`,
-		`reload-lkg-bundle`,
-		`restart-stateless-node-service`,
-		`run-deep-health`,
-		`reconcile-host-zram`,
-		`reconcile-host-journald-policy`,
-		`reconcile_host_zram_task`,
-		`reconcile_host_journald_policy_task`,
-		`allow_restart=true`,
-		`fugue_k3s_config_ensure_fail_swap_on_false`,
-		`host-only zram active`,
-		`journalctl --vacuum-time=`,
-		`MaxRetentionSec=`,
-		`SystemMaxUse=`,
-		`checks.append(check("host_zram", "resource"`,
-		`Fugue-managed host zram active at its planned size`,
-		`record_node_guardian_wal "deep_health_heartbeat"`,
-		`write_file_hash_sidecar`,
-		`verify_file_hash_sidecar`,
-		`cached env hash verification failed`,
-	} {
-		testkit.Requiref(t, strings.Contains(script, want), "expected node-updater script to contain %q", want)
-	}
+	testkit.ContainsAll(t, script, `/v1/discovery/bundle`, `/v1/node-updater/desired-state`, `refresh-join-config`, `rejoin-k3s-node`, `safe-k3s-node-rejoin`, `reconcile_cluster_rejoin_credential`, `quarantine_stale_k3s_client_identity_for_rejoin`, `short_lived_kubernetes_bootstrap_token`, `k3s_cluster_membership`, `prepull-app-images`, `FUGUE_NODE_UPDATER_SCRIPT_VERSION="`+nodeinstaller.Version+`"`, `export FUGUE_NODE_UPDATER_SCRIPT_VERSION FUGUE_NODE_UPDATER_VERSION FUGUE_NODE_UPDATER_CAPABILITIES`, `restore_node_updater_static_env`, `FUGUE_NODE_UPDATER_CAPABILITIES=`, `FUGUE_NODE_GUARDIAN_AUTONOMY_WAL_PATH=`, `verify_image_cache_manifest`, `pre-pull succeeded but node image cache does not serve registry manifest`, `restart_k3s_agent_for_config_reload`, `request_k3s_agent_restart_for_cluster_rejoin`, `systemctl --no-block restart k3s-agent`, `restarting k3s-agent so containerd reloads updated join/registry configuration`, `time-sync`, `render_desired_k3s_policy_lists`, `reconcile_node_policy_k3s_config`, `node-external-ip`, `flannel-iface`, `--data-urlencode "capabilities=${FUGUE_NODE_UPDATER_CAPABILITIES}"`, `capabilities)`, `/etc/rancher/k3s/config.yaml`, `/etc/rancher/k3s/registries.yaml`, `/etc/systemd/timesyncd.conf.d/10-fugue-managed.conf`, `PollIntervalMaxSec=%ss`, `control_plane_date_epoch`, `reconcile_cni_bridge_mtu`, `FLANNEL_MTU`, `fugue-edge.env`, `fugue-dns.env`, `reconcile_node_dns_escape_hatch`, `FUGUE_NODE_UPDATER_DNS_ESCAPE_HATCH_ENABLED="${FUGUE_NODE_UPDATER_DNS_ESCAPE_HATCH_ENABLED:-false}"`, `disable_node_dns_escape_hatch`, `disabled local DNS escape hatch so pod DNS uses Kubernetes CoreDNS`, `discovery_generation=`, `import os`, `image-cache inventory produced no chunks`, `image-cache inventory chunk list count ${chunk_file_count} did not match expected ${expected_chunks}`, `--data-binary @"${chunk_file}"`, `image-cache inventory POST failed for chunk ${next_chunk_number}/${expected_chunks}`, `image-cache inventory posted ${posted_chunks} chunks, expected ${expected_chunks}`, `raw_unreferenced_blobs = inventory.get("unreferenced_blobs") or []`, `base["unreferenced_blobs"] = unreferenced_blobs`, `base = {"disk": disk, "pins": pins}`, `"unreferenced_blob_count": unreferenced_blob_count`, `"unreferenced_blob_bytes": unreferenced_blob_bytes`, `"planned_delete_bytes"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\)`, `image-cache prune delete completed; reporting post-prune inventory`, `repair-managed-iptables`, `refresh-desired-state`, `reload-lkg-bundle`, `restart-stateless-node-service`, `run-deep-health`, `reconcile-host-zram`, `reconcile-host-journald-policy`, `reconcile_host_zram_task`, `reconcile_host_journald_policy_task`, `allow_restart=true`, `fugue_k3s_config_ensure_fail_swap_on_false`, `host-only zram active`, `journalctl --vacuum-time=`, `MaxRetentionSec=`, `SystemMaxUse=`, `checks.append(check("host_zram", "resource"`, `Fugue-managed host zram active at its planned size`, `record_node_guardian_wal "deep_health_heartbeat"`, `write_file_hash_sidecar`, `verify_file_hash_sidecar`, `cached env hash verification failed`)
 	testkit.Requiref(t, !strings.Contains(script, `api_json POST /v1/node-updater/image-cache/inventory "$(cat "${chunk_file}")"`), "node-updater script must not pass image-cache inventory chunks through argv")
-	for _, forbidden := range []string{`socket.getaddrinfo("kubernetes.default.svc", 443)`, `with socket.create_connection(("kubernetes.default.svc", 443), timeout=3):`, `"kubernetes.default.svc resolves", True`, `"same-namespace service DNS resolves", True`, `"TCP connect to service", True`, `"DNS query to kube-dns service IP", True`, `"DNS query to CoreDNS pod IP", not ok`, `host-context DNS probe`, `skipped from host resolver namespace`, `__FUGUE_NODE_UPDATER_SCRIPT_VERSION__`, `"kube-proxy iptables/ipvs rules present", not has_proxy`} {
-		testkit.Requiref(t, !strings.Contains(script, forbidden), "node-updater host-context deep health probe must not hard gate on %q", forbidden)
-	}
-	for _, want := range []string{
-		`crictl", "inspectp", sandbox_id`,
-		`nsenter", "--target", str(ctx["pid"]), "--net", "--"`,
-		`kubernetes.default.svc.cluster.local`,
-		`pod-netns DNS query to kube-dns service IP`,
-		`optional_probe_skipped("pod_dns_to_kube_dns_service"`,
-		`optional_probe_skipped("kubernetes_default_svc_dns"`,
-		`optional_probe_skipped("pod_dns_to_coredns_pod"`,
-		`optional_probe_skipped("same_namespace_service_dns"`,
-		`pod-netns resolver resolves same-namespace ClusterIP service FQDN`,
-		`def pod_context_probe_eligible(ctx):`,
-		`app.kubernetes.io/component") != "edge-control"`,
-		`missing marker requires corroborating node evidence before hard gating`,
-		`ok_link, link_out = run_capture(["ip", "link", "show"], 3)`,
-		`def direct_k3s_server_url(raw):`,
-		`return ["kubectl", "--kubeconfig", kubeconfig_path, "--server=" + query_server]`,
-		`tcp_listener_check("local_apiserver_127_0_0_1_6444"`,
-		`"kubernetes_apiserver_query_transport"`,
-	} {
-		testkit.Requiref(t, strings.Contains(script, want), "expected node-updater script to contain %q", want)
-	}
+	testkit.NotContainsAny(t, script, `socket.getaddrinfo("kubernetes.default.svc", 443)`, `with socket.create_connection(("kubernetes.default.svc", 443), timeout=3):`, `"kubernetes.default.svc resolves", True`, `"same-namespace service DNS resolves", True`, `"TCP connect to service", True`, `"DNS query to kube-dns service IP", True`, `"DNS query to CoreDNS pod IP", not ok`, `host-context DNS probe`, `skipped from host resolver namespace`, `__FUGUE_NODE_UPDATER_SCRIPT_VERSION__`, `"kube-proxy iptables/ipvs rules present", not has_proxy`)
+	testkit.ContainsAll(t, script, `crictl", "inspectp", sandbox_id`, `nsenter", "--target", str(ctx["pid"]), "--net", "--"`, `kubernetes.default.svc.cluster.local`, `pod-netns DNS query to kube-dns service IP`, `optional_probe_skipped("pod_dns_to_kube_dns_service"`, `optional_probe_skipped("kubernetes_default_svc_dns"`, `optional_probe_skipped("pod_dns_to_coredns_pod"`, `optional_probe_skipped("same_namespace_service_dns"`, `pod-netns resolver resolves same-namespace ClusterIP service FQDN`, `def pod_context_probe_eligible(ctx):`, `app.kubernetes.io/component") != "edge-control"`, `missing marker requires corroborating node evidence before hard gating`, `ok_link, link_out = run_capture(["ip", "link", "show"], 3)`, `def direct_k3s_server_url(raw):`, `return ["kubectl", "--kubeconfig", kubeconfig_path, "--server=" + query_server]`, `tcp_listener_check("local_apiserver_127_0_0_1_6444"`, `"kubernetes_apiserver_query_transport"`)
 	testkit.Require(t, !strings.Contains(script, `ok_link, link_out = run(["ip", "link", "show"], 3)`), "node-updater deep health must inspect the complete ip link output before deciding whether cni0 is absent")
 	testkit.Require(t, !strings.Contains(script, `tcp_connect_check("local_apiserver_127_0_0_1_6444"`), "node-updater deep health must not open a connection through the local k3s agent load balancer")
 	testkit.Require(t, !(strings.Contains(script, `node_name = os.uname().nodename`) || strings.Contains(script, `["get", "node", os.uname().nodename`)), "node-updater deep health must use the resolved Kubernetes node identity instead of the host OS hostname")
-	for _, want := range []string{`FUGUE_HEARTBEAT_CLUSTER_NODE_NAME="$(node_deep_health_cluster_node_name)"`, `node_name = os.environ.get("FUGUE_HEARTBEAT_CLUSTER_NODE_NAME", "").strip() or os.uname().nodename`, `["get", "node", node_name, "-o", "jsonpath={.spec.podCIDR}"]`, `edge_role = os.environ.get("FUGUE_HEARTBEAT_EDGE_ROLE", "unknown").strip().lower()`, `if edge_role == "edge":`, `elif edge_role != "non-edge":`} {
-		testkit.Requiref(t, strings.Contains(script, want), "expected node-updater deep health script to contain %q", want)
-	}
+	testkit.ContainsAll(t, script, `FUGUE_HEARTBEAT_CLUSTER_NODE_NAME="$(node_deep_health_cluster_node_name)"`, `node_name = os.environ.get("FUGUE_HEARTBEAT_CLUSTER_NODE_NAME", "").strip() or os.uname().nodename`, `["get", "node", node_name, "-o", "jsonpath={.spec.podCIDR}"]`, `edge_role = os.environ.get("FUGUE_HEARTBEAT_EDGE_ROLE", "unknown").strip().lower()`, `if edge_role == "edge":`, `elif edge_role != "non-edge":`)
 	scriptPath := filepath.Join(t.TempDir(), "node-updater.sh")
 	mustNoErr(t, os.WriteFile(scriptPath, []byte(script), 0o700))
 	cmd := exec.Command("bash", "-n", scriptPath)
@@ -1256,9 +1151,7 @@ func TestJoinClusterInstallScriptIncludesNodeUpdaterInstaller(t *testing.T) {
 	t.Parallel()
 	var server Server
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
-	for _, want := range []string{`FUGUE_NODE_UPDATER_ENABLED="${FUGUE_NODE_UPDATER_ENABLED:-true}"`, `/install/node-updater.sh`, `/v1/node-updater/enroll`, `fugue-node-updater.service`, `fugue-node-updater.timer`, `Installing NFS client tools`, `install-nfs-client-tools`, `time-sync`, `local updater_version="v6"`, `reconcile_cni_bridge_mtu`, `FLANNEL_MTU`, `/v1/discovery/bundle`, `FUGUE_DISCOVERY_GENERATION`, `refresh-join-config`, `rejoin-k3s-node`, `safe-k3s-node-rejoin`, `updater_capabilities="$(/usr/local/bin/fugue-node-updater capabilities`} {
-		testkit.Requiref(t, strings.Contains(script, want), "expected join-cluster install script to contain %q", want)
-	}
+	testkit.ContainsAll(t, script, `FUGUE_NODE_UPDATER_ENABLED="${FUGUE_NODE_UPDATER_ENABLED:-true}"`, `/install/node-updater.sh`, `/v1/node-updater/enroll`, `fugue-node-updater.service`, `fugue-node-updater.timer`, `Installing NFS client tools`, `install-nfs-client-tools`, `time-sync`, `local updater_version="v6"`, `reconcile_cni_bridge_mtu`, `FLANNEL_MTU`, `/v1/discovery/bundle`, `FUGUE_DISCOVERY_GENERATION`, `refresh-join-config`, `rejoin-k3s-node`, `safe-k3s-node-rejoin`, `updater_capabilities="$(/usr/local/bin/fugue-node-updater capabilities`)
 }
 
 func performFormRequest(t *testing.T, server *Server, method, target, token string, form url.Values) *httptest.ResponseRecorder {

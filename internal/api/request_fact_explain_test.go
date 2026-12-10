@@ -115,9 +115,7 @@ func TestRecordedRequestQueryEscapesIdentifiersAndBoundsWindow(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	query := recordedRequestQuery("req_' OR 1=1 --", at, at.Add(time.Hour))
-	for _, want := range []string{`req_\' OR 1=1 --`, "ts >= parseDateTime64BestEffort('2026-01-01T00:00:00Z')", "ts <= parseDateTime64BestEffort('2026-01-01T01:00:00Z')"} {
-		testkit.Requiref(t, strings.Contains(query, want), "missing %s in %s", want, query)
-	}
+	testkit.ContainsAll(t, query, `req_\' OR 1=1 --`, "ts >= parseDateTime64BestEffort('2026-01-01T00:00:00Z')", "ts <= parseDateTime64BestEffort('2026-01-01T01:00:00Z')")
 }
 
 func TestRequestExplainTraceAndApplicationIDsDoNotInventMissingMeasurements(t *testing.T) {

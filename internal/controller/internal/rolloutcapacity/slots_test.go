@@ -14,9 +14,7 @@ func TestManagedRolloutCapacityDomainKeyIgnoresMapAndTolerationOrder(t *testing.
 	t.Parallel()
 	left := runtime.SchedulingConstraints{NodeSelector: map[string]string{"node": "ns101351", "pool": "shared"}, Tolerations: []runtime.Toleration{{Key: "dedicated", Operator: "Equal", Value: "apps", Effect: "NoSchedule"}, {Key: "maintenance", Operator: "Exists", Effect: "NoExecute"}}}
 	right := runtime.SchedulingConstraints{NodeSelector: map[string]string{"pool": "shared", "node": "ns101351"}, Tolerations: []runtime.Toleration{{Key: "maintenance", Operator: "Exists", Effect: "NoExecute"}, {Key: "dedicated", Operator: "Equal", Value: "apps", Effect: "NoSchedule"}}}
-	if got, want := domainKey(left), domainKey(right); got != want {
-		t.Fatalf("equivalent scheduling constraints produced different capacity domains: %q != %q", got, want)
-	}
+	testkit.Equal(t, domainKey(left), domainKey(right))
 }
 
 func TestManagedRolloutCapacityDomainLockSerializesSameDomain(t *testing.T) {

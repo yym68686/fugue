@@ -1,6 +1,7 @@
 package appmail
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/model"
@@ -36,9 +37,7 @@ func TestOwnerIdentityAndLifecycle(t *testing.T) {
 			if tc.change != nil {
 				tc.change(&app)
 			}
-			if invalid := invalidOwner(app, tc.err, binding, "apps.example.test"); invalid != (tc.name != "valid") {
-				t.Fatalf("invalid owner = %v", invalid)
-			}
+			testkit.Equal(t, invalidOwner(app, tc.err, binding, "apps.example.test"), (tc.name != "valid"))
 		})
 	}
 }

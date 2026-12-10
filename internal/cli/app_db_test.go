@@ -51,16 +51,14 @@ func TestRunAppDatabaseConfigureGeneratesPasswordAndRedactsJSONByDefault(t *test
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "configure", "demo", "--database", "app", "--user", "app", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "configure", "demo", "--database", "app", "--user", "app", "--wait=false")
 	password := strings.TrimSpace(gotDeploy.Spec.Postgres.Password)
 	testkit.Require(t, password != "", "expected configure request to include generated password")
 	testkit.Requiref(t, len(password) == 48, "expected 48-char hex password, got %q", password)
 	if _, err := hex.DecodeString(password); err != nil {
 		t.Fatalf("expected hex password, got %q: %v", password, err)
 	}
-	out := stdout.String()
+	out := stdoutStr
 	testkit.Requiref(t, strings.Contains(out, `"password": "[redacted]"`), "expected redacted password in JSON output, got %q", out)
 	testkit.Requiref(t, !strings.Contains(out, password), "expected JSON output to redact generated password %q, got %q", password, out)
 }
@@ -85,9 +83,7 @@ func TestRunAppDatabaseConfigureAppliesPostgresResourceLimits(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--memory-mebibytes", "768", "--memory-limit-mebibytes", "1024", "--cpu-limit-millicores", "500", "--wait=false"}, &stdout, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--memory-mebibytes", "768", "--memory-limit-mebibytes", "1024", "--cpu-limit-millicores", "500", "--wait=false")
 	testkit.Requiref(t, !(gotDeploy.Spec.Postgres == nil || gotDeploy.Spec.Postgres.Resources == nil), "expected deploy postgres resources, got %+v", gotDeploy.Spec.Postgres)
 	resources := gotDeploy.Spec.Postgres.Resources
 	testkit.Requiref(t, !(resources.MemoryMebibytes != 768 || resources.MemoryLimitMebibytes != 1024 || resources.CPULimitMilliCores != 500), "unexpected postgres resources %+v", resources)
@@ -129,10 +125,8 @@ func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "import", "demo", "--dump", dumpPath, "--format", "sql", "--clean", "--wait=false"}, &stdout, &stderr))
-	testkit.Requiref(t, strings.Contains(stdout.String(), "dbimport_123"), "expected import job in output, got %q", stdout.String())
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "import", "demo", "--dump", dumpPath, "--format", "sql", "--clean", "--wait=false")
+	testkit.Requiref(t, strings.Contains(stdoutStr, "dbimport_123"), "expected import job in output, got %q", stdoutStr)
 }
 
 func TestIsExpectedAppDatabaseTunnelCloseClassifiesConnectionTeardown(t *testing.T) {
@@ -167,12 +161,8 @@ func TestRunAppDatabaseAccessJSONRedactsAppSecrets(t *testing.T) {
 		commandArgs := append([]string{"--base-url", server.URL, "--token", "token", "-o", "json"}, args...)
 		mustNoErr(t, runWithStreams(commandArgs, &stdout, &stderr))
 		out := stdout.String()
-		for _, want := range []string{`"DB_PASSWORD": "[redacted]"`, `"password": "[redacted]"`} {
-			testkit.Requiref(t, strings.Contains(out, want), "expected output for %v to contain %q, got %q", args, want, out)
-		}
-		for _, secret := range []string{"db-secret-123", "service-password-123"} {
-			testkit.Requiref(t, !strings.Contains(out, secret), "expected output for %v to redact %q, got %q", args, secret, out)
-		}
+		testkit.ContainsAll(t, out, `"DB_PASSWORD": "[redacted]"`, `"password": "[redacted]"`)
+		testkit.NotContainsAny(t, out, "db-secret-123", "service-password-123")
 	}
 }
 
@@ -191,16 +181,10 @@ func TestRunAppDatabaseShowShowSecretsOptIn(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var redactedStdout bytes.Buffer
-	var redactedStderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "show", "demo"}, &redactedStdout, &redactedStderr))
-	redactedOut := redactedStdout.String()
+	redactedOut, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "show", "demo")
 	testkit.Requiref(t, strings.Contains(redactedOut, `"password": "[redacted]"`), "expected redacted password in default output, got %q", redactedOut)
 	testkit.Requiref(t, !strings.Contains(redactedOut, "service-password-123"), "expected default output to redact password, got %q", redactedOut)
-	var showSecretsStdout bytes.Buffer
-	var showSecretsStderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "show", "demo", "--show-secrets"}, &showSecretsStdout, &showSecretsStderr))
-	showSecretsOut := showSecretsStdout.String()
+	showSecretsOut, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "show", "demo", "--show-secrets")
 	testkit.Requiref(t, strings.Contains(showSecretsOut, `"password": "service-password-123"`), "expected show-secrets output to contain password, got %q", showSecretsOut)
 }
 
@@ -219,13 +203,8 @@ func TestRunAppDatabaseShowUsesOwnedBackingService(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "show", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"database": "app"`, `"runtime_id": "runtime_a"`, `"failover_target_runtime_id": "runtime_b"`, `"password": "[redacted]"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "show", "demo")
+	testkit.ContainsAll(t, out, `"database": "app"`, `"runtime_id": "runtime_a"`, `"failover_target_runtime_id": "runtime_b"`, `"password": "[redacted]"`)
 	testkit.Requiref(t, !strings.Contains(out, "service-password-123"), "expected backing service password to be redacted, got %q", out)
 }
 
@@ -246,13 +225,8 @@ func TestRunAppDatabaseRestorePlanOutputsGuardedPlan(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "restore", "plan", "demo", "--source-node", "node-a", "--source-pgdata", "/var/lib/rancher/k3s/storage/pvc-old/pgdata", "--expected-system-id", "7624486791372800022", "--table-min-rows", "users=1"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"source_node": "node-a"`, `"source_pgdata": "/var/lib/rancher/k3s/storage/pvc-old/pgdata"`, `"expected_system_id": "7624486791372800022"`, `"restore_mode": "plan_only"`, `"table": "users"`, `"current_probe"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "restore", "plan", "demo", "--source-node", "node-a", "--source-pgdata", "/var/lib/rancher/k3s/storage/pvc-old/pgdata", "--expected-system-id", "7624486791372800022", "--table-min-rows", "users=1")
+	testkit.ContainsAll(t, out, `"source_node": "node-a"`, `"source_pgdata": "/var/lib/rancher/k3s/storage/pvc-old/pgdata"`, `"expected_system_id": "7624486791372800022"`, `"restore_mode": "plan_only"`, `"table": "users"`, `"current_probe"`)
 }
 
 func TestRunAppDatabaseRestoreVerifyRunsReadOnlyChecks(t *testing.T) {
@@ -283,14 +257,10 @@ func TestRunAppDatabaseRestoreVerifyRunsReadOnlyChecks(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "restore", "verify", "demo", "--expected-database", "app", "--table-min-rows", "users=1"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "db", "restore", "verify", "demo", "--expected-database", "app", "--table-min-rows", "users=1")
 	testkit.Require(t, tableQuerySeen, "expected restore verify to query table row count")
-	out := stdout.String()
-	for _, want := range []string{"checks_passed=true", "check=database_name status=pass", "check=table_min_rows:users status=pass"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "checks_passed=true", "check=database_name status=pass", "check=table_min_rows:users status=pass")
 }
 
 func TestRunAppDatabaseRestoreVerifyUsesBoundManagedPostgresWithoutOwner(t *testing.T) {
@@ -321,9 +291,7 @@ func TestRunAppDatabaseRestoreVerifyUsesBoundManagedPostgresWithoutOwner(t *test
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "restore", "verify", "demo", "--expected-database", "app", "--table-min-rows", "users=1"}, &stdout, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "db", "restore", "verify", "demo", "--expected-database", "app", "--table-min-rows", "users=1")
 	testkit.Require(t, tableQuerySeen, "expected restore verify to query table row count")
 }
 
@@ -347,9 +315,7 @@ func TestRunAppDatabaseConfigureUsesOwnedBackingServiceAsBaseline(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--clear-failover", "--instances", "1", "--sync-replicas", "0", "--wait=false"}, &stdout, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--clear-failover", "--instances", "1", "--sync-replicas", "0", "--wait=false")
 	testkit.Requiref(t, gotDeploy.Spec.Postgres != nil, "expected deploy postgres spec")
 	postgres := gotDeploy.Spec.Postgres
 	testkit.Requiref(t, !(postgres.Database != "app" || postgres.User != "app" || postgres.Password != "service-password-123" || postgres.ServiceName != "demo-postgres"), "expected backing service fields to be preserved, got %+v", postgres)
@@ -377,13 +343,11 @@ func TestRunAppDatabaseConfigureStorageOnlyUsesLocalizeEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--storage-size", "20Gi", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--storage-size", "20Gi", "--wait=false")
 	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_db", "expected current database runtime target, got %+v", gotBody)
 	testkit.Requiref(t, gotBody["target_node_name"] == "node-a", "expected current primary node target, got %+v", gotBody)
 	testkit.Requiref(t, !(gotBody["storage_size"] != "20Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected storage resize request, got %+v", gotBody)
-	testkit.Requiref(t, strings.Contains(stdout.String(), "operation_id=op_123"), "expected operation in stdout, got %q", stdout.String())
+	testkit.Requiref(t, strings.Contains(stdoutStr, "operation_id=op_123"), "expected operation in stdout, got %q", stdoutStr)
 }
 
 func TestRunAppDatabaseSwitchoverUsesOwnedBackingService(t *testing.T) {
@@ -404,14 +368,10 @@ func TestRunAppDatabaseSwitchoverUsesOwnedBackingService(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "switchover", "demo", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "db", "switchover", "demo", "--wait=false")
 	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_b", "expected target_runtime_id runtime_b, got %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_b"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_b")
 }
 
 func TestRunAppDatabaseLocalizeUsesDatabaseEndpoint(t *testing.T) {
@@ -432,13 +392,9 @@ func TestRunAppDatabaseLocalizeUsesDatabaseEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "localize", "demo", "--node", "instance-us-1", "--storage-size", "5Gi", "--storage-class", "fugue-postgres-rwo", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "db", "localize", "demo", "--node", "instance-us-1", "--storage-size", "5Gi", "--storage-class", "fugue-postgres-rwo", "--wait=false")
 	testkit.Requiref(t, gotBody["target_node_name"] == "instance-us-1", "expected target_node_name instance-us-1, got %+v", gotBody)
 	testkit.Requiref(t, !(gotBody["storage_size"] != "5Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected storage migration target, got %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_app", "target_node_name=instance-us-1", "storage_size=5Gi", "storage_class=fugue-postgres-rwo"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_app", "target_node_name=instance-us-1", "storage_size=5Gi", "storage_class=fugue-postgres-rwo")
 }

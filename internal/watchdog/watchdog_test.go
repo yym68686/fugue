@@ -11,9 +11,7 @@ import (
 )
 
 func TestRunReportsHTTPProbeAndObserveOnlyProviderAction(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
 	defer server.Close()
 	report := Run(context.Background(), Config{RunnerURL: server.URL, Timeout: time.Second, ProviderMode: ProviderActionModeObserve, ProviderTargets: []ProviderPowerTarget{{Provider: "test-provider", InstanceID: "vm-1"}}}, NoopProviderPowerClient{Mode: ProviderActionModeObserve})
 	testkit.Requiref(t, !report.Pass, "expected failed report for HTTP 503, got %+v", report)

@@ -5,23 +5,15 @@ import "fugue/internal/testkit"
 
 func TestNormalizeGraphEvidenceIsBounded(t *testing.T) {
 	t.Parallel()
-	if got := NormalizeGraphStatus(" INCOMPLETE "); got != GraphStatusIncomplete {
-		t.Fatalf("incomplete status = %q", got)
-	}
+	testkit.Equal(t, NormalizeGraphStatus(" INCOMPLETE "), GraphStatusIncomplete)
 	for _, value := range []string{"", "complete"} {
-		if got := NormalizeGraphStatus(value); got != GraphStatusComplete {
-			t.Fatalf("status %q normalized to %q, want complete", value, got)
-		}
+		testkit.Equal(t, NormalizeGraphStatus(value), GraphStatusComplete)
 	}
 	for _, value := range []string{"unknown", "/var/lib/fugue/cache"} {
-		if got := NormalizeGraphStatus(value); got != GraphStatusIncomplete {
-			t.Fatalf("unknown status %q normalized to %q, want fail-closed incomplete", value, got)
-		}
+		testkit.Equal(t, NormalizeGraphStatus(value), GraphStatusIncomplete)
 	}
 	for _, reason := range []string{ReasonMissingBlob, ReasonMissingChildManifest} {
-		if got := NormalizeGraphFailureReason(" " + reason + " "); got != reason {
-			t.Fatalf("reason %q normalized to %q", reason, got)
-		}
+		testkit.Equal(t, NormalizeGraphFailureReason(" "+reason+" "), reason)
 	}
 	for _, value := range []string{"", "missing_manifest", "/var/lib/fugue/cache/blob", "status=404 body=registry response"} {
 		testkit.Equal(t, NormalizeGraphFailureReason(value), "", "unbounded reason")

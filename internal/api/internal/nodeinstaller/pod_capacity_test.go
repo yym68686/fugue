@@ -37,9 +37,7 @@ repair_record_failure() { :; }
 				testkit.Require(t, string(got) == initial, "dry-run/refused/failed task changed config")
 				return
 			}
-			for _, want := range []string{"max-pods=65535", "pods-per-core=0", "system-reserved=memory=1Gi", "test-secret", "worker-a"} {
-				testkit.Requiref(t, strings.Contains(string(got), want), "lost %s", want)
-			}
+			testkit.ContainsAll(t, string(got), "max-pods=65535", "pods-per-core=0", "system-reserved=memory=1Gi", "test-secret", "worker-a")
 			testkit.Require(t, strings.Count(string(got), "max-pods=") == 1, "duplicate max-pods")
 			cmd = exec.Command("bash")
 			cmd.Stdin = strings.NewReader(script)

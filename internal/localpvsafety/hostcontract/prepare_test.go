@@ -169,9 +169,7 @@ printf '%s\n' "$(basename "$0") $*" >>"${TEST_ACTIONS}"
 			actionsRaw, err := os.ReadFile(actionsPath)
 			testkit.NoErrf(t, err, "read fake command actions: %v", err)
 			actions := string(actionsRaw)
-			for _, want := range tt.wantActions {
-				testkit.Requiref(t, strings.Contains(actions, want), "LocalPV actions missing %q:\n%s", want, actions)
-			}
+			testkit.ContainsAll(t, actions, tt.wantActions...)
 			for _, forbidden := range tt.forbiddenActions {
 				for _, action := range strings.Split(actions, "\n") {
 					testkit.Requiref(t, !strings.HasPrefix(action, forbidden), "LocalPV actions unexpectedly include %q:\n%s", action, actions)

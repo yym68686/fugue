@@ -92,10 +92,8 @@ func TestInspectManagedPostgresResizeCapabilityRejectsMalformedEvidence(t *testi
 		{name: "invalid resize resource shape", discovery: `{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":false,"kind":"Pod","verbs":["patch"]}]}`, wantError: "discovery shape is invalid"},
 		{name: "duplicate resize resources", discovery: `{"groupVersion":"v1","resources":[{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["patch"]},{"name":"pods/resize","namespaced":true,"kind":"Pod","verbs":["patch"]}]}`, wantError: "duplicate pods/resize"},
 		{
-			name: "missing allowed decision",
-			mutate: func(review *kubeSelfSubjectAccessReview) {
-				review.Status = &kubeSubjectAccessReviewStatus{}
-			},
+			name:      "missing allowed decision",
+			mutate:    func(review *kubeSelfSubjectAccessReview) { review.Status = &kubeSubjectAccessReviewStatus{} },
 			wantError: "omitted status.allowed",
 		},
 		{

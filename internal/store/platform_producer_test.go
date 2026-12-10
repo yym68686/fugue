@@ -254,9 +254,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				testkit.NoErr(t, tx.Commit())
 				select {
 				case err = <-done:
-					if !errors.Is(err, ErrConflict) {
-						t.Fatal("queued producer ignored freeze", err)
-					}
+					testkit.Require(t, errors.Is(err, ErrConflict), "queued producer ignored freeze", err)
 				case <-time.After(10 * time.Second):
 					t.Fatal("producer deadlocked")
 				}

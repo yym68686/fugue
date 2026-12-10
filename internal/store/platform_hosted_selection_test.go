@@ -148,9 +148,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 	if e = held.Commit(); e != nil {
 		t.Fatal(e)
 	}
-	if same := mustSelect(a); same != ah {
-		t.Fatal("retry moved selection")
-	}
+	testkit.Equal(t, mustSelect(a), ah)
 	af, bf := next(a, ah, "forward"), next(b, bh, "forward")
 	af.Parts, bf.Parts = maps.Clone(a.Parts), maps.Clone(b.Parts)
 	af.Parts[d("edge-member")], bf.Parts[d("edge-member")] = d("four path input"), d("independent peer release")

@@ -180,9 +180,7 @@ func TestNodeWorkerKeepsOverlapPredecessorDuringFixedCutoverAndRollback(t *testi
 	wrongListener := cfg
 	wrongListener.Slots = map[string]SlotTargets{"a": cfg.Slots["a"], "b": {"127.0.0.1:28080", "127.0.0.1:28443"}}
 	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, wrongListener, next, "prepare", next.CreatedAt)), "accepted a fixed predecessor port for the overlap Worker")
-	if got := selectedRotation(t, cfg, "b"); got != state {
-		t.Fatal("staging shifted traffic")
-	}
+	testkit.Equal(t, selectedRotation(t, cfg, "b"), state)
 	for i, op := range []string{"prepare", "commit", "rollback"} {
 		if _, err := testNodeWorkerWrite(t, cfg, next, op, next.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatalf("%s: %v", op, err)
@@ -206,10 +204,8 @@ func TestNodeWorkerRejectsWrongJournalRecipientDeadlineOrPin(t *testing.T) {
 			return raw
 		},
 		"missing projection": func(_ *NodeWorkerWrite, _ *NativeRecipient, _ *Config) []byte { return nil },
-		"noncanonical": func(_ *NodeWorkerWrite, _ *NativeRecipient, _ *Config) []byte {
-			return append(bytes.Clone(raw), '\n')
-		},
-		"expired": func(w *NodeWorkerWrite, _ *NativeRecipient, _ *Config) []byte { w.ExpiresAt = now; return raw },
+		"noncanonical":       func(_ *NodeWorkerWrite, _ *NativeRecipient, _ *Config) []byte { return append(bytes.Clone(raw), '\n') },
+		"expired":            func(w *NodeWorkerWrite, _ *NativeRecipient, _ *Config) []byte { w.ExpiresAt = now; return raw },
 		"excessive": func(w *NodeWorkerWrite, _ *NativeRecipient, _ *Config) []byte {
 			w.ExpiresAt = now.Add(time.Minute)
 			return raw

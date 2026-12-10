@@ -200,9 +200,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 					}
 					return &fakeManagedPostgresPrimarySQLConnection{row: replicaRetirementSQLRow{started: start, sync: syncStandbys}}, nil
 				}}
-			run := func(ctx context.Context) error {
-				return s.executePostgresReplicaRetirement(ctx, op, app)
-			}
+			run := func(ctx context.Context) error { return s.executePostgresReplicaRetirement(ctx, op, app) }
 			if scenario == "volume-pending-resumes" {
 				ctx, cancel := context.WithTimeout(context.Background(), 3500*time.Millisecond)
 				err = run(ctx)

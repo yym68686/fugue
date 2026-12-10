@@ -988,14 +988,10 @@ func TestTypedHealthShortCircuitIsRestrictedToTheExactPrewritePredecessor(t *tes
 		{name: "healthy predecessor", ctx: marked, target: predecessor},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := shouldReturnTypedPrewritePredecessorHealth(test.ctx, release, test.target, test.err); got != test.want {
-				t.Fatalf("short-circuit=%v, want %v", got, test.want)
-			}
+			testkit.Equal(t, shouldReturnTypedPrewritePredecessorHealth(test.ctx, release, test.target, test.err), test.want)
 			typedErr := typedPrewritePredecessorHealth(test.ctx, release, test.target, test.err)
 			testkit.Requiref(t, !((typedErr != nil) != test.want || (test.want && !errors.Is(typedErr, declarativerelease.ErrDegradedPredecessorHealth))), "typed predecessor error=%v, want classified=%v", typedErr, test.want)
-			if got := errors.Is(typedErr, declarativerelease.ErrPublicRouteHealth); got != test.wantRoute {
-				t.Fatalf("public route classification=%v, want %v: %v", got, test.wantRoute, typedErr)
-			}
+			testkit.Equal(t, errors.Is(typedErr, declarativerelease.ErrPublicRouteHealth), test.wantRoute)
 		})
 	}
 }
@@ -1029,9 +1025,7 @@ printf '{}\n'
 	cluster := &kubectlCluster{kubectl: kubectl, timeout: time.Second}
 	testkit.NoErr(t, cluster.applyResourceSet(context.Background(), release, manifest, false))
 	raw := testkit.Must(os.ReadFile(logPath))(t)
-	if got, want := string(raw), "PodDisruptionBudget/edge-control-de\nService/edge-control-de\nDeployment/edge-control-de\n"; got != want {
-		t.Fatalf("apply order=%q want=%q", got, want)
-	}
+	testkit.Equal(t, string(raw), "PodDisruptionBudget/edge-control-de\nService/edge-control-de\nDeployment/edge-control-de\n")
 }
 
 func TestEmergencyOwnershipConvergenceIsExactAndCASBound(t *testing.T) {

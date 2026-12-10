@@ -21,9 +21,7 @@ func TestSearchResourcesFindsProjectAppAndDomain(t *testing.T) {
 	testkit.Requiref(t, searchResponseHas(response, "project", "sample-api-web"), "expected project match in %+v", response.Results)
 	appResult, ok := searchResponseFind(response, "app", app.ID)
 	testkit.Requiref(t, ok, "expected app match in %+v", response.Results)
-	if want := appInternalURL(app); appResult.InternalURL != want {
-		t.Fatalf("expected app internal_url %q, got %q", want, appResult.InternalURL)
-	}
+	testkit.Equal(t, appInternalURL(app), appResult.InternalURL)
 	testkit.Requiref(t, searchResponseHas(response, "domain", domain.Hostname), "expected domain match in %+v", response.Results)
 }
 

@@ -227,9 +227,7 @@ func TestPersistentGroupStoreSurvivesRestartAndPreservesLKG(t *testing.T) {
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	persisted, err := os.ReadFile(store.groupStatePath(groupID))
 	mustNoErr(t, err)
-	for _, forbidden := range []string{"token_hash", "token_prefix", "public_ipv4", "last_error", "caddy_"} {
-		testkit.Requiref(t, !strings.Contains(string(persisted), forbidden), "persistent Edge Control inventory leaked Core field %q", forbidden)
-	}
+	testkit.NotContainsAny(t, string(persisted), "token_hash", "token_prefix", "public_ipv4", "last_error", "caddy_")
 	first, err := reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: store, Ledger: store}, []string{groupID})
 	testkit.Requiref(t, !(err != nil || first.Succeeded != 1 || first.Results[0].BundleGeneration == ""), "initial RunOnce() = %+v, %v", first, err)
 	lastSuccess := first.Results[0].BundleGeneration

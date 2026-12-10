@@ -157,7 +157,5 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 	after, err := certificate(host)
 	testkit.Require(t, !(err != nil || after == before), "real Caddy failed to reload shared certificate", err)
 	logs, _ := os.ReadFile(logFile.Name())
-	for _, unexpected := range []string{"obtaining certificate", "renewing certificate", "renewal info", "registering account"} {
-		testkit.Requiref(t, !strings.Contains(string(logs), unexpected), "certificate consumer started issuance: %s", unexpected)
-	}
+	testkit.NotContainsAny(t, string(logs), "obtaining certificate", "renewing certificate", "renewal info", "registering account")
 }

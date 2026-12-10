@@ -42,9 +42,7 @@ func TestCellCertificateUsesExactSignedServingAssignmentWithoutLegacyCredential(
 				case "/v1/platform-state/consumers/identity":
 					json.NewEncoder(w).Encode(map[string]any{"token": "component", "expires_at": time.Now().Add(time.Minute), "component": "edge-worker", "node_id": "node-a", "scope_key": "authority-cell:cell-a", "authority_id": "cell-a", "consumer_id": "edge-worker:cell-a:node-a", "artifact_kinds": []string{"edge_route_bundle", "caddy_route_config"}})
 				case "/v1/platform-state/consumers/assignment":
-					if r.URL.Query().Get("serving_only") != "true" {
-						t.Error("certificate discovery used non-serving assignments")
-					}
+					testkit.Check(t, r.URL.Query().Get("serving_only") == "true", "certificate discovery used non-serving assignments")
 					assigned := tls.Assignment
 					if scenario == "assignment replaced" && certificateReads > 0 {
 						assigned.ArtifactReleaseID = "new-release"
@@ -58,9 +56,7 @@ func TestCellCertificateUsesExactSignedServingAssignmentWithoutLegacyCredential(
 					json.NewEncoder(w).Encode(map[string]any{"artifact": route.ReleaseSet, "assignment": route.Assignment, "release": route.Release})
 				case "/v1/platform-state/consumers/artifacts/" + tls.Artifact.ID + "/tls/app.example.test":
 					certificateReads++
-					if r.Header.Get("Authorization") != "Bearer component" || r.URL.Query().Get("expected_consumer_set_id") != tls.Assignment.ExpectedConsumerSetID {
-						t.Error("certificate pull is not bound to component and expectation")
-					}
+					testkit.Check(t, !(r.Header.Get("Authorization") != "Bearer component" || r.URL.Query().Get("expected_consumer_set_id") != tls.Assignment.ExpectedConsumerSetID), "certificate pull is not bound to component and expectation")
 					if scenario == "missing certificate" {
 						w.WriteHeader(http.StatusNotFound)
 						return

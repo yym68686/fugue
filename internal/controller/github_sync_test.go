@@ -21,12 +21,10 @@ func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit", ImageNameSuffix: "web", ComposeService: "app", ComposeDependsOn: []string{"redis"}}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "newcommit", "main", nil
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "newcommit", "main", nil },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops := testkit.Must(stateStore.ListOperations("", true))(t)
@@ -60,9 +58,7 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 			attempts++
 			return "", "", errors.New("git ls-remote HEAD: exit status 128: fatal: could not read Username for 'https://github.com': terminal prompts disabled")
 		},
-		now: func() time.Time {
-			return now
-		},
+		now: func() time.Time { return now },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	testkit.Requiref(t, attempts == 1, "expected one upstream check, got %d", attempts)
@@ -120,15 +116,11 @@ func TestSyncGitHubAppsRecordsDiscoveryRecovery(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(stateStore.UpdateAppSourceSyncStatus(app.ID, &model.AppSourceSyncStatus{Provider: model.AppSourceSyncProviderGitHub, Phase: model.AppSourceSyncPhaseDegraded, ConsecutiveFailures: 1, LastCheckedAt: &failedAt, LastErrorAt: &failedAt, LastErrorCode: "network", LastErrorMessage: "temporary network failure", NextCheckAt: &nextCheckAt})), "seed source sync status")
 	now := nextCheckAt.Add(time.Second)
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncCheckRetryBaseDelay: 5 * time.Minute, GitHubSyncCheckRetryMaxDelay: 30 * time.Minute},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "oldcommit", "main", nil
-		},
-		now: func() time.Time {
-			return now
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncCheckRetryBaseDelay: 5 * time.Minute, GitHubSyncCheckRetryMaxDelay: 30 * time.Minute},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "oldcommit", "main", nil },
+		now:                func() time.Time { return now },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
@@ -160,12 +152,10 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 	app = testkit.Must(stateStore.SyncObservedManagedAppBaseline(app.ID, liveSpec, app.Source))(t)
 	testkit.Requiref(t, app.Spec.RuntimeID == hiddenRuntime.ID, "expected app runtime %q, got %q", hiddenRuntime.ID, app.Spec.RuntimeID)
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "newcommit", "main", nil
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "newcommit", "main", nil },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops := testkit.Must(stateStore.ListOperations("", true))(t)
@@ -188,12 +178,10 @@ func TestSyncGitHubAppsSkipsAppsWithInFlightOperations(t *testing.T) {
 	spec.Image = "registry.example.com/demo:git-current"
 	testkit.NoErr(t, testkit.Err(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec})), "create deploy operation")
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "newcommit", "main", nil
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "newcommit", "main", nil },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops := testkit.Must(stateStore.ListOperations("", true))(t)
@@ -217,15 +205,11 @@ func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
 	}
 	op = testkit.Must(stateStore.FailOperation(op.ID, "build failed"))(t)
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "newcommit", "main", nil
-		},
-		now: func() time.Time {
-			return op.UpdatedAt.Add(4 * time.Minute)
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "newcommit", "main", nil },
+		now:                func() time.Time { return op.UpdatedAt.Add(4 * time.Minute) },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops := testkit.Must(stateStore.ListOperations("", true))(t)
@@ -249,15 +233,11 @@ func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
 	}
 	op = testkit.Must(stateStore.FailOperation(op.ID, "build failed"))(t)
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "newcommit", "main", nil
-		},
-		now: func() time.Time {
-			return op.UpdatedAt.Add(6 * time.Minute)
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "newcommit", "main", nil },
+		now:                func() time.Time { return op.UpdatedAt.Add(6 * time.Minute) },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops := testkit.Must(stateStore.ListOperations("", true))(t)
@@ -285,15 +265,11 @@ func TestSyncGitHubAppsRetriesTransientControlPlaneFailureQuickly(t *testing.T) 
 	}
 	op = testkit.Must(stateStore.FailOperation(op.ID, "apply managed app desired state app_123: check active app operations: iterate operations by app: context deadline exceeded"))(t)
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "newcommit", "main", nil
-		},
-		now: func() time.Time {
-			return op.UpdatedAt.Add(45 * time.Second)
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "newcommit", "main", nil },
+		now:                func() time.Time { return op.UpdatedAt.Add(45 * time.Second) },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops := testkit.Must(stateStore.ListOperations("", true))(t)
@@ -363,15 +339,11 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 	}
 	op2 = testkit.Must(stateStore.FailOperation(op2.ID, "builder unavailable"))(t)
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "newcommit", "main", nil
-		},
-		now: func() time.Time {
-			return op2.UpdatedAt.Add(9 * time.Minute)
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "newcommit", "main", nil },
+		now:                func() time.Time { return op2.UpdatedAt.Add(9 * time.Minute) },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops := testkit.Must(stateStore.ListOperations("", true))(t)
@@ -400,15 +372,11 @@ func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.
 		failedOp = testkit.Must(stateStore.FailOperation(failedOp.ID, "builder unavailable"))(t)
 	}
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "newcommit", "main", nil
-		},
-		now: func() time.Time {
-			return failedOp.UpdatedAt.Add(25 * time.Minute)
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "newcommit", "main", nil },
+		now:                func() time.Time { return failedOp.UpdatedAt.Add(25 * time.Minute) },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops := testkit.Must(stateStore.ListOperations("", true))(t)
@@ -454,15 +422,11 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 	}
 	manualOp = testkit.Must(stateStore.FailOperation(manualOp.ID, "manual retry failed"))(t)
 	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
-		Logger: log.New(io.Discard, "", 0),
-		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) {
-			return "newcommit", "main", nil
-		},
-		now: func() time.Time {
-			return manualOp.UpdatedAt.Add(time.Second)
-		},
+		Store:              stateStore,
+		Config:             config.ControllerConfig{GitHubSyncTimeout: time.Second, GitHubSyncRetryBaseDelay: 5 * time.Minute, GitHubSyncRetryMaxDelay: time.Hour},
+		Logger:             log.New(io.Discard, "", 0),
+		latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "newcommit", "main", nil },
+		now:                func() time.Time { return manualOp.UpdatedAt.Add(time.Second) },
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops := testkit.Must(stateStore.ListOperations("", true))(t)
@@ -479,9 +443,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 	if _, ok := retry.DesiredSpec.Env["STATE_PATH"]; ok {
 		t.Fatalf("expected retry to preserve manual env removal, got %+v", retry.DesiredSpec.Env)
 	}
-	if got := retry.DesiredSpec.Env["TELEGRAM_DELIVERY_MODE"]; got != "webhook" {
-		t.Fatalf("expected retry to use manual env baseline, got %q in %+v", got, retry.DesiredSpec.Env)
-	}
+	testkit.Equal(t, retry.DesiredSpec.Env["TELEGRAM_DELIVERY_MODE"], "webhook")
 }
 
 func TestDeploymentRolloutReadyRequiresOldReplicasToTerminate(t *testing.T) {

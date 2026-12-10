@@ -51,9 +51,7 @@ func TestOriginTransportErrorsRetainBoundedDiagnostics(t *testing.T) {
 				transportErr = &url.Error{Op: "Post", URL: "https://origin.invalid/?token=private-value", Err: fmt.Errorf("sensitive-detail: %w", tc.err)}
 			}
 			observed := &edgeProxyObservation{}
-			transport := &edgeProxyTransport{observation: observed, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
-				return nil, transportErr
-			})}
+			transport := &edgeProxyTransport{observation: observed, base: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, transportErr })}
 			_, got := transport.RoundTrip(httptest.NewRequest(http.MethodPost, "http://origin.invalid/", nil))
 			testkit.Require(t, got == transportErr, "observation changed the transport error")
 			testkit.Requiref(t, observed.OriginTransportErrorKind == tc.want, "error kind = %q, want %q", observed.OriginTransportErrorKind, tc.want)
@@ -63,9 +61,7 @@ func TestOriginTransportErrorsRetainBoundedDiagnostics(t *testing.T) {
 			var logs bytes.Buffer
 			service := NewService(config.EdgeConfig{}, log.New(&logs, "", 0))
 			service.logProxyObservation(observed.originTraceSnapshot())
-			for _, secret := range []string{"private-value", "sensitive-detail", "unrelated diagnostic"} {
-				testkit.Requiref(t, !strings.Contains(logs.String(), secret), "transport diagnostic leaked %q", secret)
-			}
+			testkit.NotContainsAny(t, logs.String(), "private-value", "sensitive-detail", "unrelated diagnostic")
 			testkit.Requiref(t, !(tc.want != "" && (!strings.Contains(logs.String(), "origin_transport_error_kind="+tc.want) || !strings.Contains(logs.String(), `\"origin_transport_error_kind\":\"`+tc.want+`\"`))), "missing diagnostic in text or durable request fact: %s", logs.String())
 		})
 	}
@@ -74,9 +70,7 @@ func TestOriginTransportErrorsRetainBoundedDiagnostics(t *testing.T) {
 func TestProxyHandlerObservesOriginEOFWithoutReplayingPOST(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{model.EdgeRouteKindPlatform, model.EdgeRouteKindControlPlaneAPI} {
-		t.Run(kind, func(t *testing.T) {
-			testProxyHandlerOriginEOFWithoutReplay(t, kind)
-		})
+		t.Run(kind, func(t *testing.T) { testProxyHandlerOriginEOFWithoutReplay(t, kind) })
 	}
 }
 

@@ -54,9 +54,7 @@ func TestSafeZeroDowntimeRolloutCanaryMetricsFailureAutoAborts(t *testing.T) {
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
 	candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 5, MaxWeight: 100, StepWeights: []int{5, 10, 100}, MinObservationSeconds: 0}
 	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 1, Max5xxRate: 0.01}
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
 	svc := &Service{
 		safeRolloutEdgeBundleObserver: staticSafeRolloutEdgeObserver{observation: safeRolloutEdgeBundleObservation{Ready: true}},
@@ -219,9 +217,7 @@ func TestSafeZeroDowntimeRolloutCanaryGateUsesRawRequestFactsBeforeRollups(t *te
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
 	candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 5, MaxWeight: 100, StepWeights: []int{5, 100}, MinObservationSeconds: 0}
 	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 10, Max5xxRate: 0.10}
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
 	svc := &Service{
 		Store:                          stateStore,
@@ -248,9 +244,7 @@ func TestSafeZeroDowntimeRolloutCanarySampleDeficitContinuesToNextWeight(t *test
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
 	candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 1, MaxWeight: 100, StepWeights: []int{1, 5, 100}, MinObservationSeconds: 0}
 	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 1, Max5xxRate: 0.10}
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
 	svc := &Service{
 		Store:                          stateStore,
@@ -422,9 +416,7 @@ func TestSafeZeroDowntimeRolloutFailureRestoresPreviousSpec(t *testing.T) {
 func TestSafeZeroDowntimeRolloutWaitsForEdgeBundleBeforeStableAlignment(t *testing.T) {
 	t.Parallel()
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
 	svc := &Service{
 		Store:                         stateStore,
@@ -471,9 +463,7 @@ func TestSafeZeroDowntimeRolloutPausesAlignmentWhenCandidateFailsRetireGate(t *t
 func TestSafeZeroDowntimeRolloutRetiresPreviousAfterDrainMetricsReachZero(t *testing.T) {
 	t.Parallel()
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
 	svc := &Service{
 		Store:                          stateStore,
@@ -497,13 +487,9 @@ func TestSafeZeroDowntimeRolloutRetiresPreviousAfterDrainMetricsReachZero(t *tes
 func TestSafeZeroDowntimeRolloutRetainsPreviousWhenRevisionDeploymentGone(t *testing.T) {
 	t.Parallel()
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
-	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.NotFound(w, r)
-	}))
+	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }))
 	t.Cleanup(kubeServer.Close)
 	svc := &Service{
 		Store:                          stateStore,
@@ -527,9 +513,7 @@ func TestSafeZeroDowntimeRolloutRetainsPreviousWhenRevisionDeploymentGone(t *tes
 func TestSafeZeroDowntimeRolloutPausesPreviousRetireWhenDrainMetricsStillActive(t *testing.T) {
 	t.Parallel()
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
 	svc := &Service{
 		Store:                          stateStore,
@@ -550,9 +534,7 @@ func TestSafeZeroDowntimeRolloutPausesPreviousRetireWhenDrainMetricsStillActive(
 func TestSafeZeroDowntimeRolloutIntegrationStatelessAppSuccess(t *testing.T) {
 	t.Parallel()
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
 	svc := newSafeRolloutIntegrationService(stateStore, upstream.URL, safeRolloutDrainMetrics{Ready: true, ActiveConnections: 0, MaxActiveConnections: 1, FinalCount: 1, Summary: map[string]any{"active_connections": 0, "max_active_connections": 1}})
 	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
@@ -574,9 +556,7 @@ func TestSafeZeroDowntimeRolloutIntegrationStatelessAppSuccess(t *testing.T) {
 func TestSafeZeroDowntimeRolloutIntegrationLongRequestKeepsPreviousDraining(t *testing.T) {
 	t.Parallel()
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
 	svc := newSafeRolloutIntegrationService(stateStore, upstream.URL, safeRolloutDrainMetrics{Ready: false, ActiveConnections: 1, MaxActiveConnections: 1, SampleCount: 3, Summary: map[string]any{"active_connections": 1, "max_active_connections": 1}})
 	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
@@ -632,9 +612,7 @@ func TestSafeZeroDowntimeRolloutIntegrationPreviousStableRollbackWindowRecoverab
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
 	previous.Spec.Continuity.ZeroDowntime.RollbackWindowSeconds = 300
 	candidate.Spec.Continuity.ZeroDowntime.RollbackWindowSeconds = 300
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(upstream.Close)
 	svc := newSafeRolloutIntegrationService(stateStore, upstream.URL, safeRolloutDrainMetrics{Ready: false, ActiveConnections: 1, MaxActiveConnections: 2, SampleCount: 1, Summary: map[string]any{"active_connections": 1, "max_active_connections": 2}})
 	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)

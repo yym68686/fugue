@@ -20,12 +20,8 @@ func TestPlatformProducerRetryDelayIsBoundedAndResets(t *testing.T) {
 }
 
 func TestPlatformProducerNextIntervalSeparatesRefreshAndFailureBackoff(t *testing.T) {
-	if got := nextInterval(15*time.Minute, "global", 0); got != 15*time.Minute {
-		t.Fatalf("successful reconcile should keep the normal policy interval, got %s", got)
-	}
-	if got := nextInterval(15*time.Minute, "global", 1); got != 30*time.Second {
-		t.Fatalf("first transient failure should retry promptly, got %s", got)
-	}
+	testkit.Equal(t, nextInterval(15*time.Minute, "global", 0), 15*time.Minute)
+	testkit.Equal(t, nextInterval(15*time.Minute, "global", 1), 30*time.Second)
 	if got := nextInterval(15*time.Minute, "global", 4); got > 130*time.Second {
 		t.Fatalf("retries should remain bounded, got %s", got)
 	}

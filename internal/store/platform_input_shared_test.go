@@ -111,9 +111,7 @@ func TestSharedInputPostgresRoundtripReuseAndCompatibility(t *testing.T) {
 		t.Fatal("no cross-snapshot reuse", shared, err)
 	}
 	// Disabling writers is not disabling readers or reverting old program code.
-	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-		settings.Shared.Policy = compilerInputCodecPolicy{}
-	})
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Shared.Policy = compilerInputCodecPolicy{} })
 	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 }
 func TestSharedInputPostgresCorruptionAndAtomicRollback(t *testing.T) {
@@ -247,9 +245,7 @@ func TestSharedInputMetadataBudgetAtomicFallback(t *testing.T) {
 		t.Fatal("partial shared input remained", err)
 	}
 	testkit.NoErr(t, tx.Commit())
-	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-		settings.Shared.Policy.Enabled = false
-	})
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Shared.Policy.Enabled = false })
 	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	m, err := readInputManifest(t.Context(), s.db, digest)
 	testkit.Require(t, !(err != nil || m.Format != inputFormatCodecV2), "established fallback failed", err)

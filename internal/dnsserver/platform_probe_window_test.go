@@ -306,9 +306,7 @@ func TestFreshUnrecoveredAvailabilityProofDoesNotDeferNextObservation(t *testing
 			evaluatedAt := time.Now().UTC()
 			facts := retainValidDNSReadinessFacts(p.Plan, p.Policy.DNSReadiness, st.facts, collected, evaluatedAt)
 			after := testkit.Must(buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", facts, evaluatedAt))(t)
-			if passed := checkDNSServingSnapshot(after, evaluatedAt, false) == nil; passed != (scenario != "failed") {
-				t.Fatalf("snapshot result disagrees with the new recovery observation: passed=%t history=%v", passed, facts[0].ProbeHistory)
-			}
+			testkit.Equal(t, checkDNSServingSnapshot(after, evaluatedAt, false) == nil, (scenario != "failed"))
 		})
 	}
 }

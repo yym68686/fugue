@@ -184,11 +184,9 @@ func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
 		want   error
 	}{
 		{
-			name: "missing exact service",
-			mutate: func(_ *testing.T, _ *managedPostgresResizeFixture, op *model.Operation) {
-				op.ServiceID = ""
-			},
-			want: ErrInvalidInput,
+			name:   "missing exact service",
+			mutate: func(_ *testing.T, _ *managedPostgresResizeFixture, op *model.Operation) { op.ServiceID = "" },
+			want:   ErrInvalidInput,
 		},
 		{
 			name: "removing configured cpu limit",

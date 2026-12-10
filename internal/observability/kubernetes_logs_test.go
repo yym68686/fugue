@@ -22,9 +22,7 @@ func TestKubernetesLogCollectorInjectsIdentityAndDeduplicates(t *testing.T) {
 	event := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, !(event.Timestamp.IsZero() || event.Timestamp.Format(time.RFC3339) != "2026-06-06T01:02:03Z"), "expected Kubernetes timestamp to be preserved, got %s", event.Timestamp)
 	for key, want := range map[string]string{"namespace": "fg-tenant", "pod": "demo-abc", "container": "app", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "component": "runtime"} {
-		if got := event.Attributes[key]; got != want {
-			t.Fatalf("expected %s=%q, got %q in %+v", key, want, got, event.Attributes)
-		}
+		testkit.Equal(t, event.Attributes[key], want)
 	}
 	testkit.Requiref(t, event.Message == "request finished", "unexpected message: %q", event.Message)
 	testkit.Requiref(t, pipeline.Snapshot().KubernetesLogLines == 1, "expected Kubernetes line counter to increase: %+v", pipeline.Snapshot())
@@ -149,9 +147,7 @@ func TestKubernetesLogPriorityFairShareIsIndependentFromClusterPodCount(t *testi
 	pipeline.kubernetesPriorityTruncations.Store(1)
 	pipeline.kubernetesPriorityTargets.Store(6)
 	metrics := pipeline.PrometheusMetrics()
-	for _, want := range []string{"fugue_telemetry_pipeline_kubernetes_priority_log_lines_total 12", "fugue_telemetry_pipeline_kubernetes_priority_log_truncations_total 1", "fugue_telemetry_pipeline_kubernetes_priority_log_targets 6"} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "expected priority collector metric %q, got:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, "fugue_telemetry_pipeline_kubernetes_priority_log_lines_total 12", "fugue_telemetry_pipeline_kubernetes_priority_log_truncations_total 1", "fugue_telemetry_pipeline_kubernetes_priority_log_targets 6")
 }
 
 func TestBenignKubernetesLogReadErrorsAreIgnored(t *testing.T) {

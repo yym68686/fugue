@@ -128,9 +128,7 @@ func TestConsumerFailureHeartbeatHandlerRetainsOriginalFailure(t *testing.T) {
 		_, s, _, _, _, _ := setupAppDomainTestServer(t)
 		keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "test", Keys: map[string]string{"test": "synthetic-consumer-credential"}}
 		token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "test", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "test-node", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle}}, time.Now(), time.Minute))(t)
-		handler := (&auth.Authenticator{PlatformComponentIdentityKeyring: keys}).RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			s.handleVerifiedPlatformConsumerHeartbeat(w, r, shadow)
-		}))
+		handler := (&auth.Authenticator{PlatformComponentIdentityKeyring: keys}).RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.handleVerifiedPlatformConsumerHeartbeat(w, r, shadow) }))
 		// The exact failing store read is retained; malformed input is outside
 		// this provider's coverage and must preserve the existing 400 response.
 		for _, body := range []string{`{`, `{"expected_consumer_set_id":"missing-set"}`} {

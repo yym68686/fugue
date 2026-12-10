@@ -383,9 +383,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionPatchesPVCRequest(t *testi
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/storage.k8s.io/v1/storageclasses/fugue-postgres-rwo":
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "fugue-postgres-rwo"}, "allowVolumeExpansion": true})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims":
-			if got := r.URL.Query().Get("labelSelector"); got != "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA" {
-				t.Fatalf("unexpected pvc label selector %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("labelSelector"), "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA")
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": pvcName}, "spec": map[string]any{"storageClassName": "fugue-postgres-rwo", "resources": map[string]any{"requests": map[string]any{"storage": "5Gi"}}}, "status": map[string]any{"capacity": map[string]any{"storage": "5Gi"}}})
@@ -536,11 +534,9 @@ func TestManagedDeployStorageConvergenceRejectsPVCResizeError(t *testing.T) {
 	defer kubeServer.Close()
 	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
 	svc := &Service{
-		Config: config.ControllerConfig{ManagedAppRolloutTimeout: time.Second, PollInterval: time.Millisecond},
-		Logger: log.New(io.Discard, "", 0),
-		newKubeClient: func(string) (*kubeClient, error) {
-			return client, nil
-		},
+		Config:        config.ControllerConfig{ManagedAppRolloutTimeout: time.Second, PollInterval: time.Millisecond},
+		Logger:        log.New(io.Discard, "", 0),
+		newKubeClient: func(string) (*kubeClient, error) { return client, nil },
 	}
 	err := svc.waitForManagedPostgresStorageConvergenceForDeployments(context.Background(), "", namespace, []runtimepkg.ManagedBackingServiceDeployment{{ResourceName: clusterName, ResourceKind: runtimepkg.CloudNativePGClusterKind, StorageClassName: "fugue-postgres-rwo", StorageSize: "40Gi"}})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "NodeResizeError")), "managed deploy must reject a PVC resize error before operation completion, got %v", err)

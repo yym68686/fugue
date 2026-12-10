@@ -19,13 +19,9 @@ func TestStoredManagedAppDesiredInfersEnvironmentOnlyOnlineRollout(t *testing.T)
 	deployment := controllerTestFirstObjectByKind(t, objects, "Deployment")
 	spec := deployment["spec"].(map[string]any)
 	strategy := spec["strategy"].(map[string]any)
-	if gotStrategy := strategy["type"]; gotStrategy != "RollingUpdate" {
-		t.Fatalf("expected environment-only local RWO update to roll online, got %#v", gotStrategy)
-	}
+	testkit.Equal(t, strategy["type"], "RollingUpdate")
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if gotReason := annotations["fugue.io/rollout-reason"]; gotReason != "environment-only" {
-		t.Fatalf("expected environment-only reason, got %q", gotReason)
-	}
+	testkit.Equal(t, annotations["fugue.io/rollout-reason"], "environment-only")
 }
 
 func TestManagedAppSnapshotKeepsCurrentEnvironmentRollout(t *testing.T) {

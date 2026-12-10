@@ -94,9 +94,7 @@ func TestSchemaHealthServerRunsUntilBoundedShutdown(t *testing.T) {
 	testkit.NoErr(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
-	go func() {
-		result <- serveHealthOnListener(ctx, listener, listener.Addr().String())
-	}()
+	go func() { result <- serveHealthOnListener(ctx, listener, listener.Addr().String()) }()
 	client := &http.Client{Timeout: time.Second}
 	response, err := client.Get("http://" + listener.Addr().String() + "/healthz")
 	if err != nil {

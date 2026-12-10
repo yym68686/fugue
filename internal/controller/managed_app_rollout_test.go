@@ -76,9 +76,7 @@ func TestRefreshManagedAppStatusPublishesReadyWhileOperationIsActive(t *testing.
 }
 
 func TestClassifyKubernetesEventEvidenceTypeDetectsAttachFailure(t *testing.T) {
-	if got := classifyKubernetesEventEvidenceType(kubeEvent{Reason: "FailedAttachVolume"}); got != model.OperationEvidenceTypeVolumeMountFailure {
-		t.Fatalf("expected volume mount failure evidence, got %q", got)
-	}
+	testkit.Equal(t, classifyKubernetesEventEvidenceType(kubeEvent{Reason: "FailedAttachVolume"}), model.OperationEvidenceTypeVolumeMountFailure)
 }
 
 func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *testing.T) {
@@ -139,13 +137,11 @@ func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *t
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
 	svc := &Service{
-		Store:    stateStore,
-		Config:   config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: 10 * time.Millisecond},
-		Renderer: runtime.Renderer{},
-		Logger:   log.New(io.Discard, "", 0),
-		newKubeClient: func(string) (*kubeClient, error) {
-			return client, nil
-		},
+		Store:         stateStore,
+		Config:        config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: 10 * time.Millisecond},
+		Renderer:      runtime.Renderer{},
+		Logger:        log.New(io.Discard, "", 0),
+		newKubeClient: func(string) (*kubeClient, error) { return client, nil },
 	}
 	mustNoErr(t, svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, op.ID, runtime.SchedulingConstraints{}))
 	testkit.Requiref(t, statusPatches == 1, "expected exactly one ready status patch, got %d", statusPatches)
@@ -1572,9 +1568,7 @@ func TestClassifyKubernetesEventEvidenceTypes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyKubernetesEventEvidenceType(tc.event); got != tc.want {
-				t.Fatalf("expected %s, got %s", tc.want, got)
-			}
+			testkit.Equal(t, classifyKubernetesEventEvidenceType(tc.event), tc.want)
 		})
 	}
 }
@@ -1583,18 +1577,12 @@ func TestKubernetesEventEvidenceSummarizesSameNodeOnlineMountUnsupported(t *test
 	t.Parallel()
 	app := model.App{Spec: model.AppSpec{PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueWorkspaceRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}}}}}
 	event := kubeEvent{Reason: "FailedMount", Message: "MountVolume.SetUp failed for volume \"pvc\" : rpc error: code = Internal desc = verifyMount: device already mounted"}
-	if got := classifyKubernetesEventEvidenceType(event); got != model.OperationEvidenceTypeVolumeMountFailure {
-		t.Fatalf("expected volume mount evidence type, got %s", got)
-	}
+	testkit.Equal(t, classifyKubernetesEventEvidenceType(event), model.OperationEvidenceTypeVolumeMountFailure)
 	testkit.Equal(t, kubernetesEventEvidenceSummary(app, event), "storage class fugue-workspace-rwo does not support same-node online dual mount", "expected storage class capability summary, got")
 	payload := map[string]any{}
 	augmentKubernetesEventEvidencePayload(app, event, payload)
-	if got := payload["storage_rollout_failure"]; got != "same_node_online_dual_mount_unsupported" {
-		t.Fatalf("expected storage rollout failure payload, got %#v", payload)
-	}
-	if got := payload["same_node_online_mount_supported"]; got != false {
-		t.Fatalf("expected same-node mount support=false payload, got %#v", payload)
-	}
+	testkit.Equal(t, payload["storage_rollout_failure"], "same_node_online_dual_mount_unsupported")
+	testkit.Equal(t, payload["same_node_online_mount_supported"], false)
 }
 
 func operationEvidenceHasType(items []model.OperationEvidence, typ string) bool {
@@ -1613,9 +1601,7 @@ func TestPrimaryFailingContainerStatusPrefersInitContainerFailure(t *testing.T) 
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "api", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "backoff"}}}}
 	status, detail, stateKind := primaryFailingContainerStatus(pod)
 	testkit.Requiref(t, !(status.Name != "init-db" || detail.ExitCode != 2 || stateKind != "terminated"), "expected init container failure to be primary, status=%+v detail=%+v state=%s", status, detail, stateKind)
-	if got := classifyPodFailureEvidenceType(pod, status, detail); got != model.OperationEvidenceTypeRolloutContainerTerminated {
-		t.Fatalf("expected terminated evidence type, got %s", got)
-	}
+	testkit.Equal(t, classifyPodFailureEvidenceType(pod, status, detail), model.OperationEvidenceTypeRolloutContainerTerminated)
 }
 
 func TestManagedPostgresPodFailureMessageIgnoresCompletedInitdb(t *testing.T) {

@@ -89,9 +89,7 @@ func TestDataWorkspaceShowRendersLatestAssetSizes(t *testing.T) {
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
 	out := runDataCLIInDir(t, t.TempDir(), "--base-url", httpServer.URL, "--token", secret, "data", "workspace", "show", "training-project")
-	for _, want := range []string{"Latest files", "Latest size", "17 B", "Files", "checkpoints", "10 B", "data", "7 B"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected workspace show output to contain %q, got %s", want, out)
-	}
+	testkit.ContainsAll(t, out, "Latest files", "Latest size", "17 B", "Files", "checkpoints", "10 B", "data", "7 B")
 }
 
 func TestDataEvictFreesAndRestoresTrackedAssets(t *testing.T) {
@@ -187,9 +185,7 @@ func TestDataStatusWithoutLocalBindingShowsAccountOverview(t *testing.T) {
 	defer httpServer.Close()
 	unboundDir := t.TempDir()
 	out := runDataCLIInDir(t, unboundDir, "--base-url", httpServer.URL, "--token", secret, "data", "status")
-	for _, want := range []string{"No local data workspace is bound in this directory.", "Your data workspaces:", "lanyun-tmp", "prod-r2", "42 B", "fugue data workspace use <workspace>"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected status output to contain %q, got %s", want, out)
-	}
+	testkit.ContainsAll(t, out, "No local data workspace is bound in this directory.", "Your data workspaces:", "lanyun-tmp", "prod-r2", "42 B", "fugue data workspace use <workspace>")
 	if _, err := os.Stat(filepath.Join(unboundDir, ".fugue/data.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("expected status not to create %s, stat err=%v", ".fugue/data.yaml", err)
 	}
@@ -328,9 +324,7 @@ func runDataCLIInDirErr(t *testing.T, dir string, args ...string) (string, strin
 	previous, err := os.Getwd()
 	testkit.NoErr(t, err)
 	testkit.NoErr(t, os.Chdir(dir))
-	defer func() {
-		testkit.CheckNoErr(t, os.Chdir(previous))
-	}()
+	defer func() { testkit.CheckNoErr(t, os.Chdir(previous)) }()
 	var stdout, stderr bytes.Buffer
 	err = cli.RunWithContext(t.Context(), args, &stdout, &stderr)
 	return stdout.String(), stderr.String(), err

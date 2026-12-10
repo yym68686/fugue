@@ -123,12 +123,8 @@ func TestConfigNormalizesQuotaAndRetentionPolicies(t *testing.T) {
 	testkit.Requiref(t, cfg.AppEventQuotaPerMinute == 50, "expected app quota to be retained, got %d", cfg.AppEventQuotaPerMinute)
 	testkit.Equal(t, cfg.TenantEventQuotaFor("tenant_a"), 10, "expected tenant override quota, got")
 	testkit.Equal(t, cfg.TenantEventQuotaFor("tenant_b"), 0, "expected invalid tenant override to be dropped, got")
-	if got := cfg.RetentionForApp("app_a"); got != 6*time.Hour {
-		t.Fatalf("expected app retention override, got %s", got)
-	}
-	if got := cfg.RetentionForApp("app_b"); got != 24*time.Hour {
-		t.Fatalf("expected invalid app retention override to fall back, got %s", got)
-	}
+	testkit.Equal(t, cfg.RetentionForApp("app_a"), 6*time.Hour)
+	testkit.Equal(t, cfg.RetentionForApp("app_b"), 24*time.Hour)
 	status := cfg.Status()
 	testkit.Requiref(t, !(status.TenantEventQuotaOverrideCount != 1 || status.AppRetentionOverrideCount != 1), "expected policy override counts in status, got %+v", status)
 }

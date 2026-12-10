@@ -35,9 +35,7 @@ func TestManagedPostgresStorageGrowthKeepsExistingPlacement(t *testing.T) {
 			desired := *current
 			desired.StorageSize = tc.size
 			desired.StorageClassName = tc.class
-			if got := ManagedPostgresStorageGrowthInPlace(current, &desired, tc.source, tc.target, tc.node); got != tc.want {
-				t.Fatalf("got %t want %t", got, tc.want)
-			}
+			testkit.Equal(t, ManagedPostgresStorageGrowthInPlace(current, &desired, tc.source, tc.target, tc.node), tc.want)
 		})
 	}
 }

@@ -130,22 +130,16 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 	testkit.Require(t, changed, "expected observed managed postgres desired app to change state")
 	postgres := store.OwnedManagedPostgresSpec(updatedApp)
 	testkit.Require(t, postgres != nil, "expected updated app to retain managed postgres")
-	if got := postgres.RuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected postgres runtime %q, got %q", targetRuntime.ID, got)
-	}
+	testkit.Equal(t, postgres.RuntimeID, targetRuntime.ID)
 	testkit.Equal(t, postgres.FailoverTargetRuntimeID, "", "expected failover target to be cleared, got")
 	testkit.Equal(t, postgres.Instances, 1, "expected instances=1, got")
 	testkit.Equal(t, postgres.SynchronousReplicas, 0, "expected synchronous replicas=0, got")
 	testkit.Require(t, !postgres.PrimaryPlacementPendingRebalance, "expected placement pending rebalance to be cleared")
-	if got := postgres.PrimaryNodeName; got != targetNodeName {
-		t.Fatalf("expected primary node %q, got %q", targetNodeName, got)
-	}
+	testkit.Equal(t, postgres.PrimaryNodeName, targetNodeName)
 	storedApp := testkit.Must(stateStore.GetApp(app.ID))(t)
 	storedPostgres := store.OwnedManagedPostgresSpec(storedApp)
 	testkit.Require(t, storedPostgres != nil, "expected stored app to retain managed postgres")
-	if got := storedPostgres.RuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected stored postgres runtime %q, got %q", targetRuntime.ID, got)
-	}
+	testkit.Equal(t, storedPostgres.RuntimeID, targetRuntime.ID)
 	testkit.Equal(t, storedPostgres.FailoverTargetRuntimeID, "", "expected stored failover target cleared, got")
 }
 
@@ -170,9 +164,7 @@ func TestObservedManagedPostgresDesiredAppRejectsUnconsumedRuntimeMismatch(t *te
 	updated, changed := testkit.Must2(svc.observedManagedPostgresDesiredApp(context.Background(), app))(t)
 	testkit.Requiref(t, !changed, "runtime mismatch without legal failover consumption changed app: %+v", updated)
 	storedService := testkit.Must(stateStore.GetBackingService(service.ID))(t)
-	if got := storedService.Spec.Postgres.RuntimeID; got != sourceRuntime.ID {
-		t.Fatalf("rejected runtime mismatch changed desired runtime to %q", got)
-	}
+	testkit.Equal(t, storedService.Spec.Postgres.RuntimeID, sourceRuntime.ID)
 	testkit.Equal(t, storedService.Spec.Postgres.PrimaryNodeName, "node-stored", "rejected runtime mismatch copied cross-runtime node")
 }
 
@@ -306,9 +298,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 	testkit.Equal(t, storedApp.Source.ComposeService, "api", "expected app compose service api, got")
 	ownedPostgres := store.OwnedManagedPostgresSpec(storedApp)
 	testkit.Require(t, ownedPostgres != nil, "expected deployed app postgres backing service to be preserved")
-	if got := ownedPostgres.RuntimeID; got != ownedRuntime.ID {
-		t.Fatalf("active deploy consumed live postgres runtime %q; want stored runtime %q", got, ownedRuntime.ID)
-	}
+	testkit.Equal(t, ownedPostgres.RuntimeID, ownedRuntime.ID)
 	manifestBytes := testkit.Must(os.ReadFile(completedOp.ManifestPath))(t)
 	manifest := string(manifestBytes)
 	wantAlias := runtimepkg.ComposeServiceAliasName(app.ProjectID, "api")

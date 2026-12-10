@@ -79,9 +79,7 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 	testkit.Require(t, response.NodeReconciled, "expected node reconciliation to report true")
 	mu.Lock()
 	defer mu.Unlock()
-	if got := nodeLabels[runtime.SharedPoolLabelKey]; got != runtime.SharedPoolLabelValue {
-		t.Fatalf("expected node shared-pool label %q, got %q", runtime.SharedPoolLabelValue, got)
-	}
+	testkit.Equal(t, nodeLabels[runtime.SharedPoolLabelKey], runtime.SharedPoolLabelValue)
 	testkit.Requiref(t, len(nodeTaints) == 0, "expected tenant taint to be removed from shared-pool node, got %#v", nodeTaints)
 	machine := testkit.Must(s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName))(t)
 	testkit.Requiref(t, !machine.Policy.AllowBuilds, "pool membership must not overwrite saved build permission, got %#v", machine.Policy)

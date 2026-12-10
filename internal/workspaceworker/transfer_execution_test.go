@@ -104,10 +104,8 @@ func TestTransferExpiryDoesNotClearUnresolvedOrStalePlans(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := ExecuteTransferExpiry(transferExpiryFixture{
-				idle: []IdleTransfer{item},
-				prepare: func(context.Context, IdleTransfer) (TransferCleanup, error) {
-					return tc.cleanup, tc.err
-				},
+				idle:    []IdleTransfer{item},
+				prepare: func(context.Context, IdleTransfer) (TransferCleanup, error) { return tc.cleanup, tc.err },
 			})
 			got, err := run(t.Context(), claim)
 			testkit.Requiref(t, !(!errors.Is(err, tc.want) || got.Retired != 0), "run = %+v, %v; want %v", got, err, tc.want)

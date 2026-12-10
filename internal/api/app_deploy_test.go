@@ -22,9 +22,7 @@ func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 	testkit.Requiref(t, len(ops) == 1, "expected 1 queued operation, got %d", len(ops))
 	testkit.Require(t, ops[0].DesiredSpec != nil, "expected desired spec on deploy operation")
 	testkit.Requiref(t, !(ops[0].DesiredSpec.Workspace == nil || ops[0].DesiredSpec.Workspace.MountPath != "/workspace"), "expected workspace mount path /workspace, got %+v", ops[0].DesiredSpec.Workspace)
-	if got := ops[0].DesiredSpec.Env["OPENAI_API_KEY"]; got != "sk-demo" {
-		t.Fatalf("expected env to be preserved, got %q", got)
-	}
+	testkit.Equal(t, ops[0].DesiredSpec.Env["OPENAI_API_KEY"], "sk-demo")
 	testkit.Equal(t, ops[0].DesiredSpec.Image, "ghcr.io/example/demo:latest", "expected image to be preserved, got")
 	testkit.Requiref(t, len(ops[0].DesiredSpec.Files) == 1, "expected 1 desired file, got %d", len(ops[0].DesiredSpec.Files))
 	testkit.Equal(t, ops[0].DesiredSpec.Files[0].Content, "providers: []", "expected secret file content to be preserved in desired spec, got")
@@ -40,14 +38,10 @@ func TestDeployAppWorkspacePatchRecoversFailedImportedAppDesiredState(t *testing
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Require(t, response.Operation.DesiredSpec != nil, "expected desired spec on deploy response")
-	if got := response.Operation.DesiredSpec.Image; got != recoveredImage {
-		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
-	}
+	testkit.Equal(t, response.Operation.DesiredSpec.Image, recoveredImage)
 	testkit.Requiref(t, !(response.Operation.DesiredSpec.Workspace == nil || response.Operation.DesiredSpec.Workspace.MountPath != "/workspace"), "expected workspace mount path /workspace, got %+v", response.Operation.DesiredSpec.Workspace)
 	testkit.Require(t, response.Operation.DesiredSource != nil, "expected desired source on deploy response")
-	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
-		t.Fatalf("expected resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
-	}
+	testkit.Equal(t, response.Operation.DesiredSource.ResolvedImageRef, recoveredSource.ResolvedImageRef)
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 3, "expected import, failed deploy, and recovered deploy operations, got %d", len(ops))
 }
@@ -64,16 +58,12 @@ func TestDeployAppSpecPatchRecoversFailedImportedAppImage(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Require(t, response.Operation.DesiredSpec != nil, "expected desired spec on deploy response")
-	if got := response.Operation.DesiredSpec.Image; got != recoveredImage {
-		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
-	}
+	testkit.Equal(t, response.Operation.DesiredSpec.Image, recoveredImage)
 	if got := response.Operation.DesiredSpec.Args; len(got) != 1 || got[0] != "serve" {
 		t.Fatalf("expected desired args [serve], got %#v", got)
 	}
 	testkit.Require(t, response.Operation.DesiredSource != nil, "expected desired source on deploy response")
-	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
-		t.Fatalf("expected resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
-	}
+	testkit.Equal(t, response.Operation.DesiredSource.ResolvedImageRef, recoveredSource.ResolvedImageRef)
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 3, "expected import, failed deploy, and recovered spec deploy operations, got %d", len(ops))
 }

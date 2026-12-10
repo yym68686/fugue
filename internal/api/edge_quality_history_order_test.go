@@ -33,9 +33,7 @@ func TestHistoricalPublishedOrderRequiresExactActualPredecessorAndOriginalTime(t
 				current.Scope = "tcp_peer:198.51.100.0/24"
 			}
 			record := model.EdgeDNSRecord{AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: order}}
-			if got := publishedQualityOrderMatches(current, record); got != (scenario == "match") {
-				t.Fatal("unrelated order lent history", got)
-			}
+			testkit.Equal(t, publishedQualityOrderMatches(current, record), (scenario == "match"))
 		})
 	}
 }

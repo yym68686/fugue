@@ -171,9 +171,7 @@ func TestOfflineContractionPreservesDNSDeclarationsExceptProvenAddressWithdrawal
 			next := prior
 			next.Records = []platformconfig.DNSIntent{rr}
 			tc.edit(&next.Records[0])
-			if got := onlyOfflineDNSRecordsChanged(prior, next, map[string]bool{"offline": true}); got != tc.pass {
-				t.Fatalf("want %t got %t", tc.pass, got)
-			}
+			testkit.Equal(t, onlyOfflineDNSRecordsChanged(prior, next, map[string]bool{"offline": true}), tc.pass)
 		})
 	}
 }

@@ -118,22 +118,16 @@ func TestManagedAppLiveGuardUnavailableRecoveryRemainsFailClosedWithoutProof(t *
 		mutate        func(*kubeDeployment)
 	}{
 		{
-			name: "rollout has not reached a terminal failure",
-			mutate: func(deployment *kubeDeployment) {
-				deployment.Status.Conditions = nil
-			},
+			name:   "rollout has not reached a terminal failure",
+			mutate: func(deployment *kubeDeployment) { deployment.Status.Conditions = nil },
 		},
 		{
-			name: "deployment generation has not been observed",
-			mutate: func(deployment *kubeDeployment) {
-				deployment.Metadata.Generation++
-			},
+			name:   "deployment generation has not been observed",
+			mutate: func(deployment *kubeDeployment) { deployment.Metadata.Generation++ },
 		},
 		{
-			name: "deployment still has a ready replica",
-			mutate: func(deployment *kubeDeployment) {
-				deployment.Status.ReadyReplicas = 1
-			},
+			name:   "deployment still has a ready replica",
+			mutate: func(deployment *kubeDeployment) { deployment.Status.ReadyReplicas = 1 },
 		},
 		{name: "service still has a ready endpoint", readyEndpoint: true},
 		{name: "workload has local single-writer storage", storage: localStorage},
@@ -334,9 +328,7 @@ func TestManagedAppLiveGuardRecoversPromotedServingSnapshotDuringBackgroundRecon
 
 func TestManagedAppLiveGuardReplacesFailedCandidateWhileExactLKGServes(t *testing.T) {
 	for _, managedSpecIsCandidate := range []bool{false, true} {
-		t.Run(fmt.Sprintf("managed-spec-is-candidate=%t", managedSpecIsCandidate), func(t *testing.T) {
-			testManagedAppFailedCandidateRecovery(t, managedSpecIsCandidate)
-		})
+		t.Run(fmt.Sprintf("managed-spec-is-candidate=%t", managedSpecIsCandidate), func(t *testing.T) { testManagedAppFailedCandidateRecovery(t, managedSpecIsCandidate) })
 	}
 }
 
@@ -536,9 +528,7 @@ func TestManagedRolloutIntentPreservationRequiresUnchangedDesiredStateAndSchedul
 	current.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
 	desired := current
 	desired.Spec.RolloutIntent = ""
-	if got := managedRolloutIntentForDesiredState(current, desired, runtime.SchedulingConstraints{}, runtime.SchedulingConstraints{}); got != current.Spec.RolloutIntent {
-		t.Fatalf("expected unchanged desired state to preserve %q, got %q", current.Spec.RolloutIntent, got)
-	}
+	testkit.Equal(t, managedRolloutIntentForDesiredState(current, desired, runtime.SchedulingConstraints{}, runtime.SchedulingConstraints{}), current.Spec.RolloutIntent)
 	changedSpec := desired
 	changedSpec.Spec.Ports = []int{9090}
 	testkit.Equal(t, managedRolloutIntentForDesiredState(current, changedSpec, runtime.SchedulingConstraints{}, runtime.SchedulingConstraints{}), "", "an unclassified desired-state change must not reuse stale rollout intent, got")
@@ -647,9 +637,7 @@ func TestManagedAppLiveGuardReturnsRefinedRolloutIdentity(t *testing.T) {
 	appliedWaiterHash := expectedManagedAppSpecHash(applied, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, staleWaiterHash != appliedWaiterHash, "expected live guard refinement to change rollout identity, both were %q", staleWaiterHash)
 	managedApplied := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(applied, runtime.SchedulingConstraints{})))(t)
-	if got := runtime.ManagedAppSpecHash(managedApplied.Spec); got != appliedWaiterHash {
-		t.Fatalf("returned applied snapshot must reproduce Kubernetes identity: got %q want %q", got, appliedWaiterHash)
-	}
+	testkit.Equal(t, runtime.ManagedAppSpecHash(managedApplied.Spec), appliedWaiterHash)
 }
 
 func TestManagedAppLiveGuardHydratesOriginSourceForResourceRestore(t *testing.T) {

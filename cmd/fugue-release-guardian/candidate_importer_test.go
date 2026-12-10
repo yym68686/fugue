@@ -90,9 +90,7 @@ func TestCandidateImportEdgeIDSupportsMultipleGroupNodes(t *testing.T) {
 func TestCandidateImporterTreatsEmptyCandidateAsNoop(t *testing.T) {
 	groupID := "edge-pool-a"
 	token := strings.Repeat("t", 48)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	testkit.NoErr(t, os.WriteFile(tokenFile, []byte(token), 0o600))

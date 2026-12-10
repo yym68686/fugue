@@ -34,15 +34,11 @@ func TestCreateAppRejectsInvalidResourcePolicyFields(t *testing.T) {
 	}{
 		{
 			name: "invalid workload class",
-			spec: baseResourcePolicyTestSpec(func(spec *model.AppSpec) {
-				spec.WorkloadClass = "large"
-			}),
+			spec: baseResourcePolicyTestSpec(func(spec *model.AppSpec) { spec.WorkloadClass = "large" }),
 		},
 		{
 			name: "invalid right-sizing mode",
-			spec: baseResourcePolicyTestSpec(func(spec *model.AppSpec) {
-				spec.RightSizing = &model.AppRightSizingSpec{Mode: "aggressive"}
-			}),
+			spec: baseResourcePolicyTestSpec(func(spec *model.AppSpec) { spec.RightSizing = &model.AppRightSizingSpec{Mode: "aggressive"} }),
 		},
 		{
 			name: "cpu limit without cpu request",

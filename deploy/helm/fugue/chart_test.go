@@ -110,17 +110,7 @@ func TestEdgeActivationSigningProjectionIsDefaultOffAndAPIScoped(t *testing.T) {
 	const secretName = "fugue-fugue-edge-activation-signing-v1"
 	enabled := render("--set", "edgeActivation.enabled=true", "--set-string", "edgeActivation.signingSecretName="+secretName)
 	enabledAPI := manifestDocumentForKindAndName(enabled, "Deployment", "fugue-fugue-api")
-	for _, want := range []string{
-		"name: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_PROJECTION_DIR\n              value: /var/run/secrets/fugue-edge-activation",
-		"name: edge-activation-plan-signing-key\n              mountPath: /var/run/secrets/fugue-edge-activation\n              readOnly: true",
-		"secretName: \"" + secretName + "\"",
-		"defaultMode: 0400",
-		"key: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_KEY\n                path: plan-signing-key",
-		"key: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_KEY_ID\n                path: key-id",
-		"key: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_KEY_GENERATION\n                path: key-generation",
-	} {
-		testkit.Requiref(t, strings.Contains(enabledAPI, want), "enabled API projection missing %q:\n%s", want, enabledAPI)
-	}
+	testkit.ContainsAll(t, enabledAPI, "name: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_PROJECTION_DIR\n              value: /var/run/secrets/fugue-edge-activation", "name: edge-activation-plan-signing-key\n              mountPath: /var/run/secrets/fugue-edge-activation\n              readOnly: true", "secretName: \""+secretName+"\"", "defaultMode: 0400", "key: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_KEY\n                path: plan-signing-key", "key: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_KEY_ID\n                path: key-id", "key: FUGUE_EDGE_ACTIVATION_PLAN_SIGNING_KEY_GENERATION\n                path: key-generation")
 	testkit.Require(t, strings.Replace(enabled, enabledAPI, baselineAPI, 1) == baseline, "edge activation Helm values changed an object other than the API Deployment")
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "--set", "edgeActivation.enabled=true")
 	cmd.Dir = chartDir
@@ -194,9 +184,7 @@ func TestAutomationShadowLoopConfigurationIsScopedToAPI(t *testing.T) {
 	manifest := helmTemplate(t, "--set", "automations.shadowLoop.enabled=false", "--set-string", "automations.shadowLoop.interval=7s")
 	api := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, api != "", "rendered manifest missing API deployment:\n%s", manifest)
-	for _, want := range []string{"name: FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED\n              value: \"false\"", "name: FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL\n              value: \"7s\""} {
-		testkit.Requiref(t, strings.Contains(api, want), "API automation shadow-loop configuration missing %q:\n%s", want, api)
-	}
+	testkit.ContainsAll(t, api, "name: FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED\n              value: \"false\"", "name: FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL\n              value: \"7s\"")
 	controller := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, !strings.Contains(controller, "FUGUE_AUTOMATION_SHADOW_LOOP_"), "automation shadow-loop configuration leaked into controller:\n%s", controller)
 }
@@ -207,9 +195,7 @@ func TestDedicatedControlPlaneServiceAccountIsolatesSecretRBAC(t *testing.T) {
 	testkit.Requiref(t, serviceAccount != "", "rendered manifest missing dedicated control-plane service account:\n%s", manifest)
 	role := manifestDocumentForKindAndName(manifest, "ClusterRole", "fugue-fugue-control-plane")
 	testkit.Requiref(t, role != "", "rendered manifest missing dedicated control-plane role:\n%s", manifest)
-	for _, want := range []string{`resources: ["namespaces", "services", "secrets", "pods", "endpoints", "persistentvolumeclaims", "persistentvolumes"]`, `verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]`, `apiGroups: ["discovery.k8s.io"]`, `resources: ["endpointslices"]`, `verbs: ["get", "list", "watch"]`} {
-		testkit.Requiref(t, strings.Contains(role, want), "dedicated control-plane role missing %q:\n%s", want, role)
-	}
+	testkit.ContainsAll(t, role, `resources: ["namespaces", "services", "secrets", "pods", "endpoints", "persistentvolumeclaims", "persistentvolumes"]`, `verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]`, `apiGroups: ["discovery.k8s.io"]`, `resources: ["endpointslices"]`, `verbs: ["get", "list", "watch"]`)
 	sharedRole := manifestDocumentForKindAndName(manifest, "ClusterRole", "fugue-fugue")
 	sharedRulesOffset := strings.Index(sharedRole, "rules:")
 	controlPlaneRulesOffset := strings.Index(role, "rules:")
@@ -239,14 +225,10 @@ func TestDedicatedControlPlaneServiceAccountIsolatesSecretRBAC(t *testing.T) {
 	testkit.Requiref(t, sharedRules == wantSharedRules, "shared and control-plane roles must differ only by Secret API access, pod resize and status patch access, and read-only EndpointSlice inventory access:\nshared:\n%s\ncontrol-plane:\n%s", sharedRole, role)
 	binding := manifestDocumentForKindAndName(manifest, "ClusterRoleBinding", "fugue-fugue-control-plane")
 	testkit.Requiref(t, binding != "", "rendered manifest missing dedicated control-plane role binding:\n%s", manifest)
-	for _, want := range []string{"kind: ClusterRole", "name: fugue-fugue", "kind: ServiceAccount", "name: fugue-fugue-control-plane-sa"} {
-		testkit.Requiref(t, strings.Contains(binding, want), "dedicated control-plane binding missing %q:\n%s", want, binding)
-	}
+	testkit.ContainsAll(t, binding, "kind: ClusterRole", "name: fugue-fugue", "kind: ServiceAccount", "name: fugue-fugue-control-plane-sa")
 	isolatedBinding := manifestDocumentForKindAndName(manifest, "ClusterRoleBinding", "fugue-fugue-control-plane-isolated")
 	testkit.Requiref(t, isolatedBinding != "", "rendered manifest missing isolated control-plane role binding:\n%s", manifest)
-	for _, want := range []string{"kind: ClusterRole", "name: fugue-fugue-control-plane", "kind: ServiceAccount", "name: fugue-fugue-control-plane-sa"} {
-		testkit.Requiref(t, strings.Contains(isolatedBinding, want), "isolated control-plane binding missing %q:\n%s", want, isolatedBinding)
-	}
+	testkit.ContainsAll(t, isolatedBinding, "kind: ClusterRole", "name: fugue-fugue-control-plane", "kind: ServiceAccount", "name: fugue-fugue-control-plane-sa")
 	api := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, strings.Contains(api, "serviceAccountName: fugue-fugue-control-plane-sa"), "API should canary the dedicated control-plane service account:\n%s", api)
 	controller := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
@@ -263,19 +245,8 @@ func TestPlatformComponentIdentitySecretIsIndependentAndRetained(t *testing.T) {
 	)
 	secret := manifestDocumentForKindAndName(manifest, "Secret", "fugue-fugue-platform-component-identity")
 	testkit.Requiref(t, secret != "", "rendered manifest missing platform component identity secret:\n%s", manifest)
-	for _, want := range []string{
-		"helm.sh/resource-policy: keep",
-		`FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY: "component-current-secret"`,
-		`FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID: "component-current"`,
-		`FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY: "component-previous-secret"`,
-		`FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID: "component-previous"`,
-		`FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS: "component-revoked"`,
-	} {
-		testkit.Requiref(t, strings.Contains(secret, want), "platform component identity secret missing %q:\n%s", want, secret)
-	}
-	for _, forbidden := range []string{"FUGUE_BOOTSTRAP_ADMIN_KEY", "FUGUE_WORKLOAD_IDENTITY_SIGNING_KEY", "FUGUE_BUNDLE_SIGNING_KEY"} {
-		testkit.Requiref(t, !strings.Contains(secret, forbidden), "platform component identity secret must not contain %q:\n%s", forbidden, secret)
-	}
+	testkit.ContainsAll(t, secret, "helm.sh/resource-policy: keep", `FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY: "component-current-secret"`, `FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID: "component-current"`, `FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY: "component-previous-secret"`, `FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID: "component-previous"`, `FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS: "component-revoked"`)
+	testkit.NotContainsAny(t, secret, "FUGUE_BOOTSTRAP_ADMIN_KEY", "FUGUE_WORKLOAD_IDENTITY_SIGNING_KEY", "FUGUE_BUNDLE_SIGNING_KEY")
 }
 
 func TestPlatformComponentIdentityMissingManagedSecretBootstrapsOneKey(t *testing.T) {
@@ -309,13 +280,9 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 	firstUpgrade := renderPlatformComponentIdentityResolution(t, testChartDir, v1Settings...)
 	secondUpgrade := renderPlatformComponentIdentityResolution(t, testChartDir, v1Settings...)
 	testkit.Requiref(t, firstUpgrade == secondUpgrade, "unchanged upgrade generated different component identity data:\nfirst:\n%s\nsecond:\n%s", firstUpgrade, secondUpgrade)
-	for _, want := range []string{`signingKey: "component-current-v1"`, `signingKeyID: "component-v1"`, `previousSigningKey: "component-previous-v0"`, `previousSigningKeyID: "component-v0"`, `revokedKeyIDs: "component-revoked-v0"`} {
-		testkit.Requiref(t, strings.Contains(firstUpgrade, want), "unchanged upgrade did not retain %q:\n%s", want, firstUpgrade)
-	}
+	testkit.ContainsAll(t, firstUpgrade, `signingKey: "component-current-v1"`, `signingKeyID: "component-v1"`, `previousSigningKey: "component-previous-v0"`, `previousSigningKeyID: "component-v0"`, `revokedKeyIDs: "component-revoked-v0"`)
 	rotated := renderPlatformComponentIdentityResolution(t, testChartDir, append(v1Settings, "platformComponentIdentity.signingKey=component-current-v2", "platformComponentIdentity.signingKeyID=component-v2")...)
-	for _, want := range []string{`signingKey: "component-current-v2"`, `signingKeyID: "component-v2"`, `previousSigningKey: "component-current-v1"`, `previousSigningKeyID: "component-v1"`} {
-		testkit.Requiref(t, strings.Contains(rotated, want), "explicit rotation did not produce %q:\n%s", want, rotated)
-	}
+	testkit.ContainsAll(t, rotated, `signingKey: "component-current-v2"`, `signingKeyID: "component-v2"`, `previousSigningKey: "component-current-v1"`, `previousSigningKeyID: "component-v1"`)
 	rollbackSettings := []string{
 		"platformComponentIdentityResolutionTest.existingSigningKey=component-current-v2",
 		"platformComponentIdentityResolutionTest.existingSigningKeyID=component-v2",
@@ -324,9 +291,7 @@ func TestPlatformComponentIdentityManagedSecretUpgradeAndRollbackPreserveKeys(t 
 		"platformComponentIdentityResolutionTest.existingRevokedKeyIDs=component-revoked-v0",
 	}
 	rollback := renderPlatformComponentIdentityResolution(t, testChartDir, rollbackSettings...)
-	for _, want := range []string{`signingKey: "component-current-v2"`, `signingKeyID: "component-v2"`, `previousSigningKey: "component-current-v1"`, `previousSigningKeyID: "component-v1"`, `revokedKeyIDs: "component-revoked-v0"`} {
-		testkit.Requiref(t, strings.Contains(rollback, want), "rollback with historical empty values rotated retained key %q:\n%s", want, rollback)
-	}
+	testkit.ContainsAll(t, rollback, `signingKey: "component-current-v2"`, `signingKeyID: "component-v2"`, `previousSigningKey: "component-current-v1"`, `previousSigningKeyID: "component-v1"`, `revokedKeyIDs: "component-revoked-v0"`)
 }
 
 func TestPlatformComponentIdentityMissingExternalSecretFailsClosed(t *testing.T) {
@@ -334,43 +299,13 @@ func TestPlatformComponentIdentityMissingExternalSecretFailsClosed(t *testing.T)
 	testkit.Equal(t, manifestDocumentForKindAndName(manifest, "Secret", "fugue-fugue-platform-component-identity"), "")
 	testkit.Equal(t, manifestDocumentForKindAndName(manifest, "Secret", "external-component-identity"), "")
 	api := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	for _, want := range []string{
-		"checksum/platform-component-identity-secret:",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS",
-		"name: external-component-identity",
-	} {
-		testkit.Requiref(t, strings.Contains(api, want), "API component identity canary missing %q:\n%s", want, api)
-	}
+	testkit.ContainsAll(t, api, "checksum/platform-component-identity-secret:", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "name: external-component-identity")
 	for _, requiredEnv := range []string{"FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID"} {
 		block := manifestEnvBlock(api, requiredEnv)
 		testkit.Requiref(t, !(block == "" || strings.Contains(block, "optional: true")), "API %s reference must fail closed when the external secret or key is absent:\n%s", requiredEnv, block)
 	}
 	controller := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
-	for _, want := range []string{
-		"checksum/platform-component-identity-secret:",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID",
-		"name: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS",
-		"key: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS",
-		"name: external-component-identity",
-	} {
-		testkit.Requiref(t, strings.Contains(controller, want), "controller component identity canary missing %q:\n%s", want, controller)
-	}
+	testkit.ContainsAll(t, controller, "checksum/platform-component-identity-secret:", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID", "name: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "key: FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "name: external-component-identity")
 	for _, requiredEnv := range []string{"FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID"} {
 		block := manifestEnvBlock(controller, requiredEnv)
 		testkit.Requiref(t, !(block == "" || strings.Contains(block, "optional: true")), "controller %s reference must fail closed when the external secret or key is absent:\n%s", requiredEnv, block)
@@ -382,9 +317,7 @@ func TestMaintenanceDaemonSetsDefaultToInternalNodes(t *testing.T) {
 	for _, name := range []string{"fugue-fugue-node-janitor", "fugue-fugue-topology-labeler", "fugue-fugue-image-prepull"} {
 		doc := manifestDocumentForKindAndName(manifest, "DaemonSet", name)
 		testkit.Requiref(t, doc != "", "rendered manifest missing %s:\n%s", name, manifest)
-		for _, want := range []string{"affinity:", "nodeAffinity:", "node-role.kubernetes.io/control-plane", "fugue.io/shared-pool", "- internal"} {
-			testkit.Requiref(t, strings.Contains(doc, want), "%s manifest missing internal-node affinity fragment %q:\n%s", name, want, doc)
-		}
+		testkit.ContainsAll(t, doc, "affinity:", "nodeAffinity:", "node-role.kubernetes.io/control-plane", "fugue.io/shared-pool", "- internal")
 	}
 }
 
@@ -513,14 +446,10 @@ func TestTopologyLabelerUsesNarrowInternalTolerations(t *testing.T) {
 	manifest := helmTemplate(t)
 	doc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-topology-labeler")
 	testkit.Requiref(t, doc != "", "rendered manifest missing topology-labeler daemonset:\n%s", manifest)
-	for _, want := range []string{"tolerations:", "key: node-role.kubernetes.io/control-plane", "key: node-role.kubernetes.io/master", "key: fugue.io/dedicated", "key: fugue.io/schedulable", "value: internal", `- "true"`, "operator: Equal", "effect: NoSchedule"} {
-		testkit.Requiref(t, strings.Contains(doc, want), "topology-labeler manifest missing narrow toleration fragment %q:\n%s", want, doc)
-	}
+	testkit.ContainsAll(t, doc, "tolerations:", "key: node-role.kubernetes.io/control-plane", "key: node-role.kubernetes.io/master", "key: fugue.io/dedicated", "key: fugue.io/schedulable", "value: internal", `- "true"`, "operator: Equal", "effect: NoSchedule")
 	tolerationsBlock := manifestTolerationsBlock(doc)
 	testkit.Requiref(t, tolerationsBlock != "", "topology-labeler manifest missing tolerations block:\n%s", doc)
-	for _, unwanted := range []string{"operator: Exists", "node.kubernetes.io/disk-pressure"} {
-		testkit.Requiref(t, !strings.Contains(tolerationsBlock, unwanted), "topology-labeler tolerations should not contain %q:\n%s", unwanted, tolerationsBlock)
-	}
+	testkit.NotContainsAny(t, tolerationsBlock, "operator: Exists", "node.kubernetes.io/disk-pressure")
 	nodeJanitorDoc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-node-janitor")
 	testkit.Requiref(t, nodeJanitorDoc != "", "rendered manifest missing node-janitor daemonset:\n%s", manifest)
 	testkit.Requiref(t, strings.Contains(nodeJanitorDoc, "- operator: Exists"), "node-janitor should keep broad abnormal-node cleanup toleration:\n%s", nodeJanitorDoc)
@@ -534,9 +463,7 @@ func TestAPIAndControllerEvictQuicklyOnNodeFailure(t *testing.T) {
 	}{{kind: "Deployment", name: "fugue-fugue-api"}, {kind: "Deployment", name: "fugue-fugue-controller"}} {
 		doc := manifestDocumentForKindAndName(manifest, tc.kind, tc.name)
 		testkit.Requiref(t, doc != "", "rendered manifest missing %s %s:\n%s", tc.kind, tc.name, manifest)
-		for _, want := range []string{"key: node.kubernetes.io/not-ready", "key: node.kubernetes.io/unreachable", "effect: NoExecute", "tolerationSeconds: 30"} {
-			testkit.Requiref(t, strings.Contains(doc, want), "%s should evict quickly on node failure; missing %q:\n%s", tc.name, want, doc)
-		}
+		testkit.ContainsAll(t, doc, "key: node.kubernetes.io/not-ready", "key: node.kubernetes.io/unreachable", "effect: NoExecute", "tolerationSeconds: 30")
 	}
 }
 
@@ -544,9 +471,7 @@ func TestDefaultControlPlaneResourceEnvelopeKeepsK3SHeadroom(t *testing.T) {
 	manifest := helmTemplate(t)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
-	for _, want := range []string{"replicas: 2", "maxSurge: 1", "cpu: 250m", "memory: 768Mi", `cpu: "1"`, "memory: 1536Mi", "name: GOMEMLIMIT", "value: 1GiB"} {
-		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment should keep conservative single-node defaults; missing %q:\n%s", want, apiDoc)
-	}
+	testkit.ContainsAll(t, apiDoc, "replicas: 2", "maxSurge: 1", "cpu: 250m", "memory: 768Mi", `cpu: "1"`, "memory: 1536Mi", "name: GOMEMLIMIT", "value: 1GiB")
 	controllerDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
 	controllerContract := []string{"replicas: 2", "maxUnavailable: 0", "maxSurge: 2", "cpu: 100m", "memory: 256Mi", `cpu: "1"`, "memory: 768Mi", "name: GOMEMLIMIT", "value: 512MiB"}
@@ -561,9 +486,7 @@ func TestDefaultControlPlaneResourceEnvelopeKeepsK3SHeadroom(t *testing.T) {
 		}
 		return true
 	}
-	for _, want := range controllerContract {
-		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment should have resource boundaries; missing %q:\n%s", want, controllerDoc)
-	}
+	testkit.ContainsAll(t, controllerDoc, controllerContract...)
 	testkit.Requiref(t, controllerMatchesContract(controllerDoc), "controller deployment should match the exact resource and rollout contract:\n%s", controllerDoc)
 	for _, nearMiss := range []string{"512Mi", "769Mi"} {
 		mutated := strings.Replace(controllerDoc, "memory: 768Mi", "memory: "+nearMiss, 1)
@@ -575,9 +498,7 @@ func TestAPIDefaultStartupProbeCoversDatabaseBootstrapLockWait(t *testing.T) {
 	manifest := helmTemplate(t)
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
-	for _, want := range []string{"startupProbe:", "path: /healthz", "failureThreshold: 180", "periodSeconds: 2"} {
-		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment startup probe should cover database bootstrap lock waits; missing %q:\n%s", want, apiDoc)
-	}
+	testkit.ContainsAll(t, apiDoc, "startupProbe:", "path: /healthz", "failureThreshold: 180", "periodSeconds: 2")
 }
 
 func TestAPIAndControllerReceivePublicAPIDomain(t *testing.T) {
@@ -585,9 +506,7 @@ func TestAPIAndControllerReceivePublicAPIDomain(t *testing.T) {
 	for _, name := range []string{"fugue-fugue-api", "fugue-fugue-controller"} {
 		doc := manifestDocumentForKindAndName(manifest, "Deployment", name)
 		testkit.Requiref(t, doc != "", "rendered manifest missing Deployment %s:\n%s", name, manifest)
-		for _, want := range []string{"name: FUGUE_API_PUBLIC_DOMAIN", "value: \"api.example.com\""} {
-			testkit.Requiref(t, strings.Contains(doc, want), "%s should receive API public domain; missing %q:\n%s", name, want, doc)
-		}
+		testkit.ContainsAll(t, doc, "name: FUGUE_API_PUBLIC_DOMAIN", "value: \"api.example.com\"")
 	}
 }
 
@@ -595,9 +514,7 @@ func TestAPIReceivesImageStoreMinimumReplicas(t *testing.T) {
 	manifest := helmTemplate(t, "--set", "imageStore.minReplicas=3")
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
-	for _, want := range []string{"name: FUGUE_IMAGE_STORE_MIN_REPLICAS", `value: "3"`} {
-		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment should receive image-store minimum replicas; missing %q:\n%s", want, apiDoc)
-	}
+	testkit.ContainsAll(t, apiDoc, "name: FUGUE_IMAGE_STORE_MIN_REPLICAS", `value: "3"`)
 }
 
 func TestTelemetryAgentIsDisabledByDefaultAndAPIReceivesObservabilityDefaults(t *testing.T) {
@@ -607,21 +524,15 @@ func TestTelemetryAgentIsDisabledByDefaultAndAPIReceivesObservabilityDefaults(t 
 	testkit.Requiref(t, apiDoc != "", "rendered manifest missing fugue-fugue-api deployment:\n%s", manifest)
 	controllerDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
-	for _, want := range []string{"name: FUGUE_OBSERVABILITY_ENABLED", "value: \"false\"", "name: FUGUE_OBSERVABILITY_RETENTION", "value: \"24h\""} {
-		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing observability default %q:\n%s", want, apiDoc)
-	}
+	testkit.ContainsAll(t, apiDoc, "name: FUGUE_OBSERVABILITY_ENABLED", "value: \"false\"", "name: FUGUE_OBSERVABILITY_RETENTION", "value: \"24h\"")
 	testkit.Requiref(t, !strings.Contains(apiDoc, "FUGUE_OBSERVABILITY_LOKI_URL"), "api deployment should not render exporter secret envs by default:\n%s", apiDoc)
 	testkit.Requiref(t, !strings.Contains(controllerDoc, "FUGUE_APP_OBSERVABILITY_ENDPOINT"), "controller deployment should not inject app observability endpoint by default:\n%s", controllerDoc)
-	for _, want := range []string{"name: FUGUE_OBSERVABILITY_ENABLED", "value: \"false\"", "name: FUGUE_OBSERVABILITY_RETENTION", "value: \"24h\""} {
-		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing observability default %q:\n%s", want, controllerDoc)
-	}
+	testkit.ContainsAll(t, controllerDoc, "name: FUGUE_OBSERVABILITY_ENABLED", "value: \"false\"", "name: FUGUE_OBSERVABILITY_RETENTION", "value: \"24h\"")
 	manifest = helmTemplate(t, "--set", "observability.enabled=true")
 	controllerDoc = manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
 	testkit.Requiref(t, !strings.Contains(controllerDoc, "FUGUE_APP_OBSERVABILITY_ENDPOINT"), "controller deployment should not inject app observability endpoint without telemetry-agent:\n%s", controllerDoc)
-	for _, want := range []string{"name: FUGUE_OBSERVABILITY_ENABLED", "value: \"true\""} {
-		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing observability enabled setting %q:\n%s", want, controllerDoc)
-	}
+	testkit.ContainsAll(t, controllerDoc, "name: FUGUE_OBSERVABILITY_ENABLED", "value: \"true\"")
 }
 
 func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
@@ -644,57 +555,12 @@ func TestTelemetryAgentCanBeRenderedExplicitly(t *testing.T) {
 	)
 	doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-telemetry-agent")
 	testkit.Requiref(t, doc != "", "rendered manifest missing telemetry-agent deployment:\n%s", manifest)
-	for _, want := range []string{
-		`image: "ghcr.io/example/fugue-telemetry-agent:agent-test"`,
-		"name: FUGUE_OBSERVABILITY_ENABLED",
-		"value: \"true\"",
-		"name: FUGUE_OBSERVABILITY_RETENTION",
-		"value: \"24h\"",
-		"name: FUGUE_OBSERVABILITY_RUNTIME_LOG_PATHS",
-		"value: \"/var/log/pods/app.log\"",
-		"name: FUGUE_OBSERVABILITY_PROMETHEUS_SCRAPE_URLS",
-		"value: \"http://127.0.0.1:9100/metrics\"",
-		"name: FUGUE_OBSERVABILITY_KUBERNETES_LOGS_ENABLED",
-		"value: \"true\"",
-		"name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_NAMESPACES",
-		"value: \"fugue-system,fg-tenant\"",
-		"name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_NAMESPACE_PREFIXES",
-		"value: \"fg-\"",
-		"name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_LABEL_SELECTOR",
-		"value: \"app.kubernetes.io/managed-by=fugue\"",
-		"name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_TAIL_LINES",
-		"value: \"2000\"",
-		"name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_MAX_LINES_PER_CYCLE",
-		"value: \"20000\"",
-		"name: FUGUE_OBSERVABILITY_QUEUE_SIZE",
-		"value: \"32768\"",
-		"name: FUGUE_OBSERVABILITY_BATCH_SIZE",
-		"value: \"512\"",
-		"name: FUGUE_OBSERVABILITY_MAX_PAYLOAD_BYTES",
-		"value: \"1048576\"",
-		"name: FUGUE_OBSERVABILITY_MEMORY_LIMIT_BYTES",
-		"value: \"134217728\"",
-		"name: FUGUE_OBSERVABILITY_TENANT_ID",
-		"value: \"tenant_test\"",
-		"name: FUGUE_OBSERVABILITY_LOKI_URL",
-		"name: \"fugue-observability-exporters\"",
-		"key: \"FUGUE_OBSERVABILITY_LOKI_URL\"",
-		"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL",
-		"key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"",
-		"path: /readyz",
-		"path: /healthz",
-	} {
-		testkit.Requiref(t, strings.Contains(doc, want), "telemetry agent deployment missing %q:\n%s", want, doc)
-	}
+	testkit.ContainsAll(t, doc, `image: "ghcr.io/example/fugue-telemetry-agent:agent-test"`, "name: FUGUE_OBSERVABILITY_ENABLED", "value: \"true\"", "name: FUGUE_OBSERVABILITY_RETENTION", "value: \"24h\"", "name: FUGUE_OBSERVABILITY_RUNTIME_LOG_PATHS", "value: \"/var/log/pods/app.log\"", "name: FUGUE_OBSERVABILITY_PROMETHEUS_SCRAPE_URLS", "value: \"http://127.0.0.1:9100/metrics\"", "name: FUGUE_OBSERVABILITY_KUBERNETES_LOGS_ENABLED", "value: \"true\"", "name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_NAMESPACES", "value: \"fugue-system,fg-tenant\"", "name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_NAMESPACE_PREFIXES", "value: \"fg-\"", "name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_LABEL_SELECTOR", "value: \"app.kubernetes.io/managed-by=fugue\"", "name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_TAIL_LINES", "value: \"2000\"", "name: FUGUE_OBSERVABILITY_KUBERNETES_LOG_MAX_LINES_PER_CYCLE", "value: \"20000\"", "name: FUGUE_OBSERVABILITY_QUEUE_SIZE", "value: \"32768\"", "name: FUGUE_OBSERVABILITY_BATCH_SIZE", "value: \"512\"", "name: FUGUE_OBSERVABILITY_MAX_PAYLOAD_BYTES", "value: \"1048576\"", "name: FUGUE_OBSERVABILITY_MEMORY_LIMIT_BYTES", "value: \"134217728\"", "name: FUGUE_OBSERVABILITY_TENANT_ID", "value: \"tenant_test\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "name: \"fugue-observability-exporters\"", "key: \"FUGUE_OBSERVABILITY_LOKI_URL\"", "name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"", "path: /readyz", "path: /healthz")
 	apiDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	controllerDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", manifest)
-	for _, want := range []string{"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "name: \"fugue-observability-exporters\"", "key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\""} {
-		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing exporter secret env %q:\n%s", want, apiDoc)
-	}
-	for _, want := range []string{"name: FUGUE_APP_OBSERVABILITY_ENDPOINT", "value: \"http://fugue-fugue-telemetry-agent.default.svc.cluster.local:7834\"", "name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "key: \"FUGUE_OBSERVABILITY_LOKI_URL\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\""} {
-		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing app observability endpoint %q:\n%s", want, controllerDoc)
-	}
+	testkit.ContainsAll(t, apiDoc, "name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "name: \"fugue-observability-exporters\"", "key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\"")
+	testkit.ContainsAll(t, controllerDoc, "name: FUGUE_APP_OBSERVABILITY_ENDPOINT", "value: \"http://fugue-fugue-telemetry-agent.default.svc.cluster.local:7834\"", "name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "key: \"FUGUE_OBSERVABILITY_METRICS_QUERY_URL\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "key: \"FUGUE_OBSERVABILITY_LOKI_URL\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "key: \"FUGUE_OBSERVABILITY_CLICKHOUSE_DSN\"")
 	t.Run("ownership handoff is keep then omit", func(t *testing.T) {
 		chartDir := requireHelm(t)
 		render := func(ownership string) string {
@@ -744,9 +610,7 @@ func TestControllerReceivesInternalObservabilityQueryEnv(t *testing.T) {
 	output := helmTemplate(t, "--set", "observability.enabled=true", "--set", "observability.metrics.enabled=true", "--set", "observability.logs.enabled=true", "--set", "observability.analytics.enabled=true")
 	controllerDoc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, controllerDoc != "", "rendered manifest missing fugue-fugue-controller deployment:\n%s", output)
-	for _, want := range []string{"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\""} {
-		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing internal observability query env %q:\n%s", want, controllerDoc)
-	}
+	testkit.ContainsAll(t, controllerDoc, "name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\"")
 }
 
 func TestControllerOwnershipHandoffIsKeepThenOmit(t *testing.T) {
@@ -806,52 +670,8 @@ func TestObservabilityPrometheusIsDisabledByDefaultAndCanRender(t *testing.T) {
 	for name, doc := range map[string]string{"prometheus deployment": deploymentDoc, "prometheus service": serviceDoc, "prometheus config": configDoc, "agent service": agentServiceDoc} {
 		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
-	for _, want := range []string{`image: "prom/prometheus:test"`, "--storage.tsdb.retention.time=24h", "--web.enable-remote-write-receiver", "checksum/prometheus-config:", "path: /-/ready", "path: /-/healthy"} {
-		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "prometheus deployment missing %q:\n%s", want, deploymentDoc)
-	}
-	for _, want := range []string{
-		"rule_files:",
-		"/etc/prometheus/fugue-alerts.yml",
-		"job_name: fugue-observability-prometheus",
-		"job_name: fugue-telemetry-agent",
-		"job_name: fugue-control-plane-pods",
-		"job_name: fugue-kubernetes-nodes",
-		"job_name: fugue-kubernetes-cadvisor",
-		"job_name: fugue-managed-postgres-pods",
-		"kubernetes_sd_configs:",
-		"regex: \"api;metrics|controller;metrics|",
-		"dns-country-[a-z0-9-]+;http",
-		"edge-country-[a-z0-9-]+-worker-[ab];health",
-		"replacement: /api/v1/nodes/$1/proxy/metrics",
-		"replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor",
-		"target_label: postgres_cluster",
-		"fugue-fugue-telemetry-agent:7834",
-		"FugueAppNoReadyPods",
-		"FugueAppHighErrorRate",
-		"FugueEdgeFrontHighClientTCPRetransmits",
-		"FugueEdgeNodeTCPRetransmitRateHigh",
-		"FugueEdgeRouteDecisionMaterialMissing",
-		"FugueEdgeRouteDecisionEvidenceDropped",
-		"FugueEdgeRouteDecisionLinkCheckFailed",
-		"FugueEdgeNodeTCPMetricsUnavailable",
-		"FugueEdgeExclusionExpiresWithin24Hours",
-		"FugueEdgeExclusionExpiresWithinOneHour",
-		"FugueEdgeExclusionExpiredHold",
-		"FugueEdgeExclusionRedundancyAtRisk",
-		"FugueEdgeExclusionSingleGroup",
-		"FugueEdgeExclusionNoSafeRoute",
-		"FugueRobustnessBundlePublishRejected",
-		"FugueRobustnessNodeGenerationDrift",
-		"FugueRobustnessLKGServing",
-		"FugueRobustnessBackupStale",
-		"fugue_registry_pvc_usage_ratio",
-		"FugueRegistryMaintenanceJobMissing",
-		"FugueRegistryPVCUsageHigh",
-		"FugueRegistryUnreferencedBlobsHigh",
-		"FugueRegistryGCOverdue",
-	} {
-		testkit.Requiref(t, strings.Contains(configDoc, want), "prometheus config missing %q:\n%s", want, configDoc)
-	}
+	testkit.ContainsAll(t, deploymentDoc, `image: "prom/prometheus:test"`, "--storage.tsdb.retention.time=24h", "--web.enable-remote-write-receiver", "checksum/prometheus-config:", "path: /-/ready", "path: /-/healthy")
+	testkit.ContainsAll(t, configDoc, "rule_files:", "/etc/prometheus/fugue-alerts.yml", "job_name: fugue-observability-prometheus", "job_name: fugue-telemetry-agent", "job_name: fugue-control-plane-pods", "job_name: fugue-kubernetes-nodes", "job_name: fugue-kubernetes-cadvisor", "job_name: fugue-managed-postgres-pods", "kubernetes_sd_configs:", "regex: \"api;metrics|controller;metrics|", "dns-country-[a-z0-9-]+;http", "edge-country-[a-z0-9-]+-worker-[ab];health", "replacement: /api/v1/nodes/$1/proxy/metrics", "replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor", "target_label: postgres_cluster", "fugue-fugue-telemetry-agent:7834", "FugueAppNoReadyPods", "FugueAppHighErrorRate", "FugueEdgeFrontHighClientTCPRetransmits", "FugueEdgeNodeTCPRetransmitRateHigh", "FugueEdgeRouteDecisionMaterialMissing", "FugueEdgeRouteDecisionEvidenceDropped", "FugueEdgeRouteDecisionLinkCheckFailed", "FugueEdgeNodeTCPMetricsUnavailable", "FugueEdgeExclusionExpiresWithin24Hours", "FugueEdgeExclusionExpiresWithinOneHour", "FugueEdgeExclusionExpiredHold", "FugueEdgeExclusionRedundancyAtRisk", "FugueEdgeExclusionSingleGroup", "FugueEdgeExclusionNoSafeRoute", "FugueRobustnessBundlePublishRejected", "FugueRobustnessNodeGenerationDrift", "FugueRobustnessLKGServing", "FugueRobustnessBackupStale", "fugue_registry_pvc_usage_ratio", "FugueRegistryMaintenanceJobMissing", "FugueRegistryPVCUsageHigh", "FugueRegistryUnreferencedBlobsHigh", "FugueRegistryGCOverdue")
 }
 
 func TestControlPlaneMetricsPortsRender(t *testing.T) {
@@ -861,12 +681,8 @@ func TestControlPlaneMetricsPortsRender(t *testing.T) {
 	for name, doc := range map[string]string{"api": apiDoc, "controller": controllerDoc} {
 		testkit.Requiref(t, doc != "", "rendered manifest missing %s deployment:\n%s", name, manifest)
 	}
-	for _, want := range []string{"name: metrics", "containerPort: 9090", "name: FUGUE_API_METRICS_BIND_ADDR", "value: \":9090\""} {
-		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing metrics fragment %q:\n%s", want, apiDoc)
-	}
-	for _, want := range []string{"name: metrics", "containerPort: 9090", "name: FUGUE_CONTROLLER_METRICS_BIND_ADDR", "value: \":9090\""} {
-		testkit.Requiref(t, strings.Contains(controllerDoc, want), "controller deployment missing metrics fragment %q:\n%s", want, controllerDoc)
-	}
+	testkit.ContainsAll(t, apiDoc, "name: metrics", "containerPort: 9090", "name: FUGUE_API_METRICS_BIND_ADDR", "value: \":9090\"")
+	testkit.ContainsAll(t, controllerDoc, "name: metrics", "containerPort: 9090", "name: FUGUE_CONTROLLER_METRICS_BIND_ADDR", "value: \":9090\"")
 }
 
 func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
@@ -876,21 +692,8 @@ func TestObservabilityInternalBackendsInjectLocalEndpoints(t *testing.T) {
 	for name, doc := range map[string]string{"api": apiDoc, "telemetry-agent": agentDoc} {
 		testkit.Requiref(t, doc != "", "rendered manifest missing %s deployment:\n%s", name, manifest)
 	}
-	for _, want := range []string{"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\""} {
-		testkit.Requiref(t, strings.Contains(apiDoc, want), "api deployment missing local observability endpoint %q:\n%s", want, apiDoc)
-	}
-	for _, want := range []string{
-		"name: FUGUE_OBSERVABILITY_METRICS_REMOTE_WRITE_URL",
-		"value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/write\"",
-		"name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL",
-		"value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"",
-		"name: FUGUE_OBSERVABILITY_LOKI_URL",
-		"value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"",
-		"name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN",
-		"value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\"",
-	} {
-		testkit.Requiref(t, strings.Contains(agentDoc, want), "telemetry agent deployment missing local observability endpoint %q:\n%s", want, agentDoc)
-	}
+	testkit.ContainsAll(t, apiDoc, "name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\"")
+	testkit.ContainsAll(t, agentDoc, "name: FUGUE_OBSERVABILITY_METRICS_REMOTE_WRITE_URL", "value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/write\"", "name: FUGUE_OBSERVABILITY_METRICS_QUERY_URL", "value: \"http://fugue-fugue-observability-prometheus:9090/api/v1/query\"", "name: FUGUE_OBSERVABILITY_LOKI_URL", "value: \"http://fugue-fugue-observability-loki:3100/loki/api/v1/push\"", "name: FUGUE_OBSERVABILITY_CLICKHOUSE_DSN", "value: \"http://fugue-fugue-observability-clickhouse:8123?database=fugue_observability\"")
 }
 
 func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) {
@@ -908,12 +711,8 @@ func TestObservabilityAlertmanagerIsDisabledByDefaultAndCanRender(t *testing.T) 
 	for name, doc := range map[string]string{"alertmanager deployment": deploymentDoc, "alertmanager service": serviceDoc, "alertmanager config": configDoc} {
 		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
-	for _, want := range []string{`image: "prom/alertmanager:test"`, "--config.file=/etc/alertmanager/alertmanager.yml", "path: /-/ready", "path: /-/healthy"} {
-		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "alertmanager deployment missing %q:\n%s", want, deploymentDoc)
-	}
-	for _, want := range []string{"receiver: default", "group_by: [\"alertname\", \"component\", \"group\", \"slot\", \"release_epoch\", \"status_class\", \"platform_error_class\"]", "url: \"https://alerts.example.test/hook\"", "send_resolved: true"} {
-		testkit.Requiref(t, strings.Contains(configDoc, want), "alertmanager config missing %q:\n%s", want, configDoc)
-	}
+	testkit.ContainsAll(t, deploymentDoc, `image: "prom/alertmanager:test"`, "--config.file=/etc/alertmanager/alertmanager.yml", "path: /-/ready", "path: /-/healthy")
+	testkit.ContainsAll(t, configDoc, "receiver: default", "group_by: [\"alertname\", \"component\", \"group\", \"slot\", \"release_epoch\", \"status_class\", \"platform_error_class\"]", "url: \"https://alerts.example.test/hook\"", "send_resolved: true")
 }
 
 func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
@@ -932,15 +731,9 @@ func TestObservabilityLokiIsDisabledByDefaultAndCanRender(t *testing.T) {
 	for name, doc := range map[string]string{"loki deployment": deploymentDoc, "loki service": serviceDoc, "openebs loki alias service": openEBSAliasServiceDoc, "loki config": configDoc} {
 		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
-	for _, want := range []string{`image: "grafana/loki:test"`, "- -config.file=/etc/loki/loki.yml", "checksum/loki-config:", "path: /ready"} {
-		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "loki deployment missing %q:\n%s", want, deploymentDoc)
-	}
-	for _, want := range []string{"auth_enabled: false", "retention_period: 24h", "max_label_names_per_series: 20", "delete_request_store: filesystem", "schema: v13"} {
-		testkit.Requiref(t, strings.Contains(configDoc, want), "loki config missing %q:\n%s", want, configDoc)
-	}
-	for _, want := range []string{"name: fugue-loki", "app.kubernetes.io/component: observability-loki-alias", "app.kubernetes.io/component: observability-loki", "port: 3100", "targetPort: http"} {
-		testkit.Requiref(t, strings.Contains(openEBSAliasServiceDoc, want), "openebs loki alias service missing %q:\n%s", want, openEBSAliasServiceDoc)
-	}
+	testkit.ContainsAll(t, deploymentDoc, `image: "grafana/loki:test"`, "- -config.file=/etc/loki/loki.yml", "checksum/loki-config:", "path: /ready")
+	testkit.ContainsAll(t, configDoc, "auth_enabled: false", "retention_period: 24h", "max_label_names_per_series: 20", "delete_request_store: filesystem", "schema: v13")
+	testkit.ContainsAll(t, openEBSAliasServiceDoc, "name: fugue-loki", "app.kubernetes.io/component: observability-loki-alias", "app.kubernetes.io/component: observability-loki", "port: 3100", "targetPort: http")
 	output := helmTemplate(t, "--set", "observability.logs.enabled=true", "--set", "openebs.alloy.enabled=false")
 	testkit.Equal(t, manifestDocumentForKindAndName(output, "Service", "fugue-loki"), "")
 }
@@ -960,48 +753,8 @@ func TestObservabilityClickHouseIsDisabledByDefaultAndCanRender(t *testing.T) {
 	for name, doc := range map[string]string{"clickhouse deployment": deploymentDoc, "clickhouse service": serviceDoc, "clickhouse config": configDoc} {
 		testkit.Requiref(t, doc != "", "expected %s to render:\n%s", name, manifest)
 	}
-	for _, want := range []string{`image: "clickhouse/clickhouse-server:test"`, "name: CLICKHOUSE_DB", "value: fugue_observability", "path: /ping", "name: native", "containerPort: 9000", "mountPath: /docker-entrypoint-initdb.d/init-observability.sql", "mountPath: /etc/clickhouse-server/users.d/fugue-observability.xml", "subPath: fugue-observability-users.xml", "checksum/clickhouse-config:"} {
-		testkit.Requiref(t, strings.Contains(deploymentDoc, want), "clickhouse deployment missing %q:\n%s", want, deploymentDoc)
-	}
-	for _, want := range []string{
-		"<clickhouse>",
-		"<console>true</console>",
-		"<max_memory_usage>805306368</max_memory_usage>",
-		"<max_bytes_before_external_group_by>268435456</max_bytes_before_external_group_by>",
-		"<max_bytes_before_external_sort>268435456</max_bytes_before_external_sort>",
-		"<join_algorithm>auto</join_algorithm>",
-		"<max_server_memory_usage>3221225472</max_server_memory_usage>",
-		"<memory_overcommit_ratio_denominator>2147483648</memory_overcommit_ratio_denominator>",
-		"<query_log>",
-		"<query_thread_log>",
-		"<query_views_log>",
-		"<trace_log>",
-		"<metric_log>",
-		"<asynchronous_metric_log>",
-		"<query_metric_log>",
-		"<asynchronous_insert_log>",
-		"<part_log>",
-		"<processors_profile_log>",
-		"<text_log>",
-		"<error_log>",
-		"<background_schedule_pool_log>",
-		"<partition_by>toDate(event_date)</partition_by>",
-		"<ttl>event_date + INTERVAL 1 DAY DELETE</ttl>",
-		"<settings>ttl_only_drop_parts = 1</settings>",
-		"CREATE TABLE IF NOT EXISTS fugue_observability.request_facts",
-		"CREATE TABLE IF NOT EXISTS fugue_observability.edge_route_decisions",
-		"CREATE TABLE IF NOT EXISTS fugue_observability.edge_route_decision_missing_links",
-		"ALTER TABLE fugue_observability.request_facts MODIFY TTL ts + INTERVAL 7 DAY DELETE",
-		"TTL ts + INTERVAL 30 DAY DELETE",
-		"CREATE TABLE IF NOT EXISTS fugue_observability.request_spans",
-		"CREATE TABLE IF NOT EXISTS fugue_observability.app_events",
-		"CREATE TABLE IF NOT EXISTS fugue_observability.diagnosis_windows_1m",
-		"CREATE TABLE IF NOT EXISTS fugue_observability.release_gate_rollups_1m",
-		"CREATE MATERIALIZED VIEW IF NOT EXISTS fugue_observability.release_gate_rollups_1m_mv",
-		"TTL ts + INTERVAL 1 DAY DELETE",
-	} {
-		testkit.Requiref(t, strings.Contains(configDoc, want), "clickhouse config missing %q:\n%s", want, configDoc)
-	}
+	testkit.ContainsAll(t, deploymentDoc, `image: "clickhouse/clickhouse-server:test"`, "name: CLICKHOUSE_DB", "value: fugue_observability", "path: /ping", "name: native", "containerPort: 9000", "mountPath: /docker-entrypoint-initdb.d/init-observability.sql", "mountPath: /etc/clickhouse-server/users.d/fugue-observability.xml", "subPath: fugue-observability-users.xml", "checksum/clickhouse-config:")
+	testkit.ContainsAll(t, configDoc, "<clickhouse>", "<console>true</console>", "<max_memory_usage>805306368</max_memory_usage>", "<max_bytes_before_external_group_by>268435456</max_bytes_before_external_group_by>", "<max_bytes_before_external_sort>268435456</max_bytes_before_external_sort>", "<join_algorithm>auto</join_algorithm>", "<max_server_memory_usage>3221225472</max_server_memory_usage>", "<memory_overcommit_ratio_denominator>2147483648</memory_overcommit_ratio_denominator>", "<query_log>", "<query_thread_log>", "<query_views_log>", "<trace_log>", "<metric_log>", "<asynchronous_metric_log>", "<query_metric_log>", "<asynchronous_insert_log>", "<part_log>", "<processors_profile_log>", "<text_log>", "<error_log>", "<background_schedule_pool_log>", "<partition_by>toDate(event_date)</partition_by>", "<ttl>event_date + INTERVAL 1 DAY DELETE</ttl>", "<settings>ttl_only_drop_parts = 1</settings>", "CREATE TABLE IF NOT EXISTS fugue_observability.request_facts", "CREATE TABLE IF NOT EXISTS fugue_observability.edge_route_decisions", "CREATE TABLE IF NOT EXISTS fugue_observability.edge_route_decision_missing_links", "ALTER TABLE fugue_observability.request_facts MODIFY TTL ts + INTERVAL 7 DAY DELETE", "TTL ts + INTERVAL 30 DAY DELETE", "CREATE TABLE IF NOT EXISTS fugue_observability.request_spans", "CREATE TABLE IF NOT EXISTS fugue_observability.app_events", "CREATE TABLE IF NOT EXISTS fugue_observability.diagnosis_windows_1m", "CREATE TABLE IF NOT EXISTS fugue_observability.release_gate_rollups_1m", "CREATE MATERIALIZED VIEW IF NOT EXISTS fugue_observability.release_gate_rollups_1m_mv", "TTL ts + INTERVAL 1 DAY DELETE")
 	testkit.Requiref(t, !(!strings.Contains(deploymentDoc, "memory: 1Gi") || !strings.Contains(deploymentDoc, "memory: 4Gi")), "clickhouse deployment missing 4Gi memory envelope:\n%s", deploymentDoc)
 	testkit.Requiref(t, !(!strings.Contains(serviceDoc, "port: 8123") || !strings.Contains(serviceDoc, "port: 9000")), "clickhouse service missing expected ports:\n%s", serviceDoc)
 }
@@ -1018,9 +771,7 @@ func TestStatelessControlPlaneTopologySpreadAllowsFailover(t *testing.T) {
 		testkit.Requiref(t, strings.Contains(doc, "topologySpreadConstraints:"), "%s should keep topology spread preference:\n%s", tc.name, doc)
 		testkit.Requiref(t, strings.Contains(doc, "whenUnsatisfiable: ScheduleAnyway"), "%s should allow temporary co-location after a control-plane node failure:\n%s", tc.name, doc)
 		testkit.Requiref(t, !(strings.Contains(doc, "whenUnsatisfiable: DoNotSchedule")), "%s should not hard-block failover scheduling:\n%s", tc.name, doc)
-		for _, want := range []string{"maxUnavailable: 0", tc.maxSurge} {
-			testkit.Requiref(t, strings.Contains(doc, want), "%s should allow surge-first HA rollouts; missing %q:\n%s", tc.name, want, doc)
-		}
+		testkit.ContainsAll(t, doc, "maxUnavailable: 0", tc.maxSurge)
 	}
 }
 
@@ -1028,9 +779,7 @@ func TestControllerRendersStrictDrainConfiguration(t *testing.T) {
 	output := helmTemplate(t, "--set-string", "runtime.strictDrain.agent.image.repository=ghcr.io/example/fugue-drain-agent", "--set-string", "runtime.strictDrain.agent.image.tag=test-sha", "--set", "runtime.strictDrain.minReadySeconds=12")
 	doc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-controller")
 	testkit.Requiref(t, doc != "", "rendered manifest missing controller deployment:\n%s", output)
-	for _, want := range []string{"name: FUGUE_STRICT_DRAIN_MODE", "value: \"connection-aware\"", "name: FUGUE_STRICT_DRAIN_MIN_READY_SECONDS", "value: \"12\"", "name: FUGUE_DRAIN_AGENT_IMAGE_REPOSITORY", "value: \"ghcr.io/example/fugue-drain-agent\"", "name: FUGUE_DRAIN_AGENT_IMAGE_TAG", "value: \"test-sha\""} {
-		testkit.Requiref(t, strings.Contains(doc, want), "controller deployment missing strict drain fragment %q:\n%s", want, doc)
-	}
+	testkit.ContainsAll(t, doc, "name: FUGUE_STRICT_DRAIN_MODE", "value: \"connection-aware\"", "name: FUGUE_STRICT_DRAIN_MIN_READY_SECONDS", "value: \"12\"", "name: FUGUE_DRAIN_AGENT_IMAGE_REPOSITORY", "value: \"ghcr.io/example/fugue-drain-agent\"", "name: FUGUE_DRAIN_AGENT_IMAGE_TAG", "value: \"test-sha\"")
 }
 
 func TestControlPlaneSingletonSelectorOverridesPrimaryNodeSelector(t *testing.T) {
@@ -1095,23 +844,17 @@ func TestMovableRWOStorageDefaultsToOpenEBSWorkspaceClass(t *testing.T) {
 	manifest := helmTemplate(t)
 	storageClassDoc := manifestDocumentForKindAndName(manifest, "StorageClass", "fugue-workspace-rwo")
 	testkit.Requiref(t, storageClassDoc != "", "rendered manifest missing workspace RWO StorageClass:\n%s", manifest)
-	for _, want := range []string{`provisioner: "local.csi.openebs.io"`, "allowVolumeExpansion: true", "storage: lvm", "volgroup: fugue-vg"} {
-		testkit.Requiref(t, strings.Contains(storageClassDoc, want), "workspace RWO StorageClass missing %q:\n%s", want, storageClassDoc)
-	}
+	testkit.ContainsAll(t, storageClassDoc, `provisioner: "local.csi.openebs.io"`, "allowVolumeExpansion: true", "storage: lvm", "volgroup: fugue-vg")
 	legacyStorageClassDoc := manifestDocumentForKindAndName(manifest, "StorageClass", "fugue-local-rwo")
 	testkit.Requiref(t, legacyStorageClassDoc != "", "rendered manifest should retain legacy local RWO StorageClass:\n%s", manifest)
-	for _, want := range []string{`provisioner: "rancher.io/local-path"`, "allowVolumeExpansion: false"} {
-		testkit.Requiref(t, strings.Contains(legacyStorageClassDoc, want), "legacy local RWO StorageClass missing %q:\n%s", want, legacyStorageClassDoc)
-	}
+	testkit.ContainsAll(t, legacyStorageClassDoc, `provisioner: "rancher.io/local-path"`, "allowVolumeExpansion: false")
 }
 
 func TestRegistryDefaultsToPVCStorage(t *testing.T) {
 	manifest := helmTemplate(t)
 	pvcDoc := manifestDocumentForKindAndName(manifest, "PersistentVolumeClaim", "fugue-fugue-registry-data")
 	testkit.Requiref(t, pvcDoc != "", "rendered manifest missing registry PVC:\n%s", manifest)
-	for _, want := range []string{`storageClassName: "fugue-workspace-rwo"`, "storage: 200Gi"} {
-		testkit.Requiref(t, strings.Contains(pvcDoc, want), "registry PVC missing %q:\n%s", want, pvcDoc)
-	}
+	testkit.ContainsAll(t, pvcDoc, `storageClassName: "fugue-workspace-rwo"`, "storage: 200Gi")
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-registry")
 	testkit.Requiref(t, deploymentDoc != "", "rendered manifest missing registry deployment:\n%s", manifest)
 	testkit.Requiref(t, !(!strings.Contains(deploymentDoc, "persistentVolumeClaim:") || !strings.Contains(deploymentDoc, `claimName: "fugue-fugue-registry-data"`)), "registry deployment should mount the registry PVC:\n%s", deploymentDoc)
@@ -1122,45 +865,17 @@ func TestRegistryMaintenanceJobsRenderByDefault(t *testing.T) {
 	manifest := helmTemplate(t)
 	janitor := manifestDocumentForKindAndName(manifest, "CronJob", "fugue-fugue-registry-janitor")
 	testkit.Requiref(t, janitor != "", "rendered manifest missing registry janitor:\n%s", manifest)
-	for _, want := range []string{"kubectl get deployments,statefulsets,daemonsets --all-namespaces", "controller retention owns these manifests", "fugue.pro/registry-gc-requested-at", "protected registry GC is running"} {
-		testkit.Requiref(t, strings.Contains(janitor, want), "registry janitor missing %q:\n%s", want, janitor)
-	}
+	testkit.ContainsAll(t, janitor, "kubectl get deployments,statefulsets,daemonsets --all-namespaces", "controller retention owns these manifests", "fugue.pro/registry-gc-requested-at", "protected registry GC is running")
 	gc := manifestDocumentForKindAndName(manifest, "CronJob", "fugue-fugue-registry-gc")
 	testkit.Requiref(t, gc != "", "rendered manifest missing registry GC:\n%s", manifest)
-	for _, want := range []string{
-		"fugue-registry-maintenance active-imports",
-		"fugue-registry-maintenance scan",
-		"registry garbage-collect /etc/docker/registry/config.yml",
-		"kubectl get deployments,statefulsets,daemonsets --all-namespaces",
-		"active_retention_jobs",
-		"registry pod did not terminate within 180 seconds",
-		"skipped-empty-registry",
-		"FUGUE_REGISTRY_PUSH_BASE",
-		"abort GC after quiesce",
-		"persistentVolumeClaim:",
-		`claimName: "fugue-fugue-registry-data"`,
-	} {
-		testkit.Requiref(t, strings.Contains(gc, want), "registry GC missing %q:\n%s", want, gc)
-	}
+	testkit.ContainsAll(t, gc, "fugue-registry-maintenance active-imports", "fugue-registry-maintenance scan", "registry garbage-collect /etc/docker/registry/config.yml", "kubectl get deployments,statefulsets,daemonsets --all-namespaces", "active_retention_jobs", "registry pod did not terminate within 180 seconds", "skipped-empty-registry", "FUGUE_REGISTRY_PUSH_BASE", "abort GC after quiesce", "persistentVolumeClaim:", `claimName: "fugue-fugue-registry-data"`)
 	testkit.Requiref(t, !strings.Contains(gc, "--delete-untagged"), "protected registry GC must not delete untagged digest-pinned manifests:\n%s", gc)
 	testRegistryGCDependencyGate(t, gc)
 	if lease := manifestDocumentForKindAndName(manifest, "Lease", "fugue-fugue-registry-gc"); lease == "" {
 		t.Fatalf("rendered manifest missing registry GC coordination lease:\n%s", manifest)
 	}
 	api := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
-	for _, want := range []string{
-		"name: FUGUE_REGISTRY_GC_LEASE_NAME",
-		`value: "fugue-fugue-registry-gc"`,
-		"name: FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_NAME",
-		`value: "fugue-fugue-control-plane-db-backup"`,
-		"name: FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_NAMESPACE",
-		"name: FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_DURATION_SECONDS",
-		`value: "120"`,
-		"name: FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_RENEW_SECONDS",
-		`value: "30"`,
-	} {
-		testkit.Requiref(t, strings.Contains(api, want), "API deployment missing registry GC coordination value %q:\n%s", want, api)
-	}
+	testkit.ContainsAll(t, api, "name: FUGUE_REGISTRY_GC_LEASE_NAME", `value: "fugue-fugue-registry-gc"`, "name: FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_NAME", `value: "fugue-fugue-control-plane-db-backup"`, "name: FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_NAMESPACE", "name: FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_DURATION_SECONDS", `value: "120"`, "name: FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_RENEW_SECONDS", `value: "30"`)
 }
 
 func testRegistryGCDependencyGate(t *testing.T, manifest string) {
@@ -1228,9 +943,7 @@ func TestHeadscaleDefaultsToPVCStorage(t *testing.T) {
 	manifest := helmTemplate(t, "--set", "headscale.enabled=true", "--set-string", "headscale.domain=mesh.example.com")
 	pvcDoc := manifestDocumentForKindAndName(manifest, "PersistentVolumeClaim", "fugue-fugue-headscale-data")
 	testkit.Requiref(t, pvcDoc != "", "rendered manifest missing headscale PVC:\n%s", manifest)
-	for _, want := range []string{`storageClassName: "fugue-workspace-rwo"`, "storage: 1Gi"} {
-		testkit.Requiref(t, strings.Contains(pvcDoc, want), "headscale PVC missing %q:\n%s", want, pvcDoc)
-	}
+	testkit.ContainsAll(t, pvcDoc, `storageClassName: "fugue-workspace-rwo"`, "storage: 1Gi")
 	deploymentDoc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-headscale")
 	testkit.Requiref(t, deploymentDoc != "", "rendered manifest missing headscale deployment:\n%s", manifest)
 	testkit.Requiref(t, !(!strings.Contains(deploymentDoc, "persistentVolumeClaim:") || !strings.Contains(deploymentDoc, `claimName: "fugue-fugue-headscale-data"`)), "headscale deployment should mount the headscale PVC:\n%s", deploymentDoc)
@@ -1250,33 +963,14 @@ func TestHeadscaleHostPathRequiresStableNodeSelector(t *testing.T) {
 	testkit.NoErrf(t, err, "headscale hostPath with selector should render: %v\n%s", err, output)
 	doc := manifestDocumentForKindAndName(string(output), "Deployment", "fugue-fugue-headscale")
 	testkit.Requiref(t, doc != "", "rendered manifest missing headscale deployment:\n%s", output)
-	for _, want := range []string{"hostPath:", `path: "/var/lib/fugue/headscale"`, "kubernetes.io/hostname: control-1"} {
-		testkit.Requiref(t, strings.Contains(doc, want), "headscale hostPath deployment missing %q:\n%s", want, doc)
-	}
+	testkit.ContainsAll(t, doc, "hostPath:", `path: "/var/lib/fugue/headscale"`, "kubernetes.io/hostname: control-1")
 }
 
 func TestMeshRecoveryDaemonSetCanBeEnabled(t *testing.T) {
 	manifest := helmTemplate(t, "--set", "meshRecovery.enabled=true", "--set", "meshRecovery.tokenSecret.name=fugue-mesh-recovery-secret", "--set", "meshRecovery.signingKeySecret.name=fugue-mesh-recovery-secret", "--set", "meshRecovery.generation=meshgen-20260525", "--set", "meshRecovery.loginServer=https://mesh.fugue.pro")
 	doc := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-mesh-recovery")
 	testkit.Requiref(t, doc != "", "rendered manifest missing mesh recovery daemonset:\n%s", manifest)
-	for _, want := range []string{
-		`image: "fugue-edge:latest"`,
-		`- /usr/local/bin/fugue-mesh-recovery`,
-		`name: FUGUE_MESH_RECOVERY_GENERATION`,
-		`value: "meshgen-20260525"`,
-		`name: FUGUE_MESH_RECOVERY_LOGIN_SERVER`,
-		`value: "https://mesh.fugue.pro"`,
-		`name: FUGUE_MESH_RECOVERY_TOKEN`,
-		`name: "fugue-mesh-recovery-secret"`,
-		`key: "FUGUE_MESH_RECOVERY_TOKEN"`,
-		`name: FUGUE_MESH_RECOVERY_SIGNING_KEY`,
-		`key: "FUGUE_MESH_RECOVERY_SIGNING_KEY"`,
-		`path: "/var/lib/fugue/mesh-recovery"`,
-		`path: /healthz`,
-		`containerPort: 7840`,
-	} {
-		testkit.Requiref(t, strings.Contains(doc, want), "mesh recovery daemonset missing %q:\n%s", want, doc)
-	}
+	testkit.ContainsAll(t, doc, `image: "fugue-edge:latest"`, `- /usr/local/bin/fugue-mesh-recovery`, `name: FUGUE_MESH_RECOVERY_GENERATION`, `value: "meshgen-20260525"`, `name: FUGUE_MESH_RECOVERY_LOGIN_SERVER`, `value: "https://mesh.fugue.pro"`, `name: FUGUE_MESH_RECOVERY_TOKEN`, `name: "fugue-mesh-recovery-secret"`, `key: "FUGUE_MESH_RECOVERY_TOKEN"`, `name: FUGUE_MESH_RECOVERY_SIGNING_KEY`, `key: "FUGUE_MESH_RECOVERY_SIGNING_KEY"`, `path: "/var/lib/fugue/mesh-recovery"`, `path: /healthz`, `containerPort: 7840`)
 }
 
 func TestMeshRecoveryDaemonSetRequiresExplicitSecrets(t *testing.T) {
@@ -1302,9 +996,7 @@ dns:
 	manifest := helmTemplateValues(t, values)
 	doc := manifestDocumentForKindAndName(manifest, "Deployment", "fugue-fugue-api")
 	testkit.Requiref(t, doc != "", "rendered manifest missing api deployment:\n%s", manifest)
-	for _, want := range []string{`name: FUGUE_DNS_STATIC_RECORDS_JSON`, `name: FUGUE_EDGE_AUTHORITY_SERVICES_JSON`, `edge-group-country-de`, `edge-control-us`, `name: FUGUE_PLATFORM_ROUTES_JSON`, `name: FUGUE_DNS_NAMESERVERS`, `ns1.dns.fugue.pro,ns2.dns.fugue.pro`, `api.fugue.pro`, `control-plane-api`, `fugue.pro`, `mail.fugue.pro`, `protected`} {
-		testkit.Requiref(t, strings.Contains(doc, want), "api deployment missing %q:\n%s", want, doc)
-	}
+	testkit.ContainsAll(t, doc, `name: FUGUE_DNS_STATIC_RECORDS_JSON`, `name: FUGUE_EDGE_AUTHORITY_SERVICES_JSON`, `edge-group-country-de`, `edge-control-us`, `name: FUGUE_PLATFORM_ROUTES_JSON`, `name: FUGUE_DNS_NAMESERVERS`, `ns1.dns.fugue.pro,ns2.dns.fugue.pro`, `api.fugue.pro`, `control-plane-api`, `fugue.pro`, `mail.fugue.pro`, `protected`)
 }
 
 func TestNodeLocalDNSDefaultsDisabled(t *testing.T) {
@@ -1326,9 +1018,7 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 		testkit.Requiref(t, strings.Contains(doc, "namespace: kube-system"), "%s %s must be explicitly owned in kube-system:\n%s", resource.kind, resource.name, doc)
 	}
 	priorityClass := manifestDocumentForKindAndName(manifest, "PriorityClass", name)
-	for _, want := range []string{"value: 1000000000", "globalDefault: false", "preemptionPolicy: Never"} {
-		testkit.Requiref(t, strings.Contains(priorityClass, want), "node-local DNS priority class missing %q:\n%s", want, priorityClass)
-	}
+	testkit.ContainsAll(t, priorityClass, "value: 1000000000", "globalDefault: false", "preemptionPolicy: Never")
 	config := manifestDocumentForKindAndName(manifest, "ConfigMap", name)
 	shadowStart := strings.Index(config, "  Corefile.shadow: |")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
@@ -1337,9 +1027,7 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 	shadowCorefile := config[shadowStart:ipTablesStart]
 	ipTablesCorefile := config[ipTablesStart:legacyStart]
 	legacyCorefile := config[legacyStart:]
-	for _, want := range []string{"cluster.local:53 {", "bind 169.254.20.10", "forward . __PILLAR__CLUSTER__DNS__ {", "force_tcp", "health 169.254.20.10:8080"} {
-		testkit.Requiref(t, strings.Contains(shadowCorefile, want), "shadow node-local DNS config missing %q:\n%s", want, shadowCorefile)
-	}
+	testkit.ContainsAll(t, shadowCorefile, "cluster.local:53 {", "bind 169.254.20.10", "forward . __PILLAR__CLUSTER__DNS__ {", "force_tcp", "health 169.254.20.10:8080")
 	for entryName, corefile := range map[string]string{"shadow": shadowCorefile, "iptables": ipTablesCorefile, "compatibility": legacyCorefile} {
 		testkit.Equal(t, strings.Count(corefile, "forward . __PILLAR__CLUSTER__DNS__ {"), 4, entryName)
 	}
@@ -1348,49 +1036,19 @@ func TestNodeLocalDNSShadowModeIsObservableWithoutInterceptingPodDNS(t *testing.
 	}
 	testkit.Equal(t, strings.Count(ipTablesCorefile, "bind 169.254.20.10 10.43.0.10"), 4, "stable iptables Corefile must bind both addresses in every zone; got")
 	upstream := manifestDocumentForKindAndName(manifest, "Service", "fugue-fugue-dns-upstream")
-	for _, want := range []string{"k8s-app: kube-dns", "protocol: UDP", "protocol: TCP"} {
-		testkit.Requiref(t, strings.Contains(upstream, want), "central CoreDNS upstream service missing %q:\n%s", want, upstream)
-	}
+	testkit.ContainsAll(t, upstream, "k8s-app: kube-dns", "protocol: UDP", "protocol: TCP")
 	metricsService := manifestDocumentForKindAndName(manifest, "Service", name)
-	for _, want := range []string{`fugue.io/node-local-dns-cohort: "active"`, "targetPort: 9253", "targetPort: 9353"} {
-		testkit.Requiref(t, strings.Contains(metricsService, want), "node-local DNS metrics Service missing %q:\n%s", want, metricsService)
-	}
+	testkit.ContainsAll(t, metricsService, `fugue.io/node-local-dns-cohort: "active"`, "targetPort: 9253", "targetPort: 9353")
 	prometheusConfig := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-prometheus")
-	for _, want := range []string{"job_name: fugue-node-local-dns", "role: endpoints", "__meta_kubernetes_service_label_app_kubernetes_io_component", "__meta_kubernetes_endpoint_port_name", `regex: "metrics|setup-metrics"`} {
-		testkit.Requiref(t, strings.Contains(prometheusConfig, want), "node-local DNS Prometheus endpoint discovery missing %q after removing container ports:\n%s", want, prometheusConfig)
-	}
+	testkit.ContainsAll(t, prometheusConfig, "job_name: fugue-node-local-dns", "role: endpoints", "__meta_kubernetes_service_label_app_kubernetes_io_component", "__meta_kubernetes_endpoint_port_name", `regex: "metrics|setup-metrics"`)
 	nodeLocalJob := prometheusConfig[strings.Index(prometheusConfig, "job_name: fugue-node-local-dns"):]
 	if nextJob := strings.Index(nodeLocalJob[len("job_name: fugue-node-local-dns"):], "- job_name:"); nextJob >= 0 {
 		nodeLocalJob = nodeLocalJob[:len("job_name: fugue-node-local-dns")+nextJob]
 	}
 	testkit.Requiref(t, !strings.Contains(nodeLocalJob, "__meta_kubernetes_pod_container_port_name"), "node-local DNS Prometheus job must not depend on removed pod container ports:\n%s", nodeLocalJob)
 	daemonSet := manifestDocumentForKindAndName(manifest, "DaemonSet", name)
-	for _, want := range []string{
-		`fugue.io/node-local-dns-mode: "shadow"`,
-		"priorityClassName: fugue-fugue-node-local-dns",
-		"automountServiceAccountToken: false",
-		"hostNetwork: true",
-		"dnsPolicy: Default",
-		"type: OnDelete",
-		`image: "registry.k8s.io/dns/k8s-dns-node-cache@sha256:bc6e64e2c85956af2fcc0aa720086410d41b4f31f378c9a92646fecc85cd4739"`,
-		`- "169.254.20.10"`,
-		`- "fugue-fugue-dns-upstream"`,
-		"- NET_ADMIN",
-		"path: /run/xtables.lock",
-		"key: Corefile.shadow",
-		"kubernetes.io/os: linux",
-		"key: kubernetes.io/hostname",
-		"operator: In",
-		`- "vps-84c8f0a9"`,
-		`- "vps-d6d20fa1"`,
-		"effect: NoSchedule",
-		"effect: NoExecute",
-	} {
-		testkit.Requiref(t, strings.Contains(daemonSet, want), "node-local DNS daemonset missing %q:\n%s", want, daemonSet)
-	}
-	for _, unwanted := range []string{"containerPort:", "hostPort:", "rollingUpdate:", "maxUnavailable:", `- "169.254.20.10,10.43.0.10"`} {
-		testkit.Requiref(t, !strings.Contains(daemonSet, unwanted), "shadow node-local DNS daemonset must not contain %q:\n%s", unwanted, daemonSet)
-	}
+	testkit.ContainsAll(t, daemonSet, `fugue.io/node-local-dns-mode: "shadow"`, "priorityClassName: fugue-fugue-node-local-dns", "automountServiceAccountToken: false", "hostNetwork: true", "dnsPolicy: Default", "type: OnDelete", `image: "registry.k8s.io/dns/k8s-dns-node-cache@sha256:bc6e64e2c85956af2fcc0aa720086410d41b4f31f378c9a92646fecc85cd4739"`, `- "169.254.20.10"`, `- "fugue-fugue-dns-upstream"`, "- NET_ADMIN", "path: /run/xtables.lock", "key: Corefile.shadow", "kubernetes.io/os: linux", "key: kubernetes.io/hostname", "operator: In", `- "vps-84c8f0a9"`, `- "vps-d6d20fa1"`, "effect: NoSchedule", "effect: NoExecute")
+	testkit.NotContainsAny(t, daemonSet, "containerPort:", "hostPort:", "rollingUpdate:", "maxUnavailable:", `- "169.254.20.10,10.43.0.10"`)
 }
 
 func TestNodeLocalDNSIPTablesModeInterceptsTheExistingKubeDNSServiceIP(t *testing.T) {
@@ -1402,9 +1060,7 @@ func TestNodeLocalDNSIPTablesModeInterceptsTheExistingKubeDNSServiceIP(t *testin
 	testkit.Equal(t, strings.Count(config[ipTablesStart:legacyStart], "bind 169.254.20.10 10.44.0.10"), 4, "stable iptables Corefile must bind the local and existing kube-dns service IP in every zone; got")
 	testkit.Equal(t, strings.Count(config[legacyStart:], "bind 169.254.20.10 10.44.0.10"), 4, "selected compatibility Corefile must match iptables mode in every zone; got")
 	daemonSet := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-node-local-dns")
-	for _, want := range []string{`fugue.io/node-local-dns-mode: "iptables"`, `- "169.254.20.10,10.44.0.10"`, "type: OnDelete", "key: Corefile.iptables", "minReadySeconds: 10"} {
-		testkit.Requiref(t, strings.Contains(daemonSet, want), "iptables node-local DNS daemonset missing %q:\n%s", want, daemonSet)
-	}
+	testkit.ContainsAll(t, daemonSet, `fugue.io/node-local-dns-mode: "iptables"`, `- "169.254.20.10,10.44.0.10"`, "type: OnDelete", "key: Corefile.iptables", "minReadySeconds: 10")
 }
 
 func TestNodeLocalDNSLegacyCorefileCanRemainIPTablesWhileNewPodsUseShadow(t *testing.T) {
@@ -1415,12 +1071,8 @@ func TestNodeLocalDNSLegacyCorefileCanRemainIPTablesWhileNewPodsUseShadow(t *tes
 	testkit.Requiref(t, !(ipTablesStart < 0 || legacyStart <= ipTablesStart), "node-local DNS config must contain stable iptables and compatibility Corefiles:\n%s", config)
 	testkit.Equal(t, strings.Count(config[legacyStart:], "bind 169.254.20.10 10.44.0.10"), 4, "legacy Corefile must stay in iptables mode for every zone; got")
 	daemonSet := manifestDocumentForKindAndName(manifest, "DaemonSet", "fugue-fugue-node-local-dns")
-	for _, want := range []string{`fugue.io/node-local-dns-mode: "shadow"`, `- "169.254.20.10"`, "key: Corefile.shadow"} {
-		testkit.Requiref(t, strings.Contains(daemonSet, want), "new shadow Pod template missing %q:\n%s", want, daemonSet)
-	}
-	for _, unwanted := range []string{`- "169.254.20.10,10.44.0.10"`, "key: Corefile.iptables"} {
-		testkit.Requiref(t, !strings.Contains(daemonSet, unwanted), "new shadow Pod template must not contain %q:\n%s", unwanted, daemonSet)
-	}
+	testkit.ContainsAll(t, daemonSet, `fugue.io/node-local-dns-mode: "shadow"`, `- "169.254.20.10"`, "key: Corefile.shadow")
+	testkit.NotContainsAny(t, daemonSet, `- "169.254.20.10,10.44.0.10"`, "key: Corefile.iptables")
 }
 
 func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testing.T) {
@@ -1456,18 +1108,10 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 	testkit.Requiref(t, nodeLocalDaemonSetCount == 2, "split node-local DNS render must contain exactly two cohort DaemonSets, got %d", nodeLocalDaemonSetCount)
 	testkit.Equal(t, strings.Count(preservedDaemonSet, "app.kubernetes.io/component: node-local-dns\n"), 3, "preserved DaemonSet metadata, selector, and Pod template must share one component source; got")
 	testkit.Equal(t, strings.Count(activeDaemonSet, "app.kubernetes.io/component: node-local-dns-active\n"), 3, "active DaemonSet metadata, selector, and Pod template must share one component source; got")
-	for _, want := range []string{"app.kubernetes.io/component: node-local-dns", `fugue.io/node-local-dns-cohort: "preserved"`, `fugue.io/node-local-dns-mode: "iptables"`, "type: OnDelete", `- "169.254.20.10,10.44.0.10"`, "key: Corefile.iptables", "key: kubernetes.io/hostname", "operator: In", `- "dmit"`} {
-		testkit.Requiref(t, strings.Contains(preservedDaemonSet, want), "preserved node-local DNS DaemonSet missing %q:\n%s", want, preservedDaemonSet)
-	}
-	for _, unwanted := range []string{"app.kubernetes.io/component: node-local-dns-active", `fugue.io/node-local-dns-mode: "shadow"`, "key: Corefile.shadow", `- "online-a"`, `- "online-b"`} {
-		testkit.Requiref(t, !strings.Contains(preservedDaemonSet, unwanted), "preserved node-local DNS DaemonSet must not contain %q:\n%s", unwanted, preservedDaemonSet)
-	}
-	for _, want := range []string{"app.kubernetes.io/component: node-local-dns-active", `fugue.io/node-local-dns-cohort: "active"`, `fugue.io/node-local-dns-mode: "shadow"`, "type: OnDelete", `- "169.254.20.10"`, "key: Corefile.shadow", "key: kubernetes.io/hostname", "operator: In", `- "online-a"`, `- "online-b"`} {
-		testkit.Requiref(t, strings.Contains(activeDaemonSet, want), "active node-local DNS DaemonSet missing %q:\n%s", want, activeDaemonSet)
-	}
-	for _, unwanted := range []string{`fugue.io/node-local-dns-cohort: "preserved"`, `fugue.io/node-local-dns-mode: "iptables"`, `- "169.254.20.10,10.44.0.10"`, "key: Corefile.iptables", `- "dmit"`} {
-		testkit.Requiref(t, !strings.Contains(activeDaemonSet, unwanted), "active node-local DNS DaemonSet must not contain %q:\n%s", unwanted, activeDaemonSet)
-	}
+	testkit.ContainsAll(t, preservedDaemonSet, "app.kubernetes.io/component: node-local-dns", `fugue.io/node-local-dns-cohort: "preserved"`, `fugue.io/node-local-dns-mode: "iptables"`, "type: OnDelete", `- "169.254.20.10,10.44.0.10"`, "key: Corefile.iptables", "key: kubernetes.io/hostname", "operator: In", `- "dmit"`)
+	testkit.NotContainsAny(t, preservedDaemonSet, "app.kubernetes.io/component: node-local-dns-active", `fugue.io/node-local-dns-mode: "shadow"`, "key: Corefile.shadow", `- "online-a"`, `- "online-b"`)
+	testkit.ContainsAll(t, activeDaemonSet, "app.kubernetes.io/component: node-local-dns-active", `fugue.io/node-local-dns-cohort: "active"`, `fugue.io/node-local-dns-mode: "shadow"`, "type: OnDelete", `- "169.254.20.10"`, "key: Corefile.shadow", "key: kubernetes.io/hostname", "operator: In", `- "online-a"`, `- "online-b"`)
+	testkit.NotContainsAny(t, activeDaemonSet, `fugue.io/node-local-dns-cohort: "preserved"`, `fugue.io/node-local-dns-mode: "iptables"`, `- "169.254.20.10,10.44.0.10"`, "key: Corefile.iptables", `- "dmit"`)
 	preservedService := manifestDocumentForKindAndName(manifest, "Service", preservedName)
 	activeService := manifestDocumentForKindAndName(manifest, "Service", activeName)
 	testkit.Requiref(t, !(preservedService == "" || activeService == ""), "split node-local DNS render must contain distinct preserved and active metrics Services:\npreserved:\n%s\nactive:\n%s", preservedService, activeService)
@@ -1478,26 +1122,20 @@ func TestNodeLocalDNSSplitCohortsPreserveIPTablesWhileActiveUsesShadow(t *testin
 		cohort    string
 	}{{name: "preserved", document: preservedService, component: "node-local-dns", cohort: "preserved"}, {name: "active", document: activeService, component: "node-local-dns-active", cohort: "active"}} {
 		testkit.Equal(t, strings.Count(test.document, "app.kubernetes.io/component: "+test.component), 2)
-		for _, want := range []string{"app.kubernetes.io/component: " + test.component, `fugue.io/node-local-dns-cohort: "` + test.cohort + `"`, "targetPort: 9253", "targetPort: 9353"} {
-			testkit.Requiref(t, strings.Contains(test.document, want), "%s node-local DNS metrics Service missing %q:\n%s", test.name, want, test.document)
-		}
+		testkit.ContainsAll(t, test.document, "app.kubernetes.io/component: "+test.component, `fugue.io/node-local-dns-cohort: "`+test.cohort+`"`, "targetPort: 9253", "targetPort: 9353")
 	}
 	config := manifestDocumentForKindAndName(manifest, "ConfigMap", preservedName)
 	shadowStart := strings.Index(config, "  Corefile.shadow: |")
 	ipTablesStart := strings.Index(config, "  Corefile.iptables: |")
 	legacyStart := strings.Index(config, "  Corefile: |")
 	testkit.Requiref(t, !(shadowStart < 0 || ipTablesStart <= shadowStart || legacyStart <= ipTablesStart), "split node-local DNS config must contain stable shadow, iptables, and compatibility Corefiles:\n%s", config)
-	if got := strings.Count(config[shadowStart:ipTablesStart], "bind 169.254.20.10"); got != 4 {
-		t.Fatalf("active stable shadow Corefile must bind only the local address in every zone; got %d:\n%s", got, config[shadowStart:ipTablesStart])
-	}
+	testkit.Equal(t, strings.Count(config[shadowStart:ipTablesStart], "bind 169.254.20.10"), 4)
 	testkit.Requiref(t, !(strings.Contains(config[shadowStart:ipTablesStart], "10.44.0.10")), "active stable shadow Corefile must not bind the kube-dns ServiceIP:\n%s", config[shadowStart:ipTablesStart])
 	for entryName, corefile := range map[string]string{"stable iptables": config[ipTablesStart:legacyStart], "legacy": config[legacyStart:]} {
 		testkit.Equal(t, strings.Count(corefile, "bind 169.254.20.10 10.44.0.10"), 4, entryName)
 	}
 	prometheusConfig := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-observability-prometheus")
-	for _, want := range []string{`regex: "node-local-dns|node-local-dns-active"`, "__meta_kubernetes_service_label_fugue_io_node_local_dns_cohort", `expr: up{job="fugue-node-local-dns",cohort="active"} == 0 or absent(up{job="fugue-node-local-dns",cohort="active"})`} {
-		testkit.Requiref(t, strings.Contains(prometheusConfig, want), "split node-local DNS Prometheus config missing %q:\n%s", want, prometheusConfig)
-	}
+	testkit.ContainsAll(t, prometheusConfig, `regex: "node-local-dns|node-local-dns-active"`, "__meta_kubernetes_service_label_fugue_io_node_local_dns_cohort", `expr: up{job="fugue-node-local-dns",cohort="active"} == 0 or absent(up{job="fugue-node-local-dns",cohort="active"})`)
 }
 
 func TestNodeLocalDNSSplitCohortNamesRemainDistinctForLongReleaseNames(t *testing.T) {
@@ -1561,9 +1199,7 @@ func TestNodeLocalDNSSplitCohortsRejectUnsafeMembershipAndStrategy(t *testing.T)
 func TestNodeLocalDNSRollingUpdateMustBeExplicit(t *testing.T) {
 	output := helmTemplate(t, "--set", "nodeLocalDNS.enabled=true", "--set-string", "nodeLocalDNS.kubeDNSServiceIP=10.43.0.10", "--set-string", `nodeLocalDNS.targetNodes[0]=node-a`, "--set", "nodeLocalDNS.updateStrategy.type=RollingUpdate", "--set", "nodeLocalDNS.updateStrategy.maxUnavailable=1")
 	daemonSet := manifestDocumentForKindAndName(string(output), "DaemonSet", "fugue-fugue-node-local-dns")
-	for _, want := range []string{"type: RollingUpdate", "rollingUpdate:", "maxUnavailable: 1"} {
-		testkit.Requiref(t, strings.Contains(daemonSet, want), "explicit rolling update strategy missing %q:\n%s", want, daemonSet)
-	}
+	testkit.ContainsAll(t, daemonSet, "type: RollingUpdate", "rollingUpdate:", "maxUnavailable: 1")
 }
 
 func TestNodeLocalDNSChecksumTracksOnlyTheSelectedCorefile(t *testing.T) {
@@ -1588,9 +1224,7 @@ func TestNodeLocalDNSChecksumTracksOnlyTheSelectedCorefile(t *testing.T) {
 	shadowA, configA := render(t, "shadow", "10.43.0.10")
 	shadowB, configB := render(t, "shadow", "10.44.0.10")
 	testkit.Require(t, configA != configB, "test setup did not change the unselected stable iptables Corefile")
-	if gotA, gotB := checksum(t, shadowA), checksum(t, shadowB); gotA != gotB {
-		t.Fatalf("shadow rollout checksum changed with only the unselected iptables Corefile: %s != %s", gotA, gotB)
-	}
+	testkit.Equal(t, checksum(t, shadowA), checksum(t, shadowB))
 	ipTablesA, _ := render(t, "iptables", "10.43.0.10")
 	ipTablesB, _ := render(t, "iptables", "10.44.0.10")
 	if gotA, gotB := checksum(t, ipTablesA), checksum(t, ipTablesB); gotA == gotB {
@@ -1658,15 +1292,11 @@ sharedWorkspaceStorage:
 	} {
 		doc := manifestDocumentForKindAndName(manifest, "Deployment", tc.name)
 		testkit.Requiref(t, doc != "", "rendered manifest missing deployment %s:\n%s", tc.name, manifest)
-		for _, want := range []string{"strategy:", "type: Recreate", "fugue.io/rollout-mode: " + tc.rolloutMode, "fugue.io/downtime-class: " + tc.downtimeClass} {
-			testkit.Requiref(t, strings.Contains(doc, want), "%s missing singleton rollout fragment %q:\n%s", tc.name, want, doc)
-		}
+		testkit.ContainsAll(t, doc, "strategy:", "type: Recreate", "fugue.io/rollout-mode: "+tc.rolloutMode, "fugue.io/downtime-class: "+tc.downtimeClass)
 	}
 	releaseSafety := manifestDocumentForKindAndName(manifest, "ConfigMap", "fugue-fugue-release-safety")
 	testkit.Requiref(t, releaseSafety != "", "rendered manifest missing release safety catalog:\n%s", manifest)
-	for _, want := range []string{`public-data-plane: "isolated; node-local front plus worker a/b blue-green required for edge image/template changes"`, `shared-workspace-storage: "downtime-required; single NFS writer"`} {
-		testkit.Requiref(t, strings.Contains(releaseSafety, want), "release safety catalog missing %q:\n%s", want, releaseSafety)
-	}
+	testkit.ContainsAll(t, releaseSafety, `public-data-plane: "isolated; node-local front plus worker a/b blue-green required for edge image/template changes"`, `shared-workspace-storage: "downtime-required; single NFS writer"`)
 }
 
 func manifestDocumentForKindAndName(manifest string, kind string, name string) string {
@@ -1784,9 +1414,7 @@ func TestControlPlanePostgresCNPGCanDriveAPI(t *testing.T) {
 	manifest := helmTemplate(t, "--set", "controlPlanePostgres.enabled=true", "--set", "controlPlanePostgres.useForAPI=true", "--set", "controlPlanePostgres.password=test-password", "--set", "postgres.enabled=false")
 	cluster := manifestDocumentForKindAndName(manifest, "Cluster", "fugue-fugue-control-plane-postgres")
 	testkit.Requiref(t, cluster != "", "rendered manifest missing control-plane CNPG cluster:\n%s", manifest)
-	for _, want := range []string{"instances: 1", "kind: Cluster", "app.kubernetes.io/component: control-plane-postgres", `storageClass: "fugue-postgres-rwo"`, "name: fugue-fugue-control-plane-postgres-app", "node-role.kubernetes.io/control-plane", "podAntiAffinityType: \"preferred\""} {
-		testkit.Requiref(t, strings.Contains(cluster, want), "control-plane CNPG cluster missing %q:\n%s", want, cluster)
-	}
+	testkit.ContainsAll(t, cluster, "instances: 1", "kind: Cluster", "app.kubernetes.io/component: control-plane-postgres", `storageClass: "fugue-postgres-rwo"`, "name: fugue-fugue-control-plane-postgres-app", "node-role.kubernetes.io/control-plane", "podAntiAffinityType: \"preferred\"")
 	testkit.Requiref(t, !(strings.Contains(cluster, "synchronizeReplicas:") || strings.Contains(cluster, "synchronous:")), "single-instance control-plane cluster must not render synchronous replication: %s", cluster)
 	testkit.Requiref(t, !(!strings.Contains(manifest, "FUGUE_DATABASE_URL: \"postgres://fugue:") || !strings.Contains(manifest, "@fugue-fugue-control-plane-postgres-rw.default.svc.cluster.local:5432/fugue?sslmode=disable\"")), "config secret should point API at control-plane CNPG rw service:\n%s", manifest)
 	testkit.Requiref(t, !strings.Contains(manifest, "name: fugue-fugue-postgres\n"), "legacy postgres deployment should not render when postgres.enabled=false:\n%s", manifest)
@@ -1816,9 +1444,7 @@ platformFailureDrill:
 	manifest := helmTemplateValues(t, values)
 	cluster := manifestDocumentForKindAndName(manifest, "Cluster", "fugue-fugue-control-plane-postgres")
 	testkit.Requiref(t, cluster != "", "rendered manifest missing control-plane CNPG cluster:\n%s", manifest)
-	for _, want := range []string{"barmanObjectStore:", "destinationPath: \"s3://fugue-control-plane-pitr\"", "endpointURL: \"https://s3.example.test\"", "compression: \"gzip\"", "name: \"pitr-secret\""} {
-		testkit.Requiref(t, strings.Contains(cluster, want), "control-plane CNPG cluster missing PITR fragment %q:\n%s", want, cluster)
-	}
+	testkit.ContainsAll(t, cluster, "barmanObjectStore:", "destinationPath: \"s3://fugue-control-plane-pitr\"", "endpointURL: \"https://s3.example.test\"", "compression: \"gzip\"", "name: \"pitr-secret\"")
 	if doc := manifestDocumentForKindAndName(manifest, "ScheduledBackup", "fugue-fugue-control-plane-postgres-backup"); doc == "" ||
 		!strings.Contains(doc, "schedule: \"0 0 3 * * *\"") {
 		t.Fatalf("rendered manifest missing scheduled backup:\n%s", manifest)
@@ -1837,14 +1463,10 @@ platformFailureDrill:
 
 func TestControlPlaneRBACCoversDiagnosableWorkloads(t *testing.T) {
 	manifest := helmTemplate(t)
-	for _, want := range []string{`resources: ["deployments", "replicasets", "daemonsets", "statefulsets"]`, `resources: ["networkpolicies"]`} {
-		testkit.Requiref(t, strings.Contains(manifest, want), "control plane RBAC should cover managed app workload resource %s:\n%s", want, manifest)
-	}
+	testkit.ContainsAll(t, manifest, `resources: ["deployments", "replicasets", "daemonsets", "statefulsets"]`, `resources: ["networkpolicies"]`)
 }
 
 func TestCloudNativePGOperatorHasHAAndResources(t *testing.T) {
 	manifest := helmTemplate(t)
-	for _, want := range []string{"name: fugue-cloudnative-pg", "replicas: 2", "priorityClassName: system-cluster-critical", "node-role.kubernetes.io/control-plane: \"true\"", "cpu: 100m", "memory: 128Mi", "app.kubernetes.io/name: cloudnative-pg"} {
-		testkit.Requiref(t, strings.Contains(manifest, want), "cloudnative-pg operator manifest missing %q:\n%s", want, manifest)
-	}
+	testkit.ContainsAll(t, manifest, "name: fugue-cloudnative-pg", "replicas: 2", "priorityClassName: system-cluster-critical", "node-role.kubernetes.io/control-plane: \"true\"", "cpu: 100m", "memory: 128Mi", "app.kubernetes.io/name: cloudnative-pg")
 }

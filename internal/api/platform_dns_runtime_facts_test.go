@@ -120,9 +120,7 @@ func BenchmarkDecodePodObservationBody(b *testing.B) {
 		b.SetBytes(int64(len(payload)))
 		for b.Loop() {
 			var out response
-			if failure := decodePodObservationBody(strings.NewReader(payload), &out, budget); failure != "" {
-				b.Fatal(failure)
-			}
+			testkit.Equal(b, decodePodObservationBody(strings.NewReader(payload), &out, budget), "")
 		}
 	})
 }

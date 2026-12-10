@@ -44,10 +44,6 @@ func TestBuildProjectOverviewWorkbenchView(t *testing.T) {
 
 func TestViewModelForError(t *testing.T) {
 	t.Parallel()
-	if got := viewModelForError(viewmodel.PermissionDeniedError("workspace")).Kind; got != viewmodel.StatePermission {
-		t.Fatalf("expected permission state, got %s", got)
-	}
-	if got := viewModelForError(errors.New("api unavailable")).Kind; got != viewmodel.StateError {
-		t.Fatalf("expected error state, got %s", got)
-	}
+	testkit.Equal(t, viewModelForError(viewmodel.PermissionDeniedError("workspace")).Kind, viewmodel.StatePermission)
+	testkit.Equal(t, viewModelForError(errors.New("api unavailable")).Kind, viewmodel.StateError)
 }

@@ -97,12 +97,8 @@ func TestBuilderAllocatedDemandUsesAvailableMemoryUpToCeiling(t *testing.T) {
 func TestBuilderPodPolicyWithAllocatedDemandSetsMemoryRequestAndLimit(t *testing.T) {
 	t.Parallel()
 	policy := builderPodPolicyWithAllocatedDemand(defaultBuilderPodPolicy(), builderWorkloadProfileHeavy, builderResourceDemand{MemoryBytes: parseBuilderBytes("10Gi")})
-	if got := policy.Heavy.Resources.Requests["memory"]; got != "10240Mi" {
-		t.Fatalf("expected heavy memory request 10Gi, got %q", got)
-	}
-	if got := policy.Heavy.Resources.Limits["memory"]; got != "10240Mi" {
-		t.Fatalf("expected heavy memory limit 10Gi, got %q", got)
-	}
+	testkit.Equal(t, policy.Heavy.Resources.Requests["memory"], "10240Mi")
+	testkit.Equal(t, policy.Heavy.Resources.Limits["memory"], "10240Mi")
 }
 
 func TestEscalatedBuilderDemandReservesEphemeralTier(t *testing.T) {
@@ -253,18 +249,14 @@ func TestBuilderUsedResourcesUsesPodEphemeralUsage(t *testing.T) {
 		Node: builderKubeSummaryNode{Memory: builderKubeSummaryMem{WorkingSetBytes: builderUint64Ptr(uint64(parseBuilderBytes("1536Mi")))}, FS: builderKubeSummaryFS{CapacityBytes: builderUint64Ptr(uint64(parseBuilderBytes("30Gi"))), AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes("18Gi"))), UsedBytes: builderUint64Ptr(uint64(parseBuilderBytes("11Gi")))}},
 		Pods: []builderKubeSummaryPod{{EphemeralStorage: builderKubeSummaryFS{UsedBytes: builderUint64Ptr(uint64(parseBuilderBytes("18Mi")))}}, {EphemeralStorage: builderKubeSummaryFS{UsedBytes: builderUint64Ptr(uint64(parseBuilderBytes("2Mi")))}}},
 	}, parseBuilderBytes("4Gi"))
-	if got := used.EphemeralBytes; got != parseBuilderBytes("20Mi") {
-		t.Fatalf("expected pod ephemeral usage 20Mi, got %d", got)
-	}
+	testkit.Equal(t, used.EphemeralBytes, parseBuilderBytes("20Mi"))
 }
 
 func TestBuilderUsedResourcesPrefersAvailableBytesForMemoryHeadroom(t *testing.T) {
 	t.Parallel()
 	capacity := parseBuilderBytes("4Gi")
 	used := builderUsedResources(&builderKubeNodeSummary{Node: builderKubeSummaryNode{Memory: builderKubeSummaryMem{WorkingSetBytes: builderUint64Ptr(uint64(parseBuilderBytes("3Gi"))), UsageBytes: builderUint64Ptr(uint64(parseBuilderBytes("3Gi"))), AvailableBytes: builderUint64Ptr(uint64(parseBuilderBytes("2Gi")))}}}, capacity)
-	if got := used.MemoryBytes; got != parseBuilderBytes("2Gi") {
-		t.Fatalf("expected memory used to be derived from available bytes, got %d", got)
-	}
+	testkit.Equal(t, used.MemoryBytes, parseBuilderBytes("2Gi"))
 }
 
 func TestBuilderNodeFilesystemAvailableBytesUsesNodeSummaryAvailability(t *testing.T) {
@@ -307,18 +299,14 @@ func TestBuildBuildpacksJobObjectPlacementOverridesGenericAffinity(t *testing.T)
 	required := nodeAffinity["requiredDuringSchedulingIgnoredDuringExecution"].(map[string]any)
 	requiredTerms := required["nodeSelectorTerms"].([]map[string]any)
 	requiredMatchExpressions := requiredTerms[0]["matchExpressions"].([]map[string]any)
-	if got := requiredMatchExpressions[0]["key"]; got != builderHostnameLabelKey {
-		t.Fatalf("expected required hostname key %q, got %#v", builderHostnameLabelKey, got)
-	}
+	testkit.Equal(t, requiredMatchExpressions[0]["key"], builderHostnameLabelKey)
 	if got := requiredMatchExpressions[0]["values"].([]string); !reflect.DeepEqual(got, []string{"host-b"}) {
 		t.Fatalf("expected hard-bound hostname [host-b], got %v", got)
 	}
 	preferred := nodeAffinity["preferredDuringSchedulingIgnoredDuringExecution"].([]map[string]any)
 	preference := preferred[0]["preference"].(map[string]any)
 	preferredMatchExpressions := preference["matchExpressions"].([]map[string]any)
-	if got := preferredMatchExpressions[0]["key"]; got != builderHostnameLabelKey {
-		t.Fatalf("expected preferred hostname key %q, got %#v", builderHostnameLabelKey, got)
-	}
+	testkit.Equal(t, preferredMatchExpressions[0]["key"], builderHostnameLabelKey)
 	if got := preferredMatchExpressions[0]["values"].([]string); !reflect.DeepEqual(got, []string{"host-b"}) {
 		t.Fatalf("expected preferred hostname [host-b], got %v", got)
 	}
@@ -353,9 +341,7 @@ func TestLoadNodeSnapshotsSkipsUnavailableNodeSummaries(t *testing.T) {
 	snapshots := testkit.Must(scheduler.loadNodeSnapshots(context.Background()))(t)
 	testkit.Requiref(t, len(snapshots) == 1, "expected 1 snapshot after skipping unavailable summary, got %d", len(snapshots))
 	testkit.Equal(t, snapshots[0].Name, "node-b", "expected node-b snapshot to remain, got")
-	if got := snapshots[0].Requested; got != (builderResourceDemand{CPUMilli: parseBuilderCPUMilli("1500m"), MemoryBytes: parseBuilderBytes("4Gi"), EphemeralBytes: parseBuilderBytes("2Gi")}) {
-		t.Fatalf("expected node pod requests to be included, got %+v", got)
-	}
+	testkit.Equal(t, snapshots[0].Requested, (builderResourceDemand{CPUMilli: parseBuilderCPUMilli("1500m"), MemoryBytes: parseBuilderBytes("4Gi"), EphemeralBytes: parseBuilderBytes("2Gi")}))
 }
 
 func TestBuilderAvailableResourcesRespectsKubernetesRequestsAndMeasuredUsage(t *testing.T) {
@@ -388,9 +374,7 @@ func TestBuilderNodePodRequestsAccountsForInitSidecarsOverheadAndTerminalPods(t 
 	node.observePodRequests("build-system", []builderKubePod{active, builderTestPod("node-a", "Succeeded", "0", "10Gi", "0"), builderTestPod("node-a", "Failed", "0", "10Gi", "0"), builderTestPod("", "Pending", "0", "10Gi", "0")}, nil)
 	testkit.Requiref(t, node.Requested.MemoryBytes == parseBuilderBytes("6272Mi"), "expected peak init plus restartable sidecar and overhead (6Gi + 128Mi), got %+v", node.Requested)
 	active.Spec.InitContainers = active.Spec.InitContainers[:1]
-	if got := builderPodRequestedResources(active).MemoryBytes; got != parseBuilderBytes("4224Mi") {
-		t.Fatalf("expected steady app plus sidecar and overhead (4Gi + 128Mi), got %d", got)
-	}
+	testkit.Equal(t, builderPodRequestedResources(active).MemoryBytes, parseBuilderBytes("4224Mi"))
 }
 
 func TestHeavyBuilderBudgetUsesPhysicalSafetyAndRequestHeadroomAsSeparateCeilings(t *testing.T) {
@@ -409,9 +393,7 @@ func TestHeavyBuilderBudgetUsesPhysicalSafetyAndRequestHeadroomAsSeparateCeiling
 			reserved := []builderReservation{{Demand: builderResourceDemand{MemoryBytes: parseBuilderBytes(test.reservation)}}}
 			available := builderAvailableResources(node, reserved, builderSafetyBuffer(node.Allocatable, builderWorkloadProfileHeavy))
 			demand := testkit.Must(builderDemandForProfile(policy, builderWorkloadProfileHeavy))(t)
-			if got := builderDemandFits(available, demand); got != test.fits {
-				t.Fatalf("expected fits=%t, got fits=%t for available=%+v", test.fits, got, available)
-			}
+			testkit.Equal(t, builderDemandFits(available, demand), test.fits)
 			testkit.Requiref(t, !(test.fits && available.MemoryBytes != parseBuilderBytes(test.expected)), "expected %s available, got %d", test.expected, available.MemoryBytes)
 			testkit.Requiref(t, !(!test.fits && available.MemoryBytes >= parseBuilderBytes("1Gi")), "expected less than 1Gi after retaining safety buffer, got %d", available.MemoryBytes)
 		})
@@ -502,9 +484,7 @@ func TestInspectPlacementReportsReservationsLocksAndNodeReasons(t *testing.T) {
 	if node := nodesByName["node-a"]; !node.Eligible || node.Rank != 1 {
 		t.Fatalf("expected node-a to be top eligible node, got %+v", node)
 	}
-	if got := nodesByName["node-a"].Available.MemoryBytes; got != parseBuilderBytes("3Gi") {
-		t.Fatalf("expected diagnostics to match request-aware scheduling headroom (8Gi - 4Gi Pod requests - 1Gi reservation), got %d", got)
-	}
+	testkit.Equal(t, nodesByName["node-a"].Available.MemoryBytes, parseBuilderBytes("3Gi"))
 	if node := nodesByName["node-a"]; node.Requested.MemoryBytes != parseBuilderBytes("4Gi") || node.Allocation.MemoryBytes != parseBuilderBytes("3Gi") {
 		t.Fatal("missing dynamic allocation or requests", node)
 	}

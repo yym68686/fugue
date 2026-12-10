@@ -15,9 +15,7 @@ const edgeQualityRollupBuilderInterval = qualityrollup.Interval
 
 func TestEdgeQualityTrafficClassNormalizationMatchesWorker(t *testing.T) {
 	for _, input := range []string{" LARGE_BODY_API ", "small_api", "dynamic_api", "static_cacheable", "streaming", "sse", "websocket", "html_dynamic", "unknown", ""} {
-		if got, want := normalizeEdgeTrafficClass(input), qualityrollup.NormalizeTrafficClass(input); got != want {
-			t.Errorf("API normalize %q = %q, worker = %q", input, got, want)
-		}
+		testkit.CheckEqual(t, normalizeEdgeTrafficClass(input), qualityrollup.NormalizeTrafficClass(input))
 	}
 }
 

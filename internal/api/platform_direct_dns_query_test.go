@@ -39,9 +39,7 @@ func TestDirectDNSQueriesMatchLegacyFixedObservationsWithoutBundle(t *testing.T)
 	after, _ := json.Marshal(result.Intent)
 	testkit.Require(t, string(before) == string(after), "runtime ranking changed intent")
 	raw, _ := json.Marshal(fact)
-	for _, f := range []string{"healthy", "route_ready", "tls_ready", "serving_generation", "dns_eligible"} {
-		testkit.Require(t, !strings.Contains(string(raw), f), "readiness leaked into selection", f)
-	}
+	testkit.NotContainsAny(t, string(raw), "healthy", "route_ready", "tls_ready", "serving_generation", "dns_eligible")
 	testkit.Require(t, !(!strings.HasPrefix(fact.SourceGeneration, "dns-observation_") || !fact.ObservedAt.Equal(now)), "direct source identity lost")
 	// Missing signed DNS publications is irrelevant to the direct path. An empty
 	// runtime inventory cannot authorize candidates, so downstream compilation fails.

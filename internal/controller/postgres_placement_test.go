@@ -41,9 +41,7 @@ func TestKubePodRequestsMatchesRestartableInitSchedulingSemantics(t *testing.T) 
 	deployment := kubeDeployment{}
 	deployment.Spec.Template.Spec.Containers = pod.Spec.Containers
 	deployment.Spec.Template.Spec.InitContainers = pod.Spec.InitContainers
-	if got := deploymentTemplateRequests(deployment); got != request {
-		t.Fatalf("deployment and live Pod accounting diverged: deployment=%+v pod=%+v", got, request)
-	}
+	testkit.Equal(t, deploymentTemplateRequests(deployment), request)
 }
 
 func TestManagedReadyAppNodesByNodeKeepsOnlyServingPods(t *testing.T) {
@@ -105,16 +103,10 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
 	servicePlacements := placements["mecgod"]
 	testkit.Requiref(t, len(servicePlacements) == 2, "expected two placements, got %d", len(servicePlacements))
-	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sourceNodeName {
-		t.Fatalf("expected shared primary hostname %q, got %q", sourceNodeName, got)
-	}
+	testkit.Equal(t, servicePlacements[0].NodeSelector[kubeHostnameLabelKey], sourceNodeName)
 	testkit.Requiref(t, len(servicePlacements[0].NodeSelector) == 1, "expected exact primary hostname selector, got %#v", servicePlacements[0].NodeSelector)
-	if got := servicePlacements[1].NodeSelector[runtimepkg.RuntimeIDLabelKey]; got != targetRuntime.ID {
-		t.Fatalf("expected standby runtime selector %q, got %q", targetRuntime.ID, got)
-	}
-	if got := servicePlacements[1].NodeSelector[runtimepkg.TenantIDLabelKey]; got != tenant.ID {
-		t.Fatalf("expected standby tenant selector %q, got %q", tenant.ID, got)
-	}
+	testkit.Equal(t, servicePlacements[1].NodeSelector[runtimepkg.RuntimeIDLabelKey], targetRuntime.ID)
+	testkit.Equal(t, servicePlacements[1].NodeSelector[runtimepkg.TenantIDLabelKey], tenant.ID)
 	testkit.Requiref(t, len(servicePlacements[1].Tolerations) == 1, "expected standby runtime toleration, got %#v", servicePlacements[1].Tolerations)
 }
 
@@ -155,15 +147,9 @@ func TestManagedPostgresPlacementsChoosesNonOverlappingSharedSourceNode(t *testi
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
 	servicePlacements := placements["demo-postgres"]
 	testkit.Requiref(t, len(servicePlacements) == 2, "expected two placements, got %d", len(servicePlacements))
-	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sharedEastNode {
-		t.Fatalf("expected non-overlapping shared source node %q, got %q", sharedEastNode, got)
-	}
-	if got := servicePlacements[1].NodeSelector[runtimepkg.RegionLabelKey]; got != "us-west1" {
-		t.Fatalf("expected standby region selector %q, got %q", "us-west1", got)
-	}
-	if got := servicePlacements[1].NodeSelector[runtimepkg.SharedPoolLabelKey]; got != runtimepkg.SharedPoolLabelValue {
-		t.Fatalf("expected standby shared-pool selector %q, got %q", runtimepkg.SharedPoolLabelValue, got)
-	}
+	testkit.Equal(t, servicePlacements[0].NodeSelector[kubeHostnameLabelKey], sharedEastNode)
+	testkit.Equal(t, servicePlacements[1].NodeSelector[runtimepkg.RegionLabelKey], "us-west1")
+	testkit.Equal(t, servicePlacements[1].NodeSelector[runtimepkg.SharedPoolLabelKey], runtimepkg.SharedPoolLabelValue)
 }
 
 func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T) {
@@ -218,12 +204,8 @@ func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T)
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
 	servicePlacements := placements["demo-postgres"]
 	testkit.Requiref(t, len(servicePlacements) == 2, "expected two placements, got %d", len(servicePlacements))
-	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sourceNode {
-		t.Fatalf("expected existing legacy pv node %q, got %q", sourceNode, got)
-	}
-	if got := servicePlacements[1].NodeSelector[runtimepkg.LocationCountryCodeLabelKey]; got != "hk" {
-		t.Fatalf("expected standby country selector %q, got %q", "hk", got)
-	}
+	testkit.Equal(t, servicePlacements[0].NodeSelector[kubeHostnameLabelKey], sourceNode)
+	testkit.Equal(t, servicePlacements[1].NodeSelector[runtimepkg.LocationCountryCodeLabelKey], "hk")
 }
 
 func TestManagedPostgresPlacementsChoosesHealthiestSharedSourceNodeWithoutFailoverTarget(t *testing.T) {
@@ -268,9 +250,7 @@ func TestManagedPostgresPlacementsChoosesHealthiestSharedSourceNodeWithoutFailov
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
 	servicePlacements := placements["demo-postgres"]
 	testkit.Requiref(t, len(servicePlacements) == 1, "expected one placement, got %d", len(servicePlacements))
-	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sharedHealthyNode {
-		t.Fatalf("expected healthiest shared node %q, got %q", sharedHealthyNode, got)
-	}
+	testkit.Equal(t, servicePlacements[0].NodeSelector[kubeHostnameLabelKey], sharedHealthyNode)
 	testkit.Requiref(t, len(servicePlacements[0].NodeSelector) == 1, "expected exact primary hostname selector, got %#v", servicePlacements[0].NodeSelector)
 }
 
@@ -312,9 +292,7 @@ func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *test
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
 	servicePlacements := placements["demo-postgres"]
 	testkit.Requiref(t, len(servicePlacements) == 1, "expected one placement, got %d", len(servicePlacements))
-	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sharedSmallFreeNode {
-		t.Fatalf("expected shared node with request headroom %q, got %q", sharedSmallFreeNode, got)
-	}
+	testkit.Equal(t, servicePlacements[0].NodeSelector[kubeHostnameLabelKey], sharedSmallFreeNode)
 }
 
 func encodeSharedPlacementNode(t *testing.T, w http.ResponseWriter, name, country, cpu, memory, storage string) {

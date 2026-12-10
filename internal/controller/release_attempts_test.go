@@ -36,9 +36,7 @@ func TestReleaseAttemptTracksImportDeployRolloutLifecycle(t *testing.T) {
 	testkit.Requiref(t, !(updated.Status != model.ReleaseAttemptStatusCompleted || updated.Confidence != model.OperationEvidenceConfidenceConfirmed || updated.FinishedAt == nil), "expected completed release attempt, got %+v", updated)
 	timeline := testkit.Must(stateStore.ListReleaseTimeline(tenant.ID, false, attempt.ID))(t)
 	joined := releaseTimelineTypes(timeline)
-	for _, want := range []string{model.ReleaseStepTypeTriggerReceived, model.ReleaseStepTypeImageTrackingCheck, model.ReleaseStepTypeImageImport, model.ReleaseStepTypeDeployQueued, model.ReleaseStepTypeDeployApply, model.ReleaseStepTypeRolloutWait, model.ReleaseStepTypeMarkDeployedDigest, model.ReleaseStepTypeFinalize} {
-		testkit.Requiref(t, strings.Contains(joined, want), "expected timeline to contain %s, got %s", want, joined)
-	}
+	testkit.ContainsAll(t, joined, model.ReleaseStepTypeTriggerReceived, model.ReleaseStepTypeImageTrackingCheck, model.ReleaseStepTypeImageImport, model.ReleaseStepTypeDeployQueued, model.ReleaseStepTypeDeployApply, model.ReleaseStepTypeRolloutWait, model.ReleaseStepTypeMarkDeployedDigest, model.ReleaseStepTypeFinalize)
 }
 
 func releaseTimelineTypes(timeline []model.ReleaseTimelineEntry) string {

@@ -40,9 +40,7 @@ func TestManagedPostgresLifecycleDesiredAppDoesNotMutatePersistedSnapshot(t *tes
 	next.BackingServices[0].Spec.Postgres.Resources.CPUMilliCores = 1000
 	testkit.Equal(t, app.BackingServices[0].Spec.Postgres.Resources.CPUMilliCores, 250, "expected postgres resources to be deeply cloned, got original CPU request")
 	next.Bindings[0].Env["DATABASE_URL"] = "changed"
-	if got := app.Bindings[0].Env["DATABASE_URL"]; got != "postgres://redacted" {
-		t.Fatalf("expected binding env to be deeply cloned, got original value %q", got)
-	}
+	testkit.Equal(t, app.Bindings[0].Env["DATABASE_URL"], "postgres://redacted")
 }
 
 func TestManagedPostgresLifecycleRejectsUnrelatedSpecChanges(t *testing.T) {
@@ -204,12 +202,8 @@ func TestManagedPostgresSuspendPodDrainFailureDoesNotApplyHibernation(t *testing
 	terminatingPod.Metadata.DeletionTimestamp = "2026-07-15T12:00:00Z"
 	applied := false
 	drainHooks := managedPostgresSuspendPodDrainHooks{
-		ListPods: func(_ context.Context, _ model.App) ([]kubePod, error) {
-			return []kubePod{terminatingPod}, nil
-		},
-		Wait: func(_ context.Context, _ []kubeWatchTarget, _ time.Duration) error {
-			return context.DeadlineExceeded
-		},
+		ListPods: func(_ context.Context, _ model.App) ([]kubePod, error) { return []kubePod{terminatingPod}, nil },
+		Wait:     func(_ context.Context, _ []kubeWatchTarget, _ time.Duration) error { return context.DeadlineExceeded },
 	}
 	hooks := managedPostgresLifecycleConvergenceHooks{
 		Preflight: func(ctx context.Context) error {
@@ -296,9 +290,7 @@ func TestManagedPostgresLifecycleLostOwnershipDoesNotOverwriteNewerIntent(t *tes
 			}
 			return nil
 		},
-		CanCompensate: func() error {
-			return errOperationNoLongerActive
-		},
+		CanCompensate: func() error { return errOperationNoLongerActive },
 	}
 	_, err := convergeManagedPostgresLifecycle(context.Background(), desired, previous, "service_pg", true, false, hooks)
 	testkit.Requiref(t, errors.Is(err, errOperationNoLongerActive), "expected lost operation ownership to propagate, got %v", err)
@@ -383,14 +375,10 @@ func TestManagedPostgresLifecycleApplyUpdatesExistingClusterHibernationAnnotatio
 	desired := map[string]any{"apiVersion": runtime.CloudNativePGAPIVersion, "kind": runtime.CloudNativePGClusterKind, "metadata": map[string]any{"name": "demo-postgres", "annotations": map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOn}}, "spec": map[string]any{"instances": 1}}
 	backgroundCtx := withSkipExistingCloudNativePGWrites(context.Background())
 	mustNoErr(t, client.applyObject(managedPostgresLifecycleApplyContext(backgroundCtx), desired, nil))
-	if got, want := strings.Join(requests, "\n"), "GET "+path+"\nPATCH "+path; got != want {
-		t.Fatalf("expected existing cluster read and update, got %q", got)
-	}
+	testkit.Equal(t, strings.Join(requests, "\n"), "GET "+path+"\nPATCH "+path)
 	metadata, _ := applied["metadata"].(map[string]any)
 	annotations, _ := metadata["annotations"].(map[string]any)
-	if got := annotations[runtime.CloudNativePGHibernationAnno]; got != runtime.CloudNativePGHibernationOn {
-		t.Fatalf("expected hibernation annotation %q, got %#v", runtime.CloudNativePGHibernationOn, got)
-	}
+	testkit.Equal(t, annotations[runtime.CloudNativePGHibernationAnno], runtime.CloudNativePGHibernationOn)
 }
 
 func TestManagedPostgresLifecycleObservedStatusTerminal(t *testing.T) {

@@ -124,9 +124,7 @@ func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
 	seeded := legacyBootstrapControlPlaneMachine()
-	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
-		*machine = seeded
-	}), "seed legacy bootstrap control-plane machine")
+	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) { *machine = seeded }), "seed legacy bootstrap control-plane machine")
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue})
 	defer kubeServer.Close()
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
@@ -349,9 +347,7 @@ func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *test
 		testkit.Equal(t, strings.TrimSpace(statusResponse.NodePolicy.Labels[key]), "", "expected edge-only scheduling label")
 	}
 	for key, want := range map[string]string{runtimepkg.AppRuntimeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.PublicIPLabelKey: "203.0.113.10"} {
-		if got := statusResponse.NodePolicy.Labels[key]; got != want {
-			t.Fatalf("expected cross-role label %s=%q preserved, got %q in %+v", key, want, got, statusResponse.NodePolicy)
-		}
+		testkit.Equal(t, statusResponse.NodePolicy.Labels[key], want)
 	}
 	dynamicSelector := map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.NodeSchedulableLabelKey: "true", runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue}
 	dynamicMatches := true
@@ -439,9 +435,7 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsAddsBootstrapControlPlaneLab
 	refreshed, changed := testkit.Must2(server.reconcileSharedPoolPolicyDriftFromSnapshots([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "gcp1"}, sharedPool: false}}))(t)
 	testkit.Require(t, changed, "expected shared-pool policy drift reconciliation to report changes")
 	testkit.Requiref(t, len(refreshed) == 1, "expected one refreshed snapshot, got %d", len(refreshed))
-	if got := strings.TrimSpace(firstNodeLabel(refreshed[0].labels, runtimepkg.SharedPoolLabelKey)); got != runtimepkg.SharedPoolLabelValue {
-		t.Fatalf("expected shared-pool label restored after reconciliation, got %q", got)
-	}
+	testkit.Equal(t, strings.TrimSpace(firstNodeLabel(refreshed[0].labels, runtimepkg.SharedPoolLabelKey)), runtimepkg.SharedPoolLabelValue)
 }
 
 func newBootstrapControlPlaneKubeServer(t *testing.T) *httptest.Server {

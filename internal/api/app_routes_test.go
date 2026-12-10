@@ -64,9 +64,7 @@ func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected first split route patch to change hostname")
 	testkit.Require(t, patchResponse.App.Route != nil, "expected app route in patch response")
-	if got := patchResponse.App.Route.Hostname; got != domainHostname {
-		t.Fatalf("expected split route hostname %q, got %q", domainHostname, got)
-	}
+	testkit.Equal(t, patchResponse.App.Route.Hostname, domainHostname)
 	testkit.Equal(t, patchResponse.App.Route.PathPrefix, "/v1", "expected split route path prefix /v1, got")
 	found := testkit.Must(s.GetAppByRoutePrefix(domainHostname, "/v1"))(t)
 	testkit.Requiref(t, found.ID == occupiedApp.ID, "expected split route to resolve to app %s, got %s", occupiedApp.ID, found.ID)

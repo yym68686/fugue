@@ -20,9 +20,7 @@ func TestPostgresCollectorRejectsAmbiguousAndUnboundedTargets(t *testing.T) {
 		testkit.WantErr(t, testkit.Err(postgresMemoryWindow(context.Background(), req, Collector{})), "ambiguous target accepted")
 	}
 	// The fixed SQL must never export query text or data arguments.
-	for _, forbidden := range []string{"SELECT *", "AS query,", "pg_terminate", "pg_cancel", "pg_log_backend", "UPDATE ", "INSERT ", "DELETE "} {
-		testkit.Requiref(t, !strings.Contains(postgresObservationSQL, forbidden), "unexpected SQL capability %s", forbidden)
-	}
+	testkit.NotContainsAny(t, postgresObservationSQL, "SELECT *", "AS query,", "pg_terminate", "pg_cancel", "pg_log_backend", "UPDATE ", "INSERT ", "DELETE ")
 	testkit.Require(t, !(!strings.Contains(postgresObservationSQL, "LIMIT 129") || !strings.Contains(postgresObservationSQL, "md5(query)")), "query bounds missing")
 }
 func TestRawProfileChunksPreserveAllBytesAndStayLogBounded(t *testing.T) {

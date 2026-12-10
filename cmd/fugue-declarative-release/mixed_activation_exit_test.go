@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -19,8 +20,6 @@ func TestOnlyMixedDurablePrepareRoutesToReadOnlyMemberObservation(t *testing.T) 
 		{[]string{"execute", "p", "c", "a", "d"}, mixed, 1},
 		{[]string{"guardian-submit", "d"}, mixed, 1},
 	} {
-		if got := releaseFailureExitCode(tc.args, tc.err); got != tc.code {
-			t.Fatalf("%v / %v: exit %d, want %d", tc.args, tc.err, got, tc.code)
-		}
+		testkit.Equal(t, releaseFailureExitCode(tc.args, tc.err), tc.code)
 	}
 }

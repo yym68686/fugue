@@ -97,13 +97,11 @@ func TestAuthorityWorkerHealthAcceptsMonotonicControlPublication(t *testing.T) {
 	advanced.ServingGeneration = "new-route-intent"
 	testkit.Require(t, authorityWorkerHealthAtOrAfter(advanced, group, bundle), "newer independent configuration generation was rejected")
 	for name, mutate := range map[string]func(*authorityWorkerHealth){
-		"unhealthy": func(value *authorityWorkerHealth) { value.Healthy = false },
-		"missing status": func(value *authorityWorkerHealth) {
-			value.Status = ""
-		},
-		"degraded":     func(value *authorityWorkerHealth) { value.Status = "degraded" },
-		"wrong group":  func(value *authorityWorkerHealth) { value.EdgeGroupID = "edge-group-other" },
-		"wrong bundle": func(value *authorityWorkerHealth) { value.BundleVersion = "other-generation.p11481.r129" },
+		"unhealthy":      func(value *authorityWorkerHealth) { value.Healthy = false },
+		"missing status": func(value *authorityWorkerHealth) { value.Status = "" },
+		"degraded":       func(value *authorityWorkerHealth) { value.Status = "degraded" },
+		"wrong group":    func(value *authorityWorkerHealth) { value.EdgeGroupID = "edge-group-other" },
+		"wrong bundle":   func(value *authorityWorkerHealth) { value.BundleVersion = "other-generation.p11481.r129" },
 		"stale publication": func(value *authorityWorkerHealth) {
 			value.BundleVersion = "serving-generation.p11480.r129"
 			value.PublicationSequence = 11480
@@ -260,9 +258,7 @@ func TestGroupAuthorityPromotionRetriesAfterCompensatedRecovery(t *testing.T) {
 			case "different predecessor":
 				receipt.PreviousBundleGeneration = "unrelated-generation"
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.NewEncoder(w).Encode(receipt)
-			}))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(receipt) }))
 			defer server.Close()
 			activator := groupAuthorityActivatorFixture(t, server.URL, target.GroupID, time.Now())
 			_, err := activator.promoteControl(context.Background(), target)

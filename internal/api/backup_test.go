@@ -253,9 +253,7 @@ func TestAppBackupStatusReportsDisabledByDefault(t *testing.T) {
 		}
 		testkit.Requiref(t, foundPostgres, "expected app backup status to include the managed postgres backing service")
 	}
-	for _, leaked := range []string{"must-not-leak-api-key", "must-not-leak-db-password", "must-not-leak-postgres-password"} {
-		testkit.Requiref(t, !strings.Contains(recorder.Body.String(), leaked), "app backup status leaked %q: %s", leaked, recorder.Body.String())
-	}
+	testkit.NotContainsAny(t, recorder.Body.String(), "must-not-leak-api-key", "must-not-leak-db-password", "must-not-leak-postgres-password")
 	testkit.Requiref(t, len(response.Policies) == 0, "expected no app backup policies by default, got %+v", response.Policies)
 	testkit.Requiref(t, len(response.Posture) == 2, "expected database and storage posture, got %+v", response.Posture)
 	for _, posture := range response.Posture {
@@ -485,9 +483,7 @@ func TestGenericBackupRunCanonicalizesAuthorizedPolicyAlias(t *testing.T) {
 	testkit.Requiref(t, !(response.Run.PolicyID != aliasPolicy.ID || response.Run.AppID != fixture.attackerApp.ID || response.Run.Target.AppID != fixture.attackerApp.ID), "expected run to use canonical authorized policy %q, got %+v", aliasPolicy.ID, response.Run)
 	select {
 	case run := <-seenRun:
-		if run.PolicyID != aliasPolicy.ID {
-			t.Fatalf("worker received non-canonical policy id: %+v", run)
-		}
+		testkit.Requiref(t, run.PolicyID == aliasPolicy.ID, "worker received non-canonical policy id: %+v", run)
 	default:
 		t.Fatal("expected backup runner to execute canonical policy")
 	}
@@ -641,9 +637,7 @@ func TestAppBackupRunSelectsRequestedTargetPolicy(t *testing.T) {
 	fixture.server.executeBackupRun(t.Context(), queued.ID)
 	select {
 	case run := <-seenRun:
-		if run.PolicyID != persistentPolicy.ID || run.Target.Type != model.BackupTargetPersistentStorage {
-			t.Fatalf("worker received wrong app backup policy: %+v", run)
-		}
+		testkit.Requiref(t, !(run.PolicyID != persistentPolicy.ID || run.Target.Type != model.BackupTargetPersistentStorage), "worker received wrong app backup policy: %+v", run)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for selected app backup worker")
 	}
@@ -932,9 +926,7 @@ func TestAdminBackupRunUsesDefaultControlPlanePolicy(t *testing.T) {
 	testkit.Requiref(t, response.Run.BackendID == stateStore.DefaultBackupBackendID(), "expected default backup backend, got %+v", response.Run)
 	select {
 	case run := <-seenRun:
-		if run.PolicyID != stateStore.DefaultControlPlaneBackupPolicyID() || run.BackendID != stateStore.DefaultBackupBackendID() {
-			t.Fatalf("expected runner to receive default policy/backend, got %+v", run)
-		}
+		testkit.Requiref(t, !(run.PolicyID != stateStore.DefaultControlPlaneBackupPolicyID() || run.BackendID != stateStore.DefaultBackupBackendID()), "expected runner to receive default policy/backend, got %+v", run)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for default backup run execution")
 	}
@@ -1143,15 +1135,9 @@ func TestPlatformBackupPostureReportsCNPGAndExternalizedComponents(t *testing.T)
 		Posture []model.BackupPosture `json:"posture"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	testkit.Requiref(t, backupPostureHas(response.Posture, model.BackupTargetControlPlaneDatabase, "", func(posture model.BackupPosture) bool {
-		return posture.CNPGBackupIntegrated
-	}), "expected CNPG-integrated control-plane posture, got %+v", response.Posture)
-	testkit.Requiref(t, backupPostureHas(response.Posture, model.BackupTargetRegistry, "registry", func(posture model.BackupPosture) bool {
-		return posture.Externalized && posture.ExternallyBackedUp
-	}), "expected externalized registry posture, got %+v", response.Posture)
-	testkit.Requiref(t, backupPostureHas(response.Posture, model.BackupTargetPlatformComponent, "headscale", func(posture model.BackupPosture) bool {
-		return posture.Externalized && posture.ExternallyBackedUp
-	}), "expected externalized headscale posture, got %+v", response.Posture)
+	testkit.Requiref(t, backupPostureHas(response.Posture, model.BackupTargetControlPlaneDatabase, "", func(posture model.BackupPosture) bool { return posture.CNPGBackupIntegrated }), "expected CNPG-integrated control-plane posture, got %+v", response.Posture)
+	testkit.Requiref(t, backupPostureHas(response.Posture, model.BackupTargetRegistry, "registry", func(posture model.BackupPosture) bool { return posture.Externalized && posture.ExternallyBackedUp }), "expected externalized registry posture, got %+v", response.Posture)
+	testkit.Requiref(t, backupPostureHas(response.Posture, model.BackupTargetPlatformComponent, "headscale", func(posture model.BackupPosture) bool { return posture.Externalized && posture.ExternallyBackedUp }), "expected externalized headscale posture, got %+v", response.Posture)
 }
 
 func TestBackupMetricsExposePolicyAndBillableStorage(t *testing.T) {
@@ -1164,9 +1150,7 @@ func TestBackupMetricsExposePolicyAndBillableStorage(t *testing.T) {
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
-	for _, want := range []string{"fugue_backup_policies", `target_type="control-plane-db"`, "fugue_backup_artifact_bytes", "fugue_backup_billable_bytes", "123.000000"} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected metrics to contain %q, got:\n%s", want, body)
-	}
+	testkit.ContainsAll(t, body, "fugue_backup_policies", `target_type="control-plane-db"`, "fugue_backup_artifact_bytes", "fugue_backup_billable_bytes", "123.000000")
 }
 
 func TestScheduleBackupRetryCreatesPendingRetryRun(t *testing.T) {
@@ -1316,9 +1300,7 @@ func TestControlPlaneBackupCoordinationLeaseCoversRetryCreation(t *testing.T) {
 	server.executeBackupRun(context.Background(), run.ID)
 	select {
 	case visible := <-retryVisibleAtRelease:
-		if !visible {
-			t.Fatal("coordination Lease was released before retry run creation completed")
-		}
+		testkit.Require(t, visible, "coordination Lease was released before retry run creation completed")
 	case <-time.After(2 * time.Second):
 		t.Fatal("coordination Lease was not released")
 	}
@@ -1351,9 +1333,7 @@ func TestControlPlaneBackupDoesNotFinalizeWhenFinalLeaseVerificationFails(t *tes
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	configureTestControlPlaneBackupCoordination(server, coordinationBackend)
 	server.backupCoordination.RenewPeriod = time.Hour
-	server.backupRunner = func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) {
-		return nil, nil
-	}
+	server.backupRunner = func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) { return nil, nil }
 	server.executeBackupRun(context.Background(), run.ID)
 	unfinished := testkit.Must(stateStore.GetBackupRun(run.ID, "", true))(t)
 	testkit.Requiref(t, !(unfinished.Status != model.BackupRunStatusRunning || unfinished.FinishedAt != nil), "failed final Lease verification must fence terminal writes: %+v", unfinished)

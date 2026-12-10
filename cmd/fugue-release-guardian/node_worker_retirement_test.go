@@ -80,9 +80,7 @@ func TestWorkerRetirementConditions(t *testing.T) {
 		drained bool
 		want    string
 	}{{40, 0, false, ""}, {40, 1, true, ""}, {40, 0, true, "empty"}, {599, 1, false, ""}, {600, 1, false, "deadline"}, {599, -1, false, ""}, {600, -1, false, "deadline"}} {
-		if got := retirementOutcome(time.Unix(tt.seconds, 0), end, tt.sockets, tt.drained); got != tt.want {
-			t.Errorf("retirementOutcome(%+v)=%q", tt, got)
-		}
+		testkit.CheckEqual(t, retirementOutcome(time.Unix(tt.seconds, 0), end, tt.sockets, tt.drained), tt.want)
 	}
 }
 

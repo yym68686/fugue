@@ -47,17 +47,11 @@ func TestCellDNSReferencesIndependentProjectionsAndPreservesQuorum(t *testing.T)
 func TestCellDNSRejectsUnboundOrInsufficientInputs(t *testing.T) {
 	for name, mutate := range map[string]func(*platformconfig.CompileRequest){
 		"shadow reference": func(r *platformconfig.CompileRequest) { r.Intent.CellRoutePublications[0].ReleaseChannel = "shadow" },
-		"wrong fence": func(r *platformconfig.CompileRequest) {
-			r.CellRoutePublications[0].Reference.FencingToken++
-		},
-		"wrong parent": func(r *platformconfig.CompileRequest) {
-			r.CellRoutePublications[0].Parent.ID = "different"
-		},
-		"tampered route": func(r *platformconfig.CompileRequest) {
-			r.CellRoutePublications[0].Route.Content["routes"] = []any{}
-		},
-		"foreign member": func(r *platformconfig.CompileRequest) { r.Intent.EdgeTopology.Edges[0].ID = "foreign" },
-		"mixed endpoint": func(r *platformconfig.CompileRequest) { r.RuntimeSnapshot.DNSEdgeEndpoints[0].EdgeGroupID = "cell-b" },
+		"wrong fence":      func(r *platformconfig.CompileRequest) { r.CellRoutePublications[0].Reference.FencingToken++ },
+		"wrong parent":     func(r *platformconfig.CompileRequest) { r.CellRoutePublications[0].Parent.ID = "different" },
+		"tampered route":   func(r *platformconfig.CompileRequest) { r.CellRoutePublications[0].Route.Content["routes"] = []any{} },
+		"foreign member":   func(r *platformconfig.CompileRequest) { r.Intent.EdgeTopology.Edges[0].ID = "foreign" },
+		"mixed endpoint":   func(r *platformconfig.CompileRequest) { r.RuntimeSnapshot.DNSEdgeEndpoints[0].EdgeGroupID = "cell-b" },
 		"extra reference": func(r *platformconfig.CompileRequest) {
 			r.CellRoutePublications = append(r.CellRoutePublications, r.CellRoutePublications[0])
 		},

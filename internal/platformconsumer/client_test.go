@@ -55,9 +55,7 @@ func TestShadowTransportRejectsRedirectAndUnboundResponse(t *testing.T) {
 					}
 					json.NewEncoder(w).Encode(id)
 				case "/v1/platform-state/consumers/assignment":
-					if r.Header.Get("Authorization") != "Bearer component-token" {
-						t.Error("wrong credential")
-					}
+					testkit.Check(t, r.Header.Get("Authorization") == "Bearer component-token", "wrong credential")
 					a := []model.PlatformConsumerAssignment{assignment}
 					if mode == "ambiguous" {
 						a = append(a, assignment)

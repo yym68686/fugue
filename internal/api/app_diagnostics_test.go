@@ -92,9 +92,7 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 	testkit.Requiref(t, response.ReadOnly, "expected read_only=true, got %+v", response)
 	testkit.Requiref(t, !(len(response.Columns) != 2 || response.Columns[0].Name != "id" || response.Columns[1].Name != "status"), "unexpected columns %+v", response.Columns)
 	testkit.Requiref(t, len(response.Rows) == 2, "expected 2 rows, got %+v", response.Rows)
-	if got := response.Rows[0]["status"]; got != "ok" {
-		t.Fatalf("expected first row status ok, got %#v", got)
-	}
+	testkit.Equal(t, response.Rows[0]["status"], "ok")
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

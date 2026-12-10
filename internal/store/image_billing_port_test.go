@@ -31,9 +31,7 @@ func TestImageStorageBillingCommitIsTenantBound(t *testing.T) {
 	mustNoErr(t, repo.CommitStorage(3))
 	for tenant, want := range map[string]int64{owner.ID: 3, other.ID: 0} {
 		summary := testkit.Must(s.GetTenantBillingSummary(tenant))(t)
-		if got := summary.ManagedCommitted.StorageGibibytes; got != want {
-			t.Fatalf("tenant storage = %d GiB, want %d GiB", got, want)
-		}
+		testkit.Equal(t, summary.ManagedCommitted.StorageGibibytes, want)
 	}
 }
 

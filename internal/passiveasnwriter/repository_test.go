@@ -24,9 +24,7 @@ func TestPassiveASNWriterValidatesClosedSamples(t *testing.T) {
 	passAt := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
 	check := func(at time.Time, edges []string, sample model.EdgeNetworkSample, want bool) {
 		t.Helper()
-		if got := validPassiveASNObservation(at, edges, []model.EdgeNetworkSample{sample}); got != want {
-			t.Fatalf("valid sample = %t, want %t", got, want)
-		}
+		testkit.Equal(t, validPassiveASNObservation(at, edges, []model.EdgeNetworkSample{sample}), want)
 	}
 	closed := passiveASNFixtureSample(passAt.Add(-time.Minute))
 	check(passAt, []string{"edge-a"}, closed, true)

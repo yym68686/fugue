@@ -157,9 +157,7 @@ func TestIssueRefusesUnapprovedOrReplacedWorkload(t *testing.T) {
 		{"missing container status", func(c *testCluster) { c.pod.Status.ContainerStatuses = nil }},
 		{"container not running", func(c *testCluster) { c.pod.Status.ContainerStatuses[0].State = corev1.ContainerState{} }},
 		{"no runtime container identity", func(c *testCluster) { c.pod.Status.ContainerStatuses[0].ContainerID = "" }},
-		{"runtime reports hash only", func(c *testCluster) {
-			c.pod.Status.ContainerStatuses[0].ImageID = "sha256:" + strings.Repeat("a", 64)
-		}},
+		{"runtime reports hash only", func(c *testCluster) { c.pod.Status.ContainerStatuses[0].ImageID = "sha256:" + strings.Repeat("a", 64) }},
 		{"different runtime image", func(c *testCluster) {
 			c.pod.Status.ContainerStatuses[0].ImageID = "registry.example/other@sha256:" + strings.Repeat("a", 64)
 		}},

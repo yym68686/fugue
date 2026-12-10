@@ -64,9 +64,7 @@ func TestAssignedArtifactContentCodingPreservesEntireEnvelope(t *testing.T) {
 
 func TestAssignedDNSArtifactGoTransportAndContention(t *testing.T) {
 	value := consumerArtifactLookup{Artifact: model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ContentHash: "one-digest", Content: map[string]any{"signed": "same"}}, Assignment: model.PlatformConsumerAssignment{ExpectedConsumerSetID: "one-set"}}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeAssignedConsumerArtifact(w, r, value)
-	}))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeAssignedConsumerArtifact(w, r, value) }))
 	defer srv.Close()
 	for _, busy := range []bool{false, true} {
 		func() {

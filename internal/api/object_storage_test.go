@@ -37,12 +37,8 @@ func TestObjectStorageBusyIsRetryableWithoutExecutingMutation(t *testing.T) {
 }
 
 func TestNormalizeObjectStorageUsageTimeout(t *testing.T) {
-	if got := normalizeObjectStorageUsageTimeout(0); got != defaultObjectStorageUsageTimeout {
-		t.Fatalf("zero timeout = %s, want %s", got, defaultObjectStorageUsageTimeout)
-	}
-	if got := normalizeObjectStorageUsageTimeout(45 * time.Second); got != 45*time.Second {
-		t.Fatalf("explicit timeout = %s, want 45s", got)
-	}
+	testkit.Equal(t, normalizeObjectStorageUsageTimeout(0), defaultObjectStorageUsageTimeout)
+	testkit.Equal(t, normalizeObjectStorageUsageTimeout(45*time.Second), 45*time.Second)
 }
 
 func TestObjectStorageIsolationAndRetryableCredentialLifecycle(t *testing.T) {

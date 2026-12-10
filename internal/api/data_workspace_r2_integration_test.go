@@ -42,13 +42,9 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 	sourcePath := filepathForR2IntegrationSource(t, objectstorage.MultipartPartSize+1024)
 	digest := testkit.Must(sha256FileForR2Integration(sourcePath))(t)
 	objectKey := model.DataObjectKey(digest)
-	defer func() {
-		_ = backend.DeleteObjects(ctx, []string{backend.ObjectKey(objectKey)})
-	}()
+	defer func() { _ = backend.DeleteObjects(ctx, []string{backend.ObjectKey(objectKey)}) }()
 	uploadID := testkit.Must(backend.CreateMultipartUpload(ctx, objectKey))(t)
-	defer func() {
-		_ = backend.AbortMultipartUpload(ctx, objectKey, uploadID)
-	}()
+	defer func() { _ = backend.AbortMultipartUpload(ctx, objectKey, uploadID) }()
 	parts := testkit.Must((&Server{}).presignDataUploadParts(ctx, backend, objectKey, uploadID, objectstorage.MultipartPartSize+1024, objectstorage.MultipartPartSize))(t)
 	testkit.Requiref(t, len(parts) == 2, "expected two multipart parts, got %+v", parts)
 	firstETag := testkit.Must(uploadR2IntegrationPart(parts[0].UploadURL, sourcePath, parts[0].Offset, parts[0].Size))(t)
@@ -66,9 +62,7 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 	defer body.Close()
 	hash := sha256.New()
 	testkit.NoErr(t, testkit.Err(io.Copy(hash, body)), "read completed object")
-	if got := hex.EncodeToString(hash.Sum(nil)); got != digest {
-		t.Fatalf("downloaded R2 object checksum mismatch: got %s want %s", got, digest)
-	}
+	testkit.Equal(t, hex.EncodeToString(hash.Sum(nil)), digest)
 }
 
 func filepathForR2IntegrationSource(t *testing.T, size int64) string {

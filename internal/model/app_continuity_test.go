@@ -40,9 +40,7 @@ func TestServingAppsRequireZeroDowntimeByDefault(t *testing.T) {
 	service := AppSpec{Ports: []int{8080}, Replicas: 1}
 	testkit.Require(t, !AppZeroDowntimeEnabled(service), "service default must not masquerade as an explicitly configured continuity policy")
 	testkit.Require(t, AppZeroDowntimeRequired(service), "serving app should require zero downtime by default")
-	if got := AppZeroDowntimeRequirementSource(service); got != AppZeroDowntimeRequirementSourceServiceDefault {
-		t.Fatalf("expected service-default requirement source, got %q", got)
-	}
+	testkit.Equal(t, AppZeroDowntimeRequirementSource(service), AppZeroDowntimeRequirementSourceServiceDefault)
 	stopped := service
 	stopped.Replicas = 0
 	testkit.Require(t, !AppZeroDowntimeRequired(stopped), "stopped service has no live rollout continuity requirement")
@@ -53,7 +51,5 @@ func TestServingAppsRequireZeroDowntimeByDefault(t *testing.T) {
 	testkit.Equal(t, AppZeroDowntimeRequirementSource(background), "", "non-serving policy should have no effective requirement source, got")
 	service.Continuity = background.Continuity
 	testkit.Require(t, AppZeroDowntimeRequired(service), "configured policy should be effective for a serving app")
-	if got := AppZeroDowntimeRequirementSource(service); got != AppZeroDowntimeRequirementSourceServicePolicy {
-		t.Fatalf("expected service-policy requirement source, got %q", got)
-	}
+	testkit.Equal(t, AppZeroDowntimeRequirementSource(service), AppZeroDowntimeRequirementSourceServicePolicy)
 }

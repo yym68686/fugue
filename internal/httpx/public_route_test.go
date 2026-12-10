@@ -22,9 +22,7 @@ func TestIsFugueRouteNotFound(t *testing.T) {
 		{"different status", 200, "fugue route not found\n", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := IsFugueRouteNotFound(tt.status, []byte(tt.body)); got != tt.miss {
-				t.Fatalf("route miss = %t, want %t", got, tt.miss)
-			}
+			testkit.Equal(t, IsFugueRouteNotFound(tt.status, []byte(tt.body)), tt.miss)
 		})
 	}
 }

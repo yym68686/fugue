@@ -135,9 +135,7 @@ func TestServiceURLForAppCachesResolvedServiceHost(t *testing.T) {
 	second := proxy.ServiceURL(context.Background(), app)
 	want := "http://" + host + ":8080"
 	testkit.Requiref(t, !(first != want || second != want), "expected cached service url %q, got first=%q second=%q", want, first, second)
-	if got := resolver.lookupCount[host]; got != 1 {
-		t.Fatalf("expected one DNS lookup for %q, got %d", host, got)
-	}
+	testkit.Equal(t, resolver.lookupCount[host], 1)
 }
 
 func TestDefaultAppProxyTransportKeepsConnectionsReusable(t *testing.T) {
@@ -184,9 +182,7 @@ func TestRootedAppProxyKubernetesServiceDialAddress(t *testing.T) {
 		address, want := address, want
 		t.Run(address, func(t *testing.T) {
 			t.Parallel()
-			if got := rootedAppProxyKubernetesServiceDialAddress(address); got != want {
-				t.Fatalf("expected rooted dial address %q, got %q", want, got)
-			}
+			testkit.Equal(t, rootedAppProxyKubernetesServiceDialAddress(address), want)
 		})
 	}
 }
@@ -340,9 +336,7 @@ func TestAppProxyLogsUpstreamProxyErrors(t *testing.T) {
 	app := proxyTestApp()
 	var logBuffer synchronizedLogBuffer
 	logger := log.New(&logBuffer, "", 0)
-	proxy := newTestProxy(app, roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("dial upstream exploded")
-	}), logger)
+	proxy := newTestProxy(app, roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("dial upstream exploded") }), logger)
 	req := httptest.NewRequest(http.MethodGet, "http://"+app.Route.Hostname+"/healthz", nil)
 	req.Host = app.Route.Hostname
 	recorder := httptest.NewRecorder()
@@ -365,9 +359,7 @@ func TestAppProxyRetriesTransientUpstreamErrorsWithReplayableBody(t *testing.T) 
 			attempts++
 			body, err := io.ReadAll(req.Body)
 			testkit.NoErrf(t, err, "read attempt body: %v", err)
-			if got := string(body); got != requestBody {
-				t.Fatalf("attempt %d body = %q, want %q", attempts, got, requestBody)
-			}
+			testkit.Equal(t, string(body), requestBody)
 			if attempts == 1 {
 				return nil, errors.New("read tcp 10.42.0.1:1234->10.43.0.2:8000: read: connection reset by peer")
 			}

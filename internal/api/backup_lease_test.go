@@ -121,17 +121,13 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	mu.Unlock()
 	testkit.Requiref(t, !(releasedLease.Spec.HolderIdentity == nil || *releasedLease.Spec.HolderIdentity != ""), "expected empty holder after release: %+v", releasedLease.Spec.HolderIdentity)
 	testkit.Requiref(t, !(releasedLease.Spec.LeaseDurationSeconds == nil || *releasedLease.Spec.LeaseDurationSeconds != 120), "expected schema-valid duration after release: %+v", releasedLease.Spec.LeaseDurationSeconds)
-	if got := releasedLease.Annotations[backupworker.CoordinationTokenAnnotation]; got != "" {
-		t.Fatalf("expected fencing token to be cleared, got %q", got)
-	}
+	testkit.Equal(t, releasedLease.Annotations[backupworker.CoordinationTokenAnnotation], "")
 }
 
 func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 	t.Parallel()
 	takeOver := func(stateStore *store.Store, requested, holder string) bool {
-		return backupworker.CanTakeOverExpiredCoordinationHolder(requested, holder, func(id string) (model.BackupRun, error) {
-			return stateStore.GetBackupRun(id, "", true)
-		})
+		return backupworker.CanTakeOverExpiredCoordinationHolder(requested, holder, func(id string) (model.BackupRun, error) { return stateStore.GetBackupRun(id, "", true) })
 	}
 	t.Run("same pending run allowed", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)

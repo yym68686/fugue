@@ -18,9 +18,7 @@ func TestCleanupZombieBuildJobsRecoversReservationsAfterPodsStop(t *testing.T) {
 	jobPresent, podRunning, leasePresent := true, true, true
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		write := func(value any) {
-			testkit.CheckNoErr(t, json.NewEncoder(w).Encode(value))
-		}
+		write := func(value any) { testkit.CheckNoErr(t, json.NewEncoder(w).Encode(value)) }
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/jobs"):
 			jobs := []any{}

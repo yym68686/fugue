@@ -21,27 +21,7 @@ func TestMetricsHandlerReportsControllerConfiguration(t *testing.T) {
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	body := recorder.Body.String()
-	for _, want := range []string{
-		`fugue_component_info{component="controller"} 1.000000`,
-		`fugue_controller_kubectl_apply_enabled 1.000000`,
-		`fugue_controller_leader_election_enabled 1.000000`,
-		`fugue_controller_poll_interval_seconds 15.000000`,
-		`fugue_controller_managed_app_reconcile_fallback_interval_seconds 300.000000`,
-		`fugue_controller_host_journald_policy_enabled 0.000000`,
-		`fugue_controller_app_mail_seed_complete 0.000000`,
-		`fugue_controller_app_mail_provider_config_ready 0.000000`,
-		`fugue_controller_app_mail_executor_owner 0.000000`,
-		`fugue_controller_app_mail_last_check_timestamp_seconds 0.000000`,
-		`fugue_controller_app_mail_provider_read_timestamp_seconds 0.000000`,
-		`fugue_controller_workers_configured{lane="foreground_activate"} 4.000000`,
-		`fugue_controller_workers_configured{lane="github_sync_activate"} 2.000000`,
-		`fugue_managed_postgres_in_place_resize_enabled 1.000000`,
-		`fugue_managed_postgres_in_place_resize_capability_enabled{capability="cpu_request_upscale"} 1.000000`,
-		`fugue_managed_postgres_in_place_resize_capability_enabled{capability="memory_request_downscale"} 0.000000`,
-		`fugue_managed_postgres_in_place_resize_capability_enabled{capability="recovery"} 1.000000`,
-	} {
-		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
-	}
+	testkit.ContainsAll(t, body, `fugue_component_info{component="controller"} 1.000000`, `fugue_controller_kubectl_apply_enabled 1.000000`, `fugue_controller_leader_election_enabled 1.000000`, `fugue_controller_poll_interval_seconds 15.000000`, `fugue_controller_managed_app_reconcile_fallback_interval_seconds 300.000000`, `fugue_controller_host_journald_policy_enabled 0.000000`, `fugue_controller_app_mail_seed_complete 0.000000`, `fugue_controller_app_mail_provider_config_ready 0.000000`, `fugue_controller_app_mail_executor_owner 0.000000`, `fugue_controller_app_mail_last_check_timestamp_seconds 0.000000`, `fugue_controller_app_mail_provider_read_timestamp_seconds 0.000000`, `fugue_controller_workers_configured{lane="foreground_activate"} 4.000000`, `fugue_controller_workers_configured{lane="github_sync_activate"} 2.000000`, `fugue_managed_postgres_in_place_resize_enabled 1.000000`, `fugue_managed_postgres_in_place_resize_capability_enabled{capability="cpu_request_upscale"} 1.000000`, `fugue_managed_postgres_in_place_resize_capability_enabled{capability="memory_request_downscale"} 0.000000`, `fugue_managed_postgres_in_place_resize_capability_enabled{capability="recovery"} 1.000000`)
 }
 
 func TestMetricsHandlerDeduplicatesImageCachePrunePlanSamples(t *testing.T) {
@@ -79,7 +59,5 @@ func TestMetricsHandlerReportsRegistryMaintenanceStatus(t *testing.T) {
 	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
-	for _, want := range []string{`fugue_registry_janitor_present{job="retention"} 1.000000`, `fugue_registry_janitor_present{job="gc"} 1.000000`, `fugue_registry_gc_requested 1.000000`, `fugue_registry_storage_used_bytes 100.000000`, `fugue_registry_storage_capacity_bytes 200.000000`, `fugue_registry_unreferenced_blob_bytes 30.000000`, `fugue_registry_protected_workload_digests 5.000000`} {
-		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
-	}
+	testkit.ContainsAll(t, body, `fugue_registry_janitor_present{job="retention"} 1.000000`, `fugue_registry_janitor_present{job="gc"} 1.000000`, `fugue_registry_gc_requested 1.000000`, `fugue_registry_storage_used_bytes 100.000000`, `fugue_registry_storage_capacity_bytes 200.000000`, `fugue_registry_unreferenced_blob_bytes 30.000000`, `fugue_registry_protected_workload_digests 5.000000`)
 }

@@ -805,9 +805,7 @@ func TestOverlayManagedAppStatusFallsBackToStaleCacheOnRefreshError(t *testing.T
 	testkit.Require(t, ok, "expected a managed app cache entry after refresh")
 	entry.ExpiresAt = time.Now().Add(-time.Second)
 	apiServer.managedAppStatusCache.SetApp(key, entry)
-	apiServer.newManagedAppStatusClient = func() (*managedAppStatusClient, error) {
-		return nil, errors.New("boom")
-	}
+	apiServer.newManagedAppStatusClient = func() (*managedAppStatusClient, error) { return nil, errors.New("boom") }
 	stale := apiServer.overlayManagedAppStatus(context.Background(), app)
 	testkit.Requiref(t, !(stale.Status.Phase != "unknown" || stale.ObservedStatus == nil || stale.ObservedStatus.Fresh), "expected failed refresh to make the live status unknown, got %+v", stale)
 	testkit.Requiref(t, stale.ObservedStatus.Reason == runtime.AppObservationReasonObservationStale, "expected stale observation reason, got %+v", stale.ObservedStatus)
@@ -867,9 +865,7 @@ func TestOverlayManagedAppStatusCachedReturnsImmediatelyAndRefreshesInBackground
 			return
 		}
 		calls.Add(1)
-		if want := "/apis/" + runtime.ManagedAppAPIGroup + "/v1alpha1/" + runtime.ManagedAppPlural; r.URL.Path != want {
-			t.Fatalf("expected background refresh to list managed apps at %s, got %s", want, r.URL.Path)
-		}
+		testkit.Equal(t, "/apis/"+runtime.ManagedAppAPIGroup+"/v1alpha1/"+runtime.ManagedAppPlural, r.URL.Path)
 		time.Sleep(150 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{managed}})

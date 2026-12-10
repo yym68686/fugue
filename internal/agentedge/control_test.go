@@ -365,20 +365,14 @@ func TestControlWakeupUsesSignedDeadlinesWithoutExtendingPermission(t *testing.T
 	// signed interval, instead of being rounded to the following five seconds.
 	m.lastProbe = now.Add(-time.Duration(g.Policy.ProbeIntervalSeconds)*time.Second + 1700*time.Millisecond)
 	m.refreshAt = now.Add(time.Minute)
-	if got := m.NextStepDelay(); got != 1700*time.Millisecond {
-		t.Fatal("probe deadline was rounded upwards", got)
-	}
+	testkit.Equal(t, m.NextStepDelay(), 1700*time.Millisecond)
 	m.refreshAt = now.Add(900 * time.Millisecond)
-	if got := m.NextStepDelay(); got != 900*time.Millisecond {
-		t.Fatal("earlier grant refresh was delayed", got)
-	}
+	testkit.Equal(t, m.NextStepDelay(), 900*time.Millisecond)
 	testkit.Require(t, !(m.Status().GrantDigest != original.GrantDigest || m.Status().ValidUntil != original.ValidUntil), "scheduling altered signed authority")
 	// After a failed/overdue observation, the helper cannot create an
 	// unbounded immediate-retry loop. Revocation checks still run within 5s.
 	m.lastProbe, m.refreshAt = now.Add(-time.Hour), now.Add(-time.Second)
-	if got := m.NextStepDelay(); got != 5*time.Second {
-		t.Fatal("overdue schedule changed bounded retry cadence", got)
-	}
+	testkit.Equal(t, m.NextStepDelay(), 5*time.Second)
 	*now = original.ValidUntil.Add(time.Second)
 	if got := m.NextStepDelay(); got != 5*time.Second || m.Status().Primary != "" {
 		t.Fatal("expired permission resumed or scheduled an immediate loop", got, m.Status())
@@ -440,9 +434,7 @@ func TestControlNegativeProofCompletesOneBoundedAcquisition(t *testing.T) {
 				testkit.Require(t, !(err != nil || m.Status().Primary == "" || m.Status().GrantDigest == original.GrantDigest), "fresh signed and measured publication did not recover promptly", err, m.Status())
 			} else {
 				testkit.Require(t, !(err == nil || m.Status().Primary != "" || m.Status().ValidUntil != original.ValidUntil), "failed acquisition regained or extended authority", err, m.Status())
-				if got := m.NextStepDelay(); got != 5*time.Second {
-					t.Fatal("failed acquisition created a busy retry loop", got)
-				}
+				testkit.Equal(t, m.NextStepDelay(), 5*time.Second)
 				if err = m.Step(context.Background()); err != nil || fetches != 1 {
 					t.Fatal("failed acquisition ignored retry deadline", err, fetches)
 				}
@@ -469,9 +461,7 @@ func TestControlNegativeProofAfterFailedAcquisitionKeepsBackoff(t *testing.T) {
 	if err := m.Step(context.Background()); err == nil || m.Status().Primary != "" {
 		t.Fatal("failed authority and negative proof allowed a route", err)
 	}
-	if got := m.NextStepDelay(); got != 5*time.Second {
-		t.Fatal("negative evidence bypassed failed acquisition backoff", got)
-	}
+	testkit.Equal(t, m.NextStepDelay(), 5*time.Second)
 	*now = now.Add(10 * time.Millisecond)
 	_ = m.Step(context.Background())
 	testkit.Require(t, !(fetches != 1 || m.Status().ValidUntil != original.ValidUntil || m.Status().Primary != ""), "backoff reacquired or renewed failed permission", fetches, m.Status())

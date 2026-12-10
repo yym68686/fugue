@@ -191,9 +191,7 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	testkit.Requiref(t, !(!strings.Contains(listOutput, "automation_policy_123") || !strings.Contains(listOutput, "restart_app")), "unexpected list output %q", listOutput)
 	showOutput, err := runAutomationCommand(server.URL, "automation", "show", "automation_policy_123")
 	mustNoErr(t, err)
-	for _, want := range []string{"request_metric=http_status", "request_window=3m", "request_status_codes=502,504", "action_contract=app.restart"} {
-		testkit.Requiref(t, strings.Contains(showOutput, want), "show output missing %q: %q", want, showOutput)
-	}
+	testkit.ContainsAll(t, showOutput, "request_metric=http_status", "request_window=3m", "request_status_codes=502,504", "action_contract=app.restart")
 	updateOutput, err := runAutomationCommand(server.URL, "--json", "automation", "update", "automation_policy_123", "--generation", "1", "--mode", "disabled", "--window", "4m", "--status-code", "503,500,503", "--reason", "operator reviewed", "--metadata", "owner=sre")
 	mustNoErr(t, err)
 	var updated model.AutomationPolicyResponse
@@ -257,9 +255,7 @@ func TestAutomationMultiRuleUpdateRequiresExplicitRule(t *testing.T) {
 func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
 	t.Parallel()
 	output := testkit.Must(runAutomationCommand("", "automation", "--help"))(t)
-	for _, want := range []string{`fugue automation create my-app --name "API unavailable recovery"`, "fugue automation update automation_policy_123 --generation 1 --mode shadow"} {
-		testkit.Requiref(t, strings.Contains(output, want), "help output missing %q: %q", want, output)
-	}
+	testkit.ContainsAll(t, output, `fugue automation create my-app --name "API unavailable recovery"`, "fugue automation update automation_policy_123 --generation 1 --mode shadow")
 	deleteHelp := testkit.Must(runAutomationCommand("", "automation", "delete", "--help"))(t)
 	testkit.Requiref(t, strings.Contains(deleteHelp, "fugue automation delete automation_policy_123 --generation 2"), "delete help omits CAS generation: %q", deleteHelp)
 }

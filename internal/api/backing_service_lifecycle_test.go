@@ -94,9 +94,7 @@ func TestSuspendBackingServiceRejectsRunningOwnerWithoutBinding(t *testing.T) {
 func TestSuspendBackingServiceFailsClosedWithoutFreshRuntimeProof(t *testing.T) {
 	t.Parallel()
 	stateStore, server, apiKey, app, service := managedPostgresLifecycleFixture(t, 0)
-	server.newManagedAppStatusClient = func() (*managedAppStatusClient, error) {
-		return nil, errors.New("kubernetes API unavailable")
-	}
+	server.newManagedAppStatusClient = func() (*managedAppStatusClient, error) { return nil, errors.New("kubernetes API unavailable") }
 	mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/suspend", apiKey, nil, http.StatusServiceUnavailable)
 	assertNoLifecycleOperation(t, stateStore, app.TenantID)
 	assertBackingServiceLifecycleAudit(t, stateStore, app.TenantID, "backing_service.suspend", "observation_unavailable")
@@ -138,9 +136,7 @@ func TestBackingServiceLifecycleRetryReusesSameOperationAndOppositeConflicts(t *
 		}
 	}
 	testkit.Requiref(t, activeLifecycleCount == 1, "expected one active lifecycle operation, got %d from %+v", activeLifecycleCount, operations)
-	if auditsAfter := countAuditAction(t, stateStore, app.TenantID, "backing_service.suspend"); auditsAfter != auditsBefore {
-		t.Fatalf("idempotent retry duplicated accepted audit: before=%d after=%d", auditsBefore, auditsAfter)
-	}
+	testkit.Equal(t, countAuditAction(t, stateStore, app.TenantID, "backing_service.suspend"), auditsBefore)
 	mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resume", apiKey, nil, http.StatusConflict)
 }
 
@@ -158,9 +154,7 @@ func TestBackingServiceGetOverlaysObservedRuntimeStatus(t *testing.T) {
 	t.Parallel()
 	_, server, apiKey, app, service := managedPostgresLifecycleFixture(t, 0)
 	cacheManagedPostgresStatus(server, app.ID, runtime.ManagedBackingServiceStatus{ServiceID: service.ID, Phase: model.ManagedPostgresRuntimePhaseSuspended, Message: "hibernated", ReadyInstances: 0, DesiredInstances: 1})
-	server.newManagedAppStatusClient = func() (*managedAppStatusClient, error) {
-		return nil, errors.New("runtime status refresh unavailable")
-	}
+	server.newManagedAppStatusClient = func() (*managedAppStatusClient, error) { return nil, errors.New("runtime status refresh unavailable") }
 	response := mustJSONRequest(t, server, http.MethodGet, "/v1/backing-services/"+service.ID, apiKey, nil, http.StatusOK)
 	var payload struct {
 		BackingService model.BackingService `json:"backing_service"`

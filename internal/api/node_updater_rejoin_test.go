@@ -25,9 +25,7 @@ func TestValidKubernetesBootstrapTokenComponent(t *testing.T) {
 		length int
 		valid  bool
 	}{{value: "abc123", length: 6, valid: true}, {value: "0123456789abcdef", length: 16, valid: true}, {value: "ABC123", length: 6, valid: false}, {value: "abc12-", length: 6, valid: false}, {value: "abc12", length: 6, valid: false}} {
-		if got := validKubernetesBootstrapTokenComponent(test.value, test.length); got != test.valid {
-			t.Fatalf("validKubernetesBootstrapTokenComponent(%q, %d) = %t, want %t", test.value, test.length, got, test.valid)
-		}
+		testkit.Equal(t, validKubernetesBootstrapTokenComponent(test.value, test.length), test.valid)
 	}
 }
 
@@ -102,9 +100,7 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	}
 	encodedExpiration := secretData["expiration"]
 	persistedExpiration := testkit.Must(base64.StdEncoding.DecodeString(encodedExpiration))(t)
-	if got, want := string(persistedExpiration), first.Credential.ExpiresAt.Format(time.RFC3339); got != want {
-		t.Fatalf("persisted expiration = %q, credential expiration = %q", got, want)
-	}
+	testkit.Equal(t, string(persistedExpiration), first.Credential.ExpiresAt.Format(time.RFC3339))
 	second, warnings := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
 	testkit.Requiref(t, len(warnings) == 0, "unexpected reused rejoin warnings: %v", warnings)
 	testkit.Requiref(t, !(second.Credential == nil || second.Credential.Token != first.Credential.Token || postCount != 1), "expected the active bounded credential to be reused: first=%+v second=%+v posts=%d", first, second, postCount)
@@ -373,9 +369,7 @@ func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T)
 				t.Fatalf("deletion intent was mutated after persistence: %+v", event)
 			}
 		case "cluster.node.delete.succeeded":
-			if event.Metadata["outcome"] != clusterNodeDeleteOutcomeDeleted {
-				t.Fatalf("deletion result is missing its exact outcome: %+v", event)
-			}
+			testkit.Requiref(t, event.Metadata["outcome"] == clusterNodeDeleteOutcomeDeleted, "deletion result is missing its exact outcome: %+v", event)
 		default:
 			t.Fatalf("unexpected deletion audit action: %+v", event)
 		}

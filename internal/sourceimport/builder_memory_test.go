@@ -137,9 +137,7 @@ func TestBuilderMemoryWrapperForwardsTerminationAndReapsChild(t *testing.T) {
 	go func() { line, _ := bufio.NewReader(stdout).ReadString('\n'); ready <- line }()
 	select {
 	case line := <-ready:
-		if line != "ready\n" {
-			t.Fatalf("child did not start: %q", line)
-		}
+		testkit.Requiref(t, line == "ready\n", "child did not start: %q", line)
 	case <-ctx.Done():
 		t.Fatal("child start timed out")
 	}

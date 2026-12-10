@@ -38,7 +38,5 @@ prune_image_cache() {
 	if err := json.Unmarshal(raw, &request); err != nil || len(request.Digests) != 1 || request.Digests[0] != "sha256:admitted" {
 		t.Fatalf("lost orphan grant: %s (%v)", raw, err)
 	}
-	for _, field := range []string{"execution_status=partial", "skipped_reason=still_referenced", "skipped_blob_bytes=100", "remaining_unreferenced_bytes=20", "remaining_snapshot_valid=true"} {
-		testkit.Requiref(t, strings.Contains(string(out), field), "missing receipt field %s: %s", field, out)
-	}
+	testkit.ContainsAll(t, string(out), "execution_status=partial", "skipped_reason=still_referenced", "skipped_blob_bytes=100", "remaining_unreferenced_bytes=20", "remaining_snapshot_valid=true")
 }

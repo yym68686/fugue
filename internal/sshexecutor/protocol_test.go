@@ -95,7 +95,5 @@ func TestPreparedHelperBindsTargetAndDispatchesAtMostOnce(t *testing.T) {
 	if _, err := ExecuteHelper(ctx, client, invocation, managedssh.SessionRequest{Kind: "exec"}, streams); err == nil || output.String() != "started" {
 		t.Fatal("changed target was accepted")
 	}
-	if err := <-done; err != managedssh.ErrUnauthorized {
-		t.Fatalf("helper rejected target with: %v", err)
-	}
+	testkit.Equal(t, <-done, managedssh.ErrUnauthorized)
 }

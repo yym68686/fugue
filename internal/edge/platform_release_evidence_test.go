@@ -33,9 +33,7 @@ func TestEdgePlatformErrorClassMatrix(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			if got := edgePlatformErrorClass(testCase.observed); got != testCase.want {
-				t.Fatalf("class=%q want=%q", got, testCase.want)
-			}
+			testkit.Equal(t, edgePlatformErrorClass(testCase.observed), testCase.want)
 		})
 	}
 }
@@ -54,9 +52,7 @@ func TestPlatformReleaseMetricIsLowCardinalityAndTyped(t *testing.T) {
 		}
 	}
 	testkit.Requiref(t, !(metricLine == "" || !strings.Contains(metricLine, `group="group-de",slot="b",release_epoch="release-1",status_class="5xx",platform_error_class="origin_connected_application_5xx"`)), "typed platform release metric is missing: %s", metricLine)
-	for _, forbidden := range []string{"tenant", "project", "app=", "domain", "hostname", "path", "method", "client", "geo", "asn", "bundle", "reason"} {
-		testkit.Requiref(t, !strings.Contains(strings.ToLower(metricLine), forbidden), "platform release metric contains high-cardinality label %q: %s", forbidden, metricLine)
-	}
+	testkit.NotContainsAny(t, strings.ToLower(metricLine), "tenant", "project", "app=", "domain", "hostname", "path", "method", "client", "geo", "asn", "bundle", "reason")
 }
 
 func TestEdgeRequestFactFailsClosedWhenDecisionLinkIsMissing(t *testing.T) {

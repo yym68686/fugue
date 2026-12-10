@@ -164,9 +164,7 @@ func TestCachedProjectImageUsageExpiredEntryUsesStaleWhileRevalidate(t *testing.
 	stale := projectImageUsageResponse{RegistryConfigured: true, MeasurementStatus: projectImageUsageMeasurementComplete, ObservedAt: &observedAt, Projects: []projectImageUsageSummary{{ProjectID: project.ID, Apps: []projectImageUsageAppSummary{{AppID: app.ID, AppName: app.Name}}}}}
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
-	server.projectImageUsageCache = appimages.NewUsageSnapshots(time.Minute, func() time.Time {
-		return time.Unix(0, clock.Load())
-	})
+	server.projectImageUsageCache = appimages.NewUsageSnapshots(time.Minute, func() time.Time { return time.Unix(0, clock.Load()) })
 	server.projectImageUsageCache.Publish(key, stale, time.Time{})
 	clock.Add(int64(2 * time.Minute))
 	inspectStarted := make(chan struct{}, 1)
@@ -451,9 +449,7 @@ func TestHandleGetBillingCountsManagedImageInventoryStorage(t *testing.T) {
 	t.Parallel()
 	stateStore, server, apiKey, tenant, _, _, _, _, _, _ := setupAppImagesTestServer(t)
 	server.billingImageStorageRefresh = imagebilling.NewScheduler(5*time.Millisecond, time.Second)
-	t.Cleanup(func() {
-		server.billingImageStorageRefresh.Wait()
-	})
+	t.Cleanup(func() { server.billingImageStorageRefresh.Wait() })
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil, http.StatusOK)
 	deadline := time.Now().Add(time.Second)
 	for {
@@ -548,9 +544,7 @@ func TestHandleDeleteAppImageBlocksWhenLiveReferenceScanIncomplete(t *testing.T)
 func TestHandleDeleteAppImageBlocksBeforeRegistryGCWhenLiveReferenceScanIncomplete(t *testing.T) {
 	t.Parallel()
 	_, server, apiKey, _, _, app, fakeRegistry, oldImageRef, _, _ := setupAppImagesTestServer(t)
-	server.requestRegistryGC = func(context.Context, string) error {
-		return errors.New("queue failed")
-	}
+	server.requestRegistryGC = func(context.Context, string) error { return errors.New("queue failed") }
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/images/delete", apiKey, map[string]any{"image_ref": oldImageRef})
 	mustStatus(t, recorder, http.StatusConflict)
 	var response struct {

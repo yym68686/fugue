@@ -75,9 +75,7 @@ func TestDNSAssignmentRacePreservesServingAndRetriesBoundedly(t *testing.T) {
 				case "/v1/platform-state/consumers/trusted-heartbeat":
 					reports++
 					var h platformcontrol.PlatformConsumerHeartbeatEnvelope
-					if json.NewDecoder(r.Body).Decode(&h) != nil || h.ProbeStatus != "passed" || h.FencingToken != candidate.Release.FencingToken {
-						t.Error("retry acknowledged another publication")
-					}
+					testkit.Check(t, !(json.NewDecoder(r.Body).Decode(&h) != nil || h.ProbeStatus != "passed" || h.FencingToken != candidate.Release.FencingToken), "retry acknowledged another publication")
 					json.NewEncoder(w).Encode(model.PlatformConsumerHeartbeatResponse{Consumer: model.PlatformConsumerInstance{IdentityVerified: true, ConsumerID: h.ConsumerID, Sequence: h.Sequence, EvidenceHash: h.EvidenceHash, ExpectedConsumerSetID: h.ExpectedConsumerSetID}})
 				default:
 					t.Error("unexpected endpoint", r.URL.Path)

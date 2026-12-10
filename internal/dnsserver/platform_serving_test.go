@@ -151,18 +151,14 @@ func TestCompatibleDNSReleaseProofRequiresEquivalentPublication(t *testing.T) {
 			p.Queries[0].Zone = "other.test"
 			b.payload = p
 		},
-		"policy": func(_ *dnsServingState, _ *dnsReadinessFact, b *dnsReleaseBridge) {
-			b.payload.Policy.MaxStaleSeconds++
-		},
+		"policy": func(_ *dnsServingState, _ *dnsReadinessFact, b *dnsReleaseBridge) { b.payload.Policy.MaxStaleSeconds++ },
 		"binding": func(_ *dnsServingState, f *dnsReadinessFact, _ *dnsReleaseBridge) {
 			f.Proof.TrafficRelease.ReleaseID = "foreign"
 		},
 		"replay": func(_ *dnsServingState, _ *dnsReadinessFact, b *dnsReleaseBridge) {
 			b.candidate.Release.ReleasedAt = previous.Release.ReleasedAt
 		},
-		"unready": func(_ *dnsServingState, f *dnsReadinessFact, _ *dnsReleaseBridge) {
-			f.Ready = false
-		},
+		"unready": func(_ *dnsServingState, f *dnsReadinessFact, _ *dnsReleaseBridge) { f.Ready = false },
 	} {
 		t.Run(name, func(t *testing.T) {
 			copyBridge, copyFact := *bridge, fact
@@ -255,9 +251,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		case "/v1/platform-state/consumers/identity":
 			json.NewEncoder(w).Encode(map[string]any{"token": "token", "expires_at": time.Now().Add(time.Minute), "component": "dns-server", "node_id": "dns-a", "authority_id": authority, "consumer_id": consumerID, "scope_key": scope, "artifact_kinds": []string{candidate.Artifact.ArtifactKind}})
 		case "/v1/platform-state/consumers/assignment":
-			if r.URL.Query().Get("serving_only") != "true" {
-				t.Error("serving selection omitted")
-			}
+			testkit.Check(t, r.URL.Query().Get("serving_only") == "true", "serving selection omitted")
 			a := candidate.Assignment
 			if changed {
 				a.FencingToken++
@@ -270,9 +264,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		case "/v1/platform-state/consumers/trusted-heartbeat":
 			var h platformcontrol.PlatformConsumerHeartbeatEnvelope
 			json.NewDecoder(r.Body).Decode(&h)
-			if h.ConsumerID != consumerID || h.NodeID != "dns-a" {
-				t.Error("DNS receipt lost authority or physical node")
-			}
+			testkit.Check(t, !(h.ConsumerID != consumerID || h.NodeID != "dns-a"), "DNS receipt lost authority or physical node")
 			for _, capability := range []string{platformcontrol.TrafficReleaseCapabilityV1, platformcontrol.PhysicalNetworkFailureAwareCapabilityV5, platformcontrol.PhysicalComparableDeliveryCapabilityV6} {
 				testkit.Check(t, slices.Contains(h.CompatibilityCapabilities, capability), "serving heartbeat downgraded executor capability", capability)
 			}

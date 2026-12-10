@@ -67,9 +67,7 @@ func TestEmbeddedSpecIsValid(t *testing.T) {
 	for _, pathItem := range doc.Paths.Map() {
 		wantRoutes += len(pathItem.Operations())
 	}
-	if got := len(Routes()); got != wantRoutes {
-		t.Fatalf("expected %d generated routes, got %d", wantRoutes, got)
-	}
+	testkit.Equal(t, len(Routes()), wantRoutes)
 }
 
 func TestImageCacheManifestGraphFailureEvidenceContract(t *testing.T) {

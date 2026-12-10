@@ -34,9 +34,7 @@ func TestPostgresNodeMatchesAnyPlacement(t *testing.T) {
 		{"unknown node", nil, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := postgresNodeMatchesAnyPlacement(test.labels, placements); got != test.want {
-				t.Fatalf("matches=%t, want %t", got, test.want)
-			}
+			testkit.Equal(t, postgresNodeMatchesAnyPlacement(test.labels, placements), test.want)
 		})
 	}
 	testkit.Require(t, !postgresNodeMatchesAnyPlacement(nil, []runtimepkg.SchedulingConstraints{{}}), "an unconstrained placement cannot prove source protection")

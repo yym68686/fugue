@@ -8,9 +8,7 @@ import (
 func TestBackupPolicyRequestMapValidatesSchedule(t *testing.T) {
 	t.Parallel()
 	req := testkit.Must(backupPolicyRequestMap(backupPolicyOptions{Schedule: "0 */6 * * *"}, true))(t)
-	if got := req["schedule"]; got != "0 */6 * * *" {
-		t.Fatalf("expected schedule to be preserved, got %v", got)
-	}
+	testkit.Equal(t, req["schedule"], "0 */6 * * *")
 	testkit.ErrContains(t, testkit.Err(backupPolicyRequestMap(backupPolicyOptions{Schedule: "not cron"}, true)), "invalid backup schedule", "expected invalid schedule error")
 }
 

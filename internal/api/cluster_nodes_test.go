@@ -362,9 +362,7 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected shared node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
 	testkit.Requiref(t, len(node.Workloads) == 0, "expected no visible workloads on aggregated shared cluster node, got %#v", node.Workloads)
 	runtimeObj := testkit.Must(s.GetRuntime(tenantSharedRuntimeID))(t)
-	if got := runtimeObj.Labels[runtime.LocationCountryCodeLabelKey]; got != "" {
-		t.Fatalf("expected managed shared runtime to stay unconstrained, got country code %q", got)
-	}
+	testkit.Equal(t, runtimeObj.Labels[runtime.LocationCountryCodeLabelKey], "")
 	runtimes := testkit.Must(s.ListRuntimes(tenant.ID, false))(t)
 	foundJapanTarget := false
 	for _, candidate := range runtimes {
@@ -455,9 +453,7 @@ func TestListRuntimesSyncsManagedSharedLocationTargetsFromClusterInventory(t *te
 	for _, runtimeObj := range response.Runtimes {
 		if runtimeObj.ID == tenantSharedRuntimeID {
 			foundBase = true
-			if got := runtimeObj.Labels[runtime.LocationCountryCodeLabelKey]; got != "" {
-				t.Fatalf("expected base managed shared runtime to stay unconstrained, got country code %q", got)
-			}
+			testkit.Equal(t, runtimeObj.Labels[runtime.LocationCountryCodeLabelKey], "")
 			continue
 		}
 		if runtimeObj.Type != model.RuntimeTypeManagedShared {
@@ -632,9 +628,7 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 	}
 	var cacheClock atomic.Int64
 	cacheClock.Store(time.Now().Add(-defaultClusterNodeInventoryCacheTTL - time.Second).UnixNano())
-	server.clusterNodeInventoryCache = newClusterInventory(defaultClusterNodeInventoryCacheTTL, func() time.Time {
-		return time.Unix(0, cacheClock.Load())
-	})
+	server.clusterNodeInventoryCache = newClusterInventory(defaultClusterNodeInventoryCacheTTL, func() time.Time { return time.Unix(0, cacheClock.Load()) })
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "stale-node"}}})
 	cacheClock.Store(time.Now().UnixNano())
 	snapshots := testkit.Must(server.loadClusterNodeInventory(context.Background()))(t)

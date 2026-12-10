@@ -21,101 +21,9 @@ import (
 
 func TestRootHelpListsSemanticCommands(t *testing.T) {
 	t.Parallel()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"--help"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{
-		"Fugue is a semantic CLI over the Fugue control-plane API.",
-		"curl -fsSL https://raw.githubusercontent.com/yym68686/fugue/main/scripts/install_fugue_cli.sh | sh",
-		"https://fugue.pro/app/api-keys",
-		"https://app.example.com/app/api-keys",
-		"Use a tenant API key for normal deploys. Use a platform-admin/bootstrap key only for admin commands.",
-		"export FUGUE_API_KEY=<copied-access-key>",
-		"Base URL defaults to FUGUE_BASE_URL, then FUGUE_API_URL, then https://api.fugue.pro.",
-		"Source upload chunks allow up to five minutes by default; override with --source-upload-chunk-timeout.",
-		"--source-upload-chunk-timeout",
-		"Web Base URL defaults to FUGUE_WEB_BASE_URL, then APP_BASE_URL, then a best-effort guess from the API base URL.",
-		"Tenant is auto-selected when your key only sees one tenant.",
-		"Deploy and create flows default to the \"default\" project when you do not pass --project.",
-		"App and operation JSON output redacts secrets by default. Pass --show-secrets only when you explicitly need raw values.",
-		"Pass --json as a shortcut for --output json, and use --output-file to mirror stdout into a local file.",
-		"Diagnostic commands redact sensitive values by default. Pass --redact=false together with --confirm-raw-output only when you explicitly need unredacted evidence.",
-		"FUGUE_SKIP_UPDATE_CHECK",
-		"Shortcut for --output json",
-		"Also write stdout output to a local file",
-		"Redact sensitive values in diagnostic output",
-		"Required together with --redact=false to allow unredacted output",
-		"Show the Fugue CLI build version",
-		"deploy",
-		"app",
-		"tenant",
-		"project",
-		"runtime",
-		"service",
-		"workflow",
-		"logs",
-		"debug",
-		"source-upload",
-		"auth",
-		"version",
-		"upgrade",
-		"api",
-		"diagnose",
-		"diagnostics",
-		"web",
-		"operation",
-		"admin",
-		"deploy inspect .",
-		"deploy github owner/repo",
-		"fugue app overview my-app",
-		"fugue app source show my-app",
-		"fugue source-upload show upload_123",
-		"fugue app failover policy set my-app --app-to runtime-b",
-		"fugue app service attach my-app postgres",
-		"fugue app deploy my-app",
-		"fugue app build my-app",
-		"fugue app command set my-app --command \"python app.py\"",
-		"fugue app config put my-app /app/config.yaml --from-file config.yaml",
-		"fugue app storage set my-app --size 10Gi --mount /data",
-		"fugue app domain primary set my-app www.example.com",
-		"fugue service postgres create app-db --runtime shared",
-		"fugue version --check-latest",
-		"fugue upgrade",
-		"fugue auth login --token <copied-access-key>",
-		"fugue operation ls --app my-app",
-		"fugue operation show op_123 --show-secrets",
-		"fugue runtime doctor shared",
-		"fugue admin runtime access show shared",
-		"fugue admin node-updater task ls --status pending",
-		"fugue admin discovery bundle show",
-		"fugue project overview",
-		"fugue project images usage",
-		"fugue admin cluster status",
-		"fugue admin cluster pods --namespace kube-system",
-		"fugue admin cluster workload show kube-system deployment coredns",
-		"fugue admin cluster dns resolve api.github.com --server 10.43.0.10",
-		"fugue admin cluster net websocket my-app --path /ws",
-		"fugue deploy github owner/repo --service-env-file gateway=.env.gateway --service-env-file runtime=.env.runtime",
-		"fugue tenant ls",
-		"fugue api request GET /v1/apps",
-		"fugue workflow run ./signup.yaml --json",
-		"fugue diagnose fs my-app --path /workspace/data --json",
-		"fugue logs collect my-app --request-id req_123 --since 30m --json",
-		"fugue logs query my-app --request-id req_123 --since 30m --status 200 --json",
-		"fugue debug bundle my-app --request-id req_123 --archive ./bundle.zip --json",
-		"fugue diagnose timing -- app overview my-app",
-		"fugue diagnostics app start my-app --kind cpu-profile --wait",
-		"fugue diagnostics platform start --component api --kind memory-profile --wait",
-		"fugue admin users ls",
-		"fugue web diagnose admin-users",
-		"Use fugue CLI and the current FUGUE_API_KEY to deploy this project.",
-	} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected help output to contain %q, got %q", want, out)
-	}
-	for _, unwanted := range []string{"\n  template      ", "fugue app continuity enable my-app --app-to runtime-b", "fugue app redeploy my-app", "fugue admin runtime access shared", "fugue project usage"} {
-		testkit.Requiref(t, !strings.Contains(out, unwanted), "expected help output to omit %q, got %q", unwanted, out)
-	}
+	out, _ := mustRunCLI(t, "--help")
+	testkit.ContainsAll(t, out, "Fugue is a semantic CLI over the Fugue control-plane API.", "curl -fsSL https://raw.githubusercontent.com/yym68686/fugue/main/scripts/install_fugue_cli.sh | sh", "https://fugue.pro/app/api-keys", "https://app.example.com/app/api-keys", "Use a tenant API key for normal deploys. Use a platform-admin/bootstrap key only for admin commands.", "export FUGUE_API_KEY=<copied-access-key>", "Base URL defaults to FUGUE_BASE_URL, then FUGUE_API_URL, then https://api.fugue.pro.", "Source upload chunks allow up to five minutes by default; override with --source-upload-chunk-timeout.", "--source-upload-chunk-timeout", "Web Base URL defaults to FUGUE_WEB_BASE_URL, then APP_BASE_URL, then a best-effort guess from the API base URL.", "Tenant is auto-selected when your key only sees one tenant.", "Deploy and create flows default to the \"default\" project when you do not pass --project.", "App and operation JSON output redacts secrets by default. Pass --show-secrets only when you explicitly need raw values.", "Pass --json as a shortcut for --output json, and use --output-file to mirror stdout into a local file.", "Diagnostic commands redact sensitive values by default. Pass --redact=false together with --confirm-raw-output only when you explicitly need unredacted evidence.", "FUGUE_SKIP_UPDATE_CHECK", "Shortcut for --output json", "Also write stdout output to a local file", "Redact sensitive values in diagnostic output", "Required together with --redact=false to allow unredacted output", "Show the Fugue CLI build version", "deploy", "app", "tenant", "project", "runtime", "service", "workflow", "logs", "debug", "source-upload", "auth", "version", "upgrade", "api", "diagnose", "diagnostics", "web", "operation", "admin", "deploy inspect .", "deploy github owner/repo", "fugue app overview my-app", "fugue app source show my-app", "fugue source-upload show upload_123", "fugue app failover policy set my-app --app-to runtime-b", "fugue app service attach my-app postgres", "fugue app deploy my-app", "fugue app build my-app", "fugue app command set my-app --command \"python app.py\"", "fugue app config put my-app /app/config.yaml --from-file config.yaml", "fugue app storage set my-app --size 10Gi --mount /data", "fugue app domain primary set my-app www.example.com", "fugue service postgres create app-db --runtime shared", "fugue version --check-latest", "fugue upgrade", "fugue auth login --token <copied-access-key>", "fugue operation ls --app my-app", "fugue operation show op_123 --show-secrets", "fugue runtime doctor shared", "fugue admin runtime access show shared", "fugue admin node-updater task ls --status pending", "fugue admin discovery bundle show", "fugue project overview", "fugue project images usage", "fugue admin cluster status", "fugue admin cluster pods --namespace kube-system", "fugue admin cluster workload show kube-system deployment coredns", "fugue admin cluster dns resolve api.github.com --server 10.43.0.10", "fugue admin cluster net websocket my-app --path /ws", "fugue deploy github owner/repo --service-env-file gateway=.env.gateway --service-env-file runtime=.env.runtime", "fugue tenant ls", "fugue api request GET /v1/apps", "fugue workflow run ./signup.yaml --json", "fugue diagnose fs my-app --path /workspace/data --json", "fugue logs collect my-app --request-id req_123 --since 30m --json", "fugue logs query my-app --request-id req_123 --since 30m --status 200 --json", "fugue debug bundle my-app --request-id req_123 --archive ./bundle.zip --json", "fugue diagnose timing -- app overview my-app", "fugue diagnostics app start my-app --kind cpu-profile --wait", "fugue diagnostics platform start --component api --kind memory-profile --wait", "fugue admin users ls", "fugue web diagnose admin-users", "Use fugue CLI and the current FUGUE_API_KEY to deploy this project.")
+	testkit.NotContainsAny(t, out, "\n  template      ", "fugue app continuity enable my-app --app-to runtime-b", "fugue app redeploy my-app", "fugue admin runtime access shared", "fugue project usage")
 }
 
 func TestSourceUploadChunkTimeoutFlag(t *testing.T) {
@@ -154,13 +62,8 @@ func TestInvestigationHelpDocsDescribeNewWorkflows(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
-			mustNoErr(t, runWithStreams(tc.args, &stdout, &stderr))
-			out := stdout.String()
-			for _, want := range tc.want {
-				testkit.Requiref(t, strings.Contains(out, want), "expected help output for %v to contain %q, got %q", tc.args, want, out)
-			}
+			out, _ := mustRunCLI(t, tc.args...)
+			testkit.ContainsAll(t, out, tc.want...)
 		})
 	}
 }
@@ -181,13 +84,8 @@ func TestProjectMoveHelpDocsDescribeNewWorkflows(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
-			mustNoErr(t, runWithStreams(tc.args, &stdout, &stderr))
-			out := stdout.String()
-			for _, want := range tc.want {
-				testkit.Requiref(t, strings.Contains(out, want), "expected help output for %v to contain %q, got %q", tc.args, want, out)
-			}
+			out, _ := mustRunCLI(t, tc.args...)
+			testkit.ContainsAll(t, out, tc.want...)
 		})
 	}
 }
@@ -208,11 +106,7 @@ func TestVisibleHelpDocsDoNotMentionDeprecatedPrimaryCommands(t *testing.T) {
 			return
 		}
 		text := strings.Join([]string{cmd.Short, cmd.Long, cmd.Example}, "\n")
-		for _, phrase := range unwanted {
-			if strings.Contains(text, phrase) {
-				t.Fatalf("visible help for %s contains deprecated phrase %q:\n%s", cmd.CommandPath(), phrase, text)
-			}
-		}
+		testkit.NotContainsAny(t, text, unwanted...)
 	})
 }
 
@@ -223,13 +117,8 @@ func TestRunTenantListShowsVisibleTenants(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme","status":"active","updated_at":"2026-04-02T00:00:00Z"},{"id":"tenant_999","name":"Beta","slug":"beta","status":"active","updated_at":"2026-04-03T00:00:00Z"}]}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "tenant", "ls"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"TENANT", "SLUG", "Acme", "acme", "Beta", "beta"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "tenant", "ls")
+	testkit.ContainsAll(t, out, "TENANT", "SLUG", "Acme", "acme", "Beta", "beta")
 }
 
 func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
@@ -254,29 +143,25 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL,
 		"--token", "token",
 		"deploy", "image", "ghcr.io/example/demo:latest",
 		"--name", "demo",
 		"--background",
 		"--command", "python app.py",
-		"--file", "/app/config.yaml=" + configPath,
-		"--secret-file", "/app/.env:600=" + secretPath,
+		"--file", "/app/config.yaml="+configPath,
+		"--secret-file", "/app/.env:600="+secretPath,
 		"--storage-mode", "movable_rwo",
 		"--storage-size", "20Gi",
 		"--storage-class", "fast",
 		"--mount", "/data",
-		"--mount-file", "/app/settings.yaml=" + settingsPath,
+		"--mount-file", "/app/settings.yaml="+settingsPath,
 		"--managed-postgres",
 		"--postgres-database", "appdb",
 		"--postgres-user", "app_user",
 		"--postgres-password", "secret",
 		"--postgres-storage-size", "5Gi",
-		"--wait=false",
-	}, &stdout, &stderr))
+		"--wait=false")
 	testkit.Requiref(t, gotRequest.NetworkMode == model.AppNetworkModeBackground, "expected background network mode, got %+v", gotRequest)
 	if gotRequest.StartupCommand == nil || *gotRequest.StartupCommand != "python app.py" {
 		t.Fatalf("expected startup command to be forwarded, got %+v", gotRequest.StartupCommand)
@@ -301,7 +186,7 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 	if gotRequest.Postgres == nil || gotRequest.Postgres.Database != "appdb" || gotRequest.Postgres.User != "app_user" || gotRequest.Postgres.Password != "secret" || gotRequest.Postgres.StorageSize != "5Gi" {
 		t.Fatalf("unexpected managed postgres payload %+v", gotRequest.Postgres)
 	}
-	testkit.Equal(t, stdout.String(), "outcome=accepted\napp_id=app_123\noperation_id=op_123\n", "unexpected stdout")
+	testkit.Equal(t, stdoutStr, "outcome=accepted\napp_id=app_123\noperation_id=op_123\n", "unexpected stdout")
 }
 
 func TestRunAppCommandSetUsesStartupCommandPatch(t *testing.T) {
@@ -320,14 +205,10 @@ func TestRunAppCommandSetUsesStartupCommandPatch(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "command", "set", "demo", "--command", "python app.py", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "command", "set", "demo", "--command", "python app.py", "--wait=false")
 	testkit.Requiref(t, gotBody["startup_command"] == "python app.py", "expected startup_command patch, got %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "startup_command=python app.py"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "startup_command=python app.py")
 }
 
 func TestRunAppCommandShowRedactsAppSecretsInJSON(t *testing.T) {
@@ -343,10 +224,7 @@ func TestRunAppCommandShowRedactsAppSecretsInJSON(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "command", "show", "demo", "-o", "json"}, &stdout, &stderr))
-	out := stdout.String()
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "command", "show", "demo", "-o", "json")
 	testkit.Requiref(t, !strings.Contains(out, "raw-secret"), "expected app command JSON output to redact env secret, got %s", out)
 	testkit.Requiref(t, strings.Contains(out, `"API_TOKEN": "[redacted]"`), "expected redacted env marker, got %s", out)
 }
@@ -368,9 +246,7 @@ func TestRunAdminEdgeRouteCheckSeparatesPublicationFromServingEvidence(t *testin
 				args = append(args, "-o", format)
 			}
 			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
-			for _, want := range []string{"degraded", "platform-release", "app-release", "42"} {
-				testkit.Require(t, strings.Contains(stdout.String(), want), "missing", want, stdout.String())
-			}
+			testkit.ContainsAll(t, stdout.String(), "degraded", "platform-release", "app-release", "42")
 		})
 	}
 }
@@ -390,13 +266,8 @@ func TestRunAppRouteCheckUsesPathPrefix(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "domain", "primary", "check", "demo", "api", "--path-prefix", "/v1"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"path_prefix=/v1", "public_url=https://api.example.com/v1"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "domain", "primary", "check", "demo", "api", "--path-prefix", "/v1")
+	testkit.ContainsAll(t, out, "path_prefix=/v1", "public_url=https://api.example.com/v1")
 }
 
 func TestRunAppRouteSetUsesPathPrefix(t *testing.T) {
@@ -414,14 +285,10 @@ func TestRunAppRouteSetUsesPathPrefix(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "domain", "primary", "set", "demo", "api", "--path-prefix", "/v1"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "domain", "primary", "set", "demo", "api", "--path-prefix", "/v1")
 	testkit.Requiref(t, !(gotBody["hostname"] != "api" || gotBody["path_prefix"] != "/v1"), "unexpected route patch body %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"path_prefix=/v1", "public_url=https://api.example.com/v1"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "path_prefix=/v1", "public_url=https://api.example.com/v1")
 }
 
 func TestAdminRobustnessTypedCheckCommandsUseSubjectEndpoint(t *testing.T) {
@@ -448,10 +315,8 @@ func TestAdminRobustnessTypedCheckCommandsUseSubjectEndpoint(t *testing.T) {
 			}))
 			defer server.Close()
 			args := append([]string{"--base-url", server.URL, "--token", "token"}, tc.args...)
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
-			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
-			if out := stdout.String(); !strings.Contains(out, "typed-check") {
+			stdoutStr, _ := mustRunCLI(t, args...)
+			if out := stdoutStr; !strings.Contains(out, "typed-check") {
 				t.Fatalf("expected robustness output, got %q", out)
 			}
 		})
@@ -484,16 +349,14 @@ func TestAdminReleaseGuardSignalAddPublishesPolicyArtifact(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "release", "guard", "signals", "add", "sig_api", "--subject", "app:api", "--reason", "test"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "release", "guard", "signals", "add", "sig_api", "--subject", "app:api", "--reason", "test")
 	testkit.Requiref(t, createdBody.ArtifactKind == model.PlatformArtifactKindReleaseGuardPolicy, "expected release guard policy artifact, got %+v", createdBody)
 	signals, ok := createdBody.Content["signals"].([]any)
 	if !ok || len(signals) != 1 {
 		t.Fatalf("expected one signal in artifact content, got %+v", createdBody.Content)
 	}
 	testkit.Requiref(t, !(releaseBody.ReleaseChannel != model.PlatformArtifactReleaseChannelShadow || releaseBody.Reason != "test" || releaseBody.IdempotencyKey == ""), "expected initial shadow release with reason and idempotency key, got %+v", releaseBody)
-	if out := stdout.String(); !strings.Contains(out, "release_signals_test") || !strings.Contains(out, "artifact_signal") || !strings.Contains(out, "verify-lkg release_signal") {
+	if out := stdoutStr; !strings.Contains(out, "release_signals_test") || !strings.Contains(out, "artifact_signal") || !strings.Contains(out, "verify-lkg release_signal") {
 		t.Fatalf("expected release signal publish output, got %q", out)
 	}
 }
@@ -575,11 +438,9 @@ func TestAdminArtifactCreateReadsJSONContentFile(t *testing.T) {
 		_, _ = w.Write([]byte(`{"artifact":{"id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global","key":"edge:test"},"scope_key":"edge:test","generation":"routes_123","status":"draft","content_hash":"sha256:test","content":{"routes":[{"hostname":"api.example.test"}]},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "artifact", "create", "--kind", "edge_route_bundle", "--scope", "edge:test", "--generation", "routes_123", "--file", contentPath}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "artifact", "create", "--kind", "edge_route_bundle", "--scope", "edge:test", "--generation", "routes_123", "--file", contentPath)
 	testkit.Requiref(t, !(request.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle || request.Scope.Key != "edge:test" || request.Generation != "routes_123" || request.Content["routes"] == nil), "unexpected artifact create request: %+v", request)
-	if out := stdout.String(); !strings.Contains(out, "artifact_123") || !strings.Contains(out, "routes_123") {
+	if out := stdoutStr; !strings.Contains(out, "artifact_123") || !strings.Contains(out, "routes_123") {
 		t.Fatalf("expected artifact output, got %q", out)
 	}
 }
@@ -604,12 +465,10 @@ func TestRunAppCommandSetArgsUsesDeploySpec(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "command", "set", "demo", "--command", "python app.py", "--arg=--reload", "--arg", "8080", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "command", "set", "demo", "--command", "python app.py", "--arg=--reload", "--arg", "8080", "--wait=false")
 	testkit.Requiref(t, strings.Join(gotBody.Spec.Command, " ") == "sh -lc python app.py", "expected startup command in deploy spec, got %+v", gotBody.Spec.Command)
 	testkit.Requiref(t, strings.Join(gotBody.Spec.Args, " ") == "--reload 8080", "expected args in deploy spec, got %+v", gotBody.Spec.Args)
-	if out := stdout.String(); !strings.Contains(out, "args=--reload 8080") {
+	if out := stdoutStr; !strings.Contains(out, "args=--reload 8080") {
 		t.Fatalf("expected stdout to include args, got %q", out)
 	}
 }
@@ -637,9 +496,7 @@ func TestRunAppNetworkSetResolvesPeerAppNames(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "network", "set", "demo", "--mode", "internal", "--egress-preset", "public-client", "--egress-dns", "off", "--egress-allow-backing-services", "on", "--egress-allow-app", "api:443", "--wait=false"}, &stdout, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "network", "set", "demo", "--mode", "internal", "--egress-preset", "public-client", "--egress-dns", "off", "--egress-allow-backing-services", "on", "--egress-allow-app", "api:443", "--wait=false")
 	testkit.Requiref(t, gotBody.Spec.NetworkMode == model.AppNetworkModeInternal, "expected internal network mode, got %q", gotBody.Spec.NetworkMode)
 	if gotBody.Spec.NetworkPolicy == nil || gotBody.Spec.NetworkPolicy.Egress == nil {
 		t.Fatalf("expected egress policy, got %+v", gotBody.Spec.NetworkPolicy)
@@ -694,9 +551,7 @@ func TestRunEnvGeneratedSetUsesDeploySpec(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "env", "generated", "set", "demo", "SESSION_SECRET", "--encoding", "hex", "--length", "48", "--wait=false"}, &stdout, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "env", "generated", "set", "demo", "SESSION_SECRET", "--encoding", "hex", "--length", "48", "--wait=false")
 	spec, ok := gotBody.Spec.GeneratedEnv["SESSION_SECRET"]
 	if !ok {
 		t.Fatalf("expected generated env spec, got %+v", gotBody.Spec.GeneratedEnv)
@@ -726,9 +581,7 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "storage", "set", "demo", "--mode", "movable_rwo", "--size", "20Gi", "--class", "fast", "--mount", "/data", "--mount-file", "/app/settings.yaml=" + settingsPath, "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "storage", "set", "demo", "--mode", "movable_rwo", "--size", "20Gi", "--class", "fast", "--mount", "/data", "--mount-file", "/app/settings.yaml="+settingsPath, "--wait=false")
 	if gotBody.Spec.Workspace != nil {
 		t.Fatalf("expected workspace to be cleared, got %+v", gotBody.Spec.Workspace)
 	}
@@ -737,10 +590,8 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 	}
 	testkit.Equal(t, gotBody.Spec.PersistentStorage.SharedSubPath, "", "expected movable RWO storage set to clear shared subpath, got")
 	testkit.Requiref(t, len(gotBody.Spec.PersistentStorage.Mounts) == 3, "expected three mounts, got %+v", gotBody.Spec.PersistentStorage.Mounts)
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "storage_mode=persistent_storage", "persistent_mode=movable_rwo", "storage_size=20Gi"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "storage_mode=persistent_storage", "persistent_mode=movable_rwo", "storage_size=20Gi")
 }
 
 func TestRunAppStorageShowJSONRedactsAppAndMountSecrets(t *testing.T) {
@@ -757,14 +608,12 @@ func TestRunAppStorageShowJSONRedactsAppAndMountSecrets(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "storage", "show", "demo"}, &stdout, &stderr))
-	testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "storage JSON leaked secret: %s", stdout.String())
-	if got := strings.Count(stdout.String(), redactedSecretValue); got < 1 {
-		t.Fatalf("expected app env to be redacted, got %s", stdout.String())
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "--json", "app", "storage", "show", "demo")
+	testkit.Requiref(t, !strings.Contains(stdoutStr, secret), "storage JSON leaked secret: %s", stdoutStr)
+	if got := strings.Count(stdoutStr, redactedSecretValue); got < 1 {
+		t.Fatalf("expected app env to be redacted, got %s", stdoutStr)
 	}
-	testkit.Requiref(t, !strings.Contains(stdout.String(), `"content"`), "expected secret mount content to be omitted, got %s", stdout.String())
+	testkit.Requiref(t, !strings.Contains(stdoutStr, `"content"`), "expected secret mount content to be omitted, got %s", stdoutStr)
 }
 
 func TestRunAppDatabaseSwitchoverUsesDatabaseEndpoint(t *testing.T) {
@@ -787,14 +636,10 @@ func TestRunAppDatabaseSwitchoverUsesDatabaseEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "switchover", "demo", "runtime-b", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "db", "switchover", "demo", "runtime-b", "--wait=false")
 	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_b", "expected target_runtime_id runtime_b, got %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_b"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_b")
 }
 
 func TestRunProjectEditPatchesMetadata(t *testing.T) {
@@ -814,14 +659,10 @@ func TestRunProjectEditPatchesMetadata(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "edit", "demo", "--name", "demo-v2", "--description", "new description", "--default-runtime-id", "runtime_vps"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "project", "edit", "demo", "--name", "demo-v2", "--description", "new description", "--default-runtime-id", "runtime_vps")
 	testkit.Requiref(t, !(gotBody["name"] != "demo-v2" || gotBody["description"] != "new description" || gotBody["default_runtime_id"] != "runtime_vps"), "unexpected project patch body %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"project=demo-v2", "tenant=Acme", "description=new description"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "project=demo-v2", "tenant=Acme", "description=new description")
 }
 
 func TestRunProjectMoveQueuesEligibleApps(t *testing.T) {
@@ -882,19 +723,15 @@ func TestRunProjectMoveQueuesEligibleApps(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "move", "demo", "--to", "runtime-b", "--skip-blocked"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "project", "move", "demo", "--to", "runtime-b", "--skip-blocked")
 	testkit.Requiref(t, len(migrateBodies) == 3, "expected three migrate requests, got %d", len(migrateBodies))
 	testkit.Requiref(t, len(serviceMigrateBodies) == 1, "expected one service migrate request, got %d", len(serviceMigrateBodies))
 	testkit.Requiref(t, serviceMigrateBodies[0]["target_runtime_id"] == "runtime_b", "expected service target_runtime_id runtime_b, got %+v", serviceMigrateBodies[0])
 	for _, body := range migrateBodies {
 		testkit.Requiref(t, body["target_runtime_id"] == "runtime_b", "expected target_runtime_id runtime_b, got %+v", body)
 	}
-	out := stdout.String()
-	for _, want := range []string{"project=demo", "target_runtime_id=runtime_b", "candidate_apps=3", "candidate_services=2", "updated_services=1", "queued_operations=5", "skipped_apps=1", "skipped_app=data", "blocked by persistent storage"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "project=demo", "target_runtime_id=runtime_b", "candidate_apps=3", "candidate_services=2", "updated_services=1", "queued_operations=5", "skipped_apps=1", "skipped_app=data", "blocked by persistent storage")
 }
 
 func TestRunProjectMoveBlocksOnServicePreflightBeforeMutations(t *testing.T) {
@@ -1041,16 +878,14 @@ func TestRunAppMoveProjectRequestsAtomicProjectMove(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "move-project", "dataocean", "--to", "dataocean", "--create-project", "--confirm", "-o", "json"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "move-project", "dataocean", "--to", "dataocean", "--create-project", "--confirm", "-o", "json")
 	testkit.Requiref(t, moveBody["target_project_name"] == "dataocean", "expected target_project_name dataocean, got %+v", moveBody)
 	testkit.Requiref(t, moveBody["create_project"] == true, "expected create_project true, got %+v", moveBody)
 	testkit.Requiref(t, moveBody["include_owned_services"] == true, "expected include_owned_services true, got %+v", moveBody)
 	if _, ok := moveBody["dry_run"]; ok {
 		t.Fatalf("expected write request to omit dry_run, got %+v", moveBody)
 	}
-	testkit.Requiref(t, strings.Contains(stdout.String(), `"project_id": "project_dataocean"`), "expected moved project in JSON output, got %s", stdout.String())
+	testkit.Requiref(t, strings.Contains(stdoutStr, `"project_id": "project_dataocean"`), "expected moved project in JSON output, got %s", stdoutStr)
 }
 
 func TestRunDeployGitHubSubcommandNormalizesOwnerRepo(t *testing.T) {
@@ -1071,13 +906,11 @@ func TestRunDeployGitHubSubcommandNormalizesOwnerRepo(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "github", "example/demo", "--branch", "main", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "deploy", "github", "example/demo", "--branch", "main", "--wait=false")
 	testkit.Requiref(t, gotRequest.RepoURL == "https://github.com/example/demo", "expected normalized repo url, got %q", gotRequest.RepoURL)
 	testkit.Requiref(t, gotRequest.Branch == "main", "expected branch main, got %q", gotRequest.Branch)
 	testkit.Requiref(t, gotRequest.Name == "demo", "expected default app name demo, got %q", gotRequest.Name)
-	testkit.Equal(t, stdout.String(), "outcome=accepted\napp_id=app_123\noperation_id=op_123\n", "unexpected stdout")
+	testkit.Equal(t, stdoutStr, "outcome=accepted\napp_id=app_123\noperation_id=op_123\n", "unexpected stdout")
 }
 
 func TestRunDeployGitHubWaitDoesNotClaimSuccessForUnreadyRuntime(t *testing.T) {
@@ -1193,12 +1026,8 @@ func TestRunDeployGitHubWaitDoesNotClaimSuccessForUnreadyRuntime(t *testing.T) {
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "github", "example/demo"}, &stdout, &stderr)
 	testkit.Requiref(t, ExitCodeForError(err) == ExitCodeIndeterminate, "unready runtime counted as success: %v", err)
 	out := stdout.String()
-	for _, want := range []string{"outcome=unknown"} {
-		testkit.Requiref(t, strings.Contains(out, want), "missing %q in %q", want, out)
-	}
-	for _, private := range []string{"registry.example.com", "node_name", "latest_pod_group", "runtime-image-missing"} {
-		testkit.Requiref(t, !strings.Contains(out, private), "deploy result leaked diagnostic %q", private)
-	}
+	testkit.ContainsAll(t, out, "outcome=unknown")
+	testkit.NotContainsAny(t, out, "registry.example.com", "node_name", "latest_pod_group", "runtime-image-missing")
 }
 
 func TestRunAppCreateStagesGitHubSource(t *testing.T) {
@@ -1219,18 +1048,14 @@ func TestRunAppCreateStagesGitHubSource(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "create", "demo", "--github", "example/demo", "--branch", "main", "--build", "buildpacks", "--port", "8080"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "create", "demo", "--github", "example/demo", "--branch", "main", "--build", "buildpacks", "--port", "8080")
 	testkit.Requiref(t, !(gotRequest.Name != "demo" || gotRequest.TenantID != "tenant_123" || gotRequest.ProjectID != ""), "unexpected create request %+v", gotRequest)
 	if gotRequest.Source == nil || gotRequest.Source.Type != model.AppSourceTypeGitHubPublic || gotRequest.Source.RepoURL != "example/demo" || gotRequest.Source.RepoBranch != "main" {
 		t.Fatalf("unexpected staged source %+v", gotRequest.Source)
 	}
 	testkit.Requiref(t, gotRequest.Spec.Ports[0] == 8080, "expected service port 8080, got %+v", gotRequest.Spec.Ports)
-	out := stdout.String()
-	for _, want := range []string{"app=demo", "phase=importing", "source=github-public", "next_step=fugue app build demo"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app=demo", "phase=importing", "source=github-public", "next_step=fugue app build demo")
 }
 
 func TestRunAppScaleByNameUsesSemanticCommand(t *testing.T) {
@@ -1249,11 +1074,9 @@ func TestRunAppScaleByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "scale", "demo", "--replicas", "3", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "scale", "demo", "--replicas", "3", "--wait=false")
 	testkit.Requiref(t, gotScaleBody["replicas"] == float64(3), "expected replicas=3, got %#v", gotScaleBody["replicas"])
-	output := stdout.String()
+	output := stdoutStr
 	testkit.Requiref(t, strings.Contains(output, "app=demo"), "expected stdout to contain app name, got %q", output)
 	testkit.Requiref(t, strings.Contains(output, "operation_id=op_123"), "expected stdout to contain operation id, got %q", output)
 }
@@ -1308,28 +1131,20 @@ func TestRunAppSourceBindGitHubUsesRepairEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "source", "bind-github", "demo", "example/demo", "--branch", "main"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "source", "bind-github", "demo", "example/demo", "--branch", "main")
 	testkit.Require(t, gotRequest.OriginSource != nil, "expected origin_source patch payload")
-	if got := gotRequest.OriginSource.Type; got != model.AppSourceTypeGitHubPublic {
-		t.Fatalf("expected origin source type %q, got %q", model.AppSourceTypeGitHubPublic, got)
-	}
+	testkit.Equal(t, gotRequest.OriginSource.Type, model.AppSourceTypeGitHubPublic)
 	testkit.Equal(t, gotRequest.OriginSource.RepoURL, "https://github.com/example/demo", "expected origin repo url to be normalized, got")
 	testkit.Equal(t, gotRequest.OriginSource.RepoBranch, "main", "expected origin branch main, got")
-	if got := gotRequest.OriginSource.BuildStrategy; got != model.AppBuildStrategyDockerfile {
-		t.Fatalf("expected build strategy to be preserved, got %q", got)
-	}
+	testkit.Equal(t, gotRequest.OriginSource.BuildStrategy, model.AppBuildStrategyDockerfile)
 	testkit.Equal(t, gotRequest.OriginSource.DockerfilePath, "Dockerfile", "expected dockerfile path to be preserved, got")
 	testkit.Equal(t, gotRequest.OriginSource.BuildContextDir, ".", "expected build context to be preserved, got")
 	testkit.Equal(t, gotRequest.OriginSource.ImageNameSuffix, "gateway", "expected image name suffix to be preserved, got")
 	testkit.Equal(t, gotRequest.OriginSource.ComposeService, "gateway", "expected compose service to be preserved, got")
 	testkit.Requiref(t, !(len(gotRequest.OriginSource.ComposeDependsOn) != 1 || gotRequest.OriginSource.ComposeDependsOn[0] != "runtime"), "expected compose dependencies to be preserved, got %+v", gotRequest.OriginSource.ComposeDependsOn)
 	testkit.Equal(t, gotRequest.OriginSource.UploadID, "", "expected bind-github request to avoid stale upload ownership fields, got upload_id")
-	out := stdout.String()
-	for _, want := range []string{"app=demo", "origin_source_type=github-public", "origin_source_ref=https://github.com/example/demo"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app=demo", "origin_source_type=github-public", "origin_source_ref=https://github.com/example/demo")
 }
 
 func TestRunAppContinuityAuditByNameUsesExplicitCommand(t *testing.T) {
@@ -1349,13 +1164,8 @@ func TestRunAppContinuityAuditByNameUsesExplicitCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "failover", "status", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "classification=ready", "summary=eligible for live transfer", "runtime_type=managed-shared", "backup_readiness=disabled"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "failover", "status", "demo")
+	testkit.ContainsAll(t, out, "app_id=app_123", "classification=ready", "summary=eligible for live transfer", "runtime_type=managed-shared", "backup_readiness=disabled")
 }
 
 func TestRunAppContinuityEnableUsesSemanticCommand(t *testing.T) {
@@ -1376,16 +1186,12 @@ func TestRunAppContinuityEnableUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "failover", "policy", "set", "demo", "--app-to", "runtime-b", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "failover", "policy", "set", "demo", "--app-to", "runtime-b", "--wait=false")
 	if gotBody.AppFailover == nil || gotBody.AppFailover.TargetRuntimeID != "runtime_b" || !gotBody.AppFailover.Enabled {
 		t.Fatalf("unexpected app failover request %+v", gotBody.AppFailover)
 	}
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "app_failover_enabled=true", "app_failover_target_runtime_id=runtime_b"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "app_failover_enabled=true", "app_failover_target_runtime_id=runtime_b")
 }
 
 func TestRunAppContinuityEnableZeroDowntimeSafe(t *testing.T) {
@@ -1404,19 +1210,15 @@ func TestRunAppContinuityEnableZeroDowntimeSafe(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "set", "demo", "--zero-downtime", "safe", "--initial-canary-weight", "2", "--min-observation-seconds", "90", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "set", "demo", "--zero-downtime", "safe", "--initial-canary-weight", "2", "--min-observation-seconds", "90", "--wait=false")
 	if gotBody.ZeroDowntime == nil || !gotBody.ZeroDowntime.Enabled || gotBody.ZeroDowntime.Mode != model.AppZeroDowntimeModeSafe || gotBody.ZeroDowntime.Strategy != model.AppZeroDowntimeStrategyStableCandidate {
 		t.Fatalf("unexpected zero downtime request %+v", gotBody.ZeroDowntime)
 	}
 	if gotBody.ZeroDowntime.Canary == nil || gotBody.ZeroDowntime.Canary.InitialWeight != 2 || gotBody.ZeroDowntime.Canary.MinObservationSeconds != 90 {
 		t.Fatalf("unexpected canary request %+v", gotBody.ZeroDowntime.Canary)
 	}
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "zero_downtime_enabled=true", "zero_downtime_mode=safe", "zero_downtime_strategy=stable_candidate", "zero_downtime_initial_weight=2"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "zero_downtime_enabled=true", "zero_downtime_mode=safe", "zero_downtime_strategy=stable_candidate", "zero_downtime_initial_weight=2")
 }
 
 func TestRunAppContinuityDisableZeroDowntimeOnly(t *testing.T) {
@@ -1435,16 +1237,14 @@ func TestRunAppContinuityDisableZeroDowntimeOnly(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "clear", "demo", "--zero-downtime", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "clear", "demo", "--zero-downtime", "--wait=false")
 	if gotBody.ZeroDowntime == nil || gotBody.ZeroDowntime.Enabled {
 		t.Fatalf("expected zero downtime disable request, got %+v", gotBody.ZeroDowntime)
 	}
 	if gotBody.AppFailover != nil || gotBody.DatabaseFailover != nil {
 		t.Fatalf("expected zero downtime-only disable, got app=%+v db=%+v", gotBody.AppFailover, gotBody.DatabaseFailover)
 	}
-	testkit.Requiref(t, strings.Contains(stdout.String(), "zero_downtime_enabled=false"), "expected zero downtime disabled output, got %q", stdout.String())
+	testkit.Requiref(t, strings.Contains(stdoutStr, "zero_downtime_enabled=false"), "expected zero downtime disabled output, got %q", stdoutStr)
 }
 
 func TestRunAppContinuityShowZeroDowntime(t *testing.T) {
@@ -1460,12 +1260,8 @@ func TestRunAppContinuityShowZeroDowntime(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "show", "demo"}, &stdout, &stderr))
-	for _, want := range []string{"app_id=app_123", "zero_downtime_enabled=true", "zero_downtime_mode=safe", "zero_downtime_strategy=stable_candidate"} {
-		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
-	}
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "show", "demo")
+	testkit.ContainsAll(t, stdoutStr, "app_id=app_123", "zero_downtime_enabled=true", "zero_downtime_mode=safe", "zero_downtime_strategy=stable_candidate")
 }
 
 func TestRunAppContinuityShowReportsServiceDefaultZeroDowntime(t *testing.T) {
@@ -1481,12 +1277,8 @@ func TestRunAppContinuityShowReportsServiceDefaultZeroDowntime(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "show", "demo"}, &stdout, &stderr))
-	for _, want := range []string{"zero_downtime_enabled=true", "zero_downtime_configured=false", "zero_downtime_effective=true", "zero_downtime_source=service-default", "zero_downtime_mode=service_default"} {
-		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
-	}
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "show", "demo")
+	testkit.ContainsAll(t, stdoutStr, "zero_downtime_enabled=true", "zero_downtime_configured=false", "zero_downtime_effective=true", "zero_downtime_source=service-default", "zero_downtime_mode=service_default")
 }
 
 func TestRunAppFailoverPolicyClearJSONRedactsOperationDesiredSpec(t *testing.T) {
@@ -1503,13 +1295,8 @@ func TestRunAppFailoverPolicyClearJSONRedactsOperationDesiredSpec(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "failover", "policy", "clear", "demo", "--db", "--wait=false"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, leaked := range []string{"raw-secret", "postgres-secret", "restart-secret"} {
-		testkit.Requiref(t, !strings.Contains(out, leaked), "expected JSON output to redact %q, got %s", leaked, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "--json", "app", "failover", "policy", "clear", "demo", "--db", "--wait=false")
+	testkit.NotContainsAny(t, out, "raw-secret", "postgres-secret", "restart-secret")
 	testkit.Requiref(t, strings.Contains(out, redactedSecretValue), "expected JSON output to contain redacted marker, got %s", out)
 }
 
@@ -1531,16 +1318,12 @@ func TestRunAppFailoverConfigureUsesNewSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "failover", "policy", "set", "demo", "--app-to", "runtime-b", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "failover", "policy", "set", "demo", "--app-to", "runtime-b", "--wait=false")
 	if gotBody.AppFailover == nil || gotBody.AppFailover.TargetRuntimeID != "runtime_b" || !gotBody.AppFailover.Enabled {
 		t.Fatalf("unexpected app failover request %+v", gotBody.AppFailover)
 	}
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "app_failover_enabled=true", "app_failover_target_runtime_id=runtime_b"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "app_failover_enabled=true", "app_failover_target_runtime_id=runtime_b")
 }
 
 func TestRunDeployInspectLocalUsesUploadInspectEndpoint(t *testing.T) {
@@ -1599,15 +1382,11 @@ func TestRunDeployInspectLocalUsesUploadInspectEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "inspect", workDir}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "deploy", "inspect", workDir)
 	testkit.Requiref(t, gotRequest.Name == "demo-stack", "expected request name demo-stack, got %+v", gotRequest)
 	testkit.Require(t, len(archiveBytes) != 0, "expected archive bytes to be uploaded")
-	out := stdout.String()
-	for _, want := range []string{"mode=inspect", "source=upload", "topology=compose_stack", "primary_service=web", "[services]", "BINDINGS", "[persistent_storage_seed_files]", "/workspace/config.yaml", "[warnings]", "[inference_report]"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "mode=inspect", "source=upload", "topology=compose_stack", "primary_service=web", "[services]", "BINDINGS", "[persistent_storage_seed_files]", "/workspace/config.yaml", "[warnings]", "[inference_report]")
 }
 
 func TestRunDeployInspectGitHubOwnerRepoUsesParentFlags(t *testing.T) {
@@ -1643,14 +1422,10 @@ func TestRunDeployInspectGitHubOwnerRepoUsesParentFlags(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "inspect", "example/demo", "--branch", "main", "--private", "--repo-token", "secret"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "deploy", "inspect", "example/demo", "--branch", "main", "--private", "--repo-token", "secret")
 	testkit.Requiref(t, !(gotRequest.RepoURL != "https://github.com/example/demo" || gotRequest.Branch != "main" || gotRequest.RepoVisibility != "private" || gotRequest.RepoAuthToken != "secret"), "unexpected inspect github request %+v", gotRequest)
-	out := stdout.String()
-	for _, want := range []string{"source=github", "repo_url=https://github.com/example/demo", "topology=fugue_manifest", "topology_path=fugue.yaml", "domain_count=1", "entrypoint_count=1", "route_count=1", "[domains]", "prod.example.com", "[entrypoints]", "/api"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "source=github", "repo_url=https://github.com/example/demo", "topology=fugue_manifest", "topology_path=fugue.yaml", "domain_count=1", "entrypoint_count=1", "route_count=1", "[domains]", "prod.example.com", "[entrypoints]", "/api")
 }
 
 func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
@@ -1681,26 +1456,16 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "github", "example/demo", "--idempotency-key", "import-123", "--seed-file", "web:/workspace/seed.sql=" + seedPath, "--service-env-file", "gateway=" + gatewayEnvPath, "--service-env-file", "runtime=" + runtimeEnvPath, "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "deploy", "github", "example/demo", "--idempotency-key", "import-123", "--seed-file", "web:/workspace/seed.sql="+seedPath, "--service-env-file", "gateway="+gatewayEnvPath, "--service-env-file", "runtime="+runtimeEnvPath, "--wait=false")
 	testkit.Requiref(t, gotRequest.IdempotencyKey == "import-123", "expected idempotency key import-123, got %+v", gotRequest)
 	testkit.Requiref(t, len(gotRequest.PersistentStorageSeedFiles) == 1, "expected one seed file override, got %+v", gotRequest.PersistentStorageSeedFiles)
 	testkit.Requiref(t, !(gotRequest.PersistentStorageSeedFiles[0].Service != "web" || gotRequest.PersistentStorageSeedFiles[0].Path != "/workspace/seed.sql"), "unexpected seed file override %+v", gotRequest.PersistentStorageSeedFiles[0])
 	testkit.Requiref(t, gotRequest.PersistentStorageSeedFiles[0].SeedContent == "create table demo();\n", "unexpected seed content %+v", gotRequest.PersistentStorageSeedFiles[0])
-	if got := gotRequest.ServiceEnv["gateway"]["GATEWAY_ONLY"]; got != "1" {
-		t.Fatalf("expected gateway service env override, got %+v", gotRequest.ServiceEnv)
-	}
-	if got := gotRequest.ServiceEnv["gateway"]["SHARED_MODE"]; got != "gateway" {
-		t.Fatalf("expected gateway shared mode override, got %+v", gotRequest.ServiceEnv)
-	}
-	if got := gotRequest.ServiceEnv["runtime"]["RUNTIME_ONLY"]; got != "1" {
-		t.Fatalf("expected runtime service env override, got %+v", gotRequest.ServiceEnv)
-	}
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "idempotency_key=import-123", "idempotency_status=completed", "idempotency_replayed=true"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	testkit.Equal(t, gotRequest.ServiceEnv["gateway"]["GATEWAY_ONLY"], "1")
+	testkit.Equal(t, gotRequest.ServiceEnv["gateway"]["SHARED_MODE"], "gateway")
+	testkit.Equal(t, gotRequest.ServiceEnv["runtime"]["RUNTIME_ONLY"], "1")
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "idempotency_key=import-123", "idempotency_status=completed", "idempotency_replayed=true")
 }
 
 func TestRunServicePostgresCreateUsesTypedCommand(t *testing.T) {
@@ -1722,17 +1487,13 @@ func TestRunServicePostgresCreateUsesTypedCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "create", "app-db", "--runtime", "shared", "--database", "app", "--user", "app", "--password", "secret"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "service", "postgres", "create", "app-db", "--runtime", "shared", "--database", "app", "--user", "app", "--password", "secret")
 	testkit.Requiref(t, !(gotRequest.Name != "app-db" || gotRequest.ProjectID != "project_default"), "unexpected create request %+v", gotRequest)
 	if gotRequest.Spec.Postgres == nil || gotRequest.Spec.Postgres.RuntimeID != "runtime_managed_shared" {
 		t.Fatalf("expected postgres runtime runtime_managed_shared, got %+v", gotRequest.Spec.Postgres)
 	}
-	out := stdout.String()
-	for _, want := range []string{"service=app-db", "project=default", "type=postgres", "runtime=shared"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "service=app-db", "project=default", "type=postgres", "runtime=shared")
 }
 
 func TestRunProjectOverviewUsesConsoleEndpoints(t *testing.T) {
@@ -1763,13 +1524,8 @@ func TestRunProjectOverviewUsesConsoleEndpoints(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "overview", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"project=demo", "lifecycle=live", "[service_status]", "[apps]", "[operations]", "[cluster_nodes]", "[services]", "[domains]", "[databases]"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "project", "overview", "demo")
+	testkit.ContainsAll(t, out, "project=demo", "lifecycle=live", "[service_status]", "[apps]", "[operations]", "[cluster_nodes]", "[services]", "[domains]", "[databases]")
 }
 
 func TestRunProjectDeleteWaitTracksFinalRemoval(t *testing.T) {
@@ -1803,13 +1559,8 @@ func TestRunProjectDeleteWaitTracksFinalRemoval(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "delete", "demo", "--wait", "--interval", "1ms"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"delete_requested=true", "queued_operations=1", "remaining_apps=1", "[delete_operations]", "final_state=deleted"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "project", "delete", "demo", "--wait", "--interval", "1ms")
+	testkit.ContainsAll(t, out, "delete_requested=true", "queued_operations=1", "remaining_apps=1", "[delete_operations]", "final_state=deleted")
 }
 
 func TestRunProjectVerifyChecksPublicRoutes(t *testing.T) {
@@ -1840,13 +1591,8 @@ func TestRunProjectVerifyChecksPublicRoutes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "verify", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"checks=1", "passed=1", "SERVICE", "web", "/healthz", "200"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "project", "verify", "demo")
+	testkit.ContainsAll(t, out, "checks=1", "passed=1", "SERVICE", "web", "/healthz", "200")
 }
 
 func TestRunRuntimeAttachUsesSaferInstructions(t *testing.T) {
@@ -1862,13 +1608,8 @@ func TestRunRuntimeAttachUsesSaferInstructions(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "runtime", "enroll", "create", "edge-a"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"secret=super-secret-token", "export_token=export FUGUE_ENROLL_TOKEN=<paste-secret-above>", "join_command=curl -fsSL " + server.URL + "/install/join-cluster.sh | sudo bash"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "runtime", "enroll", "create", "edge-a")
+	testkit.ContainsAll(t, out, "secret=super-secret-token", "export_token=export FUGUE_ENROLL_TOKEN=<paste-secret-above>", "join_command=curl -fsSL "+server.URL+"/install/join-cluster.sh | sudo bash")
 	testkit.Requiref(t, !strings.Contains(out, "FUGUE_ENROLL_TOKEN=super-secret-token"), "expected attach instructions to avoid embedding the real secret, got %q", out)
 }
 
@@ -1891,15 +1632,11 @@ func TestRunRuntimeOfferSetPublishesOffer(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "runtime", "offer", "set", "edge-a", "--cpu", "2000", "--memory", "4096", "--storage", "50", "--monthly-usd", "19.99", "--free-storage"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "runtime", "offer", "set", "edge-a", "--cpu", "2000", "--memory", "4096", "--storage", "50", "--monthly-usd", "19.99", "--free-storage")
 	testkit.Requiref(t, !(gotRequest.ReferenceBundle.CPUMilliCores != 2000 || gotRequest.ReferenceBundle.MemoryMebibytes != 4096 || gotRequest.ReferenceBundle.StorageGibibytes != 50), "unexpected reference bundle %+v", gotRequest.ReferenceBundle)
 	testkit.Requiref(t, !(gotRequest.ReferenceMonthlyPriceMicroCents != 19_990_000 || !gotRequest.FreeStorage), "unexpected offer request %+v", gotRequest)
-	out := stdout.String()
-	for _, want := range []string{"runtime=edge-a", "tenant=Acme", "published=true", "reference_monthly_price=USD 19.99", "free_storage=true"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "runtime=edge-a", "tenant=Acme", "published=true", "reference_monthly_price=USD 19.99", "free_storage=true")
 }
 
 func TestRunRuntimeDeleteUsesSemanticCommand(t *testing.T) {
@@ -1919,13 +1656,8 @@ func TestRunRuntimeDeleteUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "runtime", "delete", "edge-a"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"runtime=edge-a", "tenant=Acme", "deleted=true"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "runtime", "delete", "edge-a")
+	testkit.ContainsAll(t, out, "runtime=edge-a", "tenant=Acme", "deleted=true")
 }
 
 func TestRunAppOverviewAggregatesRelatedState(t *testing.T) {
@@ -1962,13 +1694,8 @@ func TestRunAppOverviewAggregatesRelatedState(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"app=demo", "project=demo", "runtime=shared", "domains", "www.example.com", "services", "postgres", "images", "versions=1", "image_tracking", "ghcr.io/acme/demo:main", "last_event=poll", "sync_now=fugue app image tracking sync 'demo'", "pods", "demo-8c9f6d74f7", "operations", "op_123"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "overview", "demo")
+	testkit.ContainsAll(t, out, "app=demo", "project=demo", "runtime=shared", "domains", "www.example.com", "services", "postgres", "images", "versions=1", "image_tracking", "ghcr.io/acme/demo:main", "last_event=poll", "sync_now=fugue app image tracking sync 'demo'", "pods", "demo-8c9f6d74f7", "operations", "op_123")
 }
 
 func TestRunAppBuildLogsShowsArtifactStages(t *testing.T) {
@@ -2047,13 +1774,8 @@ func TestRunAppBuildLogsShowsArtifactStages(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"summary=import build completed", "service=runtime", "managed_image_ref=registry.example.com/demo-managed:sha256", "runtime_image_ref=registry.example.com/demo-runtime:sha256", "registry_image_status=available", "deploy_operation_id=op_deploy", "deploy_status=completed", "stages", "build", "push", "publish", "deploy", "runtime", "1/1 pods ready"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo")
+	testkit.ContainsAll(t, out, "summary=import build completed", "service=runtime", "managed_image_ref=registry.example.com/demo-managed:sha256", "runtime_image_ref=registry.example.com/demo-runtime:sha256", "registry_image_status=available", "deploy_operation_id=op_deploy", "deploy_status=completed", "stages", "build", "push", "publish", "deploy", "runtime", "1/1 pods ready")
 }
 
 func TestRunAppBuildLogsFallsBackToArtifactContextWhenJobNameMissing(t *testing.T) {
@@ -2132,13 +1854,8 @@ func TestRunAppBuildLogsFallsBackToArtifactContextWhenJobNameMissing(t *testing.
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"job_name=\n", `summary=build op_import queued deploy op_deploy, but managed image "registry.example.com/demo-managed:sha256" is missing from registry inventory`, "build_message=import build completed", "latest_pod_group=ReplicaSet/demo-9f8d7c6b5", "pod_issue=pod demo-9f8d7c6b5-abc12 container demo ErrImagePull: manifest unknown"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo")
+	testkit.ContainsAll(t, out, "job_name=\n", `summary=build op_import queued deploy op_deploy, but managed image "registry.example.com/demo-managed:sha256" is missing from registry inventory`, "build_message=import build completed", "latest_pod_group=ReplicaSet/demo-9f8d7c6b5", "pod_issue=pod demo-9f8d7c6b5-abc12 container demo ErrImagePull: manifest unknown")
 }
 
 func TestRunAppBuildLogsShowsBuilderAndRegistryLifecycleEvidence(t *testing.T) {
@@ -2241,28 +1958,8 @@ func TestRunAppBuildLogsShowsBuilderAndRegistryLifecycleEvidence(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{
-		"builder_namespace=fugue-system",
-		"builder_pods=build-demo-abc-xyz12",
-		"builder_nodes=gcp2",
-		"builder_containers=builder",
-		"builder_job_state=completed",
-		"registry_lifecycle_state=deleted-after-publish",
-		`summary=managed image "registry.example.com/fugue-apps/demo-managed:git-abc123" was published earlier and later deleted from registry inventory`,
-		"controller_pod=fugue-fugue-controller-abc",
-		"registry_pod=fugue-fugue-registry-abc",
-		"builder_job_evidence=2026-04-02T00:00:10Z builder job start kind=dockerfile name=build-demo-abc namespace=fugue-system image=registry.example.com/fugue-apps/demo-managed:git-abc123 operation=op_import app=app_123 placement=node=gcp2",
-		"controller_evidence=2026-04-02T00:01:02Z operation op_import completed import build; managed_image=registry.example.com/fugue-apps/demo-managed:git-abc123 runtime_image=registry.example.com/demo-runtime:git-abc123 deploy=op_deploy",
-		`registry_publish_evidence=time="2026-04-02T00:01:00Z" level=info msg="PUT /v2/fugue-apps/demo-managed/manifests/git-abc123" http.request.method=PUT http.request.uri="/v2/fugue-apps/demo-managed/manifests/git-abc123"`,
-		`registry_evidence=time="2026-04-02T00:08:03Z" level=info msg="DELETE /v2/fugue-apps/demo-managed/manifests/sha256:deadbeef" http.request.uri="/v2/fugue-apps/demo-managed/manifests/sha256:deadbeef"`,
-		"registry_lifecycle_evidence=audit recorded app.image.delete at 2026-04-02T00:09:00Z",
-	} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo")
+	testkit.ContainsAll(t, out, "builder_namespace=fugue-system", "builder_pods=build-demo-abc-xyz12", "builder_nodes=gcp2", "builder_containers=builder", "builder_job_state=completed", "registry_lifecycle_state=deleted-after-publish", `summary=managed image "registry.example.com/fugue-apps/demo-managed:git-abc123" was published earlier and later deleted from registry inventory`, "controller_pod=fugue-fugue-controller-abc", "registry_pod=fugue-fugue-registry-abc", "builder_job_evidence=2026-04-02T00:00:10Z builder job start kind=dockerfile name=build-demo-abc namespace=fugue-system image=registry.example.com/fugue-apps/demo-managed:git-abc123 operation=op_import app=app_123 placement=node=gcp2", "controller_evidence=2026-04-02T00:01:02Z operation op_import completed import build; managed_image=registry.example.com/fugue-apps/demo-managed:git-abc123 runtime_image=registry.example.com/demo-runtime:git-abc123 deploy=op_deploy", `registry_publish_evidence=time="2026-04-02T00:01:00Z" level=info msg="PUT /v2/fugue-apps/demo-managed/manifests/git-abc123" http.request.method=PUT http.request.uri="/v2/fugue-apps/demo-managed/manifests/git-abc123"`, `registry_evidence=time="2026-04-02T00:08:03Z" level=info msg="DELETE /v2/fugue-apps/demo-managed/manifests/sha256:deadbeef" http.request.uri="/v2/fugue-apps/demo-managed/manifests/sha256:deadbeef"`, "registry_lifecycle_evidence=audit recorded app.image.delete at 2026-04-02T00:09:00Z")
 }
 
 func TestRunAppBuildLogsExplainsWhenPushWasNotObserved(t *testing.T) {
@@ -2357,19 +2054,8 @@ func TestRunAppBuildLogsExplainsWhenPushWasNotObserved(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{
-		"job_name=build-demo-def",
-		"builder_job_state=failed",
-		`summary=builder job failed before any registry manifest PUT was observed for managed image "registry.example.com/fugue-apps/demo-managed:git-def456"`,
-		`builder_job_evidence=2026-04-02T00:00:10Z builder job failed kind=dockerfile name=build-demo-def namespace=fugue-system image=registry.example.com/fugue-apps/demo-managed:git-def456 operation=op_import err=push denied to registry`,
-		"registry_lifecycle_state=push-not-observed",
-	} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo")
+	testkit.ContainsAll(t, out, "job_name=build-demo-def", "builder_job_state=failed", `summary=builder job failed before any registry manifest PUT was observed for managed image "registry.example.com/fugue-apps/demo-managed:git-def456"`, `builder_job_evidence=2026-04-02T00:00:10Z builder job failed kind=dockerfile name=build-demo-def namespace=fugue-system image=registry.example.com/fugue-apps/demo-managed:git-def456 operation=op_import err=push denied to registry`, "registry_lifecycle_state=push-not-observed")
 }
 
 func TestRunAppOverviewDiagnosisExplainsMissingRuntimeImage(t *testing.T) {
@@ -2435,24 +2121,8 @@ func TestRunAppOverviewDiagnosisExplainsMissingRuntimeImage(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{
-		"diagnosis",
-		"category=runtime-image-missing",
-		`summary=build op_import queued deploy op_deploy, but managed image "registry.example.com/demo-managed:sha256" is missing from registry inventory`,
-		"service=runtime",
-		"build_operation_id=op_import",
-		"deploy_operation_id=op_deploy",
-		"registry_image_status=missing",
-		"latest_pod_group=ReplicaSet/demo-9f8d7c6b5",
-		"evidence=registry image status=missing",
-		"evidence=pod demo-9f8d7c6b5-abc12 container demo ErrImagePull: manifest unknown",
-	} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "overview", "demo")
+	testkit.ContainsAll(t, out, "diagnosis", "category=runtime-image-missing", `summary=build op_import queued deploy op_deploy, but managed image "registry.example.com/demo-managed:sha256" is missing from registry inventory`, "service=runtime", "build_operation_id=op_import", "deploy_operation_id=op_deploy", "registry_image_status=missing", "latest_pod_group=ReplicaSet/demo-9f8d7c6b5", "evidence=registry image status=missing", "evidence=pod demo-9f8d7c6b5-abc12 container demo ErrImagePull: manifest unknown")
 }
 
 func TestRunAppOverviewPrefersLatestImportFailureOverRuntimeNoise(t *testing.T) {
@@ -2517,13 +2187,8 @@ func TestRunAppOverviewPrefersLatestImportFailureOverRuntimeNoise(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"diagnosis", "category=import-failed", "summary=push denied to registry", "build_operation_id=op_import_failed"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "overview", "demo")
+	testkit.ContainsAll(t, out, "diagnosis", "category=import-failed", "summary=push denied to registry", "build_operation_id=op_import_failed")
 	testkit.Requiref(t, !strings.Contains(out, "old runtime noise"), "expected overview to suppress stale runtime diagnosis noise, got %q", out)
 }
 
@@ -2605,17 +2270,11 @@ func TestRunOperationListTextDefaultsToTwentyRows(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "ls"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"op_25", "op_06"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
-	for _, unwanted := range []string{"op_05", "op_01"} {
-		testkit.Requiref(t, !strings.Contains(out, unwanted), "expected stdout to omit %q under default limit, got %q", unwanted, out)
-	}
-	testkit.Requiref(t, stderr.String() == "", "expected no stderr when the limit is pushed to the server, got %q", stderr.String())
+	stdoutStr, stderrStr := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "operation", "ls")
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "op_25", "op_06")
+	testkit.NotContainsAny(t, out, "op_05", "op_01")
+	testkit.Requiref(t, stderrStr == "", "expected no stderr when the limit is pushed to the server, got %q", stderrStr)
 }
 
 func TestRunAppFailoverRunByNameExecutesFailover(t *testing.T) {
@@ -2636,14 +2295,10 @@ func TestRunAppFailoverRunByNameExecutesFailover(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "failover", "run", "demo", "--to", "runtime_b", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "failover", "run", "demo", "--to", "runtime_b", "--wait=false")
 	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_b", "expected target_runtime_id runtime_b, got %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"app=demo", "operation_id=op_123"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app=demo", "operation_id=op_123")
 }
 
 func TestRunAppDeployShortcutUsesSemanticCommand(t *testing.T) {
@@ -2660,13 +2315,8 @@ func TestRunAppDeployShortcutUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "deploy", "demo", "--wait=false"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"app=demo", "operation_id=op_123"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "deploy", "demo", "--wait=false")
+	testkit.ContainsAll(t, out, "app=demo", "operation_id=op_123")
 }
 
 func TestRunAppRebuildCanClearFiles(t *testing.T) {
@@ -2685,14 +2335,10 @@ func TestRunAppRebuildCanClearFiles(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "build", "demo", "--clear-files", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "build", "demo", "--clear-files", "--wait=false")
 	testkit.Requiref(t, gotBody.ClearFiles, "expected clear_files request flag, got %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "source_type=github-public"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "source_type=github-public")
 }
 
 func TestRunAppBuildWaitFollowsLinkedDeployOperation(t *testing.T) {
@@ -2744,15 +2390,11 @@ func TestRunEnvSetByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "env", "set", "demo", "FOO=bar", "DEBUG=1", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "env", "set", "demo", "FOO=bar", "DEBUG=1", "--wait=false")
 	testkit.Requiref(t, !(gotBody.Set["FOO"] != "bar" || gotBody.Set["DEBUG"] != "1"), "unexpected env set body %+v", gotBody.Set)
 	testkit.Requiref(t, len(gotBody.Delete) == 0, "expected no delete keys, got %+v", gotBody.Delete)
-	out := stdout.String()
-	for _, want := range []string{"app=demo", "app_id=app_123", "operation_id=op_123", "DEBUG", "FOO", "1", "bar"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app=demo", "app_id=app_123", "operation_id=op_123", "DEBUG", "FOO", "1", "bar")
 }
 
 func TestRunEnvListTextShowsSources(t *testing.T) {
@@ -2768,13 +2410,8 @@ func TestRunEnvListTextShowsSources(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "env", "ls", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"app=demo", "env_count=2", "KEY", "VALUE", "SOURCE", "REF", "DB_HOST", "app", "spec.env", "binding", "postgres"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "env", "ls", "demo")
+	testkit.ContainsAll(t, out, "app=demo", "env_count=2", "KEY", "VALUE", "SOURCE", "REF", "DB_HOST", "app", "spec.env", "binding", "postgres")
 }
 
 func TestRunAppDatabaseQueryByNameUsesSemanticCommand(t *testing.T) {
@@ -2796,15 +2433,11 @@ func TestRunAppDatabaseQueryByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "query", "demo", "--sql", "select status from gateway_request_logs limit 1"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "db", "query", "demo", "--sql", "select status from gateway_request_logs limit 1")
 	testkit.Requiref(t, gotBody.SQL == "select status from gateway_request_logs limit 1", "unexpected sql body %+v", gotBody)
 	testkit.Requiref(t, !(gotBody.MaxRows != 100 || gotBody.TimeoutMS <= 0), "expected default max_rows/timeout_ms, got %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"database=demo", "host=db.internal", "read_only=true", "status", "ok"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "database=demo", "host=db.internal", "read_only=true", "status", "ok")
 }
 
 func TestRunAppLogsQueryBuildsStructuredSQL(t *testing.T) {
@@ -2826,17 +2459,11 @@ func TestRunAppLogsQueryBuildsStructuredSQL(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "table", "demo", "--table", "gateway_request_logs", "--since", "2026-04-15T00:00:00Z", "--until", "2026-04-15T02:00:00Z", "--match", "status=500", "--contains", "path=/admin", "--column", "created_at", "--column", "status", "--limit", "50"}, &stdout, &stderr))
-	for _, want := range []string{`from "gateway_request_logs"`, `"created_at" >= '2026-04-15T00:00:00Z'::timestamptz`, `"created_at" <= '2026-04-15T02:00:00Z'::timestamptz`, `"status" = '500'`, `"path"::text ILIKE '%/admin%'`, `order by "created_at" DESC limit 50`} {
-		testkit.Requiref(t, strings.Contains(gotBody.SQL, want), "expected generated SQL to contain %q, got %q", want, gotBody.SQL)
-	}
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "table", "demo", "--table", "gateway_request_logs", "--since", "2026-04-15T00:00:00Z", "--until", "2026-04-15T02:00:00Z", "--match", "status=500", "--contains", "path=/admin", "--column", "created_at", "--column", "status", "--limit", "50")
+	testkit.ContainsAll(t, gotBody.SQL, `from "gateway_request_logs"`, `"created_at" >= '2026-04-15T00:00:00Z'::timestamptz`, `"created_at" <= '2026-04-15T02:00:00Z'::timestamptz`, `"status" = '500'`, `"path"::text ILIKE '%/admin%'`, `order by "created_at" DESC limit 50`)
 	testkit.Requiref(t, !(gotBody.MaxRows != 50 || gotBody.TimeoutMS <= 0), "expected limit/timeout to be forwarded, got %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"database=demo", "row_count=1", "created_at", "500"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "database=demo", "row_count=1", "created_at", "500")
 }
 
 func TestRunAppLogsPodsShowsRolloutGroups(t *testing.T) {
@@ -2852,13 +2479,8 @@ func TestRunAppLogsPodsShowsRolloutGroups(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "pods", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"component=app", "group_count=2", "owner=ReplicaSet/demo-8c9f6d74f7", "revision=13", "demo-8c9f6d74f7-abc12", "owner=ReplicaSet/demo-7b7d9f8c5d", "revision=12"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "pods", "demo")
+	testkit.ContainsAll(t, out, "component=app", "group_count=2", "owner=ReplicaSet/demo-8c9f6d74f7", "revision=13", "demo-8c9f6d74f7-abc12", "owner=ReplicaSet/demo-7b7d9f8c5d", "revision=12")
 }
 
 func TestRunAppRequestUsesEnvHeaderAndQueryFlags(t *testing.T) {
@@ -2913,14 +2535,10 @@ func TestRunDomainAddByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "domain", "add", "demo", "www.example.com"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "domain", "add", "demo", "www.example.com")
 	testkit.Requiref(t, gotBody["hostname"] == "www.example.com", "expected hostname www.example.com, got %+v", gotBody)
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "hostname=www.example.com", "route_target=target.example.net", "available=true"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "hostname=www.example.com", "route_target=target.example.net", "available=true")
 }
 
 func TestRunFilesWriteByNameUsesSemanticCommand(t *testing.T) {
@@ -2946,16 +2564,12 @@ func TestRunFilesWriteByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "config", "put", "demo", "/app/config.yaml", "--content", "port: 8080\n", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "config", "put", "demo", "/app/config.yaml", "--content", "port: 8080\n", "--wait=false")
 	testkit.Requiref(t, len(gotBody.Files) == 1, "expected one file in body, got %+v", gotBody.Files)
 	testkit.Requiref(t, gotBody.Files[0].Path == "/app/config.yaml", "expected file path /app/config.yaml, got %+v", gotBody.Files[0])
 	testkit.Requiref(t, gotBody.Files[0].Content == "port: 8080\n", "expected file content to be forwarded, got %+v", gotBody.Files[0])
-	out := stdout.String()
-	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "/app/config.yaml", "644"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "app_id=app_123", "operation_id=op_123", "/app/config.yaml", "644")
 }
 
 func TestRunFilesReadByNameUsesSemanticCommand(t *testing.T) {
@@ -2971,10 +2585,8 @@ func TestRunFilesReadByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "config", "get", "demo", "/app/config.yaml"}, &stdout, &stderr))
-	testkit.Equal(t, stdout.String(), "port: 8080\n", "unexpected files read stdout")
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "config", "get", "demo", "/app/config.yaml")
+	testkit.Equal(t, stdoutStr, "port: 8080\n", "unexpected files read stdout")
 }
 
 func TestRunWorkspaceReadUsesRelativePathWithinWorkspace(t *testing.T) {
@@ -2993,10 +2605,8 @@ func TestRunWorkspaceReadUsesRelativePathWithinWorkspace(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "fs", "get", "demo", "notes/hello.txt"}, &stdout, &stderr))
-	testkit.Equal(t, stdout.String(), "hello from fugue\n", "unexpected workspace read stdout")
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "fs", "get", "demo", "notes/hello.txt")
+	testkit.Equal(t, stdoutStr, "hello from fugue\n", "unexpected workspace read stdout")
 }
 
 func TestRunAppFilesystemListFallsBackToLiveFilesystem(t *testing.T) {
@@ -3016,13 +2626,8 @@ func TestRunAppFilesystemListFallsBackToLiveFilesystem(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "fs", "ls", "demo", "/", "-o", "json"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"workspace_root": "/"`, `"/tmp"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected live fs output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "fs", "ls", "demo", "/", "-o", "json")
+	testkit.ContainsAll(t, out, `"workspace_root": "/"`, `"/tmp"`)
 }
 
 func TestRunAppFilesystemListUsesPersistentStorageWorkspaceMount(t *testing.T) {
@@ -3042,13 +2647,8 @@ func TestRunAppFilesystemListUsesPersistentStorageWorkspaceMount(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "fs", "ls", "demo", "/", "--source", "persistent", "-o", "json"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"workspace_root": "/workspace"`, `"/workspace/AGENTS.md"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected persistent fs output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "fs", "ls", "demo", "/", "--source", "persistent", "-o", "json")
+	testkit.ContainsAll(t, out, `"workspace_root": "/workspace"`, `"/workspace/AGENTS.md"`)
 }
 
 func TestRunAPIRequestShowsRawResponse(t *testing.T) {
@@ -3062,13 +2662,8 @@ func TestRunAPIRequestShowsRawResponse(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"short and stout"}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "api", "request", "GET", "/v1/apps"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"status_code": 418`, `"server_timing": "app;dur=12.3"`, `short and stout`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected api request output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "api", "request", "GET", "/v1/apps")
+	testkit.ContainsAll(t, out, `"status_code": 418`, `"server_timing": "app;dur=12.3"`, `short and stout`)
 }
 
 func TestRunAPIRequestRedactsNestedJSONBodyString(t *testing.T) {
@@ -3080,13 +2675,8 @@ func TestRunAPIRequestRedactsNestedJSONBodyString(t *testing.T) {
 		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"body": nestedBody, "ok": true}), "encode response")
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "api", "request", "GET", "/v1/apps/app_123"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, leaked := range []string{"https://app.example.com", "sk-live-secret", "pg-secret", "postgres://user:pass@db/app"} {
-		testkit.Requiref(t, !strings.Contains(out, leaked), "expected api request output to redact %q, got %q", leaked, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "api", "request", "GET", "/v1/apps/app_123")
+	testkit.NotContainsAny(t, out, "https://app.example.com", "sk-live-secret", "pg-secret", "postgres://user:pass@db/app")
 	testkit.Requiref(t, strings.Contains(out, redactedSecretValue), "expected api request output to contain redacted marker, got %q", out)
 }
 
@@ -3143,18 +2733,12 @@ func TestRunAdminClusterWorkloadShowRedactsManifestSecrets(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "admin", "cluster", "workload", "show", "fg", "deployment", "app"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, leaked := range []string{"restart-secret", "bearer-secret", "pod-secret", "runtime-secret", "https://demo.example.com", "db-secret"} {
-		testkit.Requiref(t, !strings.Contains(out, leaked), "expected workload output to redact %q, got %q", leaked, out)
-	}
-	for _, want := range []string{`"name": "FUGUE_TOKEN"`, `"name": "APP_PUBLIC_URL"`, redactedSecretValue} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected workload output to contain %q, got %q", want, out)
-	}
+	testkit.NotContainsAny(t, out, "restart-secret", "bearer-secret", "pod-secret", "runtime-secret", "https://demo.example.com", "db-secret")
+	testkit.ContainsAll(t, out, `"name": "FUGUE_TOKEN"`, `"name": "APP_PUBLIC_URL"`, redactedSecretValue)
 	stdout.Reset()
 	stderr.Reset()
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--redact=false", "--confirm-raw-output", "-o", "json", "admin", "cluster", "workload", "show", "fg", "deployment", "app"}, &stdout, &stderr))
-	for _, want := range []string{"restart-secret", "runtime-secret", "https://demo.example.com"} {
-		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected raw workload output to contain %q, got %q", want, stdout.String())
-	}
+	testkit.ContainsAll(t, stdout.String(), "restart-secret", "runtime-secret", "https://demo.example.com")
 }
 
 func TestRunDiagnoseTimingCapturesRequests(t *testing.T) {
@@ -3169,13 +2753,8 @@ func TestRunDiagnoseTimingCapturesRequests(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "diagnose", "timing", "--", "app", "ls"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"command": [`, `/v1/apps`, `"status_code": 200`, `"server_timing": "apps;dur=4.5"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected diagnose timing output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "diagnose", "timing", "--", "app", "ls")
+	testkit.ContainsAll(t, out, `"command": [`, `/v1/apps`, `"status_code": 200`, `"server_timing": "apps;dur=4.5"`)
 }
 
 func TestRunAdminUsersListUsesWebSnapshot(t *testing.T) {
@@ -3209,13 +2788,8 @@ func TestRunAdminUsersListUsesWebSnapshot(t *testing.T) {
 		}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--web-base-url", server.URL, "--token", "token", "-o", "json", "admin", "users", "ls"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"enrichmentState": "pending"`, `"email": "user@example.com"`, `"serviceCount": 2`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected admin users output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--web-base-url", server.URL, "--token", "token", "-o", "json", "admin", "users", "ls")
+	testkit.ContainsAll(t, out, `"enrichmentState": "pending"`, `"email": "user@example.com"`, `"serviceCount": 2`)
 }
 
 func TestRunWebDiagnoseUsesAliasTarget(t *testing.T) {
@@ -3225,13 +2799,8 @@ func TestRunWebDiagnoseUsesAliasTarget(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--web-base-url", server.URL, "--token", "token", "-o", "json", "web", "diagnose", "admin-users"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`/api/fugue/admin/pages/users`, `"status_code": 200`, `\"ok\":true`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected web diagnose output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--web-base-url", server.URL, "--token", "token", "-o", "json", "web", "diagnose", "admin-users")
+	testkit.ContainsAll(t, out, `/api/fugue/admin/pages/users`, `"status_code": 200`, `\"ok\":true`)
 }
 
 func TestRunAdminRuntimeAccessShowsSharingGrants(t *testing.T) {
@@ -3251,13 +2820,8 @@ func TestRunAdminRuntimeAccessShowsSharingGrants(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "runtime", "access", "show", "runtime-b"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"runtime=runtime-b", "access_mode=shared", "grants=1", "Acme", "tenant_999"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "runtime", "access", "show", "runtime-b")
+	testkit.ContainsAll(t, out, "runtime=runtime-b", "access_mode=shared", "grants=1", "Acme", "tenant_999")
 }
 
 func TestRunAdminNodeUpdaterTaskCreateTargetsRuntime(t *testing.T) {
@@ -3278,13 +2842,9 @@ func TestRunAdminNodeUpdaterTaskCreateTargetsRuntime(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "node-updater", "task", "create", "--runtime", "runtime-b", "--type", "diagnose-node", "--payload", "reason=manual", "--allow-restart"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "node-updater", "task", "create", "--runtime", "runtime-b", "--type", "diagnose-node", "--payload", "reason=manual", "--allow-restart")
 	testkit.Requiref(t, !(gotBody.RuntimeID != "runtime_b" || gotBody.Type != model.NodeUpdateTaskTypeDiagnoseNode || gotBody.Payload["reason"] != "manual" || gotBody.Payload["allow_restart"] != "true"), "unexpected node update task request %+v", gotBody)
-	for _, want := range []string{"task=task_123", "runtime=runtime_b", "type=diagnose-node", "status=pending"} {
-		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
-	}
+	testkit.ContainsAll(t, stdoutStr, "task=task_123", "runtime=runtime_b", "type=diagnose-node", "status=pending")
 }
 
 func TestRunAdminNodeUpdaterTaskCreateAllowRestartWithoutPayload(t *testing.T) {
@@ -3297,9 +2857,7 @@ func TestRunAdminNodeUpdaterTaskCreateAllowRestartWithoutPayload(t *testing.T) {
 		_, _ = w.Write([]byte(`{"task":{"id":"task_zram","node_updater_id":"updater_123","cluster_node_name":"node-a","type":"reconcile-host-zram","status":"pending","payload":{"allow_restart":"true"},"created_at":"2026-07-29T00:00:00Z","updated_at":"2026-07-29T00:00:00Z"}}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "node-updater", "task", "create", "--cluster-node", "node-a", "--type", "reconcile-host-zram", "--allow-restart"}, &stdout, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "node-updater", "task", "create", "--cluster-node", "node-a", "--type", "reconcile-host-zram", "--allow-restart")
 	testkit.Requiref(t, !(gotBody.ClusterNodeName != "node-a" || gotBody.Type != model.NodeUpdateTaskTypeReconcileHostZRAM || gotBody.Payload["allow_restart"] != "true"), "unexpected node update task request %+v", gotBody)
 }
 
@@ -3319,87 +2877,51 @@ func TestRunAdminDiscoveryBundleShow(t *testing.T) {
 		}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "discovery", "bundle", "show"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"generation=gen_123", "[api_endpoints]", "https://api.example.com", "[kubernetes]", "https://k8s.example.com"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "discovery", "bundle", "show")
+	testkit.ContainsAll(t, out, "generation=gen_123", "[api_endpoints]", "https://api.example.com", "[kubernetes]", "https://k8s.example.com")
 }
 
 func TestRunAppOverviewRedactsSecretsByDefault(t *testing.T) {
 	t.Parallel()
 	server := newAppOverviewSecretFixtureServer(t)
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo", "-o", "json"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"repo_auth_token": "[redacted]"`, `"DB_PASSWORD": "[redacted]"`, `"content": "[redacted]"`, `"seed_content": "[redacted]"`, `"password": "[redacted]"`, `"DATABASE_URL": "[redacted]"`, `"OP_SECRET": "[redacted]"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected redacted overview output to contain %q, got %q", want, out)
-	}
-	for _, secret := range []string{"repo-token-123", "db-secret-123", "TOKEN=runtime-secret", "seed-secret-123", "service-password-123", "postgres://demo:binding-secret-123@db", "operation-secret-123"} {
-		testkit.Requiref(t, !strings.Contains(out, secret), "expected overview output to redact %q, got %q", secret, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "overview", "demo", "-o", "json")
+	testkit.ContainsAll(t, out, `"repo_auth_token": "[redacted]"`, `"DB_PASSWORD": "[redacted]"`, `"content": "[redacted]"`, `"seed_content": "[redacted]"`, `"password": "[redacted]"`, `"DATABASE_URL": "[redacted]"`, `"OP_SECRET": "[redacted]"`)
+	testkit.NotContainsAny(t, out, "repo-token-123", "db-secret-123", "TOKEN=runtime-secret", "seed-secret-123", "service-password-123", "postgres://demo:binding-secret-123@db", "operation-secret-123")
 }
 
 func TestRunAppOverviewShowSecretsOptIn(t *testing.T) {
 	t.Parallel()
 	server := newAppOverviewSecretFixtureServer(t)
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo", "--show-secrets", "-o", "json"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, secret := range []string{`"repo_auth_token": "repo-token-123"`, `"DB_PASSWORD": "db-secret-123"`, `"content": "TOKEN=runtime-secret\n"`, `"seed_content": "seed-secret-123"`, `"password": "service-password-123"`, `"DATABASE_URL": "postgres://demo:binding-secret-123@db"`, `"OP_SECRET": "operation-secret-123"`} {
-		testkit.Requiref(t, strings.Contains(out, secret), "expected overview output to contain %q, got %q", secret, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "overview", "demo", "--show-secrets", "-o", "json")
+	testkit.ContainsAll(t, out, `"repo_auth_token": "repo-token-123"`, `"DB_PASSWORD": "db-secret-123"`, `"content": "TOKEN=runtime-secret\n"`, `"seed_content": "seed-secret-123"`, `"password": "service-password-123"`, `"DATABASE_URL": "postgres://demo:binding-secret-123@db"`, `"OP_SECRET": "operation-secret-123"`)
 }
 
 func TestRunAppSourceShowRedactsSecretsByDefault(t *testing.T) {
 	t.Parallel()
 	server := newAppOverviewSecretFixtureServer(t)
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "source", "show", "demo", "-o", "json"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"repo_auth_token": "[redacted]"`, `"DB_PASSWORD": "[redacted]"`, `"content": "[redacted]"`, `"seed_content": "[redacted]"`, `"password": "[redacted]"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected redacted source output to contain %q, got %q", want, out)
-	}
-	for _, secret := range []string{"repo-token-123", "db-secret-123", "TOKEN=runtime-secret", "seed-secret-123", "service-password-123"} {
-		testkit.Requiref(t, !strings.Contains(out, secret), "expected source output to redact %q, got %q", secret, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "source", "show", "demo", "-o", "json")
+	testkit.ContainsAll(t, out, `"repo_auth_token": "[redacted]"`, `"DB_PASSWORD": "[redacted]"`, `"content": "[redacted]"`, `"seed_content": "[redacted]"`, `"password": "[redacted]"`)
+	testkit.NotContainsAny(t, out, "repo-token-123", "db-secret-123", "TOKEN=runtime-secret", "seed-secret-123", "service-password-123")
 }
 
 func TestRunOperationListRedactsSecretsByDefault(t *testing.T) {
 	t.Parallel()
 	server := newOperationSecretFixtureServer(t)
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "ls", "--app", "demo", "-o", "json"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"password": "[redacted]"`, `"OP_SECRET": "[redacted]"`, `"repo_auth_token": "[redacted]"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected redacted operation output to contain %q, got %q", want, out)
-	}
-	for _, secret := range []string{"operation-db-password-123", "operation-secret-123", "operation-repo-token-123"} {
-		testkit.Requiref(t, !strings.Contains(out, secret), "expected operation output to redact %q, got %q", secret, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "operation", "ls", "--app", "demo", "-o", "json")
+	testkit.ContainsAll(t, out, `"password": "[redacted]"`, `"OP_SECRET": "[redacted]"`, `"repo_auth_token": "[redacted]"`)
+	testkit.NotContainsAny(t, out, "operation-db-password-123", "operation-secret-123", "operation-repo-token-123")
 }
 
 func TestRunOperationShowSecretsOptIn(t *testing.T) {
 	t.Parallel()
 	server := newOperationSecretFixtureServer(t)
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "show", "op_123", "--show-secrets", "-o", "json"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, secret := range []string{`"password": "operation-db-password-123"`, `"OP_SECRET": "operation-secret-123"`, `"repo_auth_token": "operation-repo-token-123"`} {
-		testkit.Requiref(t, strings.Contains(out, secret), "expected operation output to contain %q, got %q", secret, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "operation", "show", "op_123", "--show-secrets", "-o", "json")
+	testkit.ContainsAll(t, out, `"password": "operation-db-password-123"`, `"OP_SECRET": "operation-secret-123"`, `"repo_auth_token": "operation-repo-token-123"`)
 }
 
 func TestRunOperationExplainRendersBuilderPlacementDetails(t *testing.T) {
@@ -3431,13 +2953,8 @@ func TestRunOperationExplainRendersBuilderPlacementDetails(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "explain", "op_123"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"diagnosis_category=builder-no-eligible-nodes", "evidence=active builder reservations: reservation-a@gcp1", "[builder_reservations]", "reservation-a", "[builder_locks]", "build-demo", "[builder_nodes]", "gcp1", "pressure"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "operation", "explain", "op_123")
+	testkit.ContainsAll(t, out, "diagnosis_category=builder-no-eligible-nodes", "evidence=active builder reservations: reservation-a@gcp1", "[builder_reservations]", "reservation-a", "[builder_locks]", "build-demo", "[builder_nodes]", "gcp1", "pressure")
 }
 
 func TestRunAdminClusterNodesShowsPolicyColumns(t *testing.T) {
@@ -3447,13 +2964,8 @@ func TestRunAdminClusterNodesShowsPolicyColumns(t *testing.T) {
 		_, _ = w.Write([]byte(`{"cluster_nodes":[{"name":"gcp1","status":"ready","runtime_id":"runtime_managed_shared","roles":["control-plane"],"region":"us-west1","cpu":{"usage_percent":42},"memory":{"usage_percent":67},"policy":{"allow_builds":true,"allow_shared_pool":false,"node_mode":"managed-owned","desired_control_plane_role":"candidate","effective_builds":false,"effective_shared_pool":true,"effective_control_plane_role":"member"},"created_at":"2026-04-02T00:00:00Z"}]}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "nodes"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"BUILD", "SHARED", "MODE", "CP", "on/off", "off/on", "managed-owned", "candidate/member"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "cluster", "nodes")
+	testkit.ContainsAll(t, out, "BUILD", "SHARED", "MODE", "CP", "on/off", "off/on", "managed-owned", "candidate/member")
 }
 
 func TestRunAdminClusterNodePolicyCommands(t *testing.T) {
@@ -3517,9 +3029,7 @@ func TestRunAdminClusterNodePolicyCommands(t *testing.T) {
 			args := append([]string{"--base-url", server.URL, "--token", "token"}, tc.args...)
 			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 			out := stdout.String()
-			for _, want := range tc.want {
-				testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-			}
+			testkit.ContainsAll(t, out, tc.want...)
 		})
 	}
 }
@@ -3541,13 +3051,8 @@ func TestRunRuntimeDoctorManagedSharedIncludesLocationNodes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "runtime", "doctor", "shared"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"runtime=shared", "cluster_nodes=1", "gcp3"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "runtime", "doctor", "shared")
+	testkit.ContainsAll(t, out, "runtime=shared", "cluster_nodes=1", "gcp3")
 }
 
 func TestRunAdminClusterStatusShowsDeployWorkflow(t *testing.T) {
@@ -3607,13 +3112,8 @@ func TestRunAdminClusterStatusShowsDeployWorkflow(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "status"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"deploy_workflow_repository=acme/fugue", "deploy_workflow=ci.yml", "deploy_workflow_status=completed", "deploy_workflow_run_number=42", "deploy_workflow_head_sha=deadbeef", "live_version=deadbeef", "[warnings]", "fugue-shared-workspace-provisioner", "Unschedulable", "LIVE_TAGS", "ghcr.io/acme/fugue-api:deadbeef"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "cluster", "status")
+	testkit.ContainsAll(t, out, "deploy_workflow_repository=acme/fugue", "deploy_workflow=ci.yml", "deploy_workflow_status=completed", "deploy_workflow_run_number=42", "deploy_workflow_head_sha=deadbeef", "live_version=deadbeef", "[warnings]", "fugue-shared-workspace-provisioner", "Unschedulable", "LIVE_TAGS", "ghcr.io/acme/fugue-api:deadbeef")
 }
 
 func TestRunSourceUploadShowDisplaysMetadataAndReferences(t *testing.T) {
@@ -3654,13 +3154,8 @@ func TestRunSourceUploadShowDisplaysMetadataAndReferences(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "source-upload", "show", "upload_123"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"upload_id=upload_123", "archive_sha256=abc123", "OPERATION", "op_import", "demo", "services/runtime"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "source-upload", "show", "upload_123")
+	testkit.ContainsAll(t, out, "upload_id=upload_123", "archive_sha256=abc123", "OPERATION", "op_import", "demo", "services/runtime")
 }
 
 func TestRunAdminClusterPodsListsSystemPods(t *testing.T) {
@@ -3675,13 +3170,8 @@ func TestRunAdminClusterPodsListsSystemPods(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "pods", "--namespace", "kube-system"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"kube-system", "coredns-abc", "gcp1", "ReplicaSet/coredns-85f7d9b4"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "cluster", "pods", "--namespace", "kube-system")
+	testkit.ContainsAll(t, out, "kube-system", "coredns-abc", "gcp1", "ReplicaSet/coredns-85f7d9b4")
 }
 
 func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
@@ -3700,13 +3190,11 @@ func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
 		_, _ = w.Write([]byte(`{"namespace":"kube-system","pod":"coredns-abc","command":["cat","/etc/resolv.conf"],"output":"10.43.0.10\n","attempt_count":2}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "exec", "--namespace", "kube-system", "--pod", "coredns-abc", "--retries", "4", "--retry-delay", "500ms", "--timeout", "2m", "--", "cat", "/etc/resolv.conf"}, &stdout, &stderr))
+	stdoutStr, stderrStr := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "cluster", "exec", "--namespace", "kube-system", "--pod", "coredns-abc", "--retries", "4", "--retry-delay", "500ms", "--timeout", "2m", "--", "cat", "/etc/resolv.conf")
 	testkit.Requiref(t, !(gotBody.Namespace != "kube-system" || gotBody.Pod != "coredns-abc"), "unexpected exec target %+v", gotBody)
 	testkit.Requiref(t, !(gotBody.Retries != 4 || gotBody.RetryDelayMS != 500 || gotBody.TimeoutMS != 120000), "expected retry fields to be forwarded, got %+v", gotBody)
-	testkit.Equal(t, strings.TrimSpace(stdout.String()), "10.43.0.10", "unexpected exec stdout")
-	testkit.Requiref(t, strings.Contains(stderr.String(), "cluster_exec_attempts=2"), "expected retry note on stderr, got %q", stderr.String())
+	testkit.Equal(t, strings.TrimSpace(stdoutStr), "10.43.0.10", "unexpected exec stdout")
+	testkit.Requiref(t, strings.Contains(stderrStr, "cluster_exec_attempts=2"), "expected retry note on stderr, got %q", stderrStr)
 }
 
 func TestRunAdminClusterNetWebSocketResolvesAppAndForwardsHeaders(t *testing.T) {
@@ -3734,15 +3222,11 @@ func TestRunAdminClusterNetWebSocketResolvesAppAndForwardsHeaders(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "net", "websocket", "demo", "--path", "/ws", "--header", "Cookie=session=abc", "--timeout", "12s"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "cluster", "net", "websocket", "demo", "--path", "/ws", "--header", "Cookie=session=abc", "--timeout", "12s")
 	testkit.Requiref(t, !(gotBody.AppID != "app_123" || gotBody.Path != "/ws" || gotBody.TimeoutMS != 12000), "unexpected websocket probe request %+v", gotBody)
 	testkit.Requiref(t, gotBody.Headers["Cookie"] == "session=abc", "expected header to be forwarded, got %+v", gotBody.Headers)
-	out := stdout.String()
-	for _, want := range []string{"conclusion_code=public_route_502_service_ok", "service", "status_code=101", "public_route", "status_code=502", "body_preview=upstream app is unavailable"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "conclusion_code=public_route_502_service_ok", "service", "status_code=101", "public_route", "status_code=502", "body_preview=upstream app is unavailable")
 }
 
 func newAppOverviewSecretFixtureServer(t *testing.T) *httptest.Server {

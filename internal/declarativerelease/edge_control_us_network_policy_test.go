@@ -53,18 +53,10 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 			usContainer := usItems[index]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
 			sharedResources := sharedContainer["resources"].(map[string]any)
 			usResources := usContainer["resources"].(map[string]any)
-			if got := usResources["limits"].(map[string]any)["cpu"]; got != "2" {
-				t.Fatalf("US Control CPU limit=%v, want 2", got)
-			}
-			if got := usResources["requests"].(map[string]any)["cpu"]; got != "100m" {
-				t.Fatalf("US Control CPU request=%v, want 100m", got)
-			}
-			if got := usResources["limits"].(map[string]any)["memory"]; got != "2Gi" {
-				t.Fatalf("US Control memory limit=%v, want 2Gi", got)
-			}
-			if got := usResources["requests"].(map[string]any)["memory"]; got != "512Mi" {
-				t.Fatalf("US Control memory request=%v, want 512Mi", got)
-			}
+			testkit.Equal(t, usResources["limits"].(map[string]any)["cpu"], "2")
+			testkit.Equal(t, usResources["requests"].(map[string]any)["cpu"], "100m")
+			testkit.Equal(t, usResources["limits"].(map[string]any)["memory"], "2Gi")
+			testkit.Equal(t, usResources["requests"].(map[string]any)["memory"], "512Mi")
 			copyUS := cloneJSONMap(t, usItems[index])
 			copyPod := copyUS["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 			basePod := sharedItems[index]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)

@@ -28,12 +28,8 @@ func TestPostgresBackupInventoryFencePreservesCursor(t *testing.T) {
 			s := newStoreTestDatabase(t, fixture)
 			worker := newStoreTestDatabase(t, fixture)
 			ctx := t.Context()
-			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-				settings.Policy.CheckpointPages = profile == "paged"
-			})
-			updateStoragePolicy(t, worker, func(settings *storagePolicySnapshot) {
-				settings.Policy.CheckpointPages = profile == "paged"
-			})
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Policy.CheckpointPages = profile == "paged" })
+			updateStoragePolicy(t, worker, func(settings *storagePolicySnapshot) { settings.Policy.CheckpointPages = profile == "paged" })
 			if profile == "legacy-without-page-schema" {
 				testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `ALTER TABLE fugue_observation_checkpoint_heads RENAME TO fixture_checkpoint_heads`)))
 			}

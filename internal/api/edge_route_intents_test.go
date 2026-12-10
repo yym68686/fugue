@@ -132,9 +132,7 @@ func TestEdgeRouteIntentSnapshotIsIndependentOfMixedEdgeInventory(t *testing.T) 
 	after := testkit.Must(server.deriveEdgeRouteIntentSnapshot(req, storeState))(t)
 	testkit.Requiref(t, !(before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies)), "edge inventory changed route intent: before=%+v after=%+v", before, after)
 	payload := testkit.Must(json.Marshal(after))(t)
-	for _, forbidden := range []string{`"edge_group_id"`, `"selected_edge_group"`, `"fallback_edge_group_id"`, `"healthy_edge_node_count"`, `"edge_redundancy_status"`, `"edge_redundancy_reason"`, `"signature"`, `"key_id"`, `"valid_until"`} {
-		testkit.Requiref(t, !strings.Contains(string(payload), forbidden), "route intent leaked Edge Control-owned field %s: %s", forbidden, payload)
-	}
+	testkit.NotContainsAny(t, string(payload), `"edge_group_id"`, `"selected_edge_group"`, `"fallback_edge_group_id"`, `"healthy_edge_node_count"`, `"edge_redundancy_status"`, `"edge_redundancy_reason"`, `"signature"`, `"key_id"`, `"valid_until"`)
 }
 
 func TestEdgeRouteIntentDiagnosticBindingsDoNotInventMaterializedGroupFacts(t *testing.T) {
@@ -197,9 +195,7 @@ func TestEdgeRouteIntentGenerationIgnoresTransportTimestamp(t *testing.T) {
 	snapshot := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, GeneratedAt: time.Date(2026, 8, 3, 1, 2, 3, 0, time.UTC), Routes: []model.EdgeRouteIntent{{Hostname: "app.example.com", PathPrefix: "/", TargetGroupMode: model.EdgeRouteIntentGroupModeAllGroups}}}
 	first := edgeRouteIntentSnapshotGeneration(snapshot)
 	snapshot.GeneratedAt = snapshot.GeneratedAt.Add(time.Hour)
-	if second := edgeRouteIntentSnapshotGeneration(snapshot); first != second {
-		t.Fatalf("transport timestamp changed generation: first=%s second=%s", first, second)
-	}
+	testkit.Equal(t, edgeRouteIntentSnapshotGeneration(snapshot), first)
 }
 
 func TestEdgeRouteIntentProjectionIgnoresSourceTimestamps(t *testing.T) {
@@ -336,9 +332,7 @@ func verifyRouteIntentSnapshotEvaluationTime(t *testing.T) {
 	domainsConfig := applicationDomainConfig{AppBaseDomain: "example.test"}
 	snapshot, err := server.deriveEdgeRouteIntentSnapshotWithCapture(context.Background(), source, nil, nil, domainsConfig, true)
 	testkit.NoErr(t, err, "derive snapshot")
-	if time.Since(refreshedAt) <= time.Minute {
-		t.Fatal("snapshot did not straddle the observation expiry")
-	}
+	testkit.Require(t, time.Since(refreshedAt) > time.Minute, "snapshot did not straddle the observation expiry")
 	testkit.Requiref(t, snapshot.GeneratedAt.Sub(refreshedAt) <= time.Minute, "expected snapshot GeneratedAt (%s) to stay pinned within observation window of %s", snapshot.GeneratedAt, refreshedAt)
 	testkit.Requiref(t, len(snapshot.Routes) == 3, "expected 3 routes, got %d", len(snapshot.Routes))
 	for _, route := range snapshot.Routes {

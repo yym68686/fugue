@@ -38,9 +38,7 @@ func TestControllerReleaseSynchronizesManagedAppSchemaBeforeRollout(t *testing.T
 		source := string(encoded)
 		if strings.Contains(source, "bash scripts/sync_managed_app_crd.sh") {
 			syncIndex = index
-			for _, required := range []string{"set -euo pipefail", "git diff --exit-code HEAD origin/main", "scripts/validate_managed_app_crd_transition.py", "python3 scripts/test_validate_managed_app_crd_transition.py"} {
-				testkit.Requiref(t, strings.Contains(source, required), "schema sync lost its fail-closed release gate: %s", required)
-			}
+			testkit.ContainsAll(t, source, "set -euo pipefail", "git diff --exit-code HEAD origin/main", "scripts/validate_managed_app_crd_transition.py", "python3 scripts/test_validate_managed_app_crd_transition.py")
 			testkit.Require(t, !(strings.Contains(source, "continue-on-error") || strings.Contains(source, "|| true")), "schema synchronization failure must block rollout")
 		}
 		if strings.Contains(source, "deploy-declarative-component") {
@@ -60,9 +58,7 @@ func TestPhysicalBackupExecutorInstallsThroughIndependentDeclarativeLane(t *test
 	testkit.Requiref(t, !(!strings.Contains(when, "github.event_name == 'push' && github.ref == 'refs/heads/main'") || !strings.Contains(when, "needs.production_maintenance_plan.outputs.cnpg_retention == 'true'")), "unrelated pushes or schedule ticks must not reinstall the backup policy executor: %s", when)
 	testkit.Require(t, yamlMappingValue(t, job, "environment").Value == "production", "backup policy executor requires production environment authorization")
 	encoded := testkit.Must(yaml.Marshal(job))(t)
-	for _, required := range []string{"scripts.test_cnpg_backup_retention", "--install", "git diff --exit-code HEAD origin/main", "control-plane-backup-retention/install.json"} {
-		testkit.Requiref(t, strings.Contains(string(encoded), required), "backup executor lost release gate: %s", required)
-	}
+	testkit.ContainsAll(t, string(encoded), "scripts.test_cnpg_backup_retention", "--install", "git diff --exit-code HEAD origin/main", "control-plane-backup-retention/install.json")
 }
 
 func TestK3sTransportVerificationIsIsolatedFromProduction(t *testing.T) {
@@ -78,12 +74,8 @@ func TestK3sTransportVerificationIsIsolatedFromProduction(t *testing.T) {
 	testkit.Require(t, !(!reflect.DeepEqual(yamlMappingKeys(t, permissions), []string{"contents"}) || yamlMappingValue(t, permissions, "contents").Value != "read"), "dependency verification only requires repository read permission")
 	encoded := testkit.Must(yaml.Marshal(job))(t)
 	source := string(encoded)
-	for _, required := range []string{"scripts.test_verify_k3s_transport", "verify_k3s_transport.py prepare", "verify_k3s_transport.py verify", "k3s-transport-evidence", "if-no-files-found: error"} {
-		testkit.Requiref(t, strings.Contains(source, required), "missing transport verification gate: %s", required)
-	}
-	for _, forbidden := range []string{"secrets.", "self-hosted", "systemctl", "kubectl", "--push"} {
-		testkit.Requiref(t, !strings.Contains(source, forbidden), "isolated verification gained production or publication capability: %s", forbidden)
-	}
+	testkit.ContainsAll(t, source, "scripts.test_verify_k3s_transport", "verify_k3s_transport.py prepare", "verify_k3s_transport.py verify", "k3s-transport-evidence", "if-no-files-found: error")
+	testkit.NotContainsAny(t, source, "secrets.", "self-hosted", "systemctl", "kubectl", "--push")
 }
 
 func TestFrontObservationSelectsOnlyExplicitChangedProfiles(t *testing.T) {
@@ -94,9 +86,7 @@ func TestFrontObservationSelectsOnlyExplicitChangedProfiles(t *testing.T) {
 	job := yamlMappingValue(t, jobs, "front_observation")
 	encoded := testkit.Must(yaml.Marshal(job))(t)
 	source := string(encoded)
-	for _, required := range []string{"git diff --name-only --diff-filter=AM", "front-observation-profiles.txt", "while IFS= read -r config", `[[ "$count" -le 32 ]]`, "git diff --quiet HEAD origin/main"} {
-		testkit.Requiref(t, strings.Contains(source, required), "Front observation lost bounded explicit selection: %s", required)
-	}
+	testkit.ContainsAll(t, source, "git diff --name-only --diff-filter=AM", "front-observation-profiles.txt", "while IFS= read -r config", `[[ "$count" -le 32 ]]`, "git diff --quiet HEAD origin/main")
 	testkit.Require(t, !strings.Contains(source, "for config in deploy/environments/production/front-observation/*.json"), "unselected historical Front profiles must not block a new observation")
 }
 
@@ -120,14 +110,10 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 	verification := yamlMappingValue(t, jobs, "front_public_verification")
 	testkit.Require(t, strings.Contains(yamlMappingValue(t, yamlMappingValue(t, verification, "env"), "PROBE_LISTENER").Value, "needs.front_serving_handoff.outputs.observation_target"), "public verification must select the handed-off ingress only")
 	verificationSource := testkit.Must(yaml.Marshal(verification))(t)
-	for _, required := range []string{`--listener "$PROBE_LISTENER"`, `test -n "$PROBE_LISTENER"`} {
-		testkit.Requiref(t, strings.Contains(string(verificationSource), required), "public verification lost exact nonempty target: %s", required)
-	}
+	testkit.ContainsAll(t, string(verificationSource), `--listener "$PROBE_LISTENER"`, `test -n "$PROBE_LISTENER"`)
 	testkit.Require(t, strings.Contains(yamlMappingValue(t, yamlMappingValue(t, drain, "env"), "HANDOFF_CONFIG").Value, "needs.front_serving_handoff.outputs.target"), "drain observation requires the exact verified handoff target")
 	drainCondition := yamlMappingValue(t, drain, "if").Value
-	for _, required := range []string{"needs.front_serving_handoff.outputs.selected == 'true'", "needs.front_public_verification.result == 'success'"} {
-		testkit.Require(t, strings.Contains(drainCondition, required), "drain observation requires a verified handoff in this run")
-	}
+	testkit.ContainsAll(t, drainCondition, "needs.front_serving_handoff.outputs.selected == 'true'", "needs.front_public_verification.result == 'success'")
 	drainSource := testkit.Must(yaml.Marshal(drain))(t)
 	testkit.Require(t, !(strings.Contains(drainCondition, "skipped") || strings.Contains(string(drainSource), "for config in") || !strings.Contains(string(drainSource), `scripts/observe_front_drain.py "$HANDOFF_CONFIG"`)), "drain observation must not select historical or uncommitted public transports")
 }
@@ -294,9 +280,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	const coldSyntheticSelection = "contains(" + syntheticJobs + ", 'postgres_cold_synthetic')"
 	const syntheticGuard = "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && " +
 		"(contains(" + syntheticJobs + ", 'node_file_volume_fixture') || " + coldSyntheticSelection + ") }}"
-	if got := yamlMappingValue(t, nodeFileFixture, "if").Value; got != syntheticGuard {
-		t.Fatalf("production synthetic fixtures must require a main push, passing prepush, and either exact declaration: %s", got)
-	}
+	testkit.Equal(t, yamlMappingValue(t, nodeFileFixture, "if").Value, syntheticGuard)
 	var fixtureDownloads int
 	for _, step := range yamlMappingValue(t, nodeFileFixture, "steps").Content {
 		for i := 0; i+1 < len(step.Content); i += 2 {
@@ -337,29 +321,21 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	originAdmission := yamlMappingValue(t, jobs, "origin_vip_admission_foundation")
 	testkit.Require(t, !(yamlMappingValue(t, originAdmission, "needs").Value != "prepush" || yamlMappingValue(t, originAdmission, "environment").Value != "production" || !strings.Contains(yamlMappingValue(t, originAdmission, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success'")), "origin VIP admission installation requires the existing production CI boundary")
 	encodedOriginAdmission, _ := yaml.Marshal(originAdmission)
-	for _, marker := range []string{"admission-foundation.json", "git diff --exit-code HEAD origin/main", "steps.origin_vip.outputs.config != ''", "reconcile_origin_vip_admission_foundation.sh --apply", "origin-vip/enrollment", "scripts.reconcile_origin_vip_enrollment", `git diff --quiet "$BASE_SHA" HEAD -- deploy/releases`} {
-		testkit.Requiref(t, strings.Contains(string(encodedOriginAdmission), marker), "origin VIP admission must require its current exact production declaration: %s", marker)
-	}
+	testkit.ContainsAll(t, string(encodedOriginAdmission), "admission-foundation.json", "git diff --exit-code HEAD origin/main", "steps.origin_vip.outputs.config != ''", "reconcile_origin_vip_admission_foundation.sh --apply", "origin-vip/enrollment", "scripts.reconcile_origin_vip_enrollment", `git diff --quiet "$BASE_SHA" HEAD -- deploy/releases`)
 	originTrust := yamlMappingValue(t, jobs, "origin_vip_authority_trust")
 	testkit.Require(t, !(yamlMappingValue(t, originTrust, "needs").Value != "prepush" || yamlMappingValue(t, originTrust, "environment").Value != "production" || !strings.Contains(yamlMappingValue(t, originTrust, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success'")), "origin VIP authority trust must use the existing production CI boundary")
 	trustSteps := testkit.Must(yaml.Marshal(yamlMappingValue(t, originTrust, "steps")))(t)
-	for _, marker := range []string{"origin-vip/authority-trust.json", `git diff --quiet "$BASE_SHA" HEAD -- "$config"`, "git diff --quiet HEAD origin/main", "workflow_projection", "steps.trust.outputs.selected == 'true'", `--kubeconfig "$kubeconfig" --apply`} {
-		testkit.Requiref(t, strings.Contains(string(trustSteps), marker), "origin VIP authority trust lacks a production guard: %s", marker)
-	}
+	testkit.ContainsAll(t, string(trustSteps), "origin-vip/authority-trust.json", `git diff --quiet "$BASE_SHA" HEAD -- "$config"`, "git diff --quiet HEAD origin/main", "workflow_projection", "steps.trust.outputs.selected == 'true'", `--kubeconfig "$kubeconfig" --apply`)
 	frontAccounts := yamlMappingValue(t, jobs, "passive_asn_front_account_prestage")
 	frontStage := yamlMappingValue(t, jobs, "front_serving_stage")
 	frontWhen := yamlMappingValue(t, frontAccounts, "if").Value
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_front_accounts == 'true'"} {
-		testkit.Requiref(t, strings.Contains(frontWhen, gate), "Front account prestage is missing its gate: %s", gate)
-	}
+	testkit.ContainsAll(t, frontWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_front_accounts == 'true'")
 	for _, key := range []string{"group", "queue", "cancel-in-progress"} {
 		testkit.Requiref(t, yamlMappingValue(t, yamlMappingValue(t, frontAccounts, "concurrency"), key).Value == yamlMappingValue(t, yamlMappingValue(t, frontStage, "concurrency"), key).Value, "Front account prestage and serving stage must share the same non-canceling queue: %s", key)
 	}
 	apiIdentity := yamlMappingValue(t, jobs, "api_release_identity_observation")
 	apiIdentityWhen := yamlMappingValue(t, apiIdentity, "if").Value
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.api_release_identity_observation == 'true'"} {
-		testkit.Requiref(t, strings.Contains(apiIdentityWhen, gate), "read-only API identity observation is missing its gate: %s", gate)
-	}
+	testkit.ContainsAll(t, apiIdentityWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.api_release_identity_observation == 'true'")
 	apiIdentityQueue := yamlMappingValue(t, apiIdentity, "concurrency")
 	apiReleaseQueue := yamlMappingValue(t, yamlMappingValue(t, jobs, "deploy_api"), "concurrency")
 	for _, key := range []string{"group", "queue", "cancel-in-progress"} {
@@ -368,9 +344,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	apiIdentityPermissions := yamlMappingValue(t, apiIdentity, "permissions")
 	testkit.Require(t, !(!reflect.DeepEqual(yamlMappingKeys(t, apiIdentityPermissions), []string{"contents"}) || yamlMappingValue(t, apiIdentityPermissions, "contents").Value != "read"), "API release identity observation must have read-only repository access")
 	passiveInputs := yamlMappingValue(t, jobs, "passive_asn_input_observation")
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_input_observation == 'true'"} {
-		testkit.Requiref(t, strings.Contains(yamlMappingValue(t, passiveInputs, "if").Value, gate), "Passive ASN observation lacks admission gate: %s", gate)
-	}
+	testkit.ContainsAll(t, yamlMappingValue(t, passiveInputs, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_input_observation == 'true'")
 	inputQueue := yamlMappingValue(t, passiveInputs, "concurrency")
 	controllerReleaseQueue := yamlMappingValue(t, yamlMappingValue(t, jobs, "deploy_controller"), "concurrency")
 	for _, key := range []string{"group", "queue", "cancel-in-progress"} {
@@ -380,18 +354,14 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, !(!reflect.DeepEqual(yamlMappingKeys(t, inputPermissions), []string{"contents"}) || yamlMappingValue(t, inputPermissions, "contents").Value != "read"), "Passive ASN input observation must have read-only repository access")
 	tlsIssuer := yamlMappingValue(t, jobs, "deploy_tls_issuer")
 	issuerWhen := yamlMappingValue(t, tlsIssuer, "if").Value
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.tls_issuer_rehearsed == 'true'", "needs.component-build.result == 'success'", "'tls-issuer')"} {
-		testkit.Requiref(t, strings.Contains(issuerWhen, gate), "TLS issuer release is missing its admission gate: %s", gate)
-	}
+	testkit.ContainsAll(t, issuerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.tls_issuer_rehearsed == 'true'", "needs.component-build.result == 'success'", "'tls-issuer')")
 	issuerQueue := yamlMappingValue(t, tlsIssuer, "concurrency")
 	testkit.Require(t, !(yamlMappingValue(t, issuerQueue, "group").Value != "fugue-production-tls-issuer" || yamlMappingValue(t, issuerQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, issuerQueue, "queue").Value != "max"), "TLS issuer must use its non-canceling release queue")
 	issuerHandoff := yamlMappingValue(t, jobs, "tls_issuer_writer_handoff")
 	testkit.Require(t, !(yamlMappingValue(t, issuerHandoff, "needs").Value != "prepush" || !strings.Contains(yamlMappingValue(t, issuerHandoff, "if").Value, "needs.prepush.outputs.tls_issuer_writer_handoff == 'true'") || yamlMappingValue(t, yamlMappingValue(t, issuerHandoff, "concurrency"), "group").Value != "fugue-production-tls-issuer"), "TLS handoff must require its own declaration and run on the TLS release queue")
 	importWorker := yamlMappingValue(t, jobs, "deploy_database_import_worker")
 	importWorkerWhen := yamlMappingValue(t, importWorker, "if").Value
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.database_import_worker_rehearsed == 'true'", "needs.component-build.result == 'success'", "'database-import-worker')"} {
-		testkit.Requiref(t, strings.Contains(importWorkerWhen, gate), "database import standby release is missing its admission gate: %s", gate)
-	}
+	testkit.ContainsAll(t, importWorkerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.database_import_worker_rehearsed == 'true'", "needs.component-build.result == 'success'", "'database-import-worker')")
 	importQueue := yamlMappingValue(t, importWorker, "concurrency")
 	testkit.Require(t, !(yamlMappingValue(t, importQueue, "group").Value != "fugue-production-database-import-worker" || yamlMappingValue(t, importQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, importQueue, "queue").Value != "max"), "database import standby must use its non-canceling release queue")
 	importObservation := yamlMappingValue(t, jobs, "database_import_handoff_observation")
@@ -399,15 +369,11 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, !(yamlMappingValue(t, importObservation, "needs").Value != "prepush" || !strings.Contains(observationWhen, "needs.prepush.outputs.database_import_handoff_observation == 'true'")), "database import observation must use standalone main-branch admission")
 	importHandoff := yamlMappingValue(t, jobs, "database_import_writer_handoff")
 	importHandoffWhen := yamlMappingValue(t, importHandoff, "if").Value
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.database_import_writer_handoff == 'true'", "needs.prepush.outputs.database_import_worker_rehearsed == 'true'"} {
-		testkit.Requiref(t, strings.Contains(importHandoffWhen, gate), "database import writer handoff is missing its admission gate: %s", gate)
-	}
+	testkit.ContainsAll(t, importHandoffWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.database_import_writer_handoff == 'true'", "needs.prepush.outputs.database_import_worker_rehearsed == 'true'")
 	observationJobs := []string{"observation_writer_handoff", "quality_evidence_retention_handoff", "observation_sample_retention_handoff", "signed_heartbeat_retention_handoff"}
 	for _, name := range append(observationJobs, "app_mail_reconcile_handoff") {
 		job := yamlMappingValue(t, jobs, name)
-		for _, required := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs." + name + " == 'true'"} {
-			testkit.Requiref(t, strings.Contains(yamlMappingValue(t, job, "if").Value, required), "%s is missing a production admission gate: %s", name, required)
-		}
+		testkit.ContainsAll(t, yamlMappingValue(t, job, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs."+name+" == 'true'")
 	}
 	for _, name := range append(observationJobs, "deploy_observation_worker") {
 		queue := yamlMappingValue(t, yamlMappingValue(t, jobs, name), "concurrency")
@@ -415,22 +381,16 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	storageAudit := yamlMappingValue(t, jobs, "deploy_storage_audit_worker")
 	storageAuditWhen := yamlMappingValue(t, storageAudit, "if").Value
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.storage_audit_worker_rehearsed == 'true'", "needs.component-build.result == 'success'", "needs.observability_configuration.result == 'success'", "needs.storage_policy.result == 'success'", "'storage-audit-worker')"} {
-		testkit.Requiref(t, strings.Contains(storageAuditWhen, gate), "storage audit release is missing its admission gate: %s", gate)
-	}
+	testkit.ContainsAll(t, storageAuditWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.storage_audit_worker_rehearsed == 'true'", "needs.component-build.result == 'success'", "needs.observability_configuration.result == 'success'", "needs.storage_policy.result == 'success'", "'storage-audit-worker')")
 	storageActivation := yamlMappingValue(t, jobs, "storage_audit_activation")
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.storage_audit_activation == 'true'"} {
-		testkit.Requiref(t, strings.Contains(yamlMappingValue(t, storageActivation, "if").Value, gate), "storage audit activation is missing its admission gate: %s", gate)
-	}
+	testkit.ContainsAll(t, yamlMappingValue(t, storageActivation, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.storage_audit_activation == 'true'")
 	for _, job := range []*yaml.Node{storageAudit, storageActivation} {
 		queue := yamlMappingValue(t, job, "concurrency")
 		testkit.Require(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-storage-audit-worker" || yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "storage audit deployment and activation must share a non-canceling queue")
 	}
 	nodeWorker := yamlMappingValue(t, jobs, "node_worker_handoff")
 	nodeWorkerWhen := yamlMappingValue(t, nodeWorker, "if").Value
-	for _, required := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.node_worker_handoff_plan.outputs.config != ''"} {
-		testkit.Requiref(t, strings.Contains(nodeWorkerWhen, required), "node Worker publication is missing its main, test or exact declaration gate: %s", required)
-	}
+	testkit.ContainsAll(t, nodeWorkerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.node_worker_handoff_plan.outputs.config != ''")
 	for _, name := range []string{"node_worker_handoff", "front_replacement", "front_replacement_recovery", "front_serving_handoff", "front_public_recovery", "front_hostport_retirement"} {
 		queue := yamlMappingValue(t, yamlMappingValue(t, jobs, name), "concurrency")
 		testkit.Requiref(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-front-executor-replacement" || yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "%s must share the non-canceling Front writer queue", name)
@@ -445,9 +405,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		yamlMappingValue(t, relayQueue, "group").Value != "fugue-production-edge-origin-relay-trust" ||
 		yamlMappingValue(t, relayQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, relayQueue, "queue").Value != "max"), "origin relay trust admission lost its main-only scoped environment, exact intent or queue")
 	relaySource := testkit.Must(yaml.Marshal(relayTrust))(t)
-	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.stage_edge_origin_relay_trust", "secrets.FUGUE_ORIGIN_RELAY_LEAF_PACKAGES", "edge-origin-relay-trust-receipt.json"} {
-		testkit.Requiref(t, strings.Contains(string(relaySource), required), "origin relay trust lane is missing declaration, leaf-only input or evidence: %s", required)
-	}
+	testkit.ContainsAll(t, string(relaySource), "git diff --quiet HEAD origin/main", "scripts.stage_edge_origin_relay_trust", "secrets.FUGUE_ORIGIN_RELAY_LEAF_PACKAGES", "edge-origin-relay-trust-receipt.json")
 	relayPolicy := yamlMappingValue(t, jobs, "edge_origin_relay_policy")
 	policyWhen := yamlMappingValue(t, relayPolicy, "if").Value
 	policyConcurrency := yamlMappingValue(t, relayPolicy, "concurrency")
@@ -459,9 +417,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		yamlMappingValue(t, policyConcurrency, "cancel-in-progress").Value != "false" ||
 		yamlMappingValue(t, policyConcurrency, "queue").Value != "max"), "relay lease publication must obey the tested main declaration and serialize with trust staging")
 	relayPolicySource := testkit.Must(yaml.Marshal(relayPolicy))(t)
-	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.release_edge_origin_relay_policy", "secrets.FUGUE_ORIGIN_RELAY_SIGNED_LEASE", "edge-origin-relay-policy-receipt.json"} {
-		testkit.Requiref(t, strings.Contains(string(relayPolicySource), required), "relay policy lane is missing exact declaration, signed envelope or evidence: %s", required)
-	}
+	testkit.ContainsAll(t, string(relayPolicySource), "git diff --quiet HEAD origin/main", "scripts.release_edge_origin_relay_policy", "secrets.FUGUE_ORIGIN_RELAY_SIGNED_LEASE", "edge-origin-relay-policy-receipt.json")
 	testkit.Require(t, !(strings.Contains(string(relayPolicySource), "SIGNING_KEY") || strings.Contains(string(relayPolicySource), "LEAF_PACKAGES")), "relay policy publication must not receive renewable private material")
 	cleanup := yamlMappingValue(t, jobs, "longhorn_cleanup_executor_release")
 	cleanupWhen := yamlMappingValue(t, cleanup, "if").Value
@@ -469,9 +425,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	cleanupQueue := yamlMappingValue(t, cleanup, "concurrency")
 	testkit.Require(t, !(yamlMappingValue(t, cleanupQueue, "group").Value != "fugue-production-postgres-protection" || yamlMappingValue(t, cleanupQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, cleanupQueue, "queue").Value != "max"), "executor publication must queue with database recovery without cancellation")
 	cleanupYAML := testkit.Must(yaml.Marshal(cleanup))(t)
-	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.install_longhorn_snapshot_cleanup", "tests/snapshot-native-fold", "if: always()", "longhorn-cleanup-executor.json"} {
-		testkit.Requiref(t, strings.Contains(string(cleanupYAML), required), "cleanup lane lost its release, freshness or evidence gate: %s", required)
-	}
+	testkit.ContainsAll(t, string(cleanupYAML), "git diff --quiet HEAD origin/main", "scripts.install_longhorn_snapshot_cleanup", "tests/snapshot-native-fold", "if: always()", "longhorn-cleanup-executor.json")
 	testkit.Require(t, !(strings.Contains(string(cleanupYAML), "--apply") || strings.Contains(string(cleanupYAML), "scripts.reconcile_longhorn_snapshot_cleanup")), "the publication job must leave native reclamation to the online service")
 	externalObservation := yamlMappingValue(t, jobs, "edge_capacity_external_observation")
 	testkit.Equal(t, yamlMappingValue(t, externalObservation, "if").Value, "${{ github.event_name == 'schedule' }}", "external edge observation must remain scheduled")
@@ -485,9 +439,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	observerWhen := yamlMappingValue(t, observerRelease, "if").Value
 	testkit.Require(t, !(!strings.Contains(observerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'") || !strings.Contains(observerWhen, "needs.production_maintenance_plan.outputs.cleanup_observer == 'true'")), "the in-cluster snapshot observer must be installed only by tested main releases")
 	observerYAML := testkit.Must(yaml.Marshal(observerRelease))(t)
-	for _, gate := range []string{"git diff --exit-code HEAD origin/main", "--dry-run=server", "create pods --subresource=exec", "delete snapshots.longhorn.io", "authorizes_deletion == false", "metadata.creationTimestamp > $published", "spec.timeZone", ".phase == \"blocked\""} {
-		testkit.Requiref(t, strings.Contains(string(observerYAML), gate), "snapshot observer release lacks the observation-only gate %s", gate)
-	}
+	testkit.ContainsAll(t, string(observerYAML), "git diff --exit-code HEAD origin/main", "--dry-run=server", "create pods --subresource=exec", "delete snapshots.longhorn.io", "authorizes_deletion == false", "metadata.creationTimestamp > $published", "spec.timeZone", ".phase == \"blocked\"")
 	testkit.Require(t, !strings.Contains(string(raw), "scripts.reconcile_node_participation"), "continuous node participation belongs only to the installed Fugue API")
 	for _, name := range []string{"postgres_volume_recovery", "postgres_protection"} {
 		testkit.Requiref(t, yamlMappingValue(t, yamlMappingValue(t, jobs, name), "needs").Value == "production_maintenance_plan", "%s must follow declaration selection rather than the release lane", name)
@@ -538,15 +490,11 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, yamlMappingValue(t, sshTransport, "environment").Value == "production", "SSH transport bypasses production environment")
 	testkit.Require(t, yamlMappingValue(t, sshTransport, "timeout-minutes").Value == "40", "SSH transport budget must accommodate eight sequential bounded observation windows and compensation")
 	sshTransportRaw := testkit.Must(yaml.Marshal(sshTransport))(t)
-	for _, required := range []string{"transport-operation.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.run_managed_ssh_transport", "scripts.test_select_managed_ssh_transport", "scripts.test_observe_managed_ssh_front", "FUGUE_MANAGED_SSH_CANARY_KEY", "cmd/fugue-ssh-probe"} {
-		testkit.Require(t, strings.Contains(string(sshTransportRaw), required), "SSH transport lost independently declared verification", required)
-	}
+	testkit.ContainsAll(t, string(sshTransportRaw), "transport-operation.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.run_managed_ssh_transport", "scripts.test_select_managed_ssh_transport", "scripts.test_observe_managed_ssh_front", "FUGUE_MANAGED_SSH_CANARY_KEY", "cmd/fugue-ssh-probe")
 	sshFrontStage := yamlMappingValue(t, jobs, "managed_ssh_front_stage")
 	testkit.Require(t, yamlMappingValue(t, sshFrontStage, "environment").Value == "production", "SSH front staging bypasses production environment")
 	sshFrontStageRaw := testkit.Must(yaml.Marshal(sshFrontStage))(t)
-	for _, required := range []string{"front-stage.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.stage_managed_ssh_fronts", "--verify-artifact-run", "actions/download-artifact@", "scripts.test_stage_managed_ssh_fronts", "--validate-only"} {
-		testkit.Require(t, strings.Contains(string(sshFrontStageRaw), required), "SSH front staging lost independent intent or artifact gates", required)
-	}
+	testkit.ContainsAll(t, string(sshFrontStageRaw), "front-stage.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.stage_managed_ssh_fronts", "--verify-artifact-run", "actions/download-artifact@", "scripts.test_stage_managed_ssh_fronts", "--validate-only")
 	fixedNodeRetention := yamlMappingValue(t, jobs, "fixed_node_retention")
 	maintenancePlan := yamlMappingValue(t, jobs, "production_maintenance_plan")
 	testkit.Require(t, yamlMappingValue(t, maintenancePlan, "runs-on").Value == "ubuntu-latest", "maintenance selection must not occupy the production runner")
@@ -561,18 +509,12 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Requiref(t, !(yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" || yamlMappingValue(t, job, "if").Value != want), "%s must be selected before entering production, independently of builds and releases", name)
 	}
 	fixedNodeRetentionRaw := testkit.Must(yaml.Marshal(fixedNodeRetention))(t)
-	for _, required := range []string{"scripts/reconcile_fixed_node_retention.py", "scripts.test_reconcile_fixed_node_retention", "deploy/environments/production/fixed-node-retention", "--apply"} {
-		testkit.Require(t, strings.Contains(string(fixedNodeRetentionRaw), required), "fixed-node retention changes must rerun the production reconciler", required)
-	}
+	testkit.ContainsAll(t, string(fixedNodeRetentionRaw), "scripts/reconcile_fixed_node_retention.py", "scripts.test_reconcile_fixed_node_retention", "deploy/environments/production/fixed-node-retention", "--apply")
 	sshFrontArtifact := yamlMappingValue(t, jobs, "managed_ssh_front_artifact")
 	testkit.Require(t, !(yamlMappingValue(t, sshFrontArtifact, "needs").Value != "prepush" || yamlMappingValue(t, sshFrontArtifact, "runs-on").Value != "ubuntu-latest"), "SSH front artifact must be verified away from production")
 	sshFrontArtifactRaw := testkit.Must(yaml.Marshal(sshFrontArtifact))(t)
-	for _, required := range []string{"Dockerfile.ssh-front", "scripts.verify_ssh_front_image", "scripts.test_verify_ssh_front_image", "--metadata-file", "org.opencontainers.image.revision", "fugue-ssh-front-artifact-"} {
-		testkit.Require(t, strings.Contains(string(sshFrontArtifactRaw), required), "SSH front artifact lost its provenance or acceptance gate", required)
-	}
-	for _, forbidden := range []string{"KUBECONFIG", "kubectl apply", "self-hosted", "deploy-declarative-component"} {
-		testkit.Require(t, !strings.Contains(string(sshFrontArtifactRaw), forbidden), "SSH front build changed production ingress", forbidden)
-	}
+	testkit.ContainsAll(t, string(sshFrontArtifactRaw), "Dockerfile.ssh-front", "scripts.verify_ssh_front_image", "scripts.test_verify_ssh_front_image", "--metadata-file", "org.opencontainers.image.revision", "fugue-ssh-front-artifact-")
+	testkit.NotContainsAny(t, string(sshFrontArtifactRaw), "KUBECONFIG", "kubectl apply", "self-hosted", "deploy-declarative-component")
 	sshRuntime := yamlMappingValue(t, jobs, "managed_ssh_runtime")
 	sshRuntimePlan := yamlMappingValue(t, jobs, "managed_ssh_runtime_plan")
 	testkit.Require(t, !(yamlMappingValue(t, sshRuntime, "needs").Value != "managed_ssh_runtime_plan" || !strings.Contains(yamlMappingValue(t, sshRuntime, "if").Value, "needs.managed_ssh_runtime_plan.outputs.changed == 'true'")), "SSH runtime must select configuration before acquiring its concurrency fence")
@@ -582,29 +524,21 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	testkit.Require(t, yamlMappingValue(t, sshRuntime, "environment").Value == "production", "SSH runtime configuration bypasses production environment")
 	sshRuntimeRaw := testkit.Must(yaml.Marshal(sshRuntime))(t)
-	for _, required := range []string{"git fetch origin main", "git diff --quiet HEAD origin/main", "artifactSourceCommit", "artifactRunID", "actions/download-artifact@", "--verify-artifact-run", "scripts.test_reconcile_managed_ssh_runtime", "--validate-only", "fugue-production-managed-ssh-runtime", "managed-ssh-receipt.json"} {
-		testkit.Require(t, strings.Contains(string(sshRuntimeRaw), required), "SSH runtime publication lost its verified artifact gate", required)
-	}
+	testkit.ContainsAll(t, string(sshRuntimeRaw), "git fetch origin main", "git diff --quiet HEAD origin/main", "artifactSourceCommit", "artifactRunID", "actions/download-artifact@", "--verify-artifact-run", "scripts.test_reconcile_managed_ssh_runtime", "--validate-only", "fugue-production-managed-ssh-runtime", "managed-ssh-receipt.json")
 	storagePolicy := yamlMappingValue(t, jobs, "storage_policy")
 	testkit.Require(t, yamlMappingValue(t, storagePolicy, "needs").Value == "production_maintenance_plan", "storage format/budget recovery may depend only on hosted intent selection")
 	testkit.Require(t, yamlMappingValue(t, storagePolicy, "environment").Value == "production", "storage policy bypasses production environment")
 	sshArtifact := yamlMappingValue(t, jobs, "managed_ssh_artifact")
 	testkit.Require(t, !(yamlMappingValue(t, sshArtifact, "needs").Value != "prepush" || yamlMappingValue(t, sshArtifact, "runs-on").Value != "ubuntu-latest"), "managed SSH artifact must be built and tested off production")
 	sshArtifactRaw := testkit.Must(yaml.Marshal(sshArtifact))(t)
-	for _, required := range []string{"Dockerfile.managed-ssh", "scripts.verify_managed_ssh_image", "org.opencontainers.image.revision", "managed-ssh-receipt.json", "--platform linux/amd64", "--push"} {
-		testkit.Require(t, strings.Contains(string(sshArtifactRaw), required), "managed SSH image lost immutable build or real runtime verification", required)
-	}
+	testkit.ContainsAll(t, string(sshArtifactRaw), "Dockerfile.managed-ssh", "scripts.verify_managed_ssh_image", "org.opencontainers.image.revision", "managed-ssh-receipt.json", "--platform linux/amd64", "--push")
 	sshControl := yamlMappingValue(t, jobs, "deploy_ssh_control")
 	sshControlRaw := testkit.Must(yaml.Marshal(sshControl))(t)
-	for _, required := range []string{"deploy_schema", "fugue-production-ssh-control", "./.github/actions/deploy-declarative-component", "component: ssh-control"} {
-		testkit.Require(t, strings.Contains(string(sshControlRaw), required), "managed SSH controller bypasses normal component release", required)
-	}
+	testkit.ContainsAll(t, string(sshControlRaw), "deploy_schema", "fugue-production-ssh-control", "./.github/actions/deploy-declarative-component", "component: ssh-control")
 	sshKeys := yamlMappingValue(t, jobs, "managed_ssh_keyrings")
 	testkit.Require(t, yamlMappingValue(t, sshKeys, "environment").Value == "production", "SSH keyring publication requires the production environment")
 	sshKeysRaw := testkit.Must(yaml.Marshal(sshKeys))(t)
-	for _, required := range []string{"deploy/environments/production/managed-ssh/keys.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.test_reconcile_managed_ssh_keys", "--validate-only", "fugue-production-managed-ssh-keyrings", "selected == 'true'", "secrets.FUGUE_MANAGED_SSH_KEYRINGS_JSON"} {
-		testkit.Require(t, strings.Contains(string(sshKeysRaw), required), "SSH keyring recovery lost its explicit configuration gate", required)
-	}
+	testkit.ContainsAll(t, string(sshKeysRaw), "deploy/environments/production/managed-ssh/keys.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.test_reconcile_managed_ssh_keys", "--validate-only", "fugue-production-managed-ssh-keyrings", "selected == 'true'", "secrets.FUGUE_MANAGED_SSH_KEYRINGS_JSON")
 	testkit.Require(t, !strings.Contains(source, `git diff --quiet "$base" HEAD -- "$config" scripts/publish_agent_edge_shadow.py scripts/test_publish_agent_edge_shadow.py; then`), "shared API client code must not replay an initial Agent shadow configuration")
 	renewal := yamlMappingValue(t, jobs, "producer_publication_renewal")
 	testkit.Require(t, !(yamlMappingValue(t, renewal, "needs").Value != "cell_producer_plan" || !strings.Contains(yamlMappingValue(t, renewal, "if").Value, "needs.cell_producer_plan.outputs.renewal == 'true'")), "producer renewal must select changed configuration before entering the shared queue")
@@ -617,15 +551,11 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, !(strings.Contains(string(producerSelectionRaw), "secrets.") || !strings.Contains(string(producerSelectionRaw), "producer-renewal/renewal.json") || !strings.Contains(string(producerSelectionRaw), "renewal=true")), "producer renewal selection lost its read-only declaration boundary")
 	renewalRaw := testkit.Must(yaml.Marshal(renewal))(t)
 	testkit.Require(t, yamlMappingValue(t, renewal, "environment").Value == "production", "producer recovery bypasses production environment")
-	for _, required := range []string{"deploy/environments/production/producer-renewal/renewal.json", "git fetch origin main", "scripts.test_renew_producer_publication", "scripts.renew_producer_publication", "fugue-production-cell-producer-shadow", "--evidence", "selected == 'true'"} {
-		testkit.Require(t, strings.Contains(string(renewalRaw), required), "producer recovery lost declaration gate", required)
-	}
+	testkit.ContainsAll(t, string(renewalRaw), "deploy/environments/production/producer-renewal/renewal.json", "git fetch origin main", "scripts.test_renew_producer_publication", "scripts.renew_producer_publication", "fugue-production-cell-producer-shadow", "--evidence", "selected == 'true'")
 	retirement := yamlMappingValue(t, jobs, "dns_selector_retirement")
 	testkit.Require(t, !(yamlMappingValue(t, retirement, "needs").Value != "dns_selector_retirement_plan" || yamlMappingValue(t, retirement, "environment").Value != "production"), "retirement configuration must remain independent of code release")
 	retirementRaw := testkit.Must(yaml.Marshal(retirement))(t)
-	for _, required := range []string{"git fetch origin main", "scripts.test_retire_dns_selector", "scripts.retire_dns_selector", "fugue-production-cell-producer-shadow", "--evidence", "selected == 'true'"} {
-		testkit.Require(t, strings.Contains(string(retirementRaw), required), "retirement lost transactional declaration gate", required)
-	}
+	testkit.ContainsAll(t, string(retirementRaw), "git fetch origin main", "scripts.test_retire_dns_selector", "scripts.retire_dns_selector", "fugue-production-cell-producer-shadow", "--evidence", "selected == 'true'")
 	dnsProbeEgress := yamlMappingValue(t, jobs, "dns_probe_egress")
 	dnsProbePlan := yamlMappingValue(t, jobs, "dns_probe_egress_plan")
 	testkit.Require(t, !(yamlMappingValue(t, dnsProbePlan, "runs-on").Value != "ubuntu-latest" || yamlMappingValue(t, dnsProbeEgress, "needs").Value != "dns_probe_egress_plan" || !strings.Contains(yamlMappingValue(t, dnsProbeEgress, "if").Value, "needs.dns_probe_egress_plan.outputs.selected == 'true'") || yamlMappingValue(t, dnsProbeEgress, "environment").Value != "production"), "DNS probe egress requires independent changed-intent admission and production scope")
@@ -633,22 +563,16 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Require(t, key != "needs", "DNS network configuration recovery cannot depend on code release jobs")
 	}
 	dnsProbeRaw := testkit.Must(yaml.Marshal(dnsProbeEgress))(t)
-	for _, required := range []string{"git fetch origin main", "scripts.test_reconcile_dns_probe_egress", "scripts.reconcile_dns_probe_egress", "--validate-only", "--apply --evidence", "fugue-production-dns-probe-egress", "dns-probe-egress.json"} {
-		testkit.Require(t, strings.Contains(string(dnsProbeRaw), required), "DNS egress configuration lost validation or retained evidence", required)
-	}
+	testkit.ContainsAll(t, string(dnsProbeRaw), "git fetch origin main", "scripts.test_reconcile_dns_probe_egress", "scripts.reconcile_dns_probe_egress", "--validate-only", "--apply --evidence", "fugue-production-dns-probe-egress", "dns-probe-egress.json")
 	dnsStage := yamlMappingValue(t, jobs, "dns_authority_stage")
 	dnsStagePlan := yamlMappingValue(t, jobs, "dns_authority_stage_plan")
 	testkit.Require(t, !(yamlMappingValue(t, dnsStage, "needs").Value != "dns_authority_stage_plan" || yamlMappingValue(t, dnsStagePlan, "runs-on").Value != "ubuntu-latest" || !strings.Contains(yamlMappingValue(t, dnsStage, "if").Value, "needs.dns_authority_stage_plan.outputs.selected == 'true'")), "DNS configuration must independently select one changed declaration without depending on code builds")
 	testkit.Require(t, yamlMappingValue(t, dnsStage, "environment").Value == "production", "DNS staging bypasses production environment")
 	dnsStageRaw := testkit.Must(yaml.Marshal(dnsStage))(t)
-	for _, required := range []string{"deploy/environments/production/dns-authority-stage", "one DNS staging declaration per atom", "scripts.stage_dns_authority_transition", "fugue-production-dns-authority-configuration", "git fetch origin main", "selected == 'true'", "FUGUE_API_KEY", "dns-authority-stage.json"} {
-		testkit.Require(t, strings.Contains(string(dnsStageRaw), required), "DNS staging lost explicit input/serialization/evidence gate", required)
-	}
+	testkit.ContainsAll(t, string(dnsStageRaw), "deploy/environments/production/dns-authority-stage", "one DNS staging declaration per atom", "scripts.stage_dns_authority_transition", "fugue-production-dns-authority-configuration", "git fetch origin main", "selected == 'true'", "FUGUE_API_KEY", "dns-authority-stage.json")
 	memberEnrollment := yamlMappingValue(t, jobs, "cell_member_enrollment")
 	memberRaw := testkit.Must(yaml.Marshal(memberEnrollment))(t)
-	for _, required := range []string{"deploy/environments/production/cell-member-enrollment", "one Cell member per enrollment atom", "scripts.enroll_cell_member", "selected == 'true'", "fugue-production-cell-member-enrollment", "git fetch origin main"} {
-		testkit.Require(t, strings.Contains(string(memberRaw), required), "member enrollment lost explicit declaration gate", required)
-	}
+	testkit.ContainsAll(t, string(memberRaw), "deploy/environments/production/cell-member-enrollment", "one Cell member per enrollment atom", "scripts.enroll_cell_member", "selected == 'true'", "fugue-production-cell-member-enrollment", "git fetch origin main")
 	testkit.Require(t, yamlMappingValue(t, memberEnrollment, "environment").Value == "production", "member enrollment bypasses production environment")
 	reconfiguration := yamlMappingValue(t, jobs, "cell_producer_reconfiguration")
 	producerPlan := yamlMappingValue(t, jobs, "cell_producer_plan")
@@ -657,13 +581,9 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Require(t, key != "needs", "existing Cell configuration must remain independent of code builds")
 	}
 	producerPlanRaw := testkit.Must(yaml.Marshal(producerPlan))(t)
-	for _, required := range []string{"deploy/environments/production/cell-producers", "deploy/environments/production/cell-producer-reconfiguration", "deploy/environments/production/cell-membership-expansion", "one Cell producer declaration per configuration atom", "shadow=true", "reconfiguration=true"} {
-		testkit.Require(t, strings.Contains(string(producerPlanRaw), required), "producer queue admission lost shared one-declaration selection", required)
-	}
+	testkit.ContainsAll(t, string(producerPlanRaw), "deploy/environments/production/cell-producers", "deploy/environments/production/cell-producer-reconfiguration", "deploy/environments/production/cell-membership-expansion", "one Cell producer declaration per configuration atom", "shadow=true", "reconfiguration=true")
 	reconfigurationRaw := testkit.Must(yaml.Marshal(reconfiguration))(t)
-	for _, required := range []string{"deploy/environments/production/cell-producer-reconfiguration", "deploy/environments/production/cell-membership-expansion", "one existing Cell producer per configuration atom", "scripts.reconfigure_cell_producer", "scripts.expand_cell_membership", "selected == 'true'", "fugue-production-cell-producer-shadow"} {
-		testkit.Requiref(t, strings.Contains(string(reconfigurationRaw), required), "existing Cell configuration lacks scoped selection, CAS or serialization: %s", required)
-	}
+	testkit.ContainsAll(t, string(reconfigurationRaw), "deploy/environments/production/cell-producer-reconfiguration", "deploy/environments/production/cell-membership-expansion", "one existing Cell producer per configuration atom", "scripts.reconfigure_cell_producer", "scripts.expand_cell_membership", "selected == 'true'", "fugue-production-cell-producer-shadow")
 	testkit.Require(t, yamlMappingValue(t, reconfiguration, "environment").Value == "production", "existing Cell configuration requires production environment")
 	cellPromotion := yamlMappingValue(t, jobs, "cell_route_promotion")
 	cellPromotionPlan := yamlMappingValue(t, jobs, "cell_route_promotion_plan")
@@ -690,9 +610,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	testkit.Require(t, !(yamlMappingValue(t, cellTrust, "environment").Value != "production" || !strings.Contains(source, "scripts/reconcile_cell_trust.py") || !strings.Contains(source, "secrets[steps.trust.outputs.material_secret]")), "cell trust must use the explicit encrypted production declaration")
 	cellTrustRaw := testkit.Must(yaml.Marshal(cellTrust))(t)
-	for _, required := range []string{"fugue.cell-trust/v2", "'git', 'show'", "digest(previous) != config['previousDigest']", "previous['generation'] != config['previousGeneration']", "--previous", "cell-trust-previous.json", "git diff --quiet HEAD origin/main"} {
-		testkit.Require(t, strings.Contains(string(cellTrustRaw), required), "reader addition lost its exact Git predecessor or current-main gate", required)
-	}
+	testkit.ContainsAll(t, string(cellTrustRaw), "fugue.cell-trust/v2", "'git', 'show'", "digest(previous) != config['previousDigest']", "previous['generation'] != config['previousGeneration']", "--previous", "cell-trust-previous.json", "git diff --quiet HEAD origin/main")
 	staticObservation := yamlMappingValue(t, jobs, "static_edge_observability")
 	testkit.Require(t, !(yamlMappingValue(t, staticObservation, "needs").Value != "prepush" || yamlMappingValue(t, staticObservation, "runs-on").Value != "ubuntu-latest" || !strings.Contains(source, "make test-static-edge-observability") || !strings.Contains(source, "scripts/package_static_edge_observability.sh")), "independent static edge artifacts require isolated verification and the normal prepush gate")
 	agentActivation := yamlMappingValue(t, jobs, "agent_edge_activation")
@@ -760,42 +678,10 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	activationQueue := yamlMappingValue(t, activation, "concurrency")
 	testkit.Require(t, !(yamlMappingValue(t, activationQueue, "group").Value != yamlMappingValue(t, diagnosticQueue, "group").Value || yamlMappingValue(t, activationQueue, "queue").Value != "max" || yamlMappingValue(t, activationQueue, "cancel-in-progress").Value != "false"), "diagnostic package activation must preserve queued catalog publications")
 	testkit.Require(t, !(!strings.Contains(source, "scripts/publish_diagnostic_catalog.py deploy/environments/production/diagnostics/catalog.json --runner-image") || !strings.Contains(source, "--tag \"$repository:diagnostic-git-$SOURCE_SHA\"")), "diagnostic package publication must use an independent tag and configuration path")
-	for _, required := range []string{
-		"\"${RELEASE_TOOL}\" plan",
-		"\"${RELEASE_TOOL}\" build",
-		"uses: ./.github/actions/deploy-declarative-component",
-		"group: fugue-production-controller",
-		"group: '${{ matrix.concurrency }}'",
-		"group: fugue-production-image-cache",
-		"group: fugue-production-release-guardian",
-		"group: fugue-production-schema",
-		"group: fugue-production-telemetry",
-		"group: fugue-build-${{ matrix.build_lane }}-${{ matrix.component }}-${{ github.sha }}",
-		"environment: production",
-		"needs: [prepush, component-build, deploy_schema]",
-		"needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller]",
-		"needs: [prepush, component-build, deploy_api, deploy_release_guardian]",
-		"needs: [prepush, component-build, deploy_api, deploy_edge_control, deploy_release_guardian]",
-		"edge_control_matrix",
-		"edge_client_matrix",
-		"edge_worker_matrix",
-		"needs: [prepush, component-build, deploy_controller]",
-		"'23 18 * * *'",
-		"Run the full asynchronous audit",
-		"needs.prepush.outputs.traffic_safety_changed == 'true'",
-		"FUGUE_TRAFFIC_SAFETY_STAGE0_CONFIG_JSON",
-		"Setup Go for the public DNS verifier",
-		"scripts/apply_fugue_traffic_safety.sh --apply",
-	} {
-		testkit.Requiref(t, strings.Contains(source, required), "CI workflow is missing %q", required)
-	}
-	for _, forbidden := range []string{"deploy_edge_client_de", "deploy_edge_client_us", "deploy_edge_control_de", "deploy_edge_control_us", "deploy_edge_worker_de", "deploy_edge_worker_us", "monitor-plan", "monitor-production", "emit-monitor-output"} {
-		testkit.Requiref(t, !strings.Contains(source, forbidden), "CI workflow retained fixed group job %q", forbidden)
-	}
+	testkit.ContainsAll(t, source, "\"${RELEASE_TOOL}\" plan", "\"${RELEASE_TOOL}\" build", "uses: ./.github/actions/deploy-declarative-component", "group: fugue-production-controller", "group: '${{ matrix.concurrency }}'", "group: fugue-production-image-cache", "group: fugue-production-release-guardian", "group: fugue-production-schema", "group: fugue-production-telemetry", "group: fugue-build-${{ matrix.build_lane }}-${{ matrix.component }}-${{ github.sha }}", "environment: production", "needs: [prepush, component-build, deploy_schema]", "needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller]", "needs: [prepush, component-build, deploy_api, deploy_release_guardian]", "needs: [prepush, component-build, deploy_api, deploy_edge_control, deploy_release_guardian]", "edge_control_matrix", "edge_client_matrix", "edge_worker_matrix", "needs: [prepush, component-build, deploy_controller]", "'23 18 * * *'", "Run the full asynchronous audit", "needs.prepush.outputs.traffic_safety_changed == 'true'", "FUGUE_TRAFFIC_SAFETY_STAGE0_CONFIG_JSON", "Setup Go for the public DNS verifier", "scripts/apply_fugue_traffic_safety.sh --apply")
+	testkit.NotContainsAny(t, source, "deploy_edge_client_de", "deploy_edge_client_us", "deploy_edge_control_de", "deploy_edge_control_us", "deploy_edge_worker_de", "deploy_edge_worker_us", "monitor-plan", "monitor-production", "emit-monitor-output")
 	cliRaw := testkit.Must(os.ReadFile("../../cmd/fugue-declarative-release/main.go"))(t)
-	for _, forbidden := range []string{`"emit-monitor-output"`, `case "monitor":`} {
-		testkit.Requiref(t, !strings.Contains(string(cliRaw), forbidden), "declarative release CLI retained retired cron writer command %q", forbidden)
-	}
+	testkit.NotContainsAny(t, string(cliRaw), `"emit-monitor-output"`, `case "monitor":`)
 	actionRaw := testkit.Must(os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml"))(t)
 	var actionDocument yaml.Node
 	mustNoErr(t, yaml.Unmarshal(actionRaw, &actionDocument))
@@ -813,9 +699,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Requiref(t, strings.Count(action, required) == 1, "declarative component action must contain %q exactly once", required)
 	}
 	testkit.Require(t, !(strings.Count(action, "continue-on-error: true") != 2 || strings.Count(action, "if: steps.delivery.outputs.writer == 'guardian'\n") != 1), "direct and Guardian writers must expose failure to their bounded reconciliation steps")
-	for _, forbidden := range []string{"workflow_" + "dispatch", "deploy-" + "control-plane", "api_" + "hotfix", "historical_" + "controller", "controller_" + "m16", "RP" + "5", "release_" + "recovery", "post-" + "renderer", "apply_controller_" + "declarative.sh", "apply_telemetry_" + "declarative.sh"} {
-		testkit.Requiref(t, !strings.Contains(source+"\n"+action, forbidden), "CI workflow retained legacy release token %q", forbidden)
-	}
+	testkit.NotContainsAny(t, source+"\n"+action, "workflow_"+"dispatch", "deploy-"+"control-plane", "api_"+"hotfix", "historical_"+"controller", "controller_"+"m16", "RP"+"5", "release_"+"recovery", "post-"+"renderer", "apply_controller_"+"declarative.sh", "apply_telemetry_"+"declarative.sh")
 }
 
 func TestOriginVIPRehearsalHasNoProductionAccess(t *testing.T) {
@@ -863,9 +747,7 @@ func TestCapacityRecoveryScheduleIsExternalObservationOnly(t *testing.T) {
 	queue := yamlMappingValue(t, observer, "concurrency")
 	testkit.Require(t, yamlMappingValue(t, queue, "cancel-in-progress").Value == "false", "observation must not be canceled between claim and report")
 	encoded, _ := yaml.Marshal(observer)
-	for _, forbidden := range []string{"kubectl", "--apply", "deploy-declarative-component", "BUNDLE_SIGNING"} {
-		testkit.Requiref(t, !strings.Contains(string(encoded), forbidden), "external observation cannot release code or access signing keys: %s", forbidden)
-	}
+	testkit.NotContainsAny(t, string(encoded), "kubectl", "--apply", "deploy-declarative-component", "BUNDLE_SIGNING")
 	for _, name := range []string{"dns_public_observation", "node_resource_policy_tasks", "workload_memory_policy"} {
 		testkit.Requiref(t, strings.Contains(yamlMappingValue(t, yamlMappingValue(t, jobs, name), "if").Value, "github.event.schedule == '23 18 * * *'"), "frequent observation must not reschedule daily work: %s", name)
 	}
@@ -925,9 +807,7 @@ func TestDailyAuditHasNoProductionAccess(t *testing.T) {
 		steps := yamlMappingValue(t, job, "steps")
 		testkit.Require(t, !(len(steps.Content) == 0 || yamlMappingValue(t, steps.Content[0], "uses").Value != "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" || yamlMappingValue(t, yamlMappingValue(t, steps.Content[0], "with"), "persist-credentials").Value != "false"), "daily audit jobs must check out without persisting credentials")
 	}
-	for _, s := range []string{"secrets.", "environment:", "self-hosted", "kubectl", "uses: ./", "deploy-declarative-component", "github.token", "id-token:"} {
-		testkit.Requiref(t, !strings.Contains(string(raw), s), "daily audit retained production access: %s", s)
-	}
+	testkit.NotContainsAny(t, string(raw), "secrets.", "environment:", "self-hosted", "kubectl", "uses: ./", "deploy-declarative-component", "github.token", "id-token:")
 	testkit.Require(t, !(!strings.Contains(string(raw), "run: make test") || !strings.Contains(string(raw), "persist-credentials: false")), "daily audit must run the full tests without persisting credentials")
 }
 
@@ -1019,7 +899,5 @@ func TestDNSSlotRetirementIsIndependentAndSharesTransportFence(t *testing.T) {
 	testkit.Require(t, !(dependencies.Kind != yaml.SequenceNode || len(dependencies.Content) != 2 || dependencies.Content[0].Value != "dns_configuration_plan" || dependencies.Content[1].Value != "dns_transport"), "retirement must follow independent transport configuration, never code builds")
 	testkit.Require(t, strings.Contains(yamlMappingValue(t, job, "if").Value, "needs.dns_transport.result == 'success'"), "retirement cannot run after a failed selected handoff")
 	encoded := testkit.Must(yaml.Marshal(job))(t)
-	for _, required := range []string{"fugue-production-dns-transport", "git diff --exit-code HEAD origin/main", "--evidence", "--apply", "scripts.test_retire_dns_slots", "scripts.verify_dns_configuration_revision", "production"} {
-		testkit.Require(t, strings.Contains(string(encoded), required), "retirement lost a required release fence", required)
-	}
+	testkit.ContainsAll(t, string(encoded), "fugue-production-dns-transport", "git diff --exit-code HEAD origin/main", "--evidence", "--apply", "scripts.test_retire_dns_slots", "scripts.verify_dns_configuration_revision", "production")
 }

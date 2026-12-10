@@ -29,38 +29,28 @@ func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *tes
 		App model.App `json:"app"`
 	}
 	mustDecodeJSON(t, recorder, &appResponse)
-	if got := appResponse.App.Spec.Files[0].Content; got != "" {
-		t.Fatalf("expected secret file to be redacted, got %q", got)
-	}
-	if got := appResponse.App.Spec.Files[1].Content; got != "hello" {
-		t.Fatalf("expected non-secret file content to remain visible, got %q", got)
-	}
+	testkit.Equal(t, appResponse.App.Spec.Files[0].Content, "")
+	testkit.Equal(t, appResponse.App.Spec.Files[1].Content, "hello")
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", apiKey, nil, http.StatusOK)
 	var listResponse struct {
 		Apps []model.App `json:"apps"`
 	}
 	mustDecodeJSON(t, recorder, &listResponse)
 	testkit.Requiref(t, len(listResponse.Apps) == 1, "expected 1 app, got %d", len(listResponse.Apps))
-	if got := listResponse.Apps[0].Spec.Files[0].Content; got != "" {
-		t.Fatalf("expected secret file to be redacted in list response, got %q", got)
-	}
+	testkit.Equal(t, listResponse.Apps[0].Spec.Files[0].Content, "")
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
 	var envResponse struct {
 		Env map[string]string `json:"env"`
 	}
 	mustDecodeJSON(t, recorder, &envResponse)
-	if got := envResponse.Env["OPENAI_API_KEY"]; got != "sk-demo" {
-		t.Fatalf("expected env value to be visible, got %q", got)
-	}
+	testkit.Equal(t, envResponse.Env["OPENAI_API_KEY"], "sk-demo")
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/files", apiKey, nil, http.StatusOK)
 	var filesResponse struct {
 		Files []model.AppFile `json:"files"`
 	}
 	mustDecodeJSON(t, recorder, &filesResponse)
 	testkit.Requiref(t, len(filesResponse.Files) == 2, "expected 2 files, got %d", len(filesResponse.Files))
-	if got := filesResponse.Files[0].Content; got != "providers: []" {
-		t.Fatalf("expected dedicated files endpoint to return file content, got %q", got)
-	}
+	testkit.Equal(t, filesResponse.Files[0].Content, "providers: []")
 }
 
 func TestPatchAppEnvAndRestartCreateDeployOperations(t *testing.T) {
@@ -75,12 +65,8 @@ func TestPatchAppEnvAndRestartCreateDeployOperations(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, patchResponse.Operation.DesiredSpec != nil, "expected desired spec in deploy operation")
-	if got := patchResponse.Operation.DesiredSpec.Env["NEW"]; got != apiRedactedSecretValue {
-		t.Fatalf("expected operation desired env to be redacted, got %q", got)
-	}
-	if got := patchResponse.Env["OLD"]; got != "3" {
-		t.Fatalf("expected OLD env to be updated, got %q", got)
-	}
+	testkit.Equal(t, patchResponse.Operation.DesiredSpec.Env["NEW"], apiRedactedSecretValue)
+	testkit.Equal(t, patchResponse.Env["OLD"], "3")
 	testkit.Require(t, patchResponse.ReleaseAttempt != nil, "expected env patch release attempt")
 	testkit.Requiref(t, patchResponse.ReleaseAttempt.TriggerType == model.ReleaseAttemptTriggerEnvPatch, "expected env_patch release attempt, got %+v", patchResponse.ReleaseAttempt)
 	testkit.Requiref(t, patchResponse.ReleaseAttempt.RootOperationID == patchResponse.Operation.ID, "expected release attempt to reference deploy operation %s, got %+v", patchResponse.Operation.ID, patchResponse.ReleaseAttempt)
@@ -93,12 +79,8 @@ func TestPatchAppEnvAndRestartCreateDeployOperations(t *testing.T) {
 		Env map[string]string `json:"env"`
 	}
 	mustDecodeJSON(t, recorder, &envResponse)
-	if got := envResponse.Env["OLD"]; got != "3" {
-		t.Fatalf("expected persisted OLD env=3, got %q", got)
-	}
-	if got := envResponse.Env["NEW"]; got != "2" {
-		t.Fatalf("expected persisted NEW env=2, got %q", got)
-	}
+	testkit.Equal(t, envResponse.Env["OLD"], "3")
+	testkit.Equal(t, envResponse.Env["NEW"], "2")
 	recorder = mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/restart", apiKey, map[string]any{}, http.StatusAccepted)
 	var restartResponse struct {
 		RestartToken string          `json:"restart_token"`
@@ -140,16 +122,10 @@ func TestAppEnvReservesFugueInjectedNames(t *testing.T) {
 		Entries []model.AppEnvEntry `json:"entries"`
 	}
 	mustDecodeJSON(t, recorder, &envResponse)
-	if got := envResponse.Env["APP_ENV"]; got != "prod" {
-		t.Fatalf("expected APP_ENV=prod, got %q", got)
-	}
-	if got := envResponse.Env["FUGUE_ONLY"]; got != "user-defined" {
-		t.Fatalf("expected user-defined FUGUE_ONLY to remain visible, got %q", got)
-	}
+	testkit.Equal(t, envResponse.Env["APP_ENV"], "prod")
+	testkit.Equal(t, envResponse.Env["FUGUE_ONLY"], "user-defined")
 	for _, key := range []string{"FUGUE_API_URL", "FUGUE_TOKEN", "FUGUE_APP_NAME", "FUGUE_OBSERVABILITY_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "FUGUE_OBSERVABILITY_TENANT_ID", "FUGUE_OBSERVABILITY_PROJECT_ID", "FUGUE_OBSERVABILITY_APP_ID", "FUGUE_OBSERVABILITY_RUNTIME_ID", "FUGUE_OBSERVABILITY_SERVICE_NAME"} {
-		if got := envResponse.Env[key]; got != "" {
-			t.Fatalf("expected injected env %s to be hidden, got %q", key, got)
-		}
+		testkit.Equal(t, envResponse.Env[key], "")
 		for _, entry := range envResponse.Entries {
 			testkit.Requiref(t, entry.Key != key, "expected injected env %s to be omitted from entries, got %+v", key, entry)
 		}
@@ -163,13 +139,9 @@ func TestAppEnvReservesFugueInjectedNames(t *testing.T) {
 		Operation model.Operation   `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &patchResponse)
-	if got := patchResponse.Env["FUGUE_ONLY"]; got != "updated" {
-		t.Fatalf("expected FUGUE_ONLY to be updated, got %q", got)
-	}
+	testkit.Equal(t, patchResponse.Env["FUGUE_ONLY"], "updated")
 	testkit.Require(t, patchResponse.Operation.DesiredSpec != nil, "expected desired spec")
-	if got := patchResponse.Operation.DesiredSpec.Env["FUGUE_TOKEN"]; got != "" {
-		t.Fatalf("expected desired spec to omit FUGUE_TOKEN, got %q", got)
-	}
+	testkit.Equal(t, patchResponse.Operation.DesiredSpec.Env["FUGUE_TOKEN"], "")
 }
 
 func TestStripFugueInjectedAppEnvDetailsOmitsLegacyEntries(t *testing.T) {
@@ -204,16 +176,10 @@ func TestStripFugueInjectedAppEnvDetailsOmitsLegacyEntries(t *testing.T) {
 			{Key: "FUGUE_APP_NAME", Value: "demo", Source: "app", SourceRef: "spec.env"},
 		},
 	})
-	if got := details.Env["APP_ENV"]; got != "prod" {
-		t.Fatalf("expected APP_ENV=prod, got %q", got)
-	}
-	if got := details.Env["FUGUE_ONLY"]; got != "user-defined" {
-		t.Fatalf("expected FUGUE_ONLY=user-defined, got %q", got)
-	}
+	testkit.Equal(t, details.Env["APP_ENV"], "prod")
+	testkit.Equal(t, details.Env["FUGUE_ONLY"], "user-defined")
 	for _, key := range []string{"FUGUE_API_URL", "FUGUE_TOKEN", "FUGUE_APP_NAME", "FUGUE_OBSERVABILITY_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "FUGUE_OBSERVABILITY_TENANT_ID", "FUGUE_OBSERVABILITY_PROJECT_ID", "FUGUE_OBSERVABILITY_APP_ID", "FUGUE_OBSERVABILITY_RUNTIME_ID", "FUGUE_OBSERVABILITY_SERVICE_NAME"} {
-		if got := details.Env[key]; got != "" {
-			t.Fatalf("expected injected env %s to be omitted, got %q", key, got)
-		}
+		testkit.Equal(t, details.Env[key], "")
 		for _, entry := range details.Entries {
 			testkit.Requiref(t, entry.Key != key, "expected injected env entry %s to be omitted, got %+v", key, entry)
 		}
@@ -230,19 +196,11 @@ func TestPatchAppEnvAndRestartRecoverFailedImportedAppDesiredState(t *testing.T)
 	}
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, patchResponse.Operation.DesiredSpec != nil, "expected desired spec in recovered deploy operation")
-	if got := patchResponse.Operation.DesiredSpec.Image; got != recoveredImage {
-		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
-	}
-	if got := patchResponse.Operation.DesiredSpec.Env["BROKEN"]; got != apiRedactedSecretValue {
-		t.Fatalf("expected recovered operation env BROKEN to be redacted, got %q", got)
-	}
-	if got := patchResponse.Operation.DesiredSpec.Env["FIXED"]; got != apiRedactedSecretValue {
-		t.Fatalf("expected patched operation env FIXED to be redacted, got %q", got)
-	}
+	testkit.Equal(t, patchResponse.Operation.DesiredSpec.Image, recoveredImage)
+	testkit.Equal(t, patchResponse.Operation.DesiredSpec.Env["BROKEN"], apiRedactedSecretValue)
+	testkit.Equal(t, patchResponse.Operation.DesiredSpec.Env["FIXED"], apiRedactedSecretValue)
 	testkit.Require(t, patchResponse.Operation.DesiredSource != nil, "expected desired source in recovered deploy operation")
-	if got := patchResponse.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
-		t.Fatalf("expected recovered resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
-	}
+	testkit.Equal(t, patchResponse.Operation.DesiredSource.ResolvedImageRef, recoveredSource.ResolvedImageRef)
 	persistedPatch := testkit.Must(stateStore.GetOperation(patchResponse.Operation.ID))(t)
 	if persistedPatch.DesiredSpec == nil || persistedPatch.DesiredSpec.Env["BROKEN"] != "1" || persistedPatch.DesiredSpec.Env["FIXED"] != "1" {
 		t.Fatalf("persisted patch operation lost recovered desired env: %+v", persistedPatch.DesiredSpec)
@@ -253,17 +211,11 @@ func TestPatchAppEnvAndRestartRecoverFailedImportedAppDesiredState(t *testing.T)
 	}
 	mustDecodeJSON(t, recorder, &restartResponse)
 	testkit.Require(t, restartResponse.Operation.DesiredSpec != nil, "expected desired spec on restart operation")
-	if got := restartResponse.Operation.DesiredSpec.Image; got != recoveredImage {
-		t.Fatalf("expected restart image %q, got %q", recoveredImage, got)
-	}
-	if got := restartResponse.Operation.DesiredSpec.Env["FIXED"]; got != apiRedactedSecretValue {
-		t.Fatalf("expected restart operation env to be redacted, got %q", got)
-	}
+	testkit.Equal(t, restartResponse.Operation.DesiredSpec.Image, recoveredImage)
+	testkit.Equal(t, restartResponse.Operation.DesiredSpec.Env["FIXED"], apiRedactedSecretValue)
 	testkit.Requiref(t, restartResponse.Operation.DesiredSpec.RestartToken == apiRedactedSecretValue, "expected restart token to be redacted, got %q", restartResponse.Operation.DesiredSpec.RestartToken)
 	testkit.Require(t, restartResponse.Operation.DesiredSource != nil, "expected desired source on restart operation")
-	if got := restartResponse.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
-		t.Fatalf("expected restart resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
-	}
+	testkit.Equal(t, restartResponse.Operation.DesiredSource.ResolvedImageRef, recoveredSource.ResolvedImageRef)
 	persistedRestart := testkit.Must(stateStore.GetOperation(restartResponse.Operation.ID))(t)
 	if persistedRestart.DesiredSpec == nil || persistedRestart.DesiredSpec.Env["FIXED"] != "1" || persistedRestart.DesiredSpec.RestartToken == "" {
 		t.Fatalf("persisted restart operation lost recovered desired state: %+v", persistedRestart.DesiredSpec)
@@ -278,12 +230,8 @@ func TestGetAppEnvRecoversFailedImportedAppDesiredState(t *testing.T) {
 		Env map[string]string `json:"env"`
 	}
 	mustDecodeJSON(t, recorder, &envResponse)
-	if got := envResponse.Env["BASE"]; got != "1" {
-		t.Fatalf("expected recovered env BASE=1, got %q", got)
-	}
-	if got := envResponse.Env["BROKEN"]; got != "1" {
-		t.Fatalf("expected recovered env BROKEN=1, got %q", got)
-	}
+	testkit.Equal(t, envResponse.Env["BASE"], "1")
+	testkit.Equal(t, envResponse.Env["BROKEN"], "1")
 }
 
 func TestRestartAppRejectsBlankDeployableImage(t *testing.T) {
@@ -309,9 +257,7 @@ func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) 
 		App model.App `json:"app"`
 	}
 	mustDecodeJSON(t, recorder, &getResponse)
-	if got := getResponse.App.Spec.ImageMirrorLimit; got != model.DefaultAppImageMirrorLimit {
-		t.Fatalf("expected default image mirror limit %d, got %d", model.DefaultAppImageMirrorLimit, got)
-	}
+	testkit.Equal(t, getResponse.App.Spec.ImageMirrorLimit, model.DefaultAppImageMirrorLimit)
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"image_mirror_limit": 3})
 	mustStatus(t, recorder, http.StatusOK)
 	var patchResponse struct {
@@ -320,15 +266,11 @@ func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) 
 	}
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected patch response to report a change")
-	if got := patchResponse.App.Spec.ImageMirrorLimit; got != 3 {
-		t.Fatalf("expected patched image mirror limit 3, got %d", got)
-	}
+	testkit.Equal(t, patchResponse.App.Spec.ImageMirrorLimit, 3)
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 0, "expected no deploy operations for image mirror limit patch, got %d", len(ops))
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
-	if got := updatedApp.Spec.ImageMirrorLimit; got != 3 {
-		t.Fatalf("expected stored image mirror limit 3, got %d", got)
-	}
+	testkit.Equal(t, updatedApp.Spec.ImageMirrorLimit, 3)
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"image_mirror_limit": 3})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
@@ -380,14 +322,10 @@ func TestPatchAppTerminationGracePeriodQueuesDeployOperation(t *testing.T) {
 	testkit.Require(t, patchResponse.Operation.ID != "", "expected deploy operation in patch response")
 	op := testkit.Must(s.GetOperation(patchResponse.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on deploy operation")
-	if got := op.DesiredSpec.TerminationGracePeriodSeconds; got != 2100 {
-		t.Fatalf("expected desired termination grace period 2100, got %d", got)
-	}
+	testkit.Equal(t, op.DesiredSpec.TerminationGracePeriodSeconds, 2100)
 	completeNextManagedOperation(t, s)
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
-	if got := updatedApp.Spec.TerminationGracePeriodSeconds; got != 2100 {
-		t.Fatalf("expected stored termination grace period 2100, got %d", got)
-	}
+	testkit.Equal(t, updatedApp.Spec.TerminationGracePeriodSeconds, 2100)
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"termination_grace_period_seconds": 2100})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
@@ -460,21 +398,11 @@ func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 	if op.DesiredSpec.PersistentStorage == nil || len(op.DesiredSpec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected desired persistent storage mounts, got %+v", op.DesiredSpec.PersistentStorage)
 	}
-	if got := op.DesiredSpec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
-		t.Fatalf("expected desired persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
-	}
-	if got := op.DesiredSpec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
-		t.Fatalf("expected desired persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
-	}
-	if got := op.DesiredSpec.PersistentStorage.Mounts[0].Mode; got != 0o755 {
-		t.Fatalf("expected default directory mount mode 0755, got %o", got)
-	}
-	if got := op.DesiredSpec.PersistentStorage.Mounts[1].Mode; got != 0o644 {
-		t.Fatalf("expected default file mount mode 0644, got %o", got)
-	}
-	if got := op.DesiredSpec.PersistentStorage.Mounts[1].SeedContent; got != "{\"enabled\":true}" {
-		t.Fatalf("expected desired file seed content to persist, got %q", got)
-	}
+	testkit.Equal(t, op.DesiredSpec.PersistentStorage.Mode, model.AppPersistentStorageModeMovableRWO)
+	testkit.Equal(t, op.DesiredSpec.PersistentStorage.StorageClassName, defaultImportedMovableRWOStorageClassName)
+	testkit.Equal(t, op.DesiredSpec.PersistentStorage.Mounts[0].Mode, 0o755)
+	testkit.Equal(t, op.DesiredSpec.PersistentStorage.Mounts[1].Mode, 0o644)
+	testkit.Equal(t, op.DesiredSpec.PersistentStorage.Mounts[1].SeedContent, "{\"enabled\":true}")
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 1, "expected a single combined deploy operation, got %d", len(ops))
 	completeNextManagedOperation(t, s)
@@ -483,12 +411,8 @@ func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 	if updatedApp.Spec.PersistentStorage == nil || len(updatedApp.Spec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected stored persistent storage mounts, got %+v", updatedApp.Spec.PersistentStorage)
 	}
-	if got := updatedApp.Spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
-		t.Fatalf("expected stored persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
-	}
-	if got := updatedApp.Spec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
-		t.Fatalf("expected stored persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
-	}
+	testkit.Equal(t, updatedApp.Spec.PersistentStorage.Mode, model.AppPersistentStorageModeMovableRWO)
+	testkit.Equal(t, updatedApp.Spec.PersistentStorage.StorageClassName, defaultImportedMovableRWOStorageClassName)
 	recorder = mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, requestBody, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, patchResponse.AlreadyCurrent, "expected repeated persistent storage patch to report already_current")
@@ -571,12 +495,8 @@ func TestPatchAppVolumeReplicationQueuesDeployOperation(t *testing.T) {
 	if op.DesiredSpec == nil || op.DesiredSpec.VolumeReplication == nil {
 		t.Fatalf("expected desired volume replication spec, got %+v", op.DesiredSpec)
 	}
-	if got := op.DesiredSpec.VolumeReplication.Mode; got != model.AppVolumeReplicationModeScheduled {
-		t.Fatalf("expected scheduled volume replication, got %q", got)
-	}
-	if got := op.DesiredSpec.VolumeReplication.Schedule; got != "*/15 * * * *" {
-		t.Fatalf("expected custom replication schedule, got %q", got)
-	}
+	testkit.Equal(t, op.DesiredSpec.VolumeReplication.Mode, model.AppVolumeReplicationModeScheduled)
+	testkit.Equal(t, op.DesiredSpec.VolumeReplication.Schedule, "*/15 * * * *")
 	completeNextManagedOperation(t, s)
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	if updatedApp.Spec.VolumeReplication == nil || updatedApp.Spec.VolumeReplication.Mode != model.AppVolumeReplicationModeScheduled {
@@ -602,21 +522,11 @@ func TestGetAppEnvMergesBindingEnvAndAppEnvOverrides(t *testing.T) {
 		Entries []model.AppEnvEntry `json:"entries"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if got := response.Env["DB_TYPE"]; got != "postgres" {
-		t.Fatalf("expected DB_TYPE=postgres, got %q", got)
-	}
-	if got := response.Env["DB_HOST"]; got != "override-db.internal" {
-		t.Fatalf("expected app env to override DB_HOST, got %q", got)
-	}
-	if got := response.Env["DB_USER"]; got != "root" {
-		t.Fatalf("expected DB_USER=root from binding env, got %q", got)
-	}
-	if got := response.Env["DB_NAME"]; got != "demo" {
-		t.Fatalf("expected DB_NAME=demo from binding env, got %q", got)
-	}
-	if got := response.Env["LOG_LEVEL"]; got != "debug" {
-		t.Fatalf("expected LOG_LEVEL=debug, got %q", got)
-	}
+	testkit.Equal(t, response.Env["DB_TYPE"], "postgres")
+	testkit.Equal(t, response.Env["DB_HOST"], "override-db.internal")
+	testkit.Equal(t, response.Env["DB_USER"], "root")
+	testkit.Equal(t, response.Env["DB_NAME"], "demo")
+	testkit.Equal(t, response.Env["LOG_LEVEL"], "debug")
 	byKey := make(map[string]model.AppEnvEntry, len(response.Entries))
 	for _, entry := range response.Entries {
 		byKey[entry.Key] = entry
@@ -654,21 +564,11 @@ func TestGetImportedAppEnvMergesBindingEnvWithoutRecovery(t *testing.T) {
 		Env map[string]string `json:"env"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if got := response.Env["DB_TYPE"]; got != "postgres" {
-		t.Fatalf("expected DB_TYPE=postgres, got %q", got)
-	}
-	if got := response.Env["DB_HOST"]; got != "override-db.internal" {
-		t.Fatalf("expected app env to override DB_HOST, got %q", got)
-	}
-	if got := response.Env["DB_USER"]; got != "root" {
-		t.Fatalf("expected DB_USER=root from binding env, got %q", got)
-	}
-	if got := response.Env["DB_NAME"]; got != "demo" {
-		t.Fatalf("expected DB_NAME=demo from binding env, got %q", got)
-	}
-	if got := response.Env["LOG_LEVEL"]; got != "debug" {
-		t.Fatalf("expected LOG_LEVEL=debug, got %q", got)
-	}
+	testkit.Equal(t, response.Env["DB_TYPE"], "postgres")
+	testkit.Equal(t, response.Env["DB_HOST"], "override-db.internal")
+	testkit.Equal(t, response.Env["DB_USER"], "root")
+	testkit.Equal(t, response.Env["DB_NAME"], "demo")
+	testkit.Equal(t, response.Env["LOG_LEVEL"], "debug")
 }
 
 func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
@@ -690,9 +590,7 @@ func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &filesResponse)
 	testkit.Requiref(t, len(filesResponse.Files) == 2, "expected 2 files after deploy, got %d", len(filesResponse.Files))
-	if got := filesResponse.Files[0].Content; got != "providers:\n  - gemini" {
-		t.Fatalf("expected updated file content, got %q", got)
-	}
+	testkit.Equal(t, filesResponse.Files[0].Content, "providers:\n  - gemini")
 	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/files?path=/srv/banner.txt", apiKey, nil, http.StatusAccepted)
 	completeNextManagedOperation(t, s)
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/files", apiKey, nil, http.StatusOK)
@@ -766,9 +664,7 @@ func TestForceDeleteFailsActiveDeployAndQueuesDelete(t *testing.T) {
 	failedDeploy := testkit.Must(s.GetOperation(deployOp.ID))(t)
 	testkit.Requiref(t, failedDeploy.Status == model.OperationStatusFailed, "expected failed deploy status, got %q", failedDeploy.Status)
 	storedApp := testkit.Must(s.GetApp(app.ID))(t)
-	if got := storedApp.Status.Phase; got != "deleting" {
-		t.Fatalf("expected deleting phase, got %q", got)
-	}
+	testkit.Equal(t, storedApp.Status.Phase, "deleting")
 	testkit.ErrIs(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/deploy.yaml", "done")), store.ErrConflict, "expected complete failed deploy to conflict")
 }
 

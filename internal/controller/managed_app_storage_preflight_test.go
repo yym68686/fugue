@@ -37,9 +37,7 @@ func TestPersistentStoragePreflightPreservesAllocation(t *testing.T) {
 			client := &kubeClient{client: server.Client(), baseURL: server.URL, namespace: "tenant-a"}
 			objects := []map[string]any{{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": map[string]any{"name": "app-data"}, "spec": map[string]any{"resources": map[string]any{"requests": map[string]any{"storage": tc.desired}}}}}
 			mustNoErr(t, (&Service{}).validatePersistentStorageClassMutation(context.Background(), client, "tenant-a", objects))
-			if got := nestedObjectValue(objects[0], "spec", "resources", "requests", "storage"); got != tc.want {
-				t.Fatalf("rendered storage request=%v, want %s", got, tc.want)
-			}
+			testkit.Equal[any](t, nestedObjectValue(objects[0], "spec", "resources", "requests", "storage"), tc.want)
 		})
 	}
 }

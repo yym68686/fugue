@@ -101,17 +101,11 @@ func TestWaitForTerminalCommittedTargetRequiresFreshHealthyEvidence(t *testing.T
 			result, err := store.WaitForTerminal(ctx, key, expected, time.Second)
 			switch scenario {
 			case "recovers":
-				if err != nil || result.State != StateStable || reads != 2 {
-					t.Fatal("committed target did not wait for healthy evidence", result, err, reads)
-				}
+				testkit.Require(t, !(err != nil || result.State != StateStable || reads != 2), "committed target did not wait for healthy evidence", result, err, reads)
 			case "still degraded at deadline":
-				if !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatal("unhealthy committed target was treated as success", err)
-				}
+				testkit.Require(t, errors.Is(err, context.DeadlineExceeded), "unhealthy committed target was treated as success", err)
 			default:
-				if err == nil || !strings.Contains(err.Error(), "Guardian release ended in recovery_required") || reads != 1 {
-					t.Fatal("uncommitted recovery stopped failing immediately", err, reads)
-				}
+				testkit.Require(t, !(err == nil || !strings.Contains(err.Error(), "Guardian release ended in recovery_required") || reads != 1), "uncommitted recovery stopped failing immediately", err, reads)
 			}
 		})
 	}

@@ -66,9 +66,7 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 			}
 			p.Probes = slices.DeleteFunc(p.Probes, func(p DNSReadinessProbe) bool { return p.ID == sibling.ID })
 		}},
-		{"different quorum", func(p *DNSReadinessPlan) {
-			p.Records[1].MinimumHealthyEdges++
-		}},
+		{"different quorum", func(p *DNSReadinessPlan) { p.Records[1].MinimumHealthyEdges++ }},
 	} {
 		t.Run(alter.name, func(t *testing.T) {
 			foreign := cloneAppVersionReadinessPlan(base)

@@ -16,13 +16,11 @@ import (
 func TestContentHashCachePreservesJSONEncoding(t *testing.T) {
 	values := []any{nil, true, false, "", "a\x00b", "<>&\u2028\u2029", string([]byte{0xff}), float64(0), math.Copysign(0, -1), 1.234e30, math.SmallestNonzeroFloat64, math.NaN(), math.Inf(1), json.Number("1.00"), json.Number("invalid"), []any(nil), []any{}, []any{"a", "bc"}, []any{"ab", "c"}, map[string]any(nil), map[string]any{}, map[string]any{"a": "bc"}, map[string]any{"ab": "c"}, []string{"typed", "slice"}, struct{ Value string }{"custom"}}
 	cache := newContentHashCache(256)
-	for i, value := range values {
+	for _, value := range values {
 		content := map[string]any{"payload": strings.Repeat("x", 4096), "value": value}
 		want := canonicalArtifactContentHash(content)
 		for j := 0; j < 2; j++ {
-			if got := cache.digest(content); got != want {
-				t.Fatalf("value %d pass %d: digest %q != JSON digest %q", i, j, got, want)
-			}
+			testkit.Equal(t, cache.digest(content), want)
 		}
 	}
 	testkit.Require(t, cache.digest(nil) == "", "nil artifact content accepted")

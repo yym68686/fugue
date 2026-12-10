@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"fugue/internal/testkit"
 	"net/http"
@@ -31,15 +30,11 @@ func TestRunAppReleaseTrackingSyncWaitsForAlreadyCurrentOperation(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "image", "tracking", "sync", "demo"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "image", "tracking", "sync", "demo")
 	testkit.Require(t, operationPolls != 0, "expected sync --wait to poll the returned operation")
 	testkit.Require(t, appPolls != 0, "expected sync --wait to refresh app status after operation completion")
-	out := stdout.String()
-	for _, want := range []string{"operation_id=op_deploy", "app_phase=unknown"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "operation_id=op_deploy", "app_phase=unknown")
 	testkit.Requiref(t, !strings.Contains(out, "rollout_pending=true"), "expected rollout_pending to clear after wait, got %q", out)
 }
 
@@ -70,13 +65,9 @@ func TestRunAppReleaseTrackingSyncWaitsForQueuedDeployAfterImport(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "image", "tracking", "sync", "demo"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "image", "tracking", "sync", "demo")
 	testkit.Requiref(t, !(operationPolls["op_import"] == 0 || operationPolls["op_deploy"] == 0), "expected import and queued deploy to be polled, got %v", operationPolls)
-	for _, want := range []string{"operation_id=op_deploy", "release_attempt_id=rel_123", "release_attempt_status=importing", "phase=deploy_rollout"} {
-		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected final output to contain %q, got %q", want, stdout.String())
-	}
+	testkit.ContainsAll(t, stdoutStr, "operation_id=op_deploy", "release_attempt_id=rel_123", "release_attempt_status=importing", "phase=deploy_rollout")
 }
 
 func TestRunAppReleaseTrackingSyncRetriesAfterDeferredActiveOperation(t *testing.T) {
@@ -102,11 +93,9 @@ func TestRunAppReleaseTrackingSyncRetriesAfterDeferredActiveOperation(t *testing
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "image", "tracking", "sync", "demo"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "image", "tracking", "sync", "demo")
 	testkit.Requiref(t, syncAttempts == 2, "expected sync to retry after deferred active operation, got %d attempts", syncAttempts)
-	testkit.Requiref(t, strings.Contains(stdout.String(), "already_current=true"), "expected final retry result, got %q", stdout.String())
+	testkit.Requiref(t, strings.Contains(stdoutStr, "already_current=true"), "expected final retry result, got %q", stdoutStr)
 }
 
 func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
@@ -126,9 +115,7 @@ func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "traffic", "set", "demo", "--stable-release", "apprel_stable", "--stable", "100", "--candidate", "0", "--mode", "single", "--json"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "traffic", "set", "demo", "--stable-release", "apprel_stable", "--stable", "100", "--candidate", "0", "--mode", "single", "--json")
 	testkit.Requiref(t, !(gotPatch.StableReleaseID != "apprel_stable" || gotPatch.CandidateReleaseID != "apprel_candidate" || gotPatch.StableWeight == nil || *gotPatch.StableWeight != 100 || gotPatch.CandidateWeight == nil || *gotPatch.CandidateWeight != 0), "unexpected traffic patch body: %+v", gotPatch)
-	testkit.Requiref(t, strings.Contains(stdout.String(), `"stable_release_id": "apprel_stable"`), "expected JSON output to include stable release, got %s", stdout.String())
+	testkit.Requiref(t, strings.Contains(stdoutStr, `"stable_release_id": "apprel_stable"`), "expected JSON output to include stable release, got %s", stdoutStr)
 }

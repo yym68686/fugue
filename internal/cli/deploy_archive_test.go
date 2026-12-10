@@ -47,9 +47,7 @@ func TestValidateSourceArchiveSizeExplainsUploadLimit(t *testing.T) {
 	err := validateSourceArchiveSize("demo.tgz", 129, 128)
 	testkit.Require(t, err != nil, "expected archive size error")
 	message := err.Error()
-	for _, want := range []string{"demo.tgz", "129 bytes", "128 bytes", ".dockerignore"} {
-		testkit.Requiref(t, strings.Contains(message, want), "expected error %q to contain %q", message, want)
-	}
+	testkit.ContainsAll(t, message, "demo.tgz", "129 bytes", "128 bytes", ".dockerignore")
 	mustNoErr(t, validateSourceArchiveSize("demo.tgz", 128, 128))
 }
 
@@ -64,9 +62,7 @@ func listArchiveTestEntries(t *testing.T, archiveBytes []byte) map[string]bool {
 	t.Helper()
 	gzipReader, err := gzip.NewReader(bytes.NewReader(archiveBytes))
 	mustNoErr(t, err)
-	defer func() {
-		_ = gzipReader.Close()
-	}()
+	defer func() { _ = gzipReader.Close() }()
 	entries := map[string]bool{}
 	tarReader := tar.NewReader(gzipReader)
 	for {

@@ -44,9 +44,7 @@ func TestManagedPostgresAutomaticResizeSharesDurablePrimaryBlock(t *testing.T) {
 		expire()
 		submit(restarted, cpu)
 		submit(peer, mem)
-		if n := probes.Load(); n != int32(i+2) {
-			t.Fatalf("equivalent probes were not rate-limited: %d", n)
-		}
+		testkit.Equal(t, probes.Load(), int32(i+2))
 	}
 	ops, err := peer.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
 	testkit.Requiref(t, !(err != nil || len(ops) != 0), "unexpected failed operation history: %d, %v", len(ops), err)

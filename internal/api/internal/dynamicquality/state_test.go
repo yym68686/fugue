@@ -33,9 +33,7 @@ func TestDynamicCaptureBudgetDoesNotWaitForEveryQueuedDomain(t *testing.T) {
 		<-captureContext.Done()
 	})
 	testkit.Require(t, !(completed != 2 || started.Load() != 2), "expired capture budget started additional domain work", completed, started.Load())
-	testkit.Equal(t, CaptureJobs(ctx, jobs, 8, func(context.Context, Job) {
-		t.Error("cancelled budget ran another probe")
-	}), 0)
+	testkit.Equal(t, CaptureJobs(ctx, jobs, 8, func(context.Context, Job) { t.Error("cancelled budget ran another probe") }), 0)
 }
 
 func TestDynamicQualityRefreshRotatesEvenWithoutTraffic(t *testing.T) {

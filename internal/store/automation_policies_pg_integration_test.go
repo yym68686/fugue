@@ -21,14 +21,10 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	}
 	stateStore := New(databaseURL)
 	mustNoErr(t, stateStore.Init())
-	t.Cleanup(func() {
-		_ = stateStore.db.Close()
-	})
+	t.Cleanup(func() { _ = stateStore.db.Close() })
 	suffix := model.NewID("integration")
 	tenant := mustCreateTenant(t, stateStore, "automation-pg-integration-"+suffix)
-	t.Cleanup(func() {
-		_, _ = stateStore.DeleteTenant(tenant.ID)
-	})
+	t.Cleanup(func() { _, _ = stateStore.DeleteTenant(tenant.ID) })
 	project := mustCreateProject(t, stateStore, tenant.ID, "automation-pg-project-"+suffix, "")
 	policy := testAutomationPolicy(tenant.ID, project.ID, "Postgres Recovery")
 	created, err := stateStore.CreateAutomationPolicy(policy)
@@ -74,9 +70,7 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	// The test is intentionally independent of the JSON path and confirms the
 	// parent composite foreign key rejects a project from another tenant.
 	otherTenant := mustCreateTenant(t, stateStore, "automation-pg-other-"+suffix)
-	t.Cleanup(func() {
-		_, _ = stateStore.DeleteTenant(otherTenant.ID)
-	})
+	t.Cleanup(func() { _, _ = stateStore.DeleteTenant(otherTenant.ID) })
 	otherProject := mustCreateProject(t, stateStore, otherTenant.ID, "automation-pg-other-project-"+suffix, "")
 	mismatched := testAutomationPolicy(tenant.ID, otherProject.ID, "Mismatched")
 	mismatched.ID = "automation_policy_mismatched_parent"

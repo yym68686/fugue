@@ -337,9 +337,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 						json.NewEncoder(w).Encode(cluster)
 						return
 					}
-					if fast && (drainWrites != 1 || params[pgimage.DrainMarker] == nil || drainSamples < 3) {
-						t.Error("image changed before temporary policy was loaded")
-					}
+					testkit.Check(t, !(fast && (drainWrites != 1 || params[pgimage.DrainMarker] == nil || drainSamples < 3)), "image changed before temporary policy was loaded")
 					expectedPatches := 4
 					if resized {
 						expectedPatches = 5

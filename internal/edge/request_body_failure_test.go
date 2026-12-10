@@ -140,7 +140,5 @@ func TestBodyBufferMetricsExposeZeroBudgetAndStreamFallback(t *testing.T) {
 	s.ProxyHandler().ServeHTTP(httptest.NewRecorder(), r)
 	w := httptest.NewRecorder()
 	s.handleMetrics(w, httptest.NewRequest("GET", "/metrics", nil))
-	for _, want := range []string{"fugue_edge_body_buffer_budget_bytes 0", "fugue_edge_body_buffer_used_bytes 0", `fugue_edge_body_buffer_stream_fallback_total{reason="disk_reserve_threshold"} 1`} {
-		testkit.Requiref(t, strings.Contains(w.Body.String(), want), "missing %s", want)
-	}
+	testkit.ContainsAll(t, w.Body.String(), "fugue_edge_body_buffer_budget_bytes 0", "fugue_edge_body_buffer_used_bytes 0", `fugue_edge_body_buffer_stream_fallback_total{reason="disk_reserve_threshold"} 1`)
 }

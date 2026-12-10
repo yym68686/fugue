@@ -132,9 +132,7 @@ func TestPrepareOrphanManagedAppAdoptionRejectsUnsafeSnapshots(t *testing.T) {
 	standalone := cloneOrphanAdoptedApp(base)
 	standalone.BackingServices[0].OwnerAppID = ""
 	prepared := testkit.Must(prepareOrphanManagedAppAdoption(standalone, time.Now().UTC()))(t)
-	if got := prepared.Services[0].OwnerAppID; got != base.ID {
-		t.Fatalf("expected explicit adoption to take service ownership as %q, got %q", base.ID, got)
-	}
+	testkit.Equal(t, prepared.Services[0].OwnerAppID, base.ID)
 }
 
 func assertPostgresSuspended(t *testing.T, s *Store, serviceID string, want bool) {

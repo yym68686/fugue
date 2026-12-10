@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -27,9 +26,7 @@ func TestDNSQueryMigrationSplitsSignedConfigurationFromObservedRanking(t *testin
 	rule, fact := result.Policy.DNSAnswerRules[0], result.RuntimeSnapshot.DNSSelections[0]
 	testkit.Require(t, !(rule.SelectionMode != "geo" || rule.ScopedSelectionMode != "latency_aware" || !rule.ECSEnabled || rule.ExplorationPercent != 5 || rule.TTLSeconds != 60 || fact.Candidates[0].Score != 125 || fact.SourceGeneration != source.Generation || fact.SourceDigest == "" || !fact.ObservedAt.Equal(source.GeneratedAt)), "configuration/fact partition lost source semantics")
 	raw, _ := json.Marshal(fact)
-	for _, forbidden := range []string{"healthy", "route_ready", "tls_ready", "serving_generation", "dns_eligible"} {
-		testkit.Require(t, !strings.Contains(string(raw), forbidden), "legacy readiness copied into new authority", forbidden)
-	}
+	testkit.NotContainsAny(t, string(raw), "healthy", "route_ready", "tls_ready", "serving_generation", "dns_eligible")
 	intentAfter, _ := json.Marshal(result.Intent)
 	testkit.Require(t, !(string(intentBefore) != string(intentAfter) || result.RuntimeSnapshot.PolicyGeneration != result.Policy.Generation), "migration mutated desired intent or lost policy binding")
 	before, _ := json.Marshal(result)

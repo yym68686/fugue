@@ -65,13 +65,8 @@ steps:
     expect_status: [200]
 `
 	mustNoErr(t, os.WriteFile(workflowPath, []byte(workflowYAML), 0o644))
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "-o", "json", "workflow", "run", workflowPath}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"schema_version": "fugue.workflow-run.v1"`, `"status": "success"`, `"user_id": "user_123"`, `"session_value": "abc123"`, `"id": "fetch"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected workflow output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--redact=false", "--confirm-raw-output", "-o", "json", "workflow", "run", workflowPath)
+	testkit.ContainsAll(t, out, `"schema_version": "fugue.workflow-run.v1"`, `"status": "success"`, `"user_id": "user_123"`, `"session_value": "abc123"`, `"id": "fetch"`)
 }
 
 func TestRunDiagnoseFSClassifiesContainerNotReady(t *testing.T) {
@@ -105,13 +100,9 @@ func TestRunDiagnoseFSClassifiesContainerNotReady(t *testing.T) {
 	var stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "diagnose", "fs", "demo", "--source", "persistent", "--path", "data"}, &stdout, &stderr)
 	testkit.Require(t, err != nil, "expected diagnose fs to fail")
-	if got := ExitCodeForError(err); got != ExitCodeSystemFault {
-		t.Fatalf("expected system fault exit code, got %d for %v", got, err)
-	}
+	testkit.Equal(t, ExitCodeForError(err), ExitCodeSystemFault)
 	out := stdout.String()
-	for _, want := range []string{`"failure_class": "container-not-ready"`, `"selected_container": "fugue-workspace"`, `"raw_exec_error": "unable to upgrade connection: container is waiting to start: ContainerCreating"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected diagnose fs output to contain %q, got %q", want, out)
-	}
+	testkit.ContainsAll(t, out, `"failure_class": "container-not-ready"`, `"selected_container": "fugue-workspace"`, `"raw_exec_error": "unable to upgrade connection: container is waiting to start: ContainerCreating"`)
 }
 
 func TestGlobalOutputFileMirrorsCommandOutput(t *testing.T) {
@@ -122,26 +113,17 @@ func TestGlobalOutputFileMirrorsCommandOutput(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme","status":"active","updated_at":"2026-04-02T00:00:00Z"}]}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--output-file", outputPath, "-o", "json", "tenant", "ls"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "--output-file", outputPath, "-o", "json", "tenant", "ls")
 	fileBytes := testkit.Must(os.ReadFile(outputPath))(t)
-	if got, want := string(fileBytes), stdout.String(); got != want {
-		t.Fatalf("expected mirrored output file contents, got %q want %q", got, want)
-	}
+	testkit.Equal(t, string(fileBytes), stdoutStr)
 }
 
 func TestRunLogsCollectAggregatesRelatedSources(t *testing.T) {
 	t.Parallel()
 	server := newDiagnosticEvidenceTestServer(t)
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "logs", "collect", "demo", "--request-id", "req-123"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"schema_version": "fugue.logs-collect.v1"`, `"name": "runtime-app"`, `"name": "control-plane-api"`, `"operation_id": "op_deploy_123"`, `req-123`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected logs collect output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "logs", "collect", "demo", "--request-id", "req-123")
+	testkit.ContainsAll(t, out, `"schema_version": "fugue.logs-collect.v1"`, `"name": "runtime-app"`, `"name": "control-plane-api"`, `"operation_id": "op_deploy_123"`, `req-123`)
 }
 
 func TestRunDebugBundleCreatesArchive(t *testing.T) {
@@ -149,13 +131,8 @@ func TestRunDebugBundleCreatesArchive(t *testing.T) {
 	server := newDiagnosticEvidenceTestServer(t)
 	defer server.Close()
 	archivePath := filepath.Join(t.TempDir(), "bundle.zip")
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "debug", "bundle", "demo", "--request-id", "req-123", "--archive", archivePath}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"schema_version": "fugue.debug-bundle.v1"`, archivePath, `"path": "evidence.json"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected debug bundle output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "debug", "bundle", "demo", "--request-id", "req-123", "--archive", archivePath)
+	testkit.ContainsAll(t, out, `"schema_version": "fugue.debug-bundle.v1"`, archivePath, `"path": "evidence.json"`)
 	reader := testkit.Must(zip.OpenReader(archivePath))(t)
 	defer reader.Close()
 	found := map[string]bool{}

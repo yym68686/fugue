@@ -180,9 +180,7 @@ func TestHotCacheRejectsAmbiguousFrozenXIDsBeforeWrap(t *testing.T) {
 		{"2", 100, false}, {"0", 100, false}, {"-1", 100, false},
 		{"4294967296", 100, false}, {"bad", 100, false}, {"90", -1, false},
 	} {
-		if got := compilerInputHotCacheXIDSafe(test.xmin, test.horizon); got != test.want {
-			t.Fatal(test, got)
-		}
+		testkit.Equal(t, compilerInputHotCacheXIDSafe(test.xmin, test.horizon), test.want)
 	}
 }
 

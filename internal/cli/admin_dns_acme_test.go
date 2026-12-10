@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -26,14 +25,10 @@ func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {
 		writeJSONResponse(t, w, dnsACMEChallengeResponse{Challenge: model.DNSACMEChallenge{ID: "dnsacme_123", Zone: "fugue.pro", Name: "_acme-challenge.fugue.pro", Value: "token-value", TTL: 30, ExpiresAt: now.Add(2 * time.Hour), CreatedAt: now, UpdatedAt: now}})
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "dns", "acme", "present", "_acme-challenge.fugue.pro", "token-value", "--zone", "fugue.pro", "--ttl", "30", "--expires-in", "2h", "--wait=false"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "dns", "acme", "present", "_acme-challenge.fugue.pro", "token-value", "--zone", "fugue.pro", "--ttl", "30", "--expires-in", "2h", "--wait=false")
 	testkit.Requiref(t, !(gotRequest.Zone != "fugue.pro" || gotRequest.Name != "_acme-challenge.fugue.pro" || gotRequest.Value != "token-value" || gotRequest.TTL != 30 || gotRequest.ExpiresInSeconds != 7200), "unexpected ACME request: %+v", gotRequest)
-	out := stdout.String()
-	for _, want := range []string{"id=dnsacme_123", "zone=fugue.pro", "name=_acme-challenge.fugue.pro", "ttl=30"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "id=dnsacme_123", "zone=fugue.pro", "name=_acme-challenge.fugue.pro", "ttl=30")
 }
 
 func TestAdminDNSACMECleanupCommandCanDeleteByNameAndValue(t *testing.T) {
@@ -53,11 +48,9 @@ func TestAdminDNSACMECleanupCommandCanDeleteByNameAndValue(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "dns", "acme", "cleanup", "--zone", "fugue.pro", "--name", "_acme-challenge.fugue.pro", "--value", "token-value"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "dns", "acme", "cleanup", "--zone", "fugue.pro", "--name", "_acme-challenge.fugue.pro", "--value", "token-value")
 	testkit.Requiref(t, deletedID == "dnsacme_123", "expected cleanup to delete dnsacme_123, got %q", deletedID)
-	testkit.Requiref(t, strings.Contains(stdout.String(), "dnsacme_123"), "expected deleted challenge table, got %q", stdout.String())
+	testkit.Requiref(t, strings.Contains(stdoutStr, "dnsacme_123"), "expected deleted challenge table, got %q", stdoutStr)
 }
 
 func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
@@ -74,12 +67,8 @@ func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 			_ = w.WriteMsg(response)
 		}),
 	}
-	go func() {
-		_ = server.ActivateAndServe()
-	}()
-	t.Cleanup(func() {
-		_ = server.Shutdown()
-	})
+	go func() { _ = server.ActivateAndServe() }()
+	t.Cleanup(func() { _ = server.Shutdown() })
 	visible := testkit.Must(queryDNSACMETXT(listener.Addr().String(), "_acme-challenge.fugue.pro", "token-value"))(t)
 	testkit.Require(t, visible, "expected ACME TXT to be visible over TCP")
 }

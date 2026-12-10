@@ -2,7 +2,6 @@ package observability
 
 import (
 	"fugue/internal/testkit"
-	"strings"
 	"testing"
 )
 
@@ -33,7 +32,5 @@ func TestRedactFieldsPreservesShape(t *testing.T) {
 func TestRedactTextMasksCommonSecretAssignments(t *testing.T) {
 	clean, changed := RedactText("status=ok authorization=BearerSecret token=my-token database_url=postgres://user:pass@host/db")
 	testkit.Require(t, changed, "expected text to be redacted")
-	for _, leaked := range []string{"BearerSecret", "my-token", "postgres://user:pass@host/db"} {
-		testkit.Requiref(t, !strings.Contains(clean, leaked), "secret %q leaked in %q", leaked, clean)
-	}
+	testkit.NotContainsAny(t, clean, "BearerSecret", "my-token", "postgres://user:pass@host/db")
 }

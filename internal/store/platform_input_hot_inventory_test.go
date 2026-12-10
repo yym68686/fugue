@@ -37,9 +37,7 @@ func hotInventoryTestDatabase(t *testing.T) (*sql.DB, string, string) {
 	schema := model.NewID("hot_inventory_test")
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
 	testkit.NoErr(t, testkit.Err(base.Exec("CREATE SCHEMA "+quoted)))
-	t.Cleanup(func() {
-		testkit.CheckNoErr(t, testkit.Err(base.Exec("DROP SCHEMA "+quoted+" CASCADE")))
-	})
+	t.Cleanup(func() { testkit.CheckNoErr(t, testkit.Err(base.Exec("DROP SCHEMA "+quoted+" CASCADE"))) })
 	address := postgresIntegrationURLWithSearchPath(t, dsn, schema)
 	db := testkit.Must(sql.Open("pgx", address))(t)
 	t.Cleanup(func() { _ = db.Close() })

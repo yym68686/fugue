@@ -94,9 +94,7 @@ SET value = EXCLUDED.value, updated_at = NOW()
 func TestPostgresSchemaIncludesOperationLookupIndexes(t *testing.T) {
 	t.Parallel()
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, indexName := range []string{"idx_fugue_operations_app_created_at", "idx_fugue_operations_app_status", "idx_fugue_operations_tenant_created_at", "idx_fugue_operations_tenant_app_status", "idx_fugue_operations_oom_right_sizing_event"} {
-		testkit.Requiref(t, strings.Contains(schema, indexName), "postgres schema is missing %s", indexName)
-	}
+	testkit.ContainsAll(t, schema, "idx_fugue_operations_app_created_at", "idx_fugue_operations_app_status", "idx_fugue_operations_tenant_created_at", "idx_fugue_operations_tenant_app_status", "idx_fugue_operations_oom_right_sizing_event")
 }
 
 func TestPostgresSchemaDoesNotRecreateRetiredEdgeDNSCompatibilityStore(t *testing.T) {
@@ -108,54 +106,30 @@ func TestPostgresSchemaDoesNotRecreateRetiredEdgeDNSCompatibilityStore(t *testin
 func TestPostgresSchemaIncludesBoundedAppPaginationIndexes(t *testing.T) {
 	t.Parallel()
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, indexName := range []string{"idx_fugue_apps_created_id_desc", "idx_fugue_apps_updated_id_desc", "idx_fugue_apps_name_id_ci", "idx_fugue_apps_tenant_project_created_id_desc", "idx_fugue_apps_phase_created_id_desc", "idx_fugue_app_domains_verified_app_hostname_ci"} {
-		testkit.Requiref(t, strings.Contains(schema, indexName), "postgres schema is missing pagination index %s", indexName)
-	}
+	testkit.ContainsAll(t, schema, "idx_fugue_apps_created_id_desc", "idx_fugue_apps_updated_id_desc", "idx_fugue_apps_name_id_ci", "idx_fugue_apps_tenant_project_created_id_desc", "idx_fugue_apps_phase_created_id_desc", "idx_fugue_app_domains_verified_app_hostname_ci")
 }
 
 func TestPostgresSchemaIncludesExpectedConsumerSetPersistence(t *testing.T) {
 	t.Parallel()
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, required := range []string{"CREATE TABLE IF NOT EXISTS fugue_platform_expected_consumer_sets", "idx_fugue_platform_expected_consumers_release_revision", "idx_fugue_platform_expected_consumers_artifact_release", "idx_fugue_platform_expected_consumers_kind_scope"} {
-		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing %s", required)
-	}
+	testkit.ContainsAll(t, schema, "CREATE TABLE IF NOT EXISTS fugue_platform_expected_consumer_sets", "idx_fugue_platform_expected_consumers_release_revision", "idx_fugue_platform_expected_consumers_artifact_release", "idx_fugue_platform_expected_consumers_kind_scope")
 }
 
 func TestPostgresSchemaIncludesPlatformConsumerHeartbeatEnvelope(t *testing.T) {
 	t.Parallel()
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, required := range []string{
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS credential_id",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS release_set_id",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS expected_consumer_set_id",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS fencing_token",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS protocol_version",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS schema_version",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS sequence",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS issued_at",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS nonce",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS generation_sequence",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS evidence_hash",
-		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS identity_verified",
-		"idx_fugue_platform_consumers_release_set",
-	} {
-		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing %s", required)
-	}
+	testkit.ContainsAll(t, schema, "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS credential_id", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS release_set_id", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS expected_consumer_set_id", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS fencing_token", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS protocol_version", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS schema_version", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS sequence", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS issued_at", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS nonce", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS generation_sequence", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS evidence_hash", "ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS identity_verified", "idx_fugue_platform_consumers_release_set")
 }
 
 func TestPostgresSchemaIncludesPlatformLKGHistoryRetention(t *testing.T) {
 	t.Parallel()
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, required := range []string{"CREATE TABLE IF NOT EXISTS fugue_platform_lkg_snapshot_history", "DROP CONSTRAINT IF EXISTS fugue_platform_lkg_snapshot_h_artifact_kind_scope_key_gener_key", "idx_fugue_platform_lkg_history_kind_scope_sequence", "idx_fugue_platform_lkg_history_kind_scope_verified", "FROM fugue_platform_lkg_snapshots", "ON CONFLICT (id) DO NOTHING"} {
-		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing %s", required)
-	}
+	testkit.ContainsAll(t, schema, "CREATE TABLE IF NOT EXISTS fugue_platform_lkg_snapshot_history", "DROP CONSTRAINT IF EXISTS fugue_platform_lkg_snapshot_h_artifact_kind_scope_key_gener_key", "idx_fugue_platform_lkg_history_kind_scope_sequence", "idx_fugue_platform_lkg_history_kind_scope_verified", "FROM fugue_platform_lkg_snapshots", "ON CONFLICT (id) DO NOTHING")
 	testkit.Require(t, !strings.Contains(schema, "UNIQUE (artifact_kind, scope_key, generation)"), "PostgreSQL LKG history must allow a rollback generation to be re-verified as a new immutable event")
 }
 
 func TestPostgresSchemaAppliesToLiveTestDatabase(t *testing.T) {
 	s := New(testpostgres.Database(t, "store-startup"))
-	t.Cleanup(func() {
-		testkit.CheckNoErr(t, s.Close())
-	})
+	t.Cleanup(func() { testkit.CheckNoErr(t, s.Close()) })
 	mustNoErr(t, s.Init())
 }

@@ -71,9 +71,7 @@ func TestDestinationImageCacheVerifierUsesAuthenticatedLocalGraphEndpoint(t *tes
 		if r.Method != http.MethodPost || r.URL.Path != "/fugue/cache/v1/verify" || r.URL.RawQuery != "" {
 			t.Fatalf("verification request = %s %s", r.Method, r.URL.String())
 		}
-		if got := r.Header.Get("Authorization"); got != "Bearer "+imageCacheVerifyTestAuthToken {
-			t.Fatalf("authorization = %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer "+imageCacheVerifyTestAuthToken)
 		var request map[string]string
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 		testkit.Requiref(t, !(len(request) != 1 || request["image_ref"] != imageCacheVerifyTestRef), "verification request body = %+v", request)
@@ -99,9 +97,7 @@ func TestDestinationImageCacheVerifierRejectsLegacyManifestOnlyResponse(t *testi
 func TestDestinationImageCacheVerifierRejectsMissingManagementCredential(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		hits.Add(1)
-	}))
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	t.Cleanup(server.Close)
 	for _, token := range []string{"", "   "} {
 		_, err := newDestinationImageCacheVerifier(token)(context.Background(), server.URL, imageCacheVerifyTestRef)
@@ -118,9 +114,7 @@ func TestImageCacheManagementTokenFromEnvFailsClosed(t *testing.T) {
 	}{{name: "unset equivalent", value: "", want: ""}, {name: "blank", value: "   ", want: ""}, {name: "configured", value: " image-cache-management-secret ", want: "image-cache-management-secret"}} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("FUGUE_BOOTSTRAP_ADMIN_KEY", test.value)
-			if got := imageCacheManagementTokenFromEnv(); got != test.want {
-				t.Fatalf("image-cache management token = %q, want %q", got, test.want)
-			}
+			testkit.Equal(t, imageCacheManagementTokenFromEnv(), test.want)
 		})
 	}
 }

@@ -42,9 +42,7 @@ func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
 		writeJSONResponse(t, w, platformArtifactReleaseEnvelope{Artifact: model.PlatformArtifact{ID: "artifact-1", Generation: "generation-1"}, Release: model.PlatformArtifactRelease{ID: "release-1", ArtifactID: "artifact-1", Generation: "generation-1", ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, OverrideMode: model.PlatformArtifactOverrideModeSoft, ReleasedAt: time.Now().UTC()}})
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "admin", "artifact", "release", "artifact-1", "--channel", "shadow", "--soft-override", "--reason", "legacy compatibility"}, &stdout, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "token", "-o", "json", "admin", "artifact", "release", "artifact-1", "--channel", "shadow", "--soft-override", "--reason", "legacy compatibility")
 	testkit.Requiref(t, !(!got.SoftOverride || got.ForcePublish || got.KernelBreakGlass != nil), "legacy force publish was not normalized to canonical soft override: %+v", got)
 }
 

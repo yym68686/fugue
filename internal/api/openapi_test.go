@@ -30,9 +30,7 @@ func TestOpenAPIDocumentEndpoints(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			server.Handler().ServeHTTP(recorder, req)
 			mustStatus(t, recorder, http.StatusOK)
-			if got := recorder.Header().Get("Content-Type"); got != tt.contentType {
-				t.Fatalf("expected content-type %q, got %q", tt.contentType, got)
-			}
+			testkit.Equal(t, recorder.Header().Get("Content-Type"), tt.contentType)
 			testkit.Requiref(t, strings.Contains(recorder.Body.String(), tt.contains), "expected response body to contain %q, got %s", tt.contains, recorder.Body.String())
 		})
 	}

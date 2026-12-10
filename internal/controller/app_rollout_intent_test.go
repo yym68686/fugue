@@ -41,9 +41,7 @@ func TestRolloutIntentForManagedOperationAfterCPURequestResize(t *testing.T) {
 			tc.change(&desired.Spec)
 			currentBefore, desiredBefore := current.Spec, desired.Spec
 			op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-			if got := rolloutIntentForManagedOperation(op, current, desired); got != tc.want {
-				t.Fatalf("expected %q after CPU resize, got %q", tc.want, got)
-			}
+			testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), tc.want)
 			testkit.Require(t, !(!reflect.DeepEqual(current.Spec, currentBefore) || !reflect.DeepEqual(desired.Spec, desiredBefore) || templateCPU != 400), "intent classification must preserve serving and desired snapshots")
 			if tc.want == "" {
 				return
@@ -60,9 +58,7 @@ func TestRolloutIntentForManagedOperationDetectsRestartOnlyDeploy(t *testing.T) 
 	desired := current
 	desired.Spec.RestartToken = "restart_new"
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineRestart {
-		t.Fatalf("expected online restart rollout intent, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineRestart)
 }
 
 func TestRolloutIntentForManagedOperationDetectsConfigFileOnlyDeploy(t *testing.T) {
@@ -72,9 +68,7 @@ func TestRolloutIntentForManagedOperationDetectsConfigFileOnlyDeploy(t *testing.
 	desired.Spec.RestartToken = "restart_new"
 	desired.Spec.Files[0].Content = "mode: new\n"
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineConfigUpdate {
-		t.Fatalf("expected online config rollout intent, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineConfigUpdate)
 }
 
 func TestRolloutIntentForManagedOperationRejectsPersistentStorageStructureChange(t *testing.T) {
@@ -104,9 +98,7 @@ func TestRolloutIntentForManagedOperationDetectsEnvironmentOnlyDeploy(t *testing
 	desired := current
 	desired.Spec.Env = map[string]string{"ROUTING_MODE": "new"}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineEnvironmentUpdate {
-		t.Fatalf("expected online environment rollout intent, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineEnvironmentUpdate)
 }
 
 func TestRolloutIntentForManagedOperationIgnoresInjectedEnvironmentDrift(t *testing.T) {
@@ -123,9 +115,7 @@ func TestRolloutIntentForManagedOperationUsesOnlineRestartForMixedZeroDowntimeCh
 	desired.Spec.Image = "ghcr.io/example/demo:v2"
 	desired.Spec.TerminationGracePeriodSeconds = 60
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineRestart {
-		t.Fatalf("expected mixed zero-downtime restart intent, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineRestart)
 }
 
 func TestRolloutIntentForManagedOperationRejectsStructuralChangeUnderZeroDowntime(t *testing.T) {
@@ -160,9 +150,7 @@ func TestRolloutIntentForManagedOperationDetectsImageOnlyDeploy(t *testing.T) {
 	nextSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest", ResolvedImageRef: "registry.push.example/demo:image-new"}
 	model.SetAppSourceState(&desired, &nextSource, &nextSource)
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineImageUpdate {
-		t.Fatalf("expected online image rollout intent, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineImageUpdate)
 }
 
 func TestRolloutIntentForManagedOperationRejectsWorkspaceRWOImageOnlyDeploy(t *testing.T) {
@@ -189,9 +177,7 @@ func TestRolloutIntentForManagedOperationDetectsLocalRWOImageOnlyDeploy(t *testi
 	nextSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest", ResolvedImageRef: "registry.push.example/demo:image-new"}
 	model.SetAppSourceState(&desired, &nextSource, &nextSource)
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineImageUpdate {
-		t.Fatalf("expected local RWO online image rollout intent, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineImageUpdate)
 }
 
 func TestRolloutIntentForManagedOperationRejectsImageAndResourceDeploy(t *testing.T) {
@@ -208,9 +194,7 @@ func TestRolloutIntentForManagedOperationDetectsResourceOnlyDeploy(t *testing.T)
 	desired := current
 	desired.Spec.Resources = &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineResourceUpdate {
-		t.Fatalf("expected online resource update rollout intent, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineResourceUpdate)
 }
 
 func TestRolloutIntentForManagedOperationRejectsPostgresResourceOnlyDeploy(t *testing.T) {
@@ -242,9 +226,7 @@ func TestRolloutIntentForManagedOperationDetectsLifecycleOnlyDeploy(t *testing.T
 	desired := current
 	desired.Spec.TerminationGracePeriodSeconds = 2100
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineLifecycleUpdate {
-		t.Fatalf("expected online lifecycle update rollout intent, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineLifecycleUpdate)
 }
 
 func TestRolloutIntentForManagedOperationRejectsLifecycleAndImageDeploy(t *testing.T) {
@@ -262,9 +244,7 @@ func TestRolloutIntentForManagedOperationUsesOnlineRestartForMixedDefaultService
 	desired.Spec.Image = "ghcr.io/example/demo:v2"
 	desired.Spec.Resources = &model.ResourceSpec{CPUMilliCores: 500}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineRestart {
-		t.Fatalf("expected mixed serving update to use the default online restart plan, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineRestart)
 }
 
 func TestRolloutIntentForManagedOperationTreatsRightSizingPolicyAsResourceOnly(t *testing.T) {
@@ -279,9 +259,7 @@ func TestRolloutIntentForManagedOperationTreatsRightSizingPolicyAsResourceOnly(t
 	desired.Spec.Resources = &model.ResourceSpec{CPUMilliCores: 500}
 	desired.Spec.RightSizing = &model.AppRightSizingSpec{Mode: model.AppRightSizingModeRecommend, WindowHours: 168, MinSamples: 12}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineResourceUpdate {
-		t.Fatalf("right-sizing policy drift must not turn a resource rollout into Recreate, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineResourceUpdate)
 }
 
 func TestRolloutIntentForManagedOperationDoesNotRequireOnlinePlanForInitialDeploy(t *testing.T) {
@@ -318,9 +296,7 @@ func TestRolloutIntentForManagedOperationDetectsBuildpacksImageUpdateWithLaunche
 	desired.Spec.Command = []string{"/cnb/lifecycle/launcher"}
 	desired.Spec.Args = []string{"sh", "-lc", "python app.py"}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineImageUpdate {
-		t.Fatalf("expected buildpacks image update intent, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineImageUpdate)
 }
 
 func TestRolloutIntentForManagedImageRebuildAllowsStatelessRuntimeHandoff(t *testing.T) {
@@ -329,9 +305,7 @@ func TestRolloutIntentForManagedImageRebuildAllowsStatelessRuntimeHandoff(t *tes
 	desired.Spec.Image = "registry.example/demo:v2"
 	desired.Spec.RuntimeID = "runtime_target"
 	op := model.Operation{Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByImageRebuild, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineImageUpdate {
-		t.Fatalf("expected online image rollout intent for stateless rebuild handoff, got %q", got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineImageUpdate)
 }
 
 func TestRolloutIntentForManagedImageRebuildRejectsStatefulRuntimeHandoff(t *testing.T) {
@@ -381,9 +355,7 @@ func TestMixedOnlineUpdateIgnoresRightSizingPolicy(t *testing.T) {
 			if scenario == "mixed" {
 				want = model.AppRolloutIntentOnlineRestart
 			}
-			if got := rolloutIntentForManagedDesiredState(current, desired); got != want {
-				t.Fatalf("intent=%q want=%q", got, want)
-			}
+			testkit.Equal(t, rolloutIntentForManagedDesiredState(current, desired), want)
 		})
 	}
 }

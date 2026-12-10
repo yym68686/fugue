@@ -145,9 +145,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 		}
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil), "expected deploy operation with desired spec, got %+v", deployOp)
-	if got := deployOp.DesiredSpec.Image; got != expectedRuntimeImageRef {
-		t.Fatalf("expected runtime image rewrite, got %q", got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Image, expectedRuntimeImageRef)
 	testkit.Requiref(t, reflect.DeepEqual(deployOp.DesiredSpec.Ports, []int{9090}), "expected detected port 9090, got %v", deployOp.DesiredSpec.Ports)
 	testkit.Requiref(t, strings.HasPrefix(deployOp.DesiredSpec.RestartToken, "restart_"), "expected deploy restart token to be refreshed, got %q", deployOp.DesiredSpec.RestartToken)
 	testkit.Require(t, deployOp.DesiredSource != nil, "expected desired source on deploy operation")
@@ -187,9 +185,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 	}
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.dockerImageReq != nil, "expected importer to receive docker image request")
-	if got, want := importer.dockerImageReq.DestinationRegistryPushBase, "203.0.113.10:5000"; got != want {
-		t.Fatalf("expected docker import to target runtime cache %q, got %q", want, got)
-	}
+	testkit.Equal(t, importer.dockerImageReq.DestinationRegistryPushBase, "203.0.113.10:5000")
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -198,12 +194,8 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 		}
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil || deployOp.DesiredSource == nil), "expected deploy operation with desired spec/source, got %+v", deployOp)
-	if got := deployOp.DesiredSpec.Image; got != expectedRuntimeImageRef {
-		t.Fatalf("expected runtime image ref %q, got %q", expectedRuntimeImageRef, got)
-	}
-	if got := deployOp.DesiredSource.ResolvedImageRef; got != managedImageRef {
-		t.Fatalf("expected logical resolved image ref %q, got %q", managedImageRef, got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Image, expectedRuntimeImageRef)
+	testkit.Equal(t, deployOp.DesiredSource.ResolvedImageRef, managedImageRef)
 	locations := testkit.Must(stateStore.ListImageLocations(model.ImageLocationFilter{TenantID: tenant.ID, AppID: app.ID, RuntimeID: updater.RuntimeID, Status: model.ImageLocationStatusPresent}))(t)
 	wantRefs := map[string]bool{managedImageRef: false, expectedRuntimeImageRef: false}
 	for _, location := range locations {
@@ -261,15 +253,9 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 		}
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil || deployOp.DesiredSource == nil), "expected deploy operation with desired spec/source, got %+v", deployOp)
-	if got := deployOp.DesiredSpec.Image; got != runtimeImageRef {
-		t.Fatalf("expected runtime image ref %q, got %q", runtimeImageRef, got)
-	}
-	if got := deployOp.DesiredSource.ResolvedImageRef; got != managedImageRef {
-		t.Fatalf("expected managed resolved image ref %q, got %q", managedImageRef, got)
-	}
-	if got := deployOp.DesiredSource.ImageRef; got != runtimeImageRef {
-		t.Fatalf("expected source image ref %q, got %q", runtimeImageRef, got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Image, runtimeImageRef)
+	testkit.Equal(t, deployOp.DesiredSource.ResolvedImageRef, managedImageRef)
+	testkit.Equal(t, deployOp.DesiredSource.ImageRef, runtimeImageRef)
 }
 
 func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuilderRegistryFlag(t *testing.T) {
@@ -315,12 +301,8 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		}
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil || deployOp.DesiredSource == nil), "expected deploy operation with desired spec/source, got %+v", deployOp)
-	if got := deployOp.DesiredSpec.Image; got != imageRef {
-		t.Fatalf("expected runtime image ref %q, got %q", imageRef, got)
-	}
-	if got := deployOp.DesiredSource.ResolvedImageRef; got != imageRef {
-		t.Fatalf("expected managed resolved image ref %q, got %q", imageRef, got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Image, imageRef)
+	testkit.Equal(t, deployOp.DesiredSource.ResolvedImageRef, imageRef)
 	locations := testkit.Must(stateStore.ListImageLocations(model.ImageLocationFilter{TenantID: tenant.ID, AppID: app.ID, RuntimeID: sourceUpdater.RuntimeID, Status: model.ImageLocationStatusPresent}))(t)
 	testkit.Require(t, len(locations) != 0, "expected reused source cache location to be recorded for imported app")
 }
@@ -365,15 +347,9 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedT
 		}
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil || deployOp.DesiredSource == nil), "expected deploy operation with desired spec/source, got %+v", deployOp)
-	if got := deployOp.DesiredSpec.Image; got != runtimeImageRef {
-		t.Fatalf("expected runtime image ref %q, got %q", runtimeImageRef, got)
-	}
-	if got := deployOp.DesiredSource.ResolvedImageRef; got != managedImageRef {
-		t.Fatalf("expected managed resolved image ref %q, got %q", managedImageRef, got)
-	}
-	if got := deployOp.DesiredSource.ImageRef; got != runtimeImageRef {
-		t.Fatalf("expected source image ref %q, got %q", runtimeImageRef, got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Image, runtimeImageRef)
+	testkit.Equal(t, deployOp.DesiredSource.ResolvedImageRef, managedImageRef)
+	testkit.Equal(t, deployOp.DesiredSource.ImageRef, runtimeImageRef)
 }
 
 func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *testing.T) {
@@ -403,9 +379,7 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 	}
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.githubReq != nil, "expected importer to receive github request")
-	if got, want := importer.githubReq.DestinationRegistryPushBase, "203.0.113.30:5000"; got != want {
-		t.Fatalf("expected github import to target runtime cache %q, got %q", want, got)
-	}
+	testkit.Equal(t, importer.githubReq.DestinationRegistryPushBase, "203.0.113.30:5000")
 	locations := testkit.Must(stateStore.ListImageLocations(model.ImageLocationFilter{TenantID: tenant.ID, AppID: app.ID, RuntimeID: updater.RuntimeID, Status: model.ImageLocationStatusPresent}))(t)
 	testkit.Require(t, len(locations) != 0, "expected target image location records")
 	for _, location := range locations {
@@ -444,9 +418,7 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 	}
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.uploadReq != nil, "expected importer to receive upload request")
-	if got, want := importer.uploadReq.DestinationRegistryPushBase, "203.0.113.40:5000"; got != want {
-		t.Fatalf("expected upload import to target runtime cache %q, got %q", want, got)
-	}
+	testkit.Equal(t, importer.uploadReq.DestinationRegistryPushBase, "203.0.113.40:5000")
 }
 
 func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImportToSelectedNodeCache(t *testing.T) {
@@ -506,9 +478,7 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 	}
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.dockerImageReq != nil, "expected importer to receive docker image request")
-	if got, want := importer.dockerImageReq.DestinationRegistryPushBase, "203.0.113.20:5000"; got != want {
-		t.Fatalf("expected docker import to target selected shared node cache %q, got %q", want, got)
-	}
+	testkit.Equal(t, importer.dockerImageReq.DestinationRegistryPushBase, "203.0.113.20:5000")
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -517,12 +487,8 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 		}
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil || deployOp.DesiredSource == nil), "expected deploy operation with desired spec/source, got %+v", deployOp)
-	if got := deployOp.DesiredSpec.Image; got != expectedRuntimeImageRef {
-		t.Fatalf("expected runtime image ref %q, got %q", expectedRuntimeImageRef, got)
-	}
-	if got := deployOp.DesiredSource.ResolvedImageRef; got != managedImageRef {
-		t.Fatalf("expected logical resolved image ref %q, got %q", managedImageRef, got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Image, expectedRuntimeImageRef)
+	testkit.Equal(t, deployOp.DesiredSource.ResolvedImageRef, managedImageRef)
 	locations := testkit.Must(stateStore.ListImageLocations(model.ImageLocationFilter{TenantID: tenant.ID, AppID: app.ID, RuntimeID: updater.RuntimeID, Status: model.ImageLocationStatusPresent}))(t)
 	testkit.Require(t, len(locations) != 0, "expected image locations on selected shared node cache")
 	for _, location := range locations {
@@ -559,9 +525,7 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.pull.example", inspectManagedImage: inspectManagedImageAlwaysExists, resolveManagedImageDigestRef: resolveManagedImageDigestRefStub(map[string]string{"registry.push.example/fugue-apps/demo:image-abc123": managedImageDigest})}
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.dockerImageReq != nil, "expected importer to receive docker image request")
-	if got, want := importer.dockerImageReq.ImageRef, "registry.push.example/fugue-apps/template-runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"; got != want {
-		t.Fatalf("expected controller-reachable image ref %q, got %q", want, got)
-	}
+	testkit.Equal(t, importer.dockerImageReq.ImageRef, "registry.push.example/fugue-apps/template-runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -570,12 +534,8 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 		}
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil || deployOp.DesiredSource == nil), "expected deploy operation with desired spec/source, got %+v", deployOp)
-	if got := deployOp.DesiredSpec.Image; got != expectedRuntimeImageRef {
-		t.Fatalf("expected runtime image rewrite, got %q", got)
-	}
-	if got := deployOp.DesiredSource.ImageRef; got != originalRuntimeImageRef {
-		t.Fatalf("expected source image ref to preserve requested pull ref, got %q", got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Image, expectedRuntimeImageRef)
+	testkit.Equal(t, deployOp.DesiredSource.ImageRef, originalRuntimeImageRef)
 	testkit.Equal(t, deployOp.DesiredSource.ResolvedImageRef, "registry.push.example/fugue-apps/demo:image-abc123", "expected resolved image ref to be persisted, got")
 }
 
@@ -638,19 +598,11 @@ func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportRes
 		}
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil), "expected deploy operation with desired spec, got %+v", deployOp)
-	if got := deployOp.DesiredSpec.Image; got != expectedRuntimeImageRef {
-		t.Fatalf("expected recovered runtime image %q, got %q", expectedRuntimeImageRef, got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Image, expectedRuntimeImageRef)
 	testkit.Require(t, deployOp.DesiredSource != nil, "expected desired source on recovered deploy operation")
-	if got := deployOp.DesiredSource.ResolvedImageRef; got != expectedManagedImageRef {
-		t.Fatalf("expected recovered managed image ref %q, got %q", expectedManagedImageRef, got)
-	}
-	if got := deployOp.DesiredSource.UploadID; got != upload.ID {
-		t.Fatalf("expected upload metadata to be preserved, got upload_id %q", got)
-	}
-	if got := deployOp.DesiredSource.ArchiveSHA256; got != upload.SHA256 {
-		t.Fatalf("expected upload sha %q, got %q", upload.SHA256, got)
-	}
+	testkit.Equal(t, deployOp.DesiredSource.ResolvedImageRef, expectedManagedImageRef)
+	testkit.Equal(t, deployOp.DesiredSource.UploadID, upload.ID)
+	testkit.Equal(t, deployOp.DesiredSource.ArchiveSHA256, upload.SHA256)
 }
 
 func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t *testing.T) {
@@ -688,25 +640,15 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 		}
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSource == nil), "expected deploy operation with desired source, got %+v", deployOp)
-	if got := deployOp.DesiredSpec.Image; got != expectedRuntimeImageRef {
-		t.Fatalf("expected runtime image %q, got %q", expectedRuntimeImageRef, got)
-	}
-	if got := deployOp.DesiredSource.Type; got != model.AppSourceTypeUpload {
-		t.Fatalf("expected deploy build source type %q, got %q", model.AppSourceTypeUpload, got)
-	}
-	if got := deployOp.DesiredSource.UploadID; got != upload.ID {
-		t.Fatalf("expected upload provenance to be preserved, got upload_id %q", got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Image, expectedRuntimeImageRef)
+	testkit.Equal(t, deployOp.DesiredSource.Type, model.AppSourceTypeUpload)
+	testkit.Equal(t, deployOp.DesiredSource.UploadID, upload.ID)
 	testkit.Equal(t, deployOp.DesiredSource.ComposeService, "gateway", "expected compose service to be preserved, got")
 	testkit.Requiref(t, reflect.DeepEqual(deployOp.DesiredSource.ComposeDependsOn, []string{"runtime"}), "expected compose dependencies to be preserved, got %v", deployOp.DesiredSource.ComposeDependsOn)
 	testkit.Requiref(t, reflect.DeepEqual(deployOp.DesiredSpec.ComposeRuntime, composeRuntime), "expected the upload override to preserve the queued topology, got %+v", deployOp.DesiredSpec.ComposeRuntime)
-	if got := deployOp.DesiredSource.ResolvedImageRef; got != expectedManagedImageRef {
-		t.Fatalf("expected build managed image ref %q, got %q", expectedManagedImageRef, got)
-	}
+	testkit.Equal(t, deployOp.DesiredSource.ResolvedImageRef, expectedManagedImageRef)
 	testkit.Require(t, deployOp.DesiredOriginSource != nil, "expected deploy operation to preserve origin source ownership")
-	if got := deployOp.DesiredOriginSource.Type; got != model.AppSourceTypeGitHubPublic {
-		t.Fatalf("expected deploy origin source type %q, got %q", model.AppSourceTypeGitHubPublic, got)
-	}
+	testkit.Equal(t, deployOp.DesiredOriginSource.Type, model.AppSourceTypeGitHubPublic)
 	testkit.Equal(t, deployOp.DesiredOriginSource.RepoURL, "https://github.com/example/demo", "expected deploy origin repo url to be preserved, got")
 	testkit.Equal(t, deployOp.DesiredOriginSource.CommitSHA, "git-current", "expected deploy origin commit sha to be preserved, got")
 	testkit.Equal(t, deployOp.DesiredOriginSource.ComposeService, "gateway", "expected deploy origin compose service to be preserved, got")
@@ -716,19 +658,11 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
 	persistedApp := testkit.Must(stateStore.GetApp(app.ID))(t)
 	testkit.Require(t, persistedApp.Source != nil, "expected app source after deploy")
-	if got := persistedApp.Source.Type; got != model.AppSourceTypeUpload {
-		t.Fatalf("expected app build source type %q, got %q", model.AppSourceTypeUpload, got)
-	}
-	if got := persistedApp.Source.UploadID; got != upload.ID {
-		t.Fatalf("expected persisted upload provenance, got %q", got)
-	}
-	if got := persistedApp.Source.ResolvedImageRef; got != expectedManagedImageRef {
-		t.Fatalf("expected persisted build managed image ref %q, got %q", expectedManagedImageRef, got)
-	}
+	testkit.Equal(t, persistedApp.Source.Type, model.AppSourceTypeUpload)
+	testkit.Equal(t, persistedApp.Source.UploadID, upload.ID)
+	testkit.Equal(t, persistedApp.Source.ResolvedImageRef, expectedManagedImageRef)
 	testkit.Require(t, persistedApp.OriginSource != nil, "expected persisted origin source after deploy")
-	if got := persistedApp.OriginSource.Type; got != model.AppSourceTypeGitHubPublic {
-		t.Fatalf("expected persisted origin source type %q, got %q", model.AppSourceTypeGitHubPublic, got)
-	}
+	testkit.Equal(t, persistedApp.OriginSource.Type, model.AppSourceTypeGitHubPublic)
 	testkit.Equal(t, persistedApp.OriginSource.RepoURL, "https://github.com/example/demo", "expected persisted origin repo url, got")
 	testkit.Equal(t, persistedApp.OriginSource.CommitSHA, "git-current", "expected persisted origin commit sha, got")
 	testkit.Requiref(t, !(persistedApp.BuildSource == nil || persistedApp.BuildSource.Type != model.AppSourceTypeUpload), "expected persisted build source to track upload override, got %+v", persistedApp.BuildSource)
@@ -876,9 +810,7 @@ func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 	importer := newControlledImporter()
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.pull.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	resultCh := make(chan error, 1)
-	go func() {
-		resultCh <- svc.executeManagedImportOperation(context.Background(), op, app)
-	}()
+	go func() { resultCh <- svc.executeManagedImportOperation(context.Background(), op, app) }()
 	startedOpID := <-importer.started
 	testkit.Requiref(t, startedOpID == op.ID, "expected importer start for op %s, got %s", op.ID, startedOpID)
 	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(op.ID, "build canceled so the app can be force deleted")), "fail import operation")
@@ -963,12 +895,8 @@ func TestImportBuilderMemoryCeilingUsesPoolCapInsteadOfTenantQuota(t *testing.T)
 	testkit.NoErr(t, testkit.Err(stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4_000, MemoryMebibytes: 4 * 1024, StorageGibibytes: 20})), "update tenant billing")
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	want := sourceimport.MaxBuilderHeavyMemoryLimitBytes()
-	if got := svc.importBuilderMemoryCeilingBytes(tenant.ID); got != want {
-		t.Fatalf("expected builder ceiling %d bytes, got %d", want, got)
-	}
-	if got := (&Service{}).importBuilderMemoryCeilingBytes("missing-tenant"); got != want {
-		t.Fatalf("expected pool cap without tenant quota lookup, got %d", got)
-	}
+	testkit.Equal(t, svc.importBuilderMemoryCeilingBytes(tenant.ID), want)
+	testkit.Equal(t, (&Service{}).importBuilderMemoryCeilingBytes("missing-tenant"), want)
 }
 
 func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCustomValues(t *testing.T) {
@@ -1003,15 +931,9 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 	testkit.Requiref(t, deployOp.DesiredSource.ImageNameSuffix == "api", "expected deploy image suffix api, got %q", deployOp.DesiredSource.ImageNameSuffix)
 	testkit.Requiref(t, deployOp.DesiredSource.ComposeService == "api", "expected deploy compose service api, got %q", deployOp.DesiredSource.ComposeService)
 	testkit.Requiref(t, reflect.DeepEqual(deployOp.DesiredSource.ComposeDependsOn, []string{"web"}), "expected deploy compose dependencies [web], got %v", deployOp.DesiredSource.ComposeDependsOn)
-	if got := deployOp.DesiredSpec.Env["KEEP"]; got != "custom-value" {
-		t.Fatalf("expected custom KEEP to be preserved, got %q", got)
-	}
-	if got := deployOp.DesiredSpec.Env["NEW_KEY"]; got != "from-compose" {
-		t.Fatalf("expected NEW_KEY to be added from compose, got %q", got)
-	}
-	if got := deployOp.DesiredSpec.Env["PORT"]; got != "8080" {
-		t.Fatalf("expected compose PORT to override build suggestion, got %q", got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Env["KEEP"], "custom-value")
+	testkit.Equal(t, deployOp.DesiredSpec.Env["NEW_KEY"], "from-compose")
+	testkit.Equal(t, deployOp.DesiredSpec.Env["PORT"], "8080")
 }
 
 func TestExecuteManagedImportOperationPreservesBoundTopologyOnManualRebuild(t *testing.T) {
@@ -1067,9 +989,7 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 	}
 	testkit.Requiref(t, !(deployOp.ID == "" || deployOp.DesiredSpec == nil), "expected deploy operation with desired spec, got %+v", deployOp)
 	testkit.Requiref(t, reflect.DeepEqual(deployOp.DesiredSpec.Command, []string{"sh", "-lc", "python app.py"}), "expected suggested startup command to be applied, got %#v", deployOp.DesiredSpec.Command)
-	if got := deployOp.DesiredSpec.Env["PORT"]; got != "5000" {
-		t.Fatalf("expected suggested PORT env to be preserved, got %q", got)
-	}
+	testkit.Equal(t, deployOp.DesiredSpec.Env["PORT"], "5000")
 	completedImport := testkit.Must(stateStore.GetOperation(op.ID))(t)
 	testkit.Require(t, completedImport.DesiredSpec != nil, "expected completed import operation to persist desired spec")
 	testkit.Requiref(t, reflect.DeepEqual(completedImport.DesiredSpec.Command, []string{"sh", "-lc", "python app.py"}), "expected completed import operation to persist inferred command, got %#v", completedImport.DesiredSpec.Command)

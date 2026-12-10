@@ -31,9 +31,7 @@ func TestGetOperationDiagnosisExplainsMissingManagedImage(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Diagnosis.Category == "deploy-image-missing", "expected deploy-image-missing diagnosis, got %+v", response.Diagnosis)
-	for _, want := range []string{newImageRef, app.Spec.Image, "fugue app logs build demo", "fugue app overview demo"} {
-		testkit.Requiref(t, strings.Contains(response.Diagnosis.Summary+"\n"+response.Diagnosis.Hint, want), "expected diagnosis to contain %q, got %+v", want, response.Diagnosis)
-	}
+	testkit.ContainsAll(t, response.Diagnosis.Summary+"\n"+response.Diagnosis.Hint, newImageRef, app.Spec.Image, "fugue app logs build demo", "fugue app overview demo")
 }
 
 func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
@@ -95,9 +93,7 @@ func TestDiagnoseFailedOperationExplainsMissingManifest(t *testing.T) {
 	diagnosis := testkit.Must(server.diagnoseFailedOperation(context.Background(), op, app, true))(t)
 	testkit.Requiref(t, diagnosis.Category == "image-manifest-missing", "expected image-manifest-missing, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
-	for _, want := range []string{"10.128.0.2:30500/fugue-apps/example-demo@sha256:abc123", "registry.push.example/fugue-apps/example-demo@sha256:abc123"} {
-		testkit.Requiref(t, strings.Contains(joinedEvidence, want), "expected evidence to contain %q, got %+v", want, diagnosis.Evidence)
-	}
+	testkit.ContainsAll(t, joinedEvidence, "10.128.0.2:30500/fugue-apps/example-demo@sha256:abc123", "registry.push.example/fugue-apps/example-demo@sha256:abc123")
 }
 
 func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
@@ -156,9 +152,7 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 	testkit.Requiref(t, response.Diagnosis.BuilderPlacement.Profile == "heavy", "expected heavy builder profile, got %+v", response.Diagnosis.BuilderPlacement)
 	testkit.Require(t, response.Diagnosis.BuilderPlacement.ObservedAt.Equal(observedAt), "diagnosis replaced the historical observation with current state")
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
-	for _, want := range []string{"active builder reservations: reservation-a@gcp1", "active builder locks: gcp1 held by build-demo", "excluded nodes: gcp1: DiskPressure=True"} {
-		testkit.Requiref(t, strings.Contains(joinedEvidence, want), "expected evidence to contain %q, got %+v", want, response.Diagnosis.Evidence)
-	}
+	testkit.ContainsAll(t, joinedEvidence, "active builder reservations: reservation-a@gcp1", "active builder locks: gcp1 held by build-demo", "excluded nodes: gcp1: DiskPressure=True")
 	testkit.Equal(t, diagnosisBuilderPlacementCategory("select builder placement: no eligible builder nodes: insufficient resources for profile heavy (minimum memory=536870912 bytes)"), "builder-insufficient-resources", "capacity failure mislabeled as node eligibility")
 	if summary := diagnosisBuilderPlacementSummary("builder-insufficient-resources", "heavy", "dockerfile", ""); !strings.Contains(summary, "unreserved") || strings.Contains(summary, "readiness") {
 		t.Fatalf("capacity failure got misleading diagnosis: %s", summary)

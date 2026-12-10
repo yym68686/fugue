@@ -141,9 +141,7 @@ func TestProductionGoAndWorkflowDoNotNameConfiguredGroups(t *testing.T) {
 	mustNoErr(t, err)
 	workflow := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	for _, group := range edge.Groups {
-		for _, forbidden := range []string{group.Control.ID, group.Worker.ID} {
-			testkit.Requiref(t, !strings.Contains(string(workflow), forbidden), "workflow contains configured group %q", forbidden)
-		}
+		testkit.NotContainsAny(t, string(workflow), group.Control.ID, group.Worker.ID)
 	}
 	for _, group := range edge.Groups {
 		for _, component := range []Component{group.Control, group.Worker} {

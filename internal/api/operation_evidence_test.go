@@ -87,9 +87,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 
 func assertDebugBundleSecretsRedacted(t *testing.T, body string) {
 	t.Helper()
-	for _, leaked := range []string{"debug-bundle-env-secret", "debug-bundle-file-secret", "debug-bundle-seed-secret", "debug-bundle-app-postgres-secret", "debug-bundle-restart-secret", "debug-bundle-service-postgres-secret", "debug-bundle-binding-secret", "debug-bundle-operation-env-secret", "debug-bundle-operation-restart-secret"} {
-		testkit.Requiref(t, !strings.Contains(body, leaked), "debug bundle leaked secret sentinel %q in body=%s", leaked, body)
-	}
+	testkit.NotContainsAny(t, body, "debug-bundle-env-secret", "debug-bundle-file-secret", "debug-bundle-seed-secret", "debug-bundle-app-postgres-secret", "debug-bundle-restart-secret", "debug-bundle-service-postgres-secret", "debug-bundle-binding-secret", "debug-bundle-operation-env-secret", "debug-bundle-operation-restart-secret")
 	testkit.Requiref(t, strings.Contains(body, apiRedactedSecretValue), "expected debug bundle to contain redacted markers, got %s", body)
 }
 

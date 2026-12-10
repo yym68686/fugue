@@ -100,28 +100,20 @@ func TestEvaluatePolicyRejectsMalformedOrFutureEvidence(t *testing.T) {
 		mutate func(*EvaluationInput)
 	}{
 		{
-			name: "future window",
-			mutate: func(input *EvaluationInput) {
-				input.Evidence.WindowEndedAt = now.Add(time.Minute)
-			},
+			name:   "future window",
+			mutate: func(input *EvaluationInput) { input.Evidence.WindowEndedAt = now.Add(time.Minute) },
 		},
 		{
-			name: "window exceeds rule",
-			mutate: func(input *EvaluationInput) {
-				input.Evidence.WindowStartedAt = now.Add(-3 * time.Minute)
-			},
+			name:   "window exceeds rule",
+			mutate: func(input *EvaluationInput) { input.Evidence.WindowStartedAt = now.Add(-3 * time.Minute) },
 		},
 		{
-			name: "negative count",
-			mutate: func(input *EvaluationInput) {
-				input.Evidence.RequestOutcomes[0].Count = -1
-			},
+			name:   "negative count",
+			mutate: func(input *EvaluationInput) { input.Evidence.RequestOutcomes[0].Count = -1 },
 		},
 		{
-			name: "unknown rule",
-			mutate: func(input *EvaluationInput) {
-				input.RuleID = "missing"
-			},
+			name:   "unknown rule",
+			mutate: func(input *EvaluationInput) { input.RuleID = "missing" },
 		},
 	}
 	for _, test := range cases {
@@ -148,34 +140,24 @@ func TestNormalizeObservedIntentRejectsTrustMutationAndIdentityTampering(t *test
 		mutate func(*model.AutomationActionIntent)
 	}{
 		{
-			name: "production mutation",
-			mutate: func(intent *model.AutomationActionIntent) {
-				intent.ProductionMutationAllowed = true
-			},
+			name:   "production mutation",
+			mutate: func(intent *model.AutomationActionIntent) { intent.ProductionMutationAllowed = true },
 		},
 		{
-			name: "replay marked trusted",
-			mutate: func(intent *model.AutomationActionIntent) {
-				intent.Evidence.Trusted = true
-			},
+			name:   "replay marked trusted",
+			mutate: func(intent *model.AutomationActionIntent) { intent.Evidence.Trusted = true },
 		},
 		{
-			name: "decision sample tamper",
-			mutate: func(intent *model.AutomationActionIntent) {
-				intent.Decision.MatchingSamples++
-			},
+			name:   "decision sample tamper",
+			mutate: func(intent *model.AutomationActionIntent) { intent.Decision.MatchingSamples++ },
 		},
 		{
-			name: "expiry tamper",
-			mutate: func(intent *model.AutomationActionIntent) {
-				intent.ExpiresAt = intent.ExpiresAt.Add(time.Minute)
-			},
+			name:   "expiry tamper",
+			mutate: func(intent *model.AutomationActionIntent) { intent.ExpiresAt = intent.ExpiresAt.Add(time.Minute) },
 		},
 		{
-			name: "idempotency tamper",
-			mutate: func(intent *model.AutomationActionIntent) {
-				intent.IdempotencyKey = "sha256:tampered"
-			},
+			name:   "idempotency tamper",
+			mutate: func(intent *model.AutomationActionIntent) { intent.IdempotencyKey = "sha256:tampered" },
 		},
 	}
 	for _, test := range cases {

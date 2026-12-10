@@ -40,9 +40,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	roleName := "fugue_backup_execution_worker"
 	role := pgx.Identifier{roleName}.Sanitize()
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-testing-only'")))
-	t.Cleanup(func() {
-		testkit.CheckNoErr(t, testkit.Err(s.db.Exec("DROP OWNED BY "+role+"; DROP ROLE "+role)))
-	})
+	t.Cleanup(func() { testkit.CheckNoErr(t, testkit.Err(s.db.Exec("DROP OWNED BY "+role+"; DROP ROLE "+role))) })
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, "REVOKE CREATE ON SCHEMA public FROM PUBLIC")))
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, string(script))))
 	cleanupScript, err := os.ReadFile("../schemamigrate/backup_execution_cleanup_worker.sql")
@@ -59,9 +57,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		t.Fatalf("worker did not start in standby: %v %v", owns, err)
 	}
 	mustNoErr(t, restricted.VerifyCleanupCapabilities(ctx))
-	t.Run("maintenance queue", func(t *testing.T) {
-		checkRestrictedBackupMaintenanceQueue(t, s, restricted, worker, dsn.String(), key)
-	})
+	t.Run("maintenance queue", func(t *testing.T) { checkRestrictedBackupMaintenanceQueue(t, s, restricted, worker, dsn.String(), key) })
 	podUID := "00000000-1111-2222-3333-444444444444"
 	testkit.ErrIs(t, testkit.Err(restricted.RecordScan(ctx, podUID)), ErrConflict, "standby wrote a worker scan")
 	if held, err := restricted.WithCleanup(ctx, BackupArtifactGCLock, func(context.Context) error {

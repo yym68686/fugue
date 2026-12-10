@@ -60,17 +60,13 @@ func TestPodDrainProxyFailureRetainsSafeCauseAndBudget(t *testing.T) {
 			}
 			defer cancel()
 			client := &observationClient{baseURL: "https://user:password@cluster.invalid", bearerToken: "bearer-secret",
-				client: &http.Client{Transport: drainEvidenceTransport(func(*http.Request) (*http.Response, error) {
-					return nil, tc.err
-				})}}
+				client: &http.Client{Transport: drainEvidenceTransport(func(*http.Request) (*http.Response, error) { return nil, tc.err })}}
 			_, err := client.observeReleasePodDrain(ctx, "tenant-test", Pod{Name: "pod-test", Port: 19090, AppPorts: []int{8080}})
 			testkit.Requiref(t, errors.Is(err, tc.err), "underlying cause lost: %v", err)
 			for _, want := range []string{"cause=" + tc.cause, "stage=request", "namespace=\"tenant-test\"", "pod=\"pod-test\"", "elapsed_ms=", "budget_ms=", "remaining_ms=", "context="} {
 				testkit.Checkf(t, strings.Contains(err.Error(), want), "missing %s in %v", want, err)
 			}
-			for _, secret := range []string{"password", "bearer-secret", "cluster.invalid", "nonce="} {
-				testkit.Requiref(t, !strings.Contains(err.Error(), secret), "diagnostic exposed %q: %v", secret, err)
-			}
+			testkit.NotContainsAny(t, err.Error(), "password", "bearer-secret", "cluster.invalid", "nonce=")
 		})
 	}
 }

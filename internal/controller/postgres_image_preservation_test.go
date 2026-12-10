@@ -22,9 +22,7 @@ func TestPreserveCloudNativePGDefaultedImage(t *testing.T) {
 		if want == "" {
 			want = "registry.invalid/postgres:existing"
 		}
-		if got := desired["spec"].(map[string]any)["imageName"]; got != want {
-			t.Fatalf("image changed without explicit intent: got %v, want %s", got, want)
-		}
+		testkit.Equal[any](t, desired["spec"].(map[string]any)["imageName"], want)
 	}
 	current := map[string]any{"spec": map[string]any{"imageCatalogRef": map[string]any{"name": "versions", "major": 18}}}
 	desired := map[string]any{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "spec": map[string]any{"instances": 1}}

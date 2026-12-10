@@ -70,7 +70,5 @@ func TestMigrationRequiredNoticeIsEmittedOnceAcrossReconciles(t *testing.T) {
 		})
 	}
 	reconciles.Wait()
-	if got := strings.Count(out.String(), "explicit data migration is required"); got != 1 {
-		t.Fatalf("expected one migration-required log, got %d: %s", got, out.String())
-	}
+	testkit.Equal(t, strings.Count(out.String(), "explicit data migration is required"), 1)
 }

@@ -66,9 +66,7 @@ func TestOperationWaitCancelsInflightReadAtDeadline(t *testing.T) {
 func TestHTTPErrorClassificationIgnoresMessage(t *testing.T) {
 	for status, want := range map[int]int{400: 2, 401: 3, 403: 3, 404: 4, 409: 2, 412: 2, 422: 2, 429: 5, 500: 5, 502: 5, 503: 5, 504: 5} {
 		err := &apiServerError{StatusCode: status, Response: apiError{Error: "opaque failure"}}
-		if got := ExitCodeForError(err); got != want {
-			t.Errorf("%d: got %d want %d", status, got, want)
-		}
+		testkit.CheckEqual(t, ExitCodeForError(err), want)
 	}
 }
 func TestUnknownFlagEmitsSingleJSONFailure(t *testing.T) {

@@ -206,9 +206,7 @@ func TestCompilerInputOuterWriterSnapshotAccountsForConcurrentInflight(t *testin
 func TestCompilerInputOuterWriterPanicIsNotASuccessfulReturn(t *testing.T) {
 	before := compilerInputWriterStats.snapshot()
 	func() {
-		defer func() {
-			testkit.Require(t, recover() != nil, "expected the original nil-database panic to propagate")
-		}()
+		defer func() { testkit.Require(t, recover() != nil, "expected the original nil-database panic to propagate") }()
 		// A panic must retain its original control flow and must not turn the
 		// named error's zero value into a successful-return observation.
 		_ = (&Store{}).pgEnsureChunkedInput(t.Context(), platformconfig.RuntimeSnapshot{}, "sha256:"+strings.Repeat("a", 64))

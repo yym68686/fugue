@@ -8,12 +8,8 @@ import (
 
 func TestRequiredFreeBytesUsesLargerAbsoluteOrPercentReserve(t *testing.T) {
 	t.Parallel()
-	if got := RequiredFreeBytes(20 << 30); got != 5<<30 {
-		t.Fatalf("20Gi required free = %d, want %d", got, int64(5<<30))
-	}
-	if got := RequiredFreeBytes(100 << 30); got != 10<<30 {
-		t.Fatalf("100Gi required free = %d, want %d", got, int64(10<<30))
-	}
+	testkit.Equal(t, RequiredFreeBytes(20<<30), 5<<30)
+	testkit.Equal(t, RequiredFreeBytes(100<<30), 10<<30)
 }
 
 func TestHasCapacityHeadroomRejectsInvalidAndLowFreeCapacity(t *testing.T) {

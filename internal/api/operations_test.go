@@ -61,9 +61,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	testkit.ErrIs(t, testkit.Err(operationListProjectForPrincipal(projectPrincipal, projectB.ID)), errOperationNotVisible, "cross-project list filter must be denied")
 	for _, path := range []string{"/v1/operations/" + opA.ID, "/v1/operations?app_id=" + appA.ID + "&include_desired=true"} {
 		recorder := mustJSONRequest(t, server, http.MethodGet, path, apiKey, nil, http.StatusOK)
-		for _, secret := range []string{envSecret, fileSecret, mountSecret, postgresSecret, repositorySecret, repoQuerySecret, originSecret, restartSecret, "embedded-user", "embedded-password", "origin-user", "origin-password", "persistent-reset-secret-sentinel"} {
-			testkit.Requiref(t, !strings.Contains(recorder.Body.String(), secret), "operation read %s leaked %q: %s", path, secret, recorder.Body.String())
-		}
+		testkit.NotContainsAny(t, recorder.Body.String(), envSecret, fileSecret, mountSecret, postgresSecret, repositorySecret, repoQuerySecret, originSecret, restartSecret, "embedded-user", "embedded-password", "origin-user", "origin-password", "persistent-reset-secret-sentinel")
 		testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), "public-content") || !strings.Contains(recorder.Body.String(), "example.com/private.git") || !strings.Contains(recorder.Body.String(), apiRedactedSecretValue)), "operation read must preserve non-sensitive structure and include redaction markers: %s", recorder.Body.String())
 	}
 }

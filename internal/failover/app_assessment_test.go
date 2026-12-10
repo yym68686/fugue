@@ -13,9 +13,7 @@ func TestAssessAppBlockedByManagedState(t *testing.T) {
 	app := model.App{ID: "app_123", Name: "demo", Spec: model.AppSpec{RuntimeID: "runtime_managed_shared", Replicas: 1, Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"}}, Status: model.AppStatus{CurrentReplicas: 1}, Bindings: []model.ServiceBinding{{ServiceID: "svc_pg"}}, BackingServices: []model.BackingService{{ID: "svc_pg", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Status: model.BackingServiceStatusActive}}}
 	assessment := AssessApp(app, &model.Runtime{ID: "runtime_managed_shared", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive})
 	testkit.Requiref(t, assessment.Classification == AppClassificationBlocked, "expected classification %q, got %q", AppClassificationBlocked, assessment.Classification)
-	if got, want := assessment.Summary, "blocked by persistent storage"; got != want {
-		t.Fatalf("expected summary %q, got %q", want, got)
-	}
+	testkit.Equal(t, assessment.Summary, "blocked by persistent storage")
 	testkit.Requiref(t, !(len(assessment.Blockers) != 1 || assessment.Blockers[0] != "persistent storage"), "expected persistent storage blocker, got %#v", assessment.Blockers)
 	testkit.Requiref(t, !(len(assessment.Warnings) == 0 || assessment.Warnings[0] != "desired replicas are below 2"), "expected replica warning, got %#v", assessment.Warnings)
 }
@@ -25,9 +23,7 @@ func TestAssessAppReadyForLiveTransfer(t *testing.T) {
 	app := model.App{ID: "app_123", Name: "demo", Spec: model.AppSpec{RuntimeID: "runtime_managed_shared", Replicas: 2}, Status: model.AppStatus{CurrentRuntimeID: "runtime_managed_shared", CurrentReplicas: 2}}
 	assessment := AssessApp(app, &model.Runtime{ID: "runtime_managed_shared", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive})
 	testkit.Requiref(t, assessment.Classification == AppClassificationReady, "expected classification %q, got %q", AppClassificationReady, assessment.Classification)
-	if got, want := assessment.Summary, "eligible for live transfer"; got != want {
-		t.Fatalf("expected summary %q, got %q", want, got)
-	}
+	testkit.Equal(t, assessment.Summary, "eligible for live transfer")
 	testkit.Requiref(t, len(assessment.Blockers) == 0, "expected no blockers, got %#v", assessment.Blockers)
 	testkit.Requiref(t, len(assessment.Warnings) == 0, "expected no warnings, got %#v", assessment.Warnings)
 }
@@ -57,9 +53,7 @@ func TestAssessAppReadyWithManagedPostgresAndNoPersistentStorage(t *testing.T) {
 	app := model.App{ID: "app_123", Name: "demo", Spec: model.AppSpec{RuntimeID: "runtime_managed_shared", Replicas: 2}, Status: model.AppStatus{CurrentRuntimeID: "runtime_managed_shared", CurrentReplicas: 2}, Bindings: []model.ServiceBinding{{ServiceID: "svc_pg"}}, BackingServices: []model.BackingService{{ID: "svc_pg", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Status: model.BackingServiceStatusActive}}}
 	assessment := AssessApp(app, &model.Runtime{ID: "runtime_managed_shared", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive})
 	testkit.Requiref(t, assessment.Classification == AppClassificationReady, "expected classification %q, got %q", AppClassificationReady, assessment.Classification)
-	if got, want := assessment.Summary, "eligible for live transfer"; got != want {
-		t.Fatalf("expected summary %q, got %q", want, got)
-	}
+	testkit.Equal(t, assessment.Summary, "eligible for live transfer")
 	testkit.Requiref(t, len(assessment.Blockers) == 0, "expected no blockers, got %#v", assessment.Blockers)
 	testkit.Requiref(t, len(assessment.Warnings) == 0, "expected no warnings, got %#v", assessment.Warnings)
 }

@@ -87,9 +87,7 @@ func TestDynamicQualityRestoreRejectsUnneededEvidence(t *testing.T) {
 			if found {
 				captured = tc.entry.Compiled.Selection.CapturedAt
 			}
-			if got := dynamicQualityRestoreNeeded(tc.summary, job, captured, found, now); got != tc.want {
-				t.Fatalf("got %v want %v", got, tc.want)
-			}
+			testkit.Equal(t, dynamicQualityRestoreNeeded(tc.summary, job, captured, found, now), tc.want)
 		})
 	}
 }

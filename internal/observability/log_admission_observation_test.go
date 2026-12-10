@@ -22,9 +22,7 @@ func TestLogAdmissionObservationReportsExactCapacityBranchWithoutChangingAdmissi
 			for i := 0; ; i++ {
 				testkit.Require(t, i <= 100, "fixture did not reach admission bound")
 				got := observed.ingestWithAdmission(t.Context(), event, true, &receipt)
-				if want := plain.ingest(t.Context(), event, true); got != want {
-					t.Fatal("observation changed admission decision")
-				}
+				testkit.Equal(t, plain.ingest(t.Context(), event, true), got)
 				testkit.Require(t, !(observed.queuedBytes.Load() != plain.queuedBytes.Load() || observed.ordinaryQueuedSlots.Load() != plain.ordinaryQueuedSlots.Load() || observed.received.Load() != plain.received.Load() || observed.dropped.Load() != plain.dropped.Load() || observed.kubernetesLogAdmissionDeferred.Load() != plain.kubernetesLogAdmissionDeferred.Load()), "observation changed queue accounting")
 				if !got {
 					break

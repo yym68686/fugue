@@ -96,9 +96,7 @@ func TestPassiveASNWriterMetricsSeparateLocalResultAndDurableState(t *testing.T)
 	failed := PassFailed
 	w.status.Store(&failed)
 	w.WriteMetrics(&out, progress, nil)
-	for _, want := range []string{`fugue_passive_asn_writer_status{status="failed"} 1`, `fugue_passive_asn_writer_persisted_owner{owner="api"} 1`, `fugue_passive_asn_writer_committed_timestamp_seconds 1234`} {
-		testkit.Requiref(t, strings.Contains(out.String(), want), "metrics omitted %q: %s", want, out.String())
-	}
+	testkit.ContainsAll(t, out.String(), `fugue_passive_asn_writer_status{status="failed"} 1`, `fugue_passive_asn_writer_persisted_owner{owner="api"} 1`, `fugue_passive_asn_writer_committed_timestamp_seconds 1234`)
 	out.Reset()
 	w.status.Store(nil)
 	w.WriteMetrics(&out, progress, errors.New("private connection details"))

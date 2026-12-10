@@ -45,9 +45,7 @@ func TestBackupFailedRunObjectKeyAllowed(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := backupworker.ObjectKeyAllowed(test.run, test.key); got != test.want {
-				t.Fatalf("backupworker.ObjectKeyAllowed()=%t, want %t", got, test.want)
-			}
+			testkit.Equal(t, backupworker.ObjectKeyAllowed(test.run, test.key), test.want)
 		})
 	}
 }

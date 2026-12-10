@@ -81,13 +81,9 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 		testkit.Require(t, key == platformproducer.OfflineRecoveryKey(hold), "unexpected checkpoint read")
 		return json.Marshal(platformproducer.OfflineRecoveryObservation{LastAttempt: now.Add(-5 * time.Minute)})
 	})
-	preview, previewErr := offlinerecovery.PreviewVerifiedRoutes(t.Context(), now, got.RouteHolds, func(context.Context, string) (time.Time, error) {
-		return now.Add(-5 * time.Minute), nil
-	})
+	preview, previewErr := offlinerecovery.PreviewVerifiedRoutes(t.Context(), now, got.RouteHolds, func(context.Context, string) (time.Time, error) { return now.Add(-5 * time.Minute), nil })
 	testkit.Requiref(t, !(err != nil || previewErr != nil || preview.Due != 1 || baseline != preview), "API and Guardian schedule differ: %+v/%v vs %+v/%v", baseline, err, preview, previewErr)
-	_, err = baselineReconciler.PreviewAPIRoutes(t.Context(), policy, now, func(context.Context, string) ([]byte, error) {
-		return []byte(`{"last_attempt":"bad"}`), nil
-	})
+	_, err = baselineReconciler.PreviewAPIRoutes(t.Context(), policy, now, func(context.Context, string) ([]byte, error) { return []byte(`{"last_attempt":"bad"}`), nil })
 	testkit.Require(t, err != nil, "accepted a corrupt API checkpoint as usable evidence")
 	baselineReconciler.ExternalCapacity = false
 	_, err = baselineReconciler.PreviewAPIRoutes(t.Context(), policy, now, func(context.Context, string) ([]byte, error) {

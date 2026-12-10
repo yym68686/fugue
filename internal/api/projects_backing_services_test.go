@@ -154,12 +154,8 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 		Env map[string]string `json:"env"`
 	}
 	mustDecodeJSON(t, recorder, &envResponse)
-	if got := envResponse.Env["DB_HOST"]; got != service.Spec.Postgres.ServiceName {
-		t.Fatalf("expected DB_HOST=%q, got %q", service.Spec.Postgres.ServiceName, got)
-	}
-	if got := envResponse.Env["DB_NAME"]; got != "demo" {
-		t.Fatalf("expected DB_NAME=demo, got %q", got)
-	}
+	testkit.Equal(t, envResponse.Env["DB_HOST"], service.Spec.Postgres.ServiceName)
+	testkit.Equal(t, envResponse.Env["DB_NAME"], "demo")
 	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/bindings/"+bindResponse.Binding.ID, apiKey, nil, http.StatusAccepted)
 	var unbindResponse struct {
 		Operation model.Operation `json:"operation"`
@@ -320,9 +316,7 @@ func TestCreateBackingServiceDefaultsManagedPostgresStorageClass(t *testing.T) {
 	if response.BackingService.Spec.Postgres == nil {
 		t.Fatalf("expected postgres backing service, got %+v", response.BackingService)
 	}
-	if got := response.BackingService.Spec.Postgres.StorageClassName; got != "fugue-postgres-rwo" {
-		t.Fatalf("expected default managed postgres storage class, got %q", got)
-	}
+	testkit.Equal(t, response.BackingService.Spec.Postgres.StorageClassName, "fugue-postgres-rwo")
 }
 
 func TestGetAppIncludesStructuredTechStack(t *testing.T) {

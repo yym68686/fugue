@@ -119,9 +119,7 @@ func TestDistributedRuntimeImageReferenceCoherence(t *testing.T) {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			if got := distributedRuntimeImageRefMatchesCandidate(test.imageRef, test.runtimeRef); got != test.want {
-				t.Fatalf("coherence(%q, %q) = %t, want %t", test.imageRef, test.runtimeRef, got, test.want)
-			}
+			testkit.Equal(t, distributedRuntimeImageRefMatchesCandidate(test.imageRef, test.runtimeRef), test.want)
 		})
 	}
 }

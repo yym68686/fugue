@@ -79,9 +79,7 @@ func TestEdgeRequestBodyPolicyLeavesOtherMultipartRoutesUnchanged(t *testing.T) 
 		if recorder.Code != http.StatusCreated {
 			t.Fatalf("expected %s to retain streaming behavior, got %d body=%q", test.path, recorder.Code, recorder.Body.String())
 		}
-		if got := <-originBodies; got != test.path+":"+test.body {
-			t.Fatalf("unexpected origin body %q", got)
-		}
+		testkit.Equal(t, <-originBodies, test.path+":"+test.body)
 	}
 }
 

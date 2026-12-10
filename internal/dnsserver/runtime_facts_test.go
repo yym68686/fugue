@@ -97,9 +97,7 @@ func TestDNSRuntimeFactsHTTPReadsOnlyTheCurrentVerifiedSnapshot(t *testing.T) {
 	var facts dnsfacts.Snapshot
 	mustNoErr(t, json.Unmarshal(r.Body.Bytes(), &facts))
 	testkit.Require(t, !(r.Code != 200 || facts.Schema != dnsfacts.Schema || !facts.Ready || !reflect.DeepEqual(facts.Assignment, st.record.Candidate.Assignment) || facts.ParentDigest != st.record.Parent.ContentHash || r.Header().Get("Cache-Control") != "private, no-store"), r.Code, r.Body.String())
-	for _, secret := range []string{"private.example.test", "private-token", "origin:8080", "app.example.test", "unpublished-candidate"} {
-		testkit.Require(t, !strings.Contains(r.Body.String(), secret), "runtime facts leaked configuration or raw errors", secret)
-	}
+	testkit.NotContainsAny(t, r.Body.String(), "private.example.test", "private-token", "origin:8080", "app.example.test", "unpublished-candidate")
 	entries, err := os.ReadDir(filepath.Dir(s.Config.CachePath))
 	testkit.Require(t, !(err != nil || len(entries) != 0 || requests != 0 || s.platformServing.Load() != st), "read changed cache, publication, or contacted control plane", err)
 	s.listenerFailed.Store(true)

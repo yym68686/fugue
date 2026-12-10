@@ -2,6 +2,7 @@ package store
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -35,9 +36,7 @@ func TestStoppedDedicatedPVCMigrationRejectsUnsafeStateChanges(t *testing.T) {
 			case "workspace":
 				app.Spec.Workspace = &model.AppWorkspaceSpec{}
 			}
-			if got := PermitsStoppedDedicatedPVCMigration(app, &desired); got != (name == "valid") {
-				t.Fatalf("accepted=%v", got)
-			}
+			testkit.Equal(t, PermitsStoppedDedicatedPVCMigration(app, &desired), (name == "valid"))
 		})
 	}
 }

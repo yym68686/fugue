@@ -48,9 +48,7 @@ func TestProvisionMaterialReusesSecretAfterPartialRelease(t *testing.T) {
 	for _, action := range kube.Actions() {
 		testkit.Require(t, action.GetVerb() == "get", "preflight changed Kubernetes state")
 	}
-	if err := provisionMaterial(ctx, core, spec, now, true); err != errMaterial {
-		t.Fatal("expected redacted error when the public trust could not be created")
-	}
+	testkit.Equal(t, provisionMaterial(ctx, core, spec, now, true), errMaterial)
 	secret := func() *corev1.Secret {
 		t.Helper()
 		s, err := core.Secrets(materialNamespace).Get(ctx, name, metav1.GetOptions{})
@@ -85,9 +83,7 @@ func TestProvisionMaterialStopsBeforeWrongClusterOrOrphanedTrust(t *testing.T) {
 	name := materialComponent + "-" + spec.version
 	testkit.NoErr(t, testkit.Err(core.ConfigMaps(materialNamespace).Create(t.Context(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: materialNamespace}}, metav1.CreateOptions{})), "fixture setup failed")
 	kube.ClearActions()
-	if err := provisionMaterial(t.Context(), core, spec, now, true); err != errMaterial {
-		t.Fatal("replaced trust under an existing name")
-	}
+	testkit.Equal(t, provisionMaterial(t.Context(), core, spec, now, true), errMaterial)
 	for _, action := range kube.Actions() {
 		testkit.Require(t, action.GetVerb() == "get", "refusing an orphaned ConfigMap must not create a new private key")
 	}
@@ -124,9 +120,7 @@ func TestProvisionMaterialRejectsChangedOrExpiringObjects(t *testing.T) {
 				return true, object, err
 			})
 			kube.ClearActions()
-			if err := provisionMaterial(ctx, core, spec, now.Add(test.elapsed), true); err != errMaterial {
-				t.Fatal("accepted altered or expiring key material")
-			}
+			testkit.Equal(t, provisionMaterial(ctx, core, spec, now.Add(test.elapsed), true), errMaterial)
 			for _, action := range kube.Actions() {
 				testkit.Require(t, action.GetVerb() == "get", "attempted to change a previously installed identity")
 			}

@@ -18,9 +18,7 @@ func TestAppTCPTransportIsExplicitCASConfigurationNotImageRollout(t *testing.T) 
 	// hosted selector and the dependency on its exact per-job output.
 	encoded := testkit.Must(yaml.Marshal(job))(t)
 	source := string(encoded)
-	for _, required := range []string{"BASE_SHA: ${{ github.event.before }}", "bash scripts/app_tcp_transport_ci.sh", "fugue-production-app-tcp-transport", "cancel-in-progress: false"} {
-		testkit.Requiref(t, strings.Contains(source, required), "TCP transport lost explicit configuration fence: %s", required)
-	}
+	testkit.ContainsAll(t, source, "BASE_SHA: ${{ github.event.before }}", "bash scripts/app_tcp_transport_ci.sh", "fugue-production-app-tcp-transport", "cancel-in-progress: false")
 	script := testkit.Must(os.ReadFile("../../scripts/app_tcp_transport_ci.sh"))(t)
 	driver := string(script)
 	fence := strings.Index(driver, "git diff --exit-code HEAD origin/main -- \"$config\" \"$driver\" \"$0\" .github/workflows/ci.yml")

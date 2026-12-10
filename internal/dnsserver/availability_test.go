@@ -164,9 +164,7 @@ func TestAvailabilityIntermittentSuccessRequiresSustainedRecovery(t *testing.T) 
 		at := start.Add(time.Duration(i) * 10 * time.Second)
 		fact.Ready, fact.Proof.CheckedAt, fact.Proof.ValidUntil = successful, at, at.Add(time.Minute)
 		scheduler.observeProbeHistory(&fact, &policy, at)
-		if got := dnsAvailabilityRecovered(availability, fact, time.Minute, at); got != (i == 6) {
-			t.Fatalf("intermittent response misclassified at observation %d: %v", i, got)
-		}
+		testkit.Equal(t, dnsAvailabilityRecovered(availability, fact, time.Minute, at), (i == 6))
 	}
 }
 

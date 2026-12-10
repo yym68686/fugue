@@ -65,9 +65,7 @@ func TestReleaseOriginsRequireExactReadyTrafficTargets(t *testing.T) {
 			beforePolicy, _ := json.Marshal(p.Policy)
 			err = projectReadyReleaseOrigins(&p, proofs)
 			testkit.Requiref(t, (err != nil) == wantErr, "error=%v wantErr=%v", err, wantErr)
-			if got := p.RuntimeSnapshot.Origins[0].Status == model.EdgeRouteStatusActive; got != wantReady {
-				t.Fatalf("ready=%v want=%v origin=%+v", got, wantReady, p.RuntimeSnapshot.Origins[0])
-			}
+			testkit.Equal(t, p.RuntimeSnapshot.Origins[0].Status == model.EdgeRouteStatusActive, wantReady)
 			afterIntent, _ := json.Marshal(p.Intent)
 			afterPolicy, _ := json.Marshal(p.Policy)
 			testkit.Require(t, !(string(beforeIntent) != string(afterIntent) || string(beforePolicy) != string(afterPolicy)), "runtime capture changed configuration")

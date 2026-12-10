@@ -22,9 +22,8 @@ func TestAdminStorageCommandsAreReadOnlyAndKeepUnknownSources(t *testing.T) {
 				w.Write([]byte(`{"buckets_complete":false,"metrics_status":"unavailable","billing_status":"unavailable","buckets":[],"namespaces":[],"longhorn":[],"warnings":["partial inventory"]}`))
 			}))
 			defer srv.Close()
-			var stdout, stderr bytes.Buffer
-			mustNoErr(t, runWithStreams([]string{"--base-url", srv.URL, "--token", "test-token", "admin", "storage", command, "--json"}, &stdout, &stderr))
-			testkit.Requiref(t, !(requests != 1 || !strings.Contains(stdout.String(), `"billing_status": "unavailable"`) || !strings.Contains(stdout.String(), `"buckets_complete": false`)), "unexpected output requests=%d %s", requests, stdout.String())
+			stdoutStr, _ := mustRunCLI(t, "--base-url", srv.URL, "--token", "test-token", "admin", "storage", command, "--json")
+			testkit.Requiref(t, !(requests != 1 || !strings.Contains(stdoutStr, `"billing_status": "unavailable"`) || !strings.Contains(stdoutStr, `"buckets_complete": false`)), "unexpected output requests=%d %s", requests, stdoutStr)
 		})
 	}
 }

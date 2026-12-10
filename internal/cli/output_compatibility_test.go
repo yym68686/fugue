@@ -63,9 +63,7 @@ func TestOutputCompatibilityAppOverviewJSONBaseline(t *testing.T) {
 			t.Fatalf("expected app overview JSON to include %q, got keys %+v", key, keysOfAnyMap(payload))
 		}
 	}
-	for _, leaked := range []string{"repo-token-123", "db-secret-123", "operation-secret-123", "binding-secret-123"} {
-		testkit.Requiref(t, !strings.Contains(stdout, leaked), "expected app overview JSON to redact %q, got %q", leaked, stdout)
-	}
+	testkit.NotContainsAny(t, stdout, "repo-token-123", "db-secret-123", "operation-secret-123", "binding-secret-123")
 }
 
 func TestOutputCompatibilityAppDiagnoseJSONBaseline(t *testing.T) {
@@ -191,9 +189,7 @@ func TestOutputCompatibilityCopySensitiveTextStaysPlainAndRawWhereExpected(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			stdout, _ := runOutputCompatibilityCommand(t, tc.args...)
 			assertNoANSI(t, tc.name+" stdout", stdout)
-			for _, want := range tc.wantStdout {
-				testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
-			}
+			testkit.ContainsAll(t, stdout, tc.wantStdout...)
 		})
 	}
 }
@@ -205,14 +201,10 @@ func TestOutputCompatibilityDiagnosticBundleRedactsByDefault(t *testing.T) {
 	archivePath := t.TempDir() + "/bundle.zip"
 	stdout, _ := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "debug", "bundle", "demo", "--request-id", "req-123", "--archive", archivePath)
 	assertNoANSI(t, "debug bundle --json stdout", stdout)
-	for _, want := range []string{`"schema_version": "fugue.debug-bundle.v1"`, `"redacted": true`} {
-		testkit.Requiref(t, strings.Contains(stdout, want), "expected debug bundle stdout to contain %q, got %q", want, stdout)
-	}
+	testkit.ContainsAll(t, stdout, `"schema_version": "fugue.debug-bundle.v1"`, `"redacted": true`)
 	backupStatus := readZipEntryForTest(t, archivePath, "backup-status.json")
 	testkit.Requiref(t, strings.Contains(backupStatus, redactedSecretValue), "expected backup status to contain redacted markers, got %s", backupStatus)
-	for _, leaked := range []string{"fugue-backups/private", "secret-sha256", "secret-manifest-digest", "backup_backend_private"} {
-		testkit.Requiref(t, !strings.Contains(backupStatus, leaked), "expected backup status to redact %q, got %s", leaked, backupStatus)
-	}
+	testkit.NotContainsAny(t, backupStatus, "fugue-backups/private", "secret-sha256", "secret-manifest-digest", "backup_backend_private")
 }
 
 func readZipEntryForTest(t *testing.T, archivePath, entryName string) string {
@@ -246,10 +238,8 @@ func TestTerminalModeFlagsValidate(t *testing.T) {
 
 func runOutputCompatibilityCommand(t *testing.T, args ...string) (string, string) {
 	t.Helper()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	mustNoErr(t, runWithStreams(args, &stdout, &stderr))
-	return stdout.String(), stderr.String()
+	stdoutStr, stderrStr := mustRunCLI(t, args...)
+	return stdoutStr, stderrStr
 }
 
 func assertNoANSI(t *testing.T, name string, value string) {

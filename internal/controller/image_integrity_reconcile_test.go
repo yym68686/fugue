@@ -32,9 +32,7 @@ func TestReconcileDistributedImageIntegrityRefusesToDemoteLegacyForNonServingCan
 	t.Parallel()
 	for _, lifecycle := range []string{model.ImageLifecycleLost, model.ImageLifecycleDeleting, model.ImageLifecycleDeleted} {
 		lifecycle := lifecycle
-		t.Run(lifecycle, func(t *testing.T) {
-			assertReconcileRefusesLegacyDemotionForNonServingPeer(t, lifecycle)
-		})
+		t.Run(lifecycle, func(t *testing.T) { assertReconcileRefusesLegacyDemotionForNonServingPeer(t, lifecycle) })
 	}
 }
 

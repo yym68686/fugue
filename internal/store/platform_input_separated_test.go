@@ -151,9 +151,7 @@ func TestSeparatedInputPostgresRoundtripSharingAndRollback(t *testing.T) {
 	}
 	m, err := readInputManifest(t.Context(), s.db, digest)
 	testkit.Require(t, !(err != nil || m.Format != inputFormatSeparatedV4), m, err)
-	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-		settings.Separated.Policy.Enabled = false
-	})
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Separated.Policy.Enabled = false })
 	assertSeparatedEquivalent(t, s, snapshot, digest)
 	for _, action := range []string{"rollback", "migrate"} {
 		report, err := s.maintainCompilerInput(t.Context(), CompilerInputMaintenanceOptions{Action: action, Digest: digest, MaxInputBytes: 128 << 20, Apply: true})
@@ -168,9 +166,7 @@ func TestSeparatedInputPostgresRoundtripSharingAndRollback(t *testing.T) {
 
 func TestSeparatedInputMigrationKeepsConcurrentReaderSnapshot(t *testing.T) {
 	s := separatedTestStore(t)
-	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-		settings.Separated.Policy.Enabled = false
-	})
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Separated.Policy.Enabled = false })
 	snapshot := separatedFixture(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
@@ -421,9 +417,7 @@ func TestSeparatedMaintenanceUsesOrdinaryDatabaseRole(t *testing.T) {
 		testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DROP ROLE `+role)))
 	})
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`GRANT USAGE ON SCHEMA public TO `+role+`; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO `+role+`; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO `+role)))
-	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-		settings.Separated.Policy.Enabled = false
-	})
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Separated.Policy.Enabled = false })
 	snapshot := separatedFixture(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))

@@ -37,9 +37,7 @@ func TestPGUpdateAppRightSizingPersistsControlPlanePolicyWithoutOperation(t *tes
 			now,
 		)
 	}
-	bindingRows := func() *sqlmock.Rows {
-		return sqlmock.NewRows([]string{"binding_id"})
-	}
+	bindingRows := func() *sqlmock.Rows { return sqlmock.NewRows([]string{"binding_id"}) }
 	bindingQuery := regexp.QuoteMeta(`
 	SELECT b.id, b.tenant_id, b.app_id, b.service_id, b.alias, b.env_json, b.created_at, b.updated_at,
 	       s.id, s.tenant_id, s.project_id, s.owner_app_id, s.name, s.description, s.type, s.provisioner, s.status, s.spec_json, s.current_runtime_started_at, s.current_runtime_ready_at, s.created_at, s.updated_at

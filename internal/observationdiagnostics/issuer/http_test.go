@@ -69,9 +69,7 @@ func TestEnrollmentOverTLSBootstrapsAndReusesCredential(t *testing.T) {
 	}
 	// The diagnostic CA does not automatically authorize an enrollment
 	// server. The token must not reach a server outside the TLS trust root.
-	untrustedFetch := testkit.Must(observationdiagnostics.HTTPSCertificateFetcher(server.URL, leafCA, func() ([]byte, error) {
-		return []byte(token(`["` + Audience + `"]`)), nil
-	}))(t)
+	untrustedFetch := testkit.Must(observationdiagnostics.HTTPSCertificateFetcher(server.URL, leafCA, func() ([]byte, error) { return []byte(token(`["` + Audience + `"]`)), nil }))(t)
 	if out, err := untrustedFetch(t.Context(), csrFor(t, newKey(t), &x509.CertificateRequest{})); err == nil || len(out) != 0 || cluster.reviews != 1 {
 		t.Fatal("untrusted enrollment TLS must fail before token review")
 	}

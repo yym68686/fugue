@@ -16,9 +16,7 @@ func TestExtractUploadedArchiveDerivesDefaultAppNameFromArchiveFilenameWhenAppNa
 	importer := Importer{WorkDir: t.TempDir()}
 	archiveBytes := mustUploadTestTarGz(t, map[string]string{"index.html": "<h1>demo</h1>\n"})
 	src := testkit.Must(importer.extractUploadedArchive(UploadSourceImportRequest{UploadID: "upload_test", ArchiveFilename: "demo-main.tgz", ArchiveSHA256: "sha256-demo", ArchiveSizeBytes: int64(len(archiveBytes)), ArchiveData: archiveBytes}))(t)
-	t.Cleanup(func() {
-		releaseExtractedUploadSource(src)
-	})
+	t.Cleanup(func() { releaseExtractedUploadSource(src) })
 	testkit.Requiref(t, src.DefaultAppName == "demo-main", "expected derived default app name demo-main, got %q", src.DefaultAppName)
 }
 

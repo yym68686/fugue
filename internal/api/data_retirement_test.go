@@ -79,9 +79,7 @@ func TestRetirementStatusRetainsProjectBoundaryAfterDeletion(t *testing.T) {
 		{"other-tenant", model.Principal{TenantID: "external", ActorType: "api-key", ActorID: "other"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := canInspectRetiredDataWorkspace(tc.p, ret); got != tc.allowed {
-				t.Fatalf("allowed=%t want=%t", got, tc.allowed)
-			}
+			testkit.Equal(t, canInspectRetiredDataWorkspace(tc.p, ret), tc.allowed)
 		})
 	}
 }

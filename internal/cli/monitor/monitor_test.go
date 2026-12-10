@@ -27,9 +27,7 @@ func TestRendererFilterSortResizeAndHelp(t *testing.T) {
 	now := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
 	snapshot := Snapshot{Title: "Cluster top", ObservedAt: now, Controls: Controls{Filter: "ready", Sort: "NODE"}, Sections: []Section{{Title: "nodes", Headers: []string{"NODE", "STATUS", "CPU"}, Rows: [][]string{{"z-node", "degraded", "90%"}, {"a-node", "ready", "42%"}}}}}
 	out := NewRenderer(64, terminal.Palette{}).Render(snapshot)
-	for _, want := range []string{"Cluster top", "filter=ready", "sort=NODE", "a-node", "q quit", "space pause"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
-	}
+	testkit.ContainsAll(t, out, "Cluster top", "filter=ready", "sort=NODE", "a-node", "q quit", "space pause")
 	testkit.Requiref(t, !strings.Contains(out, "z-node"), "expected filter to hide z-node, got %q", out)
 	narrow := NewRenderer(34, terminal.Palette{}).Render(snapshot)
 	for _, line := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
@@ -43,16 +41,12 @@ func TestSnapshotWithErrorPreservesLastScreen(t *testing.T) {
 	session.Accept(Snapshot{Title: "Project demo", ObservedAt: now, Summary: []string{"project=demo", "apps=1"}, Sections: []Section{{Title: "apps", Headers: []string{"APP", "STATUS"}, Rows: [][]string{{"web", "ready"}}}}})
 	snapshot := session.SnapshotWithError(errors.New("temporary 502"), now.Add(time.Second))
 	out := NewRenderer(80, terminal.Palette{}).Render(snapshot)
-	for _, want := range []string{"transient_error=temporary 502", "web", "ready"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected error overlay to preserve %q, got %q", want, out)
-	}
+	testkit.ContainsAll(t, out, "transient_error=temporary 502", "web", "ready")
 }
 
 func TestCtrlCSummaryIncludesResumeHint(t *testing.T) {
 	now := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
 	lines := CtrlCSummary(Snapshot{Title: "Operation op_123", ObservedAt: now, Summary: []string{"operation_id=op_123", "status=running"}, ResumeHint: "fugue operation watch op_123"})
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"last_view=Operation op_123", "operation_id=op_123", "resume=fugue operation watch op_123"} {
-		testkit.Requiref(t, strings.Contains(joined, want), "expected summary to contain %q, got %q", want, joined)
-	}
+	testkit.ContainsAll(t, joined, "last_view=Operation op_123", "operation_id=op_123", "resume=fugue operation watch op_123")
 }

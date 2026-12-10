@@ -141,9 +141,7 @@ func TestBackupRunTimeoutIsConfigurable(t *testing.T) {
 		want  time.Duration
 	}{{"", 30 * time.Minute}, {"2h", 2 * time.Hour}, {"0s", 30 * time.Minute}, {"invalid", 30 * time.Minute}} {
 		t.Setenv("FUGUE_BACKUP_RUN_TIMEOUT", tt.input)
-		if got := configuredBackupRunTimeout(); got != tt.want {
-			t.Fatalf("%q: got %s, want %s", tt.input, got, tt.want)
-		}
+		testkit.Equal(t, configuredBackupRunTimeout(), tt.want)
 	}
 }
 

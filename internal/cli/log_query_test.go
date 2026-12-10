@@ -47,13 +47,8 @@ func TestRunLogsQueryEmitsStructuredEntriesAndCorrelations(t *testing.T) {
 	defer server.Close()
 	t.Setenv("FUGUE_BASE_URL", server.URL)
 	t.Setenv("FUGUE_API_KEY", "test-token")
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo", "--request-id", "req-123", "--since", "2026-04-19T23:00:00Z"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"schema_version": "fugue.logs-query.v1"`, `"backend_status": "ok"`, `"result_status": "ok"`, `"request_id": "req-123"`, `"method": "POST"`, `"path": "/chat"`, `"status": "200"`, `"start_at": "2026-04-20T00:00:00Z"`, `"first_body_at": "2026-04-20T00:00:01Z"`, `"end_at": "2026-04-20T00:00:02Z"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected logs query output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo", "--request-id", "req-123", "--since", "2026-04-19T23:00:00Z")
+	testkit.ContainsAll(t, out, `"schema_version": "fugue.logs-query.v1"`, `"backend_status": "ok"`, `"result_status": "ok"`, `"request_id": "req-123"`, `"method": "POST"`, `"path": "/chat"`, `"status": "200"`, `"start_at": "2026-04-20T00:00:00Z"`, `"first_body_at": "2026-04-20T00:00:01Z"`, `"end_at": "2026-04-20T00:00:02Z"`)
 }
 
 func TestRunLogsQueryDistinguishesEmptyResults(t *testing.T) {
@@ -73,13 +68,8 @@ func TestRunLogsQueryDistinguishesEmptyResults(t *testing.T) {
 	defer server.Close()
 	t.Setenv("FUGUE_BASE_URL", server.URL)
 	t.Setenv("FUGUE_API_KEY", "test-token")
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{`"backend_status": "ok"`, `"result_status": "empty"`, `"summary": "no runtime log entries matched because no live pods were available"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected empty logs query output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo")
+	testkit.ContainsAll(t, out, `"backend_status": "ok"`, `"result_status": "empty"`, `"summary": "no runtime log entries matched because no live pods were available"`)
 }
 
 func TestRunLogsQueryDistinguishesBackendUnavailable(t *testing.T) {
@@ -104,9 +94,7 @@ func TestRunLogsQueryDistinguishesBackendUnavailable(t *testing.T) {
 	err := runWithStreams([]string{"--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo"}, &stdout, &stderr)
 	testkit.Require(t, err != nil, "expected logs query to fail when backend is unavailable")
 	out := stdout.String()
-	for _, want := range []string{`"backend_status": "unavailable"`, `"result_status": "backend_unavailable"`, `"summary": "the runtime log backend is unavailable"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected backend-unavailable logs query output to contain %q, got %q", want, out)
-	}
+	testkit.ContainsAll(t, out, `"backend_status": "unavailable"`, `"result_status": "backend_unavailable"`, `"summary": "the runtime log backend is unavailable"`)
 }
 
 func TestFilterRawLogTextForTimeWindow(t *testing.T) {
@@ -115,7 +103,5 @@ func TestFilterRawLogTextForTimeWindow(t *testing.T) {
 	until := time.Date(2026, 4, 20, 0, 0, 2, 0, time.UTC)
 	filtered := filterRawLogTextForTimeWindow(strings.Join([]string{"2026-04-20T00:00:00Z request start", "2026-04-20T00:00:01Z first body", "2026-04-20T00:00:02Z request end", "2026-04-20T00:00:03Z later noise"}, "\n"), logsQueryTimeWindow{Since: &since, Until: &until})
 	testkit.Requiref(t, !(strings.Contains(filtered, "request start") || strings.Contains(filtered, "later noise")), "expected out-of-window lines to be removed, got %q", filtered)
-	for _, want := range []string{"first body", "request end"} {
-		testkit.Requiref(t, strings.Contains(filtered, want), "expected filtered output to contain %q, got %q", want, filtered)
-	}
+	testkit.ContainsAll(t, filtered, "first body", "request end")
 }

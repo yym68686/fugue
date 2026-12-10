@@ -409,9 +409,7 @@ func TestManagedReconcileImageGuardChecksChangedRelease(t *testing.T) {
 	mustNoErr(t, err)
 	client := &kubeClient{
 		baseURL: "https://kubernetes.example",
-		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			return okJSONResponse(string(payload)), nil
-		})},
+		client:  &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) { return okJSONResponse(string(payload)), nil })},
 	}
 	err = svc.ensureManagedReconcileDeployImageReady(context.Background(), client, "tenant-demo", app, runtimepkg.SchedulingConstraints{})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "missing")), "changed release must still require image evidence, got %v", err)

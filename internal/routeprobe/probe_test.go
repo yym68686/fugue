@@ -28,9 +28,7 @@ func TestOnlyTransportTimeoutsAllowBoundedProofRetention(t *testing.T) {
 		{"explicit failure", errors.New("invalid route proof"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := errors.Is(classifyTransportError(tc.err), ErrUnavailable); got != tc.transient {
-				t.Fatalf("transient=%v, want %v", got, tc.transient)
-			}
+			testkit.Equal(t, errors.Is(classifyTransportError(tc.err), ErrUnavailable), tc.transient)
 			for _, cause := range []error{context.DeadlineExceeded, context.Canceled} {
 				testkit.Requiref(t, errors.Is(tc.err, cause) == errors.Is(classifyTransportError(tc.err), cause), "classification lost context cause %v", cause)
 			}

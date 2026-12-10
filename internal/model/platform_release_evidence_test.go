@@ -17,11 +17,7 @@ func TestPlatformErrorClassForRouteStatus(t *testing.T) {
 	t.Parallel()
 	tests := map[string]string{"no healthy edge groups": PlatformErrorClassNoHealthy, "bundle signature verification failed": PlatformErrorClassBundleSignature, "runtime invariant violation: current_image_mismatch": PlatformErrorClassInvariant, "edge route is administratively unavailable": PlatformErrorClassRouteUnavailable, "": PlatformErrorClassEvidenceUnknown}
 	for reason, want := range tests {
-		if got := PlatformErrorClassForRouteStatus(EdgeRouteStatusUnavailable, reason); got != want {
-			t.Fatalf("reason=%q class=%q want=%q", reason, got, want)
-		}
+		testkit.Equal(t, PlatformErrorClassForRouteStatus(EdgeRouteStatusUnavailable, reason), want)
 	}
-	if got := PlatformErrorClassForRouteStatus(EdgeRouteStatusActive, "runtime invariant violation"); got != PlatformErrorClassNone {
-		t.Fatalf("active route produced platform class %q", got)
-	}
+	testkit.Equal(t, PlatformErrorClassForRouteStatus(EdgeRouteStatusActive, "runtime invariant violation"), PlatformErrorClassNone)
 }

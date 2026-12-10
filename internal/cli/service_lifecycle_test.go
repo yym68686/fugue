@@ -42,9 +42,7 @@ func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "suspend", "main-db"}, &stdout, &stderr))
 	testkit.Requiref(t, !(detailCalls != 2 || operationCalls != 1), "expected default wait and final service refresh, detail_calls=%d operation_calls=%d", detailCalls, operationCalls)
-	for _, secret := range []string{"list-secret", "detail-secret", "response-secret", "final-secret", "operation-secret", "operation-db-secret"} {
-		testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "JSON output leaked %q: %s", secret, stdout.String())
-	}
+	testkit.NotContainsAny(t, stdout.String(), "list-secret", "detail-secret", "response-secret", "final-secret", "operation-secret", "operation-db-secret")
 	testkit.Requiref(t, strings.Contains(stdout.String(), redactedSecretValue), "expected redacted values in JSON output: %s", stdout.String())
 	var response struct {
 		BackingService struct {
@@ -88,11 +86,8 @@ func TestRunServiceResumeWithoutWaitRendersDesiredAndRuntimeState(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "resume", "main-db", "--wait=false"}, &stdout, &stderr))
-	for _, want := range []string{"operation_id=op_resume", "operation_status=pending", "desired_suspended=false", "runtime_status_phase=resuming", "runtime_status_instances=0/1", "runtime_status_message=waiting for primary readiness"} {
-		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected text output to contain %q, got %s", want, stdout.String())
-	}
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "service", "resume", "main-db", "--wait=false")
+	testkit.ContainsAll(t, stdoutStr, "operation_id=op_resume", "operation_status=pending", "desired_suspended=false", "runtime_status_phase=resuming", "runtime_status_instances=0/1", "runtime_status_message=waiting for primary readiness")
 }
 
 func TestRunServicePostgresOrphanList(t *testing.T) {
@@ -102,12 +97,8 @@ func TestRunServicePostgresOrphanList(t *testing.T) {
 		_, _ = w.Write([]byte(`{"orphans":[{"app_id":"app_b","tenant_id":"tenant_b","project_id":"project_b","name":"river","namespace":"tenant-b","managed_app_name":"river","phase":"disabled","message":"retained for audit","actionable":false,"validation_status":"conflict","validation_message":"ownership conflict","backing_services":[{"id":"svc_b","name":"river-postgres","type":"postgres","runtime_id":"runtime_us","service_name":"river-postgres","storage_size":"20Gi","suspended":false,"runtime_phase":"error","ready_instances":1,"desired_instances":1}]},{"app_id":"app_a","tenant_id":"tenant_a","project_id":"project_a","name":"ember","namespace":"tenant-a","managed_app_name":"ember","phase":"disabled","actionable":true,"validation_status":"ready","backing_services":[{"id":"svc_a","name":"ember-postgres","type":"postgres","runtime_id":"runtime_us","service_name":"ember-postgres","storage_size":"1Gi","suspended":true,"runtime_phase":"suspended","ready_instances":0,"desired_instances":1}]}]}`))
 	}))
 	defer server.Close()
-	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "ls"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"APP_ID", "MANAGED_APP", "ACTIONABLE", "VALIDATION", "app_a", "ember-postgres", "true", "ready", "1/1", "app_b", "river-postgres", "false", "conflict", "0/1", "retained for audit"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected orphan table to contain %q, got %s", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "ls")
+	testkit.ContainsAll(t, out, "APP_ID", "MANAGED_APP", "ACTIONABLE", "VALIDATION", "app_a", "ember-postgres", "true", "ready", "1/1", "app_b", "river-postgres", "false", "conflict", "0/1", "retained for audit")
 	testkit.Requiref(t, strings.Index(out, "app_a") <= strings.Index(out, "app_b"), "expected orphan rows sorted by name, got %s", out)
 }
 
@@ -117,9 +108,8 @@ func TestRunServicePostgresOrphanListJSONPreservesObservedZeroInstances(t *testi
 		_, _ = w.Write([]byte(`{"orphans":[{"app_id":"app_a","tenant_id":"tenant_a","project_id":"project_a","name":"ember","namespace":"tenant-a","managed_app_name":"ember","phase":"Disabled","backing_services":[{"id":"svc_a","name":"ember-postgres","type":"postgres","suspended":true,"runtime_phase":"suspended","ready_instances":0,"desired_instances":1}]}]}`))
 	}))
 	defer server.Close()
-	var stdout, stderr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "ls"}, &stdout, &stderr))
-	testkit.Requiref(t, strings.Contains(stdout.String(), `"ready_instances": 0`), "expected observed zero ready instances to survive CLI JSON encoding, got %s", stdout.String())
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "ls")
+	testkit.Requiref(t, strings.Contains(stdoutStr, `"ready_instances": 0`), "expected observed zero ready instances to survive CLI JSON encoding, got %s", stdoutStr)
 }
 
 func TestRunServicePostgresOrphanAdoptRedactsJSON(t *testing.T) {
@@ -131,9 +121,7 @@ func TestRunServicePostgresOrphanAdoptRedactsJSON(t *testing.T) {
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "adopt", "app_123"}, &stdout, &stderr))
-	for _, secret := range []string{"app-secret", "app-db-secret", "nested-service-secret", "service-secret"} {
-		testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "adopt JSON leaked %q: %s", secret, stdout.String())
-	}
+	testkit.NotContainsAny(t, stdout.String(), "app-secret", "app-db-secret", "nested-service-secret", "service-secret")
 	testkit.Requiref(t, strings.Count(stdout.String(), redactedSecretValue) >= 4, "expected all app/service secrets redacted: %s", stdout.String())
 	var response struct {
 		App struct {
@@ -152,11 +140,8 @@ func TestRunServicePostgresOrphanSuspendWithoutWait(t *testing.T) {
 		_, _ = w.Write([]byte(`{"orphan":{"app_id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"retained","namespace":"tenant-123","managed_app_name":"app-123","phase":"disabled","backing_services":[{"id":"svc_pg","name":"retained-db","type":"postgres","suspended":true,"runtime_phase":"suspending","ready_instances":1,"desired_instances":1}]},"already_current":false}`))
 	}))
 	defer server.Close()
-	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "suspend", "app_123", "--wait=false"}, &stdout, &stderr))
-	for _, want := range []string{"app_id=app_123", "already_current=false", "retained-db", "suspending"} {
-		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected orphan suspend output to contain %q, got %s", want, stdout.String())
-	}
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "suspend", "app_123", "--wait=false")
+	testkit.ContainsAll(t, stdoutStr, "app_id=app_123", "already_current=false", "retained-db", "suspending")
 }
 
 func TestRunServicePostgresOrphanSuspendAlreadyCurrentStillWaits(t *testing.T) {
@@ -174,10 +159,9 @@ func TestRunServicePostgresOrphanSuspendAlreadyCurrentStillWaits(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "suspend", "app_123"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "suspend", "app_123")
 	testkit.Requiref(t, listRequests == 1, "--wait must observe runtime even when intent is already current, got %d list requests", listRequests)
-	testkit.Requiref(t, !(!strings.Contains(stdout.String(), `"runtime_phase": "suspended"`) || !strings.Contains(stdout.String(), `"ready_instances": 0`)), "expected converged runtime in output, got %s", stdout.String())
+	testkit.Requiref(t, !(!strings.Contains(stdoutStr, `"runtime_phase": "suspended"`) || !strings.Contains(stdoutStr, `"ready_instances": 0`)), "expected converged runtime in output, got %s", stdoutStr)
 }
 
 func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *testing.T) {
@@ -197,9 +181,8 @@ func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *tes
 		testkit.Requiref(t, runWithStreams(append([]string{"--base-url", server.URL, "--token", "token"}, args...), &stdout, &stderr) != nil, "expected unsafe orphan delete arguments %v to fail", args)
 	}
 	testkit.Requiref(t, requests == 0, "unsafe orphan delete must not call API, got %d requests", requests)
-	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "delete", "app_123", "--confirm", "app_123", "--backup-artifact-id", "backup_artifact_123"}, &stdout, &stderr))
-	testkit.Requiref(t, strings.Contains(stdout.String(), "deletion_requested=true"), "expected deletion request output, got %s", stdout.String())
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "delete", "app_123", "--confirm", "app_123", "--backup-artifact-id", "backup_artifact_123")
+	testkit.Requiref(t, strings.Contains(stdoutStr, "deletion_requested=true"), "expected deletion request output, got %s", stdoutStr)
 }
 
 func TestServiceLifecycleAndOrphanHelp(t *testing.T) {
@@ -217,10 +200,7 @@ func TestServiceLifecycleAndOrphanHelp(t *testing.T) {
 		{args: []string{"service", "postgres", "orphan", "delete", "--help"}, want: []string{"irreversible", "--confirm", "--backup-artifact-id"}},
 	}
 	for _, tc := range cases {
-		var stdout, stderr bytes.Buffer
-		mustNoErr(t, runWithStreams(tc.args, &stdout, &stderr))
-		for _, want := range tc.want {
-			testkit.Requiref(t, strings.Contains(stdout.String(), want), "help %v missing %q: %s", tc.args, want, stdout.String())
-		}
+		stdoutStr, _ := mustRunCLI(t, tc.args...)
+		testkit.ContainsAll(t, stdoutStr, tc.want...)
 	}
 }

@@ -163,9 +163,7 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 		case strings.HasSuffix(r.URL.Path, "/services/"+old.ServiceName):
 			_ = json.NewEncoder(w).Encode(f.service)
 		case strings.HasSuffix(r.URL.Path, "/replicasets"):
-			if r.Header.Get("Accept") != metadataListAccept || r.URL.RawQuery != "" {
-				t.Error("drain ownership read must retain the full unfiltered metadata set")
-			}
+			testkit.Check(t, !(r.Header.Get("Accept") != metadataListAccept || r.URL.RawQuery != ""), "drain ownership read must retain the full unfiltered metadata set")
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": f.replicas})
 		case strings.HasSuffix(r.URL.Path, "/pods"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": f.pods})

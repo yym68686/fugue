@@ -31,9 +31,7 @@ func TestOrphanManifestLogicalKeyAllowed(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := orphanManifestLogicalKeyAllowed(test.run, test.key); got != test.want {
-				t.Fatalf("orphanManifestLogicalKeyAllowed()=%t, want %t", got, test.want)
-			}
+			testkit.Equal(t, orphanManifestLogicalKeyAllowed(test.run, test.key), test.want)
 		})
 	}
 }
@@ -73,9 +71,7 @@ func TestOrphanManifestCleanupSafetyFlow(t *testing.T) {
 					}
 					w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 				case r.Method == http.MethodGet:
-					if r.Header.Get("If-Match") != `"manifest-etag"` {
-						t.Error("manifest read is not bound to the HEAD observation")
-					}
+					testkit.Check(t, r.Header.Get("If-Match") == `"manifest-etag"`, "manifest read is not bound to the HEAD observation")
 					w.Header().Set("ETag", `"manifest-etag"`)
 					_, _ = w.Write(body)
 				case r.Method == http.MethodDelete:

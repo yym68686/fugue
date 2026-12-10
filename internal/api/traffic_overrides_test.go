@@ -90,9 +90,7 @@ func TestDNSTrafficOverrideFeedIsScopedSignedAndExcludesRevokedArtifacts(t *test
 func TestTrafficOverrideRejectsCandidateWithoutVerifiedHostRoute(t *testing.T) {
 	t.Parallel()
 	_, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.com")
-	server.trafficOverrideRouteProbe = func(context.Context, string, string) error {
-		return errors.New("route not loaded")
-	}
+	server.trafficOverrideRouteProbe = func(context.Context, string, string) error { return errors.New("route not loaded") }
 	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/traffic-overrides/alias.example.com", adminKey, map[string]any{"answers": []string{"192.0.2.10"}, "required_host_routes": []string{"app.example.com"}, "route_generation": "route-generation-probe-failure", "route_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "activate_at": time.Now().UTC().Add(time.Minute).Format(time.RFC3339), "expires_at": time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "reason": "candidate route probe failure", "expected_generation": 0})
 	mustStatus(t, recorder, http.StatusUnprocessableEntity)
 }

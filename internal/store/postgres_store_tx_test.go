@@ -159,12 +159,8 @@ ORDER BY b.created_at ASC, s.created_at ASC
 	testkit.Requiref(t, len(app.Bindings) == 1, "expected 1 hydrated binding, got %d", len(app.Bindings))
 	postgresSpec := OwnedManagedPostgresSpec(app)
 	testkit.Require(t, postgresSpec != nil, "expected owned managed postgres spec from hydrated backing service")
-	if got := postgresSpec.RuntimeID; got != runtimeID {
-		t.Fatalf("expected hydrated postgres runtime %q, got %q", runtimeID, got)
-	}
-	if got := postgresSpec.ServiceName; got != serviceName {
-		t.Fatalf("expected hydrated postgres service name %q, got %q", serviceName, got)
-	}
+	testkit.Equal(t, postgresSpec.RuntimeID, runtimeID)
+	testkit.Equal(t, postgresSpec.ServiceName, serviceName)
 	mock.ExpectRollback()
 	mustNoErr(t, tx.Rollback())
 	mustNoErr(t, mock.ExpectationsWereMet())

@@ -51,9 +51,7 @@ func TestHeldTLSNeverReconnects(t *testing.T) {
 }
 
 func TestHeldTLSRequiresTrustedCertificateAndExactBody(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "unexpected")
-	}))
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "unexpected") }))
 	defer srv.Close()
 	addr := netip.MustParseAddrPort(srv.Listener.Addr().String())
 	roots := x509.NewCertPool()

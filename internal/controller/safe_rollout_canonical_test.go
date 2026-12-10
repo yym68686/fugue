@@ -471,9 +471,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 						Preconditions struct{ UID string } `json:"preconditions"`
 					}
 					_ = json.NewDecoder(r.Body).Decode(&options)
-					if scales != 1 || options.Grace < 1 || options.Grace >= 600 || expiredStop && scenario != "deadline_slow_observer" && options.Grace > 20 || options.Preconditions.UID != fmt.Sprintf("original-uid-%d", podStops-1) {
-						t.Errorf("unbounded or unfenced Pod termination: %+v, scale=%d", options, scales)
-					}
+					testkit.Checkf(t, !(scales != 1 || options.Grace < 1 || options.Grace >= 600 || expiredStop && scenario != "deadline_slow_observer" && options.Grace > 20 || options.Preconditions.UID != fmt.Sprintf("original-uid-%d", podStops-1)), "unbounded or unfenced Pod termination: %+v, scale=%d", options, scales)
 					if scenario == "deadline_slow_observer" && (options.Grace < 40 || options.Grace > 60) {
 						t.Errorf("slow observer consumed the stop reserve: grace=%d", options.Grace)
 					}
@@ -764,9 +762,7 @@ func TestPolicyUpdateCompletionRetainsExecutableChangesOnPendingHandoff(t *testi
 				op.DesiredSpec = nil
 			}
 			want := scenario == "policy" || scenario == "wrapped_pending"
-			if got := safeRolloutPolicyUpdateCanComplete(op, current, applyErr); got != want {
-				t.Fatalf("policy update completion = %v, want %v", got, want)
-			}
+			testkit.Equal(t, safeRolloutPolicyUpdateCanComplete(op, current, applyErr), want)
 			testkit.Require(t, current.Spec.Continuity.ZeroDowntime.RetireGraceSeconds == 60, "classification mutated stored policy")
 		})
 	}

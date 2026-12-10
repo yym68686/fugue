@@ -21,9 +21,7 @@ func TestRISLookupRequiresCompleteUnambiguousPrefix(t *testing.T) {
 	v6 := testkit.Must(parseRIS(strings.NewReader(input6), false, 100))(t)
 	index := &Index{v4: v4, v6: v6}
 	for prefix, want := range map[string]uint32{"0.0.0.0/0": 0, "11.12.1.0/24": 6453, "11.1.1.0/24": 0, "11.1.1.96/27": 6453, "11.2.1.0/24": 0, "12.0.0.0/24": 0, "12.0.0.0/25": 3356, "2001:500:1::/48": 3356, "2001:500:1:200::/56": 3356, "2001:501:1::/48": 0} {
-		if got := index.Lookup(netip.MustParsePrefix(prefix)); got != want {
-			t.Errorf("%s ASN got %d want %d", prefix, got, want)
-		}
+		testkit.CheckEqual(t, index.Lookup(netip.MustParsePrefix(prefix)), want)
 	}
 }
 

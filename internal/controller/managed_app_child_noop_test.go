@@ -42,9 +42,7 @@ func TestManagedAppChildAuditSkipsUnchangedWritesAtFleetScale(t *testing.T) {
 		mustNoErr(t, c.replaceObjectSpec(ctx, deploy))
 	}
 	testkit.Requiref(t, !(patches.Load() != 0 || gets.Load() != 2*appCount), "GET=%d PATCH=%d", gets.Load(), patches.Load())
-	for _, proof := range []string{"apply_skipped_noop[apps/v1/Deployment]=276", "apply_skipped_noop[v1/Service]=276", "replace_spec_skipped_noop[apps/v1/Deployment]=276"} {
-		testkit.Requiref(t, strings.Contains(stats.summary(), proof), "missing %s from %s", proof, stats.summary())
-	}
+	testkit.ContainsAll(t, stats.summary(), "apply_skipped_noop[apps/v1/Deployment]=276", "apply_skipped_noop[v1/Service]=276", "replace_spec_skipped_noop[apps/v1/Deployment]=276")
 }
 
 func TestManagedAppChildAuditRepairsDriftAndDoesNotSuppressOwnership(t *testing.T) {
@@ -59,21 +57,15 @@ func TestManagedAppChildAuditRepairsDriftAndDoesNotSuppressOwnership(t *testing.
 		{"removed env still present", true, func(o map[string]any) {
 			mapSlice(nestedObjectValue(o, "spec", "template", "spec", "containers"))[0]["env"] = []any{map[string]any{"name": "OLD", "value": "1"}}
 		}},
-		{"selector drift", false, func(o map[string]any) {
-			objectMapField(objectMapField(o, "spec"), "selector")["other"] = "unexpected"
-		}},
-		{"missing ownership", false, func(o map[string]any) {
-			delete(objectMapField(o, "metadata"), "managedFields")
-		}},
+		{"selector drift", false, func(o map[string]any) { objectMapField(objectMapField(o, "spec"), "selector")["other"] = "unexpected" }},
+		{"missing ownership", false, func(o map[string]any) { delete(objectMapField(o, "metadata"), "managedFields") }},
 		{"removed owned annotation", false, func(o map[string]any) {
 			meta := objectMapField(o, "metadata")
 			meta["annotations"] = map[string]any{"fugue.pro/retired": "old"}
 			fields := mapSlice(meta["managedFields"])[0]
 			objectMapField(fields, "fieldsV1")["f:metadata"] = map[string]any{"f:annotations": map[string]any{"f:fugue.pro/retired": map[string]any{}}}
 		}},
-		{"headless service", false, func(o map[string]any) {
-			objectMapField(o, "spec")["clusterIP"] = "None"
-		}},
+		{"headless service", false, func(o map[string]any) { objectMapField(o, "spec")["clusterIP"] = "None" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wanted, live := managedAppChildFixture(tc.deployment)
@@ -171,9 +163,7 @@ func TestManagedAppExtendedChildKindsNoopAndDrift(t *testing.T) {
 			name:    "Namespace",
 			desired: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "fg-tenant-x"}},
 			live:    map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "fg-tenant-x", "uid": "uid-ns", "resourceVersion": "5", "managedFields": []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{"f:metadata": map[string]any{}}}}}},
-			drift: func(l map[string]any) {
-				objectMapField(l, "metadata")["deletionTimestamp"] = "2026-12-07T00:00:00Z"
-			},
+			drift:   func(l map[string]any) { objectMapField(l, "metadata")["deletionTimestamp"] = "2026-12-07T00:00:00Z" },
 		},
 		{
 			name:    "Role",
@@ -200,9 +190,7 @@ func TestManagedAppExtendedChildKindsNoopAndDrift(t *testing.T) {
 			name:    "NetworkPolicy",
 			desired: map[string]any{"apiVersion": runtime.KubernetesNetworkPolicyAPIVersion, "kind": "NetworkPolicy", "metadata": map[string]any{"name": "np1", "namespace": "sandbox", "labels": labels}, "spec": map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "web"}}, "ingress": []any{map[string]any{"ports": []any{map[string]any{"port": 8080}}}}}},
 			live:    map[string]any{"apiVersion": runtime.KubernetesNetworkPolicyAPIVersion, "kind": "NetworkPolicy", "metadata": liveMeta("np1", "sandbox", "f:spec"), "spec": map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "web"}}, "ingress": []any{map[string]any{"ports": []any{map[string]any{"port": float64(8080), "protocol": "TCP"}}}}}},
-			drift: func(l map[string]any) {
-				objectMapField(l, "spec")["ingress"] = []any{}
-			},
+			drift:   func(l map[string]any) { objectMapField(l, "spec")["ingress"] = []any{} },
 		},
 		{
 			name:    "PersistentVolumeClaim",

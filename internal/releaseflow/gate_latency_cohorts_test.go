@@ -92,9 +92,7 @@ func TestClickHouseLatencyCohortsQueryIsExactBoundedAndComplete(t *testing.T) {
 				return
 			}
 			testkit.Require(t, !(err != nil || len(rows) != 1 || rows[0].Requests != 30 || !rows[0].Streaming), rows, err)
-			for _, part := range []string{"IN ('new', 'old')", "2026-07-07 11:50:00.000", "2026-07-07 12:00:00.000", "splitByChar('?'", "count() OVER () AS cohort_count", "GROUP BY release_id, hostname, method, request_path, is_stream", "LIMIT 513"} {
-				testkit.Requiref(t, strings.Contains(query, part), "query lacks %s: %s", part, query)
-			}
+			testkit.ContainsAll(t, query, "IN ('new', 'old')", "2026-07-07 11:50:00.000", "2026-07-07 12:00:00.000", "splitByChar('?'", "count() OVER () AS cohort_count", "GROUP BY release_id, hostname, method, request_path, is_stream", "LIMIT 513")
 		})
 	}
 }

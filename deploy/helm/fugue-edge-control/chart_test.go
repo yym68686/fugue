@@ -73,21 +73,11 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	for name, probe := range map[string]*corev1.Probe{"startup": container.StartupProbe, "liveness": container.LivenessProbe, "readiness": container.ReadinessProbe} {
 		testkit.Requiref(t, !(probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Port.StrVal != "health"), "%s probe is not local HTTP: %+v", name, probe)
 	}
-	if got := deployment.Spec.Template.Annotations["fugue.pro/source-commit"]; got != testSource {
-		t.Fatalf("source annotation = %q, want %q", got, testSource)
-	}
-	if got := deployment.Spec.Template.Annotations["fugue.pro/image-digest"]; got != testDigest {
-		t.Fatalf("image digest annotation = %q, want %q", got, testDigest)
-	}
-	if got := deployment.Spec.Template.Annotations["fugue.pro/edge-control-authority"]; got != "none" {
-		t.Fatalf("authority annotation = %q, want none", got)
-	}
-	if got := deployment.Spec.Template.Annotations["fugue.pro/edge-control-mode"]; got != "boundary-only" {
-		t.Fatalf("mode annotation = %q, want boundary-only", got)
-	}
-	if got := deployment.Spec.Template.Annotations["fugue.pro/edge-control-publication"]; got != "disabled" {
-		t.Fatalf("publication annotation = %q, want disabled", got)
-	}
+	testkit.Equal(t, deployment.Spec.Template.Annotations["fugue.pro/source-commit"], testSource)
+	testkit.Equal(t, deployment.Spec.Template.Annotations["fugue.pro/image-digest"], testDigest)
+	testkit.Equal(t, deployment.Spec.Template.Annotations["fugue.pro/edge-control-authority"], "none")
+	testkit.Equal(t, deployment.Spec.Template.Annotations["fugue.pro/edge-control-mode"], "boundary-only")
+	testkit.Equal(t, deployment.Spec.Template.Annotations["fugue.pro/edge-control-publication"], "disabled")
 	var service corev1.Service
 	decodeTyped(t, objectByKind(t, objects, "Service"), &service)
 	testkit.Requiref(t, !(service.Spec.Type != corev1.ServiceTypeClusterIP || len(service.Spec.Ports) != 1 || service.Spec.Ports[0].Port != 8092), "service escaped cluster-local boundary: %+v", service.Spec)

@@ -21,21 +21,13 @@ import (
 
 func TestDataPresignTTLClamp(t *testing.T) {
 	t.Setenv("FUGUE_DATA_PRESIGN_TTL", "1m")
-	if got := objectstorage.PresignTTL(); got != objectstorage.MinPresignTTL {
-		t.Fatalf("expected minimum TTL %s, got %s", objectstorage.MinPresignTTL, got)
-	}
+	testkit.Equal(t, objectstorage.PresignTTL(), objectstorage.MinPresignTTL)
 	t.Setenv("FUGUE_DATA_PRESIGN_TTL", "72h")
-	if got := objectstorage.PresignTTL(); got != objectstorage.MaxPresignTTL {
-		t.Fatalf("expected maximum TTL %s, got %s", objectstorage.MaxPresignTTL, got)
-	}
+	testkit.Equal(t, objectstorage.PresignTTL(), objectstorage.MaxPresignTTL)
 	t.Setenv("FUGUE_DATA_PRESIGN_TTL", "30m")
-	if got := objectstorage.PresignTTL(); got != 30*time.Minute {
-		t.Fatalf("expected configured TTL 30m, got %s", got)
-	}
+	testkit.Equal(t, objectstorage.PresignTTL(), 30*time.Minute)
 	t.Setenv("FUGUE_DATA_PRESIGN_TTL", "not-a-duration")
-	if got := objectstorage.PresignTTL(); got != objectstorage.DefaultPresignTTL {
-		t.Fatalf("expected default TTL %s, got %s", objectstorage.DefaultPresignTTL, got)
-	}
+	testkit.Equal(t, objectstorage.PresignTTL(), objectstorage.DefaultPresignTTL)
 }
 
 func TestPresignedURLScopesObjectAndMultipartPart(t *testing.T) {
@@ -62,9 +54,7 @@ func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
 	testkit.Requiref(t, fake.completeCalls == 1, "expected one complete call, got %d", fake.completeCalls)
 	testkit.Equal(t, len(fake.parts), 3, "expected 3 uploaded parts, got")
 	testkit.Requiref(t, !(int64(len(fake.parts[1])) != objectstorage.MultipartMinPartSize || int64(len(fake.parts[2])) != objectstorage.MultipartMinPartSize || len(fake.parts[3]) != 17), "unexpected part sizes: part1=%d part2=%d part3=%d", len(fake.parts[1]), len(fake.parts[2]), len(fake.parts[3]))
-	for _, want := range []string{"<PartNumber>1</PartNumber>", "<ETag>etag-1</ETag>", "<PartNumber>2</PartNumber>", "<ETag>etag-2</ETag>", "<PartNumber>3</PartNumber>", "<ETag>etag-3</ETag>"} {
-		testkit.Requiref(t, strings.Contains(fake.completeBody, want), "complete request missing %q: %s", want, fake.completeBody)
-	}
+	testkit.ContainsAll(t, fake.completeBody, "<PartNumber>1</PartNumber>", "<ETag>etag-1</ETag>", "<PartNumber>2</PartNumber>", "<ETag>etag-2</ETag>", "<PartNumber>3</PartNumber>", "<ETag>etag-3</ETag>")
 }
 
 func TestPutObjectMultipartAbortsOnPartFailure(t *testing.T) {

@@ -92,9 +92,7 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 		testkit.Requiref(t, podsCalls == wantPodsCalls, "expected /api/v1/pods calls=%d, got %d", wantPodsCalls, podsCalls)
 		testkit.Requiref(t, got.NodeSelector[kubeHostnameLabelKey] == wantNode, "expected pinned node %q, got %q", wantNode, got.NodeSelector[kubeHostnameLabelKey])
 	}
-	t.Run("audit fast-path hit skips pods list", func(t *testing.T) {
-		runCase(t, context.Background(), false, true, 0, "node-a")
-	})
+	t.Run("audit fast-path hit skips pods list", func(t *testing.T) { runCase(t, context.Background(), false, true, 0, "node-a") })
 	t.Run("schedulingOperationKey bypasses fast-path", func(t *testing.T) {
 		ctx := context.WithValue(context.Background(), schedulingOperationKey{}, "op_123")
 		runCase(t, ctx, false, true, 1, "node-a")
@@ -103,12 +101,8 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 		ctx := withManagedAppApplySource(context.Background(), managedAppApplySourceOperation, "op_456")
 		runCase(t, ctx, false, true, 1, "node-a")
 	})
-	t.Run("unschedulable node falls back to pods list", func(t *testing.T) {
-		runCase(t, context.Background(), true, true, 1, "")
-	})
-	t.Run("missing deployment falls back to pods list", func(t *testing.T) {
-		runCase(t, context.Background(), false, false, 1, "node-a")
-	})
+	t.Run("unschedulable node falls back to pods list", func(t *testing.T) { runCase(t, context.Background(), true, true, 1, "") })
+	t.Run("missing deployment falls back to pods list", func(t *testing.T) { runCase(t, context.Background(), false, false, 1, "node-a") })
 }
 
 func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {

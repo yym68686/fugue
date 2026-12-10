@@ -63,9 +63,7 @@ func TestCompilerInputWritesBoundedBatchesWithoutReusingEncoderBytes(t *testing.
 			mustNoErr(t, w.flush())
 			testkit.Require(t, !(w.count != count || w.size != int64(size) || len(w.pending) != 0 || !bytes.Equal(w.hash.Sum(nil), sum[:])), "stream identity changed")
 			for i, h := range w.expected {
-				if want := sha256.Sum256(raw[i*64 : min((i+1)*64, size)]); h != want {
-					t.Fatal("chunk hash changed", i)
-				}
+				testkit.Equal(t, sha256.Sum256(raw[i*64:min((i+1)*64, size)]), h)
 			}
 			mock.ExpectRollback()
 			mustNoErr(t, tx.Rollback())

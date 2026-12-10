@@ -269,15 +269,9 @@ func TestCandidateProxyResponseAttestsExactLoadedPublicationEvenWhenRouteIsMissi
 	recorder := httptest.NewRecorder()
 	service.ProxyHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://canary.fugue.pro/route-canary", nil))
 	testkit.Requiref(t, recorder.Code == http.StatusNotFound, "status=%d body=%s", recorder.Code, recorder.Body.String())
-	if got := recorder.Header().Get(edgeControlCandidateRecordHeader); got != testEdgeRouteDigestA {
-		t.Fatalf("candidate record header=%q", got)
-	}
-	if got := recorder.Header().Get(edgeControlReleaseRecordHeader); got != testEdgeRouteDigestB {
-		t.Fatalf("release record header=%q", got)
-	}
-	if got := recorder.Header().Get(edgeControlCandidateSlotHeader); got != model.EdgeSlotB {
-		t.Fatalf("candidate slot header=%q", got)
-	}
+	testkit.Equal(t, recorder.Header().Get(edgeControlCandidateRecordHeader), testEdgeRouteDigestA)
+	testkit.Equal(t, recorder.Header().Get(edgeControlReleaseRecordHeader), testEdgeRouteDigestB)
+	testkit.Equal(t, recorder.Header().Get(edgeControlCandidateSlotHeader), model.EdgeSlotB)
 }
 
 func TestPromotedCurrentProxyResponseRetainsCandidateAttestation(t *testing.T) {
@@ -290,9 +284,7 @@ func TestPromotedCurrentProxyResponseRetainsCandidateAttestation(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	service.ProxyHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://canary.fugue.pro/route-canary", nil))
 	for header, expected := range map[string]string{edgeControlCandidateRecordHeader: testEdgeRouteDigestA, edgeControlReleaseRecordHeader: testEdgeRouteDigestB, edgeControlCandidateSlotHeader: model.EdgeSlotA} {
-		if value := recorder.Header().Get(header); value != expected {
-			t.Fatalf("current response %s=%q, want %q", header, value, expected)
-		}
+		testkit.Equal(t, recorder.Header().Get(header), expected)
 	}
 }
 
@@ -325,9 +317,7 @@ func TestProxyHandlerBuffersJSONSSERequestBodyBeforeOrigin(t *testing.T) {
 	testkit.Equal(t, service.edgeRequestBodyBufferManager().activeRequests(), 0, "expected no active buffer reservations, active")
 	metrics := httptest.NewRecorder()
 	service.handleMetrics(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	for _, want := range []string{"fugue_edge_request_body_read_seconds_count", "fugue_edge_request_body_file_write_seconds_count", "fugue_edge_request_body_throughput_bps_count"} {
-		testkit.Requiref(t, strings.Contains(metrics.Body.String(), want), "expected metrics to include %q, got:\n%s", want, metrics.Body.String())
-	}
+	testkit.ContainsAll(t, metrics.Body.String(), "fugue_edge_request_body_read_seconds_count", "fugue_edge_request_body_file_write_seconds_count", "fugue_edge_request_body_throughput_bps_count")
 }
 
 func TestRequestBodyBuffersEndpointReportsActiveReads(t *testing.T) {
@@ -352,9 +342,7 @@ func TestRequestBodyBuffersEndpointReportsActiveReads(t *testing.T) {
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/edge/request-body-buffers", nil))
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status 200, got %d", recorder.Code)
 	body := recorder.Body.String()
-	for _, want := range []string{`"edge_request_id":"edge_req_123"`, `"client_remote_addr":"203.0.113.10:45678"`, `"bytes_read":40`, `"content_length":100`, `"last_read_age_ms"`, `"body_read_block_ms":120`, `"tcp_info_available":true`, `"tcp_rtt_us":1234`, `"tcp_total_retrans":2`} {
-		testkit.Requiref(t, strings.Contains(body, want), "debug endpoint missing %q in %s", want, body)
-	}
+	testkit.ContainsAll(t, body, `"edge_request_id":"edge_req_123"`, `"client_remote_addr":"203.0.113.10:45678"`, `"bytes_read":40`, `"content_length":100`, `"last_read_age_ms"`, `"body_read_block_ms":120`, `"tcp_info_available":true`, `"tcp_rtt_us":1234`, `"tcp_total_retrans":2`)
 }
 
 func TestRequestBodyBufferSlowEventLogsStructuredFact(t *testing.T) {
@@ -548,9 +536,7 @@ func TestRootedKubernetesServiceDialAddress(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := rootedKubernetesServiceDialAddress(tt.address); got != tt.want {
-				t.Fatalf("expected rooted dial address %q, got %q", tt.want, got)
-			}
+			testkit.Equal(t, rootedKubernetesServiceDialAddress(tt.address), tt.want)
 		})
 	}
 }
@@ -619,18 +605,7 @@ func TestSyncOnceWritesRouteBundleCache(t *testing.T) {
 	status := service.Status()
 	testkit.Requiref(t, !(!status.Healthy || status.Status != "ok" || status.BundleVersion != bundle.Version || status.RouteCount != 1), "unexpected status after sync: %+v", status)
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{
-		`fugue_edge_info{component="worker",group="edge-group-country-hk",slot="",release_epoch=""} 1`,
-		`fugue_edge_bundle_sync_total{result="success"} 1`,
-		`fugue_edge_bundle_sync_total{result="not_modified"} 0`,
-		`fugue_edge_bundle_sync_total{result="error"} 0`,
-		`fugue_edge_cache_write_total{result="success"} 1`,
-		`fugue_edge_cache_write_total{result="error"} 0`,
-		`fugue_edge_bundle_sync_duration_seconds`,
-		`fugue_edge_bundle_age_seconds`,
-	} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_edge_info{component="worker",group="edge-group-country-hk",slot="",release_epoch=""} 1`, `fugue_edge_bundle_sync_total{result="success"} 1`, `fugue_edge_bundle_sync_total{result="not_modified"} 0`, `fugue_edge_bundle_sync_total{result="error"} 0`, `fugue_edge_cache_write_total{result="success"} 1`, `fugue_edge_cache_write_total{result="error"} 0`, `fugue_edge_bundle_sync_duration_seconds`, `fugue_edge_bundle_age_seconds`)
 	testkit.Requiref(t, strings.Contains(logs.String(), "edge route bundle sync success; version="+bundle.Version+" routes=1 tls_allowlist=1"), "expected sync success log, got %s", logs.String())
 	records := testkit.Must(localwal.ReadAll(walPath))(t)
 	testkit.Requiref(t, len(records) == 1, "expected one edge LKG write WAL record, got %+v", records)
@@ -639,9 +614,7 @@ func TestSyncOnceWritesRouteBundleCache(t *testing.T) {
 	testkit.Requiref(t, !(record.Generation != bundle.Generation || record.Subject != bundle.Generation), "unexpected edge WAL generation/subject: %+v", record)
 	testkit.Requiref(t, record.ExpiresAt != nil, "expected WAL expiry for edge LKG write, got %+v", record)
 	for key, want := range map[string]string{"edge_group_id": "edge-group-country-hk", "route_count": "1", "tls_allowlist_count": "1", "cache_path": cachePath} {
-		if got := record.Evidence[key]; got != want {
-			t.Fatalf("expected WAL evidence %s=%q, got %q in %+v", key, want, got, record.Evidence)
-		}
+		testkit.Equal(t, record.Evidence[key], want)
 	}
 }
 
@@ -890,16 +863,12 @@ func TestHeartbeatOnceReportsEdgeInventory(t *testing.T) {
 		"healthy":               true,
 		"draining":              false,
 	} {
-		if got := gotBody[key]; got != want {
-			t.Fatalf("heartbeat field %s: expected %#v, got %#v in %#v", key, want, got, gotBody)
-		}
+		testkit.Equal(t, gotBody[key], want)
 	}
 	if got := gotBody["tls_ready_at"]; got != nil {
 		t.Fatalf("expected nil tls_ready_at for non-Caddy heartbeat, got %#v", got)
 	}
-	if got := gotBody["caddy_route_count"]; got != float64(1) {
-		t.Fatalf("expected caddy_route_count 1, got %#v", got)
-	}
+	testkit.Equal[any](t, gotBody["caddy_route_count"], float64(1))
 }
 
 func TestHeartbeatClassifiesBundleSignatureFailure(t *testing.T) {
@@ -1021,9 +990,7 @@ func TestSyncOnceNotModifiedKeepsExistingCacheFile(t *testing.T) {
 		case 1:
 			writeTestEdgeControlBundle(w, bundle, groupID, 1)
 		case 2:
-			if got := r.Header.Get("If-None-Match"); got != strconv.Quote(bundle.Version) {
-				t.Fatalf("expected If-None-Match header %q, got %q", strconv.Quote(bundle.Version), got)
-			}
+			testkit.Equal(t, r.Header.Get("If-None-Match"), strconv.Quote(bundle.Version))
 			w.Header().Set(edgeControlGroupHeader, "edge-group-default")
 			w.Header().Set(edgeControlGenerationHeader, bundle.Generation)
 			w.Header().Set(edgeControlPublicationHeader, "1")
@@ -1045,9 +1012,7 @@ func TestSyncOnceNotModifiedKeepsExistingCacheFile(t *testing.T) {
 	status := service.Status()
 	testkit.Requiref(t, !(!status.Healthy || status.Status != "ok" || status.StaleCache), "unexpected status after 304: %+v", status)
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{`fugue_edge_bundle_sync_total{result="success"} 1`, `fugue_edge_bundle_sync_total{result="not_modified"} 1`, `fugue_edge_bundle_sync_total{result="error"} 0`, `fugue_edge_cache_write_total{result="success"} 1`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_edge_bundle_sync_total{result="success"} 1`, `fugue_edge_bundle_sync_total{result="not_modified"} 1`, `fugue_edge_bundle_sync_total{result="error"} 0`, `fugue_edge_cache_write_total{result="success"} 1`)
 }
 
 func TestSyncOnceUsesStaleCacheWhenAPIUnavailable(t *testing.T) {
@@ -1058,9 +1023,7 @@ func TestSyncOnceUsesStaleCacheWhenAPIUnavailable(t *testing.T) {
 	writeTestCache(t, cachePath, cached)
 	var logs bytes.Buffer
 	service := newTestEdgeControlCacheService(t, config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", CachePath: cachePath, AutonomyWALPath: walPath}, log.New(&logs, "", 0))
-	service.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("control plane unavailable")
-	})}
+	service.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("control plane unavailable") })}
 	mustNoErr(t, service.LoadCache())
 	testkit.Require(t, service.SyncOnce(context.Background()) != nil, "expected sync error")
 	status := service.Status()
@@ -1102,9 +1065,7 @@ func TestSyncOnceUsesStaleCacheWhenAPIUnavailable(t *testing.T) {
 func TestSyncOnceWithoutCacheIsUnhealthyWhenAPIUnavailable(t *testing.T) {
 	t.Parallel()
 	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", CachePath: filepath.Join(t.TempDir(), "routes-cache.json")}, log.New(ioDiscard{}, "", 0))
-	service.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("control plane unavailable")
-	})}
+	service.HTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("control plane unavailable") })}
 	testkit.Require(t, service.SyncOnce(context.Background()) != nil, "expected sync error")
 	status := service.Status()
 	testkit.Requiref(t, !(status.Healthy || status.Status != "unhealthy" || status.BundleVersion != ""), "expected unhealthy status without cache, got %+v", status)
@@ -1242,21 +1203,7 @@ func TestApplyCaddyConfigBuildsHostRoutesForBundle(t *testing.T) {
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), equivalentBundle))
 	testkit.Requiref(t, len(loads) == 1, "expected route-only bundle generation change not to reload caddy, got %d loads", len(loads))
 	adminURL := testkit.Must(url.Parse(admin.URL))(t)
-	for _, want := range []string{
-		`"listen":"` + adminURL.Host + `"`,
-		`"listen":["127.0.0.1:18080"]`,
-		`"automatic_https":{"disable":true}`,
-		`"host":["demo.fugue.pro"]`,
-		`"host":["www.customer.com"]`,
-		`"dial":"127.0.0.1:7833"`,
-		`"fugue_route_host":"demo.fugue.pro"`,
-		`"fugue_route_host":"www.customer.com"`,
-		`"X-Fugue-Edge-Route-Host":["{http.vars.fugue_route_host}"]`,
-		`"default_logger_name":"fugue_edge_access"`,
-		`"include":["http.log.access.fugue_edge_access"]`,
-	} {
-		testkit.Requiref(t, strings.Contains(loads[0], want), "caddy config missing %q:\n%s", want, loads[0])
-	}
+	testkit.ContainsAll(t, loads[0], `"listen":"`+adminURL.Host+`"`, `"listen":["127.0.0.1:18080"]`, `"automatic_https":{"disable":true}`, `"host":["demo.fugue.pro"]`, `"host":["www.customer.com"]`, `"dial":"127.0.0.1:7833"`, `"fugue_route_host":"demo.fugue.pro"`, `"fugue_route_host":"www.customer.com"`, `"X-Fugue-Edge-Route-Host":["{http.vars.fugue_route_host}"]`, `"default_logger_name":"fugue_edge_access"`, `"include":["http.log.access.fugue_edge_access"]`)
 	status := service.Status()
 	testkit.Requiref(t, !(status.CaddyAppliedVersion != "routegen_caddy_equivalent" || status.CaddyTLSMode != caddyTLSModeOff || status.CaddyLastError != ""), "unexpected caddy status: %+v", status)
 	metrics := renderMetrics(t, service)
@@ -1329,9 +1276,7 @@ func TestApplyCaddyConfigWarmsPlatformHost(t *testing.T) {
 	}
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	testkit.Requiref(t, loads == 1, "expected one caddy config load, got %d", loads)
-	if got, want := fmt.Sprint(warmups), "[127.0.0.1:18443|demo.fugue.pro 127.0.0.1:18443|www.customer.com 127.0.0.1:18443|www.fugue.pro]"; got != want {
-		t.Fatalf("unexpected warmups: got %s want %s", got, want)
-	}
+	testkit.Equal(t, fmt.Sprint(warmups), "[127.0.0.1:18443|demo.fugue.pro 127.0.0.1:18443|www.customer.com 127.0.0.1:18443|www.fugue.pro]")
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	testkit.Requiref(t, !(loads != 1 || len(warmups) != 3), "expected unchanged config not to reload or rewarm, got loads=%d warmups=%v", loads, warmups)
 	metrics := renderMetrics(t, service)
@@ -1349,9 +1294,7 @@ func TestCaddyWarmupOnlyTargetsCurrentEdgeGroup(t *testing.T) {
 	remote.EdgeGroupID = "edge-group-country-us"
 	bundle.Routes = []model.EdgeRouteBinding{local, remote}
 	service := NewService(config.EdgeConfig{EdgeGroupID: "edge-group-country-de", CaddyEnabled: true, CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyListenAddr: ":18443", CaddyProxyListenAddr: ":7833"}, log.New(ioDiscard{}, "", 0))
-	if got, want := fmt.Sprint(service.caddyWarmupHosts(bundle)), "[de.fugue.pro]"; got != want {
-		t.Fatalf("warmup targets crossed edge-group boundary: got %s want %s", got, want)
-	}
+	testkit.Equal(t, fmt.Sprint(service.caddyWarmupHosts(bundle)), "[de.fugue.pro]")
 }
 
 func TestApplyCaddyConfigMaintainsVerifiedDisabledCustomDomainTLS(t *testing.T) {
@@ -1404,9 +1347,7 @@ func TestApplyCaddyConfigMaintainsVerifiedDisabledCustomDomainTLS(t *testing.T) 
 
 func TestApplyCaddyConfigDoesNotRepeatSharedTLSSyncForUnchangedBundle(t *testing.T) {
 	t.Parallel()
-	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer admin.Close()
 	var bundleFetches int
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1474,9 +1415,7 @@ func TestApplyCaddyConfigWarmsPendingCustomDomainAndReportsReady(t *testing.T) {
 		return nil
 	}
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if got, want := fmt.Sprint(warmups), "[127.0.0.1:18443|www.customer.com]"; got != want {
-		t.Fatalf("unexpected warmups: got %s want %s", got, want)
-	}
+	testkit.Equal(t, fmt.Sprint(warmups), "[127.0.0.1:18443|www.customer.com]")
 	testkit.Requiref(t, len(reports) == 1, "expected one TLS report, got %d reports=%v", len(reports), reports)
 	testkit.Requiref(t, !(reports[0]["hostname"] != "www.customer.com" || reports[0]["tls_status"] != model.AppDomainTLSStatusReady || reports[0]["tls_last_message"] != ""), "unexpected TLS report: %+v", reports[0])
 	testkit.Requiref(t, !(reports[0]["certificate_pem"] != certPEM || reports[0]["private_key_pem"] != keyPEM), "expected TLS report to include local Caddy certificate bundle, got %+v", reports[0])
@@ -1526,9 +1465,7 @@ func TestApplyCaddyConfigBackfillsSharedCertificateForReadyCustomDomain(t *testi
 		return nil
 	}
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if got, want := fmt.Sprint(warmups), "[127.0.0.1:18443|www.customer.com]"; got != want {
-		t.Fatalf("unexpected warmups: got %s want %s", got, want)
-	}
+	testkit.Equal(t, fmt.Sprint(warmups), "[127.0.0.1:18443|www.customer.com]")
 	testkit.Requiref(t, len(reports) == 1, "expected one TLS report, got %d reports=%v", len(reports), reports)
 	testkit.Requiref(t, !(reports[0]["hostname"] != "www.customer.com" || reports[0]["tls_status"] != model.AppDomainTLSStatusReady || reports[0]["tls_last_message"] != ""), "unexpected TLS report: %+v", reports[0])
 	testkit.Requiref(t, !(reports[0]["certificate_pem"] != certPEM || reports[0]["private_key_pem"] != keyPEM), "expected TLS report to include local Caddy certificate bundle, got %+v", reports[0])
@@ -1560,9 +1497,7 @@ func TestApplyCaddyConfigDoesNotDowngradeReadyCustomDomainOnWarmupFailure(t *tes
 	bundle.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: "www.customer.com", AppID: "app_demo", TenantID: "tenant_demo", Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady}}
 	service := NewService(config.EdgeConfig{APIURL: api.URL, EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", ListenAddr: "127.0.0.1:7832", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyProxyListenAddr: ":7833"}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
-	service.caddyWarmup = func(context.Context, string, string) error {
-		return errors.New("warmup failed")
-	}
+	service.caddyWarmup = func(context.Context, string, string) error { return errors.New("warmup failed") }
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	testkit.Requiref(t, len(reports) == 0, "expected ready custom domain not to be downgraded on warmup failure, got reports=%v", reports)
 }
@@ -1598,9 +1533,7 @@ func TestApplyCaddyConfigInstallsSharedCustomDomainCertificate(t *testing.T) {
 		return nil
 	}
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
-	if got, want := fmt.Sprint(warmups), "[127.0.0.1:18443|www.customer.com]"; got != want {
-		t.Fatalf("unexpected warmups: got %s want %s", got, want)
-	}
+	testkit.Equal(t, fmt.Sprint(warmups), "[127.0.0.1:18443|www.customer.com]")
 	hostDir := filepath.Join(dataDir, "certificates", defaultCaddyIssuerStorage, "www.customer.com")
 	for _, item := range []struct {
 		Path string
@@ -1631,9 +1564,7 @@ func TestSyncSharedCaddyTLSCertificatesSkipsUnchangedInstall(t *testing.T) {
 		mustNoErr(t, service.syncSharedCaddyTLSCertificates(context.Background(), []string{"www.customer.com"}))
 	}
 	testkit.Requiref(t, apiCalls == 2, "expected shared TLS certificate to be fetched twice, got %d", apiCalls)
-	if installs := strings.Count(logs.String(), "shared TLS certificate installed"); installs != 1 {
-		t.Fatalf("expected unchanged shared TLS certificate to be installed once, got %d logs=%q", installs, logs.String())
-	}
+	testkit.Equal(t, strings.Count(logs.String(), "shared TLS certificate installed"), 1)
 }
 
 func TestInstallSharedCaddyTLSCertificateAtomicallyReplacesDirectory(t *testing.T) {
@@ -1667,9 +1598,7 @@ func TestInstallSharedCaddyTLSCertificateRejectsHostnamePathTraversal(t *testing
 
 func TestWarmupReleasesItsOwnIdleConnection(t *testing.T) {
 	closed := make(chan struct{}, 1)
-	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "ok")
-	}))
+	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") }))
 	origin.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 		if state == http.StateClosed {
 			select {
@@ -1721,9 +1650,7 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 	service.cacheWarmupClientFactory = func(_, _ string) *http.Client {
 		return &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				if got := req.Header.Get(edgeCacheWarmupHeader); got != "1" {
-					t.Errorf("warmup request missing internal marker: %q", got)
-				}
+				testkit.CheckEqual(t, req.Header.Get(edgeCacheWarmupHeader), "1")
 				requests = append(requests, req.URL.Path+"|"+req.Header.Get("Accept-Encoding")+"|"+req.Header.Get(edgeCacheWarmupDiscoveryHeader))
 				switch req.URL.Path {
 				case "/":
@@ -1741,9 +1668,7 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 					return warmupTestResponse(http.StatusNotFound, "text/plain", "missing"), nil
 				}
 			}),
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
@@ -2155,9 +2080,7 @@ func TestProxyHandlerRoutesPlatformAndCustomDomainsWithStreamingMetrics(t *testi
 	service.ProxyHandler().ServeHTTP(events, eventsReq)
 	testkit.Requiref(t, !(events.Code != http.StatusOK || !strings.Contains(events.Body.String(), "data: ready")), "unexpected sse response status=%d body=%q", events.Code, events.Body.String())
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{`fugue_edge_route_requests_total 2`, `fugue_edge_route_upload_requests_total 2`, `fugue_edge_route_sse_total 1`, `fugue_edge_route_streaming_total 1`, `fugue_edge_route_upstream_latency_seconds_count 2`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_edge_route_requests_total 2`, `fugue_edge_route_upload_requests_total 2`, `fugue_edge_route_sse_total 1`, `fugue_edge_route_streaming_total 1`, `fugue_edge_route_upstream_latency_seconds_count 2`)
 }
 
 func TestProxyHandlerPreservesCaddyForwardedFor(t *testing.T) {
@@ -2179,9 +2102,7 @@ func TestProxyHandlerPreservesCaddyForwardedFor(t *testing.T) {
 	req.Header.Set("X-Forwarded-For", "203.0.113.250, 198.51.100.42")
 	service.ProxyHandler().ServeHTTP(recorder, req)
 	testkit.Requiref(t, recorder.Code == http.StatusNoContent, "unexpected response status=%d body=%q", recorder.Code, recorder.Body.String())
-	if want := "198.51.100.42, 127.0.0.1"; gotForwardedFor != want {
-		t.Fatalf("expected X-Forwarded-For %q, got %q", want, gotForwardedFor)
-	}
+	testkit.Equal(t, "198.51.100.42, 127.0.0.1", gotForwardedFor)
 }
 
 func TestProxyHandlerCachesStaticAssets(t *testing.T) {
@@ -2237,9 +2158,7 @@ func TestProxyHandlerCachesStaticAssets(t *testing.T) {
 	testkit.Requiref(t, upstreamHits.Load() == 1, "expected one upstream hit after cache hit, got %d", upstreamHits.Load())
 	testkit.Requiref(t, first.Body.String() == second.Body.String(), "cached response body changed: first=%q second=%q", first.Body.String(), second.Body.String())
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{`fugue_edge_route_cache_total 2`, `fugue_edge_route_cache_lookup_duration_seconds_count 2`, `fugue_edge_route_origin_connect_duration_seconds_count 1`, `fugue_edge_route_origin_ttfb_seconds_count 1`, `fugue_edge_route_origin_total_duration_seconds_count 1`, `fugue_edge_route_response_write_duration_seconds_count 2`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_edge_route_cache_total 2`, `fugue_edge_route_cache_lookup_duration_seconds_count 2`, `fugue_edge_route_origin_connect_duration_seconds_count 1`, `fugue_edge_route_origin_ttfb_seconds_count 1`, `fugue_edge_route_origin_total_duration_seconds_count 1`, `fugue_edge_route_response_write_duration_seconds_count 2`)
 }
 
 func TestProxyHandlerReusesMeshOriginConnections(t *testing.T) {
@@ -2273,9 +2192,7 @@ func TestProxyHandlerReusesMeshOriginConnections(t *testing.T) {
 	}
 	testkit.Requiref(t, upstreamHits.Load() == 2, "expected both uncached requests to reach upstream, got %d", upstreamHits.Load())
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{`fugue_edge_route_origin_connect_duration_seconds_count 1`, `fugue_edge_route_origin_ttfb_seconds_count 2`, `fugue_edge_route_origin_total_duration_seconds_count 2`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_edge_route_origin_connect_duration_seconds_count 1`, `fugue_edge_route_origin_ttfb_seconds_count 2`, `fugue_edge_route_origin_total_duration_seconds_count 2`)
 }
 
 func TestDefaultEdgeProxyTransportKeepsConcurrentOriginConnectionsIdle(t *testing.T) {
@@ -2528,9 +2445,7 @@ func TestProxyHandlerCachesHTMLDocumentsWithShortTTL(t *testing.T) {
 	v1Decision := service.edgeCacheDecision(httptest.NewRequest(http.MethodGet, "http://demo.fugue.pro/v1/chat/completions", nil), bundle.Routes[0])
 	testkit.Requiref(t, !(v1Decision.Enabled || v1Decision.AssetClass == "html_document"), "expected common versioned API path to stay outside HTML document cache, enabled=%v asset=%q reason=%q", v1Decision.Enabled, v1Decision.AssetClass, v1Decision.Reason)
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{`fugue_edge_route_cache_total 8`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_edge_route_cache_total 8`)
 }
 
 func TestProxyHandlerDoesNotCacheNoStoreHTMLDocuments(t *testing.T) {
@@ -2578,9 +2493,7 @@ func TestProxyHandlerDoesNotCacheNoStoreHTMLDocuments(t *testing.T) {
 
 func TestProxyHandlerIgnoresRouteAOnlyHosts(t *testing.T) {
 	t.Parallel()
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprint(w, "ok")
-	}))
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, "ok") }))
 	defer backend.Close()
 	bundle := testBundle("routegen_route_a_only_proxy")
 	bundle.Routes[0].UpstreamURL = backend.URL
@@ -2605,9 +2518,7 @@ func TestProxyHandlerIgnoresRouteAOnlyHosts(t *testing.T) {
 
 func TestProxyHandlerServesDifferentEdgeGroupRoutes(t *testing.T) {
 	t.Parallel()
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprint(w, "ok")
-	}))
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, "ok") }))
 	defer backend.Close()
 	bundle := testBundle("routegen_edge_group_proxy")
 	bundle.Routes[0].EdgeGroupID = "edge-group-country-us"
@@ -2659,9 +2570,7 @@ func TestProxyHandlerReturnsUnavailableForInactiveRoute(t *testing.T) {
 	testkit.Equal(t, recorder.Header().Get(edgeRouteDecisionIDHeader), "decision_disabled", "missing decision header")
 	testkit.Equal(t, recorder.Header().Get(edgeRouteBundleVersionHeader), "routegen_disabled", "missing bundle version header")
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{`status_class="5xx",platform_error_class="route_unavailable"} 1`, `fugue_edge_route_fallback_hits_total 1`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `status_class="5xx",platform_error_class="route_unavailable"} 1`, `fugue_edge_route_fallback_hits_total 1`)
 }
 
 func TestProxyHandlerRecordsUpstreamErrors(t *testing.T) {
@@ -2679,9 +2588,7 @@ func TestProxyHandlerRecordsUpstreamErrors(t *testing.T) {
 	service.ProxyHandler().ServeHTTP(recorder, req)
 	testkit.Requiref(t, recorder.Code == http.StatusBadGateway, "expected upstream error to return 502, got %d body=%s", recorder.Code, recorder.Body.String())
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{`status_class="5xx",platform_error_class="origin_connect"} 1`, `fugue_edge_route_upstream_errors_total 1`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `status_class="5xx",platform_error_class="origin_connect"} 1`, `fugue_edge_route_upstream_errors_total 1`)
 }
 
 func TestProxyHandlerClassifiesClientCanceledOriginAs499(t *testing.T) {
@@ -2689,9 +2596,7 @@ func TestProxyHandlerClassifiesClientCanceledOriginAs499(t *testing.T) {
 	bundle := testBundle("routegen_client_canceled")
 	bundle.Routes[0].UpstreamURL = "http://origin.example.invalid"
 	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret"}, log.New(ioDiscard{}, "", 0))
-	service.proxyBase = roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return nil, context.Canceled
-	})
+	service.proxyBase = roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, context.Canceled })
 	now := time.Now().UTC()
 	service.recordSyncSuccess(bundle, `"routegen_client_canceled"`, now, false)
 	recorder := httptest.NewRecorder()
@@ -2699,9 +2604,7 @@ func TestProxyHandlerClassifiesClientCanceledOriginAs499(t *testing.T) {
 	service.ProxyHandler().ServeHTTP(recorder, req)
 	testkit.Requiref(t, recorder.Code == edgeStatusClientClosedRequest, "expected client-canceled origin request to return 499, got %d body=%s", recorder.Code, recorder.Body.String())
 	metrics := renderMetrics(t, service)
-	for _, want := range []string{`status_class="4xx",platform_error_class=""} 1`, `fugue_edge_route_upload_requests_total 1`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `status_class="4xx",platform_error_class=""} 1`, `fugue_edge_route_upload_requests_total 1`)
 	testkit.Requiref(t, strings.Contains(metrics, `fugue_edge_route_upstream_errors_total 0`), "client cancellation should not increment upstream error metrics:\n%s", metrics)
 }
 

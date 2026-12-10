@@ -62,9 +62,7 @@ func TestEnsureManagedPostgresDataSafetyRejectsImplicitInitDBForExistingService(
 			return nil, nil
 		})},
 	}
-	svc := &Service{now: func() time.Time {
-		return time.Date(2026, time.May, 15, 10, 0, 0, 0, time.UTC)
-	}}
+	svc := &Service{now: func() time.Time { return time.Date(2026, time.May, 15, 10, 0, 0, 0, time.UTC) }}
 	err := svc.ensureManagedPostgresDataSafety(context.Background(), client, "tenant-demo", runtime.ManagedAppObject{}, app, desiredObjects)
 	testkit.Require(t, err != nil, "expected implicit initdb to be rejected")
 	testkit.Requiref(t, strings.Contains(err.Error(), "refusing to initialize managed postgres cluster"), "expected managed postgres safety error, got %v", err)
@@ -81,9 +79,7 @@ func TestStabilizeManagedPostgresStorageSpecsPreservesNonExpandablePVCSize(t *te
 		}
 		switch r.URL.Path {
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims":
-			if got := r.URL.Query().Get("labelSelector"); got != "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA" {
-				t.Fatalf("unexpected pvc label selector %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("labelSelector"), "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA")
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims/" + pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": pvcName}, "spec": map[string]any{"storageClassName": "local-path", "resources": map[string]any{"requests": map[string]string{"storage": "1Gi"}}}, "status": map[string]any{"capacity": map[string]string{"storage": "1Gi"}}})
@@ -101,9 +97,7 @@ func TestStabilizeManagedPostgresStorageSpecsPreservesNonExpandablePVCSize(t *te
 	testkit.Require(t, stabilized, "expected managed postgres storage spec to be stabilized")
 	spec := objects[0]["spec"].(map[string]any)
 	storage := spec["storage"].(map[string]any)
-	if got := storage["size"]; got != "1Gi" {
-		t.Fatalf("expected desired storage size to preserve live PVC capacity, got %#v", got)
-	}
+	testkit.Equal(t, storage["size"], "1Gi")
 }
 
 func TestStabilizeManagedPostgresStorageSpecsDoesNotShrinkRecordedClusterSpec(t *testing.T) {
@@ -119,9 +113,7 @@ func TestStabilizeManagedPostgresStorageSpecsDoesNotShrinkRecordedClusterSpec(t 
 		case "/apis/postgresql.cnpg.io/v1/namespaces/" + namespace + "/clusters/" + clusterName:
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": clusterName, "namespace": namespace}, "spec": map[string]any{"storage": map[string]string{"size": "5Gi"}}})
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims":
-			if got := r.URL.Query().Get("labelSelector"); got != "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA" {
-				t.Fatalf("unexpected pvc label selector %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("labelSelector"), "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA")
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims/" + pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": pvcName}, "spec": map[string]any{"storageClassName": "local-path", "resources": map[string]any{"requests": map[string]string{"storage": "1Gi"}}}, "status": map[string]any{"capacity": map[string]string{"storage": "1Gi"}}})
@@ -139,9 +131,7 @@ func TestStabilizeManagedPostgresStorageSpecsDoesNotShrinkRecordedClusterSpec(t 
 	testkit.Require(t, !stabilized, "expected recorded cluster storage spec to remain unchanged")
 	spec := objects[0]["spec"].(map[string]any)
 	storage := spec["storage"].(map[string]any)
-	if got := storage["size"]; got != "5Gi" {
-		t.Fatalf("expected desired storage size to avoid CNPG shrink, got %#v", got)
-	}
+	testkit.Equal(t, storage["size"], "5Gi")
 }
 
 func TestPrepareManagedPostgresInPlaceStorageExpansionForDesiredObjectsPatchesPVC(t *testing.T) {
@@ -156,9 +146,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionForDesiredObjectsPatchesPV
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/storage.k8s.io/v1/storageclasses/fugue-postgres-rwo":
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "fugue-postgres-rwo"}, "allowVolumeExpansion": true})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims":
-			if got := r.URL.Query().Get("labelSelector"); got != "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA" {
-				t.Fatalf("unexpected pvc label selector %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("labelSelector"), "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA")
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": pvcName}, "spec": map[string]any{"storageClassName": "fugue-postgres-rwo", "resources": map[string]any{"requests": map[string]any{"storage": "10Gi"}}}, "status": map[string]any{"capacity": map[string]any{"storage": "10Gi"}}})
@@ -856,9 +844,7 @@ func TestBackfillManagedAppSourceUsesStoreSourceForLegacyManagedApps(t *testing.
 	testkit.Require(t, app.Source != nil, "expected store source to backfill legacy managed app")
 	testkit.Requiref(t, app.Source.ComposeService == "mongodb", "expected compose service mongodb, got %q", app.Source.ComposeService)
 	stored.Source.ComposeDependsOn[0] = "changed"
-	if got := app.Source.ComposeDependsOn[0]; got != "api" {
-		t.Fatalf("expected copied compose dependencies to stay unchanged, got %q", got)
-	}
+	testkit.Equal(t, app.Source.ComposeDependsOn[0], "api")
 }
 
 func TestSelectManagedAppDesiredAppPrefersManagedSnapshotWhenStoredBaselineNeedsRecovery(t *testing.T) {
@@ -972,10 +958,8 @@ func TestReconcileManagedAppEventTargetsOnlyNotifiesApp(t *testing.T) {
 		})},
 	}
 	svc := &Service{
-		Store: stateStore,
-		newKubeClient: func(string) (*kubeClient, error) {
-			return client, nil
-		},
+		Store:         stateStore,
+		newKubeClient: func(string) (*kubeClient, error) { return client, nil },
 	}
 	ctx := context.Background()
 	key, found, err := svc.managedAppEventKey(ctx, op.ID)
@@ -1024,16 +1008,12 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRolloutSnapshot(t *test
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineLifecycleUpdate
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
 	testkit.Require(t, !useStored, "expected current online rollout snapshot to keep driving reconcile")
-	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineLifecycleUpdate {
-		t.Fatalf("expected rollout intent to be preserved, got %q", got)
-	}
+	testkit.Equal(t, selected.Spec.RolloutIntent, model.AppRolloutIntentOnlineLifecycleUpdate)
 	changedStored := stored
 	changedStored.Spec.Image = "registry.fugue.internal:5000/fugue-apps/demo@sha256:def"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
 	testkit.Require(t, useStored, "expected stored app to win after a real desired-state change")
-	if got := selected.Spec.Image; got != changedStored.Spec.Image {
-		t.Fatalf("expected changed stored image %q, got %q", changedStored.Spec.Image, got)
-	}
+	testkit.Equal(t, selected.Spec.Image, changedStored.Spec.Image)
 }
 
 func TestSelectManagedAppDesiredAppPreservesCurrentOnlineResourceRolloutSnapshot(t *testing.T) {
@@ -1057,16 +1037,12 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineResourceRolloutSnapshot
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
 	testkit.Require(t, !useStored, "expected current online resource rollout snapshot to keep driving reconcile")
-	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineResourceUpdate {
-		t.Fatalf("expected resource rollout intent to be preserved, got %q", got)
-	}
+	testkit.Equal(t, selected.Spec.RolloutIntent, model.AppRolloutIntentOnlineResourceUpdate)
 	changedStored := stored
 	changedStored.Spec.Image = "registry.fugue.internal:5000/fugue-apps/demo@sha256:def"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
 	testkit.Require(t, useStored, "expected stored app to win after a non-resource desired-state change")
-	if got := selected.Spec.Image; got != changedStored.Spec.Image {
-		t.Fatalf("expected changed stored image %q, got %q", changedStored.Spec.Image, got)
-	}
+	testkit.Equal(t, selected.Spec.Image, changedStored.Spec.Image)
 }
 
 func TestSelectManagedAppDesiredAppPreservesCurrentOnlineImageRolloutSnapshot(t *testing.T) {
@@ -1090,16 +1066,12 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineImageRolloutSnapshot(t 
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineImageUpdate
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
 	testkit.Require(t, !useStored, "expected current online image rollout snapshot to keep driving reconcile")
-	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineImageUpdate {
-		t.Fatalf("expected image rollout intent to be preserved, got %q", got)
-	}
+	testkit.Equal(t, selected.Spec.RolloutIntent, model.AppRolloutIntentOnlineImageUpdate)
 	changedStored := stored
 	changedStored.Spec.Image = "registry.fugue.internal:5000/fugue-apps/demo@sha256:other"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
 	testkit.Require(t, useStored, "expected stored app to win after a newer image")
-	if got := selected.Spec.Image; got != changedStored.Spec.Image {
-		t.Fatalf("expected changed stored image %q, got %q", changedStored.Spec.Image, got)
-	}
+	testkit.Equal(t, selected.Spec.Image, changedStored.Spec.Image)
 }
 
 func TestSelectManagedAppDesiredAppPreservesStatelessOnlineImageRolloutSnapshot(t *testing.T) {
@@ -1116,16 +1088,12 @@ func TestSelectManagedAppDesiredAppPreservesStatelessOnlineImageRolloutSnapshot(
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineImageUpdate
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
 	testkit.Require(t, !useStored, "expected stateless online image rollout snapshot to keep driving reconcile")
-	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineImageUpdate {
-		t.Fatalf("expected image rollout intent to be preserved, got %q", got)
-	}
+	testkit.Equal(t, selected.Spec.RolloutIntent, model.AppRolloutIntentOnlineImageUpdate)
 	changedStored := stored
 	changedStored.Spec.Image = "registry.fugue.internal:5000/fugue-apps/demo@sha256:other"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
 	testkit.Require(t, useStored, "expected stored app to win after a newer stateless image")
-	if got := selected.Spec.Image; got != changedStored.Spec.Image {
-		t.Fatalf("expected changed stored image %q, got %q", changedStored.Spec.Image, got)
-	}
+	testkit.Equal(t, selected.Spec.Image, changedStored.Spec.Image)
 }
 
 func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapshot(t *testing.T) {
@@ -1155,15 +1123,9 @@ func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapsho
 	refreshedApp, refreshedManaged, skipApply := testkit.Must3(svc.refreshStoredManagedAppDesiredBeforeApply(context.Background(), client, namespace, staleManaged, runtime.AppFromManagedApp(staleManaged)))(t)
 	testkit.Require(t, !skipApply, "expected reconcile to continue after active operation completed")
 	testkit.Require(t, gotLatestManaged, "expected latest managed app snapshot to be fetched")
-	if got := refreshedApp.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineResourceUpdate {
-		t.Fatalf("expected online resource rollout intent to be preserved, got %q", got)
-	}
-	if got := refreshedManaged.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineResourceUpdate {
-		t.Fatalf("expected managed rollout intent to be refreshed, got %q", got)
-	}
-	if got := refreshedManaged.Spec.Scheduling.NodeSelector[kubeHostnameLabelKey]; got != "node-a" {
-		t.Fatalf("expected latest hostname pin to be preserved, got %q", got)
-	}
+	testkit.Equal(t, refreshedApp.Spec.RolloutIntent, model.AppRolloutIntentOnlineResourceUpdate)
+	testkit.Equal(t, refreshedManaged.Spec.RolloutIntent, model.AppRolloutIntentOnlineResourceUpdate)
+	testkit.Equal(t, refreshedManaged.Spec.Scheduling.NodeSelector[kubeHostnameLabelKey], "node-a")
 }
 
 func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRestartRolloutSnapshot(t *testing.T) {
@@ -1187,16 +1149,12 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRestartRolloutSnapshot(
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
 	testkit.Require(t, !useStored, "expected current online restart rollout snapshot to keep driving reconcile")
-	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineRestart {
-		t.Fatalf("expected restart rollout intent to be preserved, got %q", got)
-	}
+	testkit.Equal(t, selected.Spec.RolloutIntent, model.AppRolloutIntentOnlineRestart)
 	changedStored := stored
 	changedStored.Spec.RestartToken = "restart_other"
 	selected, useStored = selectManagedAppDesiredApp(managedSnapshot, changedStored, false)
 	testkit.Require(t, useStored, "expected stored app to win after a newer restart token")
-	if got := selected.Spec.RestartToken; got != changedStored.Spec.RestartToken {
-		t.Fatalf("expected changed stored restart token %q, got %q", changedStored.Spec.RestartToken, got)
-	}
+	testkit.Equal(t, selected.Spec.RestartToken, changedStored.Spec.RestartToken)
 }
 
 func TestStoredManagedAppDesiredWithRolloutIntentFailsClosedForWorkspaceRWOStorage(t *testing.T) {
@@ -1227,17 +1185,11 @@ func TestStoredManagedAppDesiredWithRolloutIntentFailsClosedForWorkspaceRWOStora
 	deployment := controllerTestFirstObjectByKind(t, objects, "Deployment")
 	spec, _ := deployment["spec"].(map[string]any)
 	strategy, _ := spec["strategy"].(map[string]any)
-	if gotStrategy := strategy["type"]; gotStrategy != "RollingUpdate" {
-		t.Fatalf("expected workspace RWO config update to fail closed with RollingUpdate, got %#v", gotStrategy)
-	}
+	testkit.Equal(t, strategy["type"], "RollingUpdate")
 	metadata, _ := deployment["metadata"].(map[string]any)
 	annotations, _ := metadata["annotations"].(map[string]string)
-	if gotClass := annotations["fugue.io/downtime-class"]; gotClass != "online-required" {
-		t.Fatalf("expected online-required class, got %q", gotClass)
-	}
-	if gotReason := annotations["fugue.io/rollout-reason"]; gotReason != model.AppZeroDowntimeRequirementSourceServiceDefault {
-		t.Fatalf("expected service-default rollout reason, got %q", gotReason)
-	}
+	testkit.Equal(t, annotations["fugue.io/downtime-class"], "online-required")
+	testkit.Equal(t, annotations["fugue.io/rollout-reason"], model.AppZeroDowntimeRequirementSourceServiceDefault)
 }
 
 func TestStoredManagedAppDesiredWithRolloutIntentKeepsOnlineConfigUpdateForLocalRWOStorage(t *testing.T) {
@@ -1268,17 +1220,11 @@ func TestStoredManagedAppDesiredWithRolloutIntentKeepsOnlineConfigUpdateForLocal
 	deployment := controllerTestFirstObjectByKind(t, objects, "Deployment")
 	spec, _ := deployment["spec"].(map[string]any)
 	strategy, _ := spec["strategy"].(map[string]any)
-	if gotStrategy := strategy["type"]; gotStrategy != "RollingUpdate" {
-		t.Fatalf("expected local RWO config update to use RollingUpdate, got %#v", gotStrategy)
-	}
+	testkit.Equal(t, strategy["type"], "RollingUpdate")
 	metadata, _ := deployment["metadata"].(map[string]any)
 	annotations, _ := metadata["annotations"].(map[string]string)
-	if gotClass := annotations["fugue.io/downtime-class"]; gotClass != "online-required" {
-		t.Fatalf("expected online-required class, got %q", gotClass)
-	}
-	if gotReason := annotations["fugue.io/rollout-reason"]; gotReason != "config-file-only" {
-		t.Fatalf("expected config-file-only rollout reason, got %q", gotReason)
-	}
+	testkit.Equal(t, annotations["fugue.io/downtime-class"], "online-required")
+	testkit.Equal(t, annotations["fugue.io/rollout-reason"], "config-file-only")
 }
 
 func TestStoredManagedAppDesiredWithRolloutIntentKeepsStorageStructureChangeFailClosed(t *testing.T) {
@@ -1308,9 +1254,7 @@ func TestStoredManagedAppDesiredWithRolloutIntentKeepsStorageStructureChangeFail
 	deployment := controllerTestFirstObjectByKind(t, objects, "Deployment")
 	spec, _ := deployment["spec"].(map[string]any)
 	strategy, _ := spec["strategy"].(map[string]any)
-	if gotStrategy := strategy["type"]; gotStrategy != "RollingUpdate" {
-		t.Fatalf("expected storage structure change to fail closed with RollingUpdate, got %#v", gotStrategy)
-	}
+	testkit.Equal(t, strategy["type"], "RollingUpdate")
 }
 
 func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRolloutSnapshotDespiteSourceDrift(t *testing.T) {
@@ -1337,9 +1281,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRolloutSnapshotDespiteS
 	managedSnapshot.Spec.Env = map[string]string{"CONFIG_URL": "http://file_url/api.yaml"}
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
 	testkit.Require(t, !useStored, "expected source and injected env drift to keep the current online rollout snapshot")
-	if got := selected.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineLifecycleUpdate {
-		t.Fatalf("expected rollout intent to be preserved, got %q", got)
-	}
+	testkit.Equal(t, selected.Spec.RolloutIntent, model.AppRolloutIntentOnlineLifecycleUpdate)
 }
 
 func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *testing.T) {
@@ -1404,12 +1346,8 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
-	if got := managedAppSpecImage(recordedManagedApp); got != latestApp.Spec.Image {
-		t.Fatalf("expected managed app image %q, got %q", latestApp.Spec.Image, got)
-	}
-	if got := deploymentContainerImage(recordedDeployment); got != latestApp.Spec.Image {
-		t.Fatalf("expected deployment image %q, got %q", latestApp.Spec.Image, got)
-	}
+	testkit.Equal(t, managedAppSpecImage(recordedManagedApp), latestApp.Spec.Image)
+	testkit.Equal(t, deploymentContainerImage(recordedDeployment), latestApp.Spec.Image)
 }
 
 func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyManagedSnapshot(t *testing.T) {
@@ -1553,9 +1491,7 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 	testkit.Require(t, recordedDisabledManagedApp != nil, "expected unrecoverable managed app snapshot to be disabled")
 	spec, _ := recordedDisabledManagedApp["spec"].(map[string]any)
 	appSpec, _ := spec["appSpec"].(map[string]any)
-	if got := appSpec["replicas"]; got != float64(0) {
-		t.Fatalf("expected managed app desired replicas to be 0, got %#v", got)
-	}
+	testkit.Equal[any](t, appSpec["replicas"], float64(0))
 	testkit.Requiref(t, !(scaledDeploymentReplicas == nil || *scaledDeploymentReplicas != 0), "expected deployment to be scaled to 0, got %#v", scaledDeploymentReplicas)
 }
 
@@ -1638,45 +1574,21 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 	testkit.Require(t, recordedManagedApp != nil, "expected managed app object to be applied")
 	testkit.Require(t, recordedDeployment != nil, "expected runtime deployment object to be applied")
 	managedEnv := managedAppSpecEnv(recordedManagedApp)
-	if got := managedEnv["APP_ENV"]; got != "prod" {
-		t.Fatalf("expected managed app user env APP_ENV=prod, got %q", got)
-	}
-	if got := managedEnv["FUGUE_ONLY"]; got != "user-defined" {
-		t.Fatalf("expected managed app user env FUGUE_ONLY=user-defined, got %q", got)
-	}
+	testkit.Equal(t, managedEnv["APP_ENV"], "prod")
+	testkit.Equal(t, managedEnv["FUGUE_ONLY"], "user-defined")
 	for _, key := range []string{"FUGUE_PROJECT_ID", "FUGUE_RUNTIME_ID", "FUGUE_API_URL", "FUGUE_APP_URL", "FUGUE_TOKEN", "FUGUE_OBSERVABILITY_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "FUGUE_OBSERVABILITY_PROJECT_ID", "FUGUE_OBSERVABILITY_APP_ID", "FUGUE_OBSERVABILITY_RUNTIME_ID", "FUGUE_OBSERVABILITY_SERVICE_NAME"} {
-		if got := managedEnv[key]; got != "" {
-			t.Fatalf("expected managed app snapshot to omit injected %s, got %q", key, got)
-		}
+		testkit.Equal(t, managedEnv[key], "")
 	}
 	deploymentEnv := deploymentContainerEnv(recordedDeployment)
-	if got := deploymentEnv["FUGUE_PROJECT_ID"]; got != project.ID {
-		t.Fatalf("expected deployment FUGUE_PROJECT_ID %q, got %q", project.ID, got)
-	}
-	if got := deploymentEnv["FUGUE_RUNTIME_ID"]; got != app.Spec.RuntimeID {
-		t.Fatalf("expected deployment FUGUE_RUNTIME_ID %q, got %q", app.Spec.RuntimeID, got)
-	}
-	if got := deploymentEnv["FUGUE_APP_URL"]; got != "https://gateway.example.com" {
-		t.Fatalf("expected deployment FUGUE_APP_URL to be injected, got %q", got)
-	}
-	if got := deploymentEnv["FUGUE_OBSERVABILITY_ENDPOINT"]; got != "http://telemetry-agent.fugue-system.svc.cluster.local:7834" {
-		t.Fatalf("expected deployment FUGUE_OBSERVABILITY_ENDPOINT to be injected, got %q", got)
-	}
-	if got := deploymentEnv["OTEL_EXPORTER_OTLP_ENDPOINT"]; got != "http://telemetry-agent.fugue-system.svc.cluster.local:7834" {
-		t.Fatalf("expected deployment OTEL_EXPORTER_OTLP_ENDPOINT to be injected, got %q", got)
-	}
-	if got := deploymentEnv["FUGUE_OBSERVABILITY_PROJECT_ID"]; got != project.ID {
-		t.Fatalf("expected deployment FUGUE_OBSERVABILITY_PROJECT_ID %q, got %q", project.ID, got)
-	}
-	if got := deploymentEnv["FUGUE_OBSERVABILITY_APP_ID"]; got != app.ID {
-		t.Fatalf("expected deployment FUGUE_OBSERVABILITY_APP_ID %q, got %q", app.ID, got)
-	}
-	if got := deploymentEnv["FUGUE_OBSERVABILITY_RUNTIME_ID"]; got != app.Spec.RuntimeID {
-		t.Fatalf("expected deployment FUGUE_OBSERVABILITY_RUNTIME_ID %q, got %q", app.Spec.RuntimeID, got)
-	}
-	if got := deploymentEnv["FUGUE_OBSERVABILITY_SERVICE_NAME"]; got != app.Name {
-		t.Fatalf("expected deployment FUGUE_OBSERVABILITY_SERVICE_NAME %q, got %q", app.Name, got)
-	}
+	testkit.Equal(t, deploymentEnv["FUGUE_PROJECT_ID"], project.ID)
+	testkit.Equal(t, deploymentEnv["FUGUE_RUNTIME_ID"], app.Spec.RuntimeID)
+	testkit.Equal(t, deploymentEnv["FUGUE_APP_URL"], "https://gateway.example.com")
+	testkit.Equal(t, deploymentEnv["FUGUE_OBSERVABILITY_ENDPOINT"], "http://telemetry-agent.fugue-system.svc.cluster.local:7834")
+	testkit.Equal(t, deploymentEnv["OTEL_EXPORTER_OTLP_ENDPOINT"], "http://telemetry-agent.fugue-system.svc.cluster.local:7834")
+	testkit.Equal(t, deploymentEnv["FUGUE_OBSERVABILITY_PROJECT_ID"], project.ID)
+	testkit.Equal(t, deploymentEnv["FUGUE_OBSERVABILITY_APP_ID"], app.ID)
+	testkit.Equal(t, deploymentEnv["FUGUE_OBSERVABILITY_RUNTIME_ID"], app.Spec.RuntimeID)
+	testkit.Equal(t, deploymentEnv["FUGUE_OBSERVABILITY_SERVICE_NAME"], app.Name)
 	if _, exists := deploymentEnv["FUGUE_TOKEN"]; exists {
 		t.Fatal("default deployment must not receive control-plane credentials")
 	}
@@ -1761,9 +1673,7 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 	testkit.Require(t, appliedService, "expected service object to remain applied")
 	testkit.Require(t, deletedDeployment, "expected stale deployment to be deleted")
 	statusSpec, _ := recordedStatus["status"].(map[string]any)
-	if got := statusSpec["phase"]; got != runtime.ManagedAppPhaseDisabled {
-		t.Fatalf("expected disabled status, got %#v", got)
-	}
+	testkit.Equal(t, statusSpec["phase"], runtime.ManagedAppPhaseDisabled)
 }
 
 func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsStale(t *testing.T) {
@@ -2250,9 +2160,7 @@ func TestManagedAppOrphanWorkloadAtZeroIgnoresAndPrunesTerminalPods(t *testing.T
 			mustNoErr(t, err)
 			return okJSONResponse(string(payload)), nil
 		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/namespaces/"+namespace+"/pods":
-			if got := req.URL.Query().Get("labelSelector"); got != managedAppPodLabelSelector(app) {
-				t.Fatalf("unexpected pod selector %q", got)
-			}
+			testkit.Equal(t, req.URL.Query().Get("labelSelector"), managedAppPodLabelSelector(app))
 			return okJSONResponse(`{"items":[
 				{"metadata":{"name":"demo-evicted","uid":"pod-uid","creationTimestamp":"2026-07-20T10:00:00Z","labels":{"app.kubernetes.io/managed-by":"fugue","app.kubernetes.io/name":"demo","fugue.pro/app-id":"app_demo","fugue.pro/tenant-id":"tenant_demo"},"ownerReferences":[{"apiVersion":"apps/v1","kind":"ReplicaSet","name":"demo-rs","uid":"rs-uid","controller":true}]},"status":{"phase":"Failed","reason":"Evicted","conditions":[{"type":"DisruptionTarget","status":"True","lastTransitionTime":"2026-07-20T11:00:00Z"}]}},
 				{"metadata":{"name":"demo-succeeded","creationTimestamp":"2026-07-20T10:00:00Z"},"status":{"phase":"Succeeded"}}
@@ -2406,9 +2314,7 @@ func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *test
 			mustNoErr(t, err)
 			return okJSONResponse(string(payload)), nil
 		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/namespaces/"+namespace+"/pods":
-			if got := req.URL.Query().Get("labelSelector"); got != managedAppPodLabelSelector(app) {
-				t.Fatalf("unexpected pod selector %q", got)
-			}
+			testkit.Equal(t, req.URL.Query().Get("labelSelector"), managedAppPodLabelSelector(app))
 			return okJSONResponse(`{"items":[{"metadata":{"name":"demo-evicted","uid":"pod-uid","creationTimestamp":"2026-07-28T11:00:00Z","labels":{"app.kubernetes.io/managed-by":"fugue","app.kubernetes.io/name":"demo","fugue.pro/app-id":"app_demo","fugue.pro/tenant-id":"tenant_demo"},"ownerReferences":[{"apiVersion":"apps/v1","kind":"ReplicaSet","name":"demo-rs","uid":"rs-uid","controller":true}]},"status":{"phase":"Failed","reason":"Evicted","conditions":[{"type":"DisruptionTarget","status":"True","reason":"TerminationByKubelet","lastTransitionTime":"2026-07-28T12:00:00Z"}]}}]}`), nil
 		case req.Method == http.MethodDelete && req.URL.Path == "/api/v1/namespaces/"+namespace+"/pods/"+pod.Metadata.Name:
 			var options struct {

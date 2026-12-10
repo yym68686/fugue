@@ -13,9 +13,7 @@ import (
 func TestBillingImageStorageRefreshSchedulerDebouncesRapidRequests(t *testing.T) {
 	t.Parallel()
 	scheduler := NewScheduler(20*time.Millisecond, time.Second)
-	t.Cleanup(func() {
-		scheduler.Wait()
-	})
+	t.Cleanup(func() { scheduler.Wait() })
 	logger := log.New(io.Discard, "", 0)
 	started := make(chan string, 4)
 	var calls atomic.Int32
@@ -39,9 +37,7 @@ func TestBillingImageStorageRefreshSchedulerDebouncesRapidRequests(t *testing.T)
 func TestBillingImageStorageRefreshSchedulerRunsTrailingRefreshAfterInFlightRequest(t *testing.T) {
 	t.Parallel()
 	scheduler := NewScheduler(10*time.Millisecond, time.Second)
-	t.Cleanup(func() {
-		scheduler.Wait()
-	})
+	t.Cleanup(func() { scheduler.Wait() })
 	logger := log.New(io.Discard, "", 0)
 	started := make(chan struct{}, 4)
 	release := make(chan struct{})

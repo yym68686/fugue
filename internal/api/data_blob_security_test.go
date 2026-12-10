@@ -118,14 +118,10 @@ func TestGetDataBlobImplementsConditionalAndSingleRangeContract(t *testing.T) {
 	full := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, nil)
 	testkit.Requiref(t, !(full.Code != http.StatusOK || full.Body.String() != content), "full response status=%d body=%q", full.Code, full.Body.String())
 	testkit.Requiref(t, !(full.Header().Get("Accept-Ranges") != "bytes" || full.Header().Get("ETag") != `"`+digest+`"` || full.Header().Get("X-Fugue-Data-SHA256") != digest), "full response headers = %+v", full.Header())
-	partial := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
-		request.Header.Set("Range", "bytes=2-5")
-	})
+	partial := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) { request.Header.Set("Range", "bytes=2-5") })
 	testkit.Requiref(t, !(partial.Code != http.StatusPartialContent || partial.Body.String() != "2345"), "partial response status=%d body=%q", partial.Code, partial.Body.String())
 	testkit.Requiref(t, !(partial.Header().Get("Content-Range") != "bytes 2-5/10" || partial.Header().Get("Content-Length") != "4"), "partial response headers = %+v", partial.Header())
-	notModified := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
-		request.Header.Set("If-None-Match", `"`+digest+`"`)
-	})
+	notModified := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) { request.Header.Set("If-None-Match", `"`+digest+`"`) })
 	testkit.Requiref(t, !(notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0), "ETag conditional response status=%d body=%q", notModified.Code, notModified.Body.String())
 	modifiedSince := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
 		request.Header.Set("If-Modified-Since", full.Header().Get("Last-Modified"))
@@ -136,9 +132,7 @@ func TestGetDataBlobImplementsConditionalAndSingleRangeContract(t *testing.T) {
 		request.Header.Set("If-Range", `"different"`)
 	})
 	testkit.Requiref(t, !(ifRangeMiss.Code != http.StatusOK || ifRangeMiss.Body.String() != content), "If-Range miss status=%d body=%q", ifRangeMiss.Code, ifRangeMiss.Body.String())
-	invalidRange := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
-		request.Header.Set("Range", "bytes=0-1,4-5")
-	})
+	invalidRange := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) { request.Header.Set("Range", "bytes=0-1,4-5") })
 	mustStatus(t, invalidRange, http.StatusRequestedRangeNotSatisfiable)
 	testkit.Requiref(t, !(invalidRange.Header().Get("Content-Type") != "application/json" || invalidRange.Header().Get("Content-Range") != "bytes */10"), "invalid Range headers = %+v", invalidRange.Header())
 	var errorResponse map[string]any

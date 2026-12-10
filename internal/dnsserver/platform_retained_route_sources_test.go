@@ -87,9 +87,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 			if fallbackRace && retainedReads > 5 {
 				sourceChanged.Store(false)
 			}
-			if !pending || !strings.Contains(r.URL.Path, "/"+oldCandidate.Artifact.ID+"/") || r.URL.Query().Get("expected_consumer_set_id") != assignment.ExpectedConsumerSetID {
-				t.Error("retained observation borrowed successor identity")
-			}
+			testkit.Check(t, !(!pending || !strings.Contains(r.URL.Path, "/"+oldCandidate.Artifact.ID+"/") || r.URL.Query().Get("expected_consumer_set_id") != assignment.ExpectedConsumerSetID), "retained observation borrowed successor identity")
 			if scenario == "revoked grant" {
 				w.WriteHeader(http.StatusForbidden)
 				return
@@ -146,9 +144,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 		case r.URL.Path == "/v1/platform-state/consumers/trusted-heartbeat":
 			var h platformcontrol.PlatformConsumerHeartbeatEnvelope
 			json.NewDecoder(r.Body).Decode(&h)
-			if pending && h.ProbeStatus == "passed" {
-				t.Error("retained source refresh acknowledged rejected successor")
-			}
+			testkit.Check(t, !(pending && h.ProbeStatus == "passed"), "retained source refresh acknowledged rejected successor")
 			json.NewEncoder(w).Encode(model.PlatformConsumerHeartbeatResponse{Consumer: model.PlatformConsumerInstance{IdentityVerified: true, ConsumerID: h.ConsumerID, Sequence: h.Sequence, EvidenceHash: h.EvidenceHash, ExpectedConsumerSetID: h.ExpectedConsumerSetID}})
 		default:
 			t.Error("unexpected request", r.URL.Path)

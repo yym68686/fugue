@@ -105,9 +105,7 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 
 func TestPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testing.T) {
 	for _, authority := range []string{"", "cell-a"} {
-		t.Run("authority="+authority, func(t *testing.T) {
-			testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t, authority)
-		})
+		t.Run("authority="+authority, func(t *testing.T) { testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t, authority) })
 	}
 }
 

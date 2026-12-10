@@ -55,9 +55,7 @@ func TestAppTrafficPublicationInputDigestIncludesRuntimeAndTarget(t *testing.T) 
 		return d
 	}
 	want := digest(rt, a, b)
-	if got := digest(rt, b, a); got != want {
-		t.Fatal("query order changed the input identity")
-	}
+	testkit.Equal(t, digest(rt, b, a), want)
 	changed := rt
 	changed.Endpoint = "a-different-endpoint"
 	if got := digest(changed, a, b); got == want {

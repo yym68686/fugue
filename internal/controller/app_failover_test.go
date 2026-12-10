@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/model"
@@ -15,11 +16,7 @@ func TestDecorateManagedAppObjectsWithFenceEpochUpdatesServiceAndDeploymentSelec
 	deployment := objects[0]
 	service := objects[1]
 	deploymentSelector := deployment["spec"].(map[string]any)["selector"].(map[string]any)["matchLabels"].(map[string]string)
-	if got := deploymentSelector[runtime.FugueLabelFenceEpoch]; got != "7" {
-		t.Fatalf("expected deployment fence epoch 7, got %#v", got)
-	}
+	testkit.Equal(t, deploymentSelector[runtime.FugueLabelFenceEpoch], "7")
 	serviceSelector := service["spec"].(map[string]any)["selector"].(map[string]string)
-	if got := serviceSelector[runtime.FugueLabelFenceEpoch]; got != "7" {
-		t.Fatalf("expected service fence epoch 7, got %#v", got)
-	}
+	testkit.Equal(t, serviceSelector[runtime.FugueLabelFenceEpoch], "7")
 }

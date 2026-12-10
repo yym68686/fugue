@@ -57,9 +57,7 @@ func TestBuilderReservationAccountingUsesOnlyMatchingPodRequestsAndUsage(t *test
 			summary := &builderKubeNodeSummary{Pods: []builderKubeSummaryPod{{PodRef: builderKubeSummaryPodRef{Namespace: "build-system", UID: tc.statsUID}, CPU: builderKubeSummaryCPU{UsageNanoCores: &cpu}, Memory: builderKubeSummaryMem{WorkingSetBytes: &mem}, EphemeralStorage: builderKubeSummaryFS{UsedBytes: &storage}}}}
 			node := builderNodeSnapshot{Name: "worker", Used: builderResourceDemand{CPUMilli: 100, MemoryBytes: 5 * gib, EphemeralBytes: 2 * gib}}
 			node.observePodRequests("build-system", []builderKubePod{pod}, summary)
-			if got := node.Requested.MemoryBytes == 8*gib; got != tc.counted {
-				t.Fatalf("Pod request counted=%t, want %t", got, tc.counted)
-			}
+			testkit.Equal(t, node.Requested.MemoryBytes == 8*gib, tc.counted)
 			physical, requested, filesystem := node.unaccountedReservations([]builderReservation{lease})
 			wantPhysical, wantRequested := lease.Demand, lease.Demand
 			if tc.matched {

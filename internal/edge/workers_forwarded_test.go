@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"fugue/internal/testkit"
 	"net/http/httptest"
 	"net/http/httputil"
 	"testing"
@@ -16,8 +17,6 @@ func TestEdgePreservesPublicSchemeAcrossPrivateHop(t *testing.T) {
 		if scheme == "malformed" {
 			want = "http"
 		}
-		if got := out.Header.Get("X-Forwarded-Proto"); got != want {
-			t.Fatalf("scheme=%s forwarded=%s", scheme, got)
-		}
+		testkit.Equal(t, out.Header.Get("X-Forwarded-Proto"), want)
 	}
 }

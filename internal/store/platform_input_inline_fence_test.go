@@ -94,9 +94,7 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	testkit.NoErr(t, testkit.Err(platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false)), "modern immutable artifact writer was blocked")
 	testkit.NoErr(t, testkit.Err(platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false)), "modern content reuse was blocked")
 	mustNoErr(t, artifactTx.Commit())
-	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-		settings.Policy.CompilerInputChunks = false
-	})
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Policy.CompilerInputChunks = false })
 	snapshot.IntentGeneration += "-modern"
 	modernDigest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, modernDigest))

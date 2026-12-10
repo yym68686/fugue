@@ -67,9 +67,7 @@ func TestPostActivationRouteFailsClosedWithoutExactAttestation(t *testing.T) {
 		})
 	testkit.Requiref(t, !(err == nil || calls != 4), "wrong route attestation was accepted: calls=%d err=%v", calls, err)
 	message := err.Error()
-	for _, want := range []string{"attempts=4", "status=200", "bodyDigest=" + bodyDigest, "recordDigest=sha256:" + strings.Repeat("2", 64), "slot=a", "transport=none"} {
-		testkit.Requiref(t, strings.Contains(message, want), "typed route failure omits %q: %s", want, message)
-	}
+	testkit.ContainsAll(t, message, "attempts=4", "status=200", "bodyDigest="+bodyDigest, "recordDigest=sha256:"+strings.Repeat("2", 64), "slot=a", "transport=none")
 }
 
 func TestPostActivationConfigurationAdvanceRequiresIndependentCodeEvidence(t *testing.T) {

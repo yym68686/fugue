@@ -62,12 +62,8 @@ func TestSyncObservedManagedPostgresPlacementCorrectsBoundSameRuntimeNode(t *tes
 	updated := testkit.Must(f.store.SyncObservedManagedPostgresPlacement(mutation))(t)
 	testkit.Requiref(t, updated.Spec.Postgres == nil, "bound placement leaked postgres into app spec: %+v", updated.Spec.Postgres)
 	stored := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
-	if got := stored.Spec.Postgres.PrimaryNodeName; got != desired.PrimaryNodeName {
-		t.Fatalf("bound primary node = %q, want %q", got, desired.PrimaryNodeName)
-	}
-	if got := stored.Spec.Postgres.RuntimeID; got != current.RuntimeID {
-		t.Fatalf("same-runtime correction changed runtime to %q", got)
-	}
+	testkit.Equal(t, stored.Spec.Postgres.PrimaryNodeName, desired.PrimaryNodeName)
+	testkit.Equal(t, stored.Spec.Postgres.RuntimeID, current.RuntimeID)
 }
 
 func TestSyncObservedManagedPostgresPlacementRejectsEveryActiveAppOperation(t *testing.T) {
@@ -82,9 +78,7 @@ func TestSyncObservedManagedPostgresPlacementRejectsEveryActiveAppOperation(t *t
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "placement sync during active operation error = %v, want conflict", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
 	testkit.Requiref(t, getErr == nil, "get service after rejected placement sync: %v", getErr)
-	if got := stored.Spec.Postgres.PrimaryNodeName; got != current.PrimaryNodeName {
-		t.Fatalf("rejected placement sync changed node to %q", got)
-	}
+	testkit.Equal(t, stored.Spec.Postgres.PrimaryNodeName, current.PrimaryNodeName)
 }
 
 func TestSyncObservedManagedPostgresPlacementRejectsCrossRuntimeNodeSnapshot(t *testing.T) {
@@ -97,9 +91,7 @@ func TestSyncObservedManagedPostgresPlacementRejectsCrossRuntimeNodeSnapshot(t *
 	testkit.Requiref(t, errors.Is(err, ErrInvalidInput), "cross-runtime node snapshot error = %v, want invalid input", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
 	testkit.Requiref(t, getErr == nil, "get service after rejected cross-runtime placement: %v", getErr)
-	if got := stored.Spec.Postgres.PrimaryNodeName; got != current.PrimaryNodeName {
-		t.Fatalf("cross-runtime rejection changed node to %q", got)
-	}
+	testkit.Equal(t, stored.Spec.Postgres.PrimaryNodeName, current.PrimaryNodeName)
 }
 
 func TestSyncObservedManagedPostgresPlacementRejectsFailoverConsumptionWhileSourceActive(t *testing.T) {
@@ -125,12 +117,8 @@ func TestSyncObservedManagedPostgresPlacementRejectsFailoverConsumptionWhileSour
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "failover consumption with active source error = %v, want conflict", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
 	testkit.Requiref(t, getErr == nil, "get service after rejected failover consumption: %v", getErr)
-	if got := stored.Spec.Postgres.RuntimeID; got != current.RuntimeID {
-		t.Fatalf("rejected failover consumption changed runtime to %q", got)
-	}
-	if got := stored.Spec.Postgres.PrimaryNodeName; got != current.PrimaryNodeName {
-		t.Fatalf("rejected failover consumption changed node to %q", got)
-	}
+	testkit.Equal(t, stored.Spec.Postgres.RuntimeID, current.RuntimeID)
+	testkit.Equal(t, stored.Spec.Postgres.PrimaryNodeName, current.PrimaryNodeName)
 }
 
 func TestSyncObservedManagedPostgresPlacementRejectsMismatchedIdentity(t *testing.T) {
@@ -145,9 +133,7 @@ func TestSyncObservedManagedPostgresPlacementRejectsMismatchedIdentity(t *testin
 	testkit.Requiref(t, errors.Is(err, ErrNotFound), "mismatched placement identity error = %v, want not found", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
 	testkit.Requiref(t, getErr == nil, "get service after rejected identity: %v", getErr)
-	if got := stored.Spec.Postgres.PrimaryNodeName; got != current.PrimaryNodeName {
-		t.Fatalf("mismatched identity changed node to %q", got)
-	}
+	testkit.Equal(t, stored.Spec.Postgres.PrimaryNodeName, current.PrimaryNodeName)
 }
 
 func TestCompleteManagedPostgresSwitchoverWithPlacementAtomicallyPersistsTarget(t *testing.T) {
@@ -178,15 +164,9 @@ func TestCompleteManagedPostgresSwitchoverWithPlacementAtomicallyPersistsTarget(
 			completed := testkit.Must(f.store.CompleteManagedPostgresSwitchoverWithPlacement(created.ID, "/tmp/placement.yaml", "switchover complete", mutation))(t)
 			testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil), "operation not completed atomically: %+v", completed)
 			stored := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
-			if got := stored.Spec.Postgres.RuntimeID; got != desired.RuntimeID {
-				t.Fatalf("stored runtime = %q, want %q", got, desired.RuntimeID)
-			}
-			if got := stored.Spec.Postgres.FailoverTargetRuntimeID; got != desired.FailoverTargetRuntimeID {
-				t.Fatalf("stored failover runtime = %q, want %q", got, desired.FailoverTargetRuntimeID)
-			}
-			if got := stored.Spec.Postgres.PrimaryNodeName; got != desired.PrimaryNodeName {
-				t.Fatalf("stored primary node = %q, want %q", got, desired.PrimaryNodeName)
-			}
+			testkit.Equal(t, stored.Spec.Postgres.RuntimeID, desired.RuntimeID)
+			testkit.Equal(t, stored.Spec.Postgres.FailoverTargetRuntimeID, desired.FailoverTargetRuntimeID)
+			testkit.Equal(t, stored.Spec.Postgres.PrimaryNodeName, desired.PrimaryNodeName)
 		})
 	}
 }

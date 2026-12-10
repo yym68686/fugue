@@ -172,9 +172,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 		"wrong failed SHA": func(_ *Snapshot, value *ExecutionBundle) {
 			value.Release.SupersedesFailedConfigSHA = strings.Repeat("3", 40)
 		},
-		"invalid prewrite CAS": func(_ *Snapshot, value *ExecutionBundle) {
-			value.Prepared.Prewrite.ConfigSHA = "invalid"
-		},
+		"invalid prewrite CAS": func(_ *Snapshot, value *ExecutionBundle) { value.Prepared.Prewrite.ConfigSHA = "invalid" },
 		"image drift": func(_ *Snapshot, value *ExecutionBundle) {
 			value.Prepared.Prewrite.ImageRef = repository + "@" + otherDigest
 		},
@@ -243,13 +241,11 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 		"wrong failed SHA": func(_ *Snapshot, value *ExecutionBundle) {
 			value.Release.SupersedesFailedConfigSHA = strings.Repeat("5", 40)
 		},
-		"failed LKG drift": func(value *Snapshot, _ *ExecutionBundle) { value.Record.LKGRecordDigest = otherDigest },
-		"target drift":     func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.TargetRecordDigest = testDigest },
-		"current drift":    func(value *Snapshot, _ *ExecutionBundle) { value.CurrentRecordDigest = otherDigest },
-		"desired drift":    func(value *Snapshot, _ *ExecutionBundle) { value.Desired.RecordDigest = testDigest },
-		"not degraded plan": func(_ *Snapshot, value *ExecutionBundle) {
-			value.Prepared.DegradedPredecessor = false
-		},
+		"failed LKG drift":  func(value *Snapshot, _ *ExecutionBundle) { value.Record.LKGRecordDigest = otherDigest },
+		"target drift":      func(value *Snapshot, _ *ExecutionBundle) { value.PreviousStatus.TargetRecordDigest = testDigest },
+		"current drift":     func(value *Snapshot, _ *ExecutionBundle) { value.CurrentRecordDigest = otherDigest },
+		"desired drift":     func(value *Snapshot, _ *ExecutionBundle) { value.Desired.RecordDigest = testDigest },
+		"not degraded plan": func(_ *Snapshot, value *ExecutionBundle) { value.Prepared.DegradedPredecessor = false },
 		"predecessor drift": func(_ *Snapshot, value *ExecutionBundle) {
 			value.Release.ExpectedPreviousConfigSHA = strings.Repeat("5", 40)
 		},

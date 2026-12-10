@@ -98,9 +98,7 @@ func TestPhysicalWorkerReporterRequiresSelectedLiveOwner(t *testing.T) {
 
 func TestPhysicalWorkerTransportRechecksDuringRollback(t *testing.T) {
 	for _, scenario := range []string{"stable", "rollback during read", "replaced service", "changed worker", "stale endpoint", "partial inventory", "busy or unavailable metadata", "wrong pin"} {
-		t.Run(scenario, func(t *testing.T) {
-			testPhysicalWorkerTransport(t, scenario, "")
-		})
+		t.Run(scenario, func(t *testing.T) { testPhysicalWorkerTransport(t, scenario, "") })
 	}
 }
 

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -45,10 +44,9 @@ func TestReleaseSnapshotsRedactedInCLIOutput(t *testing.T) {
 					args = append(args, "--redact=false", "--confirm-raw-output")
 				}
 				args = append(args, tc.args...)
-				var stdout, stderr bytes.Buffer
-				mustNoErr(t, runWithStreams(args, &stdout, &stderr))
+				stdoutStr, _ := mustRunCLI(t, args...)
 				saved := testkit.Must(os.ReadFile(outputFile))(t)
-				for _, output := range []string{stdout.String(), string(saved)} {
+				for _, output := range []string{stdoutStr, string(saved)} {
 					for _, secret := range []string{"synthetic-env-secret", "synthetic-db-secret"} {
 						testkit.Requiref(t, strings.Contains(output, secret) == raw, "secret visibility does not match explicit raw opt-in: raw=%t", raw)
 					}

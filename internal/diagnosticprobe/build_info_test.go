@@ -13,12 +13,8 @@ func TestGoBuildSelectionPreservesReplacementsWithoutBuildSecrets(t *testing.T) 
 	result, missing := selectedGoBuild(build, []string{"example.org/store", "example.org/local", "example.org/missing"})
 	testkit.Requiref(t, !(len(missing) != 1 || missing[0] != "example.org/missing"), "missing dependency hidden: %v", missing)
 	raw, _ := json.Marshal(result)
-	for _, forbidden := range []string{"private-build-secret", "/private/build/workspace", "example.org/unselected"} {
-		testkit.Requiref(t, !strings.Contains(string(raw), forbidden), "excluded build metadata exported: %s", raw)
-	}
-	for _, required := range []string{"v1.2.3", "v1.2.4", "h1:replacement", "source-revision", `"local_replacement":true`, `"vcs.modified":"true"`} {
-		testkit.Requiref(t, strings.Contains(string(raw), required), "provenance lost: %s", raw)
-	}
+	testkit.NotContainsAny(t, string(raw), "private-build-secret", "/private/build/workspace", "example.org/unselected")
+	testkit.ContainsAll(t, string(raw), "v1.2.3", "v1.2.4", "h1:replacement", "source-revision", `"local_replacement":true`, `"vcs.modified":"true"`)
 }
 
 func TestGoBuildSelectionBoundsAndMissingMetadata(t *testing.T) {

@@ -193,15 +193,9 @@ func TestRebuildAppRecoversFailedImportedAppPatchedEnv(t *testing.T) {
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on rebuild operation")
-	if got := op.DesiredSpec.Image; got != recoveredImage {
-		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
-	}
-	if got := op.DesiredSpec.Env["BROKEN"]; got != "1" {
-		t.Fatalf("expected rebuild to recover BROKEN=1, got %q", got)
-	}
-	if got := op.DesiredSpec.Env["FIXED"]; got != "1" {
-		t.Fatalf("expected rebuild to preserve patched FIXED=1, got %q", got)
-	}
+	testkit.Equal(t, op.DesiredSpec.Image, recoveredImage)
+	testkit.Equal(t, op.DesiredSpec.Env["BROKEN"], "1")
+	testkit.Equal(t, op.DesiredSpec.Env["FIXED"], "1")
 }
 
 func setupRebuildAppTestServer(t *testing.T) (*store.Store, *Server, string, model.Tenant, model.Project) {

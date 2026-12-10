@@ -24,13 +24,8 @@ func TestRunAppMetricsUsesObservabilityEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "metrics", "demo", "--since", "30m"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"observability_status=disabled", "reason=observability is disabled", "metrics=0"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "metrics", "demo", "--since", "30m")
+	testkit.ContainsAll(t, out, "observability_status=disabled", "reason=observability is disabled", "metrics=0")
 }
 
 func TestRunAppEdgeRouteDecisionsUsesDomainTimeQuery(t *testing.T) {
@@ -47,11 +42,8 @@ func TestRunAppEdgeRouteDecisionsUsesDomainTimeQuery(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "observability", "edge-route-decisions", "demo", "--domain", "fugue.pro", "--since", "30m", "--limit", "25"}, &stdout, &stderr))
-	for _, want := range []string{"domain=fugue.pro", "decisions=1", "missing_links=0"} {
-		testkit.Requiref(t, strings.Contains(stdout.String(), want), "output missing %q: %s", want, stdout.String())
-	}
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "observability", "edge-route-decisions", "demo", "--domain", "fugue.pro", "--since", "30m", "--limit", "25")
+	testkit.ContainsAll(t, stdoutStr, "domain=fugue.pro", "decisions=1", "missing_links=0")
 }
 
 func TestRunAppMetricsQueryUsesObservabilityEndpoint(t *testing.T) {
@@ -69,13 +61,8 @@ func TestRunAppMetricsQueryUsesObservabilityEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "metrics", "demo", "--since", "5m", "--query", "p95 latency"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"observability_status=disabled", "query=p95 latency", "metrics=0"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "metrics", "demo", "--since", "5m", "--query", "p95 latency")
+	testkit.ContainsAll(t, out, "observability_status=disabled", "query=p95 latency", "metrics=0")
 }
 
 func TestRunAppLogsQueryUsesObservabilityEndpoint(t *testing.T) {
@@ -94,10 +81,8 @@ func TestRunAppLogsQueryUsesObservabilityEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "query", "demo", "--grep", "timeout", "--level", "error", "--trace", "trace_123"}, &stdout, &stderr))
-	if out := stdout.String(); !strings.Contains(out, "logs=0") || !strings.Contains(out, "observability_status=disabled") {
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "query", "demo", "--grep", "timeout", "--level", "error", "--trace", "trace_123")
+	if out := stdoutStr; !strings.Contains(out, "logs=0") || !strings.Contains(out, "observability_status=disabled") {
 		t.Fatalf("expected disabled observability log output, got %q", out)
 	}
 }
@@ -117,10 +102,8 @@ func TestRunAppLogsQueryKeepsBusinessTableCompatibility(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "query", "demo", "--table", "gateway_request_logs", "--match", "status=500", "--since", "1h"}, &stdout, &stderr))
-	testkit.Requiref(t, strings.Contains(stdout.String(), "500"), "expected business table query output, got %q", stdout.String())
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "query", "demo", "--table", "gateway_request_logs", "--match", "status=500", "--since", "1h")
+	testkit.Requiref(t, strings.Contains(stdoutStr, "500"), "expected business table query output, got %q", stdoutStr)
 }
 
 func TestRunAppRequestsAndTracesUseObservabilityEndpoints(t *testing.T) {
@@ -174,14 +157,10 @@ func TestRunAppRequestsFollowUsesObservabilityStream(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "requests", "demo", "--follow", "--fields", "timestamp,status,duration,summary.stage"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"TIMESTAMP\tSTATUS_CODE\tDURATION_MS\tSUMMARY_STAGE", "2026-04-20T00:00:01Z\t503\t1200\tretry"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
-	}
-	testkit.Requiref(t, strings.Contains(stderr.String(), "observability_status=available"), "expected status on stderr, got %q", stderr.String())
+	stdoutStr, stderrStr := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "requests", "demo", "--follow", "--fields", "timestamp,status,duration,summary.stage")
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "TIMESTAMP\tSTATUS_CODE\tDURATION_MS\tSUMMARY_STAGE", "2026-04-20T00:00:01Z\t503\t1200\tretry")
+	testkit.Requiref(t, strings.Contains(stderrStr, "observability_status=available"), "expected status on stderr, got %q", stderrStr)
 }
 
 func TestRunAppDiagnoseWindowUsesObservabilityEndpoint(t *testing.T) {
@@ -198,13 +177,8 @@ func TestRunAppDiagnoseWindowUsesObservabilityEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "diagnose", "demo", "--window", "5m"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"bottleneck=unavailable", "evidence=observability is disabled", "next_action=enable observability"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "diagnose", "demo", "--window", "5m")
+	testkit.ContainsAll(t, out, "bottleneck=unavailable", "evidence=observability is disabled", "next_action=enable observability")
 }
 
 func TestAppObservabilityRequestFieldsFallbackToSummary(t *testing.T) {
@@ -252,16 +226,12 @@ func TestRunAppObservabilityExportBundlesExistingEndpoints(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "observability", "export", "demo", "--since", "10m", "--limit", "3", "--trace", "trace_123"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "observability", "export", "demo", "--since", "10m", "--limit", "3", "--trace", "trace_123")
 	for _, key := range []string{"metrics", "logs", "requests", "trace", "diagnosis"} {
 		testkit.Requiref(t, seen[key], "expected %s endpoint to be queried", key)
 	}
-	out := stdout.String()
-	for _, want := range []string{`"schema": "fugue.app_observability_export.v1"`, `"app_id": "app_123"`, `"since": "10m"`, `"message": "hello"`, `"request_id": "req_123"`, `"trace_id": "trace_123"`, `"bottleneck": "none"`} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected export output to contain %q, got %s", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, `"schema": "fugue.app_observability_export.v1"`, `"app_id": "app_123"`, `"since": "10m"`, `"message": "hello"`, `"request_id": "req_123"`, `"trace_id": "trace_123"`, `"bottleneck": "none"`)
 }
 
 func writeObservabilityTestApp(w http.ResponseWriter) {

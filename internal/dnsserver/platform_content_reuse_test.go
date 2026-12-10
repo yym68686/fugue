@@ -19,9 +19,7 @@ func TestDNSJSONEqualityMatchesDeepEqual(t *testing.T) {
 	values := []any{nil, true, false, "", "value", float64(0), math.Copysign(0, -1), float64(1), math.NaN(), map[string]any(nil), map[string]any{}, map[string]any{"a": nil}, map[string]any{"b": nil}, []any(nil), []any{}, []any{nil}, []any{"value", float64(1)}, json.Number("1"), int64(1), []string{"value"}, map[string]int{"a": 1}}
 	for _, a := range values {
 		for _, b := range values {
-			if got, want := equalDNSJSON(a, b, 0), reflect.DeepEqual(a, b); got != want {
-				t.Fatalf("equality differs for %T %v / %T %v: %t != %t", a, a, b, b, got, want)
-			}
+			testkit.Equal(t, equalDNSJSON(a, b, 0), reflect.DeepEqual(a, b))
 		}
 	}
 	for _, change := range []bool{false, true} {

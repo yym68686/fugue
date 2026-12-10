@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"fugue/internal/testkit"
 	"net/http"
@@ -34,8 +33,7 @@ func TestPlatformArchiveCLIRequiresExplicitExecution(t *testing.T) {
 			if action == "execute" {
 				args = append(args, "--execute")
 			}
-			var stdout, stderr bytes.Buffer
-			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
+			_, _ = mustRunCLI(t, args...)
 		})
 	}
 }

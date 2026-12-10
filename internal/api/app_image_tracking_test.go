@@ -62,8 +62,6 @@ func setupAppImageSyncTestServer(t *testing.T) (*store.Store, *Server, string, m
 	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "api", "", model.AppSpec{Image: source.ResolvedImageRef, Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, source))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: imageRef, Enabled: true})), "upsert tracking")
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	server.resolveRemoteImageDigest = func(context.Context, string) (string, error) {
-		return digest, nil
-	}
+	server.resolveRemoteImageDigest = func(context.Context, string) (string, error) { return digest, nil }
 	return stateStore, server, apiKey, app, digest
 }

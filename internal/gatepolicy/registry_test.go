@@ -53,14 +53,10 @@ func TestGateKillSwitchOnlyDowngradesMode(t *testing.T) {
 	const envName = "FUGUE_TEST_GATE_KILL_SWITCH"
 	policy := model.GatePolicy{Mode: model.GatePolicyModeEnforced, DefaultMode: model.GatePolicyModeEnforced, KillSwitchEnv: envName}
 	t.Setenv(envName, model.GatePolicyModeShadow)
-	if got := EffectiveMode(policy); got != model.GatePolicyModeShadow {
-		t.Fatalf("expected shadow kill switch to downgrade enforced gate, got %s", got)
-	}
+	testkit.Equal(t, EffectiveMode(policy), model.GatePolicyModeShadow)
 	policy.Mode = model.GatePolicyModeShadow
 	t.Setenv(envName, model.GatePolicyModeEnforced)
-	if got := EffectiveMode(policy); got != model.GatePolicyModeShadow {
-		t.Fatalf("kill switch must not promote shadow gate, got %s", got)
-	}
+	testkit.Equal(t, EffectiveMode(policy), model.GatePolicyModeShadow)
 }
 
 func TestGateKillSwitchConcurrentPrecedence(t *testing.T) {

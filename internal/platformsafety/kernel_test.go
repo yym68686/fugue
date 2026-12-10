@@ -268,9 +268,7 @@ func TestTrafficLKGRequiresExplicitGrayBootstrapAndFullReplacement(t *testing.T)
 		for _, existing := range []bool{false, true} {
 			release := model.PlatformArtifactRelease{ArtifactKind: model.PlatformArtifactKindReleaseSet, ReleaseChannel: channel, FencingToken: 1}
 			want := !existing && channel == "gray" || existing && channel == "full"
-			if got := EvaluateLKGPromotion(release, req, existing).Pass; got != want {
-				t.Fatalf("channel=%s existing=%v got=%v", channel, existing, got)
-			}
+			testkit.Equal(t, EvaluateLKGPromotion(release, req, existing).Pass, want)
 		}
 	}
 }

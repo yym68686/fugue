@@ -14,9 +14,7 @@ import (
 func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {
 	previousPollInterval := deployWaitPollInterval
 	deployWaitPollInterval = time.Millisecond
-	defer func() {
-		deployWaitPollInterval = previousPollInterval
-	}()
+	defer func() { deployWaitPollInterval = previousPollInterval }()
 	attempts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/operations/op_123"), "unexpected request %s %s", r.Method, r.URL.String())

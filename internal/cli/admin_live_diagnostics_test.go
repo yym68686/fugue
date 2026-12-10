@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"fugue/internal/testkit"
 	"net/http"
@@ -21,10 +20,8 @@ func TestAdminDiagnosticsStartSendsPlatformMemoryProbe(t *testing.T) {
 		_, _ = w.Write([]byte(`{"session":{"id":"diagnostic-test","kind":"memory-profile","status":"queued","target":{"type":"platform_component","component":"api","namespace":"fugue-system","pod":"api-1","container":"api","node":"node-1"},"control_path":"api","duration_seconds":300,"frequency_hz":19,"sample_interval_milliseconds":500,"created_at":"2026-09-05T00:00:00Z"}}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap", "--json", "admin", "diagnostics", "start", "--component", "api", "--kind", "memory-profile", "--duration", "300", "--sample-interval-ms", "500"}, &stdout, &stderr))
-	testkit.Requiref(t, strings.Contains(stdout.String(), `"control_path": "api"`), "unexpected output: %s", stdout.String())
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "bootstrap", "--json", "admin", "diagnostics", "start", "--component", "api", "--kind", "memory-profile", "--duration", "300", "--sample-interval-ms", "500")
+	testkit.Requiref(t, strings.Contains(stdoutStr, `"control_path": "api"`), "unexpected output: %s", stdoutStr)
 }
 
 func TestUnifiedRegisteredProbeSendsPinnedReferenceAndParameters(t *testing.T) {
@@ -35,7 +32,6 @@ func TestUnifiedRegisteredProbeSendsPinnedReferenceAndParameters(t *testing.T) {
 		_, _ = w.Write([]byte(`{"session":{"id":"diagnostic-test","kind":"probe","status":"queued","probe_ref":"observer-test","target":{"type":"node","node":"node-test"}}}`))
 	}))
 	defer server.Close()
-	var stdout, stderr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap", "--json", "diagnostics", "run", "--probe", "observer-test", "--target-type", "node", "--node", "node-test", "--param", "scope=status"}, &stdout, &stderr))
-	testkit.Require(t, strings.Contains(stdout.String(), `"probe_ref": "observer-test"`), "missing probe identity", stdout.String())
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "bootstrap", "--json", "diagnostics", "run", "--probe", "observer-test", "--target-type", "node", "--node", "node-test", "--param", "scope=status")
+	testkit.Require(t, strings.Contains(stdoutStr, `"probe_ref": "observer-test"`), "missing probe identity", stdoutStr)
 }

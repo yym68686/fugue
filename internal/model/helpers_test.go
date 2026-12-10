@@ -23,9 +23,7 @@ func TestDNS1035LabelPrefixesNumericNames(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{"001-fugue-oiuhu89": "app-001-fugue-oiuhu89", "abc-123": "abc-123", "---": "app"}
 	for input, want := range cases {
-		if got := DNS1035Label(input, "app"); got != want {
-			t.Fatalf("expected DNS-1035 label %q -> %q, got %q", input, want, got)
-		}
+		testkit.Equal(t, DNS1035Label(input, "app"), want)
 	}
 	testkit.Equal(t, DNS1035Label("001-fugue-oiuhu89", "123"), "app-001-fugue-oiuhu89", "expected invalid fallback prefix to fall back to app, got")
 }

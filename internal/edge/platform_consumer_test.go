@@ -29,9 +29,7 @@ import (
 
 func TestEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T) {
 	for _, scenario := range []string{"legacy", "retained partition metadata", "query strategy", "compiled placement", "compiled placement and cache", "compiled domain TLS", "shadow Edge selection", "unassigned member", "serving unavailable"} {
-		t.Run(scenario, func(t *testing.T) {
-			testEdgePlatformShadowPreservesServingAndChecksBindings(t, scenario)
-		})
+		t.Run(scenario, func(t *testing.T) { testEdgePlatformShadowPreservesServingAndChecksBindings(t, scenario) })
 	}
 }
 
@@ -345,9 +343,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	mustNoErr(t, s.SyncPlatformShadowOnce(ctx))
 	testkit.Require(t, reports == 3, "inactive worker reported")
 	s.Config.EdgeSlot = "b"
-	onDownload = func() {
-		testkit.CheckNoErr(t, os.WriteFile(activation, []byte("corrupt"), 0600))
-	}
+	onDownload = func() { testkit.CheckNoErr(t, os.WriteFile(activation, []byte("corrupt"), 0600)) }
 	testkit.Require(t, s.SyncPlatformShadowOnce(ctx) != nil, "activation changed during download accepted")
 	testkit.Require(t, reports == 3, "displaced worker reported")
 	onDownload = nil

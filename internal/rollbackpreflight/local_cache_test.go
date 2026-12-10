@@ -50,17 +50,13 @@ func TestCollectLocalCacheObservationsFailsClosed(t *testing.T) {
 		wantDetail string
 	}{
 		{
-			name: "missing source",
-			mutate: func(inventory *LocalCacheInventory) {
-				inventory.SourceID = ""
-			},
+			name:    "missing source",
+			mutate:  func(inventory *LocalCacheInventory) { inventory.SourceID = "" },
 			keyring: testKeyring(), wantState: model.InvariantEvidenceStateUnknown, wantDetail: "source identity",
 		},
 		{
-			name: "missing observation time",
-			mutate: func(inventory *LocalCacheInventory) {
-				inventory.ObservedAt = time.Time{}
-			},
+			name:    "missing observation time",
+			mutate:  func(inventory *LocalCacheInventory) { inventory.ObservedAt = time.Time{} },
 			keyring: testKeyring(), wantState: model.InvariantEvidenceStateUnknown, wantDetail: "observation time",
 		},
 		{
@@ -70,31 +66,23 @@ func TestCollectLocalCacheObservationsFailsClosed(t *testing.T) {
 			keyring: bundleauth.Keyring{}, wantState: model.InvariantEvidenceStateUnknown, wantDetail: "keyring",
 		},
 		{
-			name: "missing candidate",
-			mutate: func(inventory *LocalCacheInventory) {
-				inventory.Candidates = nil
-			},
+			name:    "missing candidate",
+			mutate:  func(inventory *LocalCacheInventory) { inventory.Candidates = nil },
 			keyring: testKeyring(), wantState: model.InvariantEvidenceStateUnknown, wantDetail: "no candidates",
 		},
 		{
-			name: "invalid inventory validity",
-			mutate: func(inventory *LocalCacheInventory) {
-				inventory.ValidFor = 0
-			},
+			name:    "invalid inventory validity",
+			mutate:  func(inventory *LocalCacheInventory) { inventory.ValidFor = 0 },
 			keyring: testKeyring(), wantState: model.InvariantEvidenceStateUnknown, wantDetail: "validity must be positive",
 		},
 		{
-			name: "invalid clock uncertainty",
-			mutate: func(inventory *LocalCacheInventory) {
-				inventory.ClockUncertainty = -time.Second
-			},
+			name:    "invalid clock uncertainty",
+			mutate:  func(inventory *LocalCacheInventory) { inventory.ClockUncertainty = -time.Second },
 			keyring: testKeyring(), wantState: model.InvariantEvidenceStateUnknown, wantDetail: "clock uncertainty",
 		},
 		{
-			name: "missing candidate identity",
-			mutate: func(inventory *LocalCacheInventory) {
-				inventory.Candidates[0].CandidateID = ""
-			},
+			name:    "missing candidate identity",
+			mutate:  func(inventory *LocalCacheInventory) { inventory.Candidates[0].CandidateID = "" },
 			keyring: testKeyring(), wantState: model.InvariantEvidenceStateFail, wantDetail: "identity is missing",
 		},
 		{
@@ -105,17 +93,13 @@ func TestCollectLocalCacheObservationsFailsClosed(t *testing.T) {
 			keyring: testKeyring(), wantState: model.InvariantEvidenceStateFail, wantDetail: "identity is duplicated",
 		},
 		{
-			name: "invalid max stale",
-			mutate: func(inventory *LocalCacheInventory) {
-				inventory.Candidates[0].MaxStale = -time.Second
-			},
+			name:    "invalid max stale",
+			mutate:  func(inventory *LocalCacheInventory) { inventory.Candidates[0].MaxStale = -time.Second },
 			keyring: testKeyring(), wantState: model.InvariantEvidenceStateFail, wantDetail: "max stale duration",
 		},
 		{
-			name: "malformed cache",
-			mutate: func(inventory *LocalCacheInventory) {
-				inventory.Candidates[0].Data = []byte("{")
-			},
+			name:    "malformed cache",
+			mutate:  func(inventory *LocalCacheInventory) { inventory.Candidates[0].Data = []byte("{") },
 			keyring: testKeyring(), wantState: model.InvariantEvidenceStateFail, wantDetail: "unattributed_corrupt=1",
 		},
 		{

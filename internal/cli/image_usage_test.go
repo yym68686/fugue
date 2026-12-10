@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"bytes"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
@@ -24,10 +22,6 @@ func TestRunProjectImageUsagePrintsMeasurementReasons(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "images", "usage"}, &stdout, &stderr))
-	for _, want := range []string{"image_store_mode=distributed", "measurement_status=partial", "measurement_reasons=digest_conflict,missing_blob_size_evidence"} {
-		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected output to contain %q, got %q", want, stdout.String())
-	}
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "project", "images", "usage")
+	testkit.ContainsAll(t, stdoutStr, "image_store_mode=distributed", "measurement_status=partial", "measurement_reasons=digest_conflict,missing_blob_size_evidence")
 }

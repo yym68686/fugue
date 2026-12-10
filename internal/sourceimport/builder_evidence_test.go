@@ -38,9 +38,7 @@ esac
 	recordBuilderAttempt(ctx, "private-job", builderJobAttempt{Number: 1}, time.Now().Add(-time.Minute), context.DeadlineExceeded)
 	testkit.Requiref(t, !(len(facts) != 1 || facts[0].EphemeralLimitBytes != 8*1024*1024*1024 || !hasBuilderCause(facts[0], "builder_memory_unavailable") || !hasBuilderCause(facts[0], "ephemeral_storage_limit_exceeded")), "missing evidence %+v", facts)
 	data, _ := json.Marshal(BuilderAttemptPayload(facts[0]))
-	for _, private := range []string{"private-node", "10.42.1.1", "private-namespace", "password", "private-job"} {
-		testkit.Requiref(t, !strings.Contains(string(data), private), "public evidence leaks %s", private)
-	}
+	testkit.NotContainsAny(t, string(data), "private-node", "10.42.1.1", "private-namespace", "password", "private-job")
 	recordBuilderAttempt(ctx, "private-job", builderJobAttempt{Number: 2}, time.Now(), errors.New("unknown error private-node"))
 	testkit.Require(t, !(len(facts) != 2 || facts[1].Attempt != 2), "retry overwrote first attempt")
 }

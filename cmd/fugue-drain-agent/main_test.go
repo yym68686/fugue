@@ -237,9 +237,7 @@ func TestDrainRecordsKubernetesEvent(t *testing.T) {
 	result := srv.drain(context.Background())
 	testkit.Requiref(t, result.Reason == "idle", "expected idle result, got %+v", result)
 	testkit.Requiref(t, requests == 1, "expected one event request, got %d", requests)
-	if got := eventPayload["reason"]; got != "idle" {
-		t.Fatalf("expected event reason idle, got %#v", got)
-	}
+	testkit.Equal(t, eventPayload["reason"], "idle")
 	if got := eventPayload["message"]; !strings.Contains(fmt.Sprint(got), "reason=idle waited_ms=") || !strings.Contains(fmt.Sprint(got), "active_connections=0") || !strings.Contains(fmt.Sprint(got), "max_active_connections=0") || !strings.Contains(fmt.Sprint(got), "final_tcp_states=none") {
 		t.Fatalf("unexpected event message %#v", got)
 	}
@@ -275,9 +273,7 @@ func TestMetricsOutput(t *testing.T) {
 	rw := httptest.NewRecorder()
 	srv.handleMetrics(rw, nil)
 	out := rw.Body.String()
-	for _, want := range []string{"fugue_app_drain_active_connections 2", "fugue_app_drain_prestop_requests_total 3"} {
-		testkit.Requiref(t, strings.Contains(out, want), "metrics missing %q in\n%s", want, out)
-	}
+	testkit.ContainsAll(t, out, "fugue_app_drain_active_connections 2", "fugue_app_drain_prestop_requests_total 3")
 }
 
 func TestPreStopResponseClosesConnection(t *testing.T) {
@@ -286,9 +282,7 @@ func TestPreStopResponseClosesConnection(t *testing.T) {
 	rw := httptest.NewRecorder()
 	srv.handlePreStop(rw, httptest.NewRequest("GET", "/drain/prestop", nil))
 	testkit.Equal(t, rw.Header().Get("Connection"), "close", "expected Connection: close, got")
-	if got := rw.Header().Get("Content-Length"); got != strconv.Itoa(rw.Body.Len()) {
-		t.Fatalf("expected Content-Length %d, got %q", rw.Body.Len(), got)
-	}
+	testkit.Equal(t, rw.Header().Get("Content-Length"), strconv.Itoa(rw.Body.Len()))
 	var result drainResult
 	testkit.NoErr(t, json.Unmarshal(rw.Body.Bytes(), &result), "preStop response is not JSON")
 	testkit.Requiref(t, result.Reason == "idle", "expected idle response, got %+v", result)
@@ -299,9 +293,7 @@ func TestTerminationSignalWaitsForLatePreStopDrain(t *testing.T) {
 	done := make(chan string, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	go func() {
-		done <- srv.waitForDrainAfterSignal(ctx, 100*time.Millisecond)
-	}()
+	go func() { done <- srv.waitForDrainAfterSignal(ctx, 100*time.Millisecond) }()
 	select {
 	case outcome := <-done:
 		t.Fatalf("signal wait returned before preStop started: %s", outcome)

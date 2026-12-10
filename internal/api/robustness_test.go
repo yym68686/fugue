@@ -186,9 +186,7 @@ func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T)
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
-	for _, want := range []string{`fugue_robustness_guardian_enabled{guardian="route-dns"} 1.000000`, `fugue_robustness_node_generation_drift_seconds`, `fugue_robustness_lkg_serving{edge_group_id="edge-group-country-us",kind="dns",node_id="dns-us-1",zone="fugue.pro"} 1.000000`, `fugue_robustness_repair_events_total{outcome="dry_run"} 1.000000`, `fugue_robustness_backup_last_success_age_seconds`} {
-		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
-	}
+	testkit.ContainsAll(t, body, `fugue_robustness_guardian_enabled{guardian="route-dns"} 1.000000`, `fugue_robustness_node_generation_drift_seconds`, `fugue_robustness_lkg_serving{edge_group_id="edge-group-country-us",kind="dns",node_id="dns-us-1",zone="fugue.pro"} 1.000000`, `fugue_robustness_repair_events_total{outcome="dry_run"} 1.000000`, `fugue_robustness_backup_last_success_age_seconds`)
 }
 
 func TestRobustnessGenerationDriftIsScopedByEdgeGroupAndDNSZone(t *testing.T) {
@@ -202,9 +200,7 @@ func TestRobustnessGenerationDriftIsScopedByEdgeGroupAndDNSZone(t *testing.T) {
 	testkit.Equal(t, robustnessGenerationDriftMessage("dns", dnsNodes[1].ID, dnsExpected[dnsGenerationScopeKey(dnsNodes[1])], dnsNodes[1].DNSBundleVersion), "", "expected no drift across independent DNS zones in one edge group, got")
 	replicatedScope := []model.DNSNode{{ID: "dns-us-fugue-a", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_current"}, {ID: "dns-us-fugue-b", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_current"}, {ID: "dns-us-fugue-stale", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_stale"}}
 	replicatedExpected := mostCommonNonEmptyDNSGenerationByScope(replicatedScope)
-	if got := replicatedExpected[dnsGenerationScopeKey(replicatedScope[0])]; got != "dnsgen_current" {
-		t.Fatalf("expected same-zone replicas to use the majority generation, got %q", got)
-	}
+	testkit.Equal(t, replicatedExpected[dnsGenerationScopeKey(replicatedScope[0])], "dnsgen_current")
 	if msg := robustnessGenerationDriftMessage("dns", replicatedScope[2].ID, replicatedExpected[dnsGenerationScopeKey(replicatedScope[2])], replicatedScope[2].DNSBundleVersion); msg == "" {
 		t.Fatal("expected stale generation within the same DNS zone to remain detectable")
 	}
@@ -237,9 +233,7 @@ func configureRobustnessTestPreflight(t *testing.T, server *Server) {
 	server.dnsDelegationProbe = func(_ context.Context, node model.DNSNode, _, _ string) dnsDelegationProbeResult {
 		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{node.PublicIPv4}}
 	}
-	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) {
-		return []string{"ns1.example.net."}, nil
-	}
+	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) { return []string{"ns1.example.net."}, nil }
 }
 
 func hasRobustnessCheck(checks []model.RobustnessCheck, name string) bool {

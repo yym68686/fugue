@@ -35,9 +35,7 @@ func TestBuildMachineNodeMergePatchAppliesNodePolicyRolesAndHealthGate(t *testin
 	metadata := patch["metadata"].(map[string]any)
 	labels := metadata["labels"].(map[string]any)
 	for key, want := range map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.BuilderRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.NodeSchedulableLabelKey: "true", runtimepkg.NodeHealthLabelKey: runtimepkg.NodeHealthReadyValue} {
-		if got := labels[key]; got != want {
-			t.Fatalf("expected label %s=%q, got %#v in %#v", key, want, got, labels)
-		}
+		testkit.Equal[any](t, labels[key], want)
 	}
 	if spec, ok := patch["spec"]; ok {
 		t.Fatalf("expected mixed build+edge node to skip dedicated taint, got spec patch %#v", spec)
@@ -80,12 +78,8 @@ func TestBuildMachineNodeLabelsPatchAppliesDeclaredMetadataLabels(t *testing.T) 
 	machine := model.Machine{ID: "machine_edge", NodeKeyID: "nodekey_edge", Scope: model.MachineScopeTenantRuntime, Labels: map[string]string{runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue, runtimepkg.EdgeGroupIDLabelKey: "edge-group-country-us"}, Policy: model.MachinePolicy{AllowEdge: true}}
 	patch, changed := machineNodeLabelsPatch(node, machine, nil)
 	testkit.Require(t, changed, "expected declared metadata label drift to be reconciled")
-	if got := patch[runtimepkg.EdgeWorkloadLabelKey]; got != runtimepkg.EdgeWorkloadDynamicValue {
-		t.Fatalf("expected edge workload patch to dynamic, got %#v in %#v", got, patch)
-	}
-	if got := patch[runtimepkg.EdgeGroupIDLabelKey]; got != "edge-group-country-us" {
-		t.Fatalf("expected edge group patch, got %#v in %#v", got, patch)
-	}
+	testkit.Equal(t, patch[runtimepkg.EdgeWorkloadLabelKey], runtimepkg.EdgeWorkloadDynamicValue)
+	testkit.Equal(t, patch[runtimepkg.EdgeGroupIDLabelKey], "edge-group-country-us")
 	if _, ok := patch[runtimepkg.PublicIPLabelKey]; ok {
 		t.Fatalf("expected undeclared public-ip metadata to be omitted from patch, got %#v", patch)
 	}
@@ -149,12 +143,8 @@ func TestBuildMachineNodeMergePatchBlocksDiskPressureNodes(t *testing.T) {
 	testkit.Require(t, changed, "expected disk-pressure node to receive blocked health gate")
 	metadata := patch["metadata"].(map[string]any)
 	labels := metadata["labels"].(map[string]any)
-	if got := labels[runtimepkg.NodeSchedulableLabelKey]; got != "false" {
-		t.Fatalf("expected schedulable=false, got %#v in %#v", got, labels)
-	}
-	if got := labels[runtimepkg.NodeHealthLabelKey]; got != runtimepkg.NodeHealthBlockedValue {
-		t.Fatalf("expected blocked health, got %#v in %#v", got, labels)
-	}
+	testkit.Equal(t, labels[runtimepkg.NodeSchedulableLabelKey], "false")
+	testkit.Equal(t, labels[runtimepkg.NodeHealthLabelKey], runtimepkg.NodeHealthBlockedValue)
 	spec := patch["spec"].(map[string]any)
 	taints := spec["taints"].([]Taint)
 	foundHealthTaint := false
@@ -197,9 +187,7 @@ func TestNodeReconciliationDoesNotDescheduleExistingDataPlaneOnKubeletFailure(t 
 				build func() (map[string]any, bool)
 			}{
 				{"machine", func() (map[string]any, bool) { return MachineNodePatch(node, machine, nil) }},
-				{"runtime", func() (map[string]any, bool) {
-					return RuntimeNodePatch(node, runtimeObj, &machine)
-				}},
+				{"runtime", func() (map[string]any, bool) { return RuntimeNodePatch(node, runtimeObj, &machine) }},
 			} {
 				t.Run(reconcile.name, func(t *testing.T) {
 					patch, changed := reconcile.build()

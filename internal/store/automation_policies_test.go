@@ -98,64 +98,44 @@ func TestAutomationPolicyPostgresRejectsUnsafePersistence(t *testing.T) {
 		mutate func(*model.AutomationPolicy)
 	}{
 		{
-			name: "managed",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Managed = true
-			},
+			name:   "managed",
+			mutate: func(policy *model.AutomationPolicy) { policy.Managed = true },
 		},
 		{
-			name: "system owner",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.OwnerType = model.AutomationOwnerSystem
-			},
+			name:   "system owner",
+			mutate: func(policy *model.AutomationPolicy) { policy.OwnerType = model.AutomationOwnerSystem },
 		},
 		{
-			name: "managed kind",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Kind = model.AutomationPolicyKindManagedSystem
-			},
+			name:   "managed kind",
+			mutate: func(policy *model.AutomationPolicy) { policy.Kind = model.AutomationPolicyKindManagedSystem },
 		},
 		{
-			name: "enforced mode",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Mode = model.GatePolicyModeEnforced
-			},
+			name:   "enforced mode",
+			mutate: func(policy *model.AutomationPolicy) { policy.Mode = model.GatePolicyModeEnforced },
 		},
 		{
-			name: "canary mode",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Mode = model.GatePolicyModeCanary
-			},
+			name:   "canary mode",
+			mutate: func(policy *model.AutomationPolicy) { policy.Mode = model.GatePolicyModeCanary },
 		},
 		{
-			name: "negative priority",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Priority = -1
-			},
+			name:   "negative priority",
+			mutate: func(policy *model.AutomationPolicy) { policy.Priority = -1 },
 		},
 		{
-			name: "priority exceeds Postgres integer",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Priority = int(int64(2_147_483_647) + 1)
-			},
+			name:   "priority exceeds Postgres integer",
+			mutate: func(policy *model.AutomationPolicy) { policy.Priority = int(int64(2_147_483_647) + 1) },
 		},
 		{
-			name: "empty rules",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Rules = nil
-			},
+			name:   "empty rules",
+			mutate: func(policy *model.AutomationPolicy) { policy.Rules = nil },
 		},
 		{
-			name: "scope ID missing",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Scope.ID = ""
-			},
+			name:   "scope ID missing",
+			mutate: func(policy *model.AutomationPolicy) { policy.Scope.ID = "" },
 		},
 		{
-			name: "unknown trigger type",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Rules[0].Trigger.Type = "unknown"
-			},
+			name:   "unknown trigger type",
+			mutate: func(policy *model.AutomationPolicy) { policy.Rules[0].Trigger.Type = "unknown" },
 		},
 		{
 			name: "invariant ID missing",
@@ -165,34 +145,24 @@ func TestAutomationPolicyPostgresRejectsUnsafePersistence(t *testing.T) {
 			},
 		},
 		{
-			name: "duplicate rule IDs",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Rules = append(policy.Rules, policy.Rules[0])
-			},
+			name:   "duplicate rule IDs",
+			mutate: func(policy *model.AutomationPolicy) { policy.Rules = append(policy.Rules, policy.Rules[0]) },
 		},
 		{
-			name: "missing safety contract",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Rules[0].Safety.ActionContractID = ""
-			},
+			name:   "missing safety contract",
+			mutate: func(policy *model.AutomationPolicy) { policy.Rules[0].Safety.ActionContractID = "" },
 		},
 		{
-			name: "negative trigger samples",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Rules[0].Trigger.MinimumSamples = -1
-			},
+			name:   "negative trigger samples",
+			mutate: func(policy *model.AutomationPolicy) { policy.Rules[0].Trigger.MinimumSamples = -1 },
 		},
 		{
-			name: "negative app blast radius",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Rules[0].Safety.BlastRadius.MaxApps = -1
-			},
+			name:   "negative app blast radius",
+			mutate: func(policy *model.AutomationPolicy) { policy.Rules[0].Safety.BlastRadius.MaxApps = -1 },
 		},
 		{
-			name: "request metric selector missing",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Rules[0].Trigger.RequestMetric = nil
-			},
+			name:   "request metric selector missing",
+			mutate: func(policy *model.AutomationPolicy) { policy.Rules[0].Trigger.RequestMetric = nil },
 		},
 		{
 			name: "request metric selector has no dimensions",
@@ -202,16 +172,12 @@ func TestAutomationPolicyPostgresRejectsUnsafePersistence(t *testing.T) {
 			},
 		},
 		{
-			name: "empty parameter key",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Rules[0].Action.Parameters[" "] = "bad"
-			},
+			name:   "empty parameter key",
+			mutate: func(policy *model.AutomationPolicy) { policy.Rules[0].Action.Parameters[" "] = "bad" },
 		},
 		{
-			name: "duplicate normalized parameter key",
-			mutate: func(policy *model.AutomationPolicy) {
-				policy.Rules[0].Action.Parameters[" reason "] = "ambiguous"
-			},
+			name:   "duplicate normalized parameter key",
+			mutate: func(policy *model.AutomationPolicy) { policy.Rules[0].Action.Parameters[" reason "] = "ambiguous" },
 		},
 	}
 	for _, test := range tests {
@@ -337,37 +303,13 @@ func TestAutomationPolicyPostgresPurgesAppScopedPolicies(t *testing.T) {
 func TestDefaultControlPlanePermissionAuditIncludesAutomationPolicyCRUD(t *testing.T) {
 	t.Parallel()
 	grants := strings.Join(recoverygrant.Defaults(), "\n")
-	for _, required := range []string{"fugue_automation_policies:select", "fugue_automation_policies:insert", "fugue_automation_policies:update", "fugue_automation_policies:delete"} {
-		testkit.Requiref(t, strings.Contains(grants, required), "default permission audit is missing %q", required)
-	}
+	testkit.ContainsAll(t, grants, "fugue_automation_policies:select", "fugue_automation_policies:insert", "fugue_automation_policies:update", "fugue_automation_policies:delete")
 }
 
 func TestPostgresSchemaIncludesUserAutomationPolicySafetyBoundary(t *testing.T) {
 	t.Parallel()
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, required := range []string{
-		"CREATE TABLE IF NOT EXISTS fugue_automation_policies",
-		"id TEXT PRIMARY KEY CHECK (btrim(id) <> '')",
-		"tenant_id TEXT NOT NULL REFERENCES fugue_tenants(id) ON DELETE CASCADE",
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_fugue_projects_id_tenant",
-		"FOREIGN KEY (project_id, tenant_id) REFERENCES fugue_projects(id, tenant_id) ON DELETE CASCADE",
-		"kind TEXT NOT NULL CHECK (lower(kind) <> 'managed_system')",
-		"owner_type TEXT NOT NULL CHECK (owner_type = 'user')",
-		"scope_id TEXT NOT NULL DEFAULT '' CHECK (lower(scope_type) = 'cluster' OR btrim(scope_id) <> '')",
-		"mode TEXT NOT NULL CHECK (mode IN ('disabled', 'shadow'))",
-		"priority INTEGER NOT NULL DEFAULT 0 CHECK (priority >= 0)",
-		"managed BOOLEAN NOT NULL DEFAULT FALSE CHECK (managed = FALSE)",
-		"rules_json JSONB NOT NULL CHECK (",
-		"WHEN jsonb_typeof(rules_json) = 'array' THEN jsonb_array_length(rules_json) > 0",
-		"generation BIGINT NOT NULL CHECK (generation > 0)",
-		"metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(metadata_json) = 'object')",
-		"idx_fugue_automation_policies_scope_name",
-		"idx_fugue_automation_policies_tenant_updated",
-		"idx_fugue_automation_policies_project_updated",
-		"idx_fugue_automation_policies_scope",
-	} {
-		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing automation persistence boundary %q", required)
-	}
+	testkit.ContainsAll(t, schema, "CREATE TABLE IF NOT EXISTS fugue_automation_policies", "id TEXT PRIMARY KEY CHECK (btrim(id) <> '')", "tenant_id TEXT NOT NULL REFERENCES fugue_tenants(id) ON DELETE CASCADE", "CREATE UNIQUE INDEX IF NOT EXISTS idx_fugue_projects_id_tenant", "FOREIGN KEY (project_id, tenant_id) REFERENCES fugue_projects(id, tenant_id) ON DELETE CASCADE", "kind TEXT NOT NULL CHECK (lower(kind) <> 'managed_system')", "owner_type TEXT NOT NULL CHECK (owner_type = 'user')", "scope_id TEXT NOT NULL DEFAULT '' CHECK (lower(scope_type) = 'cluster' OR btrim(scope_id) <> '')", "mode TEXT NOT NULL CHECK (mode IN ('disabled', 'shadow'))", "priority INTEGER NOT NULL DEFAULT 0 CHECK (priority >= 0)", "managed BOOLEAN NOT NULL DEFAULT FALSE CHECK (managed = FALSE)", "rules_json JSONB NOT NULL CHECK (", "WHEN jsonb_typeof(rules_json) = 'array' THEN jsonb_array_length(rules_json) > 0", "generation BIGINT NOT NULL CHECK (generation > 0)", "metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(metadata_json) = 'object')", "idx_fugue_automation_policies_scope_name", "idx_fugue_automation_policies_tenant_updated", "idx_fugue_automation_policies_project_updated", "idx_fugue_automation_policies_scope")
 }
 
 func testAutomationPolicy(tenantID, projectID, name string) model.AutomationPolicy {

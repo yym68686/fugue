@@ -39,9 +39,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 		t.Helper()
 		mustNoErr(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0600))
 	}
-	line := func(at time.Time, msg string) string {
-		return at.Format(time.RFC3339Nano) + " stdout F " + msg + "\n"
-	}
+	line := func(at time.Time, msg string) string { return at.Format(time.RFC3339Nano) + " stdout F " + msg + "\n" }
 	write("1.log", line(firstAt, "already-seen"))
 	target.pod.Spec.Containers = []corev1.Container{{Name: target.container}}
 	target.pod.Status.ContainerStatuses[0].State.Running = &corev1.ContainerStateRunning{}

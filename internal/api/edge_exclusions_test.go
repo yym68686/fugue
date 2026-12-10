@@ -130,9 +130,7 @@ func TestEdgeExclusionMetricsAreLowCardinalityAndAlertOnRedundancy(t *testing.T)
 	var out strings.Builder
 	server.writeEdgeExclusionMetrics(&out)
 	metrics := out.String()
-	for _, want := range []string{`fugue_edge_exclusion_policies{lifecycle="active",scope="edge"} 1.000000`, `fugue_edge_exclusion_redundancy_at_risk 1.000000`, `fugue_edge_exclusion_no_safe_route 1.000000`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_edge_exclusion_policies{lifecycle="active",scope="edge"} 1.000000`, `fugue_edge_exclusion_redundancy_at_risk 1.000000`, `fugue_edge_exclusion_no_safe_route 1.000000`)
 	testkit.Requiref(t, !(strings.Contains(metrics, app.Route.Hostname) || strings.Contains(metrics, response.Policy.ExclusionOwnerDigest) || strings.Contains(metrics, response.Policy.ExclusionFence)), "metrics leaked high-cardinality policy identity:\n%s", metrics)
 }
 

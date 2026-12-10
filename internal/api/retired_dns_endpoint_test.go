@@ -18,9 +18,7 @@ func TestLegacyDNSHTTPRetiredWithStoredBundleAndAmbientBusinessConfiguration(t *
 		t.Helper()
 		r := performJSONRequest(t, server, http.MethodGet, path, "", nil)
 		testkit.Require(t, !(r.Code != http.StatusGone || r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("X-Fugue-DNS-Bundle-Version") != "" || r.Header().Get("ETag") != ""), "legacy bundle still served", r.Code, r.Body.String())
-		for _, host := range []string{app.Route.Hostname, "ambient.example.test", "old.example.test"} {
-			testkit.Require(t, !strings.Contains(r.Body.String(), host), "retired endpoint leaked serving configuration", host)
-		}
+		testkit.NotContainsAny(t, r.Body.String(), app.Route.Hostname, "ambient.example.test", "old.example.test")
 	}
 	check()
 	now := time.Now().UTC()

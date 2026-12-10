@@ -60,9 +60,7 @@ func TestReplacementWorkerRequiresFreshRecoveryForDNSCandidate(t *testing.T) {
 	}
 	code := testCapacityCode()
 	code.NodeUID = replacement.WorkerEnrollment.NodeUID
-	s.offlineCapacityCode = func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) {
-		return code, nil
-	}
+	s.offlineCapacityCode = func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) { return code, nil }
 	for _, tc := range []struct {
 		edge    platformproducer.OfflineEdge
 		hasCode bool

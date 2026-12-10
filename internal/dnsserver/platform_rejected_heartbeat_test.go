@@ -33,9 +33,7 @@ func TestDNSRejectedSuccessorReportsFailureWithoutReplacingLKG(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			previousParent, previous := dnsServingFixture(t, true)
-			parent, candidate := dnsServingFixtureWithIntent(t, "edge-group-a", "global", func(r *platformconfig.CompileRequest) {
-				r.Intent.Generation = "intent-successor"
-			}, true)
+			parent, candidate := dnsServingFixtureWithIntent(t, "edge-group-a", "global", func(r *platformconfig.CompileRequest) { r.Intent.Generation = "intent-successor" }, true)
 			candidate.Assignment.ArtifactReleaseID, candidate.Release.ID = "successor", "successor"
 			candidate.Assignment.ExpectedConsumerSetID = "expected-successor"
 			candidate.Assignment.FencingToken++

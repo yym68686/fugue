@@ -271,9 +271,7 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 		reportMessages = append(reportMessages, inference.Message)
 	}
 	reportText := strings.Join(reportMessages, "\n")
-	for _, expected := range []string{`inferred missing repository bind mount "./api.yaml" -> "/home/api.yaml" as empty persistent file storage because the source path does not exist in the repository`, `inferred missing repository bind mount "./data" -> "/home/data" as empty persistent directory storage because the source path does not exist in the repository`, `inferred missing repository bind mount "./Dockerfile" -> "/workspace/Dockerfile" as empty persistent file storage because the source path does not exist in the repository`} {
-		testkit.Requiref(t, strings.Contains(reportText, expected), "expected inference report to contain %q, got %s", expected, reportText)
-	}
+	testkit.ContainsAll(t, reportText, `inferred missing repository bind mount "./api.yaml" -> "/home/api.yaml" as empty persistent file storage because the source path does not exist in the repository`, `inferred missing repository bind mount "./data" -> "/home/data" as empty persistent directory storage because the source path does not exist in the repository`, `inferred missing repository bind mount "./Dockerfile" -> "/workspace/Dockerfile" as empty persistent file storage because the source path does not exist in the repository`)
 }
 
 func hasComposeInference(report []TopologyInference, level, category, contains string) bool {

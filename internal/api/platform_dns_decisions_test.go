@@ -69,9 +69,7 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 	var after int64
 	mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages`).Scan(&after))
 	testkit.Require(t, before == after, "read changed stored publication")
-	fixture.proxyHandler = func(writer http.ResponseWriter, request *http.Request) {
-		json.NewEncoder(writer).Encode(snapshot)
-	}
+	fixture.proxyHandler = func(writer http.ResponseWriter, request *http.Request) { json.NewEncoder(writer).Encode(snapshot) }
 	quality, err := server.capturePhysicalQuality(context.Background(), "target.example.test", "streaming", edgeQualityRankScope{}, fixture.claims.NodeID, edgequality.DefaultNetworkPolicy())
 	testkit.Require(t, !(err != nil || !slices.Contains(quality.Snapshot.Blockers, "actual_dns_receipt_not_retained") || slices.Contains(quality.Snapshot.Blockers, "actual_dns_backend_unavailable")), "empty real journal mislabeled as backend outage", quality.Snapshot.Blockers, err)
 	fixture.proxyHandler = func(writer http.ResponseWriter, request *http.Request) {
@@ -79,9 +77,7 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 	}
 	quality, err = server.capturePhysicalQuality(context.Background(), "target.example.test", "streaming", edgeQualityRankScope{}, fixture.claims.NodeID, edgequality.DefaultNetworkPolicy())
 	testkit.Require(t, !(err != nil || !slices.Contains(quality.Snapshot.Blockers, "actual_dns_backend_unavailable") || slices.Contains(quality.Snapshot.Blockers, "actual_dns_receipt_not_retained")), "backend outage mislabeled as empty journal", quality.Snapshot.Blockers, err)
-	fixture.proxyHandler = func(writer http.ResponseWriter, request *http.Request) {
-		json.NewEncoder(writer).Encode(snapshot)
-	}
+	fixture.proxyHandler = func(writer http.ResponseWriter, request *http.Request) { json.NewEncoder(writer).Encode(snapshot) }
 	for _, suffix := range []string{"?limit=0", "?limit=21", "?limit=oops", "?hostname=bad%20name"} {
 		response = performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-state/dns-decisions/"+fixture.claims.NodeID+suffix, "decision-admin", nil)
 		testkit.Require(t, response.Code == 400, response.Code, suffix)

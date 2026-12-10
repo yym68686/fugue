@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,5 @@ func TestNodeUpdateTaskShowUsesExactBoundedLookup(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tasks":[{"id":"task-sample","status":"completed"}]}`))
 	}))
 	defer server.Close()
-	var out, errout bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test", "admin", "node-updater", "task", "show", "task-sample", "--json"}, &out, &errout))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "test", "admin", "node-updater", "task", "show", "task-sample", "--json")
 }

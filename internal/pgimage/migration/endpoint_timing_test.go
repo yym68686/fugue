@@ -31,9 +31,7 @@ func TestEndpointSamplerWaitsForBaselineBeforeRecording(t *testing.T) {
 		close(canceled)
 		<-release
 		return false
-	}, func(observation EndpointObservation) {
-		records = append(records, observation)
-	})
+	}, func(observation EndpointObservation) { records = append(records, observation) })
 	var operations sync.WaitGroup
 	operations.Go(sampler.MarkCutover)
 	<-entered

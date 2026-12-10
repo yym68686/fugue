@@ -267,9 +267,7 @@ func TestCredentialOwnershipAllowsProjectMoveWithinSameTenantAndService(t *testi
 	mustNoErr(t, c.preflightPostgresCredentialSecrets(ctx, []map[string]any{movedSecret}))
 	mustNoErr(t, c.applyObject(ctx, movedSecret, nil))
 	updated := f.objects["/api/v1/namespaces/fg-tenant-demo/secrets/credential"]
-	if got := objectLabels(updated)[runtime.FugueLabelProjectID]; got != "project-moved" {
-		t.Fatalf("expected updated project label %q, got %q", "project-moved", got)
-	}
+	testkit.Equal(t, objectLabels(updated)[runtime.FugueLabelProjectID], "project-moved")
 	foreignTenant, _ := credentialTestObjects("one", "credential", "second")
 	foreignTenant["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelTenantID] = "tenant-other"
 	testkit.Require(t, !postgresCredentialOwnerMatches(cluster, foreignTenant), "different tenant must still be rejected")

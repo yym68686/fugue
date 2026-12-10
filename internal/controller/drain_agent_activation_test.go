@@ -84,9 +84,7 @@ func TestDrainAgentImageOnlyChangeDoesNotRelaxOtherLifecycleGuards(t *testing.T)
 				grace := int64(900)
 				desired.Spec.Template.Spec.TerminationGracePeriodSeconds = &grace
 			}
-			if got := managedDeploymentDrainAgentImageOnlyChanged(live, desired); got != (scenario == "image_only") {
-				t.Fatalf("unexpected image-only decision: %t", got)
-			}
+			testkit.Equal(t, managedDeploymentDrainAgentImageOnlyChanged(live, desired), (scenario == "image_only"))
 		})
 	}
 }

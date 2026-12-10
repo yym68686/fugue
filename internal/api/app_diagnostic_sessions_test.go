@@ -85,9 +85,7 @@ func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T)
 	testkit.Requiref(t, !(container.SecurityContext.AllowPrivilegeEscalation == nil || *container.SecurityContext.AllowPrivilegeEscalation || len(container.SecurityContext.Capabilities.Drop) != 1 || len(container.SecurityContext.Capabilities.Add) != 4), "diagnostic capabilities are not narrowly bounded: %+v", container.SecurityContext)
 	testkit.Equal(t, fmt.Sprint(container.SecurityContext.Capabilities.Add), "[PERFMON SYS_PTRACE SYS_ADMIN SYSLOG]", "unexpected diagnostic capabilities")
 	testkit.Equal(t, container.Resources.Limits.Cpu().MilliValue(), 250, "expected 250m CPU limit, got")
-	if got := container.Resources.Limits.Memory().Value(); got != 256<<20 {
-		t.Fatalf("expected 256Mi memory limit, got %d", got)
-	}
+	testkit.Equal(t, container.Resources.Limits.Memory().Value(), 256<<20)
 	testkit.Requiref(t, !(len(pod.Volumes) != 3 || len(container.VolumeMounts) != 3), "expected only host proc, host cgroup, and scratch mounts: volumes=%+v mounts=%+v", pod.Volumes, container.VolumeMounts)
 }
 

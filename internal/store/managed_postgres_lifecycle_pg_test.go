@@ -45,9 +45,7 @@ FOR UPDATE SKIP LOCKED`,
 			operationType: model.OperationTypeDatabaseResume,
 			firstQuery:    `(?s)WITH next_op AS \(.*JOIN next_op n ON n.id = o.id`,
 			firstArgs:     []driver.Value{model.OperationStatusPending},
-			claim: func(s *Store, _ string) (model.Operation, bool, error) {
-				return s.ClaimNextPendingOperation()
-			},
+			claim:         func(s *Store, _ string) (model.Operation, bool, error) { return s.ClaimNextPendingOperation() },
 		},
 		{
 			name:          "try claim resize",

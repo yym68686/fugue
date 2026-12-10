@@ -228,9 +228,7 @@ func TestLogCheckpointRestoreFencesWriterAndHandsExactProgressToLegacy(t *testin
 	restore.directory = owner.directory
 	testkit.Require(t, restore.restoreToLease(ctx, now.Add(time.Second)) != nil, "rollback while the collector owns the Lease must be refused")
 	later := now.Add(70 * time.Second)
-	restore.client = rejectCheckpointCommit{api, func(l *coordinationv1.Lease) bool {
-		return l.Annotations[logCheckpointPointerAnnotation] == ""
-	}}
+	restore.client = rejectCheckpointCommit{api, func(l *coordinationv1.Lease) bool { return l.Annotations[logCheckpointPointerAnnotation] == "" }}
 	testkit.Require(t, restore.restoreToLease(ctx, later) != nil, "a rejected rollback must be reported")
 	live, _ := api.Get(ctx, restore.name, metav1.GetOptions{})
 	testkit.Require(t, live.Annotations[logCheckpointPointerAnnotation] != "", "a rejected rollback changed the committed format")

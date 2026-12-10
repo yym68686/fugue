@@ -21,7 +21,5 @@ func TestGeneratedEnvCreatedAndReused(t *testing.T) {
 	testkit.Requiref(t, !(op.DesiredSpec == nil || op.DesiredSpec.Env["APP_SECRET"] != first), "expected deploy desired spec to reuse generated secret, got %+v", op.DesiredSpec)
 	deploySpec.Env = nil
 	updated := testkit.Must(s.SyncObservedManagedAppBaseline(app.ID, deploySpec, nil))(t)
-	if got := updated.Spec.Env["APP_SECRET"]; got != first {
-		t.Fatalf("expected baseline sync to reuse %q, got %q", first, got)
-	}
+	testkit.Equal(t, updated.Spec.Env["APP_SECRET"], first)
 }

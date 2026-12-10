@@ -50,26 +50,20 @@ func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 		wantDetail string
 	}{
 		{
-			name: "missing source identity",
-			mutate: func(inventory *ArtifactStoreInventory, _ *testing.T) {
-				inventory.SourceID = ""
-			},
+			name:       "missing source identity",
+			mutate:     func(inventory *ArtifactStoreInventory, _ *testing.T) { inventory.SourceID = "" },
 			wantState:  model.InvariantEvidenceStateUnknown,
 			wantDetail: "source identity is missing",
 		},
 		{
-			name: "invalid validity",
-			mutate: func(inventory *ArtifactStoreInventory, _ *testing.T) {
-				inventory.ValidFor = 0
-			},
+			name:       "invalid validity",
+			mutate:     func(inventory *ArtifactStoreInventory, _ *testing.T) { inventory.ValidFor = 0 },
 			wantState:  model.InvariantEvidenceStateUnknown,
 			wantDetail: "validity must be positive",
 		},
 		{
-			name: "missing artifact",
-			mutate: func(inventory *ArtifactStoreInventory, _ *testing.T) {
-				inventory.Artifacts = nil
-			},
+			name:       "missing artifact",
+			mutate:     func(inventory *ArtifactStoreInventory, _ *testing.T) { inventory.Artifacts = nil },
 			wantState:  model.InvariantEvidenceStateUnknown,
 			wantDetail: "artifact generation is missing",
 		},
@@ -82,10 +76,8 @@ func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 			wantDetail: "multiple artifacts match",
 		},
 		{
-			name: "missing content",
-			mutate: func(inventory *ArtifactStoreInventory, _ *testing.T) {
-				inventory.Contents = nil
-			},
+			name:       "missing content",
+			mutate:     func(inventory *ArtifactStoreInventory, _ *testing.T) { inventory.Contents = nil },
 			wantState:  model.InvariantEvidenceStateUnknown,
 			wantDetail: "payload is missing",
 		},
@@ -114,10 +106,8 @@ func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 			wantDetail: "payload is duplicated",
 		},
 		{
-			name: "missing lkg",
-			mutate: func(inventory *ArtifactStoreInventory, _ *testing.T) {
-				inventory.LKGSnapshots = nil
-			},
+			name:       "missing lkg",
+			mutate:     func(inventory *ArtifactStoreInventory, _ *testing.T) { inventory.LKGSnapshots = nil },
 			wantState:  model.InvariantEvidenceStateUnknown,
 			wantDetail: "LKG snapshot",
 		},

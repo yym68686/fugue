@@ -18,9 +18,7 @@ import (
 func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
 	s := archiveTestStore(t)
 	resetArchiveFenceFixture(t, s)
-	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-		settings.Policy.CompilerInputChunks = false
-	})
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Policy.CompilerInputChunks = false })
 	holder, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer holder.Rollback()
@@ -57,9 +55,7 @@ func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
 func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 	s := archiveTestStore(t)
 	resetArchiveFenceFixture(t, s)
-	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-		settings.Policy.CompilerInputChunks = false
-	})
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Policy.CompilerInputChunks = false })
 	snapshot, digest := chunkedInputFixture(t)
 	before := compilerInputWriterStats.snapshot()
 	mustNoErr(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest))
@@ -99,9 +95,7 @@ func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 
 func TestCompilerInputCurrentWriterPoliciesSurviveMissingOldTableAndRestart(t *testing.T) {
 	for _, fenced := range []bool{false, true} {
-		t.Run(fmt.Sprintf("fenced=%t", fenced), func(t *testing.T) {
-			testCompilerInputCurrentWriterPolicies(t, fenced)
-		})
+		t.Run(fmt.Sprintf("fenced=%t", fenced), func(t *testing.T) { testCompilerInputCurrentWriterPolicies(t, fenced) })
 	}
 }
 
@@ -193,9 +187,7 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 	for _, readerEnabled := range []bool{true, false} {
 		s.compilerInputArchiveReadLeaseEnabled = readerEnabled
 		for _, chunks := range []bool{true, false} {
-			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-				settings.Policy.CompilerInputChunks = chunks
-			})
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Policy.CompilerInputChunks = chunks })
 			if err = s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); !errors.Is(err, ErrConflict) {
 				t.Fatal("cold input was restored implicitly or overwritten", chunks, readerEnabled, err)
 			}
@@ -208,9 +200,7 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 	}
 	testkit.NoErr(t, testkit.Err(copyCompilerInputArchiveHot(t.Context(), s.db, objects, backend, CompilerInputArchiveHotOptions{Digest: digest, Apply: true, MaxStoredBytes: hotCopyTestBudget})), "explicit full-SHA hot preparation")
 	for _, chunks := range []bool{true, false} {
-		updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-			settings.Policy.CompilerInputChunks = chunks
-		})
+		updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Policy.CompilerInputChunks = chunks })
 		if err = s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err != nil {
 			t.Fatal("prepared input writer depended on archive", chunks, err)
 		}

@@ -161,9 +161,7 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		routes, err := ProjectRouteArtifact(refresh.RouteArtifact)
 		testkit.Require(t, !(err != nil || !slices.ContainsFunc(routes.Routes, func(r model.EdgeRouteIntent) bool {
 			return r.Hostname == p.Host && r.PathPrefix == "/" && r.AppID == p.Before.Owner.AppID
-		}) || slices.ContainsFunc(routes.Routes, func(r model.EdgeRouteIntent) bool {
-			return r.Hostname == p.Host && r.PathPrefix != "/"
-		})), "ordinary DNS refresh changed the active path bindings", err)
+		}) || slices.ContainsFunc(routes.Routes, func(r model.EdgeRouteIntent) bool { return r.Hostname == p.Host && r.PathPrefix != "/" })), "ordinary DNS refresh changed the active path bindings", err)
 		setBase(refresh, 2)
 		for _, r := range src.Prior.ReadinessPlan.Records {
 			for _, target := range r.Targets {
@@ -207,9 +205,7 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		mustNoErr(t, err)
 		nextDNS, err := DecodeDNSArtifact(dnsArtifact)
 		testkit.Require(t, !(err != nil || ValidateHostedPublicationIsolation(refresh.DNSArtifact, got.DNSArtifact) != nil ||
-			!slices.ContainsFunc(nextDNS.ReadinessPlan.Probes, func(pr DNSReadinessProbe) bool {
-				return pr.Hostname == p.Host && pr.Path == "/api"
-			})), "verified DNS refresh did not leave an independent path change", err)
+			!slices.ContainsFunc(nextDNS.ReadinessPlan.Probes, func(pr DNSReadinessProbe) bool { return pr.Hostname == p.Host && pr.Path == "/api" })), "verified DNS refresh did not leave an independent path change", err)
 	})
 	t.Run("unselected dynamic hostname must not enter the scoped DNS compiler", func(t *testing.T) {
 		// A newly enrolled sibling is valid in the complete business capture

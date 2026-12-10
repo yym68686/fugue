@@ -93,9 +93,7 @@ func newOriginDNSTestResolver(t *testing.T, udp, tcp dns.HandlerFunc, delay time
 
 func TestEdgeOriginDNSFallbackUsesSameNameserverAsUDP(t *testing.T) {
 	udp := startOriginDNSTestServer(t, "udp", func(dns.ResponseWriter, *dns.Msg) {})
-	tcp := startOriginDNSTestServer(t, "tcp", func(w dns.ResponseWriter, q *dns.Msg) {
-		answerOriginDNSTestQuery(t, w, q)
-	})
+	tcp := startOriginDNSTestServer(t, "tcp", func(w dns.ResponseWriter, q *dns.Msg) { answerOriginDNSTestQuery(t, w, q) })
 	for _, server := range []string{"192.0.2.1:53", "192.0.2.2:53"} {
 		t.Run(server, func(t *testing.T) {
 			var calls []string

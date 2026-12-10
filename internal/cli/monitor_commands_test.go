@@ -18,9 +18,7 @@ func TestOperationWatchOnceRendersMonitorSnapshot(t *testing.T) {
 	}))
 	defer server.Close()
 	stdout, _ := testkit.Must2(runMonitorCommand(server.URL, "operation", "watch", "op_123", "--once", "--sort", "STATUS"))(t)
-	for _, want := range []string{"┌ Operation op_123", "operation_id=op_123", "status=running", "timeline", "q quit", "resume=fugue operation watch op_123"} {
-		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
-	}
+	testkit.ContainsAll(t, stdout, "┌ Operation op_123", "operation_id=op_123", "status=running", "timeline", "q quit", "resume=fugue operation watch op_123")
 	testkit.Requiref(t, !strings.Contains(stdout, "\x1b"), "expected --color never output without ANSI, got %q", stdout)
 }
 
@@ -29,9 +27,7 @@ func TestProjectWatchOnceRendersMonitorSnapshot(t *testing.T) {
 	server := newProjectWatchMonitorServer(t)
 	defer server.Close()
 	stdout, _ := testkit.Must2(runMonitorCommand(server.URL, "project", "watch", "demo", "--once", "--filter", "web"))(t)
-	for _, want := range []string{"┌ Project demo", "project=demo", "apps=1", "web", "operations", "resume=fugue project watch demo"} {
-		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
-	}
+	testkit.ContainsAll(t, stdout, "┌ Project demo", "project=demo", "apps=1", "web", "operations", "resume=fugue project watch demo")
 }
 
 func TestAdminClusterTopOnceAndJSON(t *testing.T) {
@@ -39,9 +35,7 @@ func TestAdminClusterTopOnceAndJSON(t *testing.T) {
 	server := newAdminClusterTopServer(t)
 	defer server.Close()
 	stdout, _ := testkit.Must2(runMonitorCommand(server.URL, "admin", "cluster", "top", "--once", "--search", "gcp1"))(t)
-	for _, want := range []string{"┌ Admin cluster top", "nodes=1 ready=1", "control_plane=ready", "gcp1", "node policy", "deploy_workflow=ci.yml"} {
-		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
-	}
+	testkit.ContainsAll(t, stdout, "┌ Admin cluster top", "nodes=1 ready=1", "control_plane=ready", "gcp1", "node policy", "deploy_workflow=ci.yml")
 	stdout, _ = testkit.Must2(runMonitorCommand(server.URL, "admin", "cluster", "top", "--once"))(t)
 	testkit.Requiref(t, strings.Contains(stdout, "deadbeefcafe"), "expected stdout to contain short control-plane version, got %q", stdout)
 	testkit.Requiref(t, !strings.Contains(stdout, "deadbeefcafebabefeed1234567890abcdef1234"), "expected stdout to hide full control-plane version in human output, got %q", stdout)

@@ -609,25 +609,15 @@ func TestSafeRolloutWaitForVerifiedServingPublication(t *testing.T) {
 			got, err := o.WaitForSafeRolloutEdgeRouteBundle(context.Background(), a, r, 20, start.Add(-time.Minute))
 			switch mode {
 			case "converges":
-				if err != nil || !got.Ready || polls != 4 || probes != 1 {
-					t.Fatalf("did not await exact proof: %+v %v polls=%d probes=%d", got, err, polls, probes)
-				}
+				testkit.Requiref(t, !(err != nil || !got.Ready || polls != 4 || probes != 1), "did not await exact proof: %+v %v polls=%d probes=%d", got, err, polls, probes)
 			case "changes during probe":
-				if err != nil || !got.Ready || polls != 4 || probes != 2 || now.Sub(start) != time.Second {
-					t.Fatalf("did not repeat proof after publication switched: %+v %v polls=%d probes=%d", got, err, polls, probes)
-				}
+				testkit.Requiref(t, !(err != nil || !got.Ready || polls != 4 || probes != 2 || now.Sub(start) != time.Second), "did not repeat proof after publication switched: %+v %v polls=%d probes=%d", got, err, polls, probes)
 			case "times out":
-				if err != nil || got.Ready || polls != 4 || probes != 0 || got.Summary["serving_publication_pending"] == nil {
-					t.Fatalf("pending evidence did not fail closed within deadline: %+v %v polls=%d probes=%d", got, err, polls, probes)
-				}
+				testkit.Requiref(t, !(err != nil || got.Ready || polls != 4 || probes != 0 || got.Summary["serving_publication_pending"] == nil), "pending evidence did not fail closed within deadline: %+v %v polls=%d probes=%d", got, err, polls, probes)
 			case "invalid evidence":
-				if err == nil || got.Ready || polls != 1 || probes != 0 {
-					t.Fatalf("invalid evidence retried or accepted: %+v %v", got, err)
-				}
+				testkit.Requiref(t, !(err == nil || got.Ready || polls != 1 || probes != 0), "invalid evidence retried or accepted: %+v %v", got, err)
 			case "retains earlier member":
-				if err != nil || got.Ready || got.RequiredNodes != 1 {
-					t.Fatalf("pending publication forgot required member: %+v %v", got, err)
-				}
+				testkit.Requiref(t, !(err != nil || got.Ready || got.RequiredNodes != 1), "pending publication forgot required member: %+v %v", got, err)
 			}
 		})
 	}

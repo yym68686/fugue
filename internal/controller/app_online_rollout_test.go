@@ -32,9 +32,7 @@ func TestOnlineDurableRolloutSchedulingSkipsWorkspaceRWOPersistentStorage(t *tes
 
 func TestOnlineDurableRolloutSchedulingPinsSupportedRWOPersistentStorage(t *testing.T) {
 	for _, storageClass := range []string{model.AppStorageClassFugueLocalRWO, model.AppStorageClassFugueLonghornRWO} {
-		t.Run(storageClass, func(t *testing.T) {
-			testOnlineDurableRolloutSchedulingPinsRWO(t, storageClass)
-		})
+		t.Run(storageClass, func(t *testing.T) { testOnlineDurableRolloutSchedulingPinsRWO(t, storageClass) })
 	}
 }
 

@@ -39,9 +39,7 @@ func TestDNSBootstrapOnlyDelta(t *testing.T) {
 			after.Generation = "after"
 			after.DNSQueryPolicy.OrderedProjection.Overrides[0].BootstrapOnly = true
 			tc.mutate(&before, &after)
-			if got := dnsBootstrapOnlyDelta(before, after); got != tc.want {
-				t.Fatalf("authorized = %v, want %v", got, tc.want)
-			}
+			testkit.Equal(t, dnsBootstrapOnlyDelta(before, after), tc.want)
 			testkit.Require(t, after.DNSQueryPolicy.OrderedProjection.Overrides[0].BootstrapOnly, "mutated decoded successor")
 		})
 	}

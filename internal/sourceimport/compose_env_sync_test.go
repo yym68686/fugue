@@ -44,37 +44,17 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 	appHosts := map[string]string{"api": "demo-api", "worker": "demo-worker"}
 	managedPostgresByOwner := map[string]model.AppPostgresSpec{"api": {ServiceName: "demo-api-postgres", Database: "demo", User: "demo", Password: "secret-pass"}}
 	workerSuggestion := testkit.Must(suggestComposeServiceEnvForTopology(topology, "worker", appHosts, nil, managedPostgresByOwner, nil))(t)
-	if got := workerSuggestion.Env["API_BASE_URL"]; got != "http://demo-api:8000/v1" {
-		t.Fatalf("expected worker API_BASE_URL rewrite, got %q", got)
-	}
-	if got := workerSuggestion.Env["DATABASE_URL"]; got != "postgresql://demo:secret@demo-api-postgres:5432/demo" {
-		t.Fatalf("expected worker DATABASE_URL host rewrite, got %q", got)
-	}
-	if got := workerSuggestion.Env["ARGUS_FUGUE_RUNTIME_COMPOSE_SERVICE"]; got != "api" {
-		t.Fatalf("expected logical compose service selector to be preserved, got %q", got)
-	}
+	testkit.Equal(t, workerSuggestion.Env["API_BASE_URL"], "http://demo-api:8000/v1")
+	testkit.Equal(t, workerSuggestion.Env["DATABASE_URL"], "postgresql://demo:secret@demo-api-postgres:5432/demo")
+	testkit.Equal(t, workerSuggestion.Env["ARGUS_FUGUE_RUNTIME_COMPOSE_SERVICE"], "api")
 	apiSuggestion := testkit.Must(suggestComposeServiceEnvForTopology(topology, "api", appHosts, nil, managedPostgresByOwner, nil))(t)
-	if got := apiSuggestion.Env["DB_HOST"]; got != "demo-api-postgres" {
-		t.Fatalf("expected api DB_HOST rewrite, got %q", got)
-	}
-	if got := apiSuggestion.Env["DATABASE_HOST"]; got != "demo-api-postgres" {
-		t.Fatalf("expected api DATABASE_HOST rewrite, got %q", got)
-	}
-	if got := apiSuggestion.Env["DATABASE_PORT"]; got != "5432" {
-		t.Fatalf("expected api DATABASE_PORT rewrite, got %q", got)
-	}
-	if got := apiSuggestion.Env["DATABASE_USER"]; got != "demo" {
-		t.Fatalf("expected api DATABASE_USER rewrite, got %q", got)
-	}
-	if got := apiSuggestion.Env["DATABASE_PASSWORD"]; got != "secret-pass" {
-		t.Fatalf("expected api DATABASE_PASSWORD rewrite, got %q", got)
-	}
-	if got := apiSuggestion.Env["DATABASE_DBNAME"]; got != "demo" {
-		t.Fatalf("expected api DATABASE_DBNAME rewrite, got %q", got)
-	}
-	if got := apiSuggestion.Env["DATABASE_URL"]; got != "postgresql://demo:secret-pass@demo-api-postgres:5432/demo" {
-		t.Fatalf("expected api DATABASE_URL managed postgres rewrite, got %q", got)
-	}
+	testkit.Equal(t, apiSuggestion.Env["DB_HOST"], "demo-api-postgres")
+	testkit.Equal(t, apiSuggestion.Env["DATABASE_HOST"], "demo-api-postgres")
+	testkit.Equal(t, apiSuggestion.Env["DATABASE_PORT"], "5432")
+	testkit.Equal(t, apiSuggestion.Env["DATABASE_USER"], "demo")
+	testkit.Equal(t, apiSuggestion.Env["DATABASE_PASSWORD"], "secret-pass")
+	testkit.Equal(t, apiSuggestion.Env["DATABASE_DBNAME"], "demo")
+	testkit.Equal(t, apiSuggestion.Env["DATABASE_URL"], "postgresql://demo:secret-pass@demo-api-postgres:5432/demo")
 	mustNoErr(t, ValidateNoMissingRequiredComposeEnv("api", apiSuggestion.Env))
 }
 

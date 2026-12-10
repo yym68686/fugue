@@ -70,9 +70,7 @@ func TestCursorBodyTransportFailureBacksOffNodeAndPreservesAdmittedProgress(t *t
 			// admitted record, rather than resetting to a new five-minute cursor.
 			now = maxLogTime(cur.NextAttempt, state.NextAttempt).Add(time.Second)
 			recovered, _ := streamBackoffCollector(t, func(r *http.Request) io.Reader {
-				if got := r.URL.Query().Get("sinceTime"); got != at.Format(time.RFC3339Nano) {
-					t.Errorf("recovery skipped progress: sinceTime=%q", got)
-				}
+				testkit.CheckEqual(t, r.URL.Query().Get("sinceTime"), at.Format(time.RFC3339Nano))
 				return strings.NewReader(at.Format(time.RFC3339Nano) + " admitted\n" + at.Add(time.Second).Format(time.RFC3339Nano) + " recovered\n")
 			})
 			c.client = recovered.client

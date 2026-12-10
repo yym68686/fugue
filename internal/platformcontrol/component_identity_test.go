@@ -141,17 +141,13 @@ func TestValidatePlatformConsumerHeartbeatRejectsReplayAndRollback(t *testing.T)
 		wantErr error
 	}{
 		{
-			name: "duplicate sequence",
-			mutate: func(candidate *PlatformConsumerHeartbeatEnvelope) {
-				candidate.Nonce = "nonce-value-0002"
-			},
+			name:    "duplicate sequence",
+			mutate:  func(candidate *PlatformConsumerHeartbeatEnvelope) { candidate.Nonce = "nonce-value-0002" },
 			wantErr: ErrPlatformConsumerHeartbeatReplay,
 		},
 		{
-			name: "duplicate nonce",
-			mutate: func(candidate *PlatformConsumerHeartbeatEnvelope) {
-				candidate.Sequence++
-			},
+			name:    "duplicate nonce",
+			mutate:  func(candidate *PlatformConsumerHeartbeatEnvelope) { candidate.Sequence++ },
 			wantErr: ErrPlatformConsumerHeartbeatReplay,
 		},
 		{
@@ -195,10 +191,8 @@ func TestValidatePlatformConsumerHeartbeatRejectsBadTimeAndEvidence(t *testing.T
 		wantErr error
 	}{
 		{
-			name: "future",
-			mutate: func(candidate *PlatformConsumerHeartbeatEnvelope) {
-				candidate.IssuedAt = now.Add(31 * time.Second)
-			},
+			name:    "future",
+			mutate:  func(candidate *PlatformConsumerHeartbeatEnvelope) { candidate.IssuedAt = now.Add(31 * time.Second) },
 			wantErr: ErrPlatformConsumerHeartbeatFuture,
 		},
 		{
@@ -216,10 +210,8 @@ func TestValidatePlatformConsumerHeartbeatRejectsBadTimeAndEvidence(t *testing.T
 			wantErr: ErrPlatformConsumerHeartbeatEvidence,
 		},
 		{
-			name: "tampered evidence",
-			mutate: func(candidate *PlatformConsumerHeartbeatEnvelope) {
-				candidate.ActualGeneration = "generation-tampered"
-			},
+			name:    "tampered evidence",
+			mutate:  func(candidate *PlatformConsumerHeartbeatEnvelope) { candidate.ActualGeneration = "generation-tampered" },
 			wantErr: ErrPlatformConsumerHeartbeatEvidence,
 		},
 		{

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -65,14 +64,10 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 		}
 	}))
 	defer apiServer.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", apiServer.URL, "--token", "token", "app", "request", "compare", "demo", "/admin"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", apiServer.URL, "--token", "token", "app", "request", "compare", "demo", "/admin")
 	testkit.Requiref(t, !(gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/admin"), "unexpected internal compare request %+v", gotInternalBody)
-	out := stdout.String()
-	for _, want := range []string{"category=public-route-not-forwarding", "summary=the public route returned 404 while the internal service returned 200 OK; the public ingress is not forwarding this path to the app", "evidence=public route " + publicServer.URL + "/admin -> 404 Not Found", "evidence=internal service http://demo.tenant-123.svc.cluster.local:3000/admin -> 200 OK", "related_object=route ref=" + publicServer.URL, "next_action=fugue app domain primary verify demo", "public_route", "status=404 Not Found", "internal_service", "status=200 OK"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "category=public-route-not-forwarding", "summary=the public route returned 404 while the internal service returned 200 OK; the public ingress is not forwarding this path to the app", "evidence=public route "+publicServer.URL+"/admin -> 404 Not Found", "evidence=internal service http://demo.tenant-123.svc.cluster.local:3000/admin -> 200 OK", "related_object=route ref="+publicServer.URL, "next_action=fugue app domain primary verify demo", "public_route", "status=404 Not Found", "internal_service", "status=200 OK")
 }
 
 func TestRunAppRequestCompareBlocksOnMissingEnvPreflight(t *testing.T) {
@@ -100,15 +95,11 @@ func TestRunAppRequestCompareBlocksOnMissingEnvPreflight(t *testing.T) {
 		}
 	}))
 	defer apiServer.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", apiServer.URL, "--token", "token", "app", "request", "compare", "demo", "/install", "--header-from-env", "Authorization=SERVICE_KEY", "--require-env", "PUBLIC_BASE_URL"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "--base-url", apiServer.URL, "--token", "token", "app", "request", "compare", "demo", "/install", "--header-from-env", "Authorization=SERVICE_KEY", "--require-env", "PUBLIC_BASE_URL")
 	testkit.Requiref(t, internalProbeCalls.Load() == 0, "expected no internal probe calls, got %d", internalProbeCalls.Load())
 	testkit.Requiref(t, publicProbeCalls.Load() == 0, "expected no public probe calls, got %d", publicProbeCalls.Load())
-	out := stdout.String()
-	for _, want := range []string{"category=missing-env-prerequisite", "request_header_injection=Authorization<-SERVICE_KEY (resolved)", "env_requirement=PUBLIC_BASE_URL missing used_by=request prerequisite", "env_requirement=SERVICE_KEY present source=binding ref=postgres used_by=header Authorization", "next_action=fugue app env ls demo", "next_action=fugue app env set demo PUBLIC_BASE_URL=<value>", "error=probe skipped because required app env is missing"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "category=missing-env-prerequisite", "request_header_injection=Authorization<-SERVICE_KEY (resolved)", "env_requirement=PUBLIC_BASE_URL missing used_by=request prerequisite", "env_requirement=SERVICE_KEY present source=binding ref=postgres used_by=header Authorization", "next_action=fugue app env ls demo", "next_action=fugue app env set demo PUBLIC_BASE_URL=<value>", "error=probe skipped because required app env is missing")
 }
 
 func containsString(values []string, want string) bool {

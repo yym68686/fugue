@@ -153,9 +153,7 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 			code = codeB
 		}
 		snapshot = storeInventoryEpoch(t, store, group, node, code, 7, 2, now.Add(time.Second))
-		if got := groupInventorySemanticDigest(snapshot); got != digest {
-			t.Fatal("latest envelope changed semantic identity", node, digest, got)
-		}
+		testkit.Equal(t, groupInventorySemanticDigest(snapshot), digest)
 		compiled, err := compiler.Reconcile(ctx, intent, []string{group})
 		testkit.Require(t, !(err != nil || compiled.Succeeded != 1 || compiled.Results[0].BundleGeneration != initial.Results[0].BundleGeneration || compiled.Results[0].LedgerSequence != initial.Results[0].LedgerSequence), "heartbeat order changed immutable route candidate", compiled, err)
 	}

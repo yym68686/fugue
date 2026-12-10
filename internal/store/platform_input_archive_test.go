@@ -115,9 +115,7 @@ const hotCopyTestBudget = 16 << 20
 
 func TestCompilerInputArchiveHotCopyVerifiesThenPrefersLocalBytes(t *testing.T) {
 	for _, codec := range []bool{false, true} {
-		t.Run(map[bool]string{false: "v1", true: "v2"}[codec], func(t *testing.T) {
-			testCompilerInputArchiveHotCopyVerifiesThenPrefersLocalBytes(t, codec)
-		})
+		t.Run(map[bool]string{false: "v1", true: "v2"}[codec], func(t *testing.T) { testCompilerInputArchiveHotCopyVerifiesThenPrefersLocalBytes(t, codec) })
 	}
 }
 

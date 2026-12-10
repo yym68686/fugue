@@ -44,14 +44,10 @@ func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {
 	testkit.Requiref(t, !(persistedApp.Source == nil || persistedApp.Source.Type != model.AppSourceTypeUpload), "expected persisted current build source to remain upload-backed, got %+v", persistedApp.Source)
 	testkit.Requiref(t, !(persistedApp.BuildSource == nil || persistedApp.BuildSource.Type != model.AppSourceTypeUpload), "expected persisted build source to remain upload-backed, got %+v", persistedApp.BuildSource)
 	testkit.Require(t, persistedApp.OriginSource != nil, "expected persisted origin source to be recorded")
-	if got := persistedApp.OriginSource.Type; got != model.AppSourceTypeGitHubPublic {
-		t.Fatalf("expected persisted origin source type %q, got %q", model.AppSourceTypeGitHubPublic, got)
-	}
+	testkit.Equal(t, persistedApp.OriginSource.Type, model.AppSourceTypeGitHubPublic)
 	testkit.Equal(t, persistedApp.OriginSource.RepoURL, "https://github.com/example/demo", "expected persisted origin repo url, got")
 	testkit.Equal(t, persistedApp.OriginSource.RepoBranch, "main", "expected persisted origin branch main, got")
-	if got := persistedApp.OriginSource.BuildStrategy; got != model.AppBuildStrategyDockerfile {
-		t.Fatalf("expected persisted origin build strategy to be preserved, got %q", got)
-	}
+	testkit.Equal(t, persistedApp.OriginSource.BuildStrategy, model.AppBuildStrategyDockerfile)
 	testkit.Equal(t, persistedApp.OriginSource.DockerfilePath, "Dockerfile", "expected persisted origin dockerfile path to be preserved, got")
 	testkit.Equal(t, persistedApp.OriginSource.ComposeService, "gateway", "expected persisted origin compose service to be preserved, got")
 	testkit.Requiref(t, !(len(persistedApp.OriginSource.ComposeDependsOn) != 1 || persistedApp.OriginSource.ComposeDependsOn[0] != "runtime"), "expected persisted origin compose dependencies to be preserved, got %+v", persistedApp.OriginSource.ComposeDependsOn)

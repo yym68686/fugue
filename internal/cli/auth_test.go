@@ -59,9 +59,7 @@ func TestAuthLoginStatusLogoutAndSavedTokenUse(t *testing.T) {
 	stdout, _ := testkit.Must2(runAuthCLI("--base-url", server.URL, "auth", "login", "--token", secret))(t)
 	testkit.Requiref(t, !(!strings.Contains(stdout, "Saved Fugue API key") || strings.Contains(stdout, secret)), "unexpected login output %q", stdout)
 	stdout, _ = testkit.Must2(runAuthCLI("--base-url", server.URL, "auth", "status"))(t)
-	for _, want := range []string{"Status: API key configured", "Active source:", "Token: sha256:"} {
-		testkit.Requiref(t, strings.Contains(stdout, want), "expected status output to contain %q, got %q", want, stdout)
-	}
+	testkit.ContainsAll(t, stdout, "Status: API key configured", "Active source:", "Token: sha256:")
 	testkit.Requiref(t, !strings.Contains(stdout, secret), "status leaked token: %q", stdout)
 	stdout, _ = testkit.Must2(runAuthCLI("--base-url", server.URL, "tenant", "ls"))(t)
 	testkit.Requiref(t, strings.Contains(stdout, "Acme"), "expected tenant output, got %q", stdout)

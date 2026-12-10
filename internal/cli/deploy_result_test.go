@@ -56,9 +56,7 @@ func TestDeployFailureReturnsSafeJSONAndOutputFile(t *testing.T) {
 			testkit.Require(t, !(err == nil || ExitCodeForError(err) == 0), "failed deployment must exit nonzero")
 			testkit.Requiref(t, mutations == 1, "diagnostic retried deployment: %d mutations", mutations)
 			all := stdout.String() + stderr.String() + err.Error()
-			for _, secret := range []string{"node-secret-77", "10.42.99.8", "registry.private", "hunter-secret", "job-secret", "tenant-secret"} {
-				testkit.Requiref(t, !strings.Contains(all, secret), "sensitive output %q", secret)
-			}
+			testkit.NotContainsAny(t, all, "node-secret-77", "10.42.99.8", "registry.private", "hunter-secret", "job-secret", "tenant-secret")
 			mirrored, readErr := os.ReadFile(output)
 			testkit.Require(t, !(readErr != nil || string(mirrored) != stdout.String()), "output file must exactly match stdout")
 			if jsonMode {

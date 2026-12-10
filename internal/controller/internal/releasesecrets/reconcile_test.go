@@ -34,9 +34,7 @@ func TestPreserveProtectsRetainedAndTerminatingWorkloadSecrets(t *testing.T) {
 
 func TestPreserveRejectsIncompleteInventory(t *testing.T) {
 	cluster := Cluster{
-		ListPods: func(context.Context, string) ([]map[string]any, bool, error) {
-			return nil, false, nil
-		},
+		ListPods: func(context.Context, string) ([]map[string]any, bool, error) { return nil, false, nil },
 	}
 	err := Preserve(t.Context(), cluster, nil, "namespace", model.App{}, nil, []string{"possible-orphan"}, []string{"owner=app"}, nil, nil, map[string]struct{}{})
 	testkit.Require(t, err != nil, "incomplete Pod inventory authorized pruning")

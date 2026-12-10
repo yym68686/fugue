@@ -60,9 +60,7 @@ func TestOrphanPostgresHibernateGraceRequiresCurrentTimedZeroProof(t *testing.T)
 			copy := managed
 			copy.Status.Conditions = append([]runtime.ManagedAppCondition(nil), managed.Status.Conditions...)
 			test.change(&copy)
-			if got := orphanPostgresHibernateGraceElapsed(copy, s.now()); got != test.want {
-				t.Fatalf("got %v, want %v", got, test.want)
-			}
+			testkit.Equal(t, orphanPostgresHibernateGraceElapsed(copy, s.now()), test.want)
 		})
 	}
 }

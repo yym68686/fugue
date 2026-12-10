@@ -137,9 +137,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		return
 	}
 	if withAlias && len(checks) == 0 {
-		t.Run("compile four paths across another publication", func(t *testing.T) {
-			testHostSuccessorInterleaving(t, r, next, src, nil)
-		})
+		t.Run("compile four paths across another publication", func(t *testing.T) { testHostSuccessorInterleaving(t, r, next, src, nil) })
 	}
 	testHostedSuccessorWire(t, pr, intermediate.RouteArtifact, capture.Desired.RouteArtifact, proposal)
 	for _, check := range checks {

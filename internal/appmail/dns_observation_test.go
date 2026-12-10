@@ -25,9 +25,7 @@ func TestAppMailDNSMatchesExactRecordsAndRejectsConflictingPolicies(t *testing.T
 		{"TXT", []string{"v=DKIM1; p=CaseSensitive"}, []string{"v=DKIM1; p=casesensitive"}, false},
 		{"MX", []string{"10 mx.example.test."}, nil, false},
 	} {
-		if got := DNSMatches(tc.kind, tc.want, tc.got); got != tc.match {
-			t.Fatalf("%+v: %v", tc, got)
-		}
+		testkit.Equal(t, DNSMatches(tc.kind, tc.want, tc.got), tc.match)
 	}
 }
 

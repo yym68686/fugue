@@ -14,9 +14,7 @@ func TestApplicationImageReleaseSourceOwnership(t *testing.T) {
 	for _, path := range []string{"internal/appimages/remote_registry.go", "internal/appimages/usage_snapshots.go", "internal/appimages/distributed_evidence.go"} {
 		var got []string
 		for _, component := range registry.Components {
-			if slices.ContainsFunc(component.SourceRoots, func(root string) bool {
-				return pathMatchesRoot(path, root)
-			}) {
+			if slices.ContainsFunc(component.SourceRoots, func(root string) bool { return pathMatchesRoot(path, root) }) {
 				got = append(got, component.ID)
 			}
 		}

@@ -159,9 +159,7 @@ func TestStaticEdgeAppRoutesPreserveBaselineAndBindAppService(t *testing.T) {
 	paths := matcher["path"].([]any)
 	testkit.Requiref(t, !(len(paths) != 2 || paths[0] != "/api" || paths[1] != "/api/*"), "unexpected path match: %#v", paths)
 	handler := route["handle"].([]any)[0].(map[string]any)
-	if got := handler["upstreams"].([]any)[0].(map[string]any)["dial"]; got != "app-123.namespace.svc.cluster.local:8080" {
-		t.Fatalf("unexpected origin upstream %v", got)
-	}
+	testkit.Equal(t, handler["upstreams"].([]any)[0].(map[string]any)["dial"], "app-123.namespace.svc.cluster.local:8080")
 	setHost := handler["headers"].(map[string]any)["request"].(map[string]any)["set"].(map[string]any)["Host"].([]any)
 	testkit.Requiref(t, !(len(setHost) != 1 || setHost[0] != "{http.request.header.X-Forwarded-Host}"), "origin must restore the original public Host: %#v", setHost)
 }

@@ -196,9 +196,7 @@ func TestRevisionAppliedFieldsPreservesEmptyListMembership(t *testing.T) {
 		{"reordered members", []any{"b", "a"}, []any{"a", "b"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := revisionAppliedFieldsMatch("spec.template.spec.volumes", tc.actual, tc.desired); got != tc.want {
-				t.Fatalf("match = %v, want %v", got, tc.want)
-			}
+			testkit.Equal(t, revisionAppliedFieldsMatch("spec.template.spec.volumes", tc.actual, tc.desired), tc.want)
 		})
 	}
 }
@@ -216,9 +214,7 @@ func TestRevisionIdentityEmptyLiteralEnvironmentDefault(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := revisionAppliedFieldsMatch("spec.template.spec.containers.env", tc.actual, tc.desired); got != tc.match {
-				t.Fatalf("identity match=%t want %t", got, tc.match)
-			}
+			testkit.Equal(t, revisionAppliedFieldsMatch("spec.template.spec.containers.env", tc.actual, tc.desired), tc.match)
 		})
 	}
 	testkit.Require(t, !revisionAppliedFieldsMatch("spec.template.metadata.annotations", map[string]any{}, map[string]any{"arbitrary": ""}), "empty default allowance escaped EnvVar scope")

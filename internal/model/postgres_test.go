@@ -17,9 +17,7 @@ func TestDefaultManagedPostgresUser(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := DefaultManagedPostgresUser(tc.appName); got != tc.want {
-				t.Fatalf("expected %q, got %q", tc.want, got)
-			}
+			testkit.Equal(t, DefaultManagedPostgresUser(tc.appName), tc.want)
 		})
 	}
 }
@@ -48,9 +46,7 @@ func TestNormalizeManagedPostgresImage(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := NormalizeManagedPostgresImage(tc.image); got != tc.want {
-				t.Fatalf("expected %q, got %q", tc.want, got)
-			}
+			testkit.Equal(t, NormalizeManagedPostgresImage(tc.image), tc.want)
 		})
 	}
 }
@@ -68,10 +64,6 @@ func TestManagedPostgresRuntimeResourcesFallsBackToBootstrap(t *testing.T) {
 	t.Parallel()
 	bootstrap := ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512}
 	runtimeTarget := ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768}
-	if got := ManagedPostgresRuntimeResources(AppPostgresSpec{Resources: &bootstrap}); got != bootstrap {
-		t.Fatalf("expected bootstrap fallback, got %+v", got)
-	}
-	if got := ManagedPostgresRuntimeResources(AppPostgresSpec{Resources: &bootstrap, RuntimeResources: &runtimeTarget}); got != runtimeTarget {
-		t.Fatalf("expected runtime target, got %+v", got)
-	}
+	testkit.Equal(t, ManagedPostgresRuntimeResources(AppPostgresSpec{Resources: &bootstrap}), bootstrap)
+	testkit.Equal(t, ManagedPostgresRuntimeResources(AppPostgresSpec{Resources: &bootstrap, RuntimeResources: &runtimeTarget}), runtimeTarget)
 }

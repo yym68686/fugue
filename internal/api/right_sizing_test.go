@@ -86,9 +86,7 @@ func TestAutoRightSizingQueuesSafeDownscaleWithoutPostgres(t *testing.T) {
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recommendation, op, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(alreadyCurrent || op == nil || op.DesiredSpec == nil), "expected auto right-sizing to queue safe downscale, already_current=%v op=%+v", alreadyCurrent, op)
-	if got := op.RequestedByID; got != rightSizingAutoDownscaleRequestedByID {
-		t.Fatalf("expected downscale requester %q, got %q", rightSizingAutoDownscaleRequestedByID, got)
-	}
+	testkit.Equal(t, op.RequestedByID, rightSizingAutoDownscaleRequestedByID)
 	resources := op.DesiredSpec.Resources
 	testkit.Require(t, resources != nil, "expected desired app resources")
 	testkit.Requiref(t, !(op.Type != model.OperationTypeAppMemoryResize || resources.CPUMilliCores != 500 || resources.MemoryMebibytes != 384 || resources.MemoryLimitMebibytes != 1024), "expected memory-first request-only downscale below creation default, got %+v", resources)
@@ -184,9 +182,7 @@ func TestAutoRightSizingQueuesMaterialAppIncreaseWithoutPostgres(t *testing.T) {
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	_, op, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(alreadyCurrent || op == nil || op.DesiredSpec == nil), "expected material app increase to queue deploy, already_current=%v op=%+v", alreadyCurrent, op)
-	if got := op.RequestedByID; got != rightSizingAutoApplyRequestedByID {
-		t.Fatalf("expected auto right-sizing requester %q, got %q", rightSizingAutoApplyRequestedByID, got)
-	}
+	testkit.Equal(t, op.RequestedByID, rightSizingAutoApplyRequestedByID)
 	if op.DesiredSpec.Postgres != nil {
 		t.Fatalf("auto right-sizing must not mutate postgres resources, got %+v", op.DesiredSpec.Postgres)
 	}
@@ -222,9 +218,7 @@ func TestAutoRightSizingAdmissionAllowsSharedRWX(t *testing.T) {
 func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.T) {
 	server := &Server{
 		clusterNodeInventoryCache: newClusterInventory(time.Minute, nil),
-		newClusterNodeClient: func() (*clusterNodeClient, error) {
-			return nil, errors.New("cached inventory should be used")
-		},
+		newClusterNodeClient:      func() (*clusterNodeClient, error) { return nil, errors.New("cached inventory should be used") },
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(800), int64(512*1024*1024)
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}}}})
@@ -236,9 +230,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.
 func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
 	server := &Server{
 		clusterNodeInventoryCache: newClusterInventory(time.Minute, nil),
-		newClusterNodeClient: func() (*clusterNodeClient, error) {
-			return nil, errors.New("cached inventory should be used")
-		},
+		newClusterNodeClient:      func() (*clusterNodeClient, error) { return nil, errors.New("cached inventory should be used") },
 	}
 	allocatableCPU, usedCPU, schedulableCPU, freeMemory := int64(1000), int64(100), int64(0), int64(512*1024*1024)
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU, SchedulableFreeMilliCores: &schedulableCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}}}})
@@ -250,9 +242,7 @@ func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
 func TestAutoRightSizingAdmissionBlocksInsufficientMemory(t *testing.T) {
 	server := &Server{
 		clusterNodeInventoryCache: newClusterInventory(time.Minute, nil),
-		newClusterNodeClient: func() (*clusterNodeClient, error) {
-			return nil, errors.New("cached inventory should be used")
-		},
+		newClusterNodeClient:      func() (*clusterNodeClient, error) { return nil, errors.New("cached inventory should be used") },
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(100), int64(128*1024*1024)
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}}}})

@@ -149,9 +149,7 @@ func TestReleaseEndpointReadinessValidatesPodOwnershipAndCoverage(t *testing.T) 
 					testkit.Requiref(t, !(proof.Ready || fact.Status == model.EdgeRouteStatusActive || proof.Reason == ""), "unsafe endpoints accepted: %+v", proof)
 					field := map[string]string{"foreign Deployment": "deployment_uid", "old Pod release key": "pod_release_key", "old ReplicaSet release key": "replica_set_release_key"}[name]
 					if field != "" {
-						for _, expected := range []string{"field=" + field, "expected=", "observed=", "pod_rv=pod-rv-17", "replica_set_rv=rs-rv-23", "deployment_rv=deployment-rv-31"} {
-							testkit.Requiref(t, strings.Contains(proof.Reason, expected), "missing bounded identity diagnostic %q: %s", expected, proof.Reason)
-						}
+						testkit.ContainsAll(t, proof.Reason, "field="+field, "expected=", "observed=", "pod_rv=pod-rv-17", "replica_set_rv=rs-rv-23", "deployment_rv=deployment-rv-31")
 					}
 					return
 				}

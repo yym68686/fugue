@@ -55,9 +55,7 @@ func TestImageTargetReplicaCountTreatsLegacyTwoAsDefaultOne(t *testing.T) {
 func TestImageReplicaLeaseTTLUsesInventoryEvidenceHorizon(t *testing.T) {
 	t.Parallel()
 	svc := &Service{Config: config.ControllerConfig{ImageStoreReplicaLeaseTTL: 30 * time.Minute, ImageCacheInventoryTTL: 2 * time.Hour}}
-	if got := svc.imageReplicaLeaseTTL(); got != 2*time.Hour {
-		t.Fatalf("replica lease TTL = %s, want inventory evidence horizon 2h", got)
-	}
+	testkit.Equal(t, svc.imageReplicaLeaseTTL(), 2*time.Hour)
 }
 
 func TestCancelObsoletePendingNodeImageUpdateTasksSkipsEdgeBacklog(t *testing.T) {

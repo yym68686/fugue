@@ -58,9 +58,7 @@ func TestExportObservationsClassifyWithoutChangingResultsOrInputs(t *testing.T) 
 				testkit.Require(t, !(received != ctx || &receivedEvents[0] != &events[0]), "observation changed the context or batch identity")
 				return tc.err
 			}}
-			if got := p.exportObservations.export(ctx, exporter, events, 2); got != tc.err {
-				t.Fatal("observation changed the returned error")
-			}
+			testkit.Equal(t, p.exportObservations.export(ctx, exporter, events, 2), tc.err)
 			row := exportObservationRows(t, p)["other"]
 			testkit.Require(t, !(row.Started != 1 || row.Completed != 1 || row.Retries != 1 || row.Inflight != 0 || row.AttemptEvents != 1 || row.LastStartedAt == nil || row.LastFinishedAt == nil || row.LastFinishedAt.Before(*row.LastStartedAt) || row.TotalNanos != row.MaxNanos), "incorrect attempt counters", row)
 			outcomes := map[string]uint64{"success": row.Success, "failed": row.Failed, "deadline": row.Deadline, "canceled": row.Canceled, "timeout": row.Timeout}
@@ -74,9 +72,7 @@ func TestExportObservationsClassifyWithoutChangingResultsOrInputs(t *testing.T) 
 		})
 	}
 	var disabled *exportObservations
-	if got := disabled.export(t.Context(), exportObservationTestExporter{run: func(context.Context, []Event) error { return privateErr }}, nil, 1); got != privateErr {
-		t.Fatal("nil observations changed export result")
-	}
+	testkit.Equal(t, disabled.export(t.Context(), exportObservationTestExporter{run: func(context.Context, []Event) error { return privateErr }}, nil, 1), privateErr)
 }
 
 func TestExportObservationsExposeInflightAndRespectSnapshotCancellation(t *testing.T) {

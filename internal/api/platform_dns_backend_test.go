@@ -244,9 +244,7 @@ func TestScopedDNSHeartbeatRequiresCurrentPodAuthorityAndPublicSelection(t *test
 			}
 			s := &Server{}
 			f.install(t, s)
-			if status := s.validateDNSHeartbeatBackend(context.Background(), f.claims, h); status != tc.status {
-				t.Fatalf("want %d got %d", tc.status, status)
-			}
+			testkit.Equal(t, s.validateDNSHeartbeatBackend(context.Background(), f.claims, h), tc.status)
 		})
 	}
 }
@@ -349,9 +347,7 @@ func TestDNSHeartbeatPublicBackendBinding(t *testing.T) {
 			}
 			s := &Server{}
 			f.install(t, s)
-			if status := s.validateDNSHeartbeatBackend(context.Background(), f.claims, h); status != tc.status {
-				t.Fatalf("want %d got %d", tc.status, status)
-			}
+			testkit.Equal(t, s.validateDNSHeartbeatBackend(context.Background(), f.claims, h), tc.status)
 		})
 	}
 }

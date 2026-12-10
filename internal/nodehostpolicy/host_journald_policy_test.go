@@ -16,9 +16,7 @@ func TestHostJournaldPolicyShellLibraryAppliesIdempotently(t *testing.T) {
 	testkit.NoErrf(t, err, "first reconcile failed: %v\n%s", err, out)
 	testkit.Requiref(t, !(!strings.Contains(out, "state=applied") || !strings.Contains(out, "changed=true")), "unexpected first result: %s", out)
 	wantPolicy := "# Managed by Fugue. Local edits will be replaced.\n[Journal]\nMaxRetentionSec=30day\nSystemMaxUse=1G\n"
-	if got := mustReadHostJournaldTestFile(t, fixture.policyFile); got != wantPolicy {
-		t.Fatalf("unexpected policy:\n%s", got)
-	}
+	testkit.Equal(t, mustReadHostJournaldTestFile(t, fixture.policyFile), wantPolicy)
 	out, err = fixture.run(nil)
 	testkit.NoErrf(t, err, "second reconcile failed: %v\n%s", err, out)
 	testkit.Requiref(t, !(!strings.Contains(out, "state=applied") || !strings.Contains(out, "changed=false")), "unexpected second result: %s", out)
@@ -38,9 +36,7 @@ func TestHostJournaldPolicyShellLibraryDryRunDoesNotMutate(t *testing.T) {
 		t.Fatalf("dry-run unexpectedly created policy file: %v", err)
 	}
 	calls := mustReadHostJournaldTestFile(t, fixture.callsFile)
-	for _, forbidden := range []string{"systemctl restart", "journalctl --rotate", "journalctl --vacuum"} {
-		testkit.Requiref(t, !strings.Contains(calls, forbidden), "dry-run executed %q:\n%s", forbidden, calls)
-	}
+	testkit.NotContainsAny(t, calls, "systemctl restart", "journalctl --rotate", "journalctl --vacuum")
 }
 
 func TestHostJournaldPolicyShellLibraryRejectsInvalidIntent(t *testing.T) {
@@ -63,9 +59,7 @@ func TestHostJournaldPolicyShellLibraryRollsBackRestartFailure(t *testing.T) {
 	out, err := fixture.run(map[string]string{"FUGUE_TEST_FAIL_RESTART": "true"})
 	testkit.Requiref(t, err != nil, "expected restart failure: %s", out)
 	testkit.Requiref(t, strings.Contains(out, "state=rolled-back"), "unexpected restart failure result: %s", out)
-	if got := mustReadHostJournaldTestFile(t, fixture.policyFile); got != oldPolicy {
-		t.Fatalf("previous policy was not restored:\n%s", got)
-	}
+	testkit.Equal(t, mustReadHostJournaldTestFile(t, fixture.policyFile), oldPolicy)
 }
 
 func TestHostJournaldPolicyShellLibraryRollsBackIneffectivePolicy(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/testkit"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -44,9 +43,7 @@ func TestDatabaseFailureSurvivesLostStartAndSuccessfulChurn(t *testing.T) {
 	f := rows[0]
 	testkit.Require(t, !(f.ID != fact.ID || f.BackendPID != 7 || f.Connection != 19 || !f.ConnectionFirstObserved.Equal(first) || f.Operation != DatabaseOperationFromContext(ctx) || f.Fingerprint != SQLFingerprint("SELECT private_sql($1)") || f.SQLState != "55P03" || f.Class != "database" || !f.Failed || f.Finished == nil), "original query identity or typed failure lost", f)
 	raw, _ := json.Marshal(v)
-	for _, secret := range []string{"private_sql", "private-payload", "private wrapper", "private database message"} {
-		testkit.Require(t, !strings.Contains(string(raw), secret), "database receipt retained private input")
-	}
+	testkit.NotContainsAny(t, string(raw), "private_sql", "private-payload", "private wrapper", "private database message")
 	for range databaseFailureLimit + 1 {
 		r.FinishQuery(r.StartQuery(context.Background(), 1, 1, first, "SELECT 1", nil), context.DeadlineExceeded)
 	}

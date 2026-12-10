@@ -20,9 +20,7 @@ import (
 func TestInvalidLogRecordKeepsActualReadWithoutPayloadOrCursorChanges(t *testing.T) {
 	for _, trial := range []struct{ line, class, gapReason string }{{"unable to retrieve container logs for containerd://private-runtime", "runtime_log_unavailable_message", "runtime_log_unavailable"}, {"private-record", "timestamp_missing", "invalid_log_record"}, {"private-time private-payload", "timestamp_invalid", "invalid_log_record"}, {"0001-01-01T00:00:00Z private-payload", "timestamp_zero", "invalid_log_record"}, {"", "timestamp_missing", "invalid_log_record"}} {
 		t.Run(trial.class+fmt.Sprint(len(trial.line)), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprintln(w, trial.line)
-			}))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, trial.line) }))
 			defer server.Close()
 			client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL}))(t)
 			p := NewPipeline(Config{Enabled: true, QueueSize: 32}, nil)

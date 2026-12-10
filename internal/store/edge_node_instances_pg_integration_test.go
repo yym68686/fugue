@@ -186,9 +186,7 @@ func TestEdgeInstanceFencingPostgresParity(t *testing.T) {
 	groupID := "edge-group-" + suffix
 	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})), "create postgres edge control identity")
 	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthHealthy, Healthy: true})), "phase0 legacy heartbeat must remain compatible")
-	t.Cleanup(func() {
-		resetPostgresEdgeActivationTestState(t, s, groupID)
-	})
+	t.Cleanup(func() { resetPostgresEdgeActivationTestState(t, s, groupID) })
 	activation, _ := s.GetEdgeActivationState()
 	activation = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseShadow, nil, nil, "")
 	instance := healthyEdgeTestInstance(edgeID, groupID, model.EdgeSlotB, "pod-b", "release-b")
@@ -220,9 +218,7 @@ func TestEdgeInstanceFencingPostgresConcurrentReplicaWrites(t *testing.T) {
 	edgeID := "edge-" + suffix
 	groupID := "edge-group-" + suffix
 	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})), "create postgres edge control identity")
-	t.Cleanup(func() {
-		resetPostgresEdgeActivationTestState(t, s, groupID)
-	})
+	t.Cleanup(func() { resetPostgresEdgeActivationTestState(t, s, groupID) })
 	activation, _ := s.GetEdgeActivationState()
 	activation = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseShadow, nil, nil, "")
 	var wg sync.WaitGroup

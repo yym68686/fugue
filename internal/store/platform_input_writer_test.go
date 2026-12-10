@@ -62,9 +62,7 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest), "existing input")
 	}
-	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-		settings.Codec.Policy.Enabled = false
-	})
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Codec.Policy.Enabled = false })
 	got, err := s.GetPlatformCompilerInput(digest)
 	mustNoErr(t, err)
 	actual, _ := platformconfig.RuntimeSnapshotDigest(got)

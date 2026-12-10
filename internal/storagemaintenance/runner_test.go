@@ -32,10 +32,8 @@ func TestRunnerLimitsClaimsAndSchedulesToOwnedJobs(t *testing.T) {
 			db := &laneFixture{jobs: map[string]model.StorageMaintenanceJob{"backup-cleanup": {ID: "backup-cleanup", Kind: "backup-cleanup", Status: "queued"}, "data-gc": {ID: "data-gc", Kind: "data-gc", Status: "queued"}}}
 			var completed []string
 			runner := Runner{
-				Store: db,
-				WithExecution: func(_ context.Context, run func(bool) error) error {
-					return run(tc.includeBackup)
-				},
+				Store:         db,
+				WithExecution: func(_ context.Context, run func(bool) error) error { return run(tc.includeBackup) },
 				RunJob: func(_ context.Context, job model.StorageMaintenanceJob) (map[string]any, error) {
 					completed = append(completed, job.Kind)
 					return nil, nil

@@ -17,9 +17,7 @@ func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {
 		component string
 		trustFile string
 	}{{"edge-worker-us-primary-prewarm", "authority-trust-r2.json"}, {"edge-worker-de-overlap-prewarm", "authority-trust.json"}} {
-		t.Run(tc.component, func(t *testing.T) {
-			assertBoundedProductionPhysicalPrewarm(t, tc.component, tc.trustFile)
-		})
+		t.Run(tc.component, func(t *testing.T) { assertBoundedProductionPhysicalPrewarm(t, tc.component, tc.trustFile) })
 	}
 }
 
@@ -77,9 +75,7 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 	testkit.Require(t, len(boot) == 0, "missing DNS-independent TLS bootstrap")
 	hosts, err := prewarmconfig.Parse(j.Spec.Template.Annotations[prewarmconfig.Annotation])
 	testkit.Require(t, !(err != nil || len(c.Args) != 1 || strings.Contains(c.Args[0], "FUGUE_EDGE_PRIVATE_PREWARM_HOSTS")), "targets must be typed data, not command input", err)
-	for _, h := range hosts {
-		testkit.Require(t, !strings.Contains(c.Args[0], h), "executable contains a hostname")
-	}
+	testkit.NotContainsAny(t, c.Args[0], hosts...)
 	projected := false
 	for _, env := range c.Env {
 		if env.Name == "FUGUE_EDGE_PRIVATE_PREWARM_HOSTS" && env.ValueFrom != nil && env.ValueFrom.FieldRef != nil && env.ValueFrom.FieldRef.FieldPath == "metadata.annotations['"+prewarmconfig.Annotation+"']" {

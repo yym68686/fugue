@@ -80,9 +80,7 @@ func TestDNSDelegationPreflightPassesWithTwoHealthyNodes(t *testing.T) {
 	server.dnsDelegationProbe = func(_ context.Context, node model.DNSNode, _, _ string) dnsDelegationProbeResult {
 		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{node.PublicIPv4}}
 	}
-	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) {
-		return []string{"current-parent.example"}, nil
-	}
+	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) { return []string{"current-parent.example"}, nil }
 	seedVerifiedDNSDelegationFixture(t, server, "fugue.pro")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
@@ -110,9 +108,7 @@ func TestDNSDelegationPreflightUsesPhysicalNodeIDForExtraZoneNodes(t *testing.T)
 	server.dnsDelegationProbe = func(_ context.Context, node model.DNSNode, _, _ string) dnsDelegationProbeResult {
 		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{node.PublicIPv4}}
 	}
-	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) {
-		return []string{"current-parent.example"}, nil
-	}
+	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) { return []string{"current-parent.example"}, nil }
 	seedVerifiedDNSDelegationFixture(t, server, "oaix.cc")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight?zone=oaix.cc", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
@@ -141,9 +137,7 @@ func TestDNSDelegationPreflightAllowsServingDegradedStaleCache(t *testing.T) {
 	server.dnsDelegationProbe = func(_ context.Context, node model.DNSNode, _, _ string) dnsDelegationProbeResult {
 		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{node.PublicIPv4}}
 	}
-	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) {
-		return []string{"current-parent.example"}, nil
-	}
+	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) { return []string{"current-parent.example"}, nil }
 	seedVerifiedDNSDelegationFixture(t, server, "fugue.pro")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
@@ -174,12 +168,8 @@ func TestDNSDelegationPlanUsesPublicNameserversWithoutVanityGlue(t *testing.T) {
 	plan := buildDNSDelegationPlan("oaix.cc", []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-eu-1", Pass: true, PublicIP: "203.0.113.20"}, {DNSNodeID: "dns-us-1", Pass: true, PublicIP: "203.0.113.10"}}, []string{"current-parent.example"}, hint)
 	testkit.Requiref(t, len(plan.PlannedARecords) == 0, "expected no child-zone glue for public nameservers outside oaix.cc, got %+v", plan.PlannedARecords)
 	testkit.Requiref(t, len(plan.PlannedNSRecords) == 2, "expected two planned NS records, got %+v", plan)
-	if got := plan.PlannedNSRecords[0].Values[0]; got != "ns1.dns.fugue.pro" {
-		t.Fatalf("expected first planned NS to use public ns1, got %q", got)
-	}
-	if got := plan.PlannedNSRecords[1].Values[0]; got != "ns2.dns.fugue.pro" {
-		t.Fatalf("expected second planned NS to use public ns2, got %q", got)
-	}
+	testkit.Equal(t, plan.PlannedNSRecords[0].Values[0], "ns1.dns.fugue.pro")
+	testkit.Equal(t, plan.PlannedNSRecords[1].Values[0], "ns2.dns.fugue.pro")
 	for _, record := range plan.RollbackDeleteRecords {
 		testkit.Requiref(t, !(record.Type == "A" && strings.HasSuffix(record.Name, ".oaix.cc")), "expected rollback not to include vanity child-zone glue, got %+v", plan.RollbackDeleteRecords)
 	}
@@ -203,9 +193,7 @@ func TestDNSDelegationPreflightFailsWhenSameEdgeGroupReportsDifferentBundleVersi
 	server.dnsDelegationProbe = func(_ context.Context, node model.DNSNode, _, _ string) dnsDelegationProbeResult {
 		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{node.PublicIPv4}}
 	}
-	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) {
-		return []string{"current-parent.example"}, nil
-	}
+	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) { return []string{"current-parent.example"}, nil }
 	seedVerifiedDNSDelegationFixture(t, server, "fugue.pro")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse

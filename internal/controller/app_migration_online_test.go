@@ -20,9 +20,7 @@ func TestManagedClusterRuntimeForOnlineMigration(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := managedClusterRuntimeForOnlineMigration(test.runtime); got != test.want {
-				t.Fatalf("managedClusterRuntimeForOnlineMigration(%+v) = %v, want %v", test.runtime, got, test.want)
-			}
+			testkit.Equal(t, managedClusterRuntimeForOnlineMigration(test.runtime), test.want)
 		})
 	}
 }

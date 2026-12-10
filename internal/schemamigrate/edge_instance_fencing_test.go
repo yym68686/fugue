@@ -30,9 +30,7 @@ func (argument jsonArgument) Match(value driver.Value) bool {
 }
 
 func TestLegacyInstanceUIDIsStableAndScoped(t *testing.T) {
-	if got, want := legacyInstanceUID(" EDGE-US-1 "), "legacy-ea2a7ddce9bff1ccacb262b8"; got != want {
-		t.Fatalf("legacy instance uid = %q, want %q", got, want)
-	}
+	testkit.Equal(t, legacyInstanceUID(" EDGE-US-1 "), "legacy-ea2a7ddce9bff1ccacb262b8")
 	testkit.Require(t, legacyInstanceUID("edge-us-1") == legacyInstanceUID(" EDGE-US-1 "), "legacy instance uid must normalize edge identity")
 }
 

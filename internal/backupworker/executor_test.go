@@ -31,9 +31,7 @@ func TestKeepBackupRunLeaseGivesUpBeforeRecoveryOnDatabaseOutage(t *testing.T) {
 func TestExecutorReusesCompletedLonghornArtifact(t *testing.T) {
 	backup := model.BackupArtifact{ID: "completed-artifact", SizeBytes: 12}
 	executor := Executor{
-		LonghornResultForClaim: func(context.Context, model.BackupRun) (model.BackupArtifact, error) {
-			return backup, nil
-		},
+		LonghornResultForClaim: func(context.Context, model.BackupRun) (model.BackupArtifact, error) { return backup, nil },
 		Check: func(model.BackupRun) error {
 			t.Fatal("revalidated after the remote backup was already committed")
 			return nil

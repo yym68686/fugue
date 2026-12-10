@@ -39,9 +39,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	exec("DELETE FROM public.fugue_meta WHERE key IN ($1, $2)", "automation-shadow/owner/v1", observationcontract.ObservationCheckpointKey("automation-shadow-cursor/v1"))
 	role := pgx.Identifier{fmt.Sprintf("fugue_shadow_cursor_%d", os.Getpid())}.Sanitize()
 	exec("CREATE ROLE " + role)
-	defer func() {
-		exec("DROP OWNED BY " + role + "; DROP ROLE " + role)
-	}()
+	defer func() { exec("DROP OWNED BY " + role + "; DROP ROLE " + role) }()
 	db, err := sql.Open("pgx", dsn+"&role="+role[1:len(role)-1])
 	testkit.NoErr(t, err)
 	defer db.Close()

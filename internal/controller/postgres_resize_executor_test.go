@@ -39,9 +39,7 @@ func TestExecuteManagedPostgresResizeStagesConvergesMixedDirectionsInSafeOrder(t
 	gates := config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestUpscaleEnabled: true, MemoryRequestDownscaleEnabled: true, CPULimitUpscaleEnabled: true, MemoryLimitDownscaleEnabled: true}
 	final := testkit.Must(executeManagedPostgresResizeStages(context.Background(), target, gates, 5*time.Second, time.Millisecond, fixture.hooks()))(t)
 	wantStages := "limit_upscale,request_upscale,request_downscale,limit_downscale"
-	if got := strings.Join(fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying), ","); got != wantStages {
-		t.Fatalf("applied stages = %q, want %q", got, wantStages)
-	}
+	testkit.Equal(t, strings.Join(fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying), ","), wantStages)
 	testkit.Requiref(t, !(fixture.patchCalls != 4 || fixture.probeCalls != 5), "mixed-direction calls: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
 	testkit.Requiref(t, !(final.Observation.Generation != fixture.initialGeneration+4 || final.Observation.RestartCount != fixture.initialRestartCount), "unexpected terminal identity: generation=%d restart=%d", final.Observation.Generation, final.Observation.RestartCount)
 	if final.Observation.ActualResources == nil ||

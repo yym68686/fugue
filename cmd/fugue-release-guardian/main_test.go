@@ -32,9 +32,7 @@ func TestHistoricalArtifactEventsDoNotRequeueRuntimeReconciliation(t *testing.T)
 		{"fugue-current-authority-edge-pool-a", "fugue-release-guardian", false},
 	} {
 		object := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: fixture.name, Labels: map[string]string{"app.kubernetes.io/managed-by": fixture.manager}}}
-		if got := isHistoricalArtifactEvent(object); got != fixture.want {
-			t.Fatalf("name=%s manager=%s got=%t want=%t", fixture.name, fixture.manager, got, fixture.want)
-		}
+		testkit.Equal(t, isHistoricalArtifactEvent(object), fixture.want)
 	}
 }
 

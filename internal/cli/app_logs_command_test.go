@@ -48,10 +48,7 @@ func TestRunAppRuntimeLogsGrepFiltersFollowOutput(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "runtime", "demo", "--follow", "--grep", "sample-api"}, &stdout, &stderr))
-	out := stdout.String()
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "runtime", "demo", "--follow", "--grep", "sample-api")
 	testkit.Requiref(t, strings.Contains(out, "sample-api"), "expected grep output to include matching line, got %q", out)
 	testkit.Requiref(t, !strings.Contains(out, "uvicorn"), "expected grep output to omit non-matching line, got %q", out)
 }
@@ -90,10 +87,7 @@ func TestRunAppRuntimeLogsGrepUsesStreamingSnapshot(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "runtime", "demo", "--tail", "5000", "--grep", "trace_span"}, &stdout, &stderr))
-	out := stdout.String()
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "runtime", "demo", "--tail", "5000", "--grep", "trace_span")
 	testkit.Requiref(t, strings.Contains(out, "trace_span request_id=abc"), "expected grep output to include matching line, got %q", out)
 	testkit.Requiref(t, !strings.Contains(out, "uvicorn"), "expected grep output to omit non-matching line, got %q", out)
 }
@@ -113,11 +107,9 @@ func TestRunAppRuntimeLogsFollowHandlesLargeSSELogEvent(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "runtime", "demo", "--follow", "--grep", "large-sentinel"}, &stdout, &stderr))
-	testkit.Requiref(t, strings.Contains(stdout.String(), "large-sentinel"), "expected large log event to be printed")
-	testkit.Requiref(t, !strings.Contains(stderr.String(), "token too long"), "did not expect scanner warning, got stderr=%q", stderr.String())
+	stdoutStr, stderrStr := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "runtime", "demo", "--follow", "--grep", "large-sentinel")
+	testkit.Requiref(t, strings.Contains(stdoutStr, "large-sentinel"), "expected large log event to be printed")
+	testkit.Requiref(t, !strings.Contains(stderrStr, "token too long"), "did not expect scanner warning, got stderr=%q", stderrStr)
 }
 
 func TestRunAppRuntimeLogsFollowReconnectsWithCursor(t *testing.T) {
@@ -129,23 +121,17 @@ func TestRunAppRuntimeLogsFollowReconnectsWithCursor(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-20T00:00:00Z","updated_at":"2026-04-20T00:00:00Z"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/runtime-logs/stream":
-			if got := r.URL.Query().Get("follow"); got != "true" {
-				t.Errorf("expected follow=true, got %q", got)
-			}
+			testkit.CheckEqual(t, r.URL.Query().Get("follow"), "true")
 			w.Header().Set("Content-Type", "text/event-stream")
 			switch req := streamRequests.Add(1); req {
 			case 1:
-				if got := r.Header.Get("Last-Event-ID"); got != "" {
-					t.Errorf("expected first request without Last-Event-ID, got %q", got)
-				}
+				testkit.CheckEqual(t, r.Header.Get("Last-Event-ID"), "")
 				_, _ = fmt.Fprint(w, strings.Join([]string{"retry: 1", "", "id: c0", "event: ready", `data: {"cursor":"c0","stream":"runtime","follow":true,"component":"app","namespace":"tenant-123","selector":"app=demo","container":"app"}`, "", "id: c1", "event: log", `data: {"cursor":"c1","source":{"stream":"runtime","namespace":"tenant-123","component":"app","pod":"demo-abc","container":"app"},"timestamp":"2026-04-20T00:00:00Z","line":"first sample-api line"}`, ""}, "\n"))
 				if flusher, ok := w.(http.Flusher); ok {
 					flusher.Flush()
 				}
 			case 2:
-				if got := r.Header.Get("Last-Event-ID"); got != "c1" {
-					t.Errorf("expected resume cursor c1, got %q", got)
-				}
+				testkit.CheckEqual(t, r.Header.Get("Last-Event-ID"), "c1")
 				sawResume.Store(true)
 				_, _ = fmt.Fprint(w, strings.Join([]string{"id: c2", "event: log", `data: {"cursor":"c2","source":{"stream":"runtime","namespace":"tenant-123","component":"app","pod":"demo-abc","container":"app"},"timestamp":"2026-04-20T00:00:01Z","line":"second sample-api line"}`, "", "id: c2", "event: end", `data: {"cursor":"c2","reason":"snapshot_complete"}`, ""}, "\n"))
 			default:
@@ -156,10 +142,7 @@ func TestRunAppRuntimeLogsFollowReconnectsWithCursor(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "runtime", "demo", "--follow", "--grep", "sample-api"}, &stdout, &stderr))
-	out := stdout.String()
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "logs", "runtime", "demo", "--follow", "--grep", "sample-api")
 	testkit.Requiref(t, streamRequests.Load() == 2, "expected 2 stream requests, got %d output=%q", streamRequests.Load(), out)
 	testkit.Require(t, sawResume.Load(), "expected the second stream request to resume with Last-Event-ID")
 	testkit.Requiref(t, strings.Count(out, "first sample-api line") == 1, "expected first line exactly once, got %q", out)
@@ -174,9 +157,7 @@ func TestRunAppRuntimeLogsFollowDoesNotBlockOnSlowTextOutput(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-20T00:00:00Z","updated_at":"2026-04-20T00:00:00Z"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/runtime-logs/stream":
-			if got := r.URL.Query().Get("follow"); got != "true" {
-				t.Errorf("expected follow=true, got %q", got)
-			}
+			testkit.CheckEqual(t, r.URL.Query().Get("follow"), "true")
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = fmt.Fprint(w, strings.Join([]string{"event: ready", `data: {"cursor":"c0","stream":"runtime","follow":true,"component":"app","namespace":"tenant-123","selector":"app=demo","container":"app"}`, "", "event: state", `data: {"cursor":"c0","component":"app","namespace":"tenant-123","selector":"app=demo","container":"app","pods":["demo-abc"],"follow":true}`, ""}, "\n")+"\n")
 			for i := range logEvents {
@@ -222,10 +203,7 @@ func TestRunAppStatusRedactsUnmarkedSeedContentByDefault(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "status", "demo", "-o", "json"}, &stdout, &stderr))
-	out := stdout.String()
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "status", "demo", "-o", "json")
 	testkit.Requiref(t, strings.Contains(out, `"seed_content": "[redacted]"`), "expected seed content to be redacted, got %q", out)
 	testkit.Requiref(t, !strings.Contains(out, "seed-secret-123"), "expected seed content secret to be absent, got %q", out)
 }
@@ -245,7 +223,5 @@ func (w *blockingWriter) Write(p []byte) (int, error) {
 }
 
 func (w *blockingWriter) release() {
-	w.releaseOnce.Do(func() {
-		close(w.released)
-	})
+	w.releaseOnce.Do(func() { close(w.released) })
 }

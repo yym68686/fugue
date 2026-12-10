@@ -9,12 +9,8 @@ import (
 
 func TestBuilderWorkloadProfileForDockerfileIsHeavy(t *testing.T) {
 	t.Parallel()
-	if got := builderWorkloadProfileFor("dockerfile", true); got != builderWorkloadProfileHeavy {
-		t.Fatalf("expected stateful dockerfile build to be heavy, got %q", got)
-	}
-	if got := builderWorkloadProfileFor("dockerfile", false); got != builderWorkloadProfileHeavy {
-		t.Fatalf("expected stateless dockerfile build to be heavy, got %q", got)
-	}
+	testkit.Equal(t, builderWorkloadProfileFor("dockerfile", true), builderWorkloadProfileHeavy)
+	testkit.Equal(t, builderWorkloadProfileFor("dockerfile", false), builderWorkloadProfileHeavy)
 }
 
 func TestDefaultBuilderPodPolicyWaitsForQueuedCapacity(t *testing.T) {
@@ -42,13 +38,9 @@ func TestBuilderPodPolicyEscalatesHeavyEphemeralAfterEviction(t *testing.T) {
 		want             string
 	}{{ephemeralRetries: 0, want: "8Gi"}, {ephemeralRetries: 1, want: "12Gi"}, {ephemeralRetries: 2, want: "16Gi"}, {ephemeralRetries: 3, want: "24Gi"}} {
 		got := builderPodPolicyForRetryCounts(policy, builderWorkloadProfileHeavy, 0, tc.ephemeralRetries)
-		if limit := got.Heavy.Resources.Limits["ephemeral-storage"]; limit != tc.want {
-			t.Fatalf("ephemeral retries=%d: expected ephemeral limit %s, got %s", tc.ephemeralRetries, tc.want, limit)
-		}
+		testkit.Equal(t, got.Heavy.Resources.Limits["ephemeral-storage"], tc.want)
 		if tc.ephemeralRetries > 0 {
-			if request := got.Heavy.Resources.Requests["ephemeral-storage"]; request != tc.want {
-				t.Fatalf("ephemeral retries=%d: expected ephemeral request %s, got %s", tc.ephemeralRetries, tc.want, request)
-			}
+			testkit.Equal(t, got.Heavy.Resources.Requests["ephemeral-storage"], tc.want)
 			testkit.Requiref(t, got.Heavy.WorkspaceSizeLimit == tc.want, "ephemeral retries=%d: expected workspace sizeLimit %s, got %s", tc.ephemeralRetries, tc.want, got.Heavy.WorkspaceSizeLimit)
 			testkit.Requiref(t, got.Heavy.DockerDataSizeLimit == tc.want, "ephemeral retries=%d: expected docker-data sizeLimit %s, got %s", tc.ephemeralRetries, tc.want, got.Heavy.DockerDataSizeLimit)
 		}
@@ -66,12 +58,8 @@ func TestBuilderPodPolicyCapsEphemeralGrowthAtTenantCeiling(t *testing.T) {
 	policy := defaultBuilderPodPolicy()
 	policy.HeavyEphemeralLimitCeiling = formatBuilderStorageBytes(14 * 1024 * 1024 * 1024)
 	got := builderPodPolicyForRetryCounts(policy, builderWorkloadProfileHeavy, 0, 2)
-	if limit := got.Heavy.Resources.Limits["ephemeral-storage"]; limit != "14Gi" {
-		t.Fatalf("expected ephemeral growth capped at 14Gi, got %s", limit)
-	}
-	if request := got.Heavy.Resources.Requests["ephemeral-storage"]; request != "14Gi" {
-		t.Fatalf("expected capped ephemeral to be reserved, got %s", request)
-	}
+	testkit.Equal(t, got.Heavy.Resources.Limits["ephemeral-storage"], "14Gi")
+	testkit.Equal(t, got.Heavy.Resources.Requests["ephemeral-storage"], "14Gi")
 }
 
 func TestBuilderPodPolicyStopsWhenTenantCeilingCannotGrow(t *testing.T) {
@@ -95,19 +83,13 @@ func TestBuildKanikoJobObjectAppliesLightBuilderPolicyForArchive(t *testing.T) {
 		t.Fatalf("expected light builder job to avoid large-node affinity")
 	}
 	workspace := builderEmptyDirVolume(t, podSpec, "workspace")
-	if got := workspace["sizeLimit"]; got != "2Gi" {
-		t.Fatalf("expected workspace sizeLimit 2Gi, got %#v", got)
-	}
+	testkit.Equal(t, workspace["sizeLimit"], "2Gi")
 	container := podSpec["containers"].([]map[string]any)[0]
 	requests := builderResourceValues(t, container, "requests")
-	if got := requests["ephemeral-storage"]; got != "1Gi" {
-		t.Fatalf("expected light ephemeral-storage request 1Gi, got %q", got)
-	}
+	testkit.Equal(t, requests["ephemeral-storage"], "1Gi")
 	initContainer := podSpec["initContainers"].([]map[string]any)[0]
 	limits := builderResourceValues(t, initContainer, "limits")
-	if got := limits["memory"]; got != "2Gi" {
-		t.Fatalf("expected init container memory limit 2Gi, got %q", got)
-	}
+	testkit.Equal(t, limits["memory"], "2Gi")
 }
 
 func TestBuildBuildpacksJobObjectAppliesHeavyBuilderPolicy(t *testing.T) {
@@ -118,26 +100,16 @@ func TestBuildBuildpacksJobObjectAppliesHeavyBuilderPolicy(t *testing.T) {
 		t.Fatalf("expected heavy builder policy to avoid generic node affinity")
 	}
 	workspace := builderEmptyDirVolume(t, podSpec, "workspace")
-	if got := workspace["sizeLimit"]; got != "4Gi" {
-		t.Fatalf("expected heavy workspace sizeLimit 4Gi, got %#v", got)
-	}
+	testkit.Equal(t, workspace["sizeLimit"], "4Gi")
 	dockerData := builderEmptyDirVolume(t, podSpec, "docker-data")
-	if got := dockerData["sizeLimit"]; got != "8Gi" {
-		t.Fatalf("expected docker-data sizeLimit 8Gi, got %#v", got)
-	}
+	testkit.Equal(t, dockerData["sizeLimit"], "8Gi")
 	container := podSpec["containers"].([]map[string]any)[0]
 	requests := builderResourceValues(t, container, "requests")
-	if got := requests["cpu"]; got != "250m" {
-		t.Fatalf("expected heavy cpu request 250m, got %q", got)
-	}
-	if got := requests["memory"]; got != "512Mi" {
-		t.Fatalf("expected heavy memory request 512Mi, got %q", got)
-	}
+	testkit.Equal(t, requests["cpu"], "250m")
+	testkit.Equal(t, requests["memory"], "512Mi")
 	initContainer := podSpec["initContainers"].([]map[string]any)[0]
 	limits := builderResourceValues(t, initContainer, "limits")
-	if got := limits["ephemeral-storage"]; got != "8Gi" {
-		t.Fatalf("expected heavy init ephemeral-storage limit 8Gi, got %q", got)
-	}
+	testkit.Equal(t, limits["ephemeral-storage"], "8Gi")
 }
 
 func TestBuildBuildpacksJobObjectInjectsSourceOverlayBeforeBuild(t *testing.T) {
@@ -146,9 +118,7 @@ func TestBuildBuildpacksJobObjectInjectsSourceOverlayBeforeBuild(t *testing.T) {
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	initContainers := podSpec["initContainers"].([]map[string]any)
 	testkit.Requiref(t, len(initContainers) == 2, "expected download and overlay init containers, got %d", len(initContainers))
-	if got := initContainers[1]["name"]; got != "source-overlay" {
-		t.Fatalf("expected source-overlay init container, got %#v", got)
-	}
+	testkit.Equal(t, initContainers[1]["name"], "source-overlay")
 	command := initContainers[1]["args"].([]string)
 	testkit.Requiref(t, strings.Contains(command[2], "requirements.txt"), "expected overlay command to mention requirements.txt, got %q", command[2])
 }
@@ -167,9 +137,7 @@ func TestBuildBuildpacksJobPinsBuilderAndProbesNodeRuntime(t *testing.T) {
 	jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{ImageRef: "10.128.0.2:30500/fugue-apps/demo:git-abc123", DetectedProvider: "nodejs", IncludeAptBuildpack: true, WorkloadProfile: builderWorkloadProfileLight}))(t)
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	command := podSpec["containers"].([]map[string]any)[0]["command"].([]string)[2]
-	for _, expected := range []string{defaultPaketoBuilderImage, defaultPaketoRunImage, defaultPaketoAptBuildpack, defaultPaketoNodeJSBuildpack, "dockerd --host=\"$DOCKER_HOST\" --data-root /var/lib/docker --insecure-registry '10.128.0.2:30500'", "docker run --rm --network none --read-only", "--entrypoint /cnb/lifecycle/launcher", "'node' '--version'"} {
-		testkit.Requiref(t, strings.Contains(command, expected), "Buildpacks command lacks %q: %s", expected, command)
-	}
+	testkit.ContainsAll(t, command, defaultPaketoBuilderImage, defaultPaketoRunImage, defaultPaketoAptBuildpack, defaultPaketoNodeJSBuildpack, "dockerd --host=\"$DOCKER_HOST\" --data-root /var/lib/docker --insecure-registry '10.128.0.2:30500'", "docker run --rm --network none --read-only", "--entrypoint /cnb/lifecycle/launcher", "'node' '--version'")
 	testkit.Requiref(t, !strings.Contains(command, "builder-jammy-base:latest"), "Buildpacks command uses a floating builder: %s", command)
 }
 
@@ -240,12 +208,8 @@ func TestGeneratedBuilderJobsPushToNodeLocalRegistryWhenConfigured(t *testing.T)
 	t.Run("buildpacks", func(t *testing.T) {
 		jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{ArchiveDownloadURL: "https://example.com/archive.tar.gz", SourceDir: ".", ImageRef: managedRef, DestinationImageRef: destinationRef, WorkloadProfile: builderWorkloadProfileHeavy}))(t)
 		podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-		if got := podSpec["hostNetwork"]; got != true {
-			t.Fatalf("hostNetwork = %#v, want true", got)
-		}
-		if got := podSpec["dnsPolicy"]; got != "ClusterFirstWithHostNet" {
-			t.Fatalf("dnsPolicy = %#v, want ClusterFirstWithHostNet", got)
-		}
+		testkit.Equal(t, podSpec["hostNetwork"], true)
+		testkit.Equal(t, podSpec["dnsPolicy"], "ClusterFirstWithHostNet")
 		container := podSpec["containers"].([]map[string]any)[0]
 		command := container["args"].([]string)
 		testkit.Requiref(t, strings.Contains(command[2], "127.0.0.1:5000/fugue-apps/demo:git-abc123"), "expected buildpacks destination to use node-local registry, got %q", command[2])
@@ -253,12 +217,8 @@ func TestGeneratedBuilderJobsPushToNodeLocalRegistryWhenConfigured(t *testing.T)
 	t.Run("nixpacks", func(t *testing.T) {
 		jobObject := testkit.Must(buildNixpacksJobObject("fugue-system", "build-demo", nixpacksBuildRequest{ArchiveDownloadURL: "https://example.com/archive.tar.gz", SourceDir: ".", ImageRef: managedRef, DestinationImageRef: destinationRef, WorkloadProfile: builderWorkloadProfileLight}))(t)
 		podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-		if got := podSpec["hostNetwork"]; got != true {
-			t.Fatalf("hostNetwork = %#v, want true", got)
-		}
-		if got := podSpec["dnsPolicy"]; got != "ClusterFirstWithHostNet" {
-			t.Fatalf("dnsPolicy = %#v, want ClusterFirstWithHostNet", got)
-		}
+		testkit.Equal(t, podSpec["hostNetwork"], true)
+		testkit.Equal(t, podSpec["dnsPolicy"], "ClusterFirstWithHostNet")
 		container := podSpec["containers"].([]map[string]any)[0]
 		args := container["args"].([]string)
 		testkit.Requiref(t, strings.Contains(strings.Join(args, " "), "--destination=127.0.0.1:5000/fugue-apps/demo:git-abc123"), "expected nixpacks destination to use node-local registry, got args: %v", args)

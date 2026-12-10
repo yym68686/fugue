@@ -117,9 +117,7 @@ func TestManagerFencesSameHolderExecutionsAndReclaimsExpiredBackup(t *testing.T)
 	testkit.Requiref(t, !(err != nil || !found), "read released lease: found=%v err=%v", found, err)
 	testkit.Equal(t, leaseHolder(lease), "", "expected an empty holder after release, got")
 	testkit.Requiref(t, !(lease.Spec.LeaseDurationSeconds == nil || *lease.Spec.LeaseDurationSeconds != 120), "expected schema-valid duration after release, got %+v", lease.Spec.LeaseDurationSeconds)
-	if got := lease.Annotations["fugue.pro/coordination-token"]; got != "" {
-		t.Fatalf("expected release to clear fencing token, got %q", got)
-	}
+	testkit.Equal(t, lease.Annotations["fugue.pro/coordination-token"], "")
 	third := newTestManager(client, "backup/run-2", "token-third")
 	held, err = third.TryAcquireOrRenew(context.Background(), now.Add(2*time.Minute))
 	testkit.Requiref(t, !(err != nil || !held), "empty released Lease must be immediately reusable: held=%v err=%v", held, err)
@@ -138,9 +136,7 @@ func TestManagerReleaseDoesNotOverwriteReplacementOwnerAfterConflict(t *testing.
 	lease, found, err := base.Get(context.Background(), "control-plane", "backup")
 	testkit.Requiref(t, !(err != nil || !found), "read replacement Lease: found=%v err=%v", found, err)
 	testkit.Equal(t, leaseHolder(lease), "backup/replacement", "replacement holder was overwritten")
-	if got := lease.Annotations["fugue.pro/coordination-token"]; got != "replacement-token" {
-		t.Fatalf("replacement token was overwritten: %q", got)
-	}
+	testkit.Equal(t, lease.Annotations["fugue.pro/coordination-token"], "replacement-token")
 }
 
 func TestManagerNeverTakesExpiredReleaseHolderWhenPolicyRejectsIt(t *testing.T) {
@@ -203,9 +199,7 @@ func newTestManager(client Client, holder, token string) *Manager {
 		Duration:           2 * time.Minute,
 		TokenAnnotationKey: "fugue.pro/coordination-token",
 		Token:              token,
-		CanTakeOverExpired: func(current string) bool {
-			return strings.HasPrefix(current, "backup/")
-		},
+		CanTakeOverExpired: func(current string) bool { return strings.HasPrefix(current, "backup/") },
 	}
 }
 

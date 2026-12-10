@@ -111,9 +111,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 	fixture.server.recordAutomationShadowLoopRun(now, 25*time.Millisecond, first, nil)
 	var metrics bytes.Buffer
 	fixture.server.writeAutomationShadowLoopMetrics(&metrics)
-	for _, expected := range []string{"fugue_automation_shadow_loop_enabled 1.000000", "fugue_automation_shadow_loop_active 1.000000", "fugue_automation_shadow_loop_runs_total 1.000000", "fugue_automation_shadow_loop_evaluations_total 1.000000", "fugue_automation_shadow_loop_matches_total 1.000000", "fugue_automation_shadow_loop_intents_created_total 1.000000", "fugue_automation_shadow_loop_dispatches_created_total 1.000000", "fugue_automation_shadow_loop_dispatches_reused_total 0.000000"} {
-		testkit.Requiref(t, strings.Contains(metrics.String(), expected), "metrics missing %q:\n%s", expected, metrics.String())
-	}
+	testkit.ContainsAll(t, metrics.String(), "fugue_automation_shadow_loop_enabled 1.000000", "fugue_automation_shadow_loop_active 1.000000", "fugue_automation_shadow_loop_runs_total 1.000000", "fugue_automation_shadow_loop_evaluations_total 1.000000", "fugue_automation_shadow_loop_matches_total 1.000000", "fugue_automation_shadow_loop_intents_created_total 1.000000", "fugue_automation_shadow_loop_dispatches_created_total 1.000000", "fugue_automation_shadow_loop_dispatches_reused_total 0.000000")
 }
 
 func TestAutomationShadowLoopContinuesAfterPolicyQueryError(t *testing.T) {

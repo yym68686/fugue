@@ -29,13 +29,8 @@ func TestAppBackupStatusJSONRedactsAppSecretsFromOlderServers(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "backup", "status", "demo"}, &stdout, &stderr))
-	output := stdout.String()
-	for _, leaked := range []string{envSecret, postgresSecret} {
-		testkit.Requiref(t, !strings.Contains(output, leaked), "default JSON output leaked %q: %s", leaked, output)
-	}
+	output, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "--json", "app", "backup", "status", "demo")
+	testkit.NotContainsAny(t, output, envSecret, postgresSecret)
 	testkit.Requiref(t, strings.Count(output, redactedSecretValue) >= 2, "expected env and postgres secrets to be redacted, got %s", output)
 }
 
@@ -100,13 +95,9 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 		t.Fatalf("run app backup status: %v stderr=%s", err, stderr.String())
 	}
 	output := stdout.String()
-	for _, leaked := range []string{basicSecret, bearerSecret, xAPIKeySecret, xAuthTokenSecret, urlPasswordSecret, queryTokenSecret, passwordSecret, awsSecret, clientSecret, cookieSecret, receiptPassword, receiptHeaderSecret, workspaceResetSecret, storageResetSecret} {
-		testkit.Requiref(t, !strings.Contains(output, leaked), "default backup status JSON leaked %q: %s", leaked, output)
-	}
+	testkit.NotContainsAny(t, output, basicSecret, bearerSecret, xAPIKeySecret, xAuthTokenSecret, urlPasswordSecret, queryTokenSecret, passwordSecret, awsSecret, clientSecret, cookieSecret, receiptPassword, receiptHeaderSecret, workspaceResetSecret, storageResetSecret)
 	testkit.Requiref(t, strings.Count(output, redactedSecretValue) >= 10, "expected explicit redaction markers across structured and diagnostic fields: %s", output)
-	for _, preserved := range []string{"app_public_123", "runtime_public_123", "op_public_123", "policy_public_123", "backend_public_123", "artifact_public_123", "run_public_123", "apps/app_public_123/database.dump", "sha256_public_123", "receipt_public_123", "token_record_123", "tok_public", "api_key_record_123", "access_key_record_123", "credential_record_123", "https://status.example/receipts/receipt_public_123"} {
-		testkit.Requiref(t, strings.Contains(output, preserved), "backup status redaction removed non-secret identifier %q: %s", preserved, output)
-	}
+	testkit.ContainsAll(t, output, "app_public_123", "runtime_public_123", "op_public_123", "policy_public_123", "backend_public_123", "artifact_public_123", "run_public_123", "apps/app_public_123/database.dump", "sha256_public_123", "receipt_public_123", "token_record_123", "tok_public", "api_key_record_123", "access_key_record_123", "credential_record_123", "https://status.example/receipts/receipt_public_123")
 }
 
 func TestBackupStatusDiagnosticRedactionCoversCredentialVariantsWithoutRedactingIDs(t *testing.T) {
@@ -134,7 +125,5 @@ func TestBackupStatusDiagnosticRedactionCoversCredentialVariantsWithoutRedacting
 	structured := `{"receipt_id":"receipt_public_123","token_id":"token_record_123","token_prefix":"tok_public","api_key_id":"api_key_record_123","access_key_id":"access_key_record_123","secret_id":"secret_record_123","credential_id":"credential_record_123","event":"backup.completed","callback_url":"https://status.example/receipts/receipt_public_123","token":"raw-token-secret"}`
 	redacted := redactDiagnosticString(structured)
 	testkit.Requiref(t, !strings.Contains(redacted, "raw-token-secret"), "structured token leaked: %s", redacted)
-	for _, preserved := range []string{"receipt_public_123", "token_record_123", "tok_public", "api_key_record_123", "access_key_record_123", "secret_record_123", "credential_record_123", "backup.completed", "https://status.example/receipts/receipt_public_123"} {
-		testkit.Requiref(t, strings.Contains(redacted, preserved), "structured redaction removed non-secret value %q: %s", preserved, redacted)
-	}
+	testkit.ContainsAll(t, redacted, "receipt_public_123", "token_record_123", "tok_public", "api_key_record_123", "access_key_record_123", "secret_record_123", "credential_record_123", "backup.completed", "https://status.example/receipts/receipt_public_123")
 }

@@ -20,9 +20,7 @@ func TestEmptyBucketBatchIsBoundedAndResumable(t *testing.T) {
 		w.Header().Set("Content-Type", "application/xml")
 		switch {
 		case r.Method == "GET" && r.URL.Query().Get("list-type") == "2":
-			if r.URL.Query().Get("continuation-token") != "" {
-				t.Error("used a cursor after removal")
-			}
+			testkit.Check(t, r.URL.Query().Get("continuation-token") == "", "used a cursor after removal")
 			fmt.Fprint(w, `<ListBucketResult><IsTruncated>false</IsTruncated>`)
 			if objects > 0 {
 				fmt.Fprintf(w, `<Contents><Key>key-%d</Key><Size>10</Size></Contents>`, objects)

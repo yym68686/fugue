@@ -42,9 +42,7 @@ func TestReconcilePlanNeverWritesAndApplySendsPrecondition(t *testing.T) {
 				switch {
 				case r.Method == "POST":
 					writes++
-					if r.Header.Get("If-Match") != `"`+strings.Repeat("a", 64)+`"` {
-						t.Error("missing CAS precondition")
-					}
+					testkit.Check(t, r.Header.Get("If-Match") == `"`+strings.Repeat("a", 64)+`"`, "missing CAS precondition")
 					w.WriteHeader(412)
 					fmt.Fprint(w, `{"error":"intent changed"}`)
 				case r.URL.Path == "/v1/apps":
@@ -78,9 +76,7 @@ func TestReconcileWaitFlagPreservesPlanAndAllowsQueueOnlyApply(t *testing.T) {
 				fmt.Fprint(w, `{"apps":[{"id":"app_test","name":"demo"}]}`)
 			case r.Method == "POST":
 				writes++
-				if r.Header.Get("If-Match") != `"`+strings.Repeat("a", 64)+`"` {
-					t.Error("missing precondition")
-				}
+				testkit.Check(t, r.Header.Get("If-Match") == `"`+strings.Repeat("a", 64)+`"`, "missing precondition")
 				fmt.Fprint(w, `{"operation":{"id":"op_test","status":"pending"}}`)
 			case strings.HasPrefix(r.URL.Path, "/v1/operations"):
 				t.Error("queue-only reconcile waited")

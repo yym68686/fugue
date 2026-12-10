@@ -92,9 +92,7 @@ func TestPersistentVolumeDirectoryUsageScriptAndParser(t *testing.T) {
 	t.Parallel()
 	targets := []persistentVolumeDirectoryTarget{{claimKey: "tenant/one", hostPath: "/var/lib/rancher/k3s/storage/pvc-one"}, {claimKey: "tenant/two", hostPath: "/var/lib/rancher/k3s/storage/pvc-'two"}}
 	script := buildPersistentVolumeDirectoryUsageScript(targets)
-	for _, required := range []string{"chroot /host /bin/sh -lc", "du -x -s -B1", "timeout --kill-after=5s"} {
-		testkit.Requiref(t, strings.Contains(script, required), "expected script to contain %q, got %q", required, script)
-	}
+	testkit.ContainsAll(t, script, "chroot /host /bin/sh -lc", "du -x -s -B1", "timeout --kill-after=5s")
 	usage := parsePersistentVolumeDirectoryUsage([]byte("0\t123\n1\t456\n1\t400\ninvalid\n2\t999\n"), targets)
 	testkit.Requiref(t, !(usage["tenant/one"] != 123 || usage["tenant/two"] != 456 || len(usage) != 2), "unexpected parsed directory usage: %#v", usage)
 }

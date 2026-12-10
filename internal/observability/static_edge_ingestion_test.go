@@ -47,9 +47,7 @@ func TestStaticEdgeSummaryReachesAuthenticatedStructuredReceiver(t *testing.T) {
 		t.Fatalf("receiver did not retain summary: %+v", sink.Status())
 	}
 	for key, want := range map[string]string{"event_type": "static_edge_observation", "request_id": record.RequestID, "application_request_id": record.ApplicationRequestID, "span_id": record.SpanID, "parent_span_id": record.ParentSpanID, "node_id": record.NodeID, "body_bytes": "4096", "read_block_ms": "25", "first_byte_ms": "12.5", "full_evidence_source": "independent_collector"} {
-		if got := event.Attributes[key]; got != want {
-			t.Fatalf("%s: got %q want %q", key, got, want)
-		}
+		testkit.Equal(t, event.Attributes[key], want)
 	}
 	for _, forbidden := range []string{"authorization", "Authorization", "body", "headers", "events"} {
 		if _, ok := event.Attributes[forbidden]; ok {

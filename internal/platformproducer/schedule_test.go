@@ -111,9 +111,7 @@ func TestSchedulerNeverRestartsScopeWhileCanceledCaptureStillReturns(t *testing.
 			return true, run(ctx, func() error { return nil })
 		},
 		CurrentPolicyRelease: func(scope string) (string, error) { return scope, nil },
-		Reconcile: func(context.Context, string, PendingHostCapture) (time.Duration, error) {
-			return time.Minute, nil
-		},
+		Reconcile:            func(context.Context, string, PendingHostCapture) (time.Duration, error) { return time.Minute, nil },
 		StartPendingCapture: func(_ context.Context, scope string) (PendingHostCapture, func()) {
 			if scope == cell {
 				entered <- struct{}{}

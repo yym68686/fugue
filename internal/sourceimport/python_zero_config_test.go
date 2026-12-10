@@ -183,9 +183,7 @@ def index():
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("flask\n"), 0o644))
 	analysis := testkit.Must(analyzePythonProject(repoDir, "."))(t)
 	want := "python -m flask --app service:application run --host 0.0.0.0 --port ${PORT:-8000}"
-	if got := analysis.SuggestedStartCommand; got != want {
-		t.Fatalf("expected suggested startup command %q, got %q", want, got)
-	}
+	testkit.Equal(t, analysis.SuggestedStartCommand, want)
 }
 
 func TestAnalyzePythonProjectDetectsDualWebhookAndPollingModes(t *testing.T) {

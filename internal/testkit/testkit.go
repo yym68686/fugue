@@ -197,3 +197,32 @@ func NotContains(t testing.TB, haystack, needle string) {
 		t.Fatalf("expected output not to contain %q, got:\n%s", needle, haystack)
 	}
 }
+
+func CheckEqual[T comparable](t testing.TB, got, want T, label ...string) {
+	t.Helper()
+	if got != want {
+		if len(label) > 0 {
+			t.Errorf("%s: got %v, want %v", label[0], got, want)
+			return
+		}
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func ContainsAll(t testing.TB, haystack string, needles ...string) {
+	t.Helper()
+	for _, needle := range needles {
+		if !strings.Contains(haystack, needle) {
+			t.Fatalf("expected output to contain %q, got:\n%s", needle, haystack)
+		}
+	}
+}
+
+func NotContainsAny(t testing.TB, haystack string, needles ...string) {
+	t.Helper()
+	for _, needle := range needles {
+		if strings.Contains(haystack, needle) {
+			t.Fatalf("expected output not to contain %q, got:\n%s", needle, haystack)
+		}
+	}
+}

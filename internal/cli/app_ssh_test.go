@@ -19,13 +19,8 @@ func TestAppSSHConfigPrintsOpenSSHBlock(t *testing.T) {
 	t.Parallel()
 	server := newCLISSHTestServer(t, model.AppSSHStatus{Supported: true, Ready: true, Hostname: "ssh.fugue.pro", PublicPort: 23417, TargetPort: 22})
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test-token", "app", "ssh", "config", "agent", "--identity", "~/.ssh/id_ed25519"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"Host fugue-agent", "HostName ssh.fugue.pro", "Port 23417", "User root", "IdentityFile ~/.ssh/id_ed25519"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected config output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "test-token", "app", "ssh", "config", "agent", "--identity", "~/.ssh/id_ed25519")
+	testkit.ContainsAll(t, out, "Host fugue-agent", "HostName ssh.fugue.pro", "Port 23417", "User root", "IdentityFile ~/.ssh/id_ed25519")
 }
 
 func TestAppSSHConnectReportsMissingLocalSSHBinary(t *testing.T) {
@@ -54,10 +49,7 @@ func TestAppSSHShowJSONRedactsAppSecretsByDefault(t *testing.T) {
 	t.Parallel()
 	server := newCLISSHTestServer(t, model.AppSSHStatus{Supported: true, Ready: true, Hostname: "ssh.fugue.pro", PublicPort: 23417, TargetPort: 22, User: "fugue"})
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test-token", "--json", "app", "ssh", "show", "agent"}, &stdout, &stderr))
-	out := stdout.String()
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "test-token", "--json", "app", "ssh", "show", "agent")
 	testkit.Requiref(t, !strings.Contains(out, "super-secret-value"), "expected app ssh JSON output to redact app env secret, got %q", out)
 	testkit.Requiref(t, strings.Contains(out, `"SECRET_TOKEN": "[redacted]"`), "expected app ssh JSON output to contain redacted env, got %q", out)
 }
@@ -70,10 +62,7 @@ func TestSSHKeyListRendersTable(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ssh_keys": []model.SSHKey{{ID: "sshkey_123", Label: "laptop", Fingerprint: "SHA256:test", Status: model.SSHKeyStatusActive, CreatedAt: createdAt}}})
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test-token", "ssh-key", "ls"}, &stdout, &stderr))
-	out := stdout.String()
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "test-token", "ssh-key", "ls")
 	testkit.Requiref(t, !(!strings.Contains(out, "KEY") || !strings.Contains(out, "laptop") || !strings.Contains(out, "SHA256:test")), "unexpected ssh-key table output: %q", out)
 }
 
@@ -97,10 +86,8 @@ func TestSSHKeyAddSendsResolvedTenantID(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test-token", "--tenant", "acme", "ssh-key", "add", publicKeyPath}, &stdout, &stderr))
-	if out := stdout.String(); !strings.Contains(out, "fingerprint=SHA256:test") {
+	stdoutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "test-token", "--tenant", "acme", "ssh-key", "add", publicKeyPath)
+	if out := stdoutStr; !strings.Contains(out, "fingerprint=SHA256:test") {
 		t.Fatalf("unexpected ssh-key add output: %q", out)
 	}
 }

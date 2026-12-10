@@ -55,9 +55,7 @@ func TestLogHTTPResponseUsesFinalClientGoExchange(t *testing.T) {
 	}
 	testkit.Requiref(t, !(logReadHTTPStatus(err) != 404 || len(requests) != 2 || <-requests != "" || <-requests != ""), "request, retry, or client-go error handling changed: %v", err)
 	fact := trace.snapshot()
-	if want := (logHTTPExchangeObservation{RoundTrips: 2, Status: 404, AuditID: lastID, AuditState: "present"}); fact.HTTPExchange != want {
-		t.Fatalf("wrong last exchange: %+v", fact)
-	}
+	testkit.Equal(t, (logHTTPExchangeObservation{RoundTrips: 2, Status: 404, AuditID: lastID, AuditState: "present"}), fact.HTTPExchange)
 	raw, _ := json.Marshal(fact)
 	testkit.Require(t, !(strings.Contains(string(raw), firstID) || strings.Contains(string(raw), "private-body")), "wrong audit ID or body retained")
 }
@@ -135,9 +133,7 @@ func TestLogReadTransportSelectsFailingOlderBodyNotLaterInventory(t *testing.T) 
 		return io.NopCloser(io.MultiReader(strings.NewReader("first"), logStreamReader(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))), nil
 	})
 	mustNoErr(t, err)
-	listing, err := observedLogStream(ctx, "rotation_inventory_after", func(context.Context) (io.ReadCloser, error) {
-		return io.NopCloser(strings.NewReader("directory")), nil
-	})
+	listing, err := observedLogStream(ctx, "rotation_inventory_after", func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("directory")), nil })
 	mustNoErr(t, err)
 	io.ReadAll(listing)
 	listing.Close()
@@ -257,13 +253,9 @@ func TestLogReadTransportConcurrentCallbacksAndCancellation(t *testing.T) {
 func TestLogReadTransportRecoveryDoesNotKeepEarlierOpenFailure(t *testing.T) {
 	timing := &logReadTransportTrace{}
 	ctx := context.WithValue(t.Context(), logReadTransportKey{}, timing)
-	_, err := observedLogStream(ctx, "rotation_retained", func(context.Context) (io.ReadCloser, error) {
-		return nil, io.ErrUnexpectedEOF
-	})
+	_, err := observedLogStream(ctx, "rotation_retained", func(context.Context) (io.ReadCloser, error) { return nil, io.ErrUnexpectedEOF })
 	testkit.Require(t, errors.Is(err, io.ErrUnexpectedEOF), err)
-	body := testkit.Must(observedLogStream(ctx, "rotation_retained", func(context.Context) (io.ReadCloser, error) {
-		return io.NopCloser(strings.NewReader("recovered")), nil
-	}))(t)
+	body := testkit.Must(observedLogStream(ctx, "rotation_retained", func(context.Context) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("recovered")), nil }))(t)
 	io.ReadAll(body)
 	body.Close()
 	if fact := timing.snapshot(); !fact.StreamOpened || fact.BodyBytes != 9 || fact.BodyReadError {

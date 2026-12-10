@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"fugue/internal/testkit"
 	"net/http"
@@ -34,7 +33,6 @@ func TestProjectCreateGitHubPreservesAccountAndExplicitRuntime(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	var out, errs bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", backend.URL, "--web-base-url", backend.URL, "--token", "test-admin-token", "--account", "owner@example.com", "--json", "project", "create", "example-project", "--github", "example/source", "--private", "--branch", "main", "--default-runtime", "example-node", "--wait=false"}, &out, &errs))
+	_, _ = mustRunCLI(t, "--base-url", backend.URL, "--web-base-url", backend.URL, "--token", "test-admin-token", "--account", "owner@example.com", "--json", "project", "create", "example-project", "--github", "example/source", "--private", "--branch", "main", "--default-runtime", "example-node", "--wait=false")
 	testkit.Requiref(t, posts == 1, "expected one import submission, got %d", posts)
 }

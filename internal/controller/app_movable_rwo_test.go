@@ -53,9 +53,7 @@ func TestBuildMovableRWOCopyPlanClearsStaleSharedSubPath(t *testing.T) {
 
 func TestDesiredPersistentStorageClaimNameUsesWorkspacePVCWhenClaimNameEmpty(t *testing.T) {
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", ProjectID: "project_demo", Name: "demo"}
-	if got, want := desiredPersistentStorageClaimName(app, model.AppPersistentStorageSpec{}), runtimepkg.WorkspacePVCName(app); got != want {
-		t.Fatalf("expected empty claim name to use workspace PVC %q, got %q", want, got)
-	}
+	testkit.Equal(t, desiredPersistentStorageClaimName(app, model.AppPersistentStorageSpec{}), runtimepkg.WorkspacePVCName(app))
 }
 
 func TestDesiredPersistentStorageClaimNameMatchesRuntimeForLongExplicitClaim(t *testing.T) {
@@ -74,9 +72,7 @@ func TestMovableRWOTargetClaimNamePreservesSuffixWithinRuntimeLimit(t *testing.T
 	testkit.Requiref(t, len(claimName) <= runtimepkg.PersistentStorageClaimNameMaxLength, "target claim exceeds runtime limit: len=%d claim=%q", len(claimName), claimName)
 	testkit.Requiref(t, strings.HasSuffix(claimName, "-mv-1234567890ab"), "target claim lost operation suffix: %q", claimName)
 	storage := model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, ClaimName: claimName}
-	if rendered := runtimepkg.PersistentStoragePVCName(app, storage); rendered != claimName {
-		t.Fatalf("copy target %q does not match rendered claim %q", claimName, rendered)
-	}
+	testkit.Equal(t, runtimepkg.PersistentStoragePVCName(app, storage), claimName)
 }
 
 func TestBuildMovableRWOCopyPlanGeneratedClaimMatchesRenderedWorkload(t *testing.T) {
@@ -107,18 +103,12 @@ func TestBuildMovableRWOCopyPodMountsSharedSourceAndTarget(t *testing.T) {
 	spec := pod["spec"].(map[string]any)
 	containers := spec["containers"].([]map[string]any)
 	mounts := containers[0]["volumeMounts"].([]map[string]any)
-	if got := mounts[0]["subPath"]; got != "sessions/demo" {
-		t.Fatalf("expected source subPath, got %#v", got)
-	}
+	testkit.Equal(t, mounts[0]["subPath"], "sessions/demo")
 	volumes := spec["volumes"].([]map[string]any)
 	sourcePVC := volumes[0]["persistentVolumeClaim"].(map[string]any)
-	if got := sourcePVC["claimName"]; got != "project-shared" {
-		t.Fatalf("expected shared source claim, got %#v", got)
-	}
+	testkit.Equal(t, sourcePVC["claimName"], "project-shared")
 	targetPVC := volumes[1]["persistentVolumeClaim"].(map[string]any)
-	if got := targetPVC["claimName"]; got != "app-workspace" {
-		t.Fatalf("expected target claim, got %#v", got)
-	}
+	testkit.Equal(t, targetPVC["claimName"], "app-workspace")
 }
 
 func TestBuildMovableRWOSourcePodChecksPipelineAndEmitsDigest(t *testing.T) {
@@ -127,12 +117,8 @@ func TestBuildMovableRWOSourcePodChecksPipelineAndEmitsDigest(t *testing.T) {
 	containers := spec["containers"].([]map[string]any)
 	command := containers[0]["command"].([]string)
 	script := command[2]
-	for _, want := range []string{`set -o pipefail`, `tar -cpf - -C "$source" . | tee /tmp/fugue-digest/stream | nc "$target" 8730`, `wait "$hash_pid"`, `FUGUE_STREAM_SHA256=`} {
-		testkit.Requiref(t, strings.Contains(script, want), "expected source pod script to contain %q, got:\n%s", want, script)
-	}
-	if got := command[len(command)-1]; got != "10.42.6.64" {
-		t.Fatalf("expected target address arg, got %q", got)
-	}
+	testkit.ContainsAll(t, script, `set -o pipefail`, `tar -cpf - -C "$source" . | tee /tmp/fugue-digest/stream | nc "$target" 8730`, `wait "$hash_pid"`, `FUGUE_STREAM_SHA256=`)
+	testkit.Equal(t, command[len(command)-1], "10.42.6.64")
 }
 
 func TestMovableRWOMigrationServiceNameStaysShort(t *testing.T) {
@@ -148,9 +134,7 @@ func TestMovableRWOPodFailureMessageIncludesContainerTermination(t *testing.T) {
 	pod := kubePod{}
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "sender", State: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", ExitCode: 1}}}}
 	message := movableRWOPodFailureMessage(pod)
-	for _, want := range []string{"sender terminated", "exit=1", "reason=Error"} {
-		testkit.Requiref(t, strings.Contains(message, want), "expected failure message to contain %q, got %q", want, message)
-	}
+	testkit.ContainsAll(t, message, "sender terminated", "exit=1", "reason=Error")
 }
 
 func TestSchedulingForPodNodePinsToNFSNode(t *testing.T) {
@@ -159,9 +143,7 @@ func TestSchedulingForPodNodePinsToNFSNode(t *testing.T) {
 	pod.Spec.Tolerations = []runtimepkg.Toleration{{Key: "node-role.kubernetes.io/control-plane", Operator: "Exists", Effect: "NoSchedule"}}
 	scheduling, ok := schedulingForPodNode(pod)
 	testkit.Require(t, ok, "expected scheduling for pod node")
-	if got := scheduling.NodeSelector[kubeHostnameLabelKey]; got != "gcp1" {
-		t.Fatalf("expected node selector to pin gcp1, got %q", got)
-	}
+	testkit.Equal(t, scheduling.NodeSelector[kubeHostnameLabelKey], "gcp1")
 	testkit.Requiref(t, !(len(scheduling.Tolerations) != 1 || scheduling.Tolerations[0].Key != "node-role.kubernetes.io/control-plane"), "expected NFS pod toleration to be preserved, got %#v", scheduling.Tolerations)
 }
 
@@ -207,9 +189,7 @@ func TestMigrateDesiredSpecPreservesManagedPostgresRuntime(t *testing.T) {
 	testkit.Require(t, prepared.Postgres != nil, "expected managed postgres spec to be preserved")
 	testkit.Equal(t, prepared.Postgres.RuntimeID, "runtime_db_source", "expected managed postgres runtime to stay on source until database switchover, got")
 	testkit.Equal(t, prepared.Image, "ghcr.io/example/demo:new", "expected latest image to survive queued migration, got")
-	if got := prepared.Env["RIGHTSIZED"]; got != "current" {
-		t.Fatalf("expected latest environment to survive queued migration, got %q", got)
-	}
+	testkit.Equal(t, prepared.Env["RIGHTSIZED"], "current")
 	if prepared.Resources == nil || prepared.Resources.CPUMilliCores != 65 {
 		t.Fatalf("expected latest right-sized resources to survive queued migration, got %#v", prepared.Resources)
 	}

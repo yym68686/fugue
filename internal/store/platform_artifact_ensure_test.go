@@ -46,22 +46,16 @@ func TestEnsurePlatformArtifactJSONRejectsImmutableConflicts(t *testing.T) {
 			},
 		},
 		{
-			name: "metadata",
-			mutate: func(artifact *model.PlatformArtifact) {
-				artifact.Metadata["source"] = "different-controller"
-			},
+			name:   "metadata",
+			mutate: func(artifact *model.PlatformArtifact) { artifact.Metadata["source"] = "different-controller" },
 		},
 		{
-			name: "creator",
-			mutate: func(artifact *model.PlatformArtifact) {
-				artifact.CreatedByID = "another-controller"
-			},
+			name:   "creator",
+			mutate: func(artifact *model.PlatformArtifact) { artifact.CreatedByID = "another-controller" },
 		},
 		{
-			name: "compatibility floor",
-			mutate: func(artifact *model.PlatformArtifact) {
-				artifact.CompatibilityFloor = "2.0"
-			},
+			name:   "compatibility floor",
+			mutate: func(artifact *model.PlatformArtifact) { artifact.CompatibilityFloor = "2.0" },
 		},
 	}
 	for _, test := range tests {

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -35,9 +34,8 @@ func TestRecoveryCLIInspectAndReleaseUseCapturedIdentity(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, action := range []string{"inspect", "release"} {
-		var out, stderr bytes.Buffer
-		testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "fixture-token", "app", "recovery", action, app.ID, record.ID}, &out, &stderr))
-		testkit.Require(t, !(action == "inspect" && (!strings.Contains(out.String(), "UID=original-uid") || !strings.Contains(out.String(), "--container business-worker"))), "investigation command lost container identity", out.String())
+		outStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "fixture-token", "app", "recovery", action, app.ID, record.ID)
+		testkit.Require(t, !(action == "inspect" && (!strings.Contains(outStr, "UID=original-uid") || !strings.Contains(outStr, "--container business-worker"))), "investigation command lost container identity", outStr)
 	}
 	testkit.Require(t, post == 1, "release intent not submitted exactly once", post)
 }

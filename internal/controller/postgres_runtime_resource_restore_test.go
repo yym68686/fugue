@@ -51,9 +51,7 @@ func TestPostgresRuntimeRestoreSourceEvidence(t *testing.T) {
 			case "wrong target":
 				evidence.Payload["resources"] = kubeResourceRequirements{}
 			}
-			if got := verifiedPostgresRuntimeRestoreSource(prior, evidence, *target, f.snapshot); got != want {
-				t.Fatalf("accepted=%v, want %v", got, want)
-			}
+			testkit.Equal(t, verifiedPostgresRuntimeRestoreSource(prior, evidence, *target, f.snapshot), want)
 		})
 	}
 }

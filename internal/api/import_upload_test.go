@@ -55,12 +55,8 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	if app.Spec.PersistentStorage == nil || len(app.Spec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected app persistent storage mounts, got %+v", app.Spec.PersistentStorage)
 	}
-	if got := app.Spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
-		t.Fatalf("expected default persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
-	}
-	if got := app.Spec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
-		t.Fatalf("expected default persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
-	}
+	testkit.Equal(t, app.Spec.PersistentStorage.Mode, model.AppPersistentStorageModeMovableRWO)
+	testkit.Equal(t, app.Spec.PersistentStorage.StorageClassName, defaultImportedMovableRWOStorageClassName)
 	testkit.Equal(t, app.Spec.PersistentStorage.Mounts[0].Mode, 0o755, "expected directory mount mode 0755, got")
 	testkit.Equal(t, app.Spec.PersistentStorage.Mounts[1].Mode, 0o644, "expected file mount mode 0644, got")
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
@@ -68,12 +64,8 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	if op.DesiredSpec.PersistentStorage == nil || len(op.DesiredSpec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected desired spec persistent storage mounts, got %+v", op.DesiredSpec.PersistentStorage)
 	}
-	if got := op.DesiredSpec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
-		t.Fatalf("expected desired default persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
-	}
-	if got := op.DesiredSpec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
-		t.Fatalf("expected desired default persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
-	}
+	testkit.Equal(t, op.DesiredSpec.PersistentStorage.Mode, model.AppPersistentStorageModeMovableRWO)
+	testkit.Equal(t, op.DesiredSpec.PersistentStorage.StorageClassName, defaultImportedMovableRWOStorageClassName)
 }
 
 func TestImportUploadAppPreservesManagedPostgresStorageOverride(t *testing.T) {
@@ -304,15 +296,11 @@ services:
 	if webApp.Route == nil || webApp.Route.ServicePort != 3000 {
 		t.Fatalf("expected web route service port 3000, got %+v", webApp.Route)
 	}
-	if got := webApp.Spec.Env["WORKER_URL"]; got != "http://override.internal:9000" {
-		t.Fatalf("expected service env override to win for worker URL, got %+v", webApp.Spec.Env)
-	}
+	testkit.Equal(t, webApp.Spec.Env["WORKER_URL"], "http://override.internal:9000")
 	if got := webApp.Spec.Env["DATABASE_URL"]; got == "" {
 		t.Fatalf("expected rewritten database url, got %+v", webApp.Spec.Env)
 	}
-	if got := webApp.Spec.Env["GATEWAY_ONLY"]; got != "1" {
-		t.Fatalf("expected web service env override, got %+v", webApp.Spec.Env)
-	}
+	testkit.Equal(t, webApp.Spec.Env["GATEWAY_ONLY"], "1")
 	postgres := store.OwnedManagedPostgresSpec(webApp)
 	testkit.Requiref(t, postgres != nil, "expected web app to own managed postgres backing service, got %+v", webApp)
 	testkit.Equal(t, postgres.StorageSize, "5Gi", "expected postgres storage size override 5Gi, got")
@@ -321,9 +309,7 @@ services:
 	testkit.Require(t, ok, "expected worker app in compose response")
 	testkit.Requiref(t, workerApp.Source.Type == model.AppSourceTypeDockerImage, "expected worker source type %q, got %q", model.AppSourceTypeDockerImage, workerApp.Source.Type)
 	testkit.Requiref(t, workerApp.Source.ImageRef == "ghcr.io/example/worker:latest", "expected worker image ref ghcr.io/example/worker:latest, got %q", workerApp.Source.ImageRef)
-	if got := workerApp.Spec.Env["WORKER_ONLY"]; got != "1" {
-		t.Fatalf("expected worker-only override on worker app, got %+v", workerApp.Spec.Env)
-	}
+	testkit.Equal(t, workerApp.Spec.Env["WORKER_ONLY"], "1")
 	if _, ok := workerApp.Spec.Env["GATEWAY_ONLY"]; ok {
 		t.Fatalf("expected gateway override to stay off worker app, got %+v", workerApp.Spec.Env)
 	}
@@ -416,9 +402,7 @@ func TestGetSourceUploadArchiveRequiresDownloadToken(t *testing.T) {
 		t.Fatalf("unexpected archive response body length=%d want=%d", len(got), len(archiveBytes))
 	}
 	testkit.Equal(t, validTokenRecorder.Header().Get("Content-Type"), "application/octet-stream", "expected application/octet-stream response, got")
-	if got := validTokenRecorder.Header().Get("Content-Length"); got != strconv.Itoa(len(archiveBytes)) {
-		t.Fatalf("expected Content-Length %d, got %q", len(archiveBytes), got)
-	}
+	testkit.Equal(t, validTokenRecorder.Header().Get("Content-Length"), strconv.Itoa(len(archiveBytes)))
 	disposition, params := testkit.Must2(mime.ParseMediaType(validTokenRecorder.Header().Get("Content-Disposition")))(t)
 	testkit.Requiref(t, !(disposition != "attachment" || params["filename"] != "site.tgz"), "unexpected Content-Disposition %q params=%v", disposition, params)
 }
@@ -464,14 +448,10 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 			testkit.Equal(t, op.DesiredSource.ImageNameSuffix, "gateway", "expected image name suffix to be preserved on upload build source, got")
 			testkit.Requiref(t, !(len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "runtime"), "expected compose dependencies to be preserved on upload build source, got %+v", op.DesiredSource.ComposeDependsOn)
 			testkit.Require(t, op.DesiredOriginSource != nil, "expected override operation to record origin ownership")
-			if got := op.DesiredOriginSource.Type; got != tc.expectedOriginType {
-				t.Fatalf("expected origin source type %q, got %q", tc.expectedOriginType, got)
-			}
+			testkit.Equal(t, op.DesiredOriginSource.Type, tc.expectedOriginType)
 			testkit.Requiref(t, !(tc.expectedOriginRepoURL != "" && op.DesiredOriginSource.RepoURL != tc.expectedOriginRepoURL), "expected origin repo url %q, got %q", tc.expectedOriginRepoURL, op.DesiredOriginSource.RepoURL)
 			if tc.replaceSource {
-				if got := op.DesiredOriginSource.UploadID; got != op.DesiredSource.UploadID {
-					t.Fatalf("expected replace_source to adopt upload ownership, got %q want %q", got, op.DesiredSource.UploadID)
-				}
+				testkit.Equal(t, op.DesiredOriginSource.UploadID, op.DesiredSource.UploadID)
 			}
 		})
 	}

@@ -51,9 +51,7 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 			gcRequests++
 			return nil
 		},
-		newKubeClient: func(string) (*kubeClient, error) {
-			return nil, errors.New("kube disabled in test")
-		},
+		newKubeClient: func(string) (*kubeClient, error) { return nil, errors.New("kube disabled in test") },
 	}
 	mustNoErr(t, svc.sweepManagedAppImageRetention(context.Background()))
 	testkit.Requiref(t, !(len(deletedRefs) != 0 || gcRequests != 0), "deleted or GC'd images despite incomplete live reference scan: refs=%v gc=%d", deletedRefs, gcRequests)
@@ -100,9 +98,7 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 			t.Fatalf("delete should not run after cancellation for %s", imageRef)
 			return appimages.DeleteResult{}, nil
 		},
-		newKubeClient: func(string) (*kubeClient, error) {
-			return nil, errors.New("kube disabled in test")
-		},
+		newKubeClient: func(string) (*kubeClient, error) { return nil, errors.New("kube disabled in test") },
 	}
 	testkit.NoErr(t, svc.sweepManagedAppImageRetention(ctx))
 	testkit.Requiref(t, inspectCalls == 0, "expected scan gate before registry inspect, got %d", inspectCalls)

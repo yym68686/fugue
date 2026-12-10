@@ -75,9 +75,7 @@ func TestValidateMirroredImageReferenceWithClientsDetectsDigestMismatch(t *testi
 		func(string, ...crane.Option) (string, error) {
 			return "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", nil
 		},
-		func(string, ...crane.Option) ([]byte, error) {
-			return []byte("{}"), nil
-		},
+		func(string, ...crane.Option) ([]byte, error) { return []byte("{}"), nil },
 	)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "digest mismatch")), "expected digest mismatch error, got %v", err)
 }
@@ -89,9 +87,7 @@ func TestValidateMirroredImageReferenceWithClientsDetectsMissingDigestManifest(t
 	err := validateMirroredImageReferenceWithClients(
 		imageRef,
 		expectedDigest,
-		func(string, ...crane.Option) (string, error) {
-			return expectedDigest, nil
-		},
+		func(string, ...crane.Option) (string, error) { return expectedDigest, nil },
 		func(ref string, _ ...crane.Option) ([]byte, error) {
 			if strings.Contains(ref, "@sha256:") {
 				return nil, errors.New("MANIFEST_UNKNOWN")
@@ -109,12 +105,8 @@ func TestMirroredImageReferenceMatchesDigestWithClients(t *testing.T) {
 	matches := testkit.Must(mirroredImageReferenceMatchesDigestWithClients(
 		imageRef,
 		expectedDigest,
-		func(string, ...crane.Option) (string, error) {
-			return expectedDigest, nil
-		},
-		func(string, ...crane.Option) ([]byte, error) {
-			return []byte("{}"), nil
-		},
+		func(string, ...crane.Option) (string, error) { return expectedDigest, nil },
+		func(string, ...crane.Option) ([]byte, error) { return []byte("{}"), nil },
 	))(t)
 	testkit.Require(t, matches, "expected mirrored image ref to match digest")
 }
@@ -129,9 +121,7 @@ func TestMirroredImageReferenceMatchesDigestWithClientsDetectsMismatch(t *testin
 		func(string, ...crane.Option) (string, error) {
 			return "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", nil
 		},
-		func(string, ...crane.Option) ([]byte, error) {
-			return []byte("{}"), nil
-		},
+		func(string, ...crane.Option) ([]byte, error) { return []byte("{}"), nil },
 	))(t)
 	testkit.Require(t, !matches, "expected mirrored image ref mismatch to return false")
 }

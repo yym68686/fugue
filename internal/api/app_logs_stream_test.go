@@ -38,9 +38,7 @@ func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-abc12", "Running", time.Date(2026, 3, 26, 1, 0, 0, 0, time.UTC), containerName)})
 	fake.setLogLines(namespace, "demo-6b9c9d7d8f-abc12", containerName, false, "2026-03-26T01:00:00Z first line", "2026-03-26T01:00:01Z second line")
-	server.newLogsClient = func(namespace string) (appLogsClient, error) {
-		return fake, nil
-	}
+	server.newLogsClient = func(namespace string) (appLogsClient, error) { return fake, nil }
 	recorder := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-logs/stream?follow=false", apiKey, "")
 	mustStatus(t, recorder, http.StatusOK)
 	testkit.Equal(t, recorder.Header().Get("Content-Type"), "text/event-stream", "expected text/event-stream content type, got")
@@ -71,9 +69,7 @@ func TestRuntimeLogsStreamTruncatesOversizedRecordAndContinues(t *testing.T) {
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-long", "Running", time.Date(2026, 3, 26, 1, 0, 0, 0, time.UTC), containerName)})
 	fake.setLogLines(namespace, "demo-6b9c9d7d8f-long", containerName, false, "2026-03-26T01:00:00Z oversized "+strings.Repeat("x", logStreamMaxLineBytes+1024), "2026-03-26T01:00:01Z after oversized line")
-	server.newLogsClient = func(namespace string) (appLogsClient, error) {
-		return fake, nil
-	}
+	server.newLogsClient = func(namespace string) (appLogsClient, error) { return fake, nil }
 	recorder := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-logs/stream?follow=false", apiKey, "")
 	mustStatus(t, recorder, http.StatusOK)
 	events := parseSSEEvents(t, recorder.Body.String())
@@ -102,9 +98,7 @@ func TestRuntimeLogsStreamResumesFromLastEventID(t *testing.T) {
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-def34", "Running", time.Date(2026, 3, 26, 2, 0, 0, 0, time.UTC), containerName)})
 	fake.setLogLines(namespace, "demo-6b9c9d7d8f-def34", containerName, false, "2026-03-26T02:00:00Z line one", "2026-03-26T02:00:01Z line two")
-	server.newLogsClient = func(namespace string) (appLogsClient, error) {
-		return fake, nil
-	}
+	server.newLogsClient = func(namespace string) (appLogsClient, error) { return fake, nil }
 	first := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-logs/stream?follow=false", apiKey, "")
 	mustStatus(t, first, http.StatusOK)
 	firstEvents := parseSSEEvents(t, first.Body.String())
@@ -194,9 +188,7 @@ func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 	fake.setJobs("fugue.pro/operation-id="+op.ID, []kubeJobInfo{fakeJob(jobName, time.Date(2026, 3, 26, 3, 0, 0, 0, time.UTC), 0, 1, 0)})
 	fake.setPods("job-name="+jobName, []kubePodInfo{fakePod("build-demo-42-abcd", "Succeeded", time.Date(2026, 3, 26, 3, 0, 1, 0, time.UTC), "builder")})
 	fake.setLogLines("", "build-demo-42-abcd", "builder", false, "2026-03-26T03:00:00Z build step")
-	server.newLogsClient = func(namespace string) (appLogsClient, error) {
-		return fake, nil
-	}
+	server.newLogsClient = func(namespace string) (appLogsClient, error) { return fake, nil }
 	recorder := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/build-logs/stream?follow=false&operation_id="+op.ID, apiKey, "")
 	mustStatus(t, recorder, http.StatusOK)
 	events := parseSSEEvents(t, recorder.Body.String())

@@ -145,7 +145,5 @@ func TestQueuedConfigurationKeepsCurrentArtifactAndConflictsOnCompetingImage(t *
 	testkit.Requiref(t, !(op.DesiredSpec.Image != "current" || op.DesiredSpec.Env["EDIT"] != "new" || op.DesiredSource.ImageRef != "current"), "wrong artifact merge: %+v", op)
 	competing := model.AppSpec{Image: "competing"}
 	op.DesiredSpec = &competing
-	if e := rebaseImportDeployConfiguration(&op, current, &base); e != ErrConflict {
-		t.Fatal("competing artifacts did not conflict", e)
-	}
+	testkit.Equal(t, rebaseImportDeployConfiguration(&op, current, &base), ErrConflict)
 }

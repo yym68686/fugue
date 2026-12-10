@@ -56,9 +56,7 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 			Status:     appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 		},
 	})
-	server.newLogsClient = func(namespace string) (appLogsClient, error) {
-		return fake, nil
-	}
+	server.newLogsClient = func(namespace string) (appLogsClient, error) { return fake, nil }
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-pods", apiKey, nil, http.StatusOK)
 	var response model.AppRuntimePodInventory
 	mustDecodeJSON(t, recorder, &response)

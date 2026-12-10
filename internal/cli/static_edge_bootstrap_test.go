@@ -114,9 +114,7 @@ func TestStaticEdgeBootstrapCaddyConfigIsLocalAndBounded(t *testing.T) {
 	}
 	testkit.Require(t, found, "local health listener absent")
 	testkit.Require(t, !(strings.Contains(config, "lb_try_duration") || strings.Contains(config, "max_fails")), "unexpected retry/health policy")
-	for _, forbidden := range []string{"Requires=static-caddy", "BindsTo=", "PartOf=", "ExecStop="} {
-		testkit.Require(t, !strings.Contains(staticEdgeManagerSystemdUnit, forbidden), "manager may stop business process")
-	}
+	testkit.NotContainsAny(t, staticEdgeManagerSystemdUnit, "Requires=static-caddy", "BindsTo=", "PartOf=", "ExecStop=")
 }
 
 func TestStaticEdgeBootstrapCaddyfileRedactsCredentialHeaders(t *testing.T) {

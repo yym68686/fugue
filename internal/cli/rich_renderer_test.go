@@ -19,10 +19,7 @@ func TestRichTextAppStatusOptIn(t *testing.T) {
 func TestRichTextRequiresExperimentFlag(t *testing.T) {
 	server := newRichAppStatusServer(t)
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--interactive", "always", "--color", "never", "app", "status", "demo"}, &stdout, &stderr))
-	out := stdout.String()
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "--interactive", "always", "--color", "never", "app", "status", "demo")
 	testkit.Requiref(t, !strings.Contains(out, "┌ App demo"), "expected rich output to stay disabled without experiment flag, got %q", out)
 	testkit.Requiref(t, strings.Contains(out, "app=demo"), "expected legacy text fallback, got %q", out)
 }
@@ -69,9 +66,7 @@ func runRichCommand(t *testing.T, baseURL string, args ...string) string {
 func assertRichOutput(t *testing.T, out string, wants ...string) {
 	t.Helper()
 	testkit.Requiref(t, !strings.Contains(out, "\x1b"), "expected --color never rich output to contain no ANSI, got %q", out)
-	for _, want := range wants {
-		testkit.Requiref(t, strings.Contains(out, want), "expected rich output to contain %q, got %q", want, out)
-	}
+	testkit.ContainsAll(t, out, wants...)
 }
 
 func newRichAppStatusServer(t *testing.T) *httptest.Server {

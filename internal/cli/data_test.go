@@ -23,13 +23,9 @@ func TestConfiguredDataTransferBlobPageLimit(t *testing.T) {
 	t.Setenv("FUGUE_DATA_BLOB_PAGE_LIMIT", "64")
 	testkit.Equal(t, configuredDataTransferBlobPageLimit(), 64, "expected env-configured page limit 64, got")
 	t.Setenv("FUGUE_DATA_BLOB_PAGE_LIMIT", "not-a-number")
-	if got := configuredDataTransferBlobPageLimit(); got != defaultDataTransferBlobPageLimit {
-		t.Fatalf("expected invalid env to fall back to %d, got %d", defaultDataTransferBlobPageLimit, got)
-	}
+	testkit.Equal(t, configuredDataTransferBlobPageLimit(), defaultDataTransferBlobPageLimit)
 	t.Setenv("FUGUE_DATA_BLOB_PAGE_LIMIT", "0")
-	if got := configuredDataTransferBlobPageLimit(); got != defaultDataTransferBlobPageLimit {
-		t.Fatalf("expected non-positive env to fall back to %d, got %d", defaultDataTransferBlobPageLimit, got)
-	}
+	testkit.Equal(t, configuredDataTransferBlobPageLimit(), defaultDataTransferBlobPageLimit)
 }
 
 func TestDataAssetSelectorsMatchPathAndReportAmbiguity(t *testing.T) {
@@ -284,9 +280,7 @@ func TestManifestDiffTransferStateAndProgressRenderer(t *testing.T) {
 	source := filepath.Join(root, "source.bin")
 	mustNoErr(t, os.WriteFile(source, payload, 0o600))
 	var progressed int64
-	gotDigest := testkit.Must(sha256LocalFileWithProgress(source, func(delta int64) {
-		progressed += delta
-	}))(t)
+	gotDigest := testkit.Must(sha256LocalFileWithProgress(source, func(delta int64) { progressed += delta }))(t)
 	testkit.Requiref(t, progressed == int64(len(payload)), "expected hash progress %d, got %d", len(payload), progressed)
 	testkit.Requiref(t, gotDigest == testCLIDigest(string(payload)), "unexpected digest %s", gotDigest)
 }
@@ -408,9 +402,7 @@ func TestPutDataBlobRetriesTransientObjectFailure(t *testing.T) {
 	defer server.Close()
 	client := testkit.Must(NewClient(server.URL, "token"))(t)
 	var progressed int64
-	testkit.NoErr(t, client.PutDataBlobWithProgress(server.URL+"/upload/blob", source, func(delta int64) {
-		progressed += delta
-	}), "put blob")
+	testkit.NoErr(t, client.PutDataBlobWithProgress(server.URL+"/upload/blob", source, func(delta int64) { progressed += delta }), "put blob")
 	mu.Lock()
 	defer mu.Unlock()
 	testkit.Requiref(t, attempts == 2, "expected retry, got %d attempts", attempts)

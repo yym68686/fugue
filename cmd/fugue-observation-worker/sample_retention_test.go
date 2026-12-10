@@ -38,9 +38,7 @@ func TestSampleRetentionMetricsAndReadinessAreReadOnly(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	sampleRetentionMetrics(storage, path).ServeHTTP(recorder, httptest.NewRequest("GET", "/sample-retention/metrics", nil))
 	body := recorder.Body.String()
-	for _, want := range []string{"fugue_observation_sample_retention_policy_valid 1", "fugue_observation_sample_retention_storage_available 1", `fugue_observation_sample_retention_writer_owner{owner="worker",target="network"} 1`, `fugue_observation_sample_retention_deleted_rows{target="network"} 501`, `fugue_observation_sample_retention_completed_timestamp_seconds{target="network"}`} {
-		testkit.Requiref(t, strings.Contains(body, want), "missing metric %q from %q", want, body)
-	}
+	testkit.ContainsAll(t, body, "fugue_observation_sample_retention_policy_valid 1", "fugue_observation_sample_retention_storage_available 1", `fugue_observation_sample_retention_writer_owner{owner="worker",target="network"} 1`, `fugue_observation_sample_retention_deleted_rows{target="network"} 501`, `fugue_observation_sample_retention_completed_timestamp_seconds{target="network"}`)
 	testkit.Require(t, !strings.Contains(body, `fugue_observation_sample_retention_completed_timestamp_seconds{target="performance"}`), "metrics claimed uncommitted progress")
 	storage.err = errors.New("private database details")
 	recorder = httptest.NewRecorder()

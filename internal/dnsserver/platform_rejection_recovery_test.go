@@ -164,17 +164,11 @@ func TestRejectedDNSCandidateRefreshesRetainedReleaseWithoutRenewingAuthority(t 
 			answer := actual.answer(q, "", time.Now())
 			switch scenario {
 			case "foreign-old-proof":
-				if len(answer.Answer) != 0 || dnsServingReady(actual, time.Now()) {
-					t.Fatal("foreign release proof granted readiness")
-				}
+				testkit.Require(t, !(len(answer.Answer) != 0 || dnsServingReady(actual, time.Now())), "foreign release proof granted readiness")
 			case "expired-checkpoint":
-				if answer.Rcode != dns.RcodeServerFailure || dnsServingReady(actual, time.Now()) {
-					t.Fatal("refresh renewed stale artifact authority")
-				}
+				testkit.Require(t, !(answer.Rcode != dns.RcodeServerFailure || dnsServingReady(actual, time.Now())), "refresh renewed stale artifact authority")
 			default:
-				if answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 || !dnsServingReady(actual, time.Now()) {
-					t.Fatal("valid old release stopped serving", answer)
-				}
+				testkit.Require(t, !(answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 || !dnsServingReady(actual, time.Now())), "valid old release stopped serving", answer)
 			}
 		})
 	}

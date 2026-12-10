@@ -203,9 +203,7 @@ func TestCandidateCanaryLoopBacksOffAndDeduplicatesWorkerGroupModeErrors(t *test
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var logged []string
-	logCandidateCanaryError = func(group string, err error) {
-		logged = append(logged, group+": "+err.Error())
-	}
+	logCandidateCanaryError = func(group string, err error) { logged = append(logged, group+": "+err.Error()) }
 	step := 0
 	runCandidateCanaryOnce = func(context.Context, *releaseguardian.AuthorityStore, kubernetes.Interface, string, candidateCanaryProbe) error {
 		step++

@@ -181,17 +181,13 @@ func TestAgentRejectedProofRetainsSameReadPublicationPairWithoutChangingDecision
 			}
 			testkit.Require(t, !(scenario == "ok" && rejected != 0 || scenario != "ok" && rejected == 0), "rejection evidence coverage changed", rejected)
 			raw, _ := json.Marshal(rows)
-			for _, secret := range []string{"private-set-identity", "private-route-identity", "private-release-identity", "private-transport-error", f.runtimeKey, "api.example.test"} {
-				testkit.Require(t, !strings.Contains(string(raw), secret), "publication receipt retained private input")
-			}
+			testkit.NotContainsAny(t, string(raw), "private-set-identity", "private-route-identity", "private-release-identity", "private-transport-error", f.runtimeKey, "api.example.test")
 		})
 	}
 }
 
 func TestPublicationEvidenceHashesAndBoundsUntrustedValues(t *testing.T) {
-	if got := captureIdentityHash("abc"); got != "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
-		t.Fatal("identity hash contract changed", got)
-	}
+	testkit.Equal(t, captureIdentityHash("abc"), "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 	testkit.Require(t, !(captureIdentityHash("") != "" || captureIdentityHash(strings.Repeat("x", 257)) != "identity_exceeds_budget" || len(captureIdentityHash(strings.Repeat("x", 256))) != 71), "identity hash bounds changed")
 	source := agentCellSource{parent: model.PlatformArtifact{ID: "expected-set"}, route: model.PlatformArtifact{ID: "expected-route"}, release: model.PlatformArtifactRelease{ID: "expected-release", ReleaseChannel: "gray", FencingToken: 10}}
 	proof := &model.TrafficReleaseBinding{ReleaseSetID: strings.Repeat("private", 100), RouteArtifactID: "private-route", ReleaseID: "private-release", ReleaseChannel: "private-channel", FencingToken: 11}

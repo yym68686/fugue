@@ -34,9 +34,7 @@ func TestPipelineInjectsIdentityAndDropsMetricSecrets(t *testing.T) {
 		}
 	}
 	for key, want := range map[string]string{"tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "runtime_id": "runtime_123", "component": "runtime", "status_class": "2xx"} {
-		if got := event.Attributes[key]; got != want {
-			t.Fatalf("expected %s=%q, got %q in %+v", key, want, got, event.Attributes)
-		}
+		testkit.Equal(t, event.Attributes[key], want)
 	}
 	testkit.Require(t, pipeline.Snapshot().Redacted != 0, "expected redaction counter to increase")
 }
@@ -46,9 +44,7 @@ func TestPipelineIdentityDoesNotOverrideEventResourceAttributes(t *testing.T) {
 	testkit.Require(t, pipeline.Ingest(context.Background(), Event{Kind: EventKindLog, Source: "kubernetes://fg-tenant/app-pod/app", Attributes: map[string]string{"tenant_id": "tenant_app", "project_id": "project_app", "app_id": "app_app", "runtime_id": "runtime_app", "component": "app-container"}}), "expected event to be queued")
 	event := mustReadQueuedEvent(t, pipeline)
 	for key, want := range map[string]string{"tenant_id": "tenant_app", "project_id": "project_app", "app_id": "app_app", "runtime_id": "runtime_app", "component": "app-container"} {
-		if got := event.Attributes[key]; got != want {
-			t.Fatalf("expected %s=%q, got %q in %+v", key, want, got, event.Attributes)
-		}
+		testkit.Equal(t, event.Attributes[key], want)
 	}
 }
 
@@ -109,9 +105,7 @@ func TestPipelineEnforcesAppTelemetryQuota(t *testing.T) {
 	testkit.Require(t, pipeline.Ingest(context.Background(), event), "expected first app event to be queued")
 	testkit.Require(t, !pipeline.Ingest(context.Background(), event), "expected second app event to be quota dropped")
 	metrics := pipeline.PrometheusMetrics()
-	for _, want := range []string{`fugue_telemetry_pipeline_events_total{outcome="quota_dropped"} 1`, `fugue_telemetry_tenant_events_total{outcome="received"} 1`, `fugue_telemetry_tenant_events_total{outcome="dropped"} 1`, `fugue_telemetry_tenant_events_total{outcome="quota_dropped"} 1`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "expected quota meter %q, got:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_telemetry_pipeline_events_total{outcome="quota_dropped"} 1`, `fugue_telemetry_tenant_events_total{outcome="received"} 1`, `fugue_telemetry_tenant_events_total{outcome="dropped"} 1`, `fugue_telemetry_tenant_events_total{outcome="quota_dropped"} 1`)
 	testkit.Requiref(t, !strings.Contains(metrics, `tenant_id=`), "Prometheus tenant meter leaked a high-cardinality tenant label:\n%s", metrics)
 }
 
@@ -153,12 +147,8 @@ func TestClassifyPlatformRequestFactNMinusOneCompatibility(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			event := classifyPlatformRequestFact(Event{Kind: EventKindLog, Attributes: testCase.attrs})
-			if got := event.Attributes["platform_error_class"]; got != testCase.want {
-				t.Fatalf("class=%q want=%q", got, testCase.want)
-			}
-			if got := edgeRouteDecisionEvidenceEvent(event); got != testCase.priority {
-				t.Fatalf("priority=%t want=%t class=%q", got, testCase.priority, testCase.want)
-			}
+			testkit.Equal(t, event.Attributes["platform_error_class"], testCase.want)
+			testkit.Equal(t, edgeRouteDecisionEvidenceEvent(event), testCase.priority)
 		})
 	}
 }
@@ -219,9 +209,7 @@ func TestPipelinePriorityDecisionDropIsObservableWithoutBlocking(t *testing.T) {
 	snapshot := pipeline.Snapshot()
 	testkit.Requiref(t, !(snapshot.EdgeRouteDecisionEvents != 2 || snapshot.EdgeRouteDecisionDrops != 1 || snapshot.Dropped != 1), "critical persistence backpressure was not observable: %+v", snapshot)
 	metrics := pipeline.PrometheusMetrics()
-	for _, want := range []string{"fugue_telemetry_edge_route_decision_events_total 2", "fugue_telemetry_edge_route_decision_drops_total 1"} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "missing fail-observable metric %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, "fugue_telemetry_edge_route_decision_events_total 2", "fugue_telemetry_edge_route_decision_drops_total 1")
 }
 
 func TestPipelineDecisionPersistenceFailureIsObservable(t *testing.T) {
@@ -283,9 +271,7 @@ func TestOTLPHTTPReceiverParsesJSONSpans(t *testing.T) {
 	testkit.Requiref(t, rec.Code == http.StatusAccepted, "expected 202, got %d body=%s", rec.Code, rec.Body.String())
 	event := mustReadQueuedEvent(t, pipeline)
 	for key, want := range map[string]string{"event_type": "request_span", "service": "checkout-api", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7", "parent_span_id": "0000000000000001", "stage": "db_wait", "stage_ms": "17", "request_id": "req_123", "status_code": "503", "error_type": "upstream timeout"} {
-		if got := event.Attributes[key]; got != want {
-			t.Fatalf("expected %s=%q, got %q in %+v", key, want, got, event.Attributes)
-		}
+		testkit.Equal(t, event.Attributes[key], want)
 	}
 	if _, ok := event.Attributes["Authorization"]; ok {
 		t.Fatalf("secret-like OTLP attribute was retained: %+v", event.Attributes)
@@ -324,9 +310,7 @@ func TestOTLPHTTPReceiverParsesStructuredJSONRequestSummary(t *testing.T) {
 	event := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, event.Kind == EventKindLog, "expected log event, got %+v", event)
 	for key, want := range map[string]string{"event_type": "request_summary", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "trace_id": "trace_123", "request_id": "request_123", "status_code": "200", "duration_ms": "42", "summary.scenario": "pilot", "summary.mode": "streaming", "otlp_path": "/v1/logs"} {
-		if got := event.Attributes[key]; got != want {
-			t.Fatalf("expected %s=%q, got %q in %+v", key, want, got, event.Attributes)
-		}
+		testkit.Equal(t, event.Attributes[key], want)
 	}
 	if _, ok := event.Attributes["Authorization"]; ok {
 		t.Fatalf("secret-like structured attribute was retained: %+v", event.Attributes)
@@ -462,9 +446,7 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 	var appRow appEventRow
 	mustNoErr(t, json.Unmarshal(bytes.TrimSpace(appInsert.body), &appRow))
 	testkit.Requiref(t, !(appRow.EventType != "large_body_admission_decision" || appRow.AppID != "app_ember_contract" || appRow.Severity != "warning"), "admission decision was not preserved in app_events: %+v", appRow)
-	for _, value := range []string{"claim_contract", "lease_contract", "lease_holder_contract", "request_rejected_contract", "trace_rejected_contract", "request_holder_contract", "trace_holder_contract", "large_body_capacity_exhausted"} {
-		testkit.Requiref(t, strings.Contains(appRow.AttributesJSON, value), "admission app_events row lost %q: %s", value, appRow.AttributesJSON)
-	}
+	testkit.ContainsAll(t, appRow.AttributesJSON, "claim_contract", "lease_contract", "lease_holder_contract", "request_rejected_contract", "trace_rejected_contract", "request_holder_contract", "trace_holder_contract", "large_body_capacity_exhausted")
 }
 
 func TestOTLPHTTPReceiverParsesStructuredJSONMetrics(t *testing.T) {
@@ -489,9 +471,7 @@ func TestOTLPHTTPReceiverParsesStructuredJSONMetrics(t *testing.T) {
 	event := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, event.Kind == EventKindMetric, "expected metric event, got %+v", event)
 	for key, want := range map[string]string{"metric": "app_inflight_requests", "value": "7", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "runtime_id": "runtime_123", "component": "pilot"} {
-		if got := event.Attributes[key]; got != want {
-			t.Fatalf("expected %s=%q, got %q in %+v", key, want, got, event.Attributes)
-		}
+		testkit.Equal(t, event.Attributes[key], want)
 	}
 	if _, ok := event.Attributes["trace_id"]; ok {
 		t.Fatalf("metric retained high-cardinality trace_id: %+v", event.Attributes)

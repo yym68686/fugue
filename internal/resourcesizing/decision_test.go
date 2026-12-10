@@ -16,15 +16,9 @@ func TestAutoRightSizingMixedDirectionPrioritizesMaterialUpscale(t *testing.T) {
 	testkit.Require(t, !decision.Downscale, "expected mixed-direction recommendation to be treated as an upscale")
 	testkit.Requiref(t, decision.RequestedByID == model.OperationRequestedByRightSizing, "expected upscale requester %q, got %q", model.OperationRequestedByRightSizing, decision.RequestedByID)
 	testkit.Require(t, decision.Resources != nil, "expected an upscale resource target")
-	if got := decision.Resources.CPUMilliCores; got != recommended.CPUMilliCores {
-		t.Fatalf("expected CPU request to increase to %dm, got %dm", recommended.CPUMilliCores, got)
-	}
-	if got := decision.Resources.MemoryMebibytes; got != current.MemoryMebibytes {
-		t.Fatalf("expected memory request to remain at %dMi, got %dMi", current.MemoryMebibytes, got)
-	}
-	if got := decision.Resources.MemoryLimitMebibytes; got != current.MemoryLimitMebibytes {
-		t.Fatalf("expected memory limit to remain at %dMi, got %dMi", current.MemoryLimitMebibytes, got)
-	}
+	testkit.Equal(t, decision.Resources.CPUMilliCores, recommended.CPUMilliCores)
+	testkit.Equal(t, decision.Resources.MemoryMebibytes, current.MemoryMebibytes)
+	testkit.Equal(t, decision.Resources.MemoryLimitMebibytes, current.MemoryLimitMebibytes)
 }
 
 func TestAutoRightSizingCPURequestDownscaleConvergesDirectly(t *testing.T) {
@@ -44,9 +38,7 @@ func TestAutoRightSizingCPURequestDownscaleConvergesDirectly(t *testing.T) {
 			t.Parallel()
 			decision := AutomaticChange(test.current, test.recommended)
 			testkit.Requiref(t, !(!decision.Allowed || !decision.Downscale || decision.Resources == nil), "expected CPU downscale, got %+v", decision)
-			if got := decision.Resources.CPUMilliCores; got != test.wantCPU {
-				t.Fatalf("expected CPU target %dm, got %dm", test.wantCPU, got)
-			}
+			testkit.Equal(t, decision.Resources.CPUMilliCores, test.wantCPU)
 			current := *test.current
 			testkit.Requiref(t, decision.Resources.CPUMilliCores < current.CPUMilliCores, "downscale must lower CPU from %dm, got %dm", current.CPUMilliCores, decision.Resources.CPUMilliCores)
 			testkit.Requiref(t, decision.Resources.MemoryMebibytes == current.MemoryMebibytes, "CPU-only downscale must preserve memory at %dMi, got %dMi", current.MemoryMebibytes, decision.Resources.MemoryMebibytes)

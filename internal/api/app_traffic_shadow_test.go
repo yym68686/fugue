@@ -85,9 +85,7 @@ func TestAppTrafficShadowLocalRuntimeRequiresMatchingClusterPlacement(t *testing
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			app := model.App{Spec: model.AppSpec{RuntimeID: tt.desired, Replicas: 1}, Status: model.AppStatus{CurrentRuntimeID: tt.current}}
-			if got := appTrafficShadowUsesLocalRuntime(app, tt.runtime); got != tt.eligible {
-				t.Fatalf("eligibility = %v, want %v", got, tt.eligible)
-			}
+			testkit.Equal(t, appTrafficShadowUsesLocalRuntime(app, tt.runtime), tt.eligible)
 		})
 	}
 }

@@ -107,12 +107,8 @@ func TestBuildImportedAppSpecAllowsGenericStatefulInputs(t *testing.T) {
 	testkit.Require(t, spec.Postgres.Password != "", "expected postgres password to be generated")
 	testkit.Requiref(t, spec.Env["DATABASE_URL"] != "", "expected env to be preserved, got %v", spec.Env)
 	testkit.Requiref(t, !(spec.PersistentStorage == nil || len(spec.PersistentStorage.Mounts) != 2), "expected persistent storage mounts, got %+v", spec.PersistentStorage)
-	if got := spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
-		t.Fatalf("expected default persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
-	}
-	if got := spec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
-		t.Fatalf("expected default persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
-	}
+	testkit.Equal(t, spec.PersistentStorage.Mode, model.AppPersistentStorageModeMovableRWO)
+	testkit.Equal(t, spec.PersistentStorage.StorageClassName, defaultImportedMovableRWOStorageClassName)
 	testkit.Requiref(t, spec.PersistentStorage.Mounts[0].Mode == 0o644, "expected file mount mode 0644, got %o", spec.PersistentStorage.Mounts[0].Mode)
 	testkit.Requiref(t, spec.PersistentStorage.Mounts[1].Mode == 0o755, "expected directory mount mode 0755, got %o", spec.PersistentStorage.Mounts[1].Mode)
 	testkit.Requiref(t, len(spec.Files) == 2, "expected 2 files, got %d", len(spec.Files))
@@ -125,9 +121,7 @@ func TestBuildImportedAppSpecPreservesExplicitDedicatedPersistentStorage(t *test
 	server := &Server{}
 	spec := testkit.Must(server.buildImportedAppSpec(model.AppBuildStrategyDockerfile, "demo-api", "", "runtime_managed_shared", 1, 8000, "", nil, &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, StorageClassName: "fast-rwo", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}}}, nil, nil))(t)
 	testkit.Require(t, spec.PersistentStorage != nil, "expected persistent storage")
-	if got := spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeDedicatedPVC {
-		t.Fatalf("expected explicit persistent storage mode %q, got %q", model.AppPersistentStorageModeDedicatedPVC, got)
-	}
+	testkit.Equal(t, spec.PersistentStorage.Mode, model.AppPersistentStorageModeDedicatedPVC)
 	testkit.Equal(t, spec.PersistentStorage.StorageClassName, "fast-rwo", "expected explicit storage class fast-rwo, got")
 }
 
@@ -197,20 +191,12 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 	testkit.Requiref(t, primaryApp.Source.ImageRef == "ghcr.io/ding113/claude-code-hub:latest", "unexpected primary image ref: %q", primaryApp.Source.ImageRef)
 	testkit.Requiref(t, stringsContain(primaryApp.Source.ComposeDependsOn, "redis"), "expected primary app dependencies to include redis, got %v", primaryApp.Source.ComposeDependsOn)
 	testkit.Requiref(t, !stringsContain(primaryApp.Source.ComposeDependsOn, "postgres"), "expected primary app dependencies to exclude managed postgres backing, got %v", primaryApp.Source.ComposeDependsOn)
-	if got := primaryApp.Spec.Env["REDIS_URL"]; got != "redis://"+runtime.ComposeServiceAliasName(project.ID, "redis")+":6379" {
-		t.Fatalf("expected REDIS_URL to target mirrored redis app, got %q", got)
-	}
+	testkit.Equal(t, primaryApp.Spec.Env["REDIS_URL"], "redis://"+runtime.ComposeServiceAliasName(project.ID, "redis")+":6379")
 	expectedPostgresHost := runtime.ComposeServiceAliasName(project.ID, "postgres") + "-postgres"
-	if got := primaryApp.Spec.Env["DSN"]; got != "postgresql://claude_code_hub:postgres@"+expectedPostgresHost+":5432/claude_code_hub" {
-		t.Fatalf("expected DSN rewrite to managed postgres host, got %q", got)
-	}
+	testkit.Equal(t, primaryApp.Spec.Env["DSN"], "postgresql://claude_code_hub:postgres@"+expectedPostgresHost+":5432/claude_code_hub")
 	testkit.Requiref(t, !(primaryApp.Spec.PersistentStorage == nil || len(primaryApp.Spec.PersistentStorage.Mounts) != 2), "expected primary app persistent storage, got %+v", primaryApp.Spec.PersistentStorage)
-	if got := primaryApp.Spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
-		t.Fatalf("expected primary app persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
-	}
-	if got := primaryApp.Spec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
-		t.Fatalf("expected primary app persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
-	}
+	testkit.Equal(t, primaryApp.Spec.PersistentStorage.Mode, model.AppPersistentStorageModeMovableRWO)
+	testkit.Equal(t, primaryApp.Spec.PersistentStorage.StorageClassName, defaultImportedMovableRWOStorageClassName)
 	testkit.Requiref(t, !(primaryApp.Route == nil || primaryApp.Route.ServicePort != 3000), "expected primary route to keep service port 3000, got %+v", primaryApp.Route)
 	redisApp, ok := appsByService["redis"]
 	testkit.Require(t, ok, "expected redis app compose service metadata")

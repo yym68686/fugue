@@ -73,9 +73,7 @@ func TestIndependentNodeWorkerWitnessSurvivesRunnerTermination(t *testing.T) {
 	for _, physical := range []string{"fixed", "overlap"} {
 		t.Run(physical, func(t *testing.T) {
 			for _, outcome := range []string{"verified", "lost_socket", "replaced_publication"} {
-				t.Run(outcome, func(t *testing.T) {
-					rehearseNodeWorkerRunnerTermination(t, outcome, physical == "overlap")
-				})
+				t.Run(outcome, func(t *testing.T) { rehearseNodeWorkerRunnerTermination(t, outcome, physical == "overlap") })
 			}
 		})
 	}

@@ -1,6 +1,7 @@
 package billingpause
 
 import (
+	"fugue/internal/testkit"
 	"slices"
 	"testing"
 
@@ -42,9 +43,7 @@ func TestBillingPauseBlocksOperationsThatCanStartWorkloads(t *testing.T) {
 		{"stopped failover", model.App{}, model.Operation{Type: model.OperationTypeFailover}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := OperationStartsWorkload(tt.app, tt.op); got != tt.want {
-				t.Fatalf("would start workload = %v, want %v", got, tt.want)
-			}
+			testkit.Equal(t, OperationStartsWorkload(tt.app, tt.op), tt.want)
 		})
 	}
 }

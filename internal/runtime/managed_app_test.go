@@ -22,62 +22,34 @@ func TestBuildManagedAppStateObjectsEncodesDesiredState(t *testing.T) {
 	objects := BuildManagedAppStateObjects(app, SchedulingConstraints{NodeSelector: map[string]string{RuntimeIDLabelKey: "runtime_demo"}})
 	testkit.Requiref(t, len(objects) == 2, "expected namespace + managed app objects, got %d", len(objects))
 	managed := objects[1]
-	if got := managed["apiVersion"]; got != ManagedAppAPIVersion {
-		t.Fatalf("unexpected managed app apiVersion: %#v", got)
-	}
-	if got := managed["kind"]; got != ManagedAppKind {
-		t.Fatalf("unexpected managed app kind: %#v", got)
-	}
+	testkit.Equal(t, managed["apiVersion"], ManagedAppAPIVersion)
+	testkit.Equal(t, managed["kind"], ManagedAppKind)
 	metadata := managed["metadata"].(map[string]any)
-	if got := metadata["name"]; got != "app-demo-123" {
-		t.Fatalf("unexpected managed app resource name: %#v", got)
-	}
-	if got := metadata["namespace"]; got != "fg-tenant-demo" {
-		t.Fatalf("unexpected managed app namespace: %#v", got)
-	}
+	testkit.Equal(t, metadata["name"], "app-demo-123")
+	testkit.Equal(t, metadata["namespace"], "fg-tenant-demo")
 	spec := managed["spec"].(map[string]any)
-	if got := spec["appID"]; got != "app_demo_123" {
-		t.Fatalf("unexpected app id: %#v", got)
-	}
-	if got := spec["tenantID"]; got != "tenant_demo" {
-		t.Fatalf("unexpected tenant id: %#v", got)
-	}
+	testkit.Equal(t, spec["appID"], "app_demo_123")
+	testkit.Equal(t, spec["tenantID"], "tenant_demo")
 	source := spec["source"].(map[string]any)
-	if got := source["compose_service"]; got != "api" {
-		t.Fatalf("unexpected compose service: %#v", got)
-	}
+	testkit.Equal(t, source["compose_service"], "api")
 	route := spec["route"].(map[string]any)
-	if got := route["public_url"]; got != "https://demo.example.com" {
-		t.Fatalf("unexpected route public url: %#v", got)
-	}
+	testkit.Equal(t, route["public_url"], "https://demo.example.com")
 	appSpec := spec["appSpec"].(map[string]any)
-	if got := appSpec["image"]; got != "ghcr.io/example/demo:latest" {
-		t.Fatalf("unexpected app image: %#v", got)
-	}
-	if got := spec["rolloutIntent"]; got != model.AppRolloutIntentOnlineLifecycleUpdate {
-		t.Fatalf("unexpected rollout intent: %#v", got)
-	}
+	testkit.Equal(t, appSpec["image"], "ghcr.io/example/demo:latest")
+	testkit.Equal(t, spec["rolloutIntent"], model.AppRolloutIntentOnlineLifecycleUpdate)
 	scheduling := spec["scheduling"].(map[string]any)
 	nodeSelector := scheduling["nodeSelector"].(map[string]any)
-	if got := nodeSelector[RuntimeIDLabelKey]; got != "runtime_demo" {
-		t.Fatalf("unexpected node selector: %#v", got)
-	}
+	testkit.Equal(t, nodeSelector[RuntimeIDLabelKey], "runtime_demo")
 }
 
 func TestBuildManagedAppObjectOmitsInjectedFugueEnvFromSnapshot(t *testing.T) {
 	app := model.App{ID: "app_demo_123", TenantID: "tenant_demo", ProjectID: "project_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"APP_ENV": "prod", "FUGUE_TOKEN": "injected-token", "FUGUE_PROJECT_ID": "project_demo", "FUGUE_OBSERVABILITY_ENDPOINT": "http://telemetry-agent:7834", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://telemetry-agent:7834", "FUGUE_ONLY": "user-defined"}}}
 	managed := testkit.Must(ManagedAppObjectFromMap(BuildManagedAppObject(app, SchedulingConstraints{})))(t)
 	env := managed.Spec.AppSpec.Env
-	if got := env["APP_ENV"]; got != "prod" {
-		t.Fatalf("expected APP_ENV to be preserved, got %q", got)
-	}
-	if got := env["FUGUE_ONLY"]; got != "user-defined" {
-		t.Fatalf("expected non-injected FUGUE_ONLY to be preserved, got %q", got)
-	}
+	testkit.Equal(t, env["APP_ENV"], "prod")
+	testkit.Equal(t, env["FUGUE_ONLY"], "user-defined")
 	for _, key := range []string{"FUGUE_TOKEN", "FUGUE_PROJECT_ID", "FUGUE_OBSERVABILITY_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"} {
-		if got := env[key]; got != "" {
-			t.Fatalf("expected injected env %s to be omitted, got %q", key, got)
-		}
+		testkit.Equal(t, env[key], "")
 	}
 }
 
@@ -93,12 +65,8 @@ func TestBuildManagedAppChildObjectsAddsOwnerReferences(t *testing.T) {
 		metadata := obj["metadata"].(map[string]any)
 		ownerRefs := metadata["ownerReferences"].([]map[string]any)
 		testkit.Requiref(t, len(ownerRefs) == 1, "expected one owner reference, got %#v", ownerRefs)
-		if got := ownerRefs[0]["uid"]; got != "uid-demo" {
-			t.Fatalf("unexpected owner reference uid: %#v", got)
-		}
-		if got := ownerRefs[0]["controller"]; got != false {
-			t.Fatalf("managed app owner reference should not claim controller ownership, got %#v", got)
-		}
+		testkit.Equal(t, ownerRefs[0]["uid"], "uid-demo")
+		testkit.Equal(t, ownerRefs[0]["controller"], false)
 	}
 }
 
@@ -134,24 +102,16 @@ func TestManagedAppRoundTripPreservesSourceForComposeAliases(t *testing.T) {
 	testkit.Require(t, roundTrip.Source != nil, "expected source to survive managed app round-trip")
 	testkit.Requiref(t, roundTrip.Source.ComposeService == "mongodb", "expected compose service mongodb, got %q", roundTrip.Source.ComposeService)
 	testkit.Requiref(t, !(roundTrip.Route == nil || roundTrip.Route.PublicURL != "https://mongo.example.com"), "expected route to survive managed app round-trip, got %+v", roundTrip.Route)
-	if got := roundTrip.Spec.RolloutIntent; got != model.AppRolloutIntentOnlineResourceUpdate {
-		t.Fatalf("expected rollout intent to survive managed app round-trip, got %q", got)
-	}
+	testkit.Equal(t, roundTrip.Spec.RolloutIntent, model.AppRolloutIntentOnlineResourceUpdate)
 	objects := BuildManagedAppChildObjects(roundTrip, SchedulingConstraints{}, nil)
 	testkit.Requiref(t, len(objects) == 6, "expected deployment + service + compose alias + legacy app-name alias + drain RBAC, got %d", len(objects))
 	aliasService := objects[2]
-	if got := aliasService["kind"]; got != "Service" {
-		t.Fatalf("expected compose alias service, got %#v", got)
-	}
+	testkit.Equal(t, aliasService["kind"], "Service")
 	metadata := aliasService["metadata"].(map[string]any)
-	if got := metadata["name"]; got != ComposeServiceAliasName(app.ProjectID, "mongodb") {
-		t.Fatalf("expected alias name %q, got %#v", ComposeServiceAliasName(app.ProjectID, "mongodb"), got)
-	}
+	testkit.Equal[any](t, metadata["name"], ComposeServiceAliasName(app.ProjectID, "mongodb"))
 	legacyAliasService := objects[3]
 	legacyMetadata := legacyAliasService["metadata"].(map[string]any)
-	if got := legacyMetadata["name"]; got != "demo-mongodb" {
-		t.Fatalf("expected legacy app-name alias %q, got %#v", "demo-mongodb", got)
-	}
+	testkit.Equal(t, legacyMetadata["name"], "demo-mongodb")
 }
 
 func TestOverlayAppStatusFromManagedAppUsesObservedReadyReplicas(t *testing.T) {
@@ -185,9 +145,7 @@ func TestOverlayAppStatusFromManagedAppOverlaysRuntimeTimestamps(t *testing.T) {
 	testkit.Requiref(t, !(updated.BackingServices[0].CurrentRuntimeStartedAt == nil || !updated.BackingServices[0].CurrentRuntimeStartedAt.Equal(serviceStartedAt)), "expected service started at %s, got %#v", serviceStartedAt.Format(time.RFC3339Nano), updated.BackingServices[0].CurrentRuntimeStartedAt)
 	testkit.Requiref(t, !(updated.BackingServices[0].CurrentRuntimeReadyAt == nil || !updated.BackingServices[0].CurrentRuntimeReadyAt.Equal(serviceReadyAt)), "expected service ready at %s, got %#v", serviceReadyAt.Format(time.RFC3339Nano), updated.BackingServices[0].CurrentRuntimeReadyAt)
 	testkit.Require(t, updated.BackingServices[0].RuntimeStatus != nil, "expected observed backing service runtime status")
-	if got := updated.BackingServices[0].RuntimeStatus.Phase; got != model.ManagedPostgresRuntimePhaseSuspended {
-		t.Fatalf("expected suspended runtime phase, got %q", got)
-	}
+	testkit.Equal(t, updated.BackingServices[0].RuntimeStatus.Phase, model.ManagedPostgresRuntimePhaseSuspended)
 	testkit.Equal(t, updated.BackingServices[0].RuntimeStatus.Message, "cluster hibernated", "expected runtime message to be overlaid, got")
 	testkit.Equal(t, updated.BackingServices[0].RuntimeStatus.DesiredInstances, 1, "expected desired instances 1, got")
 }
@@ -197,7 +155,5 @@ func TestOverlayAppStatusFromManagedAppNormalizesLegacyBackingServicePhase(t *te
 	app := model.App{BackingServices: []model.BackingService{{ID: "service_demo"}}}
 	updated := OverlayAppStatusFromManagedApp(app, ManagedAppObject{Status: ManagedAppStatus{BackingServices: []ManagedBackingServiceStatus{{ServiceID: "service_demo"}}}})
 	testkit.Require(t, updated.BackingServices[0].RuntimeStatus != nil, "expected legacy managed status to produce an observed runtime status")
-	if got := updated.BackingServices[0].RuntimeStatus.Phase; got != model.ManagedPostgresRuntimePhaseUnknown {
-		t.Fatalf("expected legacy empty phase to normalize to unknown, got %q", got)
-	}
+	testkit.Equal(t, updated.BackingServices[0].RuntimeStatus.Phase, model.ManagedPostgresRuntimePhaseUnknown)
 }

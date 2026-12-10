@@ -19,9 +19,7 @@ func configureTestPlatformArtifactSigning(s *Store) {
 func TestPlatformArtifactStoreRejectsRouteIntentIdentityCapability(t *testing.T) {
 	t.Parallel()
 	s := newStoreTestDatabase(t, "")
-	if normalized := NormalizePlatformArtifactKind(model.PlatformArtifactKindEdgeRouteIntent); normalized != "" {
-		t.Fatalf("route intent identity capability normalized as legacy platform artifact %q", normalized)
-	}
+	testkit.Equal(t, NormalizePlatformArtifactKind(model.PlatformArtifactKindEdgeRouteIntent), "")
 	testkit.ErrIs(t, testkit.Err(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRouteIntent, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Content: map[string]any{"routes": []any{}}})), ErrInvalidInput, "route intent entered legacy platform artifact store")
 }
 

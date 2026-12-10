@@ -123,9 +123,7 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 				wantNode, wantMemory = "worker-b", "4Gi"
 			}
 			testkit.Requiref(t, !(placement.PreferredHostname != wantNode || placement.AllocatedDemand.MemoryBytes != parseBuilderBytes(wantMemory)), "expected %s with %s, got %+v", wantNode, wantMemory, placement)
-			if got := parseBuilderInt64(leases[reservation].Metadata.Annotations[builderAnnotationMemoryBytes]); got != placement.AllocatedDemand.MemoryBytes {
-				t.Fatalf("reservation %d does not match Pod budget %d", got, placement.AllocatedDemand.MemoryBytes)
-			}
+			testkit.Equal(t, parseBuilderInt64(leases[reservation].Metadata.Annotations[builderAnnotationMemoryBytes]), placement.AllocatedDemand.MemoryBytes)
 			podPolicy := builderPodPolicyWithAllocatedDemand(policy, builderWorkloadProfileHeavy, placement.AllocatedDemand)
 			testkit.Require(t, !(parseBuilderBytes(podPolicy.Heavy.Resources.Requests["memory"]) != placement.AllocatedDemand.MemoryBytes || parseBuilderBytes(podPolicy.Heavy.Resources.Limits["memory"]) != placement.AllocatedDemand.MemoryBytes), "Pod allocation differs from reservation")
 			if mode == "normal" {
@@ -156,9 +154,7 @@ func TestHeavyMinimumAndAllocationStayWithinPolicy(t *testing.T) {
 	}{{"511Mi", false, "511Mi"}, {"512Mi", true, "512Mi"}, {"4Gi", true, "4Gi"}, {"5Gi", true, "5Gi"}, {"24Gi", true, "16Gi"}} {
 		t.Run(tc.available, func(t *testing.T) {
 			available := builderResourceDemand{CPUMilli: 1000, MemoryBytes: parseBuilderBytes(tc.available), EphemeralBytes: parseBuilderBytes("20Gi")}
-			if got := builderDemandFits(available, demand); got != tc.fits {
-				t.Fatalf("fits=%t want=%t", got, tc.fits)
-			}
+			testkit.Equal(t, builderDemandFits(available, demand), tc.fits)
 			allocated := builderAllocatedDemand(policy, builderWorkloadProfileHeavy, builderCandidate{Available: available})
 			testkit.Require(t, !(allocated.MemoryBytes != parseBuilderBytes(tc.allocated) || allocated.MemoryBytes > available.MemoryBytes), "allocation exceeds available memory", allocated)
 		})

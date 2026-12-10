@@ -117,9 +117,7 @@ func TestCloudNativePGWriteHoldDoesNotSkipManagedAppSpecChange(t *testing.T) {
 	t.Parallel()
 	desired := map[string]any{"apiVersion": runtime.ManagedAppAPIVersion, "kind": runtime.ManagedAppKind, "metadata": map[string]any{"name": "app-demo", "namespace": "tenant-demo"}, "spec": map[string]any{"appID": "app_demo", "tenantID": "tenant_demo", "name": "demo", "appSpec": map[string]any{"replicas": float64(0)}}}
 	current := map[string]any{"apiVersion": runtime.ManagedAppAPIVersion, "kind": runtime.ManagedAppKind, "metadata": map[string]any{"name": "app-demo", "namespace": "tenant-demo"}, "spec": map[string]any{"appID": "app_demo", "tenantID": "tenant_demo", "name": "demo", "appSpec": map[string]any{"replicas": float64(1)}}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(current)
-	}))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(current) }))
 	defer server.Close()
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, namespace: "tenant-demo"}
 	_, skip := testkit.Must2(client.shouldSkipApply(withSkipExistingCloudNativePGWrites(context.Background()), managedAppAPIPath("tenant-demo", "app-demo"), desired))(t)
@@ -132,9 +130,7 @@ func TestApplyObjectsAppliesSamePhaseConcurrently(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	closeRelease := func() {
-		releaseOnce.Do(func() {
-			close(release)
-		})
+		releaseOnce.Do(func() { close(release) })
 	}
 	defer closeRelease()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -157,9 +153,7 @@ func TestApplyObjectsAppliesSamePhaseConcurrently(t *testing.T) {
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "token", namespace: "tenant-demo", applyConcurrency: 2}
 	objects := []map[string]any{{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "tenant-demo"}}, {"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "one", "namespace": "tenant-demo"}}, {"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "two", "namespace": "tenant-demo"}}}
 	done := make(chan error, 1)
-	go func() {
-		done <- client.applyObjects(context.Background(), objects)
-	}()
+	go func() { done <- client.applyObjects(context.Background(), objects) }()
 	for range 2 {
 		select {
 		case <-entered:
@@ -260,9 +254,7 @@ func TestReplaceObjectSpecsByKindUsesExactJSONPatch(t *testing.T) {
 	testkit.Requiref(t, !(patch[0]["op"] != "replace" || patch[0]["path"] != "/spec"), "expected replace /spec patch, got %#v", patch)
 	value, ok := patch[0]["value"].(map[string]any)
 	testkit.Requiref(t, ok, "expected spec map value, got %#v", patch[0]["value"])
-	if got := value["instances"]; got != float64(1) {
-		t.Fatalf("expected instances 1, got %#v", got)
-	}
+	testkit.Equal[any](t, value["instances"], float64(1))
 }
 
 func TestApplyObjectSkipsNoopCloudNativePGCluster(t *testing.T) {
@@ -469,20 +461,12 @@ func TestReconcileCloudNativePGManagedRolesPatchesExistingClusterWhenSpecWritesA
 	roles := managed["roles"].([]any)
 	testkit.Requiref(t, len(roles) == 2, "expected two managed roles in patch, got %#v", roles)
 	first := roles[0].(map[string]any)
-	if got := first["name"]; got != "reporting" {
-		t.Fatalf("expected unrelated role to be preserved first, got %#v", got)
-	}
+	testkit.Equal(t, first["name"], "reporting")
 	second := roles[1].(map[string]any)
-	if got := second["name"]; got != "demo_user" {
-		t.Fatalf("expected app role demo_user, got %#v", got)
-	}
+	testkit.Equal(t, second["name"], "demo_user")
 	passwordSecret := second["passwordSecret"].(map[string]any)
-	if got := passwordSecret["name"]; got != "demo-secret" {
-		t.Fatalf("expected app role password secret demo-secret, got %#v", got)
-	}
-	if got := second["connectionLimit"]; got != float64(-1) {
-		t.Fatalf("expected app role connection limit -1, got %#v", got)
-	}
+	testkit.Equal(t, passwordSecret["name"], "demo-secret")
+	testkit.Equal[any](t, second["connectionLimit"], float64(-1))
 }
 
 func TestReplaceObjectSpecsByKindDoesNotSkipRemovedOptionalCloudNativePGFields(t *testing.T) {

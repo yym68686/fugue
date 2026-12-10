@@ -12,9 +12,7 @@ import (
 )
 
 func BenchmarkReleaseGateEvaluator(b *testing.B) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	b.Cleanup(upstream.Close)
 	evaluator := ReleaseGateEvaluator{MetricsQuerier: staticReleaseGateMetricsQuerier{metrics: map[string]any{"request_count": 100, "error_5xx_rate": 0.001, "edge_upstream_error_rate": 0.001, "p95_ttfb_ms": 80, "p99_duration_ms": 250, "edge_upstream_error_count": 0}}}
 	app := model.App{ID: "app_bench", TenantID: "tenant_bench"}

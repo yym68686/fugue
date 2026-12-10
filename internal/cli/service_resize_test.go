@@ -226,11 +226,8 @@ func TestRunServiceShowLabelsPartialRuntimeAndUnknownLiveResources(t *testing.T)
 	}
 	mustNoErr(t, json.Unmarshal(jsonOut.Bytes(), &payload))
 	testkit.Requiref(t, !(payload.Resources.Bootstrap.Status != "partial" || strings.Join(payload.Resources.Bootstrap.MissingFields, ",") != "cpu_limit_millicores" || payload.Resources.Runtime.Status != "unknown" || payload.Resources.Live.Status != "unknown"), "unexpected JSON resource state: %+v", payload.Resources)
-	var textOut, textErr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "status", "main-db"}, &textOut, &textErr))
-	for _, line := range []string{"bootstrap_resources_status=partial", "bootstrap_resources_missing=cpu_limit_millicores", "runtime_resources_status=unknown", "live_resources_status=unknown"} {
-		testkit.Requiref(t, strings.Contains(textOut.String(), line), "missing %q in service status:\n%s", line, textOut.String())
-	}
+	textOutStr, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "service", "status", "main-db")
+	testkit.ContainsAll(t, textOutStr, "bootstrap_resources_status=partial", "bootstrap_resources_missing=cpu_limit_millicores", "runtime_resources_status=unknown", "live_resources_status=unknown")
 }
 
 func resizeOperationJSON(status, message string) string {

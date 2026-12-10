@@ -81,9 +81,7 @@ func TestLoadedCandidateRejectsIncompletePromotionWitness(t *testing.T) {
 			value.CurrentServingGeneration = ""
 			value.CandidateEpoch = 0
 		},
-		"missing serving generation": func(value *CandidateAuthority) {
-			value.CurrentServingGeneration = ""
-		},
+		"missing serving generation": func(value *CandidateAuthority) { value.CurrentServingGeneration = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := complete

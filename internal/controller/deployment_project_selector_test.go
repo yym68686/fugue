@@ -53,18 +53,10 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 	mustNoErr(t, client.applyObject(context.Background(), desired, nil))
 	testkit.Requiref(t, len(patchedObjects) == 2, "expected initial patch and preserved retry patch, got %d (%v)", len(patchedObjects), requests)
 	retry := patchedObjects[1]
-	if got := objectStringMapValue(nestedObjectValue(retry, "metadata", "labels"))[runtime.FugueLabelProjectID]; got != "project-new" {
-		t.Fatalf("expected Deployment metadata project label to update to project-new, got %q", got)
-	}
-	if got := objectStringMapValue(nestedObjectValue(retry, "spec", "selector", "matchLabels"))[runtime.FugueLabelProjectID]; got != "project-old" {
-		t.Fatalf("expected preserved immutable selector project label project-old, got %q", got)
-	}
-	if got := objectStringMapValue(nestedObjectValue(retry, "spec", "template", "metadata", "labels"))[runtime.FugueLabelProjectID]; got != "project-old" {
-		t.Fatalf("expected matching pod template project label project-old, got %q", got)
-	}
-	if got := objectStringMapValue(nestedObjectValue(retry, "spec", "template", "metadata", "labels"))[runtime.FugueLabelAppWorkload]; got != "app-demo" {
-		t.Fatalf("expected pod template workload label preserved, got %q", got)
-	}
+	testkit.Equal(t, objectStringMapValue(nestedObjectValue(retry, "metadata", "labels"))[runtime.FugueLabelProjectID], "project-new")
+	testkit.Equal(t, objectStringMapValue(nestedObjectValue(retry, "spec", "selector", "matchLabels"))[runtime.FugueLabelProjectID], "project-old")
+	testkit.Equal(t, objectStringMapValue(nestedObjectValue(retry, "spec", "template", "metadata", "labels"))[runtime.FugueLabelProjectID], "project-old")
+	testkit.Equal(t, objectStringMapValue(nestedObjectValue(retry, "spec", "template", "metadata", "labels"))[runtime.FugueLabelAppWorkload], "app-demo")
 }
 
 func TestPreserveMovedProjectDeploymentSelectorRejectsNonProjectChanges(t *testing.T) {
@@ -87,9 +79,7 @@ func TestRolloutIntentClassifiesProjectMoveOnlyAsOnlineEnvironmentUpdate(t *test
 	desired := current
 	desired.ProjectID = "project_new"
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
-	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineEnvironmentUpdate {
-		t.Fatalf("expected project-move-only rollout intent %q, got %q", model.AppRolloutIntentOnlineEnvironmentUpdate, got)
-	}
+	testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), model.AppRolloutIntentOnlineEnvironmentUpdate)
 }
 
 func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy(t *testing.T) {

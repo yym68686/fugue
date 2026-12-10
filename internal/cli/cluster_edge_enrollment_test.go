@@ -69,18 +69,14 @@ func TestEdgeEnrollmentCommandWaitsForRuntimeAndRetriesWithoutTokenRotation(t *t
 				_ = json.NewEncoder(w).Encode(setClusterNodePolicyResponse{NodeReconciled: true})
 				return
 			}
-			if body.EdgeGroupID == nil || *body.EdgeGroupID != "edge-group-fixture" || body.AllowEdge == nil || !*body.AllowEdge || body.AllowSharedPool != nil {
-				t.Errorf("unexpected intent: %+v", body)
-			}
+			testkit.Checkf(t, !(body.EdgeGroupID == nil || *body.EdgeGroupID != "edge-group-fixture" || body.AllowEdge == nil || !*body.AllowEdge || body.AllowSharedPool != nil), "unexpected intent: %+v", body)
 			patches++
 			value = setClusterNodePolicyResponse{ClusterNode: model.ClusterNode{Name: "node-new"}, NodeReconciled: true}
 		case "POST /v1/node-update-tasks":
 			tasks++
 			value = nodeUpdateTaskCreateResponse{Task: model.NodeUpdateTask{ID: "task-fixture", Type: model.NodeUpdateTaskTypeRefreshDesiredState}}
 		case "GET /v1/cluster/pods":
-			if r.URL.Query().Get("node") != "node-new" {
-				t.Error("pod observation not scoped to the target")
-			}
+			testkit.Check(t, r.URL.Query().Get("node") == "node-new", "pod observation not scoped to the target")
 			value = map[string]any{"cluster_pods": readyEnrollmentPods()}
 		case "GET /v1/admin/edge/nodes/node-new/desired-state":
 			value = edgeNodeDesiredStateResponse{DesiredState: edgeNodeDesiredState{EdgeID: "node-new", EdgeGroupID: "edge-group-fixture", RouteReady: true, TLSReady: true, PublicProbeStatus: model.EdgePublicProbeStatusPassing, Enrollment: &model.EdgeNodeEnrollment{ID: "fixture-admission"}}}

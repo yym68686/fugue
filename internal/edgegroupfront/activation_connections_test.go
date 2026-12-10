@@ -41,9 +41,7 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 	}
 	previous := change(ActivationOperationInit, 0, "a", "a", 0)
 	worker := func(slot string) string {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = fmt.Fprint(w, slot+":"+r.URL.Path)
-		}))
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, slot+":"+r.URL.Path) }))
 		t.Cleanup(server.Close)
 		return server.Listener.Addr().String()
 	}

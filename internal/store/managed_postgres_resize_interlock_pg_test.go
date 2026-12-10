@@ -103,11 +103,9 @@ func TestPGManagedPostgresResizeReportsExactActiveDependency(t *testing.T) {
 		expect func(sqlmock.Sqlmock)
 	}{
 		{
-			name: "backup",
-			want: ErrManagedPostgresBackupInProgressConflict,
-			expect: func(mock sqlmock.Sqlmock) {
-				expectPGActiveAppDatabaseBackupForResize(mock, appID, true)
-			},
+			name:   "backup",
+			want:   ErrManagedPostgresBackupInProgressConflict,
+			expect: func(mock sqlmock.Sqlmock) { expectPGActiveAppDatabaseBackupForResize(mock, appID, true) },
 		},
 		{
 			name: "import",

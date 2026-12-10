@@ -152,9 +152,7 @@ func TestExportHTTPObservationConfiguredExportersAndQueriesAreSeparate(t *testin
 	after, _ := json.Marshal(o.httpSnapshot())
 	testkit.Require(t, !(calls != 5 || string(before) != string(after)), "query contaminated export observation")
 	for i, table := range []string{"request_facts", "request_spans", "app_events", "edge_route_decisions", "edge_route_decision_missing_links", "private custom table"} {
-		if got := exportHTTPTableIndex(table); got != exportHTTPRequestFacts+i {
-			t.Fatal("wrong fixed table purpose", got)
-		}
+		testkit.Equal(t, exportHTTPTableIndex(table), exportHTTPRequestFacts+i)
 	}
 	p := NewPipeline(cfg, nil)
 	for _, exporter := range p.exporter.(MultiExporter).exporters {

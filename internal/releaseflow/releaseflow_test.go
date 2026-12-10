@@ -22,11 +22,9 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 	app.Spec.Continuity = &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate, RollbackWindowSeconds: 300}}
 	now := time.Unix(1000, 0).UTC()
 	service := AppReleaseService{
-		Store: stateStore,
-		Now:   func() time.Time { return now },
-		ServiceURLForApp: func(context.Context, model.App) string {
-			return "http://stable.internal:8080"
-		},
+		Store:            stateStore,
+		Now:              func() time.Time { return now },
+		ServiceURLForApp: func(context.Context, model.App) string { return "http://stable.internal:8080" },
 	}
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
 	stable, err := service.EnsureStableRelease(context.Background(), app)
@@ -61,10 +59,8 @@ func TestAppReleaseServiceAbortRestoresStableTraffic(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	app := seedReleaseflowApp(t, stateStore, releaseflowTestApp())
 	service := AppReleaseService{
-		Store: stateStore,
-		ServiceURLForApp: func(context.Context, model.App) string {
-			return "http://stable.internal:8080"
-		},
+		Store:            stateStore,
+		ServiceURLForApp: func(context.Context, model.App) string { return "http://stable.internal:8080" },
 	}
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
 	testkit.NoErr(t, testkit.Err(service.EnsureStableTrafficPolicy(context.Background(), principal, app)), "ensure traffic policy")
@@ -144,9 +140,7 @@ func TestReleaseAbortRejectsStaleCandidateAndPreservesActiveTraffic(t *testing.T
 
 func TestReleaseGateEvaluatorFailsOnMetricsAndProbe(t *testing.T) {
 	t.Parallel()
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "broken", http.StatusServiceUnavailable)
-	}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "broken", http.StatusServiceUnavailable) }))
 	t.Cleanup(upstream.Close)
 	evaluator := ReleaseGateEvaluator{MetricsQuerier: staticMetricsQuerier{metrics: map[string]any{"request_count": 10, "error_5xx_rate": 0.2, "edge_upstream_error_rate": 0.1, "p95_ttfb_ms": 2500, "p99_duration_ms": 35000}}}
 	app := releaseflowTestApp()
@@ -188,17 +182,13 @@ func TestClickHouseReleaseGateMetricsQuerierUsesRollupReleaseID(t *testing.T) {
 	t.Cleanup(clickHouse.Close)
 	querier := ClickHouseReleaseGateMetricsQuerier{
 		DSN: clickHouse.URL + "?database=fugue_observability",
-		Now: func() time.Time {
-			return time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
-		},
+		Now: func() time.Time { return time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC) },
 	}
 	metrics, err := querier.QueryReleaseGateMetrics(context.Background(), "app_demo", "rel_candidate", model.AppReleaseRoleCandidate, time.Minute)
 	testkit.NoErrf(t, err, "query release gate metrics: %v", err)
 	testkit.Requiref(t, !(FloatMetric(metrics, "request_count") != 4 || FloatMetric(metrics, "error_5xx_rate") != 0.25), "unexpected metrics: %+v", metrics)
 	testkit.Requiref(t, metrics["metrics_source"] == "release_gate_rollups_1m", "expected rollup metrics source, got %+v", metrics)
-	for _, want := range []string{"FROM release_gate_rollups_1m", "app_id = 'app_demo'", "release_id = 'rel_candidate'", "toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')"} {
-		testkit.Requiref(t, strings.Contains(query, want), "expected query to contain %q, got %q", want, query)
-	}
+	testkit.ContainsAll(t, query, "FROM release_gate_rollups_1m", "app_id = 'app_demo'", "release_id = 'rel_candidate'", "toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')")
 	testkit.Requiref(t, !strings.Contains(query, "release_role"), "expected release id to take precedence over role, got %q", query)
 }
 
@@ -217,18 +207,14 @@ func TestClickHouseReleaseGateMetricsQuerierFallsBackToRawFacts(t *testing.T) {
 	t.Cleanup(clickHouse.Close)
 	querier := ClickHouseReleaseGateMetricsQuerier{
 		DSN: clickHouse.URL + "?database=fugue_observability",
-		Now: func() time.Time {
-			return time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC)
-		},
+		Now: func() time.Time { return time.Date(2026, 7, 7, 12, 0, 0, 0, time.UTC) },
 	}
 	metrics, err := querier.QueryReleaseGateMetrics(context.Background(), "app_demo", "rel_candidate", model.AppReleaseRoleCandidate, time.Minute)
 	testkit.NoErrf(t, err, "query release gate metrics: %v", err)
 	testkit.Requiref(t, !(FloatMetric(metrics, "request_count") != 4 || FloatMetric(metrics, "error_5xx_rate") != 0.25), "unexpected metrics: %+v", metrics)
 	testkit.Requiref(t, metrics["metrics_source"] == "request_facts", "expected raw metrics source, got %+v", metrics)
 	testkit.Requiref(t, !(len(queries) != 2 || !strings.Contains(queries[0], "FROM release_gate_rollups_1m") || !strings.Contains(queries[1], "FROM request_facts")), "expected rollup query followed by raw fallback, got %+v", queries)
-	for _, want := range []string{"app_id = 'app_demo'", "JSONExtractString(summary_json, 'release_id') = 'rel_candidate'", "toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')"} {
-		testkit.Requiref(t, strings.Contains(queries[1], want), "expected raw query to contain %q, got %q", want, queries[1])
-	}
+	testkit.ContainsAll(t, queries[1], "app_id = 'app_demo'", "JSONExtractString(summary_json, 'release_id') = 'rel_candidate'", "toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')")
 }
 
 func TestReleaseEvidenceViewBuilderIncludesReleaseSections(t *testing.T) {

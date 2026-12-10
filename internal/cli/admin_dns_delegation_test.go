@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -24,13 +23,8 @@ func TestAdminDNSDelegationPlanCommandDryRun(t *testing.T) {
 		writeJSONResponse(t, w, model.DNSDelegationPreflightResponse{Pass: true, Zone: "dns.fugue.pro", ProbeName: "d-test.dns.fugue.pro", MinHealthyNodes: 2, HealthyNodeCount: 2, DNSBundleVersion: "dnsgen_test", Nodes: []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-us", Pass: true, NodeReady: true}, {DNSNodeID: "dns-de", Pass: true, NodeReady: true}}, DelegationPlan: sampleDNSDelegationPlan()})
 	}))
 	t.Cleanup(server.Close)
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "dns", "delegation", "plan"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"operation=plan", "dry_run=true", "preflight_pass=true", "ns1.dns.fugue.pro", "dns.fugue.pro", "dry-run"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "dns", "delegation", "plan")
+	testkit.ContainsAll(t, out, "operation=plan", "dry_run=true", "preflight_pass=true", "ns1.dns.fugue.pro", "dns.fugue.pro", "dry-run")
 }
 
 func TestDNSDelegationPlanSafetyRejectsNonDelegationRecords(t *testing.T) {
@@ -76,9 +70,7 @@ func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
 	testkit.Require(t, !fake.hasRecord("ns1.dns.fugue.pro", "A", "198.51.100.99"), "stale glue record was not removed")
 	actions = testkit.Must(client.rollbackDNSDelegationPlan(context.Background(), "fugue.pro", plan))(t)
 	testkit.Requiref(t, hasDNSDelegationAction(actions, "delete", "dns.fugue.pro", "NS", "ns1.dns.fugue.pro", "deleted"), "expected rollback to delete delegated NS records, got %#v", actions)
-	if got := fake.recordCount(); got != 0 {
-		t.Fatalf("expected rollback to leave no records, got %d: %#v", got, fake.snapshot())
-	}
+	testkit.Equal(t, fake.recordCount(), 0)
 }
 
 func TestCloudflareDelegationApplyMergesSplitRecordSets(t *testing.T) {

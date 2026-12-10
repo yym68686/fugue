@@ -124,8 +124,6 @@ func auditEventsForChain(events []model.AuditEvent, chainID string) []model.Audi
 			out = append(out, event)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].ChainSequence < out[j].ChainSequence
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].ChainSequence < out[j].ChainSequence })
 	return out
 }

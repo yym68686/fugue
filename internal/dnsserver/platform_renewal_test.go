@@ -47,9 +47,7 @@ func TestDNSRenewalFactsCannotOutlivePublicationOrHideNewerObservations(t *testi
 			if scenario == "newer" || scenario == "negative" {
 				want = &refreshed
 			}
-			if got := s.currentDNSServingState(); got != want {
-				t.Fatal("renewal hid newer or different authority, or ignored actual negative evidence")
-			}
+			testkit.Equal(t, s.currentDNSServingState(), want)
 			// Clearing serving configuration never falls back to an observation.
 			s.platformServing.Store(nil)
 			testkit.Require(t, s.currentDNSServingState() == nil, "volatile facts became configuration authority")

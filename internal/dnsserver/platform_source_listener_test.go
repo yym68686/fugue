@@ -166,9 +166,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 		worker := service.newDNSRenewalWorker()
 		var o *dnsServingRenewal
 		var id platformconsumer.Identity
-		if err := service.observeDNSRenewalWithSelection(t.Context(), worker, probe, func(observed *dnsServingRenewal, identity platformconsumer.Identity) {
-			o, id = observed, identity
-		}); err != nil || o == nil || o.state != service.currentDNSServingState() {
+		if err := service.observeDNSRenewalWithSelection(t.Context(), worker, probe, func(observed *dnsServingRenewal, identity platformconsumer.Identity) { o, id = observed, identity }); err != nil || o == nil || o.state != service.currentDNSServingState() {
 			t.Fatalf("no independently selected physical sweep: %v", err)
 		}
 		originalCount := receipts.Load()

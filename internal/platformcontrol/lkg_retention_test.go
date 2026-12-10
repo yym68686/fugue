@@ -81,10 +81,8 @@ func TestPlanPlatformLKGHistoryGCFailsClosedOnMissingReferencesOrMalformedEviden
 			},
 		},
 		{
-			name: "pinned generation missing",
-			mutate: func(req *PlatformLKGGCRequest) {
-				req.PinnedRollbackGenerations = []string{"missing-pinned"}
-			},
+			name:   "pinned generation missing",
+			mutate: func(req *PlatformLKGGCRequest) { req.PinnedRollbackGenerations = []string{"missing-pinned"} },
 		},
 		{
 			name: "snapshot timestamp missing",
@@ -94,28 +92,20 @@ func TestPlanPlatformLKGHistoryGCFailsClosedOnMissingReferencesOrMalformedEviden
 			},
 		},
 		{
-			name: "mixed artifact scope",
-			mutate: func(req *PlatformLKGGCRequest) {
-				req.History[0].ScopeKey = "other-scope"
-			},
+			name:   "mixed artifact scope",
+			mutate: func(req *PlatformLKGGCRequest) { req.History[0].ScopeKey = "other-scope" },
 		},
 		{
-			name: "delete cutoff missing",
-			mutate: func(req *PlatformLKGGCRequest) {
-				req.DeleteBefore = time.Time{}
-			},
+			name:   "delete cutoff missing",
+			mutate: func(req *PlatformLKGGCRequest) { req.DeleteBefore = time.Time{} },
 		},
 		{
-			name: "evaluation time missing",
-			mutate: func(req *PlatformLKGGCRequest) {
-				req.EvaluatedAt = time.Time{}
-			},
+			name:   "evaluation time missing",
+			mutate: func(req *PlatformLKGGCRequest) { req.EvaluatedAt = time.Time{} },
 		},
 		{
-			name: "delete cutoff in future",
-			mutate: func(req *PlatformLKGGCRequest) {
-				req.DeleteBefore = req.EvaluatedAt.Add(time.Second)
-			},
+			name:   "delete cutoff in future",
+			mutate: func(req *PlatformLKGGCRequest) { req.DeleteBefore = req.EvaluatedAt.Add(time.Second) },
 		},
 	}
 	for _, test := range tests {

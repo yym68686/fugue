@@ -57,9 +57,7 @@ func TestConfirmedOOMRequiresKubernetesTerminationReason(t *testing.T) {
 		pod := builderPod{}
 		pod.Status.Message = "application log says OOMKilled"
 		pod.Status.ContainerStatuses = []builderContainerStatus{{State: builderRuntimeState{Terminated: &builderStateDetail{Reason: reason, ExitCode: 137}}}}
-		if got := builderPodHasConfirmedOOM(pod); got != (reason == "OOMKilled") {
-			t.Fatalf("reason=%q confirmed=%v", reason, got)
-		}
+		testkit.Equal(t, builderPodHasConfirmedOOM(pod), (reason == "OOMKilled"))
 	}
 	pod := builderPod{}
 	pod.Status.InitContainerStatuses = []builderContainerStatus{{LastState: builderRuntimeState{Terminated: &builderStateDetail{Reason: "OOMKilled", ExitCode: 137}}}}

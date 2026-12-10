@@ -62,9 +62,7 @@ func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
 						return
 					}
 					testkit.Requiref(t, !(err != nil || !strings.Contains(string(out), "FUGUE_DISCOVERY_GENERATION=test-generation\n") || !strings.Contains(string(out), "FUGUE_DISCOVERY_K3S_SERVER=https://cluster.example.test\n")), "unexpected renderer output: %v %s", err, out)
-					if got := strings.Contains(string(out), "FUGUE_DISCOVERY_K3S_CA_HASH=test-hash\n"); got != installer.updatedFields {
-						t.Fatalf("installer projection changed: %s", out)
-					}
+					testkit.Equal(t, strings.Contains(string(out), "FUGUE_DISCOVERY_K3S_CA_HASH=test-hash\n"), installer.updatedFields)
 				})
 			}
 		})

@@ -58,9 +58,7 @@ func TestDNSStableReplacementPreservesIndependentAuthority(t *testing.T) {
 				bridge.candidate.Release.ReleasedAt = old.record.Candidate.Release.ReleasedAt
 			}
 			previousBytes, nextBytes := mustDNSJSON(t, old.payload), mustDNSJSON(t, bridge.payload)
-			if got := dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname]; got != (scenario == "replace") {
-				t.Fatalf("replacement permission=%t for %s", got, scenario)
-			}
+			testkit.Equal(t, dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname], (scenario == "replace"))
 			for _, allowed := range compatibleDNSReleaseProbes(old, bridge) {
 				testkit.Require(t, !allowed, "replacement proof was rebound into the old stable publication")
 			}

@@ -22,13 +22,9 @@ func TestKeyboardNavigationAndCommandPalette(t *testing.T) {
 func TestRendererWideNarrowStatesAndMouseOptional(t *testing.T) {
 	model := NewModel(sampleView()).UpdateKey("mouse:on").UpdateKey("/")
 	wide := NewRenderer(100, terminal.Palette{}).Render(model)
-	for _, want := range []string{"Fugue console", "preview=true", "[Projects]", "mouse=optional", "command palette", "tab next"} {
-		testkit.Requiref(t, strings.Contains(wide, want), "expected wide render to contain %q, got %q", want, wide)
-	}
+	testkit.ContainsAll(t, wide, "Fugue console", "preview=true", "[Projects]", "mouse=optional", "command palette", "tab next")
 	narrow := NewRenderer(42, terminal.Palette{}).Render(model)
-	for _, want := range []string{"nav=Projects", "7 pages", "command palette"} {
-		testkit.Requiref(t, strings.Contains(narrow, want), "expected narrow render to contain %q, got %q", want, narrow)
-	}
+	testkit.ContainsAll(t, narrow, "nav=Projects", "7 pages", "command palette")
 	for _, line := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
 		testkit.Requiref(t, utf8.RuneCountInString(line) <= 42, "expected narrow render line <= 42 cells, got %d %q\n%s", utf8.RuneCountInString(line), line, narrow)
 	}

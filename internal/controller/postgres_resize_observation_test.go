@@ -51,9 +51,7 @@ func TestGetPodResizeStateReadsTheOrdinaryPodResource(t *testing.T) {
 func TestPatchPodContainerResourcesUsesResizeSubresource(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodPatch || r.URL.Path != "/api/v1/namespaces/tenant-a/pods/database-1/resize"), "unexpected Kubernetes request %s %s", r.Method, r.URL.Path)
-		if got := r.Header.Get("Content-Type"); got != kubeStrategicMergePatchContentType {
-			t.Fatalf("unexpected content type %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Content-Type"), kubeStrategicMergePatchContentType)
 		var patch kubeResizePodPatch
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
 		testkit.Requiref(t, patch.Metadata.ResourceVersion == "42", "expected resourceVersion guard, got %+v", patch.Metadata)
@@ -76,9 +74,7 @@ func TestPatchPodContainerResourcesFailsClosed(t *testing.T) {
 		testkit.Require(t, err != nil, "expected unsupported resource to fail closed")
 	})
 	t.Run("stale observation reports conflict", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			http.Error(w, "conflict", http.StatusConflict)
-		}))
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "conflict", http.StatusConflict) }))
 		t.Cleanup(server.Close)
 		client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
 		_, err := client.patchPodContainerResources(context.Background(), "tenant-a", "database-1", "pod-uid", "42", managedPostgresMainContainerName, kubeResourceRequirements{}, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}})

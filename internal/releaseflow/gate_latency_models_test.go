@@ -73,9 +73,7 @@ func TestModelLatencyQueryBoundsAndCorrelationEvidence(t *testing.T) {
 				return
 			}
 			testkit.Require(t, !(err != nil || len(rows) != 1 || !rows[0].ModelScoped || rows[0].Model != "reasoning" || rows[0].P95TTFB != 40000), rows, err)
-			for _, bound := range []string{"app_id = 'app'", "e.trace_id = m.trace_id", "e.request_path = m.request_path", "e.is_stream = m.is_stream", "e.edge_count = 1", "m.receipt_count = 1", "metadata_tenant = e.tenant_id", "<= 5000", "LIMIT 513", "max_execution_time=10", "read_overflow_mode='throw'", "join_overflow_mode='throw'"} {
-				testkit.Requiref(t, strings.Contains(query, bound), "query lacks bound %s", bound)
-			}
+			testkit.ContainsAll(t, query, "app_id = 'app'", "e.trace_id = m.trace_id", "e.request_path = m.request_path", "e.is_stream = m.is_stream", "e.edge_count = 1", "m.receipt_count = 1", "metadata_tenant = e.tenant_id", "<= 5000", "LIMIT 513", "max_execution_time=10", "read_overflow_mode='throw'", "join_overflow_mode='throw'")
 		})
 	}
 }

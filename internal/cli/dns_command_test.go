@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"fugue/internal/testkit"
 	"net/http"
@@ -35,9 +34,7 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 		_, _ = w.Write([]byte(`{"email":"user@example.com","workspace":{"tenantId":"tenant_acct","tenantName":"User workspace","defaultProjectId":"project_default","defaultProjectName":"default"}}`))
 	}))
 	defer webServer.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", apiServer.URL, "--web-base-url", webServer.URL, "--token", "admin-token", "--account", "user@example.com", "--project", "codex2", "--json", "dns", "zone", "add", "example.com"}, &stdout, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", apiServer.URL, "--web-base-url", webServer.URL, "--token", "admin-token", "--account", "user@example.com", "--project", "codex2", "--json", "dns", "zone", "add", "example.com")
 	testkit.Requiref(t, createRequest.ZoneName == "example.com", "expected zone name example.com, got %+v", createRequest)
 	testkit.Requiref(t, createRequest.TenantID == "tenant_acct", "expected resolved tenant id, got %+v", createRequest)
 	testkit.Requiref(t, createRequest.ProjectID == "project_target", "expected resolved project id, got %+v", createRequest)

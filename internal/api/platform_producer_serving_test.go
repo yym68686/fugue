@@ -27,9 +27,7 @@ func TestServingProducerProgressesRecoversAndDoesNotRetryFailedSource(t *testing
 	for _, dynamic := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dynamic_quality_%t", dynamic), func(t *testing.T) {
 			for _, supersede := range []bool{false, true} {
-				t.Run(fmt.Sprintf("supersede_recovery_%t", supersede), func(t *testing.T) {
-					testServingProducerProgressesRecovers(t, dynamic, supersede, false)
-				})
+				t.Run(fmt.Sprintf("supersede_recovery_%t", supersede), func(t *testing.T) { testServingProducerProgressesRecovers(t, dynamic, supersede, false) })
 			}
 		})
 	}

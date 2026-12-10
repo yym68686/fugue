@@ -24,8 +24,6 @@ func TestValidateReleaseSetReferencesCachedReusesVerifiedResultAndDetectsChanges
 	// Mutating child envelope must invalidate cache entry and fail validation.
 	corrupted := child
 	corrupted.Status = model.PlatformArtifactStatusRejected
-	third := validateReleaseSetReferencesCached(parent, func(id string) (model.PlatformArtifact, error) {
-		return corrupted, nil
-	})
+	third := validateReleaseSetReferencesCached(parent, func(id string) (model.PlatformArtifact, error) { return corrupted, nil })
 	testkit.Requiref(t, !third.Pass, "expected mutated child status to fail validation")
 }

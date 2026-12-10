@@ -41,32 +41,24 @@ func TestBuildEdgeRouteBundleArtifactRejectsGenerationDrift(t *testing.T) {
 		want   string
 	}{
 		{
-			name: "missing scope",
-			mutate: func(bundle *model.EdgeRouteBundle) {
-				bundle.EdgeID = ""
-			},
-			want: "requires edge_id and edge_group_id",
+			name:   "missing scope",
+			mutate: func(bundle *model.EdgeRouteBundle) { bundle.EdgeID = "" },
+			want:   "requires edge_id and edge_group_id",
 		},
 		{
-			name: "unsupported schema",
-			mutate: func(bundle *model.EdgeRouteBundle) {
-				bundle.SchemaVersion = "2.0"
-			},
-			want: "unsupported bundle schema version",
+			name:   "unsupported schema",
+			mutate: func(bundle *model.EdgeRouteBundle) { bundle.SchemaVersion = "2.0" },
+			want:   "unsupported bundle schema version",
 		},
 		{
-			name: "missing generation",
-			mutate: func(bundle *model.EdgeRouteBundle) {
-				bundle.Generation = ""
-			},
-			want: "version and generation are required",
+			name:   "missing generation",
+			mutate: func(bundle *model.EdgeRouteBundle) { bundle.Generation = "" },
+			want:   "version and generation are required",
 		},
 		{
-			name: "version generation conflict",
-			mutate: func(bundle *model.EdgeRouteBundle) {
-				bundle.Generation = "routegen_other"
-			},
-			want: "does not match generation",
+			name:   "version generation conflict",
+			mutate: func(bundle *model.EdgeRouteBundle) { bundle.Generation = "routegen_other" },
+			want:   "does not match generation",
 		},
 		{
 			name: "serving material changed",
@@ -85,11 +77,9 @@ func TestBuildEdgeRouteBundleArtifactRejectsGenerationDrift(t *testing.T) {
 			want: "does not match semantic generation",
 		},
 		{
-			name: "route generation conflict",
-			mutate: func(bundle *model.EdgeRouteBundle) {
-				bundle.Routes[0].RouteGeneration = "routegen_wrong"
-			},
-			want: "route 0 generation mismatch",
+			name:   "route generation conflict",
+			mutate: func(bundle *model.EdgeRouteBundle) { bundle.Routes[0].RouteGeneration = "routegen_wrong" },
+			want:   "route 0 generation mismatch",
 		},
 	}
 	for _, test := range tests {
@@ -131,25 +121,19 @@ func TestBuildDNSAnswerBundleArtifactRejectsGenerationDrift(t *testing.T) {
 		want   string
 	}{
 		{
-			name: "missing scope",
-			mutate: func(bundle *model.EdgeDNSBundle) {
-				bundle.DNSNodeID = ""
-			},
-			want: "requires dns_node_id, edge_group_id, and zone",
+			name:   "missing scope",
+			mutate: func(bundle *model.EdgeDNSBundle) { bundle.DNSNodeID = "" },
+			want:   "requires dns_node_id, edge_group_id, and zone",
 		},
 		{
-			name: "unsupported schema",
-			mutate: func(bundle *model.EdgeDNSBundle) {
-				bundle.SchemaVersion = "2.0"
-			},
-			want: "unsupported bundle schema version",
+			name:   "unsupported schema",
+			mutate: func(bundle *model.EdgeDNSBundle) { bundle.SchemaVersion = "2.0" },
+			want:   "unsupported bundle schema version",
 		},
 		{
-			name: "missing version",
-			mutate: func(bundle *model.EdgeDNSBundle) {
-				bundle.Version = ""
-			},
-			want: "version and generation are required",
+			name:   "missing version",
+			mutate: func(bundle *model.EdgeDNSBundle) { bundle.Version = "" },
+			want:   "version and generation are required",
 		},
 		{
 			name: "serving material changed",
@@ -160,11 +144,9 @@ func TestBuildDNSAnswerBundleArtifactRejectsGenerationDrift(t *testing.T) {
 			want: "does not match semantic generation",
 		},
 		{
-			name: "record generation conflict",
-			mutate: func(bundle *model.EdgeDNSBundle) {
-				bundle.Records[0].RecordGeneration = "dnsgen_wrong"
-			},
-			want: "record 0 generation mismatch",
+			name:   "record generation conflict",
+			mutate: func(bundle *model.EdgeDNSBundle) { bundle.Records[0].RecordGeneration = "dnsgen_wrong" },
+			want:   "record 0 generation mismatch",
 		},
 	}
 	for _, test := range tests {

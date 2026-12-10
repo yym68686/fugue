@@ -52,13 +52,9 @@ INSERT INTO fugue_edge_performance_samples (
 	got := testkit.Must(session.Percentiles())(t)
 	bucketKey := "0\x00" + strings.Join([]string{"service.example.test", "", "", "", "global", "global", "edge-group-a", ""}, "\x00")
 	want := contract.EdgeQualityPercentiles{P10: 100, P50: 200, P95: 300, P99: 300}
-	if got := got[bucketKey][contract.EdgeQualityPercentileTTFB]; got != want {
-		t.Fatalf("Postgres weighted percentiles differ from reference: want=%+v got=%+v", want, got)
-	}
+	testkit.Equal(t, got[bucketKey][contract.EdgeQualityPercentileTTFB], want)
 	dimensionBucket := "0\x00" + strings.Join([]string{"mixed.example.test", "static_cacheable", "GET", "/assets/*", "region", "us:ca", "edge-group-b", ""}, "\x00")
-	if got := got[dimensionBucket][contract.EdgeQualityPercentileTTFB]; got != (contract.EdgeQualityPercentiles{P10: 444, P50: 444, P95: 444, P99: 444}) {
-		t.Fatalf("Postgres dimension expansion changed rollup key or percentile: %+v", got)
-	}
+	testkit.Equal(t, got[dimensionBucket][contract.EdgeQualityPercentileTTFB], (contract.EdgeQualityPercentiles{P10: 444, P50: 444, P95: 444, P99: 444}))
 	oldRollup := model.EdgeQualityRollup{Window: "5m", WindowStartedAt: now.Add(-5 * time.Minute), WindowEndedAt: now, Hostname: "service.example.test", ClientScopeKind: "global", ClientScopeValue: "global", EdgeGroupID: "edge-group-a", Score: 1, UpdatedAt: now}
 	mustNoErr(t, session.Commit([]model.EdgeQualityRollup{oldRollup}, nil, map[string]time.Time{"5m": now}))
 	testkit.NoErr(t, testkit.Err(schemaDB.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollup_watermarks ADD CHECK (window_ended_at <= '2026-09-05T12:00:00Z')`)), "install test constraint for future watermarks")

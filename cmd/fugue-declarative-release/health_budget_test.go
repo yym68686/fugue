@@ -12,13 +12,9 @@ import (
 
 func TestDeclaredHealthBudgetPreservesDefaultAndOuterCancellation(t *testing.T) {
 	release := declarativerelease.PlanRelease{}
-	if got := healthWaitTimeout(release, 120*time.Second); got != 120*time.Second {
-		t.Fatal("default component budget changed", got)
-	}
+	testkit.Equal(t, healthWaitTimeout(release, 120*time.Second), 120*time.Second)
 	release.Workload.HealthTimeoutSeconds = 240
-	if got := healthWaitTimeout(release, 120*time.Second); got != 240*time.Second {
-		t.Fatal("explicit cold recovery budget ignored", got)
-	}
+	testkit.Equal(t, healthWaitTimeout(release, 120*time.Second), 240*time.Second)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	cluster := &kubectlCluster{timeout: time.Millisecond}

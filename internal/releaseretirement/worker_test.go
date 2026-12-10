@@ -50,9 +50,7 @@ func TestWorkerResumesSweepAndChecksTenant(t *testing.T) {
 	}
 	stop := worker.Start(func(run func(context.Context) error) func() {
 		sweep = run
-		return func() {
-			testkit.Check(t, worker.Active(), "worker became inactive before scheduled work joined")
-		}
+		return func() { testkit.Check(t, worker.Active(), "worker became inactive before scheduled work joined") }
 	}, inputs)
 	testkit.Require(t, worker.Active(), "worker inactive after start")
 	if err := sweep(context.Background()); !errors.Is(err, readFailure) {

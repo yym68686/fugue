@@ -90,37 +90,10 @@ func TestAutomationActionIntentListRejectsUnknownFiltersAndLimits(t *testing.T) 
 func TestAutomationActionIntentPermissionAndSchemaBoundaryIsAppendOnly(t *testing.T) {
 	t.Parallel()
 	grants := strings.Join(recoverygrant.Defaults(), "\n")
-	for _, required := range []string{"fugue_automation_action_intents:select", "fugue_automation_action_intents:insert", "fugue_automation_action_dispatches:select", "fugue_automation_action_dispatches:insert", "fugue_automation_action_dispatches:update", "fugue_automation_action_fencing:select", "fugue_automation_action_fencing:insert", "fugue_automation_action_fencing:update"} {
-		testkit.Requiref(t, strings.Contains(grants, required), "default permission audit is missing %q", required)
-	}
-	for _, forbidden := range []string{"fugue_automation_action_intents:update", "fugue_automation_action_intents:delete", "fugue_automation_action_dispatches:delete", "fugue_automation_action_fencing:delete"} {
-		testkit.Requiref(t, !strings.Contains(grants, forbidden), "append-only intent table unexpectedly requires %q", forbidden)
-	}
+	testkit.ContainsAll(t, grants, "fugue_automation_action_intents:select", "fugue_automation_action_intents:insert", "fugue_automation_action_dispatches:select", "fugue_automation_action_dispatches:insert", "fugue_automation_action_dispatches:update", "fugue_automation_action_fencing:select", "fugue_automation_action_fencing:insert", "fugue_automation_action_fencing:update")
+	testkit.NotContainsAny(t, grants, "fugue_automation_action_intents:update", "fugue_automation_action_intents:delete", "fugue_automation_action_dispatches:delete", "fugue_automation_action_fencing:delete")
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, required := range []string{
-		"CREATE TABLE IF NOT EXISTS fugue_automation_action_intents",
-		"mode TEXT NOT NULL CHECK (mode = 'shadow')",
-		"source TEXT NOT NULL CHECK (source IN ('admin_replay', 'control_loop'))",
-		"status TEXT NOT NULL CHECK (status = 'observed')",
-		"production_mutation_allowed BOOLEAN NOT NULL DEFAULT FALSE CHECK (production_mutation_allowed = FALSE)",
-		"idempotency_key TEXT NOT NULL UNIQUE CHECK (idempotency_key ~ '^sha256:[0-9a-f]{64}$')",
-		"updated_at TIMESTAMPTZ NOT NULL CHECK (updated_at = created_at)",
-		"idx_fugue_automation_intents_tenant_created",
-		"idx_fugue_automation_intents_project_created",
-		"idx_fugue_automation_intents_policy_created",
-		"idx_fugue_automation_intents_app_created",
-		"CREATE TABLE IF NOT EXISTS fugue_automation_action_fencing",
-		"CREATE TABLE IF NOT EXISTS fugue_automation_action_dispatches",
-		"intent_id TEXT NOT NULL UNIQUE REFERENCES fugue_automation_action_intents(id) ON DELETE CASCADE",
-		"wal_hash TEXT NOT NULL CHECK (wal_hash ~ '^sha256:[0-9a-f]{64}$')",
-		"status TEXT NOT NULL CHECK (status IN ('held', 'ready', 'claimed', 'executing', 'succeeded', 'failed', 'rolled_back', 'expired', 'cancelled'))",
-		"fencing_token BIGINT NOT NULL CHECK (fencing_token > 0)",
-		"CHECK (status NOT IN ('claimed', 'executing') OR (btrim(lease_owner) <> '' AND lease_expires_at IS NOT NULL))",
-		"idx_fugue_automation_dispatches_subject_status",
-		"idx_fugue_automation_dispatches_status_updated",
-	} {
-		testkit.Requiref(t, strings.Contains(schema, required), "postgres schema is missing append-only automation intent boundary %q", required)
-	}
+	testkit.ContainsAll(t, schema, "CREATE TABLE IF NOT EXISTS fugue_automation_action_intents", "mode TEXT NOT NULL CHECK (mode = 'shadow')", "source TEXT NOT NULL CHECK (source IN ('admin_replay', 'control_loop'))", "status TEXT NOT NULL CHECK (status = 'observed')", "production_mutation_allowed BOOLEAN NOT NULL DEFAULT FALSE CHECK (production_mutation_allowed = FALSE)", "idempotency_key TEXT NOT NULL UNIQUE CHECK (idempotency_key ~ '^sha256:[0-9a-f]{64}$')", "updated_at TIMESTAMPTZ NOT NULL CHECK (updated_at = created_at)", "idx_fugue_automation_intents_tenant_created", "idx_fugue_automation_intents_project_created", "idx_fugue_automation_intents_policy_created", "idx_fugue_automation_intents_app_created", "CREATE TABLE IF NOT EXISTS fugue_automation_action_fencing", "CREATE TABLE IF NOT EXISTS fugue_automation_action_dispatches", "intent_id TEXT NOT NULL UNIQUE REFERENCES fugue_automation_action_intents(id) ON DELETE CASCADE", "wal_hash TEXT NOT NULL CHECK (wal_hash ~ '^sha256:[0-9a-f]{64}$')", "status TEXT NOT NULL CHECK (status IN ('held', 'ready', 'claimed', 'executing', 'succeeded', 'failed', 'rolled_back', 'expired', 'cancelled'))", "fencing_token BIGINT NOT NULL CHECK (fencing_token > 0)", "CHECK (status NOT IN ('claimed', 'executing') OR (btrim(lease_owner) <> '' AND lease_expires_at IS NOT NULL))", "idx_fugue_automation_dispatches_subject_status", "idx_fugue_automation_dispatches_status_updated")
 }
 
 func createAutomationIntentParents(

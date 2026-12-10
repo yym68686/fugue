@@ -95,9 +95,7 @@ func TestManagedAppAuditPacesAndPrioritizesHints(t *testing.T) {
 			t.Fatalf("only received %d calls", i)
 		}
 	}
-	if got, want := int(pages.Load()), (len(keys)+managedAppAuditPageSize-1)/managedAppAuditPageSize; got != want {
-		t.Fatalf("list pages=%d want %d", got, want)
-	}
+	testkit.Equal(t, int(pages.Load()), (len(keys)+managedAppAuditPageSize-1)/managedAppAuditPageSize)
 }
 
 func TestManagedAppAuditRestartsExpiredCursorAndStopsAtLeadershipLoss(t *testing.T) {

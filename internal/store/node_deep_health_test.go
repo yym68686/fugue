@@ -14,9 +14,7 @@ func TestRecordNodeDeepHealthObserveOnlyHardFailDegradesWithoutQuarantine(t *tes
 	testkit.Requiref(t, failed.ObservedOnly, "node deep health must be observe-only before repair automation is enabled")
 	testkit.Requiref(t, !(failed.QuarantineState != model.NodeQuarantineStateDegraded || failed.QuarantineReason != "warning_or_soft_fail" || failed.QuarantineExpiresAt != nil), "expected observed-only DNS hard fail to degrade without quarantine, got %+v", failed)
 	testkit.Equal(t, failed.Checks[0].GateID, "node.kubernetes_service_dns", "expected DNS check to be tagged with gate id, got")
-	if got := failed.Checks[0].GateMode; got != model.GatePolicyModeShadow {
-		t.Fatalf("expected new deep health checks to default to shadow, got %q", got)
-	}
+	testkit.Equal(t, failed.Checks[0].GateMode, model.GatePolicyModeShadow)
 	testkit.Requiref(t, !failed.Checks[0].HardFail, "shadow gate must not keep hard_fail=true")
 	testkit.Requiref(t, len(failed.RecoveryConditions) != 0, "expected recovery conditions for degraded result")
 	recovered := testkit.Must(s.RecordNodeDeepHealthResult(model.NodeDeepHealthResult{NodeUpdaterID: "nodeupdater_dns", ClusterNodeName: "node-a", Checks: []model.NodeDeepHealthCheck{{Name: model.NodeDeepHealthCheckPodDNSToKubeDNSService, Status: model.NodeDeepHealthStatusPass}}}))(t)

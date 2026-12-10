@@ -66,9 +66,7 @@ FOR UPDATE
 	testkit.Equal(t, runtimeObj.PublicOffer.ReferenceBundle.CPUMilliCores, 2000, "expected reference cpu 2000, got")
 	testkit.Require(t, runtimeObj.PublicOffer.FreeStorage, "expected free storage flag to decode")
 	testkit.Equal(t, runtimeObj.PublicOffer.PriceBook.CPUMicroCentsPerMilliCoreHour, 77, "expected cpu price 77, got")
-	if got := runtimeObj.Labels[managedSharedLocationKeyLabelKey]; got != "region:us-west1" {
-		t.Fatalf("expected managed shared location label %q, got %q", "region:us-west1", got)
-	}
+	testkit.Equal(t, runtimeObj.Labels[managedSharedLocationKeyLabelKey], "region:us-west1")
 	mock.ExpectRollback()
 	testkit.NoErr(t, tx.Rollback(), "rollback tx")
 	testkit.NoErr(t, mock.ExpectationsWereMet(), "sqlmock expectations")

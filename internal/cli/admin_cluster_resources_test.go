@@ -50,9 +50,7 @@ func TestWriteClusterResourceTableIncludesActualAndRecommendationColumns(t *test
 	var out bytes.Buffer
 	usage, recommendation, capacity, memoryUsage, memoryRecommendation := 12.5, int64(45), int64(80), int64(16*1024*1024), int64(32*1024*1024)
 	testkit.NoErr(t, writeClusterResourceTable(&out, model.ClusterResourceReport{Node: "worker-a", TotalServices: 1, TotalPods: 2, WindowHours: 168, MinSamples: 12, Services: []model.ClusterServiceResources{{Namespace: "app", Name: "web", Kind: "app", PodCount: 2, MeasuredPods: 2, CPURequestMilliCores: 100, CPUUsageMilliCores: &usage, CPURecommendedMilliCores: &recommendation, CPUCapacityMilliCores: &capacity, MemoryUsageBytes: &memoryUsage, MemoryRecommendedBytes: &memoryRecommendation}}}, true))
-	for _, value := range []string{"CPU-USED(m)", "CPU-REC(m)", "MEM-USED(MiB)", "MEM-REC(MiB)", "12.50", "45", "80"} {
-		testkit.Requiref(t, strings.Contains(out.String(), value), "expected output to contain %q, got %s", value, out.String())
-	}
+	testkit.ContainsAll(t, out.String(), "CPU-USED(m)", "CPU-REC(m)", "MEM-USED(MiB)", "MEM-REC(MiB)", "12.50", "45", "80")
 }
 
 func TestClusterResourceTableMarksPartialDimensionsAndKeepsUsageSortable(t *testing.T) {
@@ -63,9 +61,7 @@ func TestClusterResourceTableMarksPartialDimensionsAndKeepsUsageSortable(t *test
 	var out bytes.Buffer
 	mustNoErr(t, writeClusterResourceTable(&out, model.ClusterResourceReport{Services: rows}, true))
 	text := out.String()
-	for _, want := range []string{"25.50*", "partial", "1/2", "unavailable", "USAGE", "* = partial observed sum"} {
-		testkit.Requiref(t, strings.Contains(text, want), "missing %q: %s", want, text)
-	}
+	testkit.ContainsAll(t, text, "25.50*", "partial", "1/2", "unavailable", "USAGE", "* = partial observed sum")
 	testkit.Requiref(t, !(strings.Contains(text, "20.0*") || strings.Contains(text, "10.00*")), "fully observed dimensions must not be marked partial: %s", text)
 	rows[0].MemoryMeasuredContainers = 3
 	out.Reset()

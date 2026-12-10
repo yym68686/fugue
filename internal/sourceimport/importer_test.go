@@ -52,18 +52,12 @@ func TestManagedBuildImageRefsAreScopedToTheOperation(t *testing.T) {
 	githubA := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsA)
 	githubB := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsB)
 	testkit.Requiref(t, githubA != githubB, "different build operations reused one GitHub image tag: %q", githubA)
-	if want := "registry.push.example/fugue-apps/example-demo-web:git-abcdef123456-build-op_1784803448_7194c4c59000"; githubA != want {
-		t.Fatalf("unexpected operation-scoped GitHub image ref:\nwant: %s\ngot:  %s", want, githubA)
-	}
-	if repeated := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsA); repeated != githubA {
-		t.Fatalf("one build operation produced unstable GitHub image refs: first=%q repeated=%q", githubA, repeated)
-	}
+	testkit.Equal(t, "registry.push.example/fugue-apps/example-demo-web:git-abcdef123456-build-op_1784803448_7194c4c59000", githubA)
+	testkit.Equal(t, defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsA), githubA)
 	uploadA := defaultUploadedImageRef("registry.push.example", "fugue-apps", "Demo App", "abcdef1234567890", "web", labelsA)
 	uploadB := defaultUploadedImageRef("registry.push.example", "fugue-apps", "Demo App", "abcdef1234567890", "web", labelsB)
 	testkit.Requiref(t, uploadA != uploadB, "different build operations reused one uploaded-source image tag: %q", uploadA)
-	if want := "registry.push.example/fugue-apps/demo-app-web:upload-abcdef123456-build-op_1784803448_7194c4c59000"; uploadA != want {
-		t.Fatalf("unexpected operation-scoped uploaded-source image ref:\nwant: %s\ngot:  %s", want, uploadA)
-	}
+	testkit.Equal(t, "registry.push.example/fugue-apps/demo-app-web:upload-abcdef123456-build-op_1784803448_7194c4c59000", uploadA)
 }
 
 func TestOperationScopedBuildTagBoundsUnexpectedOperationIdentity(t *testing.T) {
@@ -106,9 +100,7 @@ func TestKanikoDestinationArgsAllowSnapshotModeAndExtraArgsOverrides(t *testing.
 	t.Setenv("FUGUE_KANIKO_EXTRA_ARGS", "--cache=true --cache-run-layers")
 	args := kanikoDestinationArgs("fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123", "--context=dir:///workspace/generated", "--dockerfile=/workspace/generated/Dockerfile")
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--snapshot-mode=full", "--cache=true", "--cache-run-layers"} {
-		testkit.Requiref(t, strings.Contains(joined, want), "expected %s in args: %v", want, args)
-	}
+	testkit.ContainsAll(t, joined, "--snapshot-mode=full", "--cache=true", "--cache-run-layers")
 }
 
 func TestBuildKanikoJobObjectUsesDockerfileRelativeToContextSubPath(t *testing.T) {

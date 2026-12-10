@@ -1066,12 +1066,8 @@ func TestExecuteEdgeGroupABRollsInactiveAndObservesOriginalFormerActive(t *testi
 	want := []string{"snapshot", "apply-shared", "stage:b", "apply:b", "roll:" + transition.WorkerBName, "wait-candidate-authority:" + transition.WorkerBName, "wait-current-authority", "wait-front:b", "apply:" + transition.FrontName, "roll:" + transition.FrontName, "wait-worker-authority:" + transition.WorkerBName, "stage-standby:a", "apply:" + transition.WorkerAName, "wait-candidate-authority:" + transition.WorkerAName, "snapshot"}
 	testkit.Requiref(t, strings.Join(runtime.calls, "\n") == strings.Join(want, "\n"), "edge forward order=%v want=%v", runtime.calls, want)
 	testkit.Requiref(t, len(runtime.requests) == 0, "edge forward performed a direct Front activation CAS: %+v", runtime.requests)
-	if got, want := fmt.Sprint(runtime.rollAuthority), "[true true]"; got != want {
-		t.Fatalf("edge authority gates=%s want=%s", got, want)
-	}
-	if got, want := fmt.Sprint(runtime.rollUnready), "[false false]"; got != want {
-		t.Fatalf("edge replace-unready gates=%s want=%s", got, want)
-	}
+	testkit.Equal(t, fmt.Sprint(runtime.rollAuthority), "[true true]")
+	testkit.Equal(t, fmt.Sprint(runtime.rollUnready), "[false false]")
 }
 
 func TestStandbyMaintenanceDoesNotReplaceFormerActiveOnObservationFailure(t *testing.T) {
@@ -1093,13 +1089,9 @@ func TestStandbyMaintenanceDoesNotReplaceFormerActiveOnObservationFailure(t *tes
 				runtime.candidateWaitErrors = []error{context.DeadlineExceeded}
 			}
 			plan := edgeGroupABPlan{before: before, activeSlot: "a", activeName: transition.WorkerAName, activeTarget: old, inactiveSlot: "b"}
-			if got := repairEdgeGroupStandby(context.Background(), runtime, plan, serving); got != (scenario == "unchanged") {
-				t.Fatalf("unexpected standby verification result: %t", got)
-			}
+			testkit.Equal(t, repairEdgeGroupStandby(context.Background(), runtime, plan, serving), (scenario == "unchanged"))
 			want := "stage-standby:a,apply:" + transition.WorkerAName + ",wait-candidate-authority:" + transition.WorkerAName
-			if got := strings.Join(runtime.calls, ","); got != want {
-				t.Fatalf("standby maintenance attempted a destructive write: %s", got)
-			}
+			testkit.Equal(t, strings.Join(runtime.calls, ","), want)
 		})
 	}
 }
@@ -1123,15 +1115,9 @@ func TestExecuteEdgeGroupABKeepsPreviousAuthoritySlotAtExactLKG(t *testing.T) {
 	}
 	release := declarativerelease.PlanRelease{ExpectedPreviousConfigSHA: old.ConfigSHA, SupersedesFailedConfigSHA: failed.ConfigSHA, Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &transition}}
 	testkit.NoErr(t, executeEdgeGroupAB(context.Background(), runtime, release, transition, target))
-	if got := final.WorkerA["node-1"].SourceCommit; got != old.ConfigSHA {
-		t.Fatalf("previous authority slot changed from LKG: %s", got)
-	}
-	if got, want := fmt.Sprint(runtime.rollUnready), "[true true]"; got != want {
-		t.Fatalf("failed successor replace-unready gates=%s want=%s", got, want)
-	}
-	if got, want := fmt.Sprint(runtime.rollAuthority), "[false false]"; got != want {
-		t.Fatalf("failed successor authority gates=%s want=%s", got, want)
-	}
+	testkit.Equal(t, final.WorkerA["node-1"].SourceCommit, old.ConfigSHA)
+	testkit.Equal(t, fmt.Sprint(runtime.rollUnready), "[true true]")
+	testkit.Equal(t, fmt.Sprint(runtime.rollAuthority), "[false false]")
 	if joined := strings.Join(runtime.calls, "\n"); strings.Contains(joined, "apply:"+transition.WorkerAName) ||
 		strings.Contains(joined, "roll:"+transition.WorkerAName) || strings.Contains(joined, "stage-standby:a") {
 		t.Fatalf("stale former-active declaration mutated the previous authority slot: %v", runtime.calls)
@@ -1173,9 +1159,7 @@ func TestExecuteEdgeGroupABDoesNotMutateDriftedActiveWorkerBeforePromotion(t *te
 	joined := strings.Join(runtime.calls, "\n")
 	testkit.Requiref(t, !(strings.Contains(joined, "apply:"+transition.WorkerAName) || strings.Contains(joined, "roll:"+transition.WorkerAName)), "drifted active Worker was rewritten from a stale declaration: %v", runtime.calls)
 	testkit.Requiref(t, len(runtime.requests) == 0, "executor wrote traffic activation during promotion: %+v", runtime.requests)
-	if got := runtime.rollTargets[transition.FrontName]; got != frontTarget {
-		t.Fatalf("Front recovery used Worker target: got=%+v want=%+v", got, frontTarget)
-	}
+	testkit.Equal(t, runtime.rollTargets[transition.FrontName], frontTarget)
 }
 
 func TestExecuteEdgeGroupABRetriesFrontAfterExactAuthorityCommits(t *testing.T) {
@@ -1219,9 +1203,7 @@ func TestExecuteEdgeGroupABDoesNotRollbackCommittedAuthorityWhenStandbyStagingFa
 	testkit.NoErr(t, executeEdgeGroupAB(context.Background(), runtime, release, transition, target))
 	want := []string{"snapshot", "apply-shared", "stage:b", "apply:b", "roll:" + transition.WorkerBName, "wait-candidate-authority:" + transition.WorkerBName, "wait-current-authority", "wait-front:b", "apply:" + transition.FrontName, "roll:" + transition.FrontName, "wait-worker-authority:" + transition.WorkerBName, "stage-standby:a", "snapshot"}
 	testkit.Requiref(t, strings.Join(runtime.calls, "\n") == strings.Join(want, "\n"), "post-commit standby failure changed serving workloads: calls=%v want=%v", runtime.calls, want)
-	if got, want := fmt.Sprint(runtime.rollAuthority), "[true true]"; got != want {
-		t.Fatalf("post-commit standby failure authority gates=%s want=%s", got, want)
-	}
+	testkit.Equal(t, fmt.Sprint(runtime.rollAuthority), "[true true]")
 }
 
 func TestExecuteEdgeGroupABDoesNotCompensateGuardianActivationOnObservationFailure(t *testing.T) {

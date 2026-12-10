@@ -190,9 +190,7 @@ func assertParkedWorker(t *testing.T, parked Component, authority string) {
 			name := stringField(volume, "name")
 			if want, ok := wantSecrets[name]; ok {
 				secret, _ := objectField(volume, "secret")
-				if got := stringField(secret, "secretName"); got != want {
-					t.Errorf("%s credential is for a different route authority: got %q, want %q", name, got, want)
-				}
+				testkit.CheckEqual(t, stringField(secret, "secretName"), want)
 				delete(wantSecrets, name)
 			}
 		}
@@ -213,9 +211,7 @@ func assertParkedWorker(t *testing.T, parked Component, authority string) {
 				entry, _ := rawEnv.(map[string]any)
 				name := stringField(entry, "name")
 				if want, ok := wantSources[name]; ok {
-					if got := stringField(entry, "value"); got != want {
-						t.Errorf("%s does not point to the credential's route authority: got %q, want %q", name, got, want)
-					}
+					testkit.CheckEqual(t, stringField(entry, "value"), want)
 					delete(wantSources, name)
 				}
 				switch name {

@@ -74,9 +74,7 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 	}
 	testkit.Requiref(t, !(len(unknown) != 3 || !unknown["pod-02"] || !unknown["pod-03"] || !unknown["pod-04"] || validFiles != 2), "release eligibility/snapshot checks changed: unknown=%v valid_files=%d", unknown, validFiles)
 	testkit.Requiref(t, !(len(evidence.inspected) != 3 || !evidence.inspected["pod-00"] || !evidence.inspected["pod-01"] || !evidence.inspected["pod-05"]), "unexpected runtime inspection membership: %v", evidence.inspected)
-	for _, secret := range []string{"release-value", "private-config-marker"} {
-		testkit.Require(t, !strings.Contains(recorder.Body.String(), secret), "runtime response exposed snapshot values")
-	}
+	testkit.NotContainsAny(t, recorder.Body.String(), "release-value", "private-config-marker")
 	// The complete ready inventory remains visible, but only the sorted first
 	// sixteen Pods may consume runtime evidence or referenced snapshots.
 	pods = nil

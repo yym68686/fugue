@@ -47,9 +47,7 @@ func TestControllerNodeUpdaterNeedsUpgrade(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := controllerNodeUpdaterNeedsUpgrade(tt.current, tt.target); got != tt.want {
-				t.Fatalf("needs upgrade = %v, want %v", got, tt.want)
-			}
+			testkit.Equal(t, controllerNodeUpdaterNeedsUpgrade(tt.current, tt.target), tt.want)
 		})
 	}
 }

@@ -42,9 +42,7 @@ func TestAuthorityStatusReadsEachGroupStateExactlyOnce(t *testing.T) {
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "authority status code = %d, want %d", recorder.Code, http.StatusOK)
 	for _, groupID := range groups {
-		if got := counted.calls[groupID]; got != 1 {
-			t.Fatalf("group %s state reads = %d, want 1", groupID, got)
-		}
+		testkit.Equal(t, counted.calls[groupID], 1)
 	}
 }
 

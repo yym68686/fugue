@@ -36,9 +36,7 @@ func TestRolloutConstraintPolicyRejectsMixedExecutableChanges(t *testing.T) {
 				desired.Continuity.ZeroDowntime.Gate.LatencyComparisonWindowSeconds = -1
 			}
 			want := scenario == "gate" || scenario == "canary" || scenario == "retention"
-			if got := RolloutConstraintPolicyOnlyChange(current, op); got != want {
-				t.Fatalf("classification=%v want=%v", got, want)
-			}
+			testkit.Equal(t, RolloutConstraintPolicyOnlyChange(current, op), want)
 			testkit.Require(t, current.Continuity.ZeroDowntime.Gate == nil, "changed source policy")
 		})
 	}

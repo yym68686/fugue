@@ -24,9 +24,7 @@ func TestRolloutComparisonsPreserveFileSnapshots(t *testing.T) {
 			comparison := tc.compare(app.Spec)
 			testkit.Require(t, comparison.Files[0].Content == "", "file contents must be excluded from the comparison")
 			testkit.Require(t, reflect.DeepEqual(app.Spec, before), "comparison mutated its input snapshot")
-			if got := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{}); got != key {
-				t.Fatalf("comparison changed release identity: %s -> %s", key, got)
-			}
+			testkit.Equal(t, runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{}), key)
 		})
 	}
 }
@@ -54,9 +52,7 @@ func TestRolloutClassificationPreservesAcceptedAndRefusedFileSnapshots(t *testin
 			desiredBefore := *cloneControllerAppSpec(&desired.Spec)
 			op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 			for attempt := 0; attempt < 2; attempt++ {
-				if got := rolloutIntentForManagedOperation(op, current, desired); got != wantIntent {
-					t.Fatalf("classification %d: want %q, got %q", attempt, wantIntent, got)
-				}
+				testkit.Equal(t, rolloutIntentForManagedOperation(op, current, desired), wantIntent)
 				testkit.Require(t, !(!reflect.DeepEqual(current.Spec, currentBefore) || !reflect.DeepEqual(desired.Spec, desiredBefore)), "classification mutated the serving or requested snapshot")
 			}
 		})

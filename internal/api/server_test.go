@@ -106,9 +106,7 @@ func TestReadyzReportsHealthyDependencies(t *testing.T) {
 	server.Handler().ServeHTTP(recorder, req)
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	for _, want := range []string{`"status":"ok"`, `"store":{"status":"ok"}`, `"kubernetes_api":{"status":"ok"}`} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
-	}
+	testkit.ContainsAll(t, body, `"status":"ok"`, `"store":{"status":"ok"}`, `"kubernetes_api":{"status":"ok"}`)
 }
 
 func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
@@ -120,19 +118,7 @@ func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	for _, want := range []string{
-		`fugue_component_info{component="api"} 1.000000`,
-		`fugue_api_ready 1.000000`,
-		`fugue_go_goroutines{component="api"}`,
-		`fugue_hosted_dns_zones{status="active"} 0.000000`,
-		`fugue_hosted_dns_record_publish_lag_seconds 0.000000`,
-		`fugue_app_domain_managed_dns_pending 0.000000`,
-		`fugue_dns_route_source_verification_cache_total{result="hit"}`,
-		`fugue_dns_route_source_verification_cache_total{result="miss"}`,
-		`fugue_dns_route_source_verification_cache_total{result="bypass"}`,
-	} {
-		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
-	}
+	testkit.ContainsAll(t, body, `fugue_component_info{component="api"} 1.000000`, `fugue_api_ready 1.000000`, `fugue_go_goroutines{component="api"}`, `fugue_hosted_dns_zones{status="active"} 0.000000`, `fugue_hosted_dns_record_publish_lag_seconds 0.000000`, `fugue_app_domain_managed_dns_pending 0.000000`, `fugue_dns_route_source_verification_cache_total{result="hit"}`, `fugue_dns_route_source_verification_cache_total{result="miss"}`, `fugue_dns_route_source_verification_cache_total{result="bypass"}`)
 	testkit.Require(t, !(strings.Contains(body, "fugue_storage_lifecycle_") || strings.Contains(body, "fugue_observation_retention_")), "API still exports storage or retention metrics owned by dedicated workers")
 	testkit.Require(t, !strings.Contains(body, "fugue_dns_observation_"), "API still exports retired DNS ranking poll metrics")
 	server.SetReady(false)
@@ -156,17 +142,13 @@ func TestReadyzReportsKubernetesDependencyAsDegradedWithoutFailingReadiness(t *t
 	t.Parallel()
 	s := newStoreTestDatabase(t, "")
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ControlPlaneNamespace: "fugue-system"})
-	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return nil, errors.New("cluster unavailable")
-	}
+	server.newClusterNodeClient = func() (*clusterNodeClient, error) { return nil, errors.New("cluster unavailable") }
 	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	for _, want := range []string{`"status":"degraded"`, `"store":{"status":"ok"}`, `"kubernetes_api":{"status":"degraded","message":"cluster unavailable"}`} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
-	}
+	testkit.ContainsAll(t, body, `"status":"degraded"`, `"store":{"status":"ok"}`, `"kubernetes_api":{"status":"degraded","message":"cluster unavailable"}`)
 }
 
 func TestReadyzObservabilityDisabledIsSkipped(t *testing.T) {
@@ -178,9 +160,7 @@ func TestReadyzObservabilityDisabledIsSkipped(t *testing.T) {
 	server.Handler().ServeHTTP(recorder, req)
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	for _, want := range []string{`"status":"ok"`, `"observability":{"status":"skipped","message":"observability exporters are disabled"}`, `"kubernetes_api":{"status":"skipped","message":"control plane namespace is not configured"}`} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
-	}
+	testkit.ContainsAll(t, body, `"status":"ok"`, `"observability":{"status":"skipped","message":"observability exporters are disabled"}`, `"kubernetes_api":{"status":"skipped","message":"control plane namespace is not configured"}`)
 }
 
 func TestReadyzObservabilityEnabledWithoutBackendsIsNonCriticalDegradation(t *testing.T) {
@@ -192,9 +172,7 @@ func TestReadyzObservabilityEnabledWithoutBackendsIsNonCriticalDegradation(t *te
 	server.Handler().ServeHTTP(recorder, req)
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	for _, want := range []string{`"status":"degraded"`, `"observability":{"status":"degraded","message":"observability is enabled but no backend endpoints are configured"}`} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
-	}
+	testkit.ContainsAll(t, body, `"status":"degraded"`, `"observability":{"status":"degraded","message":"observability is enabled but no backend endpoints are configured"}`)
 }
 
 func TestReadyzObservabilityMetricsQueryBackendIsHealthy(t *testing.T) {
@@ -206,9 +184,7 @@ func TestReadyzObservabilityMetricsQueryBackendIsHealthy(t *testing.T) {
 	server.Handler().ServeHTTP(recorder, req)
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
-	for _, want := range []string{`"status":"ok"`, `"observability":{"status":"ok","message":"configured backends: metrics; retention: 24h0m0s"}`} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected readyz response to contain %q, got %s", want, body)
-	}
+	testkit.ContainsAll(t, body, `"status":"ok"`, `"observability":{"status":"ok","message":"configured backends: metrics; retention: 24h0m0s"}`)
 }
 
 func TestReadyzCachesKubernetesDependencyDegradation(t *testing.T) {
@@ -371,9 +347,7 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	testkit.Requiref(t, strings.Contains(body, runtime.EdgeRoleLabelKey+"="+runtime.NodeRoleLabelValue), "expected edge role label in join env, got %s", body)
-	for _, want := range []string{runtime.LocationCountryCodeLabelKey + "=jp", runtime.PublicIPLabelKey + "=203.0.113.44", runtime.EdgeGroupIDLabelKey + "=edge-group-country-jp", runtime.EdgeWorkloadLabelKey + "=" + runtime.EdgeWorkloadDynamicValue, runtime.EdgeLocationStatusLabelKey + "=" + runtime.EdgeLocationStatusReady} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected dynamic edge label %q in join env, got %s", want, body)
-	}
+	testkit.ContainsAll(t, body, runtime.LocationCountryCodeLabelKey+"=jp", runtime.PublicIPLabelKey+"=203.0.113.44", runtime.EdgeGroupIDLabelKey+"=edge-group-country-jp", runtime.EdgeWorkloadLabelKey+"="+runtime.EdgeWorkloadDynamicValue, runtime.EdgeLocationStatusLabelKey+"="+runtime.EdgeLocationStatusReady)
 	testkit.Requiref(t, !strings.Contains(body, runtime.AppRuntimeRoleLabelKey+"="+runtime.NodeRoleLabelValue), "expected edge-only join env to omit app-runtime label, got %s", body)
 	testkit.Requiref(t, !strings.Contains(body, runtime.DNSRoleLabelKey+"="+runtime.NodeRoleLabelValue), "expected edge-only join env to omit dns label, got %s", body)
 	testkit.Requiref(t, strings.Contains(body, runtime.DedicatedTaintKey+"="+runtime.DedicatedEdgeValue+":NoSchedule"), "expected edge dedicated taint in join env, got %s", body)
@@ -451,46 +425,7 @@ func TestJoinClusterInstallScriptAddsTopologyLabels(t *testing.T) {
 	t.Parallel()
 	var server Server
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
-	for _, want := range []string{
-		`FUGUE_NODE_PUBLIC_IP`,
-		`FUGUE_NODE_REGION`,
-		`FUGUE_NODE_ZONE`,
-		`FUGUE_NODE_COUNTRY_CODE`,
-		`https://ipapi.co/json/`,
-		`fugue.io/public-ip`,
-		`fugue.io/location-country-code`,
-		`topology.kubernetes.io/region`,
-		`topology.kubernetes.io/zone`,
-		`FUGUE_JOIN_NODE_LABELS="$(append_location_node_labels)"`,
-		`/v1/nodes/join-cluster/cleanup`,
-		`--data-urlencode "machine_fingerprint=${machine_fingerprint}"`,
-		`--data-urlencode "current_node_name=${FUGUE_JOIN_NODE_NAME}"`,
-		`--data-urlencode "bootstrap_token_id=${FUGUE_JOIN_BOOTSTRAP_TOKEN_ID:-}"`,
-		`cleanup_stale_cluster_nodes`,
-		`FUGUE_EDGE_ONLY="${FUGUE_EDGE_ONLY:-}"`,
-		`FUGUE_EDGE_WORKLOAD="${FUGUE_EDGE_WORKLOAD:-}"`,
-		`FUGUE_EDGE_GROUP_ID="${FUGUE_EDGE_GROUP_ID:-}"`,
-		`--edge-only`,
-		`--country|--country-code)`,
-		`--region)`,
-		`--public-ip)`,
-		`--edge-group|--edge-group-id)`,
-		`--edge-workload)`,
-		`append_runtime_label "fugue.io/role.edge" "true"`,
-		`apply_join_role_shortcuts`,
-		`sync_edge_metadata_runtime_labels`,
-		`fugue.io/edge-workload`,
-		`fugue.io/edge-group-id`,
-		`fugue.io/edge-location-status`,
-		`missing_location`,
-		`/v1/metadata/geoip`,
-		`https://ipinfo.io/country`,
-		`https://ifconfig.co/country-iso`,
-		`FUGUE_JOIN_USE_MESH_FOR_FLANNEL`,
-		`keeping k3s node/flannel address`,
-	} {
-		testkit.Requiref(t, strings.Contains(script, want), "expected join-cluster install script to contain %q", want)
-	}
+	testkit.ContainsAll(t, script, `FUGUE_NODE_PUBLIC_IP`, `FUGUE_NODE_REGION`, `FUGUE_NODE_ZONE`, `FUGUE_NODE_COUNTRY_CODE`, `https://ipapi.co/json/`, `fugue.io/public-ip`, `fugue.io/location-country-code`, `topology.kubernetes.io/region`, `topology.kubernetes.io/zone`, `FUGUE_JOIN_NODE_LABELS="$(append_location_node_labels)"`, `/v1/nodes/join-cluster/cleanup`, `--data-urlencode "machine_fingerprint=${machine_fingerprint}"`, `--data-urlencode "current_node_name=${FUGUE_JOIN_NODE_NAME}"`, `--data-urlencode "bootstrap_token_id=${FUGUE_JOIN_BOOTSTRAP_TOKEN_ID:-}"`, `cleanup_stale_cluster_nodes`, `FUGUE_EDGE_ONLY="${FUGUE_EDGE_ONLY:-}"`, `FUGUE_EDGE_WORKLOAD="${FUGUE_EDGE_WORKLOAD:-}"`, `FUGUE_EDGE_GROUP_ID="${FUGUE_EDGE_GROUP_ID:-}"`, `--edge-only`, `--country|--country-code)`, `--region)`, `--public-ip)`, `--edge-group|--edge-group-id)`, `--edge-workload)`, `append_runtime_label "fugue.io/role.edge" "true"`, `apply_join_role_shortcuts`, `sync_edge_metadata_runtime_labels`, `fugue.io/edge-workload`, `fugue.io/edge-group-id`, `fugue.io/edge-location-status`, `missing_location`, `/v1/metadata/geoip`, `https://ipinfo.io/country`, `https://ifconfig.co/country-iso`, `FUGUE_JOIN_USE_MESH_FOR_FLANNEL`, `keeping k3s node/flannel address`)
 }
 
 func TestJoinClusterInstallScriptAvoidsRedundantRestarts(t *testing.T) {
@@ -499,94 +434,7 @@ func TestJoinClusterInstallScriptAvoidsRedundantRestarts(t *testing.T) {
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
 	testkit.Equal(t, strings.Count(script, `run_systemd_action_and_wait restart k3s-agent 900`), 1, "expected exactly one k3s-agent restart request in install script, got")
 	testkit.Requiref(t, !strings.Contains(script, `systemctl restart tailscaled`), "expected tailscaled to avoid unconditional restarts")
-	for _, want := range []string{
-		`log_step() {`,
-		`detect_package_manager() {`,
-		`ensure_join_prerequisites() {`,
-		`ensure_commands_installed curl ip awk df cmp`,
-		`Installing join prerequisites for missing commands`,
-		`dnf install -y "$@"`,
-		`yum install -y "$@"`,
-		`microdnf install -y "$@"`,
-		`apk add --no-cache "$@"`,
-		`zypper --non-interactive install --no-recommends "$@"`,
-		`printf 'diffutils'`,
-		`printf 'iproute'`,
-		`format_duration() {`,
-		`run_with_heartbeat() {`,
-		`print_install_timeline() {`,
-		`FUGUE_PROGRESS_HEARTBEAT_SECONDS="${FUGUE_PROGRESS_HEARTBEAT_SECONDS:-15}"`,
-		`wait_for_systemd_unit_active() {`,
-		`run_systemd_action_and_wait() {`,
-		`write_file_if_changed`,
-		`remove_file_if_present`,
-		`cmp -s`,
-		`restart_k3s_agent_if_needed "${k3s_restart_needed}"`,
-		`state="$(systemctl is-active k3s-agent 2>/dev/null || true)"`,
-		`if [ "${state}" != "active" ]; then`,
-		`if [ "${state}" = "activating" ]; then`,
-		`forcing a clean restart so it reloads the latest join configuration`,
-		`forcing a clean restart with the updated configuration.`,
-		`systemctl stop k3s-agent >/dev/null 2>&1 || true`,
-		`systemctl reset-failed k3s-agent >/dev/null 2>&1 || true`,
-		`run_systemd_action_and_wait start k3s-agent 900`,
-		`run_systemd_action_and_wait start tailscaled 60`,
-		`tailscale mesh login failed. The control-plane mesh auth key may be expired`,
-		`Waiting for ${unit} to become active`,
-		`Heartbeat: long-running steps print progress every ${FUGUE_PROGRESS_HEARTBEAT_SECONDS}s so the install never looks stuck.`,
-		`This is normal on a first install.`,
-		`Downloading and installing k3s agent binaries`,
-		`Installing NFS client tools`,
-		`nfs-common`,
-		`nfs-utils`,
-		`nfs-client`,
-		`reconcile_cni_bridge_mtu`,
-		`FLANNEL_MTU`,
-		`configure_k3s_api_load_balancer() {`,
-		`fugue-k3s-api-lb.service`,
-		`haproxy -Ws -f /etc/fugue/k3s-api-lb.cfg`,
-		`server: "%s"\n' "${FUGUE_JOIN_EFFECTIVE_SERVER:-${FUGUE_JOIN_SERVER}}"`,
-		`Requesting join parameters from control plane...`,
-		`Cluster node join finished in $(format_duration $(( $(date +%s) - script_started_at ))).`,
-		`case "${http_code}" in`,
-		`000|409|429|5??)`,
-		`--max-time 5`,
-		`INSTALL_K3S_SKIP_START="true"`,
-		`sanitize_k3s_env_file() {`,
-		`sanitize_k3s_agent_environment_files() {`,
-		`/etc/systemd/system/k3s-agent.service.env`,
-		`/etc/default/k3s-agent`,
-		`/etc/sysconfig/k3s-agent`,
-		`Sanitized stale K3S_* environment overrides from ${target_path}.`,
-		`k3s-agent environment files are already free of stale K3S_* overrides.`,
-		`ensure_k3s_agent_service_override() {`,
-		`/etc/systemd/system/k3s-agent.service.d/10-fugue-managed.conf`,
-		`Environment="K3S_URL="`,
-		`Environment="K3S_TOKEN="`,
-		`Environment="K3S_CONFIG_FILE="`,
-		`Environment="K3S_NODE_LABEL="`,
-		`ExecStart=${k3s_binary} agent`,
-		`Updated k3s-agent systemd override to ignore stale installer settings.`,
-		`ensure_k3s_agent_non_stub_resolv_conf() {`,
-		`*stub-resolv.conf)`,
-		`/run/systemd/resolve/resolv.conf`,
-		`Pointed /etc/resolv.conf at /run/systemd/resolve/resolv.conf for k3s/containerd image pulls`,
-		`host_resolv_conf_changed=1`,
-		`Reconciling optional local DNS escape hatch`,
-		`FUGUE_JOIN_NODE_DNS_ESCAPE_HATCH_ENABLED:-false`,
-		`dnsmasq iptables`,
-		`iptables-nft`,
-		`fugue-node-dns-escape-hatch.service`,
-		`fugue-node-dns-escape-hatch.timer`,
-		`render_service_host_records() {`,
-		`detect_kube_dns_service_ip() {`,
-		`Fugue node DNS escape hatch skipping because iptables is unavailable.`,
-		`bind-interfaces`,
-		`failed to start dnsmasq; removed kube-dns redirect rules`,
-		`k3s_restart_needed=1`,
-	} {
-		testkit.Requiref(t, strings.Contains(script, want), "expected join-cluster install script to contain %q", want)
-	}
+	testkit.ContainsAll(t, script, `log_step() {`, `detect_package_manager() {`, `ensure_join_prerequisites() {`, `ensure_commands_installed curl ip awk df cmp`, `Installing join prerequisites for missing commands`, `dnf install -y "$@"`, `yum install -y "$@"`, `microdnf install -y "$@"`, `apk add --no-cache "$@"`, `zypper --non-interactive install --no-recommends "$@"`, `printf 'diffutils'`, `printf 'iproute'`, `format_duration() {`, `run_with_heartbeat() {`, `print_install_timeline() {`, `FUGUE_PROGRESS_HEARTBEAT_SECONDS="${FUGUE_PROGRESS_HEARTBEAT_SECONDS:-15}"`, `wait_for_systemd_unit_active() {`, `run_systemd_action_and_wait() {`, `write_file_if_changed`, `remove_file_if_present`, `cmp -s`, `restart_k3s_agent_if_needed "${k3s_restart_needed}"`, `state="$(systemctl is-active k3s-agent 2>/dev/null || true)"`, `if [ "${state}" != "active" ]; then`, `if [ "${state}" = "activating" ]; then`, `forcing a clean restart so it reloads the latest join configuration`, `forcing a clean restart with the updated configuration.`, `systemctl stop k3s-agent >/dev/null 2>&1 || true`, `systemctl reset-failed k3s-agent >/dev/null 2>&1 || true`, `run_systemd_action_and_wait start k3s-agent 900`, `run_systemd_action_and_wait start tailscaled 60`, `tailscale mesh login failed. The control-plane mesh auth key may be expired`, `Waiting for ${unit} to become active`, `Heartbeat: long-running steps print progress every ${FUGUE_PROGRESS_HEARTBEAT_SECONDS}s so the install never looks stuck.`, `This is normal on a first install.`, `Downloading and installing k3s agent binaries`, `Installing NFS client tools`, `nfs-common`, `nfs-utils`, `nfs-client`, `reconcile_cni_bridge_mtu`, `FLANNEL_MTU`, `configure_k3s_api_load_balancer() {`, `fugue-k3s-api-lb.service`, `haproxy -Ws -f /etc/fugue/k3s-api-lb.cfg`, `server: "%s"\n' "${FUGUE_JOIN_EFFECTIVE_SERVER:-${FUGUE_JOIN_SERVER}}"`, `Requesting join parameters from control plane...`, `Cluster node join finished in $(format_duration $(( $(date +%s) - script_started_at ))).`, `case "${http_code}" in`, `000|409|429|5??)`, `--max-time 5`, `INSTALL_K3S_SKIP_START="true"`, `sanitize_k3s_env_file() {`, `sanitize_k3s_agent_environment_files() {`, `/etc/systemd/system/k3s-agent.service.env`, `/etc/default/k3s-agent`, `/etc/sysconfig/k3s-agent`, `Sanitized stale K3S_* environment overrides from ${target_path}.`, `k3s-agent environment files are already free of stale K3S_* overrides.`, `ensure_k3s_agent_service_override() {`, `/etc/systemd/system/k3s-agent.service.d/10-fugue-managed.conf`, `Environment="K3S_URL="`, `Environment="K3S_TOKEN="`, `Environment="K3S_CONFIG_FILE="`, `Environment="K3S_NODE_LABEL="`, `ExecStart=${k3s_binary} agent`, `Updated k3s-agent systemd override to ignore stale installer settings.`, `ensure_k3s_agent_non_stub_resolv_conf() {`, `*stub-resolv.conf)`, `/run/systemd/resolve/resolv.conf`, `Pointed /etc/resolv.conf at /run/systemd/resolve/resolv.conf for k3s/containerd image pulls`, `host_resolv_conf_changed=1`, `Reconciling optional local DNS escape hatch`, `FUGUE_JOIN_NODE_DNS_ESCAPE_HATCH_ENABLED:-false`, `dnsmasq iptables`, `iptables-nft`, `fugue-node-dns-escape-hatch.service`, `fugue-node-dns-escape-hatch.timer`, `render_service_host_records() {`, `detect_kube_dns_service_ip() {`, `Fugue node DNS escape hatch skipping because iptables is unavailable.`, `bind-interfaces`, `failed to start dnsmasq; removed kube-dns redirect rules`, `k3s_restart_needed=1`)
 	testkit.Requiref(t, !strings.Contains(script, "bind-dynamic"), "join-cluster install script must not use dnsmasq bind-dynamic")
 }
 
@@ -594,44 +442,7 @@ func TestJoinClusterInstallScriptSupportsResourceCaps(t *testing.T) {
 	t.Parallel()
 	var server Server
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
-	for _, want := range []string{
-		`FUGUE_LIMIT_CPU`,
-		`FUGUE_K3S_VERSION`,
-		`FUGUE_LIMIT_MEMORY`,
-		`FUGUE_LIMIT_DISK`,
-		`FUGUE_LIMIT_DISK_PATH`,
-		`--cpu LIMIT`,
-		`--memory LIMIT`,
-		`--disk LIMIT`,
-		`parse_args "$@"`,
-		`value="${value#"${value%%[![:space:]]*}"}"`,
-		`value="${value%%"${value##*[![:space:]]}"}"`,
-		`parse_cpu_millicores() {`,
-		`milli="${raw%m}"`,
-		`parse_quantity_bytes() {`,
-		`local version="${FUGUE_JOIN_K3S_VERSION:-${FUGUE_K3S_VERSION:-}}"`,
-		`INSTALL_K3S_VERSION="${version}"`,
-		`configure_resource_limits() {`,
-		`system-reserved=${system_reserved}`,
-		`ephemeral-storage=$(format_bytes_quantity "${reserved}")`,
-		`printf 'kubelet-arg:\n'`,
-		`FUGUE_KUBELET_SYSTEM_RESERVED="system-reserved=${system_reserved}"`,
-		`resource_limit_cpu=${FUGUE_EFFECTIVE_LIMIT_CPU:-}`,
-		`resource_limit_memory=${FUGUE_EFFECTIVE_LIMIT_MEMORY:-}`,
-		`resource_limit_disk=${FUGUE_EFFECTIVE_LIMIT_DISK:-}`,
-		`kubelet_system_reserved=${FUGUE_KUBELET_SYSTEM_RESERVED:-}`,
-		`fugue_host_zram_plan`,
-		`fugue_host_zram_stage`,
-		`fugue_host_zram_activate`,
-		`FUGUE_HOST_ZRAM_PERCENT="${FUGUE_HOST_ZRAM_PERCENT:-25}"`,
-		`FUGUE_HOST_ZRAM_MIN_NODE_BYTES="${FUGUE_HOST_ZRAM_MIN_NODE_BYTES:-4294967296}"`,
-		`FUGUE_HOST_ZRAM_MAX_BYTES="${FUGUE_HOST_ZRAM_MAX_BYTES:-4294967296}"`,
-		`printf '  - "fail-swap-on=false"\n'`,
-		`host_zram_state=${FUGUE_HOST_ZRAM_STATE:-unknown}`,
-		`Kubernetes Pods remain NoSwap`,
-	} {
-		testkit.Requiref(t, strings.Contains(script, want), "expected join-cluster install script to contain %q", want)
-	}
+	testkit.ContainsAll(t, script, `FUGUE_LIMIT_CPU`, `FUGUE_K3S_VERSION`, `FUGUE_LIMIT_MEMORY`, `FUGUE_LIMIT_DISK`, `FUGUE_LIMIT_DISK_PATH`, `--cpu LIMIT`, `--memory LIMIT`, `--disk LIMIT`, `parse_args "$@"`, `value="${value#"${value%%[![:space:]]*}"}"`, `value="${value%%"${value##*[![:space:]]}"}"`, `parse_cpu_millicores() {`, `milli="${raw%m}"`, `parse_quantity_bytes() {`, `local version="${FUGUE_JOIN_K3S_VERSION:-${FUGUE_K3S_VERSION:-}}"`, `INSTALL_K3S_VERSION="${version}"`, `configure_resource_limits() {`, `system-reserved=${system_reserved}`, `ephemeral-storage=$(format_bytes_quantity "${reserved}")`, `printf 'kubelet-arg:\n'`, `FUGUE_KUBELET_SYSTEM_RESERVED="system-reserved=${system_reserved}"`, `resource_limit_cpu=${FUGUE_EFFECTIVE_LIMIT_CPU:-}`, `resource_limit_memory=${FUGUE_EFFECTIVE_LIMIT_MEMORY:-}`, `resource_limit_disk=${FUGUE_EFFECTIVE_LIMIT_DISK:-}`, `kubelet_system_reserved=${FUGUE_KUBELET_SYSTEM_RESERVED:-}`, `fugue_host_zram_plan`, `fugue_host_zram_stage`, `fugue_host_zram_activate`, `FUGUE_HOST_ZRAM_PERCENT="${FUGUE_HOST_ZRAM_PERCENT:-25}"`, `FUGUE_HOST_ZRAM_MIN_NODE_BYTES="${FUGUE_HOST_ZRAM_MIN_NODE_BYTES:-4294967296}"`, `FUGUE_HOST_ZRAM_MAX_BYTES="${FUGUE_HOST_ZRAM_MAX_BYTES:-4294967296}"`, `printf '  - "fail-swap-on=false"\n'`, `host_zram_state=${FUGUE_HOST_ZRAM_STATE:-unknown}`, `Kubernetes Pods remain NoSwap`)
 }
 
 func TestJoinClusterInstallScriptHasValidBashSyntax(t *testing.T) {

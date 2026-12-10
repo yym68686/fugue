@@ -21,9 +21,7 @@ func TestMigrationScannerNeverReportsArgumentsOrCredentialFiles(t *testing.T) {
 	result := testkit.Must(scanCommandMigrations([]string{dir}))(t)
 	raw, _ := json.Marshal(result)
 	testkit.Require(t, !(len(result.Findings) != 2 || !result.Findings[1].ReviewRequired), string(raw))
-	for _, secret := range []string{"synthetic-secret-arg", "private-app", "current-app", "private-env-value"} {
-		testkit.Requiref(t, !strings.Contains(string(raw), secret), "scanner disclosed %s", secret)
-	}
+	testkit.NotContainsAny(t, string(raw), "synthetic-secret-arg", "private-app", "current-app", "private-env-value")
 }
 func TestRemovedCommandsAndFlagsDoNotMakeHTTPRequests(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

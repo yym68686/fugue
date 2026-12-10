@@ -29,9 +29,7 @@ func TestBoundedCompilerInputMemoryExperiment(t *testing.T) {
 			s := boundedContentTestStore(t)
 			s.db.SetMaxOpenConns(1)
 			s.db.SetMaxIdleConns(1)
-			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
-				settings.Policy.CompilerInputChunks = chunks
-			})
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) { settings.Policy.CompilerInputChunks = chunks })
 			var pid int
 			mustNoErr(t, s.db.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid))
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("memory-%d-%t-%d", mib, chunks, time.Now().UnixNano()), PolicyGeneration: "policy"}

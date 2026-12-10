@@ -43,9 +43,7 @@ func TestHotClosureProgressSeparatesRefusalFromProofAndPreservesHash(t *testing.
 		err  error
 		want string
 	}{{context.DeadlineExceeded, "deadline"}, {context.Canceled, "canceled"}, {errors.New("private SQL connection token"), "resolver-unavailable"}} {
-		if got := HotClosureFailureReason(fmt.Errorf("private wrapper: %w", item.err)); got != item.want {
-			t.Fatalf("failure category leaked details or lost wrapper: %q", got)
-		}
+		testkit.Equal(t, HotClosureFailureReason(fmt.Errorf("private wrapper: %w", item.err)), item.want)
 	}
 }
 
@@ -212,9 +210,7 @@ func TestHotClosureBatchesPreserveEveryRootHashAndUnresolvedIdentity(t *testing.
 func TestHotClosureBatchFailureCannotBecomeMissingDependenciesOrProof(t *testing.T) {
 	root := HotRoot{"lane", "neutral", HotReference{Kind: "artifact", ID: "neutral"}}
 	failure := errors.New("private driver diagnostic")
-	got, err := PlanHotClosureBatched(t.Context(), []HotRoot{root}, hotFixtureBudget(), func(context.Context, []HotReference) (map[HotReference]HotNode, error) {
-		return nil, failure
-	})
+	got, err := PlanHotClosureBatched(t.Context(), []HotRoot{root}, hotFixtureBudget(), func(context.Context, []HotReference) (map[HotReference]HotNode, error) { return nil, failure })
 	testkit.Require(t, !(!errors.Is(err, failure) || got.PlanSHA256 != "" || got.MetadataComplete || got.LocalCopiesVerified || len(got.Blockers) != 0), "batch failure was exposed as a completed graph with missing identities", got, err)
 	got, err = PlanHotClosureBatched(t.Context(), []HotRoot{root}, hotFixtureBudget(), func(context.Context, []HotReference) (map[HotReference]HotNode, error) {
 		ref := HotReference{Kind: "artifact", ID: "substitute"}

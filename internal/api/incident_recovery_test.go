@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 
 	"fugue/internal/model"
@@ -21,9 +20,7 @@ func TestIncidentRecoveryAuthorizationAndPrivateProbeInput(t *testing.T) {
 	var record model.AppRecovery
 	mustNoErr(t, json.Unmarshal(created.Body.Bytes(), &record))
 	for _, response := range []string{created.Body.String(), performJSONRequest(t, server, http.MethodGet, endpoint, key, nil).Body.String(), performJSONRequest(t, server, http.MethodGet, endpoint+"/"+record.ID, key, nil).Body.String()} {
-		for _, secret := range []string{"private-probe-credential", "private-business-payload", "source_spec", "replacement_spec"} {
-			testkit.Requiref(t, !strings.Contains(response, secret), "private input leaked: %s", secret)
-		}
+		testkit.NotContainsAny(t, response, "private-probe-credential", "private-business-payload", "source_spec", "replacement_spec")
 	}
 	records, err := st.ListAppRecoveries(app.ID)
 	testkit.Require(t, !(err != nil || len(records) != 1 || records[0].Request.Probes[0].Headers["Authorization"] != "Bearer private-probe-credential"), "execution input was not durably retained", err)

@@ -19,11 +19,9 @@ import (
 func TestLiveManagedImageReferencesPreserveDesiredRefsWhenKubernetesUnavailable(t *testing.T) {
 	t.Parallel()
 	server := &Server{
-		registryPushBase: "registry.push.example",
-		registryPullBase: "registry.pull.example",
-		newClusterNodeClient: func() (*clusterNodeClient, error) {
-			return nil, errors.New("synthetic Kubernetes outage")
-		},
+		registryPushBase:     "registry.push.example",
+		registryPullBase:     "registry.pull.example",
+		newClusterNodeClient: func() (*clusterNodeClient, error) { return nil, errors.New("synthetic Kubernetes outage") },
 	}
 	app := model.App{ID: "app-synthetic", Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:current", Replicas: 1}}
 	refs := server.liveManagedImageRefSet(context.Background(), []model.App{app})

@@ -69,8 +69,7 @@ func TestImagePinAndReplicateUseAuthorizedImmutableIdentity(t *testing.T) {
 	}))
 	defer srv.Close()
 	for _, args := range [][]string{{"image", "pin", "img_test"}, {"image", "replicate", "img_test", "--node", "worker-test"}} {
-		var out, stderr bytes.Buffer
-		testkit.NoErr(t, runWithStreams(append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...), &out, &stderr))
+		_, _ = mustRunCLI(t, append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...)...)
 	}
 	testkit.Require(t, calls == 2, calls)
 }

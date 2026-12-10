@@ -101,9 +101,7 @@ func TestMigrateAppRejectsStatefulFailoverBlockers(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": "runtime_owned_1"})
 	mustStatus(t, recorder, http.StatusBadRequest)
 	body := recorder.Body.String()
-	for _, want := range []string{"live transfer is blocked by persistent storage", "replicated operator-backed storage before failover"} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected response to contain %q, got %s", want, body)
-	}
+	testkit.ContainsAll(t, body, "live transfer is blocked by persistent storage", "replicated operator-backed storage before failover")
 }
 
 func TestMigrateAppRequiresManagedPostgresLocalization(t *testing.T) {
@@ -184,18 +182,10 @@ func TestMigrateAppRecoversFailedImportedAppBaseline(t *testing.T) {
 	testkit.Require(t, found, "expected pending migrate operation")
 	testkit.Require(t, migrateOp.DesiredSpec != nil, "expected migrate operation desired spec")
 	testkit.Require(t, migrateOp.DesiredSource != nil, "expected migrate operation desired source")
-	if got := migrateOp.DesiredSpec.Image; got != recoveredImage {
-		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
-	}
-	if got := migrateOp.DesiredSpec.RuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected desired runtime %q, got %q", targetRuntime.ID, got)
-	}
-	if got := migrateOp.TargetRuntimeID; got != targetRuntime.ID {
-		t.Fatalf("expected target runtime %q, got %q", targetRuntime.ID, got)
-	}
-	if got := migrateOp.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
-		t.Fatalf("expected recovered source image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
-	}
+	testkit.Equal(t, migrateOp.DesiredSpec.Image, recoveredImage)
+	testkit.Equal(t, migrateOp.DesiredSpec.RuntimeID, targetRuntime.ID)
+	testkit.Equal(t, migrateOp.TargetRuntimeID, targetRuntime.ID)
+	testkit.Equal(t, migrateOp.DesiredSource.ResolvedImageRef, recoveredSource.ResolvedImageRef)
 }
 
 func TestMigrateAppOfflineDedicatedVolumeKeepsSourceAndStoppedState(t *testing.T) {

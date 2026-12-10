@@ -35,9 +35,7 @@ func TestRuntimeInspectionUsesProcessAndFileHashesWithoutLeakingValues(t *testin
 		testkit.Requiref(t, check.State == "in_sync", "unexpected check %+v", check)
 	}
 	raw, _ := json.Marshal(checks)
-	for _, secret := range []string{"private-marker", "secret-config"} {
-		testkit.Require(t, !strings.Contains(string(raw), secret), "runtime evidence leaked value")
-	}
+	testkit.NotContainsAny(t, string(raw), "private-marker", "secret-config")
 }
 func TestRuntimeInspectionMissingEvidenceNeverPasses(t *testing.T) {
 	var pod kubePodInfo

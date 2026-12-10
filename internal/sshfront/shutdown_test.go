@@ -30,9 +30,7 @@ func TestRunWaitsForEstablishedStreamsDuringShutdown(test *testing.T) {
 			publicPort := freeTCPPort(test)
 			route := model.EdgeSSHRoute{AppID: "workspace", TenantID: "tenant", PublicPort: publicPort, TargetHost: host, TargetPort: targetPort, Status: model.AppSSHEndpointStatusReady}
 			bundle := model.EdgeSSHRouteBundle{Version: "shutdown-fixture", GeneratedAt: time.Now().UTC(), ValidUntil: time.Now().Add(time.Hour), Routes: []model.EdgeSSHRoute{route}}
-			api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				_ = json.NewEncoder(writer).Encode(bundle)
-			}))
+			api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) { _ = json.NewEncoder(writer).Encode(bundle) }))
 			defer api.Close()
 			configuration := Config{APIURL: api.URL, EdgeToken: "fixture-token", HealthAddr: "127.0.0.1:0", ListenHost: "127.0.0.1", PublicPortStart: publicPort, PublicPortEnd: publicPort, HTTPTimeout: time.Second, DialTimeout: time.Second, ShutdownTimeout: 500 * time.Millisecond}
 			service := NewService(configuration, log.New(io.Discard, "", 0))

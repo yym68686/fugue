@@ -70,18 +70,14 @@ func TestListBackoffDoesNotBlockInventoryAndInvalidationClearsIt(t *testing.T) {
 	t.Parallel()
 	var cache appobservation.Cache
 	wantErr := errors.New("Kubernetes read failed")
-	_, err := cache.RefreshList(func() (appobservation.ListSnapshot, error) {
-		return appobservation.ListSnapshot{}, wantErr
-	})
+	_, err := cache.RefreshList(func() (appobservation.ListSnapshot, error) { return appobservation.ListSnapshot{}, wantErr })
 	testkit.Requiref(t, errors.Is(err, wantErr), "unexpected refresh error: %v", err)
 	unexpected := func() (appobservation.ListSnapshot, error) {
 		t.Fatal("list fetch ran during backoff")
 		return appobservation.ListSnapshot{}, nil
 	}
 	testkit.ErrIs(t, testkit.Err(cache.RefreshList(unexpected)), appobservation.ErrRefreshBackoff, "expected refresh to back off")
-	testkit.NoErr(t, testkit.Err(cache.RefreshInventory(func() (appobservation.ListSnapshot, error) {
-		return appobservation.ListSnapshot{OK: true}, nil
-	})), "list backoff blocked an inventory fetch")
+	testkit.NoErr(t, testkit.Err(cache.RefreshInventory(func() (appobservation.ListSnapshot, error) { return appobservation.ListSnapshot{OK: true}, nil })), "list backoff blocked an inventory fetch")
 	cache.Invalidate()
 	testkit.Require(t, cache.ListRefreshAllowed(time.Now()), "invalidation did not clear list backoff")
 }

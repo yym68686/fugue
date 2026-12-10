@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -54,8 +53,7 @@ func TestProjectMovePhysicalNodeLocalizesDatabaseAndRerunsIdempotently(t *testin
 	}))
 	defer srv.Close()
 	for i := 0; i < 2; i++ {
-		var out, errOut bytes.Buffer
-		mustNoErr(t, runWithStreams([]string{"--base-url", srv.URL, "--token", "fixture", "project", "move", "sample", "--to", "node-b"}, &out, &errOut))
+		_, _ = mustRunCLI(t, "--base-url", srv.URL, "--token", "fixture", "project", "move", "sample", "--to", "node-b")
 	}
 	testkit.Requiref(t, !(localizations != 1 || verifications < 2), "localizations=%d verifications=%d", localizations, verifications)
 }

@@ -204,9 +204,7 @@ func TestCompilerInputBackupReadOnlyPostgres(t *testing.T) {
 	role := quotePostgresIntegrationIdentifier(t, roleName)
 	password := postgresFixturePassword()
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE ROLE `+role+` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '`+password+`'; GRANT USAGE ON SCHEMA public TO `+role+`; GRANT SELECT ON ALL TABLES IN SCHEMA public TO `+role+`; REVOKE SELECT ON fugue_platform_input_chunks FROM `+role)))
-	t.Cleanup(func() {
-		testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DROP OWNED BY `+role+`; DROP ROLE `+role)))
-	})
+	t.Cleanup(func() { testkit.CheckNoErr(t, testkit.Err(s.db.Exec(`DROP OWNED BY `+role+`; DROP ROLE `+role))) })
 	u, _ := url.Parse(s.databaseURL)
 	u.User = url.UserPassword(roleName, password)
 	var encoded, rebuilt bytes.Buffer

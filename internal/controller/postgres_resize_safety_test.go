@@ -36,9 +36,7 @@ func TestManagedPostgresEffectivePodRequestsMatchesRestartableInitSemantics(t *t
 	cpu := requests["cpu"]
 	testkit.Equal(t, cpu.MilliValue(), 325, "expected restartable init CPU accumulation of 325m, got")
 	memory := requests["memory"]
-	if got := memory.Value(); got != 800*1024*1024 {
-		t.Fatalf("expected restartable init memory accumulation of 800Mi, got %d", got)
-	}
+	testkit.Equal(t, memory.Value(), 800*1024*1024)
 }
 
 func TestAssessManagedPostgresResizeBlocksPodLevelRequestDownscale(t *testing.T) {

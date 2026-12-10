@@ -62,9 +62,7 @@ func TestBuildAppEdgeRouteDecisionQueriesBindsAppDomainAndTime(t *testing.T) {
 	window := appObservabilityWindow{Since: "2026-08-01T00:30:00Z", Until: "2026-08-01T00:40:00Z"}
 	decisionQuery, missingQuery := testkit.Must2(buildAppEdgeRouteDecisionQueries("tenant_' OR 1=1 --", "app_' OR 1=1 --", "FUGUE.PRO.", window, 25))(t)
 	for _, query := range []string{decisionQuery, missingQuery} {
-		for _, want := range []string{"tenant_id = 'tenant_\\' OR 1=1 --'", "app_id = 'app_\\' OR 1=1 --'", "hostname = 'fugue.pro'", "parseDateTime64BestEffort('2026-08-01T00:30:00Z')", "parseDateTime64BestEffort('2026-08-01T00:40:00Z')", "LIMIT 25", "FINAL"} {
-			testkit.Requiref(t, strings.Contains(query, want), "query missing %q:\n%s", want, query)
-		}
+		testkit.ContainsAll(t, query, "tenant_id = 'tenant_\\' OR 1=1 --'", "app_id = 'app_\\' OR 1=1 --'", "hostname = 'fugue.pro'", "parseDateTime64BestEffort('2026-08-01T00:30:00Z')", "parseDateTime64BestEffort('2026-08-01T00:40:00Z')", "LIMIT 25", "FINAL")
 	}
 }
 
@@ -138,9 +136,7 @@ func TestAppObservabilityMetricsSummaryQueriesPrometheus(t *testing.T) {
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available metrics source, got %+v", response.Source)
 	testkit.Requiref(t, len(response.Metrics) == 4, "expected four metric samples, got %+v", response.Metrics)
 	joined := strings.Join(queries, "\n")
-	for _, want := range []string{`app_id="` + app.ID + `"`, "[300s]", "fugue_app_requests_total", "fugue_app_response_status_total", "fugue_app_ttfb_seconds_bucket", "fugue_app_duration_seconds_bucket"} {
-		testkit.Requiref(t, strings.Contains(joined, want), "expected Prometheus queries to contain %q, got %q", want, joined)
-	}
+	testkit.ContainsAll(t, joined, `app_id="`+app.ID+`"`, "[300s]", "fugue_app_requests_total", "fugue_app_response_status_total", "fugue_app_ttfb_seconds_bucket", "fugue_app_duration_seconds_bucket")
 }
 
 func TestAppObservabilityMetricsTimeseriesReturnsTimestampedSamples(t *testing.T) {
@@ -193,9 +189,7 @@ func TestAppObservabilityMetricsSummaryFallsBackToClickHouse(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available metrics source, got %+v", response.Source)
-	for _, want := range []string{"FROM request_facts", "countIf(edge_id = '') AS app_request_count", "app_id = '" + app.ID + "'", "FORMAT JSONEachRow"} {
-		testkit.Requiref(t, strings.Contains(clickHouseQuery, want), "expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
-	}
+	testkit.ContainsAll(t, clickHouseQuery, "FROM request_facts", "countIf(edge_id = '') AS app_request_count", "app_id = '"+app.ID+"'", "FORMAT JSONEachRow")
 	testkit.Requiref(t, len(response.Metrics) == 4, "expected four fallback metric samples, got %+v", response.Metrics)
 	metricsByName := map[string]map[string]any{}
 	for _, metric := range response.Metrics {
@@ -230,9 +224,7 @@ func TestAppObservabilityMetricsQueryUsesSupportedAlias(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available metrics source, got %+v", response.Source)
 	testkit.Requiref(t, response.Query == "p95 latency", "expected echoed query, got %+v", response)
-	for _, want := range []string{`app_id="` + app.ID + `"`, "fugue_app_duration_seconds_bucket", "[300s]"} {
-		testkit.Requiref(t, strings.Contains(prometheusQuery, want), "expected Prometheus query to contain %q, got %q", want, prometheusQuery)
-	}
+	testkit.ContainsAll(t, prometheusQuery, `app_id="`+app.ID+`"`, "fugue_app_duration_seconds_bucket", "[300s]")
 	testkit.Requiref(t, !(len(response.Metrics) != 1 || response.Metrics[0]["name"] != "p95_duration_ms"), "expected p95 duration metric, got %+v", response.Metrics)
 }
 
@@ -287,9 +279,7 @@ func TestAppObservabilityLogsQueriesLoki(t *testing.T) {
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available logs source, got %+v", response.Source)
 	testkit.Requiref(t, strings.Join(response.Source.ActiveExporters, ",") == "logs", "expected active logs exporter, got %+v", response.Source.ActiveExporters)
 	testkit.Requiref(t, lokiPath == "/loki/api/v1/query_range", "expected Loki query_range path, got %q", lokiPath)
-	for _, want := range []string{`app_id="` + app.ID + `"`, `level="error"`, `|= "timeout"`, `|= "trace_123"`} {
-		testkit.Requiref(t, strings.Contains(lokiQuery, want), "expected Loki query to contain %q, got %q", want, lokiQuery)
-	}
+	testkit.ContainsAll(t, lokiQuery, `app_id="`+app.ID+`"`, `level="error"`, `|= "timeout"`, `|= "trace_123"`)
 	testkit.Requiref(t, lokiLimit == "10", "expected Loki limit=10, got %q", lokiLimit)
 	testkit.Requiref(t, len(response.Logs) == 1, "expected one log, got %+v", response.Logs)
 	testkit.Requiref(t, !(response.Logs[0]["message"] != "timeout" || response.Logs[0]["trace_id"] != "trace_123"), "expected parsed log fields, got %+v", response.Logs[0])
@@ -313,9 +303,7 @@ func TestAppObservabilityLokiGrepMatchesPlainAndEncodedMessages(t *testing.T) {
 	} {
 		query := url.Values{"grep": {test.grep}, "trace_id": {"trace_fixture"}}
 		want := `{app_id="app_fixture"} ` + test.filter + ` |= "trace_fixture"`
-		if got := buildAppObservabilityLokiQuery("app_fixture", query); got != want {
-			t.Errorf("grep %q produced %s, want %s", test.grep, got, want)
-		}
+		testkit.CheckEqual(t, buildAppObservabilityLokiQuery("app_fixture", query), want)
 	}
 }
 
@@ -355,9 +343,7 @@ func TestAppObservabilityRequestsQueriesClickHouse(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available analytics source, got %+v", response.Source)
-	for _, want := range []string{"FROM request_facts", "app_id = '" + app.ID + "'", "trace_id = 'trace_123'", "(" + appObservabilityRequestPathExpression + " = '/v1/webhook/provider' OR startsWith(" + appObservabilityRequestPathExpression + ", '/v1/webhook/provider?'))", "status_class = '5xx'", "(status_code >= 400 OR error_type != '')", "duration_ms >= 1000", "LIMIT 10", "FORMAT JSONEachRow"} {
-		testkit.Requiref(t, strings.Contains(clickHouseQuery, want), "expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
-	}
+	testkit.ContainsAll(t, clickHouseQuery, "FROM request_facts", "app_id = '"+app.ID+"'", "trace_id = 'trace_123'", "("+appObservabilityRequestPathExpression+" = '/v1/webhook/provider' OR startsWith("+appObservabilityRequestPathExpression+", '/v1/webhook/provider?'))", "status_class = '5xx'", "(status_code >= 400 OR error_type != '')", "duration_ms >= 1000", "LIMIT 10", "FORMAT JSONEachRow")
 	testkit.Requiref(t, len(response.Requests) == 1, "expected one request, got %+v", response.Requests)
 	request := response.Requests[0]
 	testkit.Requiref(t, !(request["trace_id"] != "trace_123" || request["request_id"] != "request_123" || request["route"] != "/v1" || request["path"] != "/v1/webhook/provider" || request["ttfb_ms"] != float64(240) || request["ttft_ms"] != float64(360)), "expected request summary fields, got %+v", request)
@@ -424,9 +410,7 @@ func TestAppObservabilityRequestsStreamDisabledEnds(t *testing.T) {
 	_, server, apiKey, app := setupAppConfigTestServer(t, appObservabilityTestSpec())
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/observability/requests/stream?follow=false", apiKey, nil, http.StatusOK)
 	body := recorder.Body.String()
-	for _, want := range []string{"event: ready", `"status":"disabled"`, "event: end", "observability is disabled"} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected stream body to contain %q, got %q", want, body)
-	}
+	testkit.ContainsAll(t, body, "event: ready", `"status":"disabled"`, "event: end", "observability is disabled")
 }
 
 func TestAppObservabilityRequestsStreamQueriesClickHouse(t *testing.T) {
@@ -441,12 +425,8 @@ func TestAppObservabilityRequestsStreamQueriesClickHouse(t *testing.T) {
 	server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: clickHouse.URL + "?database=fugue_observability"}.Normalize()
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/observability/requests/stream?follow=false&since=15m&limit=10", apiKey, nil, http.StatusOK)
 	body := recorder.Body.String()
-	for _, want := range []string{"event: ready", `"status":"available"`, "event: request", `"trace_id":"trace_1"`, `"trace_id":"trace_2"`, "event: end", "snapshot complete"} {
-		testkit.Requiref(t, strings.Contains(body, want), "expected stream body to contain %q, got %q", want, body)
-	}
-	for _, want := range []string{"FROM request_facts", "app_id = '" + app.ID + "'", "LIMIT 10", "FORMAT JSONEachRow"} {
-		testkit.Requiref(t, strings.Contains(clickHouseQuery, want), "expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
-	}
+	testkit.ContainsAll(t, body, "event: ready", `"status":"available"`, "event: request", `"trace_id":"trace_1"`, `"trace_id":"trace_2"`, "event: end", "snapshot complete")
+	testkit.ContainsAll(t, clickHouseQuery, "FROM request_facts", "app_id = '"+app.ID+"'", "LIMIT 10", "FORMAT JSONEachRow")
 }
 
 func TestAppObservabilityRequestsRejectInvalidFiltersBeforeQuerying(t *testing.T) {
@@ -461,9 +441,7 @@ func TestAppObservabilityRequestsRejectInvalidFiltersBeforeQuerying(t *testing.T
 func TestAppObservabilityRequestsStreamRespectsExplicitUntil(t *testing.T) {
 	_, server, apiKey, app := setupAppConfigTestServer(t, appObservabilityTestSpec())
 	var clickHouseQuery string
-	clickHouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		clickHouseQuery = r.URL.Query().Get("query")
-	}))
+	clickHouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { clickHouseQuery = r.URL.Query().Get("query") }))
 	t.Cleanup(clickHouse.Close)
 	server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: clickHouse.URL + "?database=fugue_observability"}.Normalize()
 	until := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
@@ -480,9 +458,7 @@ func TestAppObservabilityRequestStreamCursorPreservesTimestampTies(t *testing.T)
 	testkit.Requiref(t, !(parsed.Timestamp != cursor.Timestamp || parsed.RequestID != cursor.RequestID), "cursor round trip mismatch: got %+v want %+v", parsed, cursor)
 	window := appObservabilityWindow{Since: timestamp.Add(-time.Minute).Format(time.RFC3339Nano), Until: timestamp.Add(time.Minute).Format(time.RFC3339Nano)}
 	query := testkit.Must(buildAppObservabilityRequestsQueryWithOptions("app_test", window, url.Values{}, appObservabilityRequestQueryOptions{AfterCursor: &parsed, Ascending: true, LimitOverride: 50}))(t)
-	for _, want := range []string{"ts > " + clickHouseDateTime64Literal(timestamp), "ts = " + clickHouseDateTime64Literal(timestamp), "request_id > 'request-002'", "ORDER BY ts ASC, request_id ASC LIMIT 50"} {
-		testkit.Requiref(t, strings.Contains(query, want), "expected cursor query to contain %q, got %q", want, query)
-	}
+	testkit.ContainsAll(t, query, "ts > "+clickHouseDateTime64Literal(timestamp), "ts = "+clickHouseDateTime64Literal(timestamp), "request_id > 'request-002'", "ORDER BY ts ASC, request_id ASC LIMIT 50")
 }
 
 func TestAppObservabilityTraceQueriesClickHouse(t *testing.T) {
@@ -502,9 +478,7 @@ func TestAppObservabilityTraceQueriesClickHouse(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available analytics source, got %+v", response.Source)
-	for _, want := range []string{"FROM request_spans", "app_id = '" + app.ID + "'", "trace_id = 'trace_123'", "ORDER BY ts ASC, stage_ms ASC", "LIMIT 1000", "FORMAT JSONEachRow"} {
-		testkit.Requiref(t, strings.Contains(clickHouseQuery, want), "expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
-	}
+	testkit.ContainsAll(t, clickHouseQuery, "FROM request_spans", "app_id = '"+app.ID+"'", "trace_id = 'trace_123'", "ORDER BY ts ASC, stage_ms ASC", "LIMIT 1000", "FORMAT JSONEachRow")
 	testkit.Requiref(t, len(response.Spans) == 2, "expected two spans, got %+v", response.Spans)
 	attributes, ok := response.Spans[0]["attributes"].(map[string]any)
 	testkit.Requiref(t, !(response.Spans[0]["stage"] != "db" || !ok || attributes["pool"] != "main"), "expected parsed span fields, got %+v", response.Spans[0])
@@ -533,16 +507,10 @@ func TestAppObservabilityDiagnosisQueriesClickHouse(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(!response.Source.Available || response.Source.Status != "available"), "expected available analytics source, got %+v", response.Source)
-	for _, want := range []string{"FROM diagnosis_windows_1m", "app_id = '" + app.ID + "'", "ORDER BY minute DESC", "LIMIT 1", "FORMAT JSONEachRow"} {
-		testkit.Requiref(t, strings.Contains(clickHouseQuery, want), "expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
-	}
+	testkit.ContainsAll(t, clickHouseQuery, "FROM diagnosis_windows_1m", "app_id = '"+app.ID+"'", "ORDER BY minute DESC", "LIMIT 1", "FORMAT JSONEachRow")
 	testkit.Requiref(t, !(response.Diagnosis.Bottleneck != "runtime_pool_wait" || response.Diagnosis.Confidence != 0.82), "unexpected diagnosis: %+v", response.Diagnosis)
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
-	for _, want := range []string{"rpm=1200", "p95_ttfb_ms=450ms", "p95_duration_ms=900ms", "error_rate=0.02"} {
-		if !strings.Contains(joinedEvidence, want) {
-			t.Fatalf("expected evidence %q in %+v", want, response.Diagnosis.Evidence)
-		}
-	}
+	testkit.ContainsAll(t, joinedEvidence, "rpm=1200", "p95_ttfb_ms=450ms", "p95_duration_ms=900ms", "error_rate=0.02")
 }
 
 func TestAppObservabilityDiagnosisFallsBackToRuleRows(t *testing.T) {
@@ -573,32 +541,20 @@ func TestAppObservabilityDiagnosisFallsBackToRuleRows(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Diagnosis.Bottleneck == "db_lock_or_query_wait", "expected DB/pool bottleneck, got %+v", response.Diagnosis)
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
-	for _, want := range []string{"request_count=120", "top_span=web-api.db_pool_acquire", "top_span_p95_stage_ms=1400ms"} {
-		if !strings.Contains(joinedEvidence, want) {
-			t.Fatalf("expected evidence %q in %+v", want, response.Diagnosis.Evidence)
-		}
-	}
-	for _, want := range []string{"FROM diagnosis_windows_1m", "FROM request_facts", "FROM request_spans", "FROM app_events"} {
-		testkit.Requiref(t, strings.Contains(strings.Join(queries, "\n"), want), "expected fallback query %q in %+v", want, queries)
-	}
+	testkit.ContainsAll(t, joinedEvidence, "request_count=120", "top_span=web-api.db_pool_acquire", "top_span_p95_stage_ms=1400ms")
+	testkit.ContainsAll(t, strings.Join(queries, "\n"), "FROM diagnosis_windows_1m", "FROM request_facts", "FROM request_spans", "FROM app_events")
 	joinedQueries := strings.Join(queries, "\n")
-	for _, want := range []string{"JSONExtractBool(summary_json, 'stream')", "JSONExtractBool(summary_json, 'streaming')", "NOT (JSONExtractBool(summary_json, 'sse') OR JSONExtractBool(summary_json, 'stream') OR JSONExtractBool(summary_json, 'streaming'))"} {
-		testkit.Requiref(t, strings.Contains(joinedQueries, want), "expected fallback query to contain %q, got %+v", want, queries)
-	}
+	testkit.ContainsAll(t, joinedQueries, "JSONExtractBool(summary_json, 'stream')", "JSONExtractBool(summary_json, 'streaming')", "NOT (JSONExtractBool(summary_json, 'sse') OR JSONExtractBool(summary_json, 'stream') OR JSONExtractBool(summary_json, 'streaming'))")
 }
 
 func TestBuildAppObservabilityRuleRequestStatsQueryIncludesEdgeUpstreamError(t *testing.T) {
 	query := testkit.Must(buildAppObservabilityRuleRequestStatsQuery("app_123", appObservabilityWindow{Since: "2026-06-05T23:00:00Z", Until: "2026-06-05T23:05:00Z"}))(t)
-	for _, want := range []string{"edge_upstream_error_count", "edge_upstream_error_rate", "status_code >= 500 AND JSONExtractBool(summary_json, 'upstream_error')", "FORMAT JSONEachRow"} {
-		testkit.Requiref(t, strings.Contains(query, want), "expected request stats query to contain %q, got %s", want, query)
-	}
+	testkit.ContainsAll(t, query, "edge_upstream_error_count", "edge_upstream_error_rate", "status_code >= 500 AND JSONExtractBool(summary_json, 'upstream_error')", "FORMAT JSONEachRow")
 }
 
 func TestBuildAppObservabilityRulePeerTTFBQuery(t *testing.T) {
 	query := testkit.Must(buildAppObservabilityRulePeerTTFBQuery("app_123", appObservabilityWindow{Since: "2026-06-05T23:00:00Z", Until: "2026-06-05T23:05:00Z"}))(t)
-	for _, want := range []string{"app_id = 'app_123'", "app_id != 'app_123'", "trace_id IN (SELECT trace_id FROM request_facts", "current_ttfb_ms >= 1000", "peer_ttfb_ms <= 1000", "delta_ms >= 500", "peer_delta_p95_ms", "FORMAT JSONEachRow"} {
-		testkit.Requiref(t, strings.Contains(query, want), "expected peer TTFB query to contain %q, got %s", want, query)
-	}
+	testkit.ContainsAll(t, query, "app_id = 'app_123'", "app_id != 'app_123'", "trace_id IN (SELECT trace_id FROM request_facts", "current_ttfb_ms >= 1000", "peer_ttfb_ms <= 1000", "delta_ms >= 500", "peer_delta_p95_ms", "FORMAT JSONEachRow")
 }
 
 func TestAppObservabilityTraceReturnsTraceIDAndEmptySpans(t *testing.T) {

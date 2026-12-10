@@ -114,9 +114,7 @@ print(activation_sql(provision, uid))
 		t.Fatalf("standby obtained the checkpoint writer: %v", err)
 	}
 	legacy := api.BackupInventoryCheckpointWriter()
-	if held, err := legacy.Update(ctx, namespace, nil, func([]byte) ([]byte, error) {
-		return []byte(`{"cursor":"first"}`), nil
-	}); !held || err != nil {
+	if held, err := legacy.Update(ctx, namespace, nil, func([]byte) ([]byte, error) { return []byte(`{"cursor":"first"}`), nil }); !held || err != nil {
 		t.Fatalf("old API could not write the initial cursor: %v", err)
 	}
 	inFlight, err := admin.BeginTx(ctx, nil)

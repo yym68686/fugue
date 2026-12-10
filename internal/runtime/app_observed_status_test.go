@@ -3,7 +3,6 @@ package runtime
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -44,9 +43,7 @@ func TestCalculateAppObservedStatusRequiresClusterIdentityForAuthoritativeAbsenc
 func TestObservedStatusJSONAlwaysCarriesClusterAndGenerationFields(t *testing.T) {
 	t.Parallel()
 	payload := testkit.Must(json.Marshal(model.AppObservedStatus{Phase: "unknown", EvidenceSource: AppObservationSourceKubernetesAPI, Reason: AppObservationReasonKubernetesQueryFailed}))(t)
-	for _, field := range []string{`"cluster_id":""`, `"generation":0`, `"observed_generation":0`} {
-		testkit.Requiref(t, strings.Contains(string(payload), field), "observed contract omitted %s: %s", field, payload)
-	}
+	testkit.ContainsAll(t, string(payload), `"cluster_id":""`, `"generation":0`, `"observed_generation":0`)
 }
 
 func TestCalculateAppObservedStatusRequiresObservationTimestamp(t *testing.T) {

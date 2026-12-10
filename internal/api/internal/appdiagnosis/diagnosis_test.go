@@ -51,9 +51,7 @@ func TestAppObservabilityRuleDiagnosisDetectsPrePeerServiceWait(t *testing.T) {
 	)
 	testkit.Requiref(t, diagnosis.Bottleneck == "pre_peer_service_wait", "expected pre-peer service wait, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
-	for _, want := range []string{"peer_correlated_trace_count=10", "peer_p95_ttfb_ms=350ms", "peer_delta_p95_ms=2250ms", "peer_sample_app_id=peer_app"} {
-		testkit.Requiref(t, strings.Contains(joinedEvidence, want), "expected evidence %q in %+v", want, diagnosis.Evidence)
-	}
+	testkit.ContainsAll(t, joinedEvidence, "peer_correlated_trace_count=10", "peer_p95_ttfb_ms=350ms", "peer_delta_p95_ms=2250ms", "peer_sample_app_id=peer_app")
 }
 
 func TestAppObservabilityRuleDiagnosisKeepsSpecificSpanOverPeerDelta(t *testing.T) {
@@ -80,9 +78,7 @@ func TestAppObservabilityRuleDiagnosisDetectsEdgeUpstreamErrorBeforeGenericError
 	)
 	testkit.Requiref(t, diagnosis.Bottleneck == "edge_upstream_error", "expected edge upstream error, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
-	for _, want := range []string{"edge_upstream_error_count=5", "edge_upstream_error_rate=0.05", "error_5xx_rate=0.05"} {
-		testkit.Requiref(t, strings.Contains(joinedEvidence, want), "expected evidence %q in %+v", want, diagnosis.Evidence)
-	}
+	testkit.ContainsAll(t, joinedEvidence, "edge_upstream_error_count=5", "edge_upstream_error_rate=0.05", "error_5xx_rate=0.05")
 }
 
 func TestAppObservabilityRuleDiagnosisKeepsSparseEdgeUpstreamErrorAsEvidence(t *testing.T) {
@@ -93,9 +89,7 @@ func TestAppObservabilityRuleDiagnosisKeepsSparseEdgeUpstreamErrorAsEvidence(t *
 	)
 	testkit.Requiref(t, diagnosis.Bottleneck == "non_streaming_response_collection", "expected sparse edge error not to override span diagnosis, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
-	for _, want := range []string{"edge_upstream_error_count=1", "edge_upstream_error_rate=0.002058", "top_span=api.response_stream_end"} {
-		testkit.Requiref(t, strings.Contains(joinedEvidence, want), "expected evidence %q in %+v", want, diagnosis.Evidence)
-	}
+	testkit.ContainsAll(t, joinedEvidence, "edge_upstream_error_count=1", "edge_upstream_error_rate=0.002058", "top_span=api.response_stream_end")
 }
 
 func TestAppObservabilityRuleDiagnosisIgnoresNonActionableFallback(t *testing.T) {
@@ -103,9 +97,7 @@ func TestAppObservabilityRuleDiagnosisIgnoresNonActionableFallback(t *testing.T)
 	testkit.Requiref(t, diagnosis.Bottleneck != "edge_routing_fallback", "expected non-actionable fallback to be ignored, got %+v", diagnosis)
 	testkit.Requiref(t, diagnosis.Bottleneck == "app_latency", "expected latency diagnosis after ignoring static fallback, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
-	for _, want := range []string{"edge_fallback_count=10", "actionable_edge_fallback_count=0"} {
-		testkit.Requiref(t, strings.Contains(joinedEvidence, want), "expected evidence %q in %+v", want, diagnosis.Evidence)
-	}
+	testkit.ContainsAll(t, joinedEvidence, "edge_fallback_count=10", "actionable_edge_fallback_count=0")
 }
 
 func TestAppObservabilityRuleDiagnosisDoesNotTreatStreamingTailAsReleaseRegression(t *testing.T) {
@@ -117,9 +109,7 @@ func TestAppObservabilityRuleDiagnosisDoesNotTreatStreamingTailAsReleaseRegressi
 	testkit.Requiref(t, diagnosis.Bottleneck != "release_regression_candidate", "expected streaming tail not to be treated as release regression, got %+v", diagnosis)
 	testkit.Requiref(t, diagnosis.Bottleneck == "streaming_response_tail", "expected streaming tail diagnosis, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
-	for _, want := range []string{"stream_count=20", "top_span=oaix.response_stream_end", "top_span_p95_stage_ms=1.298e+05ms"} {
-		testkit.Requiref(t, strings.Contains(joinedEvidence, want), "expected evidence %q in %+v", want, diagnosis.Evidence)
-	}
+	testkit.ContainsAll(t, joinedEvidence, "stream_count=20", "top_span=oaix.response_stream_end", "top_span_p95_stage_ms=1.298e+05ms")
 }
 
 func TestAppObservabilityRuleDiagnosisDetectsNonStreamingResponseCollection(t *testing.T) {

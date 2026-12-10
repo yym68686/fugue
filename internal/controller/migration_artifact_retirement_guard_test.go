@@ -36,12 +36,10 @@ func TestManagedImageRetentionStopsBeforeMigrationCutover(t *testing.T) {
 	mustNoErr(t, err)
 	var deleted []string
 	svc := &Service{
-		Store:            s,
-		Logger:           log.New(io.Discard, "", 0),
-		registryPushBase: "registry.fugue.internal:5000",
-		inspectManagedImage: func(context.Context, string) (bool, map[string]int64, error) {
-			return true, nil, nil
-		},
+		Store:               s,
+		Logger:              log.New(io.Discard, "", 0),
+		registryPushBase:    "registry.fugue.internal:5000",
+		inspectManagedImage: func(context.Context, string) (bool, map[string]int64, error) { return true, nil, nil },
 		deleteManagedImage: func(_ context.Context, ref string) (appimages.DeleteResult, error) {
 			deleted = append(deleted, ref)
 			return appimages.DeleteResult{ImageRef: ref, Deleted: true}, nil

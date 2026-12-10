@@ -177,16 +177,8 @@ func TestLegacyDNSMigrationReadsPublishedArtifact(t *testing.T) {
 	testkit.Requiref(t, edgeDNSRecordByNameAndType(got.Records, "artifact.fugue.pro", model.EdgeDNSRecordTypeA) != nil, "expected artifact record, got %+v", got.Records)
 	var metrics strings.Builder
 	publisher.writeEdgeDNSArtifactMetrics(&metrics)
-	for _, sample := range []string{`fugue_edge_dns_artifact_handler_lookups_total{outcome="hit"} 1.000000`, `fugue_edge_dns_artifact_handler_lookups_total{outcome="miss"} 0.000000`, `fugue_edge_dns_artifact_handler_lookups_total{outcome="error"} 0.000000`, `fugue_edge_dns_artifact_handler_source_total{source="immutable_full"} 1.000000`} {
-		if !strings.Contains(metrics.String(), sample) {
-			t.Fatalf("expected metric sample %q, got:\n%s", sample, metrics.String())
-		}
-	}
-	for _, retired := range []string{"legacy_derivations", "legacy_writes", "parity_mismatches", "legacy_fallback"} {
-		if strings.Contains(metrics.String(), retired) {
-			t.Fatalf("retired compatibility metric %q remains:\n%s", retired, metrics.String())
-		}
-	}
+	testkit.ContainsAll(t, metrics.String(), `fugue_edge_dns_artifact_handler_lookups_total{outcome="hit"} 1.000000`, `fugue_edge_dns_artifact_handler_lookups_total{outcome="miss"} 0.000000`, `fugue_edge_dns_artifact_handler_lookups_total{outcome="error"} 0.000000`, `fugue_edge_dns_artifact_handler_source_total{source="immutable_full"} 1.000000`)
+	testkit.NotContainsAny(t, metrics.String(), "legacy_derivations", "legacy_writes", "parity_mismatches", "legacy_fallback")
 }
 
 func TestLegacyDNSMigrationRejectsArtifactMissWithoutDerive(t *testing.T) {
@@ -200,11 +192,7 @@ func TestLegacyDNSMigrationRejectsArtifactMissWithoutDerive(t *testing.T) {
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "current verified LKG"), "expected explicit LKG retention response, got %s", recorder.Body.String())
 	var metrics strings.Builder
 	publisher.writeEdgeDNSArtifactMetrics(&metrics)
-	for _, sample := range []string{`fugue_edge_dns_artifact_handler_lookups_total{outcome="hit"} 0.000000`, `fugue_edge_dns_artifact_handler_lookups_total{outcome="miss"} 1.000000`, `fugue_edge_dns_artifact_handler_lookups_total{outcome="error"} 0.000000`} {
-		if !strings.Contains(metrics.String(), sample) {
-			t.Fatalf("expected metric sample %q, got:\n%s", sample, metrics.String())
-		}
-	}
+	testkit.ContainsAll(t, metrics.String(), `fugue_edge_dns_artifact_handler_lookups_total{outcome="hit"} 0.000000`, `fugue_edge_dns_artifact_handler_lookups_total{outcome="miss"} 1.000000`, `fugue_edge_dns_artifact_handler_lookups_total{outcome="error"} 0.000000`)
 }
 
 func TestEdgeDNSBundleRejectsInvalidSignedArtifact(t *testing.T) {
@@ -256,12 +244,8 @@ func TestEdgeDNSBundleRejectsInvalidImmutableFullRelease(t *testing.T) {
 		{name: "wrong channel", mutate: func(got *model.PlatformArtifactRelease) {
 			got.ReleaseChannel = model.PlatformArtifactReleaseChannelShadow
 		}},
-		{name: "missing pinned rollback", mutate: func(got *model.PlatformArtifactRelease) {
-			got.PinnedRollbackGeneration = ""
-		}},
-		{name: "unsupported verification state", mutate: func(got *model.PlatformArtifactRelease) {
-			got.VerificationState = "unknown"
-		}},
+		{name: "missing pinned rollback", mutate: func(got *model.PlatformArtifactRelease) { got.PinnedRollbackGeneration = "" }},
+		{name: "unsupported verification state", mutate: func(got *model.PlatformArtifactRelease) { got.VerificationState = "unknown" }},
 		{name: "bypassed invariant", mutate: func(got *model.PlatformArtifactRelease) {
 			got.BypassedInvariants = []string{"artifact.signature_valid"}
 		}},
@@ -346,25 +330,8 @@ func TestEdgeDNSArtifactPublisherProjectsMultipleNodesFromOneSnapshot(t *testing
 	}
 	var metrics strings.Builder
 	publisher.writeEdgeDNSArtifactMetrics(&metrics)
-	for _, sample := range []string{
-		`fugue_edge_dns_artifact_last_source_snapshots 1.000000`,
-		`fugue_edge_dns_artifact_last_node_projections 2.000000`,
-		`fugue_edge_dns_artifact_last_route_compilations 1.000000`,
-		`fugue_edge_dns_artifact_last_immutable_writes 2.000000`,
-		`fugue_edge_dns_artifact_last_shadow_active 2.000000`,
-		`fugue_edge_dns_artifact_last_verified_lkg 0.000000`,
-		`fugue_edge_dns_artifact_last_full_active 0.000000`,
-		`fugue_edge_dns_artifact_last_verification_deferred 0.000000`,
-	} {
-		if !strings.Contains(metrics.String(), sample) {
-			t.Fatalf("expected metric sample %q, got:\n%s", sample, metrics.String())
-		}
-	}
-	for _, retired := range []string{"legacy_derivations", "legacy_writes", "parity_mismatches"} {
-		if strings.Contains(metrics.String(), retired) {
-			t.Fatalf("retired publication metric %q remains:\n%s", retired, metrics.String())
-		}
-	}
+	testkit.ContainsAll(t, metrics.String(), `fugue_edge_dns_artifact_last_source_snapshots 1.000000`, `fugue_edge_dns_artifact_last_node_projections 2.000000`, `fugue_edge_dns_artifact_last_route_compilations 1.000000`, `fugue_edge_dns_artifact_last_immutable_writes 2.000000`, `fugue_edge_dns_artifact_last_shadow_active 2.000000`, `fugue_edge_dns_artifact_last_verified_lkg 0.000000`, `fugue_edge_dns_artifact_last_full_active 0.000000`, `fugue_edge_dns_artifact_last_verification_deferred 0.000000`)
+	testkit.NotContainsAny(t, metrics.String(), "legacy_derivations", "legacy_writes", "parity_mismatches")
 }
 
 func TestEdgeDNSArtifactPublisherRejectsInvalidBundleBeforeReplacingImmutableCurrent(t *testing.T) {
@@ -649,15 +616,11 @@ func TestEdgeDNSBundlePublishesDynamicHostedZoneInventory(t *testing.T) {
 		return bundle
 	}
 	first := fetchBundle()
-	if got, want := strings.Join(first.HostedZones, ","), "active.example,degraded.example,pending.example"; got != want {
-		t.Fatalf("unexpected publishable hosted zone inventory: got %q want %q", got, want)
-	}
+	testkit.Equal(t, strings.Join(first.HostedZones, ","), "active.example,degraded.example,pending.example")
 	putZone("later.example", model.HostedZoneStatusActive)
 	second := fetchBundle()
 	testkit.Requiref(t, first.Version != second.Version, "expected hosted zone inventory change to update bundle version %q", first.Version)
-	if got, want := strings.Join(second.HostedZones, ","), "active.example,degraded.example,later.example,pending.example"; got != want {
-		t.Fatalf("unexpected updated hosted zone inventory: got %q want %q", got, want)
-	}
+	testkit.Equal(t, strings.Join(second.HostedZones, ","), "active.example,degraded.example,later.example,pending.example")
 }
 
 func TestEdgeDNSBundlePublishesHostedFlattenedRecords(t *testing.T) {

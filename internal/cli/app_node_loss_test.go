@@ -39,7 +39,6 @@ func TestAppNodeLossSetRequiresExplicitPolicyAndDoesNotEnableHA(t *testing.T) {
 		base := []string{"--base-url", server.URL, "--token", "synthetic-token", "app", "node-loss", "set", "service"}
 		testkit.Require(t, runWithStreams(append(base, args...), &out, &stderr) != nil, "invalid or implicit policy accepted")
 	}
-	var out, stderr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "synthetic-token", "app", "node-loss", "set", "service", "--mode", "replace", "--toleration-seconds", "0", "--wait=false"}, &out, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "synthetic-token", "app", "node-loss", "set", "service", "--mode", "replace", "--toleration-seconds", "0", "--wait=false")
 	testkit.Require(t, patches == 1, "unexpected number of deployments", patches)
 }

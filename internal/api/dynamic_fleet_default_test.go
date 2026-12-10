@@ -142,9 +142,7 @@ func TestGlobalFleetDefaultUsesSharedRankButRequiresEachHostsReadiness(t *testin
 		if rule.Hostname == limited {
 			want = initial
 		}
-		if got := rule.PhysicalOrder.OrderedEdgeIDs[0]; got != want {
-			t.Errorf("%s on %s: got %s, want %s", rule.Hostname, rule.NodeID, got, want)
-		}
+		testkit.CheckEqual(t, rule.PhysicalOrder.OrderedEdgeIDs[0], want)
 	}
 	for _, fact := range p.RuntimeSnapshot.DNSSelections {
 		testkit.Checkf(t, !(fact.RankingVersion != model.DNSFleetDefaultRankingVersion || !fleetDefaultEvidenceAt(fact.ShadowReason).Equal(input.ranks["A"].historical.At)), "%s on %s did not use shared platform evidence", fact.Hostname, fact.NodeID)

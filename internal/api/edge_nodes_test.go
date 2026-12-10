@@ -105,9 +105,7 @@ func TestEdgeHeartbeatRouteSourceMetricsAreLowCardinality(t *testing.T) {
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	metrics := recorder.Body.String()
-	for _, want := range []string{`fugue_edge_route_source_heartbeats_total{source="edge_control"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="core_api"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="unknown"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="other"} 0.000000`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_edge_route_source_heartbeats_total{source="edge_control"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="core_api"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="unknown"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="other"} 0.000000`)
 }
 
 func TestEdgeAuthenticationMethodMetricsAreLowCardinality(t *testing.T) {
@@ -123,9 +121,7 @@ func TestEdgeAuthenticationMethodMetricsAreLowCardinality(t *testing.T) {
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	metrics := recorder.Body.String()
-	for _, want := range []string{`fugue_edge_authentications_total{method="scoped"} 1.000000`, `fugue_edge_authentications_total{method="legacy"} 1.000000`, `fugue_edge_authentications_total{method="denied"} 1.000000`} {
-		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
-	}
+	testkit.ContainsAll(t, metrics, `fugue_edge_authentications_total{method="scoped"} 1.000000`, `fugue_edge_authentications_total{method="legacy"} 1.000000`, `fugue_edge_authentications_total{method="denied"} 1.000000`)
 }
 
 func TestEdgeHeartbeatStoresPerformanceSamples(t *testing.T) {

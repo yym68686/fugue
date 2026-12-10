@@ -64,18 +64,14 @@ func TestInitialIdleAllowsUnusedConnectionAndSubsequentReuse(t *testing.T) {
 		// First wait is on a never-used connection; second is keep-alive.
 		time.Sleep(2 * testHeaderTimeout)
 		testkit.NoErr(t, testkit.Err(io.WriteString(conn, "POST / HTTP/1.1\r\nHost: fixture\r\nContent-Length: 7\r\n\r\npayload")))
-		if got := readIdleTestResponse(t, reader); got != conn.LocalAddr().String()+":payload" {
-			t.Fatalf("unexpected response %q", got)
-		}
+		testkit.Equal(t, readIdleTestResponse(t, reader), conn.LocalAddr().String()+":payload")
 	}
 	testkit.Requiref(t, posts.Load() == 2, "POSTs=%d, want exactly two distinct requests", posts.Load())
 }
 
 func TestInitialIdleStillBoundsEmptyConnections(t *testing.T) {
 	t.Parallel()
-	server := initialIdleTestServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		t.Error("empty connection invoked handler")
-	}))
+	server := initialIdleTestServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("empty connection invoked handler") }))
 	conn := idleTestDial(t, server)
 	started := time.Now()
 	_, err := conn.Read(make([]byte, 1))

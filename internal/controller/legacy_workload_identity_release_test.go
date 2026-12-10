@@ -41,9 +41,7 @@ func TestLegacyCanonicalIdentityRequiresExactOwnedRelease(t *testing.T) {
 			case "wrong template key":
 				live.Spec.Template.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = "unverified"
 			}
-			if got := svc.matchesLegacyCanonicalRelease(app, live, managed.Metadata.UID, key, managed.Spec.Scheduling); got != (scenario == "exact") {
-				t.Fatalf("legacy identity match=%t", got)
-			}
+			testkit.Equal(t, svc.matchesLegacyCanonicalRelease(app, live, managed.Metadata.UID, key, managed.Spec.Scheduling), (scenario == "exact"))
 			if _, exists := app.Spec.Env["FUGUE_TOKEN"]; exists {
 				t.Fatal("legacy token escaped into application state")
 			}

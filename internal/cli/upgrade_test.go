@@ -22,26 +22,17 @@ func TestRunVersionCheckLatestShowsAvailableRelease(t *testing.T) {
 	defer server.Close()
 	t.Setenv("FUGUE_RELEASE_API_URL", server.URL)
 	overrideCLIUserCacheDir(t, t.TempDir())
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"version", "--check-latest"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"version=v1.2.3", "commit=abc123", "built_at=2026-04-15T00:00:00Z", "latest_version=v1.2.4", "update_available=true"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected version output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "version", "--check-latest")
+	testkit.ContainsAll(t, out, "version=v1.2.3", "commit=abc123", "built_at=2026-04-15T00:00:00Z", "latest_version=v1.2.4", "update_available=true")
 }
 
 func TestRunRootVersionFlagShowsBuildInfo(t *testing.T) {
 	restore := overrideCLITestBuildInfo(t, "v1.2.3", "abc123", "2026-04-15T00:00:00Z")
 	defer restore()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"--version"}, &stdout, &stderr))
-	testkit.Equal(t, stderr.String(), "", "expected --version to keep stderr quiet, got")
-	out := stdout.String()
-	for _, want := range []string{"version=v1.2.3", "commit=abc123", "built_at=2026-04-15T00:00:00Z"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected --version output to contain %q, got %q", want, out)
-	}
+	stdoutStr, stderrStr := mustRunCLI(t, "--version")
+	testkit.Equal(t, stderrStr, "", "expected --version to keep stderr quiet, got")
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "version=v1.2.3", "commit=abc123", "built_at=2026-04-15T00:00:00Z")
 }
 
 func TestRunUpgradeCheckShowsFromAndToVersions(t *testing.T) {
@@ -51,13 +42,8 @@ func TestRunUpgradeCheckShowsFromAndToVersions(t *testing.T) {
 	defer server.Close()
 	t.Setenv("FUGUE_RELEASE_API_URL", server.URL)
 	overrideCLIUserCacheDir(t, t.TempDir())
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"upgrade", "--check"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"from_version=v1.2.3", "to_version=v1.2.4", "status=available"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected upgrade check output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "upgrade", "--check")
+	testkit.ContainsAll(t, out, "from_version=v1.2.3", "to_version=v1.2.4", "status=available")
 }
 
 func TestRunUpgradeCheckTreatsDevBuildAsUpgradeable(t *testing.T) {
@@ -67,13 +53,8 @@ func TestRunUpgradeCheckTreatsDevBuildAsUpgradeable(t *testing.T) {
 	defer server.Close()
 	t.Setenv("FUGUE_RELEASE_API_URL", server.URL)
 	overrideCLIUserCacheDir(t, t.TempDir())
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"upgrade", "--check"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"from_version=dev-deadbeef", "to_version=v1.2.4", "status=available"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected upgrade check output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "upgrade", "--check")
+	testkit.ContainsAll(t, out, "from_version=dev-deadbeef", "to_version=v1.2.4", "status=available")
 }
 
 func TestRunUpgradeReplacesCurrentBinary(t *testing.T) {
@@ -90,15 +71,11 @@ func TestRunUpgradeReplacesCurrentBinary(t *testing.T) {
 	restoreExecutable := overrideCLIExecutablePath(t, executablePath)
 	defer restoreExecutable()
 	resolvedExecutablePath := testkit.Must(resolveCLIExecutableDestination())(t)
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	mustNoErr(t, runWithStreams([]string{"upgrade"}, &stdout, &stderr))
+	stdoutStr, _ := mustRunCLI(t, "upgrade")
 	installed := testkit.Must(os.ReadFile(executablePath))(t)
 	testkit.Requiref(t, string(installed) == "new-binary", "expected upgraded executable contents, got %q", string(installed))
-	out := stdout.String()
-	for _, want := range []string{"from_version=v1.2.3", "to_version=v1.2.4", "status=upgraded", "binary_path=" + resolvedExecutablePath} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected upgrade output to contain %q, got %q", want, out)
-	}
+	out := stdoutStr
+	testkit.ContainsAll(t, out, "from_version=v1.2.3", "to_version=v1.2.4", "status=upgraded", "binary_path="+resolvedExecutablePath)
 }
 
 func TestMaybeWarnAboutCLIUpdatePrintsOncePerCacheWindow(t *testing.T) {
@@ -185,12 +162,8 @@ func overrideCLITestBuildInfo(t *testing.T, version, commit, builtAt string) fun
 func overrideCLIUserCacheDir(t *testing.T, cacheDir string) {
 	t.Helper()
 	previous := cliUserCacheDir
-	cliUserCacheDir = func() (string, error) {
-		return cacheDir, nil
-	}
-	t.Cleanup(func() {
-		cliUserCacheDir = previous
-	})
+	cliUserCacheDir = func() (string, error) { return cacheDir, nil }
+	t.Cleanup(func() { cliUserCacheDir = previous })
 }
 
 func overrideCLIPlatform(t *testing.T, goos, goarch string) func() {
@@ -208,10 +181,6 @@ func overrideCLIPlatform(t *testing.T, goos, goarch string) func() {
 func overrideCLIExecutablePath(t *testing.T, executablePath string) func() {
 	t.Helper()
 	previous := cliExecutablePath
-	cliExecutablePath = func() (string, error) {
-		return executablePath, nil
-	}
-	return func() {
-		cliExecutablePath = previous
-	}
+	cliExecutablePath = func() (string, error) { return executablePath, nil }
+	return func() { cliExecutablePath = previous }
 }

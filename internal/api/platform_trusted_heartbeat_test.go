@@ -82,11 +82,9 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 			},
 		},
 		{
-			name:  "scope",
-			nonce: "nonce-value-api-0004",
-			mutate: func(candidate *platformcontrol.PlatformConsumerHeartbeatEnvelope) {
-				candidate.ScopeKey = "other-scope"
-			},
+			name:   "scope",
+			nonce:  "nonce-value-api-0004",
+			mutate: func(candidate *platformcontrol.PlatformConsumerHeartbeatEnvelope) { candidate.ScopeKey = "other-scope" },
 		},
 	}
 	for index, test := range impersonationTests {

@@ -261,9 +261,7 @@ func TestFailedEdgeGroupTransitionSkipsMixedIdentityHealthCheck(t *testing.T) {
 	observed, healthErr, convergedErr := observeForwardResult(context.Background(), fake, release, TargetIdentity{Present: true, ImageRef: "ghcr.io/example/fugue-edge@sha256:" + strings.Repeat("b", 64), ConfigSHA: testSHA2}, []byte(`{"kind":"ComponentResourceSet"}`), applyErr)
 	testkit.Requiref(t, !(!errors.Is(healthErr, applyErr) || convergedErr != nil || observed.ResourceVersion != partial.ResourceVersion), "transition failure was not preserved: observed=%+v health=%v converged=%v", observed, healthErr, convergedErr)
 	testkit.Requiref(t, !(len(fake.healthTargets) != 0 || len(fake.converged) != 0), "mixed edge transition ran generic target checks: health=%d converged=%d", len(fake.healthTargets), len(fake.converged))
-	if detail := forwardFailureDetail(applyErr, errors.New("secondary health error"), errors.New("secondary convergence error")); detail != applyErr.Error() {
-		t.Fatalf("apply failure was masked in terminal detail: %q", detail)
-	}
+	testkit.Equal(t, forwardFailureDetail(applyErr, errors.New("secondary health error"), errors.New("secondary convergence error")), applyErr.Error())
 	testkit.Equal(t, forwardFailureClass(applyErr, healthErr, convergedErr, observed, TargetIdentity{}, release), "forward_apply", "transition apply failure was misclassified")
 }
 
@@ -827,9 +825,7 @@ func TestExecuteRollbackConvergenceIgnoresRendererEvidence(t *testing.T) {
 	testkit.Requiref(t, !(result.Status != "compensated" || result.Reason != "forward-unhealthy-lkg-restored" || fake.applies != 2), "healthy LKG rollback was not proven: result=%+v applies=%d", result, fake.applies)
 	testkit.Requiref(t, len(fake.converged) == 2, "unexpected convergence checks: %d", len(fake.converged))
 	rollbackWitness := string(fake.converged[1])
-	for _, annotation := range []string{"fugue.pro/production-config-sha", "fugue.pro/release-plan-digest", "fugue.pro/artifact-receipt-digest"} {
-		testkit.Requiref(t, !strings.Contains(rollbackWitness, annotation), "rollback witness retained renderer evidence %q: %s", annotation, rollbackWitness)
-	}
+	testkit.NotContainsAny(t, rollbackWitness, "fugue.pro/production-config-sha", "fugue.pro/release-plan-digest", "fugue.pro/artifact-receipt-digest")
 }
 
 func TestCombinedFailureDetailRetainsBothBoundedFailures(t *testing.T) {

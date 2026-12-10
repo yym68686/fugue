@@ -93,9 +93,7 @@ func TestDirectObservationChart(t *testing.T) {
 			mustNoErr(t, yaml.Unmarshal([]byte(object.Data["prometheus.yml"]), &config))
 		case "Deployment":
 			pod := object.Spec.Template.Spec
-			if object.Spec.Replicas != 1 || len(pod.Containers) != 1 || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
-				t.Fatalf("direct observation must be single-instance and independent of credentials for the API")
-			}
+			testkit.Requiref(t, !(object.Spec.Replicas != 1 || len(pod.Containers) != 1 || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken), "direct observation must be single-instance and independent of credentials for the API")
 			container := pod.Containers[0]
 			deployments[container.Name] = true
 			for _, v := range pod.Volumes {
@@ -154,14 +152,10 @@ func TestDirectObservationChart(t *testing.T) {
 		switch kind {
 		case "ClusterRole":
 			expected := []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"nodes/metrics"}, "resourceNames": []any{"test-etcd"}, "verbs": []any{"get"}}}
-			if !reflect.DeepEqual(expected, item["rules"]) {
-				t.Fatal("kubelet relay gets more than its own node's read-only metrics permission")
-			}
+			testkit.Require(t, reflect.DeepEqual(expected, item["rules"]), "kubelet relay gets more than its own node's read-only metrics permission")
 		case "ClusterRoleBinding":
 			expected := []any{map[string]any{"kind": "ServiceAccount", "name": "metrics-test-direct-observation-kubelet", "namespace": "test-observability"}}
-			if !reflect.DeepEqual(expected, item["subjects"]) {
-				t.Fatal("unexpected identity gets read access to kubelet metrics")
-			}
+			testkit.Require(t, reflect.DeepEqual(expected, item["subjects"]), "unexpected identity gets read access to kubelet metrics")
 		case "Deployment":
 			pod := item["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 			name := item["metadata"].(map[string]any)["name"].(string)

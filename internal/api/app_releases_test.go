@@ -153,18 +153,14 @@ func TestAppReleaseGateMetricsUseReleaseID(t *testing.T) {
 	var gateResponse appReleaseGateResponse
 	mustDecodeJSON(t, gateRecorder, &gateResponse)
 	testkit.Requiref(t, gateResponse.Gate.Status == model.AppReleaseGateStatusPass, "expected gate pass, got %+v", gateResponse.Gate)
-	for _, want := range []string{"FROM request_facts", "app_id = '" + app.ID + "'", "JSONExtractString(summary_json, 'release_id') = '" + releaseResponse.Release.ID + "'", "quantileTDigestIf(0.99)(toFloat64(duration_ms), NOT (JSONExtractBool(summary_json, 'sse') OR JSONExtractBool(summary_json, 'stream') OR JSONExtractBool(summary_json, 'streaming'))) AS p99_duration_ms", "FORMAT JSONEachRow"} {
-		testkit.Requiref(t, strings.Contains(clickHouseQuery, want), "expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
-	}
+	testkit.ContainsAll(t, clickHouseQuery, "FROM request_facts", "app_id = '"+app.ID+"'", "JSONExtractString(summary_json, 'release_id') = '"+releaseResponse.Release.ID+"'", "quantileTDigestIf(0.99)(toFloat64(duration_ms), NOT (JSONExtractBool(summary_json, 'sse') OR JSONExtractBool(summary_json, 'stream') OR JSONExtractBool(summary_json, 'streaming'))) AS p99_duration_ms", "FORMAT JSONEachRow")
 	testkit.Requiref(t, !strings.Contains(clickHouseQuery, "JSONExtractString(summary_json, 'release_role')"), "expected release gate query to avoid role-only filtering, got %q", clickHouseQuery)
 }
 
 func TestAppReleaseGateFailsDefaultWhenCandidateHasNoObservedRequests(t *testing.T) {
 	t.Parallel()
 	_, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
-	candidateUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
+	candidateUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
 	t.Cleanup(candidateUpstream.Close)
 	clickHouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"request_count":0,"error_5xx_count":0,"edge_upstream_error_count":0,"p95_ttfb_ms":0,"p99_duration_ms":0}` + "\n"))

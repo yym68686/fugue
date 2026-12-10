@@ -93,9 +93,7 @@ func (v changingDNSChildJSON) MarshalJSON() ([]byte, error) {
 
 func TestDNSChildValidationFieldsKeepEncoderMutationErrors(t *testing.T) {
 	content := map[string]any{"padding": strings.Repeat("x", 64<<10)}
-	content["custom"] = changingDNSChildJSON{change: func() {
-		content["custom"] = math.Inf(1)
-	}}
+	content["custom"] = changingDNSChildJSON{change: func() { content["custom"] = math.Inf(1) }}
 	_, full, native, err := dnsValidationContentDigest(content)
 	testkit.Requiref(t, !(err != nil || native), "custom first encoder qualification: %v native=%t", err, native)
 	_, want := json.Marshal(content)

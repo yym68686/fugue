@@ -55,9 +55,7 @@ func TestManualSyncResolverErrorRecordsDecisionAndPreservesError(t *testing.T) {
 	app := model.App{ID: "app", TenantID: "tenant"}
 	principal := model.Principal{TenantID: app.TenantID}
 	repository := &manualFixture{tracking: model.AppImageTracking{ID: "tracking", TenantID: app.TenantID, AppID: app.ID, Enabled: true, ImageRef: "example.invalid/app:stable"}}
-	service := NewManual(repository, nil, nil, func(context.Context, string) (string, error) {
-		return "", errors.New("registry unavailable")
-	}, nil, nil, nil)
+	service := NewManual(repository, nil, nil, func(context.Context, string) (string, error) { return "", errors.New("registry unavailable") }, nil, nil, nil)
 	_, err := service.Sync(context.Background(), principal, app, SyncRequest{DeliveryID: " delivery "})
 	var resolveErr *ResolverError
 	testkit.Requiref(t, !(!errors.As(err, &resolveErr) || resolveErr.Error() != "registry unavailable"), "resolver error: %v", err)

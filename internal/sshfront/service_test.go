@@ -31,9 +31,7 @@ func TestStreamEndClassOmitsRawTransportErrors(t *testing.T) {
 		{&net.OpError{Op: "read", Err: syscall.ECONNRESET}, "read_reset"},
 		{&net.OpError{Op: "write", Err: errors.New("private connection detail")}, "write_error"},
 	} {
-		if got := streamEndClass(tt.err); got != tt.want {
-			t.Errorf("got %q, want %q", got, tt.want)
-		}
+		testkit.CheckEqual(t, streamEndClass(tt.err), tt.want)
 	}
 }
 

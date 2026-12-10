@@ -20,9 +20,7 @@ func TestPassiveFrontExplorationHold(t *testing.T) {
 		{&frontnetwork.PassiveStats{RecentForwardOK: 7, RecentForwardError: 3}, true},
 		{&frontnetwork.PassiveStats{RecentForwardOK: 30, RecentForwardError: 9}, true},
 	} {
-		if got := ExplorationHold(test.stats); got != test.want {
-			t.Fatalf("incorrect exploration brake for %+v: %v", test.stats, got)
-		}
+		testkit.Equal(t, ExplorationHold(test.stats), test.want)
 	}
 }
 

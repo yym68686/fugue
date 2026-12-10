@@ -34,9 +34,7 @@ func TestHistoricalPhysicalOrderPublishesOverUDPAndRecovers(t *testing.T) {
 
 func TestLastValidPhysicalOrderPublishesOverUDPAndTCPWithoutAgeCutoff(t *testing.T) {
 	for _, network := range []string{"udp", "tcp"} {
-		t.Run(network, func(t *testing.T) {
-			testHistoricalPhysicalOrderPublishesOverUDPAndRecovers(t, "last_valid", network)
-		})
+		t.Run(network, func(t *testing.T) { testHistoricalPhysicalOrderPublishesOverUDPAndRecovers(t, "last_valid", network) })
 	}
 }
 

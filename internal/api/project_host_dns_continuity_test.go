@@ -119,9 +119,7 @@ func TestProjectHostDNSContinuityRequiresAllLiveConsumers(t *testing.T) {
 			case "missing":
 				status.Assessments = status.Assessments[:1]
 			}
-			if ready := projectHostConsumersReady(status, platformconfig.DNSManagedHostContinuityCapabilityV1); ready != (name == "both_ready" || name == "legacy_continuity") {
-				t.Fatalf("ready=%t for %s", ready, name)
-			}
+			testkit.Equal(t, projectHostConsumersReady(status, platformconfig.DNSManagedHostContinuityCapabilityV1), (name == "both_ready" || name == "legacy_continuity"))
 			testkit.Require(t, !projectHostConsumersReady(status, platformconfig.DNSHostedPathTransitionCapabilityV1), "standby or legacy continuity was mistaken for global path-transition support")
 			if name == "both_ready" {
 				fact.CompatibilityCapabilities = append(fact.CompatibilityCapabilities, platformconfig.DNSHostedPathTransitionCapabilityV1)
@@ -129,9 +127,7 @@ func TestProjectHostDNSContinuityRequiresAllLiveConsumers(t *testing.T) {
 			}
 			testkit.Require(t, !projectHostConsumersReady(status, platformcontrol.SharedCustomHostTLSCapabilityV1), "DNS continuity cannot substitute for the Worker TLS capability")
 			fact.CompatibilityCapabilities = append(fact.CompatibilityCapabilities, platformcontrol.SharedCustomHostTLSCapabilityV1)
-			if ready := projectHostConsumersReady(status, platformcontrol.SharedCustomHostTLSCapabilityV1); ready != (name == "both_ready" || name == "legacy_continuity") {
-				t.Fatalf("worker ready=%t for %s", ready, name)
-			}
+			testkit.Equal(t, projectHostConsumersReady(status, platformcontrol.SharedCustomHostTLSCapabilityV1), (name == "both_ready" || name == "legacy_continuity"))
 		})
 	}
 }

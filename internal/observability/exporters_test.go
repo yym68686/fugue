@@ -41,12 +41,8 @@ func TestPrometheusRemoteWriteExporterPushesMetricEventsWithAllowedLabels(t *tes
 	}))
 	decoded := testkit.Must(snappy.Decode(nil, compressed))(t)
 	text := string(decoded)
-	for _, want := range []string{"fugue_telemetry_scrape_samples", "tenant_123", "project_123", "app_123", "runtime_123", "runtime", "2xx"} {
-		testkit.Requiref(t, strings.Contains(text, want), "remote write payload missing %q in %q", want, text)
-	}
-	for _, denied := range []string{"trace-high-cardinality", "user-secret"} {
-		testkit.Requiref(t, !strings.Contains(text, denied), "remote write payload retained denied label %q in %q", denied, text)
-	}
+	testkit.ContainsAll(t, text, "fugue_telemetry_scrape_samples", "tenant_123", "project_123", "app_123", "runtime_123", "runtime", "2xx")
+	testkit.NotContainsAny(t, text, "trace-high-cardinality", "user-secret")
 }
 
 func TestPrometheusRemoteWriteExporterDropsDuplicateAndOutOfOrderSamples(t *testing.T) {
@@ -147,26 +143,7 @@ func TestClickHouseExporterRoutesStructuredEvents(t *testing.T) {
 	}))
 	testkit.Requiref(t, len(inserts) == 3, "expected three ClickHouse inserts, got %+v", inserts)
 	joined := inserts[0].table + "\n" + inserts[1].table + "\n" + inserts[2].table + "\n" + inserts[0].body + inserts[1].body + inserts[2].body
-	for _, want := range []string{
-		"INSERT INTO fugue_observability.request_facts FORMAT JSONEachRow",
-		"INSERT INTO fugue_observability.request_spans FORMAT JSONEachRow",
-		"INSERT INTO fugue_observability.app_events FORMAT JSONEachRow",
-		`"duration_ms":42`,
-		`"path_template":"/v1/tasks"`,
-		`\"category\":\"demo\"`,
-		`\"model\":\"gpt-5.5\"`,
-		`\"provider\":\"primary\"`,
-		`\"role\":\"reader\"`,
-		`"stage_ms":17`,
-		`"event_type":"deploy_event"`,
-		`"event_type":"edge_request_body_buffer_slow"`,
-		`"event_type":"edge_front_tcp_connection"`,
-		`\"edge_request_id\":\"edge_req_123\"`,
-		`\"downstream_remote\":\"203.0.113.10:45678\"`,
-		`"attributes_json":"{\"phase\":\"rollout\"}"`,
-	} {
-		testkit.Requiref(t, strings.Contains(joined, want), "ClickHouse export missing %q in:\n%s", want, joined)
-	}
+	testkit.ContainsAll(t, joined, "INSERT INTO fugue_observability.request_facts FORMAT JSONEachRow", "INSERT INTO fugue_observability.request_spans FORMAT JSONEachRow", "INSERT INTO fugue_observability.app_events FORMAT JSONEachRow", `"duration_ms":42`, `"path_template":"/v1/tasks"`, `\"category\":\"demo\"`, `\"model\":\"gpt-5.5\"`, `\"provider\":\"primary\"`, `\"role\":\"reader\"`, `"stage_ms":17`, `"event_type":"deploy_event"`, `"event_type":"edge_request_body_buffer_slow"`, `"event_type":"edge_front_tcp_connection"`, `\"edge_request_id\":\"edge_req_123\"`, `\"downstream_remote\":\"203.0.113.10:45678\"`, `"attributes_json":"{\"phase\":\"rollout\"}"`)
 }
 
 func TestClickHouseExporterPersistsRouteDecisionAndCorrelationMaterial(t *testing.T) {
@@ -189,13 +166,7 @@ func TestClickHouseExporterPersistsRouteDecisionAndCorrelationMaterial(t *testin
 	mustNoErr(t, exporter.Export(context.Background(), []Event{decision, request}))
 	testkit.Requiref(t, len(inserts) == 2, "expected decision and request inserts, got %+v", inserts)
 	joined := inserts[0].table + inserts[0].body + inserts[1].table + inserts[1].body
-	for _, want := range []string{
-		"fugue_observability.edge_route_decisions", `"decision_id":"decision_123"`, `"correlation_key":"[\"decision_123\",\"bundle_123\",\"route_123\"]"`,
-		`\"durable_revision_digest\":\"sha256:abc\"`, `\"managed_image_digest\":\"sha256:def\"`, `\"deployment_image_digest\":\"sha256:ghi\"`,
-		"fugue_observability.request_facts", `"route_generation":"route_123"`, `"status_reason":"runtime invariant violation: image_missing"`,
-	} {
-		testkit.Requiref(t, strings.Contains(joined, want), "persisted evidence missing %q in %s", want, joined)
-	}
+	testkit.ContainsAll(t, joined, "fugue_observability.edge_route_decisions", `"decision_id":"decision_123"`, `"correlation_key":"[\"decision_123\",\"bundle_123\",\"route_123\"]"`, `\"durable_revision_digest\":\"sha256:abc\"`, `\"managed_image_digest\":\"sha256:def\"`, `\"deployment_image_digest\":\"sha256:ghi\"`, "fugue_observability.request_facts", `"route_generation":"route_123"`, `"status_reason":"runtime invariant violation: image_missing"`)
 }
 
 func TestClickHouseExporterPersistsMissingDecisionLinkAlertIdempotencyKey(t *testing.T) {
@@ -213,9 +184,7 @@ func TestClickHouseExporterPersistsMissingDecisionLinkAlertIdempotencyKey(t *tes
 		"request_id": "req_123", "edge_id": "edge_de", "decision_id": "decision_123", "bundle_version": "bundle_123", "route_generation": "route_123",
 		"correlation_key": `["decision_123","bundle_123","route_123"]`, "reason": "decision material absent after grace period",
 	}}}))
-	for _, want := range []string{`"request_id":"req_123"`, `"correlation_key":"[\"decision_123\",\"bundle_123\",\"route_123\"]"`} {
-		testkit.Requiref(t, strings.Contains(body, want), "missing-link row missing %q: %s", want, body)
-	}
+	testkit.ContainsAll(t, body, `"request_id":"req_123"`, `"correlation_key":"[\"decision_123\",\"bundle_123\",\"route_123\"]"`)
 }
 
 func TestParseClickHouseTargetSupportsClickHouseScheme(t *testing.T) {
@@ -244,9 +213,7 @@ func TestClickHouseExporterReroutesIncompleteRequestFact(t *testing.T) {
 	testkit.NoErr(t, exporter.Export(context.Background(), []Event{{Timestamp: time.Unix(200, 0).UTC(), Kind: EventKindLog, Message: "request summary missing core fields", Attributes: map[string]string{"event_type": "request_summary", "request_id": "request_missing_fields"}}}))
 	testkit.Requiref(t, len(inserts) == 1, "expected one ClickHouse insert, got %+v", inserts)
 	testkit.Requiref(t, strings.Contains(inserts[0].table, ".app_events "), "expected incomplete request fact to be routed to app_events, got %s", inserts[0].table)
-	for _, want := range []string{`"event_type":"request_fact_incomplete"`, `"severity":"warning"`, `\"missing_fields\":\"app_id,path,status_code\"`, `\"original_event_type\":\"request_summary\"`} {
-		testkit.Requiref(t, strings.Contains(inserts[0].body, want), "incomplete request fact export missing %q in:\n%s", want, inserts[0].body)
-	}
+	testkit.ContainsAll(t, inserts[0].body, `"event_type":"request_fact_incomplete"`, `"severity":"warning"`, `\"missing_fields\":\"app_id,path,status_code\"`, `\"original_event_type\":\"request_summary\"`)
 }
 
 func TestClickHouseExporterQueriesJSONEachRow(t *testing.T) {

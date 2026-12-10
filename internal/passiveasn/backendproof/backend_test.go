@@ -40,12 +40,8 @@ func TestFrontEvidenceRejectsAnEntireInvalidBatch(t *testing.T) {
 		name, want string
 		change     func(*frontnetwork.PassiveBatch, *edgequality.PassiveFrontIdentity)
 	}{
-		{"unverified backend", "batch_identity", func(_ *frontnetwork.PassiveBatch, id *edgequality.PassiveFrontIdentity) {
-			id.Backend.PodUID = ""
-		}},
-		{"wrong edge group", "batch_identity", func(b *frontnetwork.PassiveBatch, _ *edgequality.PassiveFrontIdentity) {
-			b.GroupID = "group-b"
-		}},
+		{"unverified backend", "batch_identity", func(_ *frontnetwork.PassiveBatch, id *edgequality.PassiveFrontIdentity) { id.Backend.PodUID = "" }},
+		{"wrong edge group", "batch_identity", func(b *frontnetwork.PassiveBatch, _ *edgequality.PassiveFrontIdentity) { b.GroupID = "group-b" }},
 		{"duplicate connection", "batch_sample", func(b *frontnetwork.PassiveBatch, _ *edgequality.PassiveFrontIdentity) {
 			b.Samples = append(b.Samples, b.Samples[0])
 		}},

@@ -20,9 +20,7 @@ func platformSequenceTestDB(t *testing.T) *sql.DB {
 	schema := model.NewID("sequence_test")
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
 	testkit.NoErr(t, testkit.Err(base.db.Exec("CREATE SCHEMA "+quoted)))
-	t.Cleanup(func() {
-		testkit.CheckNoErr(t, testkit.Err(base.db.Exec("DROP SCHEMA "+quoted+" CASCADE")))
-	})
+	t.Cleanup(func() { testkit.CheckNoErr(t, testkit.Err(base.db.Exec("DROP SCHEMA "+quoted+" CASCADE"))) })
 	db := testkit.Must(sql.Open("pgx", postgresIntegrationURLWithSearchPath(t, base.databaseURL, schema)))(t)
 	db.SetMaxOpenConns(8)
 	t.Cleanup(func() { _ = db.Close() })

@@ -87,9 +87,7 @@ func testDNSPublicationAdmissionRefusesLongContention(t *testing.T, s *Store, pa
 	// a new proof instead of continuing the old transaction or retrying itself.
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("publication bypassed the held scope")
-		}
+		testkit.Require(t, err != nil, "publication bypassed the held scope")
 	case <-time.After(2 * time.Second):
 		t.Fatal("publication exceeded bounded admission lock wait")
 	}

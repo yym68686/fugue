@@ -74,12 +74,8 @@ func TestGitHubBuilderChecksOutPinnedTreeAfterBranchAdvances(t *testing.T) {
 	} else if !strings.Contains(output, "Fugue checked out pinned Git commit "+pinned) {
 		t.Fatalf("missing exact checkout evidence: %s", output)
 	}
-	if got := git("-C", builder, "rev-parse", "HEAD"); got != pinned {
-		t.Fatalf("built %s instead of %s", got, pinned)
-	}
-	if got := git("-C", filepath.Join(builder, "dep"), "rev-parse", "HEAD"); got != depCommit {
-		t.Fatalf("used submodule %s instead of %s", got, depCommit)
-	}
+	testkit.Equal(t, git("-C", builder, "rev-parse", "HEAD"), pinned)
+	testkit.Equal(t, git("-C", filepath.Join(builder, "dep"), "rev-parse", "HEAD"), depCommit)
 	checkFile(filepath.Join(builder, "input.txt"), "pinned source")
 	checkFile(filepath.Join(builder, "dep", "input.txt"), "pinned dependency")
 	missingDir := filepath.Join(root, "missing")

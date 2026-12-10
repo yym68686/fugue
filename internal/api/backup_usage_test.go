@@ -442,11 +442,7 @@ func TestBackupUsageEndpointAndMetricsExposeCompletePhysicalInventory(t *testing
 	metrics := httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	for _, want := range []string{"fugue_backup_physical_bytes 117.000000", "fugue_backup_physical_objects 2.000000", `fugue_backup_reconciliation_status{status="complete"} 1.000000`, "fugue_backup_lingering_deleted_objects 0.000000", "fugue_backup_size_mismatches 0.000000", "fugue_backup_unresolved_backends 0.000000", "fugue_backup_reconciliation_drift 0.000000"} {
-		if !strings.Contains(metrics.Body.String(), want) {
-			t.Fatalf("metrics missing %q:\n%s", want, metrics.Body.String())
-		}
-	}
+	testkit.ContainsAll(t, metrics.Body.String(), "fugue_backup_physical_bytes 117.000000", "fugue_backup_physical_objects 2.000000", `fugue_backup_reconciliation_status{status="complete"} 1.000000`, "fugue_backup_lingering_deleted_objects 0.000000", "fugue_backup_size_mismatches 0.000000", "fugue_backup_unresolved_backends 0.000000", "fugue_backup_reconciliation_drift 0.000000")
 	if fake.calls() != 1 {
 		t.Fatalf("usage response and metrics should share one reconciliation cache load, got %d LIST calls", fake.calls())
 	}

@@ -127,9 +127,7 @@ func TestBackingServiceLifecycleBusyConflictsReturnDirectionSpecificMessages(t *
 			}
 			mustDecodeJSON(t, recorder, &response)
 			testkit.Requiref(t, response.Error == testCase.wantMessage, "error = %q, want %q", response.Error, testCase.wantMessage)
-			if got := lifecycleStoreErrorResult(testCase.err); got != testCase.wantAudit {
-				t.Fatalf("audit result = %q, want %q", got, testCase.wantAudit)
-			}
+			testkit.Equal(t, lifecycleStoreErrorResult(testCase.err), testCase.wantAudit)
 		})
 	}
 }
@@ -177,10 +175,8 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 			},
 		},
 		{
-			name: "missing dump",
-			build: func(writer *multipart.Writer) {
-				writeAppDatabaseImportRequestPart(t, writer, `{}`)
-			},
+			name:  "missing dump",
+			build: func(writer *multipart.Writer) { writeAppDatabaseImportRequestPart(t, writer, `{}`) },
 		},
 		{
 			name: "duplicate dump",

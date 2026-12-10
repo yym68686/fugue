@@ -50,9 +50,7 @@ func TestReleaseSetPostgresCommitWitness(t *testing.T) {
 	testkit.Require(t, !(err != nil || !found || active.ID != r.ID), "observed commit does not bind the visible lane", err)
 	_, replay, _, _, err := s.ReleasePlatformArtifact(f.parent.ID, req, testPlatformPrincipal())
 	testkit.Require(t, !(err != nil || replay.ID != r.ID), "idempotent release did not return original publication", err)
-	if retained := check(replay, returned); retained != original {
-		t.Fatal("replay changed original commit witness", retained)
-	}
+	testkit.Equal(t, check(replay, returned), original)
 }
 
 func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {

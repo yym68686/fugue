@@ -24,9 +24,7 @@ func TestDataGCIdentityRequiresUnchangedETagForTimestampPrecision(t *testing.T) 
 		{"changed timestamp", dataObjectInfo{Size: 13, ETag: listed.ETag, LastModified: stamp.Add(time.Second).Truncate(time.Second)}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := DataGCObjectIdentityMatches(listed, tc.current); got != tc.matches {
-				t.Fatalf("identity matches=%v want %v", got, tc.matches)
-			}
+			testkit.Equal(t, DataGCObjectIdentityMatches(listed, tc.current), tc.matches)
 		})
 	}
 	listed.ETag = ""

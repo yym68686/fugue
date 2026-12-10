@@ -28,21 +28,13 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 	testkit.Requiref(t, response.App.Source.Type == model.AppSourceTypeDockerImage, "expected source type %q, got %q", model.AppSourceTypeDockerImage, response.App.Source.Type)
 	testkit.Requiref(t, response.App.Source.ImageRef == "ghcr.io/example/demo:1.2.3", "expected image_ref to be preserved, got %q", response.App.Source.ImageRef)
 	app := testkit.Must(s.GetApp(response.App.ID))(t)
-	if got := app.Spec.Env["OPENAI_API_KEY"]; got != "sk-demo" {
-		t.Fatalf("expected app env OPENAI_API_KEY=sk-demo, got %q", got)
-	}
-	if got := app.Spec.Env["APP_ENV"]; got != "production" {
-		t.Fatalf("expected app env APP_ENV=production, got %q", got)
-	}
+	testkit.Equal(t, app.Spec.Env["OPENAI_API_KEY"], "sk-demo")
+	testkit.Equal(t, app.Spec.Env["APP_ENV"], "production")
 	testkit.Requiref(t, !(len(app.Spec.Ports) != 1 || app.Spec.Ports[0] != 9090), "expected requested service port 9090, got %v", app.Spec.Ports)
 	testkit.Requiref(t, !(len(app.Spec.Command) != 3 || app.Spec.Command[0] != "sh" || app.Spec.Command[1] != "-lc" || app.Spec.Command[2] != startupCommand), "expected app command to wrap startup command, got %#v", app.Spec.Command)
 	testkit.Requiref(t, !(app.Spec.PersistentStorage == nil || len(app.Spec.PersistentStorage.Mounts) != 2), "expected app persistent storage mounts, got %+v", app.Spec.PersistentStorage)
-	if got := app.Spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
-		t.Fatalf("expected default persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
-	}
-	if got := app.Spec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
-		t.Fatalf("expected default persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
-	}
+	testkit.Equal(t, app.Spec.PersistentStorage.Mode, model.AppPersistentStorageModeMovableRWO)
+	testkit.Equal(t, app.Spec.PersistentStorage.StorageClassName, defaultImportedMovableRWOStorageClassName)
 	testkit.Equal(t, app.Spec.PersistentStorage.Mounts[0].Mode, 0o755, "expected directory mount mode 0755, got")
 	testkit.Equal(t, app.Spec.PersistentStorage.Mounts[1].Mode, 0o644, "expected file mount mode 0644, got")
 	testkit.Equal(t, app.Spec.PersistentStorage.Mounts[1].SeedContent, "{\"demo\":true}", "expected persistent storage seed content, got")
@@ -51,20 +43,12 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeDockerImage, "expected desired source type %q, got %q", model.AppSourceTypeDockerImage, op.DesiredSource.Type)
 	testkit.Requiref(t, op.DesiredSource.ImageRef == "ghcr.io/example/demo:1.2.3", "expected queued image_ref to match request, got %q", op.DesiredSource.ImageRef)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
-	if got := op.DesiredSpec.Env["OPENAI_API_KEY"]; got != "sk-demo" {
-		t.Fatalf("expected desired spec env OPENAI_API_KEY=sk-demo, got %q", got)
-	}
-	if got := op.DesiredSpec.Env["APP_ENV"]; got != "production" {
-		t.Fatalf("expected desired spec env APP_ENV=production, got %q", got)
-	}
+	testkit.Equal(t, op.DesiredSpec.Env["OPENAI_API_KEY"], "sk-demo")
+	testkit.Equal(t, op.DesiredSpec.Env["APP_ENV"], "production")
 	testkit.Requiref(t, !(len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand), "expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
 	testkit.Requiref(t, !(op.DesiredSpec.PersistentStorage == nil || len(op.DesiredSpec.PersistentStorage.Mounts) != 2), "expected desired spec persistent storage mounts, got %+v", op.DesiredSpec.PersistentStorage)
-	if got := op.DesiredSpec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
-		t.Fatalf("expected desired default persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
-	}
-	if got := op.DesiredSpec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
-		t.Fatalf("expected desired default persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
-	}
+	testkit.Equal(t, op.DesiredSpec.PersistentStorage.Mode, model.AppPersistentStorageModeMovableRWO)
+	testkit.Equal(t, op.DesiredSpec.PersistentStorage.StorageClassName, defaultImportedMovableRWOStorageClassName)
 }
 
 func TestImportImageBackgroundModeSkipsRouteAndServicePort(t *testing.T) {

@@ -39,9 +39,7 @@ func TestPutAppDomainVerifiesWithCNAMEOnly(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &putResponse)
 	testkit.Require(t, !putResponse.AlreadyCurrent, "expected new app domain to be created")
-	if got := putResponse.Domain.RouteTarget; got != expectedTarget {
-		t.Fatalf("expected route target %q, got %q", expectedTarget, got)
-	}
+	testkit.Equal(t, putResponse.Domain.RouteTarget, expectedTarget)
 	testkit.Requiref(t, !(putResponse.Domain.VerificationTXTName != "" || putResponse.Domain.VerificationTXTValue != ""), "expected CNAME-only verification, got %+v", putResponse.Domain)
 	testkit.Requiref(t, putResponse.Domain.Status == model.AppDomainStatusVerified, "expected verified domain status, got %+v", putResponse.Domain)
 	testkit.Requiref(t, putResponse.Domain.TLSStatus == model.AppDomainTLSStatusPending, "expected pending TLS status after verification, got %+v", putResponse.Domain)
@@ -170,9 +168,7 @@ func TestPutAppDomainVerifiesWithFlattenedTargetIPs(t *testing.T) {
 		Domain model.AppDomain `json:"domain"`
 	}
 	mustDecodeJSON(t, recorder, &putResponse)
-	if got := putResponse.Domain.RouteTarget; got != expectedTarget {
-		t.Fatalf("expected route target %q, got %q", expectedTarget, got)
-	}
+	testkit.Equal(t, putResponse.Domain.RouteTarget, expectedTarget)
 	testkit.Requiref(t, putResponse.Domain.Status == model.AppDomainStatusVerified, "expected verified domain status, got %+v", putResponse.Domain)
 	testkit.Requiref(t, putResponse.Domain.TLSStatus == model.AppDomainTLSStatusPending, "expected pending TLS status after verification, got %+v", putResponse.Domain)
 }
@@ -201,9 +197,7 @@ func TestCustomDomainTargetStaysStableWhenAppRouteChanges(t *testing.T) {
 	s, server, apiKey, _, app, resolver := setupAppDomainTestServer(t)
 	expectedTarget := server.primaryCustomDomainTarget(app)
 	updatedApp := testkit.Must(s.UpdateAppRoute(app.ID, model.AppRoute{Hostname: "renamed.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://renamed.apps.example.com", ServicePort: 8080}))(t)
-	if got := server.primaryCustomDomainTarget(updatedApp); got != expectedTarget {
-		t.Fatalf("expected stable target %q after route change, got %q", expectedTarget, got)
-	}
+	testkit.Equal(t, server.primaryCustomDomainTarget(updatedApp), expectedTarget)
 	resolver.cname["www.example.com"] = expectedTarget + "."
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+updatedApp.ID+"/domains", apiKey, map[string]any{"hostname": "www.example.com"})
 	mustStatus(t, recorder, http.StatusOK)
@@ -211,9 +205,7 @@ func TestCustomDomainTargetStaysStableWhenAppRouteChanges(t *testing.T) {
 		Domain model.AppDomain `json:"domain"`
 	}
 	mustDecodeJSON(t, recorder, &putResponse)
-	if got := putResponse.Domain.RouteTarget; got != expectedTarget {
-		t.Fatalf("expected stable route target %q, got %q", expectedTarget, got)
-	}
+	testkit.Equal(t, putResponse.Domain.RouteTarget, expectedTarget)
 }
 
 func TestEdgeTLSAskAutoVerifiesPendingDomain(t *testing.T) {
@@ -339,9 +331,7 @@ func TestPutAppDomainAllowsPlatformAdminToClaimPlatformRoot(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &putResponse)
 	testkit.Equal(t, putResponse.Domain.Hostname, "fugue.pro", "expected hostname")
-	if got := putResponse.Domain.RouteTarget; got != expectedTarget {
-		t.Fatalf("expected route target %q, got %q", expectedTarget, got)
-	}
+	testkit.Equal(t, putResponse.Domain.RouteTarget, expectedTarget)
 	testkit.Requiref(t, putResponse.Domain.Status == model.AppDomainStatusVerified, "expected verified domain status, got %+v", putResponse.Domain)
 }
 
@@ -521,9 +511,7 @@ func TestPrimaryCustomDomainTargetDefaultsToDNSNamespace(t *testing.T) {
 	_, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	expectedLabel := stableCustomDomainTargetLabel(app)
 	expectedTarget := expectedLabel + ".dns.fugue.pro"
-	if got := server.primaryCustomDomainTarget(app); got != expectedTarget {
-		t.Fatalf("expected primary custom-domain target %q, got %q", expectedTarget, got)
-	}
+	testkit.Equal(t, server.primaryCustomDomainTarget(app), expectedTarget)
 }
 
 func generateTestTLSCertificateBundle(t *testing.T, hostname string) (string, string, string) {

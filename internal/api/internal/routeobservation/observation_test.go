@@ -61,7 +61,5 @@ func TestMetricsContractKeepsOnlyExistingSeries(t *testing.T) {
 		}
 	}
 	want := strings.Join([]string{`fugue_traffic_publication_timeouts_total 1.000000`, `fugue_edge_route_source_heartbeats_total{source="edge_control"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="core_api"} 3.000000`, `fugue_edge_route_source_heartbeats_total{source="unknown"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="other"} 1.000000`, `fugue_edge_route_inventory_legacy_fallback_total{reason="fencing_not_ready"} 1.000000`, `fugue_edge_route_inventory_legacy_fallback_total{reason="active_inventory_empty"} 1.000000`}, "\n")
-	if got := strings.Join(samples, "\n"); got != want {
-		t.Fatalf("metrics contract changed:\nwant:\n%s\ngot:\n%s", want, got)
-	}
+	testkit.Equal(t, strings.Join(samples, "\n"), want)
 }

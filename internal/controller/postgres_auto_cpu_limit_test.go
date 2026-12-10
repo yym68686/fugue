@@ -24,9 +24,7 @@ func TestManagedPostgresCPULimitPressure(t *testing.T) {
 		{"max 100000 1000 800 1030 827", false},
 		{"10000 100000 1000 800 1030", false},
 	} {
-		if got := managedPostgresCPUWindowThrottled(tc.input, 100); got != tc.ok {
-			t.Errorf("%q: throttled=%t, want %t", tc.input, got, tc.ok)
-		}
+		testkit.CheckEqual(t, managedPostgresCPUWindowThrottled(tc.input, 100), tc.ok)
 	}
 }
 
@@ -50,9 +48,7 @@ func TestManagedPostgresCPULimitUsageFreshAndSustained(t *testing.T) {
 		{[]model.ResourceUsageSample{at(1, 100), at(6, 89), at(11, 100)}, false},
 		{[]model.ResourceUsageSample{at(-1, 100), at(5, 100)}, false},
 	} {
-		if got := managedPostgresCPURecentlySaturated(tc.samples, now, 100); got != tc.ok {
-			t.Errorf("samples=%+v: saturated=%t, want %t", tc.samples, got, tc.ok)
-		}
+		testkit.CheckEqual(t, managedPostgresCPURecentlySaturated(tc.samples, now, 100), tc.ok)
 	}
 }
 
@@ -101,9 +97,7 @@ func TestManagedPostgresCPULimitTargetFence(t *testing.T) {
 
 func TestManagedPostgresCPULimitBoundAndCooldown(t *testing.T) {
 	for _, tc := range []struct{ current, cap, want int64 }{{100, 500, 200}, {200, 500, 400}, {400, 500, 500}, {500, 500, 0}, {0, 500, 0}, {100, 64001, 0}} {
-		if got := managedPostgresNextCPULimit(tc.current, tc.cap); got != tc.want {
-			t.Fatalf("current=%d cap=%d: got %d, want %d", tc.current, tc.cap, got, tc.want)
-		}
+		testkit.Equal(t, managedPostgresNextCPULimit(tc.current, tc.cap), tc.want)
 	}
 	now := time.Now()
 	recent := model.Operation{ServiceID: "svc", Type: model.OperationTypeDatabaseResize, RequestedByID: managedPostgresAutoCPULimitActor + "/digest/100", Status: model.OperationStatusCompleted, UpdatedAt: now.Add(-7 * time.Minute)}

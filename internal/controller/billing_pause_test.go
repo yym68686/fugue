@@ -32,16 +32,12 @@ func TestBillingPauseObservesCNPGInstancesWithoutFugueLabels(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/apis/postgresql.cnpg.io/v1/namespaces/ns/clusters":
-			if got := r.URL.Query().Get("labelSelector"); got != "fugue.pro/backing-service-id=service" {
-				t.Errorf("unexpected cluster selector %q", got)
-			}
+			testkit.CheckEqual(t, r.URL.Query().Get("labelSelector"), "fugue.pro/backing-service-id=service")
 			_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"demo"}}]}`)
 		case "/apis/postgresql.cnpg.io/v1/namespaces/ns/clusters/demo":
 			_, _ = io.WriteString(w, `{"metadata":{"name":"demo","labels":{"fugue.pro/tenant-id":"tenant","fugue.pro/project-id":"project","fugue.pro/backing-service-id":"service"}}}`)
 		case "/api/v1/namespaces/ns/pods":
-			if got := r.URL.Query().Get("labelSelector"); got != "cnpg.io/cluster=demo" {
-				t.Errorf("unexpected instance selector %q", got)
-			}
+			testkit.CheckEqual(t, r.URL.Query().Get("labelSelector"), "cnpg.io/cluster=demo")
 			_, _ = io.WriteString(w, `{"items":[{"metadata":{"labels":{"cnpg.io/cluster":"demo"}},"spec":{"nodeName":"node"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}]}`)
 		default:
 			http.NotFound(w, r)

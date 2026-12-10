@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"fugue/internal/testkit"
 	"net/http"
@@ -28,9 +27,7 @@ func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "project", "split", "default", "--apps", "api, worker", "--to", "backend", "--confirm"}, &stdout, &stderr))
+	_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "token", "--json", "project", "split", "default", "--apps", "api, worker", "--to", "backend", "--confirm")
 	testkit.Requiref(t, len(splitRequest.Targets) == 2, "expected two split targets, got %+v", splitRequest)
 	for _, target := range splitRequest.Targets {
 		testkit.Requiref(t, target.TargetProjectID == "project_backend", "expected target project id, got %+v", splitRequest.Targets)

@@ -15,9 +15,7 @@ func TestAdminCockpitReadOnlyOverview(t *testing.T) {
 	server := newAdminCockpitServer(t, adminCockpitFixtureModeNormal)
 	defer server.Close()
 	stdout, _ := testkit.Must2(runAdminCockpitCommand(server.URL, "admin", "cockpit"))(t)
-	for _, want := range []string{"┌ Admin cockpit", "release_path=GitHub Actions ci.yml declarative component lanes", "control_plane=ready", "backup=ready", "backup posture", "control-plane-db", "route drilldown", "shared", "gcp1", "edge-us", "dns-us", "admin_writes=disabled_until_action_plan"} {
-		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
-	}
+	testkit.ContainsAll(t, stdout, "┌ Admin cockpit", "release_path=GitHub Actions ci.yml declarative component lanes", "control_plane=ready", "backup=ready", "backup posture", "control-plane-db", "route drilldown", "shared", "gcp1", "edge-us", "dns-us", "admin_writes=disabled_until_action_plan")
 }
 
 func TestAdminCockpitJSONAndEdgeCases(t *testing.T) {

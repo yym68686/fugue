@@ -17,9 +17,7 @@ func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T
 	server.imageStoreMode = "distributed"
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
-	server.projectImageUsageCache = appimages.NewUsageSnapshots(time.Minute, func() time.Time {
-		return time.Unix(0, clock.Load())
-	})
+	server.projectImageUsageCache = appimages.NewUsageSnapshots(time.Minute, func() time.Time { return time.Unix(0, clock.Load()) })
 	foreign := mustCreateTenant(t, s, "another tenant")
 	project := mustCreateProject(t, s, foreign.ID, "other images", "")
 	foreignRef := "registry.push.example/fugue-apps/other:current"
@@ -48,9 +46,7 @@ func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T
 	clock.Add(int64(30 * time.Second))
 	key := projectImageUsageCacheKey(principals[0])
 	before, _ := server.projectImageUsageCache.Fresh(key)
-	if err := server.refreshDistributedProjectImageUsageSnapshots(ctx); err != context.Canceled {
-		t.Fatalf("cancelled refresh continued: %v", err)
-	}
+	testkit.Equal(t, server.refreshDistributedProjectImageUsageSnapshots(ctx), context.Canceled)
 	after, _ := server.projectImageUsageCache.Fresh(key)
 	testkit.Require(t, reflect.DeepEqual(before, after), "cancelled refresh replaced data")
 	clock.Add(int64(31 * time.Second))

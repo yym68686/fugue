@@ -83,9 +83,7 @@ func TestScheduleOrphanImageCachePruneDeleteCreatesLimitedDeletingTask(t *testin
 	testkit.Requiref(t, !(tasks[0].Payload["dry_run"] != "false" || tasks[0].Payload["allow_delete"] != "true" || tasks[0].Payload["max_delete_bytes"] != "104857600" || tasks[0].Payload["prune_reason"] != "image-cache-orphan"), "unexpected prune payload: %+v", tasks[0].Payload)
 	// Automatic plan persistence keeps only a summary. The execution request
 	// must retain the admitted retirement age after candidate details are dropped.
-	if got := tasks[0].Payload["min_manifest_age"]; got != "15m0s" {
-		t.Fatalf("retired generation execution age = %q, want 15m0s", got)
-	}
+	testkit.Equal(t, tasks[0].Payload["min_manifest_age"], "15m0s")
 	var targets []map[string]string
 	mustNoErr(t, json.Unmarshal([]byte(tasks[0].Payload["targets_json"]), &targets))
 	testkit.Requiref(t, !(len(targets) != 1 || targets[0]["repo"] != "fugue-apps/demo"), "unexpected targets: %+v", targets)

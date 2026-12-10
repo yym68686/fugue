@@ -26,9 +26,7 @@ func releaseWorkspaceRetirementForTest(t *testing.T, db *Store, job model.Storag
 func finalizeWorkspaceRetirementForTest(t *testing.T, db *Store, job model.StorageMaintenanceJob) error {
 	t.Helper()
 	return db.WithAPIWorkspaceMaintenance(t.Context(), func(q APIStorageMaintenanceQueue, _ bool) error {
-		locked, err := q.WithDataReferenceLock(t.Context(), func() error {
-			return q.FinalizeDataWorkspaceRetirementLocked(job)
-		})
+		locked, err := q.WithDataReferenceLock(t.Context(), func() error { return q.FinalizeDataWorkspaceRetirementLocked(job) })
 		if err == nil && !locked {
 			return ErrConflict
 		}
@@ -130,9 +128,7 @@ func TestPostgresWorkspaceIdleCleanupOnlyAdvancesTheObservedTransfer(t *testing.
 		testkit.WantErr(t, q.ClearIdleDataTransferPlan(retired.ID, retired.UpdatedAt), "stale executor could clear a plan")
 		return nil
 	}))
-	testkit.NoErr(t, api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error {
-		return q.ClearIdleDataTransferPlan(eligible.ID, now)
-	}))
+	testkit.NoErr(t, api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error { return q.ClearIdleDataTransferPlan(eligible.ID, now) }))
 	if transfer, err := api.GetDataTransfer(eligible.ID); err != nil || len(transfer.PlanBlobs) != 0 || transfer.ErrorCode != "idle_retired" {
 		t.Fatalf("replacement did not finish the original cancellation: %+v, %v", transfer, err)
 	}
@@ -155,9 +151,7 @@ func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 		}
 		return nil
 	}
-	if held, err := peer.WithAdvisoryLock(ctx, legacyLock, func() error {
-		return api.WithAPIStorageMaintenance(ctx, run)
-	}); err != nil || !held || runs != 0 {
+	if held, err := peer.WithAdvisoryLock(ctx, legacyLock, func() error { return api.WithAPIStorageMaintenance(ctx, run) }); err != nil || !held || runs != 0 {
 		t.Fatalf("legacy executor was not exclusive: held=%v runs=%d err=%v", held, runs, err)
 	}
 	if err := api.WithAPIStorageMaintenance(ctx, func(queue APIStorageMaintenanceQueue, includeBackup bool) error {

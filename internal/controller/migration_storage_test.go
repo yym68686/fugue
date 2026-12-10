@@ -85,9 +85,7 @@ func TestUnstartedMigrationReplicaExcludesAnyServingInstance(t *testing.T) {
 			case "foreign":
 				pod.ObservedOwnerReferences = nil
 			}
-			if got := unstartedMigrationReplica(pod, cluster); got != (scenario == "unstarted") {
-				t.Fatalf("eligible=%v", got)
-			}
+			testkit.Equal(t, unstartedMigrationReplica(pod, cluster), (scenario == "unstarted"))
 		})
 	}
 }

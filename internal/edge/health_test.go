@@ -46,9 +46,7 @@ func TestEvaluateEdgeRouteHealthModes(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := evaluateEdgeRouteHealth(test.input); got != test.want {
-				t.Fatalf("health decision=%+v, want %+v", got, test.want)
-			}
+			testkit.Equal(t, evaluateEdgeRouteHealth(test.input), test.want)
 		})
 	}
 }

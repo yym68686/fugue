@@ -28,9 +28,7 @@ func TestCompletionProofPreservesDurableWitness(t *testing.T) {
 			baseline := maps.Clone(intent)
 			proofs := map[string]map[string]any{BaselineEvidence: baseline, IntentEvidence: intent, VerifiedEvidence: verified}
 			testkit.Require(t, ValidCompletionProof(op, proofs), "compatible durable witness did not verify")
-			if got := verified["verified_pod_uid"]; got != "new" {
-				t.Fatalf("verification mutated the supplied evidence: %v", got)
-			}
+			testkit.Equal(t, verified["verified_pod_uid"], "new")
 			delete(verified, "future_field")
 			testkit.Require(t, !ValidCompletionProof(op, proofs), "dropped witness field allowed completion")
 			verified["future_field"] = "original"

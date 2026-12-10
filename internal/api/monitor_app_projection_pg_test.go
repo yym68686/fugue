@@ -103,9 +103,7 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 	server := NewServer(state, auth.New(state, ""), nil, ServerConfig{})
 	var metrics bytes.Buffer
 	began = time.Now()
-	if count := server.countManagedAppDomainDNSPendingMetric(&metrics); count != 2 {
-		t.Fatal("managed DNS pending count changed", count, metrics.String())
-	}
+	testkit.Equal(t, server.countManagedAppDomainDNSPendingMetric(&metrics), 2)
 	assertIdentityRead(began)
 	snapshots := []clusterNodeSnapshot{}
 	for _, app := range apps {

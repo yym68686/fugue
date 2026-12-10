@@ -293,15 +293,11 @@ func TestBodyBufferRecoveryStreamingStartsBeforeUploadCompletes(t *testing.T) {
 	writer.Close()
 	select {
 	case code := <-done:
-		if code != 204 {
-			t.Fatalf("status=%d", code)
-		}
+		testkit.Requiref(t, code == 204, "status=%d", code)
 	case <-time.After(3 * time.Second):
 		t.Fatal("proxy did not finish")
 	}
-	if got := <-received; got != `{"input":"x"}` {
-		t.Fatalf("body=%q", got)
-	}
+	testkit.Equal(t, <-received, `{"input":"x"}`)
 	recoveryNoReservation(t, s)
 	t.Log("RESULT origin received first byte while client upload was still open")
 }
@@ -484,9 +480,7 @@ func TestBodyBufferRecoveryStreamingConcurrencyAndCancellation(t *testing.T) {
 	cancel()
 	select {
 	case code := <-done:
-		if code != 499 {
-			t.Fatalf("cancel status=%d", code)
-		}
+		testkit.Requiref(t, code == 499, "cancel status=%d", code)
 	case <-time.After(3 * time.Second):
 		t.Fatal("cancel did not return")
 	}

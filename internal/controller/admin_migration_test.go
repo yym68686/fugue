@@ -40,9 +40,7 @@ func TestAdministratorMigrationAuthorityAndSafetyBoundary(t *testing.T) {
 	op := model.Operation{Type: model.OperationTypeMigrate, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin"}
 	for _, replicas := range []int{0, 1, 2} {
 		stop := model.Operation{Type: model.OperationTypeScale, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin", DesiredReplicas: &replicas}
-		if got := svc.administratorMigrationOperation(stop); got != (replicas == 0) {
-			t.Fatalf("scale %d maintenance authority=%t", replicas, got)
-		}
+		testkit.Equal(t, svc.administratorMigrationOperation(stop), (replicas == 0))
 		stop.RequestedByID = "automatic-recovery"
 		testkit.Require(t, !svc.administratorMigrationOperation(stop), "automated scale gained maintenance authority")
 	}
@@ -69,9 +67,7 @@ func TestAdministratorMigrationLowLevelScopeCannotEscapeAppIdentity(t *testing.T
 	for _, replicas := range []any{nil, 1, float64(1), "0", -1, 0, float64(0)} {
 		object["spec"] = map[string]any{"replicas": replicas}
 		allow := replicas == 0 || replicas == float64(0)
-		if got := !deploymentRequiresZeroDowntimeForApply(stop, object); got != allow {
-			t.Fatalf("stop authority escaped zero replicas: replicas=%#v allow=%t", replicas, got)
-		}
+		testkit.Equal(t, !deploymentRequiresZeroDowntimeForApply(stop, object), allow)
 	}
 }
 

@@ -274,9 +274,7 @@ func configureInClusterExecutorFixture(t *testing.T) {
 	t.Setenv("FUGUE_TEST_TOKEN_VALUE", token)
 	oldCA, oldToken := serviceAccountCAPath, serviceAccountTokenPath
 	serviceAccountCAPath, serviceAccountTokenPath = caPath, tokenPath
-	t.Cleanup(func() {
-		serviceAccountCAPath, serviceAccountTokenPath = oldCA, oldToken
-	})
+	t.Cleanup(func() { serviceAccountCAPath, serviceAccountTokenPath = oldCA, oldToken })
 }
 
 func TestProcessExecutorCommittedAdoptionRequiresSuccessfulMetadataAndChildBudget(t *testing.T) {

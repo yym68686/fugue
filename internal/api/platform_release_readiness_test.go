@@ -247,18 +247,14 @@ func TestReleaseRuntimeReadinessDistinguishesOwnedPreviousEndpoint(t *testing.T)
 			}
 			fact, proof := (&Server{}).observeReleaseRuntimeReadiness(app, r, true, snap, time.Now().UTC())
 			testkit.Require(t, !(proof.Ready || fact.Status != model.EdgeRouteStatusUnavailable), "previous endpoint incorrectly counted toward new release", proof)
-			if got := strings.HasPrefix(fact.StatusReason, platformconfig.ManagedHandoffPreviousCohortPrefix); got != (name == "owned previous") {
-				t.Fatalf("wrong continuity eligibility: %s", fact.StatusReason)
-			}
+			testkit.Equal(t, strings.HasPrefix(fact.StatusReason, platformconfig.ManagedHandoffPreviousCohortPrefix), (name == "owned previous"))
 		})
 	}
 }
 
 func TestCaptureReleaseRuntimeReadinessAllowsCanaryBeforeServing(t *testing.T) {
 	for _, draining := range []bool{false, true} {
-		t.Run(fmt.Sprintf("canonical_draining=%v", draining), func(t *testing.T) {
-			testCaptureReleaseRuntimeReadiness(t, draining)
-		})
+		t.Run(fmt.Sprintf("canonical_draining=%v", draining), func(t *testing.T) { testCaptureReleaseRuntimeReadiness(t, draining) })
 	}
 }
 

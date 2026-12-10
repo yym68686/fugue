@@ -308,14 +308,10 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 	go func() {
 		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
 	}()
-	if started := waitForStartedImportOperation(t, importer.started); started != opOne.ID {
-		t.Fatalf("expected first started operation %s, got %s", opOne.ID, started)
-	}
+	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opOne.ID)
 	assertNoStartedImportOperation(t, importer.started, 200*time.Millisecond)
 	importer.release(opOne.ID)
-	if started := waitForStartedImportOperation(t, importer.started); started != opTwo.ID {
-		t.Fatalf("expected second started operation %s after release, got %s", opTwo.ID, started)
-	}
+	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opTwo.ID)
 	importer.release(opTwo.ID)
 	waitForDrain(t, doneOne, "first same-app github sync import drain")
 	waitForDrain(t, doneTwo, "second same-app github sync import drain")
@@ -428,18 +424,12 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 	importer := newControlledImporter()
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), Config: config.ControllerConfig{PollInterval: time.Hour}, importer: importer, registryPushBase: "registry.push.example", registryPullBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	done := make(chan error, 1)
-	go func() {
-		done <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
-	}()
-	if started := waitForStartedImportOperation(t, importer.started); started != opOne.ID {
-		t.Fatalf("expected first started operation %s, got %s", opOne.ID, started)
-	}
+	go func() { done <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport) }()
+	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opOne.ID)
 	assertNoStartedImportOperation(t, importer.started, 200*time.Millisecond)
 	importer.release(opOne.ID)
 	waitForOperationStatus(t, stateStore, opOne.ID, model.OperationStatusCompleted)
-	if started := waitForStartedImportOperation(t, importer.started); started != opTwo.ID {
-		t.Fatalf("expected second started operation %s after release, got %s", opTwo.ID, started)
-	}
+	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opTwo.ID)
 	importer.release(opTwo.ID)
 	waitForDrain(t, done, "unbounded same-app github sync import drain")
 	assertOperationStatus(t, stateStore, opOne.ID, model.OperationStatusCompleted)
@@ -506,14 +496,10 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 	go func() {
 		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneForegroundImport)
 	}()
-	if started := waitForStartedImportOperation(t, importer.started); started != opOne.ID {
-		t.Fatalf("expected first started operation %s, got %s", opOne.ID, started)
-	}
+	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opOne.ID)
 	assertNoStartedImportOperation(t, importer.started, 200*time.Millisecond)
 	importer.release(opOne.ID)
-	if started := waitForStartedImportOperation(t, importer.started); started != opTwo.ID {
-		t.Fatalf("expected second started operation %s after release, got %s", opTwo.ID, started)
-	}
+	testkit.Equal(t, waitForStartedImportOperation(t, importer.started), opTwo.ID)
 	importer.release(opTwo.ID)
 	waitForDrain(t, doneOne, "first same-app import drain")
 	waitForDrain(t, doneTwo, "second same-app import drain")

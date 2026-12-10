@@ -39,9 +39,7 @@ func TestRuntimeFactsEncodingNegotiation(t *testing.T) {
 		{[]string{"gzip;q="}, false}, {[]string{"gzip;unknown=1"}, false},
 	} {
 		t.Run(strings.Join(tc.values, "/"), func(t *testing.T) {
-			if got := acceptsRuntimeFactsGzip(http.Header{"Accept-Encoding": tc.values}); got != tc.gzip {
-				t.Fatalf("headers %q: gzip=%v, want %v", tc.values, got, tc.gzip)
-			}
+			testkit.Equal(t, acceptsRuntimeFactsGzip(http.Header{"Accept-Encoding": tc.values}), tc.gzip)
 		})
 	}
 }

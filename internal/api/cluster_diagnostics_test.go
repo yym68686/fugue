@@ -38,9 +38,7 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 	defer kubeServer.Close()
 	githubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if want := "/repos/acme/fugue/actions/workflows/deploy-control-plane.yml/runs"; r.URL.Path != want {
-			t.Fatalf("unexpected github api path %q", r.URL.Path)
-		}
+		testkit.Equal(t, "/repos/acme/fugue/actions/workflows/deploy-control-plane.yml/runs", r.URL.Path)
 		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []map[string]any{{"status": "completed", "conclusion": "success", "run_number": 42, "event": "push", "head_branch": "main", "head_sha": "deadbeef", "html_url": "https://github.com/acme/fugue/actions/runs/42", "created_at": "2026-04-14T00:00:00Z", "updated_at": "2026-04-14T00:10:00Z"}}})
 	}))
 	defer githubServer.Close()

@@ -45,14 +45,10 @@ func TestScaleAppRecoversFailedImportedAppDesiredState(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Operation.Type == model.OperationTypeDeploy, "expected recovered scale to queue deploy operation, got %q", response.Operation.Type)
 	testkit.Require(t, response.Operation.DesiredSpec != nil, "expected recovered scale operation to include desired spec")
-	if got := response.Operation.DesiredSpec.Image; got != recoveredImage {
-		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
-	}
+	testkit.Equal(t, response.Operation.DesiredSpec.Image, recoveredImage)
 	testkit.Equal(t, response.Operation.DesiredSpec.Replicas, 2, "expected recovered replicas 2, got")
 	testkit.Require(t, response.Operation.DesiredSource != nil, "expected recovered scale operation to include desired source")
-	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
-		t.Fatalf("expected recovered resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
-	}
+	testkit.Equal(t, response.Operation.DesiredSource.ResolvedImageRef, recoveredSource.ResolvedImageRef)
 }
 
 func TestScaleAppWithCurrentImageKeepsScaleOperation(t *testing.T) {

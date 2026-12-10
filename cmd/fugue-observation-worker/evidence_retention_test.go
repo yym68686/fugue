@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -40,12 +39,8 @@ func TestEvidenceRetentionMetricsDoNotManufactureProgress(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			evidenceRetentionMetrics(tc.fixture).ServeHTTP(recorder, httptest.NewRequest("GET", "/maintenance/metrics", nil))
 			body := recorder.Body.String()
-			for _, pattern := range tc.in {
-				testkit.Requiref(t, strings.Contains(body, pattern), "missing %q in %q", pattern, body)
-			}
-			for _, pattern := range tc.out {
-				testkit.Requiref(t, !strings.Contains(body, pattern), "unexpected %q in %q", pattern, body)
-			}
+			testkit.ContainsAll(t, body, tc.in...)
+			testkit.NotContainsAny(t, body, tc.out...)
 		})
 	}
 }

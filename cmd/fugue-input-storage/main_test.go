@@ -73,9 +73,7 @@ func TestMaintenanceErrorCategoryDoesNotExposeErrorDetails(t *testing.T) {
 		{&url.Error{Op: "Get", URL: "https://synthetic.invalid/private-value", Err: errors.New("synthetic-private-value")}, "network"},
 		{errors.New("synthetic-private-value"), "unclassified"},
 	} {
-		if got := maintenanceErrorCategory(item.err); got != item.want {
-			t.Fatalf("unexpected bounded category: %q, want %q", got, item.want)
-		}
+		testkit.Equal(t, maintenanceErrorCategory(item.err), item.want)
 	}
 }
 

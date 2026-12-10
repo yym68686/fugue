@@ -128,9 +128,7 @@ func TestRouteProofUsesLoadedPathAndNeverContactsOrigin(t *testing.T) {
 		}
 		digest, _ := routeproof.Digest(expected)
 		for key, want := range map[string]string{routeproof.DigestHeader: digest, routeproof.NonceHeader: nonce, routeproof.VersionHeader: "loaded-a", routeproof.ExpiryHeader: bundle.ValidUntil.UTC().Format(time.RFC3339Nano), routeproof.EdgeHeader: "edge-a", routeproof.GroupHeader: "group-a", "Cache-Control": "no-store"} {
-			if got := rec.Header().Get(key); got != want {
-				t.Fatalf("%s=%s want %s", key, got, want)
-			}
+			testkit.Equal(t, rec.Header().Get(key), want)
 		}
 		testkit.Require(t, !(rec.Code != 204 || rec.Body.Len() != 0 || strings.Contains(rec.Header().Get(routeproof.DigestHeader), "credential")), rec)
 	}
@@ -151,10 +149,8 @@ func TestRouteProofRejectsUnusableRoutesAndInvalidRequests(t *testing.T) {
 		"excluded group": func(b *model.EdgeRouteBundle, r *http.Request) {
 			b.Routes[0].ExcludedEdgeGroupIDs = []string{"group-a"}
 		},
-		"inactive": func(b *model.EdgeRouteBundle, r *http.Request) { b.Routes[0].Status = "disabled" },
-		"policy disabled": func(b *model.EdgeRouteBundle, r *http.Request) {
-			b.Routes[0].RoutePolicy = "disabled"
-		},
+		"inactive":        func(b *model.EdgeRouteBundle, r *http.Request) { b.Routes[0].Status = "disabled" },
+		"policy disabled": func(b *model.EdgeRouteBundle, r *http.Request) { b.Routes[0].RoutePolicy = "disabled" },
 		"missing host": func(b *model.EdgeRouteBundle, r *http.Request) {
 			r.Host = "other.example.test"
 			r.Header.Set("X-Fugue-Edge-Route-Host", "app.example.test")

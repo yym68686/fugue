@@ -144,9 +144,7 @@ func TestPassiveASNShadowCountsReadsAndProofSeparately(t *testing.T) {
 	}
 	shadow := &passiveASNShadow{store: store, connect: func() passiveShadowBackends { return backend }}
 	got := shadow.collect(t.Context(), now)
-	if want := (passiveShadowResult{status: "incomplete", classification: "reference_unavailable", frontExpected: 2, frontReady: 1, dnsExpected: 4, dnsReady: 3, dnsWire: 2, dnsASN: 1}); got != want {
-		t.Fatalf("result = %+v, want %+v", got, want)
-	}
+	testkit.Equal(t, (passiveShadowResult{status: "incomplete", classification: "reference_unavailable", frontExpected: 2, frontReady: 1, dnsExpected: 4, dnsReady: 3, dnsWire: 2, dnsASN: 1}), got)
 	shadow.latest.Store(&got)
 	w := httptest.NewRecorder()
 	shadow.metrics(w, httptest.NewRequest("GET", "/passive-asn-shadow/metrics", nil))
@@ -230,9 +228,7 @@ func TestPassiveASNShadowClassifiesAlignedClosedWindowsWithoutWriting(t *testing
 		adjust       func(*observationstorage.PassiveASNInputs, *evidence.ClosedWindows)
 	}{
 		{"same inputs and output", "matched", func(*observationstorage.PassiveASNInputs, *evidence.ClosedWindows) {}},
-		{"late samples are not a decision mismatch", "input_unaligned", func(_ *observationstorage.PassiveASNInputs, w *evidence.ClosedWindows) {
-			w.Current = w.Current[1:]
-		}},
+		{"late samples are not a decision mismatch", "input_unaligned", func(_ *observationstorage.PassiveASNInputs, w *evidence.ClosedWindows) { w.Current = w.Current[1:] }},
 		{"mapping moved", "mapping_unaligned", func(in *observationstorage.PassiveASNInputs, _ *evidence.ClosedWindows) {
 			in.Mappings = []platformconfig.DNSClientPolicy{{NodeID: "private-dns", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "AS3356"}}}}
 		}},
@@ -243,9 +239,7 @@ func TestPassiveASNShadowClassifiesAlignedClosedWindowsWithoutWriting(t *testing
 			w.Current = nil
 			in.Witness = evidence.ClassifyClosedWindows(*w, identities, attribution, "", observed).Witness
 		}},
-		{"sample cap cannot prove parity", "input_unavailable", func(_ *observationstorage.PassiveASNInputs, w *evidence.ClosedWindows) {
-			w.CappedEdges = 1
-		}},
+		{"sample cap cannot prove parity", "input_unavailable", func(_ *observationstorage.PassiveASNInputs, w *evidence.ClosedWindows) { w.CappedEdges = 1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testInputs, testWindows, witnessCopy := inputs, windows, *baseline.Witness

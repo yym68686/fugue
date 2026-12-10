@@ -49,9 +49,7 @@ func TestCompilerDNSRecordsSurviveServingWireContract(t *testing.T) {
 			testkit.Requiref(t, !(wire.Rcode != dns.RcodeSuccess || !wire.Authoritative || len(wire.Answer) != 1), "compiler-approved record lost by executor: %s", wire)
 			testkit.Requiref(t, !(wire.Answer[0].Header().Ttl != 60 || wire.Answer[0].Header().Rrtype != dns.StringToType[c.kind]), "wire metadata changed: %s", wire)
 			if c.kind == "TXT" {
-				if got := strings.Join(wire.Answer[0].(*dns.TXT).Txt, ""); got != c.value {
-					t.Fatalf("TXT bytes changed: got %q want %q", got, c.value)
-				}
+				testkit.Equal(t, strings.Join(wire.Answer[0].(*dns.TXT).Txt, ""), c.value)
 			} else {
 				want := testkit.Must(dns.NewRR(c.name + "." + zone + ". 60 IN " + c.kind + " " + c.value))(t)
 				testkit.Requiref(t, wire.Answer[0].String() == want.String(), "wire value changed: got %s want %s", wire.Answer[0], want)

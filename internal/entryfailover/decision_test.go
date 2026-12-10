@@ -93,9 +93,7 @@ func TestThreeVantageQuorumAllowsOneDisagreementButNotTwo(t *testing.T) {
 			if tc.name == "one good one bad one missing" {
 				missing = 1
 			}
-			if got := summarize(results, missing, 2); got != tc.want {
-				t.Fatalf("quorum=%q want %q", got, tc.want)
-			}
+			testkit.Equal(t, summarize(results, missing, 2), tc.want)
 		})
 	}
 }

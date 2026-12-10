@@ -70,9 +70,7 @@ func TestOfflineRecoveryDeclarationWireDigestMatchesConfigurationPublisher(t *te
 	h.Recovery.Path = "/a&b"
 	const wireDigest = "sha256:5f2a440655b056227813ab50cd3fe4ff772704af0fdc5b4f07c1c0e13ddb0dc0"
 	recoveryKey := OfflineRecoveryKey(h)
-	if got := OfflineRecoveryDigest(h); got != wireDigest {
-		t.Fatalf("typed declaration digest drifted from configuration publisher contract: %s", got)
-	}
+	testkit.Equal(t, OfflineRecoveryDigest(h), wireDigest)
 	h.KeepHostedRouteTLS = true
 	if got := OfflineRecoveryDigest(h); got != wireDigest || OfflineRecoveryKey(h) != recoveryKey {
 		t.Fatalf("route/TLS permission changed DNS recovery identity: %s", got)
@@ -143,9 +141,7 @@ func TestOfflineRecoveryDateDoesNotGateProbeBasedReadmission(t *testing.T) {
 						observation = observation.Record(hold, at, true, at.Add(time.Hour))
 					}
 					at := base.Add(time.Duration(scenario.attempts-1) * time.Duration(hold.Recovery.ProbeIntervalSeconds) * time.Second).In(local)
-					if got := observation.Ready(hold, at); got != scenario.admitted {
-						t.Fatalf("recovery readiness=%t, want %t for informational date %s after %d successful probes", got, scenario.admitted, scenario.recoveryAt, scenario.attempts)
-					}
+					testkit.Equal(t, observation.Ready(hold, at), scenario.admitted)
 				})
 			}
 		})

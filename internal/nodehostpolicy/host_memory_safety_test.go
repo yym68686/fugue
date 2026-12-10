@@ -135,9 +135,7 @@ printf '%%s|%%s\n' "${first}" "${second}"
 	testkit.NoErrf(t, err, "read config: %v", err)
 	got := string(content)
 	testkit.Requiref(t, !(strings.Count(got, "fail-swap-on=false") != 1 || strings.Contains(got, "fail-swap-on=true")), "unexpected fail-swap-on config:\n%s", got)
-	for _, want := range []string{"system-reserved=memory=1Gi", `node-name: "worker-1"`} {
-		testkit.Requiref(t, strings.Contains(got, want), "patched config lost %q:\n%s", want, got)
-	}
+	testkit.ContainsAll(t, got, "system-reserved=memory=1Gi", `node-name: "worker-1"`)
 }
 
 func TestHostZRAMPlanRefusesAnotherZRAMManager(t *testing.T) {

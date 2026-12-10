@@ -21,13 +21,9 @@ func TestEdgeRoutePolicyExclusionLifecycleNeverAutoClears(t *testing.T) {
 		{now.Add(30 * 24 * time.Hour), EdgeExclusionLifecycleExpiredHold},
 	}
 	for _, tc := range cases {
-		if got := EdgeRoutePolicyExclusionLifecycleAt(policy, tc.at); got != tc.want {
-			t.Fatalf("lifecycle at %s = %q, want %q", tc.at, got, tc.want)
-		}
+		testkit.Equal(t, EdgeRoutePolicyExclusionLifecycleAt(policy, tc.at), tc.want)
 		testkit.Require(t, EdgeRoutePolicyHasExclusions(policy), "time passage must not clear exclusion material")
 	}
 	policy.ExclusionOwnerDigest = ""
-	if got := EdgeRoutePolicyExclusionLifecycleAt(policy, now); got != EdgeExclusionLifecycleLegacyHold {
-		t.Fatalf("legacy lifecycle = %q", got)
-	}
+	testkit.Equal(t, EdgeRoutePolicyExclusionLifecycleAt(policy, now), EdgeExclusionLifecycleLegacyHold)
 }

@@ -18,15 +18,11 @@ import (
 // Exercise a valid complete read beyond the former 30-second boundary. This
 // represents slow authenticated storage, not a renewed observation timestamp.
 func TestCompilerInputFullReadBeyondInteractiveBudget(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		checkCompilerInputReadBudget(t, 45*time.Second, false)
-	})
+	synctest.Test(t, func(t *testing.T) { checkCompilerInputReadBudget(t, 45*time.Second, false) })
 }
 
 func TestCompilerInputFullReadHonorsCallerBudget(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		checkCompilerInputReadBudget(t, 5*time.Second, true)
-	})
+	synctest.Test(t, func(t *testing.T) { checkCompilerInputReadBudget(t, 5*time.Second, true) })
 }
 
 func checkCompilerInputReadBudget(t *testing.T, callerBudget time.Duration, wantDeadline bool) {

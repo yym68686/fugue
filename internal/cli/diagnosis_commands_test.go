@@ -5,7 +5,6 @@ import (
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
@@ -50,13 +49,8 @@ func TestRunAppDiagnoseShowsSchedulingRootCause(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "diagnose", "demo"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"category=evicted-disk-pressure-volume-affinity", "implicated_node=gcp1", "implicated_pod=demo-7c9d89d4c6-evicted", "evidence=node gcp1 condition DiskPressure=True", "volume node affinity", "events", "Evicted"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected app diagnose output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "app", "diagnose", "demo")
+	testkit.ContainsAll(t, out, "category=evicted-disk-pressure-volume-affinity", "implicated_node=gcp1", "implicated_pod=demo-7c9d89d4c6-evicted", "evidence=node gcp1 condition DiskPressure=True", "volume node affinity", "events", "Evicted")
 }
 
 func TestRunAppRequestWrapsErrorWithDiagnosis(t *testing.T) {
@@ -89,9 +83,7 @@ func TestRunAppRequestWrapsErrorWithDiagnosis(t *testing.T) {
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "request", "demo", "/admin/requests"}, &stdout, &stderr)
 	testkit.Require(t, err != nil, "expected app request to fail")
 	text := err.Error()
-	for _, want := range []string{"connection refused", "app diagnosis: replacement pod is unschedulable because the PVC has a node-affinity conflict", "hint: Inspect pod history with fugue app logs pods demo.", "evidence: scheduling: 0/4 nodes are available: 1 node(s) had volume node affinity conflict."} {
-		testkit.Requiref(t, strings.Contains(text, want), "expected wrapped app request error to contain %q, got %q", want, text)
-	}
+	testkit.ContainsAll(t, text, "connection refused", "app diagnosis: replacement pod is unschedulable because the PVC has a node-affinity conflict", "hint: Inspect pod history with fugue app logs pods demo.", "evidence: scheduling: 0/4 nodes are available: 1 node(s) had volume node affinity conflict.")
 }
 
 func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
@@ -160,13 +152,8 @@ func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 		}}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "node", "inspect", "gcp1"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"node=gcp1", "summary=node shows disk pressure evidence and missing fresh metrics", "janitor_pod=fugue-fugue-node-janitor-abc12", "/var/lib", "/var/lib/containerd", "eviction manager: attempting to reclaim ephemeral-storage", "metrics", "status=missing", "metrics-server scrape missing for node gcp1", "control_plane_incident", "primary_failure_signal=leader_election_lost_after_apiserver_or_etcd_timeouts", "etcd_slow_or_timeout=3", "next_check=Inspect k3s-journal-key-events.log for the first timeout before leader election was lost.", "events", "DiskPressure"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected node inspect output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "cluster", "node", "inspect", "gcp1")
+	testkit.ContainsAll(t, out, "node=gcp1", "summary=node shows disk pressure evidence and missing fresh metrics", "janitor_pod=fugue-fugue-node-janitor-abc12", "/var/lib", "/var/lib/containerd", "eviction manager: attempting to reclaim ephemeral-storage", "metrics", "status=missing", "metrics-server scrape missing for node gcp1", "control_plane_incident", "primary_failure_signal=leader_election_lost_after_apiserver_or_etcd_timeouts", "etcd_slow_or_timeout=3", "next_check=Inspect k3s-journal-key-events.log for the first timeout before leader election was lost.", "events", "DiskPressure")
 }
 
 func TestRunAdminClusterNodeCommandsRequestOnlyTheirScope(t *testing.T) {
@@ -178,8 +165,7 @@ func TestRunAdminClusterNodeCommandsRequestOnlyTheirScope(t *testing.T) {
 				_, _ = w.Write([]byte(`{"diagnosis":{}}`))
 			}))
 			defer server.Close()
-			var stdout, stderr bytes.Buffer
-			mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "node", scope, "fixture", "--json"}, &stdout, &stderr))
+			_, _ = mustRunCLI(t, "--base-url", server.URL, "--token", "token", "admin", "cluster", "node", scope, "fixture", "--json")
 		})
 	}
 }
@@ -222,11 +208,6 @@ func TestRunAdminUsersResolveShowsWorkspaceMapping(t *testing.T) {
 		}`))
 	}))
 	defer server.Close()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{"--web-base-url", server.URL, "--token", "token", "admin", "users", "resolve", "user@example.com"}, &stdout, &stderr))
-	out := stdout.String()
-	for _, want := range []string{"email=user@example.com", "tenant_id=tenant_123", "tenant_name=Workspace Alpha", "default_project=workspace-default", "first_app_id=app_123", "workspace_admin_key=admin key available"} {
-		testkit.Requiref(t, strings.Contains(out, want), "expected admin users resolve output to contain %q, got %q", want, out)
-	}
+	out, _ := mustRunCLI(t, "--web-base-url", server.URL, "--token", "token", "admin", "users", "resolve", "user@example.com")
+	testkit.ContainsAll(t, out, "email=user@example.com", "tenant_id=tenant_123", "tenant_name=Workspace Alpha", "default_project=workspace-default", "first_app_id=app_123", "workspace_admin_key=admin key available")
 }

@@ -43,9 +43,7 @@ func TestRenderBackupUsageSeparatesBillableAndPhysicalBytes(t *testing.T) {
 	}
 	var output bytes.Buffer
 	mustNoErr(t, renderBackupUsage(&output, usage))
-	for _, want := range []string{"billable_bytes: 100", "physical_bytes: 248", "physical_object_count: 5", "reconciliation_status: drift", "orphaned_bytes: 70", "orphaned_objects: 1", "size_mismatches: 2", "reconciled_at: 2026-07-30T12:00:00Z"} {
-		testkit.Requiref(t, strings.Contains(output.String(), want), "backup usage output missing %q:\n%s", want, output.String())
-	}
+	testkit.ContainsAll(t, output.String(), "billable_bytes: 100", "physical_bytes: 248", "physical_object_count: 5", "reconciliation_status: drift", "orphaned_bytes: 70", "orphaned_objects: 1", "size_mismatches: 2", "reconciled_at: 2026-07-30T12:00:00Z")
 }
 
 func TestRenderBackupUsageDoesNotRenderUnavailablePhysicalBytesAsZero(t *testing.T) {

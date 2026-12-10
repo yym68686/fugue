@@ -125,9 +125,7 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 					json.NewEncoder(w).Encode(identity)
 				case "/v1/platform-state/consumers/assignment":
 					assignmentReads++
-					if r.URL.Query().Get("serving_only") != "true" {
-						t.Error("serving observation used an unselected release lane")
-					}
+					testkit.Check(t, r.URL.Query().Get("serving_only") == "true", "serving observation used an unselected release lane")
 					items := []model.PlatformConsumerAssignment{ra, ta}
 					if mode == "missing-tls-assignment" {
 						items = items[:1]
@@ -272,17 +270,11 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				testkit.Require(t, !(observed.Outcome != "failed" || observed.Negative.Attempted != 2 || observed.Negative.Accepted != 2 || observed.Negative.Sequence != reports[0].Sequence || observed.Applied != observed.Expected), "lost negative heartbeat cause or publication", observed)
 				switch mode {
 				case "tls-failed":
-					if observed.Stage != "tls_readiness" || observed.Cause != "tls_incomplete" || observed.TLS.Failed != 1 || observed.TLS.Failures[0].Reason != "tls_handshake_failed" {
-						t.Fatal(observed)
-					}
+					testkit.Require(t, !(observed.Stage != "tls_readiness" || observed.Cause != "tls_incomplete" || observed.TLS.Failed != 1 || observed.TLS.Failures[0].Reason != "tls_handshake_failed"), observed)
 				case "route-proof-mismatch":
-					if observed.Stage != "route_probes" || observed.Routes.Failed != 1 || observed.Routes.Failures[0].Reason != "route_proof_mismatch" {
-						t.Fatal(observed)
-					}
+					testkit.Require(t, !(observed.Stage != "route_probes" || observed.Routes.Failed != 1 || observed.Routes.Failures[0].Reason != "route_proof_mismatch"), observed)
 				default:
-					if observed.Stage != "executor_validation" || observed.Cause == "" {
-						t.Fatal(observed)
-					}
+					testkit.Require(t, !(observed.Stage != "executor_validation" || observed.Cause == ""), observed)
 				}
 			}
 			if mode == "valid-bundle-renewal" {

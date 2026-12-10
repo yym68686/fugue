@@ -93,9 +93,7 @@ func TestDispatchFailsClosedAfterRevocationOrClaimFailure(t *testing.T) {
 					return true, nil
 				})
 			case "claim unavailable":
-				d.Claims = claimFunc(func(context.Context, Binding) (bool, error) {
-					return false, context.DeadlineExceeded
-				})
+				d.Claims = claimFunc(func(context.Context, Binding) (bool, error) { return false, context.DeadlineExceeded })
 			}
 			d.Executor = executeFunc(func(context.Context, Binding) ([]byte, error) {
 				t.Fatal("operation invoked after authority could not be proven")
