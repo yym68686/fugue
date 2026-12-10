@@ -321,7 +321,7 @@ scrape_configs:
         scope = "scripts.reconcile_prometheus_scrape_policy."
         uid = "11111111-1111-1111-1111-111111111111"
 
-        def check(*, actual_uid=uid, freshness=True, full_series=True, stable=True, loaded=False, drop_proxy=True, dedup_proxy=True, required=()):
+        def check(*, actual_uid=uid, freshness=True, full_series=True, stable=True, loaded=False, drop_proxy=True, dedup_proxy=True, required=(), already_deduped=()):
             def sample(expr):
                 if "min_over_time" in expr:
                     return [{}] if stable else []
@@ -336,9 +336,10 @@ scrape_configs:
                 targets.append({"scrapePool": KUBELET_PROXY_JOB, "labels": {"node": "server.one"}})
             with patch(scope + "run", side_effect=[json.dumps({"kind": "List", "items": nodes}), json.dumps({"status": "success", "data": {"activeTargets": targets}})]), \
                  patch(scope + "query_prometheus", side_effect=lambda _, expr: sample(expr)):
-                verify_kubelet_direct_cutover("/proxy", ["kubectl"], {"worker.one": uid}, {"server.one": uid}, loaded=loaded, require_comparator=required)
+                verify_kubelet_direct_cutover("/proxy", ["kubectl"], {"worker.one": uid}, {"server.one": uid}, loaded=loaded, require_comparator=required, already_deduped=already_deduped)
 
         check()
+        check(drop_proxy=False, dedup_proxy=True, full_series=False, already_deduped={"server.one"})
         check(loaded=True, drop_proxy=False, dedup_proxy=True)
         for options, reason in [({"actual_uid": "replacement"}, "node incarnation"), ({"freshness": False}, "fresh direct"), ({"full_series": False}, "does not cover"), ({"required": {"worker.one"}, "stable": False}, "10-minute health window"), ({"loaded": True, "drop_proxy": True}, "still has an active proxy target"), ({"loaded": True, "drop_proxy": False, "dedup_proxy": False}, "lost its active proxy target")]:
             with self.assertRaisesRegex(RuntimeError, reason):
@@ -373,6 +374,7 @@ scrape_configs:
         self.assertEqual(enabled.count(NODE_HEALTH_DROP_BEGIN), 2)
         self.assertIn("__meta_kubernetes_node_condition_ready", enabled)
         self.assertIn("__meta_kubernetes_node_label_fugue_io_node_health", enabled)
+        self.assertIn("__meta_kubernetes_node_annotationpresent_fugue_io_edge_release_hold", enabled)
         self.assertEqual(node_proxy_health_selection(enabled, True), enabled)
         self.assertEqual(node_proxy_health_selection(enabled, False), original)
 

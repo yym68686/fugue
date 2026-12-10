@@ -120,3 +120,19 @@ if "$run_workers"; then
     bash "$stage_worker" "$config"
   done
 fi
+if ! "$run_workers" && "$run_scrape"; then
+  paused_all=()
+  for config in "${worker_metrics[@]}"; do
+    [[ -f "$config" ]] || continue
+    if [[ "$(jq -er .state "$config")" == paused ]]; then paused_all+=("$config"); fi
+  done
+  if [[ ${#paused_all[@]} -gt 0 ]]; then
+    git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "${paused_all[@]}" "${worker_support[@]}"
+    python3 -B -m unittest scripts.test_worker_direct_observation
+    for config in "${paused_all[@]}"; do
+      git fetch origin main
+      git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "${paused_all[@]}" "${worker_support[@]}"
+      bash "$stage_worker" "$config"
+    done
+  fi
+fi

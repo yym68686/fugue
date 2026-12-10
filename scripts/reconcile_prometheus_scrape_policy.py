@@ -42,6 +42,9 @@ NODE_HEALTH_DROP_RULES = (
     "      - source_labels: [__meta_kubernetes_node_label_fugue_io_node_health]\n"
     "        regex: \"blocked\"\n"
     "        action: drop\n"
+    "      - source_labels: [__meta_kubernetes_node_annotationpresent_fugue_io_edge_release_hold]\n"
+    "        regex: \"true\"\n"
+    "        action: drop\n"
 )
 
 
@@ -595,7 +598,7 @@ def kubelet_active_proxy_nodes(proxy):
     return {target.get("labels", {}).get("node") for target in entries if target.get("scrapePool") == KUBELET_PROXY_JOB}
 
 
-def verify_kubelet_direct_cutover(proxy, base, drop_nodes, dedup_nodes, *, loaded=False, require_comparator=()):
+def verify_kubelet_direct_cutover(proxy, base, drop_nodes, dedup_nodes, *, loaded=False, require_comparator=(), already_deduped=()):
     all_nodes = {**drop_nodes, **dedup_nodes}
     if not all_nodes:
         return set()
@@ -613,6 +616,7 @@ def verify_kubelet_direct_cutover(proxy, base, drop_nodes, dedup_nodes, *, loade
         if not dedup_nodes.keys() <= proxy_targets:
             raise RuntimeError("a deduped kubelet node lost its active proxy target")
     required = set(require_comparator)
+    deduped_before = set(already_deduped)
     if not required <= all_nodes.keys() or not required <= proxy_targets:
         raise RuntimeError("kubelet proxy comparator is missing before a new node cutover")
     for node in sorted(all_nodes):
@@ -637,6 +641,8 @@ def verify_kubelet_direct_cutover(proxy, base, drop_nodes, dedup_nodes, *, loade
                       f"(count_over_time({direct_window})>=9)")
             if len(query_prometheus(proxy, steady)) != 1:
                 raise RuntimeError(f"kubelet direct scrape has not passed a 10-minute health window for {node}")
+        if node in deduped_before and node not in required:
+            continue
         if not compare_recent_proxy_series(proxy, legacy, direct):
             raise RuntimeError(f"kubelet direct scrape does not cover every fresh allowlisted proxy series for {node}")
     return proxy_targets & all_nodes.keys()
@@ -779,7 +785,8 @@ def main():
     if not pods:
         raise RuntimeError("no Ready Prometheus process to validate and reload")
     newly_selected = cadvisor_nodes.keys() - previous_cadvisor_selection(old)
-    newly_kubelet = (kubelet_drop_nodes.keys() | kubelet_dedup_nodes.keys()) - (previous_kubelet_selection(old) | previous_kubelet_dedup_selection(old))
+    previous_kubelet_dedup = previous_kubelet_dedup_selection(old)
+    newly_kubelet = (kubelet_drop_nodes.keys() | kubelet_dedup_nodes.keys()) - (previous_kubelet_selection(old) | previous_kubelet_dedup)
     rollback_needed = bool(newly_selected or newly_kubelet)
     previous_targets = {}
     previous_kubelet_targets = {}
@@ -791,7 +798,7 @@ def main():
         previous_targets[name] = verify_cadvisor_direct_cutover(
             proxy, base, cadvisor_nodes, require_comparator=newly_selected)
         previous_kubelet_targets[name] = verify_kubelet_direct_cutover(
-            proxy, base, kubelet_drop_nodes, kubelet_dedup_nodes, require_comparator=newly_kubelet)
+            proxy, base, kubelet_drop_nodes, kubelet_dedup_nodes, require_comparator=newly_kubelet, already_deduped=previous_kubelet_dedup)
         for body, _ in files.values():
             if body is not None:
                 run(base + ["exec", "-i", pod["metadata"]["name"], "-c", policy["container"], "--", "/bin/promtool", "check", "rules", "/dev/stdin"], body)

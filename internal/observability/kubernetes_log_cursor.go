@@ -22,22 +22,22 @@ import (
 var errIncompleteKubernetesLogRecord = errors.New("incomplete Kubernetes log record")
 
 type kubernetesLogCursor struct {
-	Time                  time.Time
-	Boundary              map[[32]byte]int
-	Visited               time.Time
-	FirstObserved         time.Time
-	LastRead              time.Time
-	DrainedThrough        time.Time
-	Complete              bool
-	NextAttempt           time.Time
-	Failures              uint32
-	SourceUnavailable     bool
-	PendingAt             time.Time
-	RecoveringRotation    bool
-	RecoveryBoundary      map[[32]byte]int
-	RecoveryUnproven      bool
-	RetentionGapSince     time.Time
-	RetentionGapThrough   time.Time
+	Time                    time.Time
+	Boundary                map[[32]byte]int
+	Visited                 time.Time
+	FirstObserved           time.Time
+	LastRead                time.Time
+	DrainedThrough          time.Time
+	Complete                bool
+	NextAttempt             time.Time
+	Failures                uint32
+	SourceUnavailable       bool
+	PendingAt               time.Time
+	RecoveringRotation      bool
+	RecoveryBoundary        map[[32]byte]int
+	RecoveryUnproven        bool
+	RetentionGapSince       time.Time
+	RetentionGapThrough     time.Time
 	RotationGapBoundary     time.Time
 	RotationGapUpperBound   time.Time
 	LastRotationGapWarnedAt time.Time
