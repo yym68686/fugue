@@ -20,15 +20,13 @@ func TestDNSLateSuccessorFactsRequireExactFreshObservation(t *testing.T) {
 				nextFacts[index].Ready = false
 			}
 			view := bridge.payload.Queries[0]
-			next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload,
-				"next-route", view.NodeID, view.EdgeGroupID, nextFacts, now))(t)
+			next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, nextFacts, now))(t)
 			old.facts = nil
 			for index, requirement := range old.payload.Plan.Probes {
 				observation := nextFacts[index]
 				observation.ProbeID, observation.Reason, observation.ObservationID = requirement.ID, "route_digest_mismatch", "late-observation"
 				observation.Proof.CheckedAt = now.Add(time.Millisecond)
-				observation.Proof.TrafficRelease = &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash,
-					RouteArtifactID: "next-route", ReleaseID: bridge.candidate.Release.ID, ReleaseChannel: "gray", FencingToken: 2, ScopeKey: "global"}
+				observation.Proof.TrafficRelease = &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, RouteArtifactID: "next-route", ReleaseID: bridge.candidate.Release.ID, ReleaseChannel: "gray", FencingToken: 2, ScopeKey: "global"}
 				switch scenario {
 				case "old capture":
 					observation.Proof.CheckedAt = now
@@ -80,8 +78,7 @@ func TestDNSLateSuccessorFactsRequireExactFreshObservation(t *testing.T) {
 			testkit.Require(t, changed == (scenario == "valid"), "late observation changed authority", changed)
 			if changed {
 				for index, fact := range result {
-					testkit.Require(t, !(!fact.Ready || fact.ObservationID != "late-observation" || !fact.Proof.CheckedAt.Equal(old.facts[index].Proof.CheckedAt) ||
-						fact.Proof.ValidUntil.After(old.facts[index].Proof.ValidUntil)), "late observation was invented or renewed", fact)
+					testkit.Require(t, !(!fact.Ready || fact.ObservationID != "late-observation" || !fact.Proof.CheckedAt.Equal(old.facts[index].Proof.CheckedAt) || fact.Proof.ValidUntil.After(old.facts[index].Proof.ValidUntil)), "late observation was invented or renewed", fact)
 				}
 			}
 			testkit.Require(t, !(string(before) != string(mustDNSJSON(t, old.facts)) || string(after) != string(mustDNSJSON(t, next.facts))), "supplement changed either original observation set")

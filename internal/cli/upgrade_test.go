@@ -130,11 +130,7 @@ func newCLIReleaseTestServer(t *testing.T, latestVersion string, binaryPayload [
 	mux := http.NewServeMux()
 	var server *httptest.Server
 	mux.HandleFunc("/repos/yym68686/fugue/releases/latest", func(w http.ResponseWriter, r *http.Request) {
-		payload := githubReleasePayload{
-			TagName: latestVersion,
-			HTMLURL: "https://github.com/yym68686/fugue/releases/tag/" + latestVersion,
-			Assets:  []githubReleaseAsset{{Name: archiveName, BrowserDownloadURL: server.URL + "/downloads/" + archiveName}, {Name: cliChecksumsAssetName, BrowserDownloadURL: server.URL + "/downloads/" + cliChecksumsAssetName}},
-		}
+		payload := githubReleasePayload{TagName: latestVersion, HTMLURL: "https://github.com/yym68686/fugue/releases/tag/" + latestVersion, Assets: []githubReleaseAsset{{Name: archiveName, BrowserDownloadURL: server.URL + "/downloads/" + archiveName}, {Name: cliChecksumsAssetName, BrowserDownloadURL: server.URL + "/downloads/" + cliChecksumsAssetName}}}
 		w.Header().Set("Content-Type", "application/json")
 		mustNoErr(t, json.NewEncoder(w).Encode(payload))
 	})

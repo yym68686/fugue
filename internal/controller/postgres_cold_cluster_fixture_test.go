@@ -29,13 +29,8 @@ func TestColdDirectProductionSyntheticOnly(t *testing.T) {
 	if os.Getenv("FUGUE_COLD_PRODUCTION_SYNTHETIC") != "1" {
 		t.Skip("requires the dedicated production synthetic CI job")
 	}
-	f := coldCopyFixture{
-		namespace: os.Getenv("FUGUE_COLD_FIXTURE_NAMESPACE"), sourceNode: os.Getenv("FUGUE_COLD_FIXTURE_SOURCE"),
-		targetNode: os.Getenv("FUGUE_COLD_FIXTURE_WORKER"), storageClass: "fugue-postgres-rwo",
-		sourceUID: os.Getenv("FUGUE_COLD_FIXTURE_SOURCE_UID"), image: os.Getenv("FUGUE_COLD_FIXTURE_IMAGE"),
-	}
-	testkit.Require(t, !(!strings.HasPrefix(f.namespace, "fugue-cold-synthetic-") || f.sourceNode == "" ||
-		f.sourceUID == "" || !strings.HasPrefix(f.image, "ghcr.io/cloudnative-pg/postgresql:") || !strings.Contains(f.image, "@sha256:")), "missing synthetic namespace, pinned source Pod or PostgreSQL image")
+	f := coldCopyFixture{namespace: os.Getenv("FUGUE_COLD_FIXTURE_NAMESPACE"), sourceNode: os.Getenv("FUGUE_COLD_FIXTURE_SOURCE"), targetNode: os.Getenv("FUGUE_COLD_FIXTURE_WORKER"), storageClass: "fugue-postgres-rwo", sourceUID: os.Getenv("FUGUE_COLD_FIXTURE_SOURCE_UID"), image: os.Getenv("FUGUE_COLD_FIXTURE_IMAGE")}
+	testkit.Require(t, !(!strings.HasPrefix(f.namespace, "fugue-cold-synthetic-") || f.sourceNode == "" || f.sourceUID == "" || !strings.HasPrefix(f.image, "ghcr.io/cloudnative-pg/postgresql:") || !strings.Contains(f.image, "@sha256:")), "missing synthetic namespace, pinned source Pod or PostgreSQL image")
 	runColdCopyFixture(t, f)
 }
 
@@ -55,12 +50,8 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	mustNoErr(t, err)
 	testkit.Require(t, worker != "", "fixture worker not specified")
 	pod, found, err := c.getPod(ctx, ns, source)
-	testkit.Requiref(t, !(err != nil || !found || pod.ObservedUID == "" || pod.Metadata.DeletionTimestamp != "" ||
-		pod.Spec.HostNetwork || pod.Spec.NodeName == "" || pod.Spec.NodeName == worker ||
-		len(pod.Spec.Containers) != 1 || pod.Spec.Containers[0].Name != "postgres"), "source Pod is not on a different node: found=%v node=%s err=%v", found, pod.Spec.NodeName, err)
-	testkit.Require(t, !(f.sourceUID != "" && (pod.ObservedUID != f.sourceUID || pod.Spec.NodeName != f.sourceNode ||
-		pod.Metadata.Labels[fixtureLabel] != "source" || pod.Spec.Containers[0].Image != f.image ||
-		len(pod.Spec.Volumes) != 1 || pod.Spec.Volumes[0].Name != "source-data" || pod.Spec.Volumes[0].PersistentVolumeClaim != nil)), "source Pod does not match the synthetic fixture")
+	testkit.Requiref(t, !(err != nil || !found || pod.ObservedUID == "" || pod.Metadata.DeletionTimestamp != "" || pod.Spec.HostNetwork || pod.Spec.NodeName == "" || pod.Spec.NodeName == worker || len(pod.Spec.Containers) != 1 || pod.Spec.Containers[0].Name != "postgres"), "source Pod is not on a different node: found=%v node=%s err=%v", found, pod.Spec.NodeName, err)
+	testkit.Require(t, !(f.sourceUID != "" && (pod.ObservedUID != f.sourceUID || pod.Spec.NodeName != f.sourceNode || pod.Metadata.Labels[fixtureLabel] != "source" || pod.Spec.Containers[0].Image != f.image || len(pod.Spec.Volumes) != 1 || pod.Spec.Volumes[0].Name != "source-data" || pod.Spec.Volumes[0].PersistentVolumeClaim != nil)), "source Pod does not match the synthetic fixture")
 	original, err := coldSourceEvidenceCommand(ctx, c, ns, source, []string{"python3", "-c", coldProbeProgram, "offline", sourceData})
 	mustNoErr(t, err)
 	plan := coldStateName("fixture")
@@ -70,13 +61,11 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	testkit.Require(t, !(err != nil || !found || seedClaim.Metadata.UID == "" || seedClaim.Spec.StorageClassName != f.storageClass), "seed claim is not bound to the declared storage class and identity")
 	checkClaim := func() {
 		current, found, err := c.getPersistentVolumeClaim(ctx, ns, claim)
-		testkit.Requiref(t, !(err != nil || !found || current.Metadata.UID != seedClaim.Metadata.UID || current.Spec.StorageClassName != f.storageClass ||
-			current.Status.Phase != "Bound" || current.Spec.VolumeName == ""), "exact seed claim did not bind or changed: %v", err)
+		testkit.Requiref(t, !(err != nil || !found || current.Metadata.UID != seedClaim.Metadata.UID || current.Spec.StorageClassName != f.storageClass || current.Status.Phase != "Bound" || current.Spec.VolumeName == ""), "exact seed claim did not bind or changed: %v", err)
 	}
 	checkSource := func() {
 		current, found, err := c.getPod(ctx, ns, source)
-		testkit.Requiref(t, !(err != nil || !found || current.ObservedUID != pod.ObservedUID || current.Spec.NodeName != pod.Spec.NodeName ||
-			current.Metadata.DeletionTimestamp != "" || current.Status.Phase != "Running"), "source Pod changed: %v", err)
+		testkit.Requiref(t, !(err != nil || !found || current.ObservedUID != pod.ObservedUID || current.Spec.NodeName != pod.Spec.NodeName || current.Metadata.DeletionTimestamp != "" || current.Status.Phase != "Running"), "source Pod changed: %v", err)
 	}
 	grant, cert, key, err := makeColdDirectGrant(original, time.Now())
 	mustNoErr(t, err)
@@ -131,14 +120,8 @@ printf '%s\n' 'committed rows, payload and system identity verified'
 `
 	bootSpec := map[string]any{
 		"restartPolicy": "Never", "activeDeadlineSeconds": 100, "automountServiceAccountToken": false,
-		"containers": []map[string]any{{
-			"name": "postgres", "image": wanted.Image, "command": []string{"sh", "-ec", replay},
-			"env":             []map[string]string{{"name": "EXPECTED_SYSTEM_ID", "value": original.SystemID}},
-			"securityContext": map[string]any{"runAsUser": original.UID, "runAsGroup": original.GID, "allowPrivilegeEscalation": false},
-			"resources":       map[string]any{"requests": map[string]string{"cpu": "25m", "memory": "64Mi"}, "limits": map[string]string{"cpu": "300m", "memory": "256Mi"}},
-			"volumeMounts":    []map[string]string{{"name": "seed", "mountPath": "/seed"}},
-		}},
-		"volumes": []map[string]any{{"name": "seed", "persistentVolumeClaim": map[string]string{"claimName": claim}}},
+		"containers": []map[string]any{{"name": "postgres", "image": wanted.Image, "command": []string{"sh", "-ec", replay}, "env": []map[string]string{{"name": "EXPECTED_SYSTEM_ID", "value": original.SystemID}}, "securityContext": map[string]any{"runAsUser": original.UID, "runAsGroup": original.GID, "allowPrivilegeEscalation": false}, "resources": map[string]any{"requests": map[string]string{"cpu": "25m", "memory": "64Mi"}, "limits": map[string]string{"cpu": "300m", "memory": "256Mi"}}, "volumeMounts": []map[string]string{{"name": "seed", "mountPath": "/seed"}}}},
+		"volumes":    []map[string]any{{"name": "seed", "persistentVolumeClaim": map[string]string{"claimName": claim}}},
 	}
 	applyMovableRWOScheduling(bootSpec, scheduling)
 	var replayPod kubePod

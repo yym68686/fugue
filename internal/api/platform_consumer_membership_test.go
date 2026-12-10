@@ -16,10 +16,7 @@ func TestConsumerMembershipRetainsSilentEdgesAndBlocksPartialConvergence(t *test
 	state, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	now := time.Now().UTC()
 	stale := now.Add(-24 * time.Hour)
-	nodes := []model.EdgeNode{
-		{ID: "edge-current", EdgeGroupID: "group-a", Healthy: true, Status: model.EdgeHealthHealthy, LastHeartbeatAt: &now, LastSeenAt: &now},
-		{ID: "edge-silent", EdgeGroupID: "group-a", Healthy: false, Status: model.EdgeHealthUnknown, LastHeartbeatAt: &stale, LastSeenAt: &stale},
-	}
+	nodes := []model.EdgeNode{{ID: "edge-current", EdgeGroupID: "group-a", Healthy: true, Status: model.EdgeHealthHealthy, LastHeartbeatAt: &now, LastSeenAt: &now}, {ID: "edge-silent", EdgeGroupID: "group-a", Healthy: false, Status: model.EdgeHealthUnknown, LastHeartbeatAt: &stale, LastSeenAt: &stale}}
 	for _, node := range nodes {
 		testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(node)))
 	}
@@ -33,9 +30,7 @@ func TestConsumerMembershipRetainsSilentEdgesAndBlocksPartialConvergence(t *test
 	mustNoErr(t, err)
 	testkit.NoErr(t, testkit.Err(state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 	response := performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-state/convergence?release_set_id="+set.ReleaseSetID, admin, nil)
-	if response.Code != 200 {
-		t.Fatal(response.Body.String())
-	}
+	testkit.Require(t, response.Code == 200, response.Body.String())
 	var body struct {
 		Convergence []model.PlatformConsumerConvergenceStatus `json:"convergence"`
 	}

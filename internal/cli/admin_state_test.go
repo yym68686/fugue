@@ -118,9 +118,7 @@ func TestCLIStateRetriesWhenServingArtifactChangesDuringRead(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"expected_consumer_sets": sets})
 		case "/v1/admin/platform-state/convergence":
-			if r.URL.Query().Get("release_set_id") != artifactB.ID || r.URL.Query().Get("artifact_release_id") != releaseB.ID || r.URL.Query().Get("artifact_kind") != "" {
-				t.Fatalf("convergence was not bound to retried release: %s", r.URL.RawQuery)
-			}
+			testkit.Requiref(t, !(r.URL.Query().Get("release_set_id") != artifactB.ID || r.URL.Query().Get("artifact_release_id") != releaseB.ID || r.URL.Query().Get("artifact_kind") != ""), "convergence was not bound to retried release: %s", r.URL.RawQuery)
 			statuses := []model.PlatformConsumerConvergenceStatus{}
 			for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindDNSAnswerBundle, model.PlatformArtifactKindCaddyRouteConfig} {
 				statuses = append(statuses, model.PlatformConsumerConvergenceStatus{ExpectedConsumerSetID: "expect-" + kind, ArtifactKind: kind, ScopeKey: artifactB.ScopeKey, ExpectedGeneration: kind + "-b", Pass: true})
@@ -181,9 +179,7 @@ func TestCLIPinnedReleaseSetDoesNotUseUnrelatedCurrentRelease(t *testing.T) {
 		case "/v1/admin/artifacts/release-set-pinned/consumers":
 			fmt.Fprint(w, `{"consumers":[]}`)
 		case "/v1/admin/platform-state/convergence":
-			if r.URL.Query().Get("release_set_id") != artifact.ID || r.URL.Query().Get("artifact_release_id") != "" {
-				t.Errorf("pinned release set mixed with unrelated current release: %s", r.URL.RawQuery)
-			}
+			testkit.Checkf(t, !(r.URL.Query().Get("release_set_id") != artifact.ID || r.URL.Query().Get("artifact_release_id") != ""), "pinned release set mixed with unrelated current release: %s", r.URL.RawQuery)
 			json.NewEncoder(w).Encode(map[string]any{"convergence": []model.PlatformConsumerConvergenceStatus{{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Pass: false}}})
 		default:
 			t.Errorf("unexpected target %s", r.URL.Path)

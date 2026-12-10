@@ -29,8 +29,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 			st := newStoreTestDatabase(t, "")
 			tenant, _ := st.CreateTenant("Resize Tenant")
 			project, _ := st.CreateProject(tenant.ID, "services", "")
-			app, err := st.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{RuntimeID: "runtime_managed_shared", Image: "registry.example/service:one", Replicas: 1,
-				Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}})
+			app, err := st.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{RuntimeID: "runtime_managed_shared", Image: "registry.example/service:one", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}})
 			mustNoErr(t, err)
 			mustNoErr(t, st.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 			app, _ = st.GetApp(app.ID)
@@ -204,9 +203,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 				}
 				testkit.Require(t, errors.Is(err, errAppRequestResizeAborted), "revision drift did not compensate the whole cohort", err)
 				for _, pod := range pods {
-					if pod.Spec.Containers[0].Resources.Requests[dimension] != original {
-						t.Fatal("surviving Pod not restored", pod.Metadata.Name)
-					}
+					testkit.Require(t, pod.Spec.Containers[0].Resources.Requests[dimension] == original, "surviving Pod not restored", pod.Metadata.Name)
 				}
 				return
 			}

@@ -53,10 +53,7 @@ func TestRegistryAndIntentAreStrict(t *testing.T) {
 
 func TestIntentRuntimeResourceRollbackBindingsAreStrict(t *testing.T) {
 	target := RuntimeResourceTarget{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", ContainerType: "container"}
-	intent := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1,
-		ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest,
-		RuntimeResourcesFromForward: []RuntimeResourceTarget{target}, Rollback: "previous-git-lkg"}
+	intent := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, RuntimeResourcesFromForward: []RuntimeResourceTarget{target}, Rollback: "previous-git-lkg"}
 	mustNoErr(t, intent.Validate())
 	intent.RuntimeResourcesFromForward = []RuntimeResourceTarget{target, target}
 	if err := intent.Validate(); err == nil || !strings.Contains(err.Error(), "strictly identity ordered") {
@@ -75,11 +72,7 @@ func TestIntentRuntimeResourceRollbackBindingsAreStrict(t *testing.T) {
 
 func TestRegistryArtifactTargetsAreStrictAndContainPrimary(t *testing.T) {
 	registry := testRegistry()
-	registry.Components[0].ArtifactTargets = []ArtifactTarget{
-		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", ContainerType: "container"},
-		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "bootstrap", ContainerType: "init-container"},
-		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api-worker", Container: "api-worker", ContainerType: "container"},
-	}
+	registry.Components[0].ArtifactTargets = []ArtifactTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "bootstrap", ContainerType: "init-container"}, {APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api-worker", Container: "api-worker", ContainerType: "container"}}
 	mustNoErr(t, registry.Validate())
 	registry.Components[0].ArtifactTargets[0], registry.Components[0].ArtifactTargets[1] = registry.Components[0].ArtifactTargets[1], registry.Components[0].ArtifactTargets[0]
 	if err := registry.Validate(); err == nil || !strings.Contains(err.Error(), "strictly identity ordered") {
@@ -100,14 +93,10 @@ func TestEdgeGroupABTransitionIsStrictAndArtifactBound(t *testing.T) {
 	component := Component{
 		ID: "edge-worker-us", Family: "edge", IntentPath: "deploy/releases/edge-worker-us/intent.json", ManifestPath: "deploy/releases/edge-worker-us/resources.json",
 		SourceRoots: []string{"Dockerfile.edge", "cmd/fugue-edge"}, Artifact: Artifact{Repository: "ghcr.io/example/fugue-edge", Dockerfile: "Dockerfile.edge", Context: ".", BuildPackage: "./cmd/fugue-edge"},
-		ArtifactTargets: []ArtifactTarget{
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "fugue-fugue-edge-country-us-front", Container: "edge-front", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "fugue-fugue-edge-country-us-worker-a", Container: "edge", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "fugue-fugue-edge-country-us-worker-b", Container: "edge", ContainerType: "container"},
-		},
-		Workload:   Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "fugue-fugue-edge-country-us-front", Container: "edge-front", FieldManager: "fugue-edge-worker-us-declarative", RolloutMode: "on-delete"},
-		Transition: &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{GroupID: "edge-group-country-us", CandidateStageURL: "http://edge-control-us:8092/v1/authority/group-worker-candidates", CandidateKeyring: "/var/run/secrets/fugue-authority-recovery-us/keyring.json", FrontName: "fugue-fugue-edge-country-us-front", WorkerAName: "fugue-fugue-edge-country-us-worker-a", WorkerBName: "fugue-fugue-edge-country-us-worker-b", WorkerContainer: "edge", ActivationStatePath: "/var/lib/fugue-edge-front/activation.json", CASBinary: "/usr/local/bin/fugue-edge-front-cas", ExpectedNodes: 1, SoakSeconds: 180}},
-		Health:     []HealthProbe{{Type: "daemonset", Name: "fugue-fugue-edge-country-us-front"}}, Concurrency: "fugue-production-edge-worker-us",
+		ArtifactTargets: []ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "fugue-fugue-edge-country-us-front", Container: "edge-front", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "fugue-fugue-edge-country-us-worker-a", Container: "edge", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "fugue-fugue-edge-country-us-worker-b", Container: "edge", ContainerType: "container"}},
+		Workload:        Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "fugue-fugue-edge-country-us-front", Container: "edge-front", FieldManager: "fugue-edge-worker-us-declarative", RolloutMode: "on-delete"},
+		Transition:      &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{GroupID: "edge-group-country-us", CandidateStageURL: "http://edge-control-us:8092/v1/authority/group-worker-candidates", CandidateKeyring: "/var/run/secrets/fugue-authority-recovery-us/keyring.json", FrontName: "fugue-fugue-edge-country-us-front", WorkerAName: "fugue-fugue-edge-country-us-worker-a", WorkerBName: "fugue-fugue-edge-country-us-worker-b", WorkerContainer: "edge", ActivationStatePath: "/var/lib/fugue-edge-front/activation.json", CASBinary: "/usr/local/bin/fugue-edge-front-cas", ExpectedNodes: 1, SoakSeconds: 180}},
+		Health:          []HealthProbe{{Type: "daemonset", Name: "fugue-fugue-edge-country-us-front"}}, Concurrency: "fugue-production-edge-worker-us",
 	}
 	registry := Registry{APIVersion: RegistryAPIVersion, Kind: RegistryKind, Components: []Component{component}}
 	mustNoErr(t, registry.Validate())
@@ -131,9 +120,7 @@ func TestBuildPlanRequiresSameCommitIntent(t *testing.T) {
 	}
 	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/api/server.go", "deploy/releases/api/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "unexpected release plan: %+v", plan)
-	if len(plan.Releases[0].ChangedPaths) != 1 || plan.Releases[0].ChangedPaths[0] != "internal/api/server.go" {
-		t.Fatalf("unexpected API changed paths: %+v", plan.Releases[0].ChangedPaths)
-	}
+	testkit.Requiref(t, !(len(plan.Releases[0].ChangedPaths) != 1 || plan.Releases[0].ChangedPaths[0] != "internal/api/server.go"), "unexpected API changed paths: %+v", plan.Releases[0].ChangedPaths)
 }
 
 func TestGuardianDeliveryIsExplicitAndGroupScoped(t *testing.T) {
@@ -200,8 +187,7 @@ func TestBuildPlanSerializesSharedCodeAcrossDistinctArtifacts(t *testing.T) {
 	registry.Components[0].SourceRoots = append(registry.Components[0].SourceRoots, "internal/shared-runtime")
 	registry.Components[1].SourceRoots = append(registry.Components[1].SourceRoots, "internal/shared-runtime")
 	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/shared-runtime/runtime.go", "deploy/releases/api/intent.json"}))(t)
-	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
-		!reflect.DeepEqual(plan.Releases[0].ChangedPaths, []string{"internal/shared-runtime/runtime.go"})), "shared source was not serialized to the selected intent: %+v", plan.Releases)
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" || !reflect.DeepEqual(plan.Releases[0].ChangedPaths, []string{"internal/shared-runtime/runtime.go"})), "shared source was not serialized to the selected intent: %+v", plan.Releases)
 }
 
 func TestManifestChangeAlsoRequiresSameCommitIntent(t *testing.T) {
@@ -273,9 +259,7 @@ func TestBindIntentsKeepsSharedFailedAtomIntentsComponentScoped(t *testing.T) {
 	previousConfigSHA := make(map[string]string, 2)
 	superseded := make(SupersededIntents, 2)
 	for _, component := range []string{"api", "telemetry"} {
-		prior := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: component, Generation: 2,
-			ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: staleSHA, ExpectedPreviousManifestSHA: staleSHA,
-			ExpectedPreviousOCIRevision: staleSHA, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
+		prior := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: component, Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: staleSHA, ExpectedPreviousManifestSHA: staleSHA, ExpectedPreviousOCIRevision: staleSHA, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
 		next := prior
 		next.Generation++
 		next.ExpectedPreviousConfigSHA = testSHA1
@@ -299,26 +283,18 @@ func TestBindIntentsAllowsImmediateFailedPreflightPredecessorCorrection(t *testi
 	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"}))(t)
 	failedSHA := "3333333333333333333333333333333333333333"
 	staleSHA := "4444444444444444444444444444444444444444"
-	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: staleSHA, ExpectedPreviousManifestSHA: staleSHA,
-		ExpectedPreviousOCIRevision: staleSHA, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("c", 64), Rollback: "previous-git-lkg"}
-	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 3,
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1,
-		ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest,
-		SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
-	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: previous}}))(t)
+	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: staleSHA, ExpectedPreviousManifestSHA: staleSHA, ExpectedPreviousOCIRevision: staleSHA, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("c", 64), Rollback: "previous-git-lkg"}
+	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 3, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: previous}}))(t)
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.ExpectedPreviousImageDigest != testDigest ||
 		got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("failed preflight predecessor correction was not bound exactly: %+v", got)
 	}
 	wrongFailed := previous
 	wrongFailed.Generation = 1
-	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: wrongFailed}})), "predecessor correction from a different failed intent was accepted")
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: wrongFailed}})), "predecessor correction from a different failed intent was accepted")
 	current.ExpectedPreviousManifestSHA = staleSHA
-	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: previous}})), "predecessor correction with split source identities was accepted")
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: previous}})), "predecessor correction with split source identities was accepted")
 }
 
 func TestBindIntentsAllowsFailedPreflightRepairAgainstLiveGuardianLKG(t *testing.T) {
@@ -326,23 +302,16 @@ func TestBindIntentsAllowsFailedPreflightRepairAgainstLiveGuardianLKG(t *testing
 	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"}))(t)
 	failedSHA := "3333333333333333333333333333333333333333"
 	staleSHA := "4444444444444444444444444444444444444444"
-	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: staleSHA, ExpectedPreviousManifestSHA: staleSHA,
-		ExpectedPreviousOCIRevision: staleSHA, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("c", 64), Rollback: "previous-git-lkg"}
-	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 3,
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1,
-		ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest,
-		SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
-	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": staleSHA}, SupersededIntents{"api": {failedSHA: previous}}))(t)
+	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: staleSHA, ExpectedPreviousManifestSHA: staleSHA, ExpectedPreviousOCIRevision: staleSHA, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("c", 64), Rollback: "previous-git-lkg"}
+	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 3, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": staleSHA}, SupersededIntents{"api": {failedSHA: previous}}))(t)
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.ExpectedPreviousImageDigest != testDigest ||
 		got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("live Guardian LKG repair was not bound exactly: %+v", got)
 	}
 	wrongFailed := previous
 	wrongFailed.Generation = 1
-	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": staleSHA}, SupersededIntents{"api": {failedSHA: wrongFailed}})), "live LKG repair from a different failed intent was accepted")
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": staleSHA}, SupersededIntents{"api": {failedSHA: wrongFailed}})), "live LKG repair from a different failed intent was accepted")
 }
 
 func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.T) {
@@ -350,18 +319,12 @@ func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.
 	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"}))(t)
 	liveSHA := "3333333333333333333333333333333333333333"
 	previousRepairSHA := "4444444444444444444444444444444444444444"
-	stable := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1,
-		ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
-	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 3,
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: liveSHA, ExpectedPreviousManifestSHA: liveSHA,
-		ExpectedPreviousOCIRevision: liveSHA, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("c", 64),
-		SupersedesFailedConfigSHA: previousRepairSHA, Rollback: "previous-git-lkg"}
+	stable := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
+	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 3, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: liveSHA, ExpectedPreviousManifestSHA: liveSHA, ExpectedPreviousOCIRevision: liveSHA, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("c", 64), SupersedesFailedConfigSHA: previousRepairSHA, Rollback: "previous-git-lkg"}
 	current := stable
 	current.Generation = 4
 	current.SupersedesFailedConfigSHA = liveSHA
-	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": previousRepairSHA}, SupersededIntents{"api": {liveSHA: stable}}))(t)
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": previousRepairSHA}, SupersededIntents{"api": {liveSHA: stable}}))(t)
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.SupersedesFailedConfigSHA != liveSHA || got.RetrySameLKG {
 		t.Fatalf("chained live workload repair was not bound exactly: %+v", got)
 	}
@@ -373,8 +336,7 @@ func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.
 		t.Run(name, func(t *testing.T) {
 			next, prior := current, previous
 			mutate(&next, &prior)
-			if _, bindErr := BindIntents(registry, plan, map[string]Intent{"api": next}, map[string]Intent{"api": prior},
-				map[string]string{"api": previousRepairSHA}, SupersededIntents{"api": {liveSHA: stable}}); bindErr == nil {
+			if _, bindErr := BindIntents(registry, plan, map[string]Intent{"api": next}, map[string]Intent{"api": prior}, map[string]string{"api": previousRepairSHA}, SupersededIntents{"api": {liveSHA: stable}}); bindErr == nil {
 				t.Fatal("invalid chained live workload repair was accepted")
 			}
 		})

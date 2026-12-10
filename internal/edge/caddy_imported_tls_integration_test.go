@@ -32,27 +32,15 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 	}
 	writePair()
 	config := map[string]any{
-		"admin": map[string]any{"listen": "0.0.0.0:2019"},
-		"logging": map[string]any{"logs": map[string]any{
-			"default": map[string]any{"encoder": caddySecretRedactionEncoder(), "exclude": []string{"http.log.access.log0"}},
-			"log0":    map[string]any{"encoder": caddySecretRedactionEncoder(), "include": []string{"http.log.access.log0"}},
-		}},
-		"apps": map[string]any{
-			"http": map[string]any{"servers": map[string]any{"test": map[string]any{
-				"listen": []string{":8443"}, "tls_connection_policies": []any{map[string]any{}},
-				"logs":   map[string]any{"logger_names": map[string][]string{host: {"log0"}}},
-				"routes": []any{map[string]any{"handle": []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{map[string]string{"dial": "127.0.0.1:1"}}}}}},
-			}}},
-			"tls": map[string]any{"certificates": map[string]any{"load_files": []any{map[string]string{"certificate": "/certs/tls.crt", "key": "/certs/tls.key"}}}},
-		},
+		"admin":   map[string]any{"listen": "0.0.0.0:2019"},
+		"logging": map[string]any{"logs": map[string]any{"default": map[string]any{"encoder": caddySecretRedactionEncoder(), "exclude": []string{"http.log.access.log0"}}, "log0": map[string]any{"encoder": caddySecretRedactionEncoder(), "include": []string{"http.log.access.log0"}}}},
+		"apps":    map[string]any{"http": map[string]any{"servers": map[string]any{"test": map[string]any{"listen": []string{":8443"}, "tls_connection_policies": []any{map[string]any{}}, "logs": map[string]any{"logger_names": map[string][]string{host: {"log0"}}}, "routes": []any{map[string]any{"handle": []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{map[string]string{"dial": "127.0.0.1:1"}}}}}}}}}, "tls": map[string]any{"certificates": map[string]any{"load_files": []any{map[string]string{"certificate": "/certs/tls.crt", "key": "/certs/tls.key"}}}}},
 	}
 	raw, err := json.Marshal(config)
 	mustNoErr(t, err)
 	configPath := filepath.Join(dir, "config.json")
 	mustNoErr(t, os.WriteFile(configPath, raw, 0o600))
-	start := exec.Command("docker", "run", "--rm", "-d", "-p", "127.0.0.1::2019", "-p", "127.0.0.1::8443",
-		"-v", dir+":/certs:ro", "-v", configPath+":/etc/caddy/config.json:ro", image,
-		"caddy", "run", "--config", "/etc/caddy/config.json")
+	start := exec.Command("docker", "run", "--rm", "-d", "-p", "127.0.0.1::2019", "-p", "127.0.0.1::8443", "-v", dir+":/certs:ro", "-v", configPath+":/etc/caddy/config.json:ro", image, "caddy", "run", "--config", "/etc/caddy/config.json")
 	output, err := start.CombinedOutput()
 	mustNoErr(t, err)
 	containerID := strings.TrimSpace(string(output))

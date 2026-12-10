@@ -24,10 +24,7 @@ func physicalDisableFixture() (*physicalDisableFake, physicalBackupOptions) {
 	meta := func(name string) map[string]any {
 		return map[string]any{"name": name, "namespace": opts.namespace, "uid": name + "-uid", "resourceVersion": "1"}
 	}
-	return &physicalDisableFake{base: base,
-		cron:      map[string]any{"metadata": meta(opts.policy), "spec": map[string]any{"suspend": false}},
-		schedules: []map[string]any{{"metadata": meta("daily-physical"), "spec": map[string]any{"cluster": map[string]any{"name": "sample-db"}, "method": "barmanObjectStore"}}},
-	}, opts
+	return &physicalDisableFake{base: base, cron: map[string]any{"metadata": meta(opts.policy), "spec": map[string]any{"suspend": false}}, schedules: []map[string]any{{"metadata": meta("daily-physical"), "spec": map[string]any{"cluster": map[string]any{"name": "sample-db"}, "method": "barmanObjectStore"}}}}, opts
 }
 
 func (f *physicalDisableFake) kube(ctx context.Context, body any, args ...string) (map[string]any, error) {

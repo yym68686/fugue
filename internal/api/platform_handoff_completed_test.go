@@ -44,9 +44,7 @@ func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
 			policy.StableReleaseID, policy.UpdatedAt = "release-next", completed
 			policy.UpdatedByType, policy.UpdatedByID = model.ActorTypeSystem, "stable-release-sync"
 			promoted := completed
-			b.Releases = []model.AppRelease{{ID: policy.StableReleaseID, AppID: policy.AppID, TenantID: policy.TenantID,
-				RuntimeID: b.Apps[0].Spec.RuntimeID, Status: model.AppReleaseStatusServing, Role: model.AppReleaseRoleStable, PromotedAt: &promoted,
-				UpstreamURL: p.RuntimeSnapshot.Releases[0].UpstreamURL}}
+			b.Releases = []model.AppRelease{{ID: policy.StableReleaseID, AppID: policy.AppID, TenantID: policy.TenantID, RuntimeID: b.Apps[0].Spec.RuntimeID, Status: model.AppReleaseStatusServing, Role: model.AppReleaseRoleStable, PromotedAt: &promoted, UpstreamURL: p.RuntimeSnapshot.Releases[0].UpstreamURL}}
 			budget := time.Duration(0)
 			switch test.edit {
 			case "generation":
@@ -78,9 +76,7 @@ func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
 			mustNoErr(t, s.guardPendingStableHandoffs(ctx, p, b))
 			mustNoErr(t, s.captureManagedHandoffPartitions(ctx, &p, b, budget))
 			parts := p.RuntimeSnapshot.RetainedTrafficPartitions
-			if (len(parts) == 1) != test.keep {
-				t.Fatalf("unexpected retained routes (%d): %v", len(parts), p.Issues)
-			}
+			testkit.Requiref(t, (len(parts) == 1) == test.keep, "unexpected retained routes (%d): %v", len(parts), p.Issues)
 			if !test.keep {
 				return
 			}

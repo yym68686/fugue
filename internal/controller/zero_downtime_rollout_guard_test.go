@@ -74,14 +74,7 @@ func TestZeroDowntimeRolloutGuardAllowsStatelessManagedRuntimeMigration(t *testi
 	desired.Spec.RuntimeID = "runtime_target"
 	op := model.Operation{Type: model.OperationTypeMigrate, DesiredSpec: &desired.Spec}
 	desired.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecisionWithScheduling(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{NodeSelector: map[string]string{"fugue.io/shared-pool": "internal"}},
-		runtime.SchedulingConstraints{NodeSelector: map[string]string{"fugue.io/shared-pool": "internal", "fugue.io/location-country-code": "de"}},
-		"",
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecisionWithScheduling(op, current, desired, runtime.SchedulingConstraints{NodeSelector: map[string]string{"fugue.io/shared-pool": "internal"}}, runtime.SchedulingConstraints{NodeSelector: map[string]string{"fugue.io/shared-pool": "internal", "fugue.io/location-country-code": "de"}}, "")
 	testkit.Requiref(t, !decision.Refused, "stateless managed runtime migration should have a validated online plan: %+v", decision)
 	testkit.Requiref(t, decision.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected online restart migration intent, got %+v", decision)
 	testkit.Requiref(t, !(!decision.PodTemplateChanged || decision.Strategy != "RollingUpdate"), "expected migration scheduling to produce an online RollingUpdate: %+v", decision)
@@ -164,11 +157,7 @@ func TestZeroDowntimeRolloutGuardAllowsInitialDeployWithoutAServiceToProtect(t *
 func TestManagedAppReconcileGuardRefusesStoredDriftBeforeApply(t *testing.T) {
 	current := zeroDowntimeGuardTestApp(model.AppStorageClassFugueWorkspaceRWO)
 	current.Spec.Continuity = nil
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{Name: "app-demo", Namespace: "fg-tenant-demo"},
-		Spec:     runtime.ManagedAppSpec{AppID: current.ID, TenantID: current.TenantID, ProjectID: current.ProjectID, Name: current.Name, AppSpec: current.Spec},
-		Status:   runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Name: "app-demo", Namespace: "fg-tenant-demo"}, Spec: runtime.ManagedAppSpec{AppID: current.ID, TenantID: current.TenantID, ProjectID: current.ProjectID, Name: current.Name, AppSpec: current.Spec}, Status: runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1}}
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 	_, err := (&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(context.Background(), managed, desired, runtime.SchedulingConstraints{})
@@ -178,11 +167,7 @@ func TestManagedAppReconcileGuardRefusesStoredDriftBeforeApply(t *testing.T) {
 func TestManagedAppReconcileGuardAllowsInitialStoredSnapshot(t *testing.T) {
 	current := zeroDowntimeGuardTestApp(model.AppStorageClassFugueWorkspaceRWO)
 	current.Spec.Continuity = nil
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{Name: "app-demo", Namespace: "fg-tenant-demo"},
-		Spec:     runtime.ManagedAppSpec{AppID: current.ID, TenantID: current.TenantID, ProjectID: current.ProjectID, Name: current.Name, AppSpec: current.Spec},
-		Status:   runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhasePending},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Name: "app-demo", Namespace: "fg-tenant-demo"}, Spec: runtime.ManagedAppSpec{AppID: current.ID, TenantID: current.TenantID, ProjectID: current.ProjectID, Name: current.Name, AppSpec: current.Spec}, Status: runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhasePending}}
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 	testkit.NoErr(t, testkit.Err((&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(context.Background(), managed, desired, runtime.SchedulingConstraints{})), "initial stored snapshot must not be blocked")
@@ -191,11 +176,7 @@ func TestManagedAppReconcileGuardAllowsInitialStoredSnapshot(t *testing.T) {
 func TestManagedAppReconcileGuardAllowsRecoveryFromInitialFailure(t *testing.T) {
 	current := zeroDowntimeGuardTestApp(model.AppStorageClassFugueWorkspaceRWO)
 	current.Spec.Continuity = nil
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{Name: "app-demo", Namespace: "fg-tenant-demo"},
-		Spec:     runtime.ManagedAppSpec{AppID: current.ID, TenantID: current.TenantID, ProjectID: current.ProjectID, Name: current.Name, AppSpec: current.Spec},
-		Status:   runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Name: "app-demo", Namespace: "fg-tenant-demo"}, Spec: runtime.ManagedAppSpec{AppID: current.ID, TenantID: current.TenantID, ProjectID: current.ProjectID, Name: current.Name, AppSpec: current.Spec}, Status: runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError}}
 	testkit.NoErr(t, testkit.Err((&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(context.Background(), managed, current, runtime.SchedulingConstraints{})), "an initial failed deployment must remain repairable")
 }
 
@@ -215,19 +196,7 @@ func zeroDowntimeGuardTestApp(storageClass string) model.App {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:      "ghcr.io/example/demo:latest",
-			Ports:      []int{8080},
-			Replicas:   1,
-			RuntimeID:  "runtime_demo",
-			Env:        map[string]string{"MODE": "old"},
-			Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeDrainOnly}},
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: storageClass,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			},
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"MODE": "old"}, Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeDrainOnly}}, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: storageClass, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}},
 	}
 }
 

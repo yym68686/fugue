@@ -47,22 +47,9 @@ func (q *recordingQueue) QueueReport(u model.NodeUpdater) error {
 
 func TestScheduleReportsOnlyQueuesSupportedWork(t *testing.T) {
 	active := model.NodeUpdaterStatusActive
-	q := &recordingQueue{updaters: []model.NodeUpdater{
-		{ID: "inactive", Status: "inactive", UpdaterVersion: "v1"},
-		{ID: "unsupported", Status: active, UpdaterVersion: "v1"},
-		{ID: "current", Status: active, UpdaterVersion: "v2"},
-		{ID: "cannot-upgrade", Status: active, UpdaterVersion: "v1"},
-		{ID: "already-queued", Status: active, UpdaterVersion: "v1"},
-		{ID: "upgrade", Status: active, UpdaterVersion: "v1"},
-	}}
+	q := &recordingQueue{updaters: []model.NodeUpdater{{ID: "inactive", Status: "inactive", UpdaterVersion: "v1"}, {ID: "unsupported", Status: active, UpdaterVersion: "v1"}, {ID: "current", Status: active, UpdaterVersion: "v2"}, {ID: "cannot-upgrade", Status: active, UpdaterVersion: "v1"}, {ID: "already-queued", Status: active, UpdaterVersion: "v1"}, {ID: "upgrade", Status: active, UpdaterVersion: "v1"}}}
 	testkit.NoErr(t, ScheduleReports(context.Background(), q, "v2", func(current, target string) bool { return current != target }))
-	want := []string{
-		"can-report:unsupported",
-		"can-report:current", "report:current",
-		"can-report:cannot-upgrade", "can-upgrade:cannot-upgrade", "report:cannot-upgrade",
-		"can-report:already-queued", "can-upgrade:already-queued", "has-upgrade:already-queued", "report:already-queued",
-		"can-report:upgrade", "can-upgrade:upgrade", "has-upgrade:upgrade", "upgrade:upgrade", "report:upgrade",
-	}
+	want := []string{"can-report:unsupported", "can-report:current", "report:current", "can-report:cannot-upgrade", "can-upgrade:cannot-upgrade", "report:cannot-upgrade", "can-report:already-queued", "can-upgrade:already-queued", "has-upgrade:already-queued", "report:already-queued", "can-report:upgrade", "can-upgrade:upgrade", "has-upgrade:upgrade", "upgrade:upgrade", "report:upgrade"}
 	testkit.Requiref(t, slices.Equal(q.calls, want), "commands = %v, want %v", q.calls, want)
 }
 

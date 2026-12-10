@@ -36,13 +36,7 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	output, err := render(t, enabledArgs()...)
 	testkit.NoErrf(t, err, "render enabled chart: %v\n%s", err, output)
 	objects := decodeObjects(t, output)
-	wantKinds := []string{
-		"NetworkPolicy/edge-control-fugue-edge-control",
-		"PodDisruptionBudget/edge-control-fugue-edge-control",
-		"ServiceAccount/edge-control-fugue-edge-control",
-		"Service/edge-control-fugue-edge-control",
-		"Deployment/edge-control-fugue-edge-control",
-	}
+	wantKinds := []string{"NetworkPolicy/edge-control-fugue-edge-control", "PodDisruptionBudget/edge-control-fugue-edge-control", "ServiceAccount/edge-control-fugue-edge-control", "Service/edge-control-fugue-edge-control", "Deployment/edge-control-fugue-edge-control"}
 	if got := objectKinds(objects); !reflect.DeepEqual(got, wantKinds) {
 		t.Fatalf("rendered objects = %v, want %v\n%s", got, wantKinds, output)
 	}
@@ -56,9 +50,7 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 		t.Fatalf("unsafe deployment strategy: %+v", deployment.Spec)
 	}
 	pod := deployment.Spec.Template.Spec
-	testkit.Requiref(t, !(pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken ||
-		pod.EnableServiceLinks == nil || *pod.EnableServiceLinks ||
-		pod.ServiceAccountName != "edge-control-fugue-edge-control" || len(pod.Volumes) != 0), "unexpected Pod capability: %+v", pod)
+	testkit.Requiref(t, !(pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken || pod.EnableServiceLinks == nil || *pod.EnableServiceLinks || pod.ServiceAccountName != "edge-control-fugue-edge-control" || len(pod.Volumes) != 0), "unexpected Pod capability: %+v", pod)
 	if pod.SecurityContext == nil || pod.SecurityContext.RunAsNonRoot == nil || !*pod.SecurityContext.RunAsNonRoot ||
 		pod.SecurityContext.RunAsUser == nil || *pod.SecurityContext.RunAsUser != 65532 ||
 		pod.SecurityContext.RunAsGroup == nil || *pod.SecurityContext.RunAsGroup != 65532 ||
@@ -67,8 +59,7 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	}
 	testkit.Requiref(t, len(pod.Containers) == 1, "containers = %d, want 1", len(pod.Containers))
 	container := pod.Containers[0]
-	testkit.Requiref(t, !(container.Name != "edge-control" || container.Image != "registry.example.test/fugue/edge-control@"+testDigest ||
-		container.ImagePullPolicy != corev1.PullIfNotPresent || len(container.EnvFrom) != 0 || len(container.VolumeMounts) != 0), "unexpected container identity/capability: %+v", container)
+	testkit.Requiref(t, !(container.Name != "edge-control" || container.Image != "registry.example.test/fugue/edge-control@"+testDigest || container.ImagePullPolicy != corev1.PullIfNotPresent || len(container.EnvFrom) != 0 || len(container.VolumeMounts) != 0), "unexpected container identity/capability: %+v", container)
 	wantEnv := map[string]string{"FUGUE_EDGE_CONTROL_ENABLED": "true", "FUGUE_EDGE_CONTROL_BIND_ADDR": "0.0.0.0:8092", "FUGUE_EDGE_CONTROL_SHUTDOWN_TIMEOUT": "10s"}
 	gotEnv := make(map[string]string, len(container.Env))
 	for _, variable := range container.Env {
@@ -77,11 +68,8 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	}
 	testkit.Requiref(t, reflect.DeepEqual(gotEnv, wantEnv), "environment = %#v, want %#v", gotEnv, wantEnv)
 	security := container.SecurityContext
-	testkit.Requiref(t, !(security == nil || security.AllowPrivilegeEscalation == nil || *security.AllowPrivilegeEscalation ||
-		security.Privileged == nil || *security.Privileged || security.ReadOnlyRootFilesystem == nil || !*security.ReadOnlyRootFilesystem ||
-		security.Capabilities == nil || !reflect.DeepEqual(security.Capabilities.Drop, []corev1.Capability{"ALL"})), "unsafe container security context: %+v", security)
-	testkit.Requiref(t, !(container.Resources.Requests.Cpu().IsZero() || container.Resources.Requests.Memory().IsZero() ||
-		container.Resources.Limits.Cpu().IsZero() || container.Resources.Limits.Memory().IsZero()), "resources are not bounded: %+v", container.Resources)
+	testkit.Requiref(t, !(security == nil || security.AllowPrivilegeEscalation == nil || *security.AllowPrivilegeEscalation || security.Privileged == nil || *security.Privileged || security.ReadOnlyRootFilesystem == nil || !*security.ReadOnlyRootFilesystem || security.Capabilities == nil || !reflect.DeepEqual(security.Capabilities.Drop, []corev1.Capability{"ALL"})), "unsafe container security context: %+v", security)
+	testkit.Requiref(t, !(container.Resources.Requests.Cpu().IsZero() || container.Resources.Requests.Memory().IsZero() || container.Resources.Limits.Cpu().IsZero() || container.Resources.Limits.Memory().IsZero()), "resources are not bounded: %+v", container.Resources)
 	for name, probe := range map[string]*corev1.Probe{"startup": container.StartupProbe, "liveness": container.LivenessProbe, "readiness": container.ReadinessProbe} {
 		testkit.Requiref(t, !(probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Port.StrVal != "health"), "%s probe is not local HTTP: %+v", name, probe)
 	}
@@ -105,13 +93,10 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	testkit.Requiref(t, !(service.Spec.Type != corev1.ServiceTypeClusterIP || len(service.Spec.Ports) != 1 || service.Spec.Ports[0].Port != 8092), "service escaped cluster-local boundary: %+v", service.Spec)
 	var pdb policyv1.PodDisruptionBudget
 	decodeTyped(t, objectByKind(t, objects, "PodDisruptionBudget"), &pdb)
-	if pdb.Spec.MaxUnavailable == nil || pdb.Spec.MaxUnavailable.IntValue() != 1 || pdb.Spec.MinAvailable != nil {
-		t.Fatalf("non-authoritative shadow PDB must not block node maintenance: %+v", pdb.Spec)
-	}
+	testkit.Requiref(t, !(pdb.Spec.MaxUnavailable == nil || pdb.Spec.MaxUnavailable.IntValue() != 1 || pdb.Spec.MinAvailable != nil), "non-authoritative shadow PDB must not block node maintenance: %+v", pdb.Spec)
 	var networkPolicy networkingv1.NetworkPolicy
 	decodeTyped(t, objectByKind(t, objects, "NetworkPolicy"), &networkPolicy)
-	testkit.Requiref(t, !(!reflect.DeepEqual(networkPolicy.Spec.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}) ||
-		len(networkPolicy.Spec.Egress) != 0 || len(networkPolicy.Spec.Ingress) != 1), "network policy is not default-deny egress/restricted ingress: %+v", networkPolicy.Spec)
+	testkit.Requiref(t, !(!reflect.DeepEqual(networkPolicy.Spec.PolicyTypes, []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}) || len(networkPolicy.Spec.Egress) != 0 || len(networkPolicy.Spec.Ingress) != 1), "network policy is not default-deny egress/restricted ingress: %+v", networkPolicy.Spec)
 	peer := networkPolicy.Spec.Ingress[0].From
 	if len(peer) != 1 || peer[0].NamespaceSelector == nil || peer[0].PodSelector == nil ||
 		peer[0].PodSelector.MatchLabels["fugue.io/edge-control-client"] != "true" {

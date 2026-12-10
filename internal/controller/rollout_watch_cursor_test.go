@@ -82,9 +82,7 @@ func TestUnboundOrFailedWatchUsesPollingBudget(t *testing.T) {
 			c := &kubeClient{client: server.Client(), baseURL: server.URL}
 			start := time.Now()
 			err := c.waitForAnyObjectEvent(context.Background(), []kubeWatchTarget{{apiPath: "/api/v1/pods", resourceVersion: rv}}, 40*time.Millisecond)
-			if err != nil || time.Since(start) < 35*time.Millisecond {
-				t.Fatalf("watch spun instead of bounded retry: %v %v", time.Since(start), err)
-			}
+			testkit.Requiref(t, !(err != nil || time.Since(start) < 35*time.Millisecond), "watch spun instead of bounded retry: %v %v", time.Since(start), err)
 			want := int32(0)
 			if rv == "42" {
 				want = 1

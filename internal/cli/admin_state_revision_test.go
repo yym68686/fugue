@@ -42,9 +42,7 @@ func TestArtifactStateUsesNewestExactExpectationRevision(t *testing.T) {
 						w.WriteHeader(http.StatusForbidden)
 						return
 					}
-					if r.URL.Query().Get("release_set_id") != artifact.ID || r.URL.Query().Get("artifact_release_id") != release.ID || r.URL.Query().Get("scope_key") != artifact.ScopeKey {
-						t.Errorf("expectation read lost the exact release: %s", r.URL.RawQuery)
-					}
+					testkit.Checkf(t, !(r.URL.Query().Get("release_set_id") != artifact.ID || r.URL.Query().Get("artifact_release_id") != release.ID || r.URL.Query().Get("scope_key") != artifact.ScopeKey), "expectation read lost the exact release: %s", r.URL.RawQuery)
 					sets := []model.PlatformExpectedConsumerSet{old, latest}
 					switch scenario {
 					case "ambiguous-revision":

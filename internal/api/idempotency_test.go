@@ -38,13 +38,7 @@ func TestHashImportGitHubRequestChangesWhenEnvChanges(t *testing.T) {
 }
 
 func TestHashImportGitHubRequestChangesWhenPersistentStorageSeedFilesChange(t *testing.T) {
-	req := importGitHubRequest{
-		ProjectID:                  "project_1",
-		RepoURL:                    "https://github.com/example/demo",
-		Branch:                     "main",
-		Name:                       "demo",
-		PersistentStorageSeedFiles: []importGitHubPersistentStorageSeedFile{{Service: "app", Path: "/home/api.yaml", SeedContent: "providers: []\n"}},
-	}
+	req := importGitHubRequest{ProjectID: "project_1", RepoURL: "https://github.com/example/demo", Branch: "main", Name: "demo", PersistentStorageSeedFiles: []importGitHubPersistentStorageSeedFile{{Service: "app", Path: "/home/api.yaml", SeedContent: "providers: []\n"}}}
 	hashA := testkit.Must(hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1))(t)
 	req.PersistentStorageSeedFiles[0].SeedContent = "providers:\n  - openai\n"
 	hashB := testkit.Must(hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1))(t)
@@ -52,13 +46,7 @@ func TestHashImportGitHubRequestChangesWhenPersistentStorageSeedFilesChange(t *t
 }
 
 func TestHashImportGitHubRequestChangesWhenPersistentStorageChanges(t *testing.T) {
-	req := importGitHubRequest{
-		ProjectID:         "project_1",
-		RepoURL:           "https://github.com/example/demo",
-		Branch:            "main",
-		Name:              "demo",
-		PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/var/lib/data"}, {Kind: "file", Path: "/srv/config.json", SeedContent: "{\"demo\":true}"}}},
-	}
+	req := importGitHubRequest{ProjectID: "project_1", RepoURL: "https://github.com/example/demo", Branch: "main", Name: "demo", PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/var/lib/data"}, {Kind: "file", Path: "/srv/config.json", SeedContent: "{\"demo\":true}"}}}}
 	hashA := testkit.Must(hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1))(t)
 	req.PersistentStorage.Mounts[1].SeedContent = "{\"demo\":false}"
 	hashB := testkit.Must(hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1))(t)

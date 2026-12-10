@@ -98,20 +98,10 @@ func TestNodeWorkerCommandBindsFixedProjectionAndRecipient(t *testing.T) {
 	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 	source := func(c string) string { return strings.Repeat(c, 40) }
 	uid := func(i int) string { return fmt.Sprintf("00000000-0000-0000-0000-%012d", i) }
-	previous, err := st.ApplyActivationCAS(state, st.ActivationCASRequest{
-		Operation: st.ActivationOperationInit, GroupID: group, ExpectedSlot: "b", TargetSlot: "b",
-		InitialGeneration: 912, BundleGeneration: "fixture.p10.r1", WorkerSourceCommit: source("b"),
-		WorkerImageDigest: digest("b"), Reason: "verified fixture predecessor",
-	}, now.Add(-time.Second))
+	previous, err := st.ApplyActivationCAS(state, st.ActivationCASRequest{Operation: st.ActivationOperationInit, GroupID: group, ExpectedSlot: "b", TargetSlot: "b", InitialGeneration: 912, BundleGeneration: "fixture.p10.r1", WorkerSourceCommit: source("b"), WorkerImageDigest: digest("b"), Reason: "verified fixture predecessor"}, now.Add(-time.Second))
 	testkit.NoErr(t, err)
 	id := st.NativeRecipient{PodUID: uid(1), Node: "edge-pilot", Group: group, Incarnation: digest("f")}
-	j, err := (st.NodeWorkerJournal{
-		Schema: st.NodeWorkerJournalSchema, Recipient: id, NodeUID: uid(2), ServiceUID: uid(3),
-		PredecessorWorkerUID: uid(4), CandidateWorkerUID: uid(5), Expected: previous.Current,
-		PredecessorProcess: digest("a"), CandidateProcess: digest("c"), CandidateComponent: "test-candidate",
-		Candidate:     st.ActivationRepairRelease{Slot: "a", BundleGeneration: "fixture.p11.r1", WorkerSourceCommit: source("c"), WorkerImageDigest: digest("c")},
-		ReleaseDigest: digest("d"), CreatedAt: now,
-	}).Seal()
+	j, err := (st.NodeWorkerJournal{Schema: st.NodeWorkerJournalSchema, Recipient: id, NodeUID: uid(2), ServiceUID: uid(3), PredecessorWorkerUID: uid(4), CandidateWorkerUID: uid(5), Expected: previous.Current, PredecessorProcess: digest("a"), CandidateProcess: digest("c"), CandidateComponent: "test-candidate", Candidate: st.ActivationRepairRelease{Slot: "a", BundleGeneration: "fixture.p11.r1", WorkerSourceCommit: source("c"), WorkerImageDigest: digest("c")}, ReleaseDigest: digest("d"), CreatedAt: now}).Seal()
 	testkit.NoErr(t, err)
 	cfg := st.Config{NodeHost: "127.0.0.1", EdgeID: id.Node, EdgeGroupID: group, ActiveSlotFile: state, RequireActivationState: true,
 		Slots:           map[string]st.SlotTargets{"a": {HTTPAddress: "127.0.0.1:18080", HTTPSAddress: "127.0.0.1:18443"}, "b": {HTTPAddress: "127.0.0.1:28080", HTTPSAddress: "127.0.0.1:28443"}},

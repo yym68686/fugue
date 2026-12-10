@@ -78,8 +78,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer caddy.Close()
-	s := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat", EdgeID: "edge-fixture", EdgeGroupID: group, EdgeSlot: "b", EdgeReleaseEpoch: source, CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second,
-		CaddyEnabled: true, CaddyAdminURL: caddy.URL, CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:18081", CaddyTLSMode: caddyTLSModeOff}, RouteBundleSourceConfig{URL: server.URL + edgeControlBundlePath, CandidateURL: server.URL + edgeControlCandidateBundlePath, TokenFile: token, VerifierKeyringFile: keyring, ActivationStateFile: activation}, log.New(io.Discard, "", 0))
+	s := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat", EdgeID: "edge-fixture", EdgeGroupID: group, EdgeSlot: "b", EdgeReleaseEpoch: source, CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second, CaddyEnabled: true, CaddyAdminURL: caddy.URL, CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:18081", CaddyTLSMode: caddyTLSModeOff}, RouteBundleSourceConfig{URL: server.URL + edgeControlBundlePath, CandidateURL: server.URL + edgeControlCandidateBundlePath, TokenFile: token, VerifierKeyringFile: keyring, ActivationStateFile: activation}, log.New(io.Discard, "", 0))
 	defer s.cancelCurrentCaddyWarmup()
 	if parked {
 		ref := "registry.example.test/edge@sha256:" + strings.Repeat("c", 64)

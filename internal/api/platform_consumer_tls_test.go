@@ -14,10 +14,7 @@ import (
 func TestCellCertificateReferenceAllowsSharedHostnamePlatformPaths(t *testing.T) {
 	host := "shared.example.test"
 	artifact := model.PlatformArtifact{Content: map[string]any{"certificates": []any{map[string]any{"hostname": host, "policy": "custom-domain", "app_id": "app-one", "tenant_id": "tenant-one"}}}}
-	bundle := model.EdgeRouteBundle{Routes: []model.EdgeRouteBinding{
-		{Hostname: host, PathPrefix: "/api", TLSPolicy: "platform", RoutePolicy: model.EdgeRoutePolicyEnabled},
-		{Hostname: host, PathPrefix: "/", TLSPolicy: "custom-domain", AppID: "app-one", TenantID: "tenant-one", RoutePolicy: model.EdgeRoutePolicyEnabled},
-	}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{{Hostname: host, Status: model.AppDomainStatusVerified, AppID: "app-one", TenantID: "tenant-one"}}}
+	bundle := model.EdgeRouteBundle{Routes: []model.EdgeRouteBinding{{Hostname: host, PathPrefix: "/api", TLSPolicy: "platform", RoutePolicy: model.EdgeRoutePolicyEnabled}, {Hostname: host, PathPrefix: "/", TLSPolicy: "custom-domain", AppID: "app-one", TenantID: "tenant-one", RoutePolicy: model.EdgeRoutePolicyEnabled}}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{{Hostname: host, Status: model.AppDomainStatusVerified, AppID: "app-one", TenantID: "tenant-one"}}}
 	testkit.NoErr(t, testkit.Err(certificateReferenceForRoutes(artifact, bundle, host)), "unrelated platform path invalidated the signed custom-domain owner")
 	artifact.Content["certificates"] = []any{map[string]any{"hostname": host, "policy": "platform"}}
 	testkit.NoErr(t, testkit.Err(certificateReferenceForRoutes(artifact, bundle, host)), "shared hostname reference lost the signed custom-domain owner")
@@ -42,9 +39,7 @@ func assertCellCertificateAccess(t *testing.T, s *Server, app model.App, parent 
 	read := func(token, path string, status int) {
 		t.Helper()
 		response := performJSONRequest(t, s, http.MethodGet, path, token, nil)
-		if response.Code != status {
-			t.Fatalf("certificate response %d want %d: %s", response.Code, status, response.Body.String())
-		}
+		testkit.Requiref(t, response.Code == status, "certificate response %d want %d: %s", response.Code, status, response.Body.String())
 		testkit.Require(t, response.Header().Get("Cache-Control") == "private, no-store", "certificate response is cacheable")
 		testkit.Require(t, strings.Contains(response.Body.String(), "synthetic-private-key") == (status == http.StatusOK), "certificate disclosure does not match authorization")
 	}

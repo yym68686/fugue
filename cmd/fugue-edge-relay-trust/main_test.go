@@ -17,11 +17,7 @@ import (
 )
 
 func pilot() declaration {
-	return declaration{Schema: schema, Peers: []peerIdentity{
-		{Edge: "edge-a", Slot: "a", TLSName: "slot-a.edge-a.example.test"},
-		{Edge: "edge-a", Slot: "b", TLSName: "slot-b.edge-a.example.test"},
-		{Edge: "edge-b", Slot: "a", TLSName: "slot-a.edge-b.example.test"},
-	}}
+	return declaration{Schema: schema, Peers: []peerIdentity{{Edge: "edge-a", Slot: "a", TLSName: "slot-a.edge-a.example.test"}, {Edge: "edge-a", Slot: "b", TLSName: "slot-b.edge-a.example.test"}, {Edge: "edge-b", Slot: "a", TLSName: "slot-a.edge-b.example.test"}}}
 }
 
 func TestTrustPrivatePackagesAreSeparatedAndExact(t *testing.T) {

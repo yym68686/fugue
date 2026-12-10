@@ -108,12 +108,8 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	created := *lease.DeepCopy()
 	mu.Unlock()
 	testkit.Requiref(t, !(created.Name != leaseName || created.Namespace != namespace), "unexpected Lease identity: %+v", created.ObjectMeta)
-	if created.Spec.HolderIdentity == nil || *created.Spec.HolderIdentity != "backup/"+runID {
-		t.Fatalf("unexpected backup holder: %+v", created.Spec.HolderIdentity)
-	}
-	if created.Spec.LeaseDurationSeconds == nil || *created.Spec.LeaseDurationSeconds != 120 {
-		t.Fatalf("unexpected Lease duration: %+v", created.Spec.LeaseDurationSeconds)
-	}
+	testkit.Requiref(t, !(created.Spec.HolderIdentity == nil || *created.Spec.HolderIdentity != "backup/"+runID), "unexpected backup holder: %+v", created.Spec.HolderIdentity)
+	testkit.Requiref(t, !(created.Spec.LeaseDurationSeconds == nil || *created.Spec.LeaseDurationSeconds != 120), "unexpected Lease duration: %+v", created.Spec.LeaseDurationSeconds)
 	token := created.Annotations[backupworker.CoordinationTokenAnnotation]
 	testkit.Requiref(t, !(len(token) != 32 || strings.Trim(token, "0123456789abcdef") != ""), "expected a 128-bit lowercase hex fencing token, got %q", token)
 	held, err = coordinationLease.TryAcquireOrRenew(context.Background(), now.Add(30*time.Second))
@@ -123,12 +119,8 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	mu.Lock()
 	releasedLease := *lease.DeepCopy()
 	mu.Unlock()
-	if releasedLease.Spec.HolderIdentity == nil || *releasedLease.Spec.HolderIdentity != "" {
-		t.Fatalf("expected empty holder after release: %+v", releasedLease.Spec.HolderIdentity)
-	}
-	if releasedLease.Spec.LeaseDurationSeconds == nil || *releasedLease.Spec.LeaseDurationSeconds != 120 {
-		t.Fatalf("expected schema-valid duration after release: %+v", releasedLease.Spec.LeaseDurationSeconds)
-	}
+	testkit.Requiref(t, !(releasedLease.Spec.HolderIdentity == nil || *releasedLease.Spec.HolderIdentity != ""), "expected empty holder after release: %+v", releasedLease.Spec.HolderIdentity)
+	testkit.Requiref(t, !(releasedLease.Spec.LeaseDurationSeconds == nil || *releasedLease.Spec.LeaseDurationSeconds != 120), "expected schema-valid duration after release: %+v", releasedLease.Spec.LeaseDurationSeconds)
 	if got := releasedLease.Annotations[backupworker.CoordinationTokenAnnotation]; got != "" {
 		t.Fatalf("expected fencing token to be cleared, got %q", got)
 	}

@@ -28,16 +28,7 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim operation: found=%v err=%v", found, err)
 	}
-	attempt, err := s.CreateReleaseAttempt(model.ReleaseAttempt{
-		TenantID:          tenant.ID,
-		ProjectID:         project.ID,
-		AppID:             app.ID,
-		TriggerType:       model.ReleaseAttemptTriggerManualDeploy,
-		TriggerActorType:  model.ReleaseAttemptActorUser,
-		SourceOperationID: op.ID,
-		RootOperationID:   op.ID,
-		Status:            model.ReleaseAttemptStatusDeploying,
-	})
+	attempt, err := s.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, TriggerType: model.ReleaseAttemptTriggerManualDeploy, TriggerActorType: model.ReleaseAttemptActorUser, SourceOperationID: op.ID, RootOperationID: op.ID, Status: model.ReleaseAttemptStatusDeploying})
 	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	call := func() *httptest.ResponseRecorder {

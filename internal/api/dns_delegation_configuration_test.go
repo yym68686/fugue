@@ -104,9 +104,7 @@ func TestDelegationNeverFallsBackToEnvironmentOrDraft(t *testing.T) {
 	updated := s.applyHostedDNSZonePreflight(old, response)
 	testkit.Require(t, !(!reflect.DeepEqual(old.ExpectedNameservers, updated.ExpectedNameservers) || updated.DelegationStatus != model.HostedZoneDelegationStatusPending), "bad config erased last expectation")
 	r := performJSONRequest(t, s, http.MethodPost, "/v1/dns/zones", admin, map[string]any{"zone_name": "new.example.test", "tenant_id": "synthetic-tenant"})
-	if r.Code != 503 {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	testkit.Require(t, r.Code == 503, r.Code, r.Body.String())
 	zones, _ := s.store.ListHostedZones("", true)
 	testkit.Require(t, len(zones) == 0, "missing verified config created zone")
 }
@@ -155,11 +153,7 @@ func TestVerifiedDelegationBindsHistoricalSourcesAndRejectsInvalidSource(t *test
 func TestPinnedDelegationUsesExplicitTemplateAndUnexpiredDeclaredGlue(t *testing.T) {
 	p, consumers, _ := pinnedDNSFixture()
 	now := time.Now().UTC()
-	intent := platformproducer.StaticIntentInput{Consumers: consumers, DNS: []model.EdgeDNSRecord{
-		{Name: "ns.example.test", Type: "A", Values: []string{"192.0.2.1", "192.0.2.2"}, ValueExpirations: map[string]time.Time{"192.0.2.1": now.Add(-time.Second)}, TTL: 60},
-		{Name: "new.example.test", Type: "NS", Values: []string{"rogue.example.test"}, TTL: 60},
-		{Name: "unused.example.test", Type: "A", Values: []string{"192.0.2.3"}, TTL: 60},
-	}}
+	intent := platformproducer.StaticIntentInput{Consumers: consumers, DNS: []model.EdgeDNSRecord{{Name: "ns.example.test", Type: "A", Values: []string{"192.0.2.1", "192.0.2.2"}, ValueExpirations: map[string]time.Time{"192.0.2.1": now.Add(-time.Second)}, TTL: 60}, {Name: "new.example.test", Type: "NS", Values: []string{"rogue.example.test"}, TTL: 60}, {Name: "unused.example.test", Type: "A", Values: []string{"192.0.2.3"}, TTL: 60}}}
 	testkit.WantErr(t, testkit.Err(dnsDelegationHintsFromPinned("new.example.test", intent, p, nil, now)), "undeclared zone accepted without template")
 	hint := testkit.Must(dnsDelegationHintsFromPinned("new.example.test", intent, p, []platformproducer.HostedZoneTemplate{{NodeID: "dns-a", TemplateZone: "example.test"}}, now))(t)
 	testkit.Require(t, !(!reflect.DeepEqual(hint.Nameservers, []string{"ns.example.test"}) || !reflect.DeepEqual(hint.ARecords["ns.example.test"], []string{"192.0.2.2"}) || len(hint.ARecords) != 1), "authority/glue mixed with ambient records or expiry", hint)
@@ -169,12 +163,7 @@ func TestPinnedDelegationUsesExplicitTemplateAndUnexpiredDeclaredGlue(t *testing
 
 func TestDelegationUsesDeclaredPhysicalMultiZoneFacts(t *testing.T) {
 	now := time.Now().UTC()
-	nodes := []model.DNSNode{
-		{ID: "dns-a--zone-old", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "hosted.example.test", ServingGeneration: "obsolete", Healthy: false},
-		{ID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "base.example.test", ServingGeneration: "current", Healthy: true, LastSeenAt: &now},
-		{ID: "foreign", EdgeGroupID: "edge-group-a", Zone: "hosted.example.test", Healthy: true},
-		{ID: "dns-b", EdgeGroupID: "wrong-group", Zone: "hosted.example.test", Healthy: true},
-	}
+	nodes := []model.DNSNode{{ID: "dns-a--zone-old", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "hosted.example.test", ServingGeneration: "obsolete", Healthy: false}, {ID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "base.example.test", ServingGeneration: "current", Healthy: true, LastSeenAt: &now}, {ID: "foreign", EdgeGroupID: "edge-group-a", Zone: "hosted.example.test", Healthy: true}, {ID: "dns-b", EdgeGroupID: "wrong-group", Zone: "hosted.example.test", Healthy: true}}
 	original := append([]model.DNSNode(nil), nodes...)
 	for _, input := range [][]model.DNSNode{nodes, {nodes[1], nodes[0], nodes[2], nodes[3]}} {
 		out := dnsNodesForVerifiedDelegation(input, "hosted.example.test", map[string]string{"dns-a": "edge-group-a", "dns-b": "edge-group-b"})
@@ -230,9 +219,7 @@ func TestHostedZoneCreationUsesVerifiedTemplateWithoutAmbientNS(t *testing.T) {
 	}
 	s.dnsParentNSLookup = func(context.Context, string) ([]string, error) { return nil, nil }
 	response := performJSONRequest(t, s, http.MethodPost, "/v1/dns/zones", admin, map[string]any{"zone_name": "hosted.example.test", "tenant_id": app.TenantID})
-	if response.Code != 201 {
-		t.Fatal(response.Code, response.Body.String())
-	}
+	testkit.Require(t, response.Code == 201, response.Code, response.Body.String())
 	var result struct {
 		Zone model.HostedZone `json:"zone"`
 	}

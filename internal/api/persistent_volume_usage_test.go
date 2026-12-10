@@ -21,23 +21,13 @@ func TestLocalPathPersistentVolumeUsesDirectoryUsageWithoutCapacity(t *testing.T
 	nodeUsedBytes := uint64(229_870_346_240)
 	nodeCapacity := uint64(439_634_501_632)
 	app := model.App{ID: "app-demo", Name: "demo"}
-	snapshot := resourceUsageSnapshot(
-		"node-a",
-		"tenant",
-		"demo-pod",
-		map[string]string{runtime.FugueLabelAppID: app.ID},
-		kubeNodeSummaryVolume{Name: "data", PVCRef: &kubeNodeSummaryVolumeRef{Name: "demo-data", Namespace: "tenant"}, UsedBytes: &nodeUsedBytes, CapacityBytes: &nodeCapacity},
-	)
+	snapshot := resourceUsageSnapshot("node-a", "tenant", "demo-pod", map[string]string{runtime.FugueLabelAppID: app.ID}, kubeNodeSummaryVolume{Name: "data", PVCRef: &kubeNodeSummaryVolumeRef{Name: "demo-data", Namespace: "tenant"}, UsedBytes: &nodeUsedBytes, CapacityBytes: &nodeCapacity})
 	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{claimKey: {usedBytes: int64Pointer(directoryBytes)}}}
 	overlay := buildCurrentResourceUsageOverlayWithPolicies([]clusterNodeSnapshot{snapshot}, []model.App{app}, nil, policies)
 	usage, ok := overlay.apps[app.ID]
 	testkit.Require(t, ok, "expected app resource usage")
-	if usage.PersistentStorageUsedBytes == nil || *usage.PersistentStorageUsedBytes != directoryBytes {
-		t.Fatalf("expected directory usage %d, got %#v", directoryBytes, usage.PersistentStorageUsedBytes)
-	}
-	if usage.PersistentStorageCapacityBytes != nil {
-		t.Fatalf("expected unenforced local-path capacity to be omitted, got %d", *usage.PersistentStorageCapacityBytes)
-	}
+	testkit.Requiref(t, !(usage.PersistentStorageUsedBytes == nil || *usage.PersistentStorageUsedBytes != directoryBytes), "expected directory usage %d, got %#v", directoryBytes, usage.PersistentStorageUsedBytes)
+	testkit.Requiref(t, usage.PersistentStorageCapacityBytes == nil, "expected unenforced local-path capacity to be omitted, got %d", *usage.PersistentStorageCapacityBytes)
 }
 
 func TestStrictPersistentVolumePoliciesSuppressUnclassifiedKubeletValues(t *testing.T) {
@@ -45,19 +35,8 @@ func TestStrictPersistentVolumePoliciesSuppressUnclassifiedKubeletValues(t *test
 	app := model.App{ID: "app-demo", Name: "demo"}
 	nodeUsedBytes := uint64(229_870_346_240)
 	nodeCapacity := uint64(439_634_501_632)
-	snapshot := resourceUsageSnapshot(
-		"node-a",
-		"tenant",
-		"demo-pod",
-		map[string]string{runtime.FugueLabelAppID: app.ID},
-		kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "unknown", Namespace: "tenant"}, UsedBytes: &nodeUsedBytes, CapacityBytes: &nodeCapacity},
-	)
-	overlay := buildCurrentResourceUsageOverlayWithPolicies(
-		[]clusterNodeSnapshot{snapshot},
-		[]model.App{app},
-		nil,
-		fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{}},
-	)
+	snapshot := resourceUsageSnapshot("node-a", "tenant", "demo-pod", map[string]string{runtime.FugueLabelAppID: app.ID}, kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "unknown", Namespace: "tenant"}, UsedBytes: &nodeUsedBytes, CapacityBytes: &nodeCapacity})
+	overlay := buildCurrentResourceUsageOverlayWithPolicies([]clusterNodeSnapshot{snapshot}, []model.App{app}, nil, fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{}})
 	usage := overlay.apps[app.ID]
 	testkit.Requiref(t, !(usage.PersistentStorageUsedBytes != nil || usage.PersistentStorageCapacityBytes != nil), "expected unclassified persistent values to be omitted, got %#v", usage)
 }
@@ -68,27 +47,14 @@ func TestDedicatedPersistentVolumeKeepsKubeletUsageAndCapacity(t *testing.T) {
 	usedBytes := uint64(3 * 1024 * 1024 * 1024)
 	availableBytes := uint64(16 * 1024 * 1024 * 1024)
 	capacityBytes := uint64(20 * 1024 * 1024 * 1024)
-	snapshot := resourceUsageSnapshot(
-		"node-a",
-		"tenant",
-		"demo-pod",
-		map[string]string{runtime.FugueLabelAppID: app.ID},
-		kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "demo-data", Namespace: "tenant"}, UsedBytes: &usedBytes, AvailableBytes: &availableBytes, CapacityBytes: &capacityBytes},
-	)
+	snapshot := resourceUsageSnapshot("node-a", "tenant", "demo-pod", map[string]string{runtime.FugueLabelAppID: app.ID}, kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "demo-data", Namespace: "tenant"}, UsedBytes: &usedBytes, AvailableBytes: &availableBytes, CapacityBytes: &capacityBytes})
 	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{clusterNamespacedResourceKey("tenant", "demo-data"): {useKubelet: true}}}
 	overlay := buildCurrentResourceUsageOverlayWithPolicies([]clusterNodeSnapshot{snapshot}, []model.App{app}, nil, policies)
 	usage := overlay.apps[app.ID]
-	if usage.PersistentStorageUsedBytes == nil || *usage.PersistentStorageUsedBytes != int64(usedBytes) {
-		t.Fatalf("expected kubelet usage %d, got %#v", usedBytes, usage.PersistentStorageUsedBytes)
-	}
-	if usage.PersistentStorageCapacityBytes == nil || *usage.PersistentStorageCapacityBytes != int64(capacityBytes) {
-		t.Fatalf("expected kubelet capacity %d, got %#v", capacityBytes, usage.PersistentStorageCapacityBytes)
-	}
+	testkit.Requiref(t, !(usage.PersistentStorageUsedBytes == nil || *usage.PersistentStorageUsedBytes != int64(usedBytes)), "expected kubelet usage %d, got %#v", usedBytes, usage.PersistentStorageUsedBytes)
+	testkit.Requiref(t, !(usage.PersistentStorageCapacityBytes == nil || *usage.PersistentStorageCapacityBytes != int64(capacityBytes)), "expected kubelet capacity %d, got %#v", capacityBytes, usage.PersistentStorageCapacityBytes)
 	volumes := overlay.appPersistentVolumes[app.ID]
-	testkit.Requiref(t, !(len(volumes) != 1 ||
-		volumes[0].ClaimKey != "tenant/demo-data" ||
-		volumes[0].AvailableBytes == nil ||
-		*volumes[0].AvailableBytes != int64(availableBytes)), "expected per-PVC kubelet available bytes %d, got %+v", availableBytes, volumes)
+	testkit.Requiref(t, !(len(volumes) != 1 || volumes[0].ClaimKey != "tenant/demo-data" || volumes[0].AvailableBytes == nil || *volumes[0].AvailableBytes != int64(availableBytes)), "expected per-PVC kubelet available bytes %d, got %+v", availableBytes, volumes)
 }
 
 func TestPersistentVolumeIsCountedOnceAcrossWorkloads(t *testing.T) {
@@ -98,20 +64,13 @@ func TestPersistentVolumeIsCountedOnceAcrossWorkloads(t *testing.T) {
 	usedBytes := uint64(7 * 1024 * 1024 * 1024)
 	capacityBytes := uint64(20 * 1024 * 1024 * 1024)
 	volume := kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "shared-data", Namespace: "tenant"}, UsedBytes: &usedBytes, CapacityBytes: &capacityBytes}
-	snapshots := []clusterNodeSnapshot{
-		resourceUsageSnapshot("node-a", "tenant", "app-pod", map[string]string{runtime.FugueLabelAppID: app.ID}, volume),
-		resourceUsageSnapshot("node-b", "tenant", "postgres-pod", map[string]string{runtime.FugueLabelBackingServiceID: service.ID}, volume),
-	}
+	snapshots := []clusterNodeSnapshot{resourceUsageSnapshot("node-a", "tenant", "app-pod", map[string]string{runtime.FugueLabelAppID: app.ID}, volume), resourceUsageSnapshot("node-b", "tenant", "postgres-pod", map[string]string{runtime.FugueLabelBackingServiceID: service.ID}, volume)}
 	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{clusterNamespacedResourceKey("tenant", "shared-data"): {useKubelet: true}}}
 	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, []model.App{app}, []model.BackingService{service}, policies)
 	appUsage := overlay.apps[app.ID]
 	serviceUsage := overlay.services[service.ID]
-	if appUsage.PersistentStorageUsedBytes != nil {
-		t.Fatalf("expected shared claim to be attributed only once, app got %#v", appUsage.PersistentStorageUsedBytes)
-	}
-	if serviceUsage.PersistentStorageUsedBytes == nil || *serviceUsage.PersistentStorageUsedBytes != int64(usedBytes) {
-		t.Fatalf("expected backing service to own shared claim usage, got %#v", serviceUsage.PersistentStorageUsedBytes)
-	}
+	testkit.Requiref(t, appUsage.PersistentStorageUsedBytes == nil, "expected shared claim to be attributed only once, app got %#v", appUsage.PersistentStorageUsedBytes)
+	testkit.Requiref(t, !(serviceUsage.PersistentStorageUsedBytes == nil || *serviceUsage.PersistentStorageUsedBytes != int64(usedBytes)), "expected backing service to own shared claim usage, got %#v", serviceUsage.PersistentStorageUsedBytes)
 }
 
 func TestPersistentVolumeObservationUsesConservativeDuplicatePodCapacity(t *testing.T) {
@@ -124,29 +83,13 @@ func TestPersistentVolumeObservationUsesConservativeDuplicatePodCapacity(t *test
 	newAvailable := uint64(18 << 30)
 	newCapacity := uint64(40 << 30)
 	snapshots := []clusterNodeSnapshot{
-		resourceUsageSnapshot(
-			"node-a",
-			"tenant",
-			"postgres-old",
-			map[string]string{runtime.FugueLabelBackingServiceID: service.ID},
-			kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "postgres-data", Namespace: "tenant"}, UsedBytes: &oldUsed, AvailableBytes: &oldAvailable, CapacityBytes: &oldCapacity},
-		),
-		resourceUsageSnapshot(
-			"node-b",
-			"tenant",
-			"postgres-new",
-			map[string]string{runtime.FugueLabelBackingServiceID: service.ID},
-			kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "postgres-data", Namespace: "tenant"}, UsedBytes: &newUsed, AvailableBytes: &newAvailable, CapacityBytes: &newCapacity},
-		),
+		resourceUsageSnapshot("node-a", "tenant", "postgres-old", map[string]string{runtime.FugueLabelBackingServiceID: service.ID}, kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "postgres-data", Namespace: "tenant"}, UsedBytes: &oldUsed, AvailableBytes: &oldAvailable, CapacityBytes: &oldCapacity}),
+		resourceUsageSnapshot("node-b", "tenant", "postgres-new", map[string]string{runtime.FugueLabelBackingServiceID: service.ID}, kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "postgres-data", Namespace: "tenant"}, UsedBytes: &newUsed, AvailableBytes: &newAvailable, CapacityBytes: &newCapacity}),
 	}
 	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{clusterNamespacedResourceKey("tenant", "postgres-data"): {useKubelet: true}}}
 	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, nil, []model.BackingService{service}, policies)
 	volumes := overlay.servicePersistentVolumes[service.ID]
-	testkit.Requiref(t, !(len(volumes) != 1 ||
-		volumes[0].CapacityBytes == nil ||
-		*volumes[0].CapacityBytes != int64(oldCapacity) ||
-		volumes[0].AvailableBytes == nil ||
-		*volumes[0].AvailableBytes != int64(oldAvailable)), "duplicate pod observations must retain the minimum capacity and available bytes: %+v", volumes)
+	testkit.Requiref(t, !(len(volumes) != 1 || volumes[0].CapacityBytes == nil || *volumes[0].CapacityBytes != int64(oldCapacity) || volumes[0].AvailableBytes == nil || *volumes[0].AvailableBytes != int64(oldAvailable)), "duplicate pod observations must retain the minimum capacity and available bytes: %+v", volumes)
 }
 
 type fixtureVolumePolicy struct {
@@ -178,15 +121,7 @@ func TestPersistentVolumeProbeUsesReadyNodeJanitor(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"items": []map[string]any{
-				{
-					"metadata": map[string]any{"name": "node-janitor-a", "namespace": "fugue-system"},
-					"spec":     map[string]any{"nodeName": "node-a"},
-					"status":   map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": clusterNodeJanitorContainer, "state": map[string]any{"running": map[string]any{}}}}},
-				},
-			},
-		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "node-janitor-a", "namespace": "fugue-system"}, "spec": map[string]any{"nodeName": "node-a"}, "status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": clusterNodeJanitorContainer, "state": map[string]any{"running": map[string]any{}}}}}}}})
 	}))
 	defer kubeServer.Close()
 	client := &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}

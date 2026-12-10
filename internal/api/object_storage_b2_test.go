@@ -48,10 +48,7 @@ func TestObjectStoreBackblazeConfigurationAndProvisioning(t *testing.T) {
 				code, body = 401, map[string]string{"message": secret}
 				break
 			}
-			body = map[string]any{"accountId": upstreamAccount, "authorizationToken": "syntheticToken", "apiInfo": map[string]any{"storageApi": map[string]any{
-				"apiUrl": "https://api004.backblazeb2.com", "s3ApiUrl": endpoint, "allowed": map[string]any{"buckets": nil, "namePrefix": nil,
-					"capabilities": []string{"listBuckets", "writeBuckets", "deleteBuckets", "listKeys", "writeKeys", "deleteKeys", "listFiles", "readFiles", "writeFiles", "deleteFiles"}},
-			}}}
+			body = map[string]any{"accountId": upstreamAccount, "authorizationToken": "syntheticToken", "apiInfo": map[string]any{"storageApi": map[string]any{"apiUrl": "https://api004.backblazeb2.com", "s3ApiUrl": endpoint, "allowed": map[string]any{"buckets": nil, "namePrefix": nil, "capabilities": []string{"listBuckets", "writeBuckets", "deleteBuckets", "listKeys", "writeKeys", "deleteKeys", "listFiles", "readFiles", "writeFiles", "deleteFiles"}}}}}
 		case strings.HasSuffix(r.URL.Path, "b2_list_buckets"):
 			body = map[string]any{"buckets": []any{}}
 		case strings.HasSuffix(r.URL.Path, "b2_create_bucket"):

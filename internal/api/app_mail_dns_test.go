@@ -33,9 +33,7 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 		Status  string                         `json:"status"`
 		Records []appmail.DNSRecordObservation `json:"records"`
 	}
-	if res.Code != 200 {
-		t.Fatal(res.Code, res.Body.String())
-	}
+	testkit.Require(t, res.Code == 200, res.Code, res.Body.String())
 	mustDecodeJSON(t, res, &observation)
 	testkit.Require(t, !(observation.Status != "verified" || len(observation.Records) != 1 || res.Header().Get("Cache-Control") != "no-store"), observation)
 	other, _ := st.CreateTenant("DNS peer")
@@ -49,9 +47,7 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 	res = performJSONRequest(t, server, http.MethodGet, path, reader, nil)
 	testkit.Require(t, res.Code == 200, res.Code)
 	mustDecodeJSON(t, res, &observation)
-	if observation.Status != "inactive" || len(observation.Records) != 0 || calls.Load() != 1 {
-		t.Fatal(observation, calls.Load())
-	}
+	testkit.Require(t, !(observation.Status != "inactive" || len(observation.Records) != 0 || calls.Load() != 1), observation, calls.Load())
 }
 
 func TestAppMailServiceURLNeverContainsCredentialsOrAPath(t *testing.T) {
@@ -79,7 +75,5 @@ func TestAppMailDNSDiscardsConcurrentIntentChange(t *testing.T) {
 		return []string{"10 mx.example.test."}, nil
 	}
 	res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/mail/dns", reader, nil)
-	if res.Code != 409 {
-		t.Fatal(res.Code, res.Body.String())
-	}
+	testkit.Require(t, res.Code == 409, res.Code, res.Body.String())
 }

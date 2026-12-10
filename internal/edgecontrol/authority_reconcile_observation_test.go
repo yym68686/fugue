@@ -22,8 +22,7 @@ func reconcileSnapshot(t *testing.T, runtime *AuthorityRuntime) map[string]any {
 
 func TestAuthorityReconcileObservationBoundsPrivacyAndCopies(t *testing.T) {
 	runtime := &AuthorityRuntime{}
-	source := model.EdgeRouteIntentSnapshot{Generation: "private-generation", TrafficRelease: &model.TrafficReleaseBinding{
-		ReleaseSetID: "private-parent", RouteArtifactID: "private-route", ReleaseID: "private-release", ReleaseChannel: "private-channel", FencingToken: 7}}
+	source := model.EdgeRouteIntentSnapshot{Generation: "private-generation", TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: "private-parent", RouteArtifactID: "private-route", ReleaseID: "private-release", ReleaseChannel: "private-channel", FencingToken: 7}}
 	for range authorityReconcileLimit + 5 {
 		trace := runtime.observations.begin()
 		trace.phase("private-phase")
@@ -118,9 +117,7 @@ func TestAuthorityReconcileObservationOriginalErrorsAndCache(t *testing.T) {
 	stored := testkit.Must(state.ReadGroupInventory(context.Background(), group))(t)
 	snapshot := routeIntentFixture()
 	wantBatch := AuthorityRuntimeBatch{Published: GroupAuthorityBatch{Published: 2, RouteIntentGeneration: "example-generation"}}
-	runtime = &AuthorityRuntime{RouteIntents: &changingTrafficSource{snapshots: []model.EdgeRouteIntentSnapshot{snapshot}},
-		Compiler: GroupShadowCompiler{Inventory: state}, GroupIDs: []string{group}, hasBatch: true, lastBatch: wantBatch,
-		lastRouteIntentGen: routeIntentSemanticDigest(snapshot), lastInventoryDigest: groupInventorySemanticDigest(stored), lastInventoryKnown: true, lastReconcileAt: now}
+	runtime = &AuthorityRuntime{RouteIntents: &changingTrafficSource{snapshots: []model.EdgeRouteIntentSnapshot{snapshot}}, Compiler: GroupShadowCompiler{Inventory: state}, GroupIDs: []string{group}, hasBatch: true, lastBatch: wantBatch, lastRouteIntentGen: routeIntentSemanticDigest(snapshot), lastInventoryDigest: groupInventorySemanticDigest(stored), lastInventoryKnown: true, lastReconcileAt: now}
 	if got, skipped, err := runtime.RunOnce(context.Background()); err != nil || !skipped || !reflect.DeepEqual(got, wantBatch) {
 		t.Fatal("cache decision changed", got, skipped, err)
 	}

@@ -37,43 +37,16 @@ func TestAppObservabilityBottleneckFromTopSpanClassifiesCommonStages(t *testing.
 		t.Run(tt.name, func(t *testing.T) {
 			got, actions := appObservabilityBottleneckFromTopSpan(map[string]any{"service": tt.service, "stage": tt.stage})
 			testkit.Requiref(t, got == tt.bottleneck, "expected bottleneck %q, got %q", tt.bottleneck, got)
-			if len(actions) == 0 || strings.TrimSpace(actions[0]) == "" {
-				t.Fatalf("expected next actions for %s.%s", tt.service, tt.stage)
-			}
+			testkit.Requiref(t, !(len(actions) == 0 || strings.TrimSpace(actions[0]) == ""), "expected next actions for %s.%s", tt.service, tt.stage)
 		})
 	}
 }
 
 func TestAppObservabilityRuleDiagnosisDetectsPrePeerServiceWait(t *testing.T) {
 	diagnosis := FromEvidence(
-		[]map[string]any{{
-			"request_count":                  12,
-			"error_5xx_count":                0,
-			"error_4xx_count":                0,
-			"not_found_count":                0,
-			"error_5xx_rate":                 0,
-			"error_4xx_rate":                 0,
-			"not_found_rate":                 0,
-			"p95_ttfb_ms":                    2600,
-			"p95_duration_ms":                3100,
-			"max_duration_ms":                4600,
-			"edge_fallback_count":            0,
-			"peer_fallback_count":            0,
-			"actionable_edge_fallback_count": 0,
-			"actionable_peer_fallback_count": 0,
-			"stream_count":                   0,
-		}},
+		[]map[string]any{{"request_count": 12, "error_5xx_count": 0, "error_4xx_count": 0, "not_found_count": 0, "error_5xx_rate": 0, "error_4xx_rate": 0, "not_found_rate": 0, "p95_ttfb_ms": 2600, "p95_duration_ms": 3100, "max_duration_ms": 4600, "edge_fallback_count": 0, "peer_fallback_count": 0, "actionable_edge_fallback_count": 0, "actionable_peer_fallback_count": 0, "stream_count": 0}},
 		[]map[string]any{{"service": "api", "stage": "upstream_headers_received", "span_count": 11, "p95_stage_ms": 2400, "max_stage_ms": 4100, "error_count": 0}},
-		[]map[string]any{{
-			"peer_correlated_trace_count":    10,
-			"peer_delta_trace_count":         8,
-			"peer_delta_trace_rate":          0.8,
-			"current_peer_delta_p95_ttfb_ms": 2600,
-			"peer_p95_ttfb_ms":               350,
-			"peer_delta_p95_ms":              2250,
-			"peer_delta_max_ms":              3100,
-			"peer_sample_app_id":             "peer_app",
-		}},
+		[]map[string]any{{"peer_correlated_trace_count": 10, "peer_delta_trace_count": 8, "peer_delta_trace_rate": 0.8, "current_peer_delta_p95_ttfb_ms": 2600, "peer_p95_ttfb_ms": 350, "peer_delta_p95_ms": 2250, "peer_delta_max_ms": 3100, "peer_sample_app_id": "peer_app"}},
 		nil,
 	)
 	testkit.Requiref(t, diagnosis.Bottleneck == "pre_peer_service_wait", "expected pre-peer service wait, got %+v", diagnosis)
@@ -85,23 +58,7 @@ func TestAppObservabilityRuleDiagnosisDetectsPrePeerServiceWait(t *testing.T) {
 
 func TestAppObservabilityRuleDiagnosisKeepsSpecificSpanOverPeerDelta(t *testing.T) {
 	diagnosis := FromEvidence(
-		[]map[string]any{{
-			"request_count":                  12,
-			"error_5xx_count":                0,
-			"error_4xx_count":                0,
-			"not_found_count":                0,
-			"error_5xx_rate":                 0,
-			"error_4xx_rate":                 0,
-			"not_found_rate":                 0,
-			"p95_ttfb_ms":                    2600,
-			"p95_duration_ms":                3100,
-			"max_duration_ms":                4600,
-			"edge_fallback_count":            0,
-			"peer_fallback_count":            0,
-			"actionable_edge_fallback_count": 0,
-			"actionable_peer_fallback_count": 0,
-			"stream_count":                   0,
-		}},
+		[]map[string]any{{"request_count": 12, "error_5xx_count": 0, "error_4xx_count": 0, "not_found_count": 0, "error_5xx_rate": 0, "error_4xx_rate": 0, "not_found_rate": 0, "p95_ttfb_ms": 2600, "p95_duration_ms": 3100, "max_duration_ms": 4600, "edge_fallback_count": 0, "peer_fallback_count": 0, "actionable_edge_fallback_count": 0, "actionable_peer_fallback_count": 0, "stream_count": 0}},
 		[]map[string]any{{"service": "api", "stage": "db_pool_acquire", "span_count": 11, "p95_stage_ms": 2400, "max_stage_ms": 4100, "error_count": 0}},
 		[]map[string]any{{"peer_correlated_trace_count": 10, "peer_delta_trace_count": 8, "peer_delta_trace_rate": 0.8, "current_peer_delta_p95_ttfb_ms": 2600, "peer_p95_ttfb_ms": 350, "peer_delta_p95_ms": 2250}},
 		nil,
@@ -110,49 +67,14 @@ func TestAppObservabilityRuleDiagnosisKeepsSpecificSpanOverPeerDelta(t *testing.
 }
 
 func TestAppObservabilityRuleDiagnosisDetectsTracebackErrorBurst(t *testing.T) {
-	diagnosis := appObservabilityRuleDiagnosisFromRows(
-		[]map[string]any{{
-			"request_count":       50,
-			"error_5xx_count":     10,
-			"error_4xx_count":     12,
-			"not_found_count":     0,
-			"error_5xx_rate":      0.2,
-			"error_4xx_rate":      0.24,
-			"not_found_rate":      0,
-			"p95_ttfb_ms":         320,
-			"p95_duration_ms":     900,
-			"max_duration_ms":     2000,
-			"edge_fallback_count": 0,
-			"peer_fallback_count": 0,
-		}},
-		nil,
-		[]map[string]any{{"event_type": "runtime_event", "severity": "error", "message": "Traceback: connection refused"}},
-	)
+	diagnosis := appObservabilityRuleDiagnosisFromRows([]map[string]any{{"request_count": 50, "error_5xx_count": 10, "error_4xx_count": 12, "not_found_count": 0, "error_5xx_rate": 0.2, "error_4xx_rate": 0.24, "not_found_rate": 0, "p95_ttfb_ms": 320, "p95_duration_ms": 900, "max_duration_ms": 2000, "edge_fallback_count": 0, "peer_fallback_count": 0}}, nil, []map[string]any{{"event_type": "runtime_event", "severity": "error", "message": "Traceback: connection refused"}})
 	testkit.Requiref(t, diagnosis.Bottleneck == "traceback_error_burst", "expected traceback bottleneck, got %+v", diagnosis)
 	testkit.Requiref(t, diagnosis.Confidence >= 0.9, "expected high confidence, got %+v", diagnosis)
 }
 
 func TestAppObservabilityRuleDiagnosisDetectsEdgeUpstreamErrorBeforeGenericErrorBurst(t *testing.T) {
 	diagnosis := appObservabilityRuleDiagnosisFromRows(
-		[]map[string]any{{
-			"request_count":                  100,
-			"error_5xx_count":                5,
-			"error_4xx_count":                0,
-			"not_found_count":                0,
-			"error_5xx_rate":                 0.05,
-			"error_4xx_rate":                 0,
-			"not_found_rate":                 0,
-			"p95_ttfb_ms":                    320,
-			"p95_duration_ms":                900,
-			"max_duration_ms":                2000,
-			"edge_upstream_error_count":      5,
-			"edge_upstream_error_rate":       0.05,
-			"edge_fallback_count":            0,
-			"peer_fallback_count":            0,
-			"actionable_edge_fallback_count": 0,
-			"actionable_peer_fallback_count": 0,
-			"stream_count":                   0,
-		}},
+		[]map[string]any{{"request_count": 100, "error_5xx_count": 5, "error_4xx_count": 0, "not_found_count": 0, "error_5xx_rate": 0.05, "error_4xx_rate": 0, "not_found_rate": 0, "p95_ttfb_ms": 320, "p95_duration_ms": 900, "max_duration_ms": 2000, "edge_upstream_error_count": 5, "edge_upstream_error_rate": 0.05, "edge_fallback_count": 0, "peer_fallback_count": 0, "actionable_edge_fallback_count": 0, "actionable_peer_fallback_count": 0, "stream_count": 0}},
 		nil,
 		nil,
 	)
@@ -165,25 +87,7 @@ func TestAppObservabilityRuleDiagnosisDetectsEdgeUpstreamErrorBeforeGenericError
 
 func TestAppObservabilityRuleDiagnosisKeepsSparseEdgeUpstreamErrorAsEvidence(t *testing.T) {
 	diagnosis := appObservabilityRuleDiagnosisFromRows(
-		[]map[string]any{{
-			"request_count":                  486,
-			"error_5xx_count":                1,
-			"error_4xx_count":                0,
-			"not_found_count":                0,
-			"error_5xx_rate":                 0.002057613,
-			"error_4xx_rate":                 0,
-			"not_found_rate":                 0,
-			"p95_ttfb_ms":                    2063,
-			"p95_duration_ms":                7455,
-			"max_duration_ms":                15000,
-			"edge_upstream_error_count":      1,
-			"edge_upstream_error_rate":       0.002057613,
-			"edge_fallback_count":            0,
-			"peer_fallback_count":            0,
-			"actionable_edge_fallback_count": 0,
-			"actionable_peer_fallback_count": 0,
-			"stream_count":                   0,
-		}},
+		[]map[string]any{{"request_count": 486, "error_5xx_count": 1, "error_4xx_count": 0, "not_found_count": 0, "error_5xx_rate": 0.002057613, "error_4xx_rate": 0, "not_found_rate": 0, "p95_ttfb_ms": 2063, "p95_duration_ms": 7455, "max_duration_ms": 15000, "edge_upstream_error_count": 1, "edge_upstream_error_rate": 0.002057613, "edge_fallback_count": 0, "peer_fallback_count": 0, "actionable_edge_fallback_count": 0, "actionable_peer_fallback_count": 0, "stream_count": 0}},
 		[]map[string]any{{"service": "api", "stage": "response_stream_end", "span_count": 10, "p95_stage_ms": 7455, "max_stage_ms": 15000, "error_count": 0}},
 		nil,
 	)
@@ -195,27 +99,7 @@ func TestAppObservabilityRuleDiagnosisKeepsSparseEdgeUpstreamErrorAsEvidence(t *
 }
 
 func TestAppObservabilityRuleDiagnosisIgnoresNonActionableFallback(t *testing.T) {
-	diagnosis := appObservabilityRuleDiagnosisFromRows(
-		[]map[string]any{{
-			"request_count":                  46,
-			"error_5xx_count":                0,
-			"error_4xx_count":                0,
-			"not_found_count":                0,
-			"error_5xx_rate":                 0,
-			"error_4xx_rate":                 0,
-			"not_found_rate":                 0,
-			"p95_ttfb_ms":                    5155,
-			"p95_duration_ms":                19820,
-			"max_duration_ms":                34350,
-			"edge_fallback_count":            10,
-			"peer_fallback_count":            0,
-			"actionable_edge_fallback_count": 0,
-			"actionable_peer_fallback_count": 0,
-			"stream_count":                   20,
-		}},
-		nil,
-		nil,
-	)
+	diagnosis := appObservabilityRuleDiagnosisFromRows([]map[string]any{{"request_count": 46, "error_5xx_count": 0, "error_4xx_count": 0, "not_found_count": 0, "error_5xx_rate": 0, "error_4xx_rate": 0, "not_found_rate": 0, "p95_ttfb_ms": 5155, "p95_duration_ms": 19820, "max_duration_ms": 34350, "edge_fallback_count": 10, "peer_fallback_count": 0, "actionable_edge_fallback_count": 0, "actionable_peer_fallback_count": 0, "stream_count": 20}}, nil, nil)
 	testkit.Requiref(t, diagnosis.Bottleneck != "edge_routing_fallback", "expected non-actionable fallback to be ignored, got %+v", diagnosis)
 	testkit.Requiref(t, diagnosis.Bottleneck == "app_latency", "expected latency diagnosis after ignoring static fallback, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
@@ -226,23 +110,7 @@ func TestAppObservabilityRuleDiagnosisIgnoresNonActionableFallback(t *testing.T)
 
 func TestAppObservabilityRuleDiagnosisDoesNotTreatStreamingTailAsReleaseRegression(t *testing.T) {
 	diagnosis := appObservabilityRuleDiagnosisFromRows(
-		[]map[string]any{{
-			"request_count":                  20,
-			"error_5xx_count":                0,
-			"error_4xx_count":                0,
-			"not_found_count":                0,
-			"error_5xx_rate":                 0,
-			"error_4xx_rate":                 0,
-			"not_found_rate":                 0,
-			"p95_ttfb_ms":                    900,
-			"p95_duration_ms":                40340,
-			"max_duration_ms":                129800,
-			"edge_fallback_count":            5,
-			"peer_fallback_count":            0,
-			"actionable_edge_fallback_count": 0,
-			"actionable_peer_fallback_count": 0,
-			"stream_count":                   20,
-		}},
+		[]map[string]any{{"request_count": 20, "error_5xx_count": 0, "error_4xx_count": 0, "not_found_count": 0, "error_5xx_rate": 0, "error_4xx_rate": 0, "not_found_rate": 0, "p95_ttfb_ms": 900, "p95_duration_ms": 40340, "max_duration_ms": 129800, "edge_fallback_count": 5, "peer_fallback_count": 0, "actionable_edge_fallback_count": 0, "actionable_peer_fallback_count": 0, "stream_count": 20}},
 		[]map[string]any{{"service": "oaix", "stage": "response_stream_end", "span_count": 20, "p95_stage_ms": 129800, "max_stage_ms": 129800, "error_count": 0}},
 		[]map[string]any{{"event_type": "deploy_event", "severity": "info", "message": "deploy completed"}},
 	)
@@ -256,23 +124,7 @@ func TestAppObservabilityRuleDiagnosisDoesNotTreatStreamingTailAsReleaseRegressi
 
 func TestAppObservabilityRuleDiagnosisDetectsNonStreamingResponseCollection(t *testing.T) {
 	diagnosis := appObservabilityRuleDiagnosisFromRows(
-		[]map[string]any{{
-			"request_count":                  40,
-			"error_5xx_count":                0,
-			"error_4xx_count":                0,
-			"not_found_count":                0,
-			"error_5xx_rate":                 0,
-			"error_4xx_rate":                 0,
-			"not_found_rate":                 0,
-			"p95_ttfb_ms":                    34000,
-			"p95_duration_ms":                35100,
-			"max_duration_ms":                52000,
-			"edge_fallback_count":            0,
-			"peer_fallback_count":            0,
-			"actionable_edge_fallback_count": 0,
-			"actionable_peer_fallback_count": 0,
-			"stream_count":                   0,
-		}},
+		[]map[string]any{{"request_count": 40, "error_5xx_count": 0, "error_4xx_count": 0, "not_found_count": 0, "error_5xx_rate": 0, "error_4xx_rate": 0, "not_found_rate": 0, "p95_ttfb_ms": 34000, "p95_duration_ms": 35100, "max_duration_ms": 52000, "edge_fallback_count": 0, "peer_fallback_count": 0, "actionable_edge_fallback_count": 0, "actionable_peer_fallback_count": 0, "stream_count": 0}},
 		[]map[string]any{{"service": "api", "stage": "stream_end", "span_count": 40, "p95_stage_ms": 34200, "max_stage_ms": 52000, "error_count": 0}},
 		nil,
 	)
@@ -283,23 +135,7 @@ func TestAppObservabilityRuleDiagnosisDetectsNonStreamingResponseCollection(t *t
 
 func TestAppObservabilityRuleDiagnosisPrefersTopSpanOverLatencyOnlyReleaseRegression(t *testing.T) {
 	diagnosis := appObservabilityRuleDiagnosisFromRows(
-		[]map[string]any{{
-			"request_count":                  17,
-			"error_5xx_count":                0,
-			"error_4xx_count":                0,
-			"not_found_count":                0,
-			"error_5xx_rate":                 0,
-			"error_4xx_rate":                 0,
-			"not_found_rate":                 0,
-			"p95_ttfb_ms":                    28310,
-			"p95_duration_ms":                28320,
-			"max_duration_ms":                28320,
-			"edge_fallback_count":            0,
-			"peer_fallback_count":            0,
-			"actionable_edge_fallback_count": 0,
-			"actionable_peer_fallback_count": 0,
-			"stream_count":                   17,
-		}},
+		[]map[string]any{{"request_count": 17, "error_5xx_count": 0, "error_4xx_count": 0, "not_found_count": 0, "error_5xx_rate": 0, "error_4xx_rate": 0, "not_found_rate": 0, "p95_ttfb_ms": 28310, "p95_duration_ms": 28320, "max_duration_ms": 28320, "edge_fallback_count": 0, "peer_fallback_count": 0, "actionable_edge_fallback_count": 0, "actionable_peer_fallback_count": 0, "stream_count": 17}},
 		[]map[string]any{{"service": "sample-api-ember", "stage": "upstream_headers_received", "span_count": 17, "p95_stage_ms": 28040, "max_stage_ms": 28040, "error_count": 0}},
 		[]map[string]any{{"event_type": "deploy_event", "severity": "info", "message": "deploy completed"}},
 	)

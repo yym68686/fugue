@@ -93,17 +93,7 @@ func TestAgentMigrationCompletionRejectsMismatchedSourceCluster(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.UpdateRuntimeHeartbeatWithLabels(op.SourceRuntimeID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-old-authoritative"})), "record source cluster identity")
 	testkit.NoErr(t, testkit.Err(s.UpdateRuntimeHeartbeatWithLabels(targetID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-new"})), "record target cluster identity")
 	physical := 1
-	ledger := model.AppMigrationLedger{
-		OldRuntimeID: op.SourceRuntimeID, NewRuntimeID: targetID,
-		OldClusterID: "cluster-old-forged", NewClusterID: "cluster-new",
-		ImageRef: app.Spec.Image, ImageReplicationStatus: model.AppMigrationEvidenceVerified,
-		RuntimeObjectStatus: model.AppMigrationEvidenceVerified,
-		EndpointRequired:    false, EndpointStatus: model.AppMigrationEvidenceNotApplicable,
-		PhysicalReplicas: &physical, DesiredReplicas: app.Spec.Replicas,
-		Generation: 4, ObservedGeneration: 4,
-		CutoverStatus: model.AppMigrationCutoverVerified, OldArtifactsProtected: true,
-		ObservedAt: time.Now().UTC(),
-	}
+	ledger := model.AppMigrationLedger{OldRuntimeID: op.SourceRuntimeID, NewRuntimeID: targetID, OldClusterID: "cluster-old-forged", NewClusterID: "cluster-new", ImageRef: app.Spec.Image, ImageReplicationStatus: model.AppMigrationEvidenceVerified, RuntimeObjectStatus: model.AppMigrationEvidenceVerified, EndpointRequired: false, EndpointStatus: model.AppMigrationEvidenceNotApplicable, PhysicalReplicas: &physical, DesiredReplicas: app.Spec.Replicas, Generation: 4, ObservedGeneration: 4, CutoverStatus: model.AppMigrationCutoverVerified, OldArtifactsProtected: true, ObservedAt: time.Now().UTC()}
 	body, err := json.Marshal(map[string]any{"message": "migrated", "migration_ledger": ledger})
 	mustNoErr(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/agent/operations/"+op.ID+"/complete", strings.NewReader(string(body)))

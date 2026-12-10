@@ -7,18 +7,14 @@ func TestApplyAppSpecDefaultsEnablesRightSizingByDefault(t *testing.T) {
 	t.Parallel()
 	spec := AppSpec{}
 	ApplyAppSpecDefaults(&spec)
-	if spec.RightSizing == nil || spec.RightSizing.Mode != AppRightSizingModeAuto {
-		t.Fatalf("expected automatic right-sizing by default, got %+v", spec.RightSizing)
-	}
+	testkit.Requiref(t, !(spec.RightSizing == nil || spec.RightSizing.Mode != AppRightSizingModeAuto), "expected automatic right-sizing by default, got %+v", spec.RightSizing)
 }
 
 func TestApplyAppSpecDefaultsPreservesExplicitDisabledRightSizing(t *testing.T) {
 	t.Parallel()
 	spec := AppSpec{RightSizing: &AppRightSizingSpec{Mode: AppRightSizingModeDisabled}}
 	ApplyAppSpecDefaults(&spec)
-	if spec.RightSizing == nil || spec.RightSizing.Mode != AppRightSizingModeDisabled {
-		t.Fatalf("expected explicit disabled right-sizing to be preserved, got %+v", spec.RightSizing)
-	}
+	testkit.Requiref(t, !(spec.RightSizing == nil || spec.RightSizing.Mode != AppRightSizingModeDisabled), "expected explicit disabled right-sizing to be preserved, got %+v", spec.RightSizing)
 }
 
 func TestDefaultPostgresMemoryLimitIncludesHeadroom(t *testing.T) {

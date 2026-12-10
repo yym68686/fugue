@@ -43,9 +43,7 @@ func TestClusterWorkloadResourcesAreNodeLocalAndPreserveMissingMetrics(t *testin
 
 func requireWorkloadMetric(t *testing.T, got, want *int64) {
 	t.Helper()
-	if (got == nil) != (want == nil) || (want != nil && *got != *want) {
-		t.Fatalf("got %v, want %v", metricValue(got), metricValue(want))
-	}
+	testkit.Requiref(t, !((got == nil) != (want == nil) || (want != nil && *got != *want)), "got %v, want %v", metricValue(got), metricValue(want))
 }
 
 func metricValue(value *int64) any {

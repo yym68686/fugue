@@ -25,9 +25,7 @@ func TestAppTCPTransportIsExplicitCASConfigurationNotImageRollout(t *testing.T) 
 	driver := string(script)
 	fence := strings.Index(driver, "git diff --exit-code HEAD origin/main -- \"$config\" \"$driver\" \"$0\" .github/workflows/ci.yml")
 	apply := strings.Index(driver, `python3 "$driver" "$config" --apply --evidence`)
-	testkit.Require(t, !(!strings.Contains(driver, "set -euo pipefail") || !strings.Contains(driver, "git fetch origin main") ||
-		!strings.Contains(driver, `git diff --quiet "$base" HEAD -- "$config" "$driver"`) ||
-		!strings.Contains(driver, "scripts/reconcile_app_tcp_transport.py") || fence < 0 || apply <= fence), "TCP transport must verify the exact declaration and reconciler against main before applying")
+	testkit.Require(t, !(!strings.Contains(driver, "set -euo pipefail") || !strings.Contains(driver, "git fetch origin main") || !strings.Contains(driver, `git diff --quiet "$base" HEAD -- "$config" "$driver"`) || !strings.Contains(driver, "scripts/reconcile_app_tcp_transport.py") || fence < 0 || apply <= fence), "TCP transport must verify the exact declaration and reconciler against main before applying")
 	for _, forbidden := range []string{"docker build", "docker push", "rollout restart", "install_fugue_ha", "--force"} {
 		testkit.Requiref(t, !(strings.Contains(source, forbidden) || strings.Contains(driver, forbidden)), "TCP transport cannot mutate code/workloads: %s", forbidden)
 	}

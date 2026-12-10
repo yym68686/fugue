@@ -11,10 +11,7 @@ func cellTransitionFixture() Intent {
 		SchemaVersion: SchemaVersion,
 		Cells:         []AuthorityCell{{ID: "cell-a", LegacyGroupID: "edge-group-a"}, {ID: "cell-b", LegacyGroupID: "edge-group-b"}},
 		Pools:         []ServingPool{{ID: "pool-shared"}},
-		Edges: []Edge{
-			{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-shared"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}, Labels: map[string]string{"country": "us"}},
-			{ID: "edge-b", AuthorityCellID: "cell-b", ServingPoolIDs: []string{"pool-shared"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-b"}, Labels: map[string]string{"country": "us"}},
-		},
+		Edges:         []Edge{{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-shared"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}, Labels: map[string]string{"country": "us"}}, {ID: "edge-b", AuthorityCellID: "cell-b", ServingPoolIDs: []string{"pool-shared"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-b"}, Labels: map[string]string{"country": "us"}}},
 	}
 }
 
@@ -24,8 +21,7 @@ func TestCellTransitionBindsCompleteIntentsWithoutTrafficAuthority(t *testing.T)
 	next := previous.Clone()
 	next.Cells[0].LegacyGroupID = ""
 	plan, err := PlanCellTransition(previous, next)
-	testkit.Requiref(t, !(err != nil || plan.AuthorizesTraffic || plan.CellID != "cell-a" || plan.PreviousAuthority != "edge-group-a" || plan.NextAuthority != "cell-a" ||
-		!reflect.DeepEqual(plan.EdgeIDs, []string{"edge-a"}) || plan.PreviousDigest == plan.NextDigest || len(plan.PreviousDigest) != 71 || len(plan.NextDigest) != 71), "transition=%+v error=%v", plan, err)
+	testkit.Requiref(t, !(err != nil || plan.AuthorizesTraffic || plan.CellID != "cell-a" || plan.PreviousAuthority != "edge-group-a" || plan.NextAuthority != "cell-a" || !reflect.DeepEqual(plan.EdgeIDs, []string{"edge-a"}) || plan.PreviousDigest == plan.NextDigest || len(plan.PreviousDigest) != 71 || len(plan.NextDigest) != 71), "transition=%+v error=%v", plan, err)
 	testkit.Require(t, reflect.DeepEqual(previous, baseline), "planning mutated the serving topology")
 	testkit.WantErr(t, testkit.Err(PlanCellTransition(next, next)), "completed transition was silently replayed")
 	testkit.WantErr(t, testkit.Err(PlanCellTransition(next, previous)), "reverse alias installation was treated as neutral migration")

@@ -14,17 +14,7 @@ func TestScheduleHostJournaldPolicyIsSequentialAndIdempotent(t *testing.T) {
 	t.Parallel()
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	for _, node := range []string{"worker-a", "worker-b"} {
-		if _, _, err := stateStore.EnrollNodeUpdater(
-			nodeSecret,
-			node,
-			"https://"+node+".example.com",
-			nil,
-			node,
-			"fingerprint-"+node,
-			model.NodeUpdaterCurrentVersion,
-			"join-v36",
-			[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReconcileHostJournaldPolicy},
-		); err != nil {
+		if _, _, err := stateStore.EnrollNodeUpdater(nodeSecret, node, "https://"+node+".example.com", nil, node, "fingerprint-"+node, model.NodeUpdaterCurrentVersion, "join-v36", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReconcileHostJournaldPolicy}); err != nil {
 			t.Fatalf("enroll updater %s: %v", node, err)
 		}
 	}
@@ -44,17 +34,7 @@ func TestScheduleHostJournaldPolicyIsSequentialAndIdempotent(t *testing.T) {
 func TestScheduleHostJournaldPolicySkipsUnsupportedAndInvalidConfig(t *testing.T) {
 	t.Parallel()
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
-	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-old",
-		"https://worker-old.example.com",
-		nil,
-		"worker-old",
-		"fingerprint-worker-old",
-		"v35",
-		"join-v35",
-		[]string{"heartbeat", "tasks"},
-	)), "enroll updater")
+	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-old", "https://worker-old.example.com", nil, "worker-old", "fingerprint-worker-old", "v35", "join-v35", []string{"heartbeat", "tasks"})), "enroll updater")
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{HostJournaldPolicyEnabled: true, HostJournaldMaxRetentionSec: "30day;rm", HostJournaldSystemMaxUse: "1G"}}
 	testkit.Require(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()) != nil, "expected invalid journald policy to fail closed")
 	svc.Config.HostJournaldMaxRetentionSec = "30day"
@@ -66,17 +46,7 @@ func TestScheduleHostJournaldPolicySkipsUnsupportedAndInvalidConfig(t *testing.T
 func TestScheduleHostJournaldPolicyRetriesFailedNodeAfterCooldown(t *testing.T) {
 	t.Parallel()
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
-	updater, _, err := stateStore.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-failed",
-		"https://worker-failed.example.com",
-		nil,
-		"worker-failed",
-		"fingerprint-worker-failed",
-		model.NodeUpdaterCurrentVersion,
-		"join-v36",
-		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReconcileHostJournaldPolicy},
-	)
+	updater, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-failed", "https://worker-failed.example.com", nil, "worker-failed", "fingerprint-worker-failed", model.NodeUpdaterCurrentVersion, "join-v36", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReconcileHostJournaldPolicy})
 	mustNoErr(t, err)
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{HostJournaldPolicyEnabled: true, HostJournaldMaxRetentionSec: "30day", HostJournaldSystemMaxUse: "1G", HostJournaldPolicyReconcileInterval: 24 * time.Hour}}
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))

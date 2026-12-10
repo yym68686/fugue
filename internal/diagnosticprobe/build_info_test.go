@@ -9,11 +9,7 @@ import (
 )
 
 func TestGoBuildSelectionPreservesReplacementsWithoutBuildSecrets(t *testing.T) {
-	build := &debug.BuildInfo{Deps: []*debug.Module{
-		{Path: "example.org/store", Version: "v1.2.3", Sum: "h1:original", Replace: &debug.Module{Path: "example.org/store-fork", Version: "v1.2.4", Sum: "h1:replacement"}},
-		{Path: "example.org/local", Version: "v1.0.0", Replace: &debug.Module{Path: "/private/build/workspace"}},
-		{Path: "example.org/unselected", Version: "v3.0.0"},
-	}, Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: "source-revision"}, {Key: "vcs.modified", Value: "true"}, {Key: "-ldflags", Value: "private-build-secret"}}}
+	build := &debug.BuildInfo{Deps: []*debug.Module{{Path: "example.org/store", Version: "v1.2.3", Sum: "h1:original", Replace: &debug.Module{Path: "example.org/store-fork", Version: "v1.2.4", Sum: "h1:replacement"}}, {Path: "example.org/local", Version: "v1.0.0", Replace: &debug.Module{Path: "/private/build/workspace"}}, {Path: "example.org/unselected", Version: "v3.0.0"}}, Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: "source-revision"}, {Key: "vcs.modified", Value: "true"}, {Key: "-ldflags", Value: "private-build-secret"}}}
 	result, missing := selectedGoBuild(build, []string{"example.org/store", "example.org/local", "example.org/missing"})
 	testkit.Requiref(t, !(len(missing) != 1 || missing[0] != "example.org/missing"), "missing dependency hidden: %v", missing)
 	raw, _ := json.Marshal(result)

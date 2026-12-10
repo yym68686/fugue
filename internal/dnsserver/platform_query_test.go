@@ -37,10 +37,7 @@ func queryExecutionFixture() (platformconfig.DNSQueryView, platformconfig.DNSRea
 	for _, p := range plan.Probes {
 		facts = append(facts, dnsReadinessFact{ProbeID: p.ID, Ready: true, Proof: routeprobe.Proof{Digest: p.RouteDigest, Version: "serving", EdgeID: p.EdgeID, GroupID: p.EdgeGroupID, CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(30 * time.Second)}})
 	}
-	record := model.EdgeDNSRecord{Name: plan.Records[0].Hostname, Type: "A", Values: []string{"8.8.8.8", "9.9.9.9"}, TTL: 60, AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, HealthRequired: true, RouteReadyRequired: true}, Candidates: []model.EdgeDNSAnswerCandidate{
-		{IP: "8.8.8.8", EdgeID: "edge-a", EdgeGroupID: "edge-group-a", Country: "aa", Weight: 100},
-		{IP: "9.9.9.9", EdgeID: "edge-b", EdgeGroupID: "edge-group-b", Country: "bb", Weight: 100},
-	}}
+	record := model.EdgeDNSRecord{Name: plan.Records[0].Hostname, Type: "A", Values: []string{"8.8.8.8", "9.9.9.9"}, TTL: 60, AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, HealthRequired: true, RouteReadyRequired: true}, Candidates: []model.EdgeDNSAnswerCandidate{{IP: "8.8.8.8", EdgeID: "edge-a", EdgeGroupID: "edge-group-a", Country: "aa", Weight: 100}, {IP: "9.9.9.9", EdgeID: "edge-b", EdgeGroupID: "edge-group-b", Country: "bb", Weight: 100}}}
 	return platformconfig.DNSQueryView{NodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", Records: []model.EdgeDNSRecord{record, {Name: "_acme-challenge.example.test", Type: "TXT", Values: []string{"expired"}, TTL: 60, ValueExpirations: map[string]time.Time{"expired": now.Add(-time.Second)}}}}, plan, policy, facts, now
 }
 
@@ -109,10 +106,7 @@ func TestDNSQueryMaterializationPreservesPartialTXTExpiryAcrossRepeatedReads(t *
 func TestDNSQueryShadowReportsBoundedReadinessFailuresWithoutServing(t *testing.T) {
 	view, plan, policy, facts, _ := queryExecutionFixture()
 	s := &Service{Config: config.DNSConfig{DNSNodeID: view.NodeID, EdgeGroupID: view.EdgeGroupID}}
-	p := platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &policy,
-		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}},
-	}
+	p := platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &policy, DNSAuthorities: []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}}, DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}}}
 	c := dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact", ContentHash: "digest", Content: map[string]any{"query_views": []platformconfig.DNSQueryView{view}, "readiness_plan": plan, "policy": p}}}
 	a := model.PlatformConsumerAssignment{ReleaseSetID: "release", ExpectedConsumerSetID: "expected", FencingToken: 7}
 	r := dnsReadinessReceipt{ArtifactID: c.Artifact.ID, ArtifactDigest: c.Artifact.ContentHash, ReleaseSetID: a.ReleaseSetID, ExpectedConsumerSetID: a.ExpectedConsumerSetID, FencingToken: a.FencingToken, NodeID: view.NodeID, Facts: append([]dnsReadinessFact(nil), facts...)}

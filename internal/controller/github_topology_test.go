@@ -20,27 +20,14 @@ func githubTopologyFixture() sourceimport.NormalizedTopology {
 	return sourceimport.NormalizedTopology{
 		SourceKind: sourceimport.TopologySourceKindCompose,
 		Services: []sourceimport.ComposeService{
-			{
-				Name: "site", Kind: sourceimport.ComposeServiceKindApp, BuildStrategy: model.AppBuildStrategyDockerfile,
-				DockerfilePath: "Dockerfile", BuildContextDir: ".", InternalPort: 80,
-				DependsOn:       []string{"upstream"},
-				DependencyRules: map[string]sourceimport.ComposeDependency{"upstream": {Condition: sourceimport.ComposeDependencyHealthy, Required: true}},
-			},
-			{
-				Name: "upstream", Kind: sourceimport.ComposeServiceKindApp, BuildStrategy: model.AppBuildStrategyDockerfile,
-				DockerfilePath: "server/Dockerfile", BuildContextDir: "server", InternalPort: 8080,
-				Healthcheck: &sourceimport.ServiceHealthcheck{Test: []string{"CMD", "true"}},
-			},
+			{Name: "site", Kind: sourceimport.ComposeServiceKindApp, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", BuildContextDir: ".", InternalPort: 80, DependsOn: []string{"upstream"}, DependencyRules: map[string]sourceimport.ComposeDependency{"upstream": {Condition: sourceimport.ComposeDependencyHealthy, Required: true}}},
+			{Name: "upstream", Kind: sourceimport.ComposeServiceKindApp, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "server/Dockerfile", BuildContextDir: "server", InternalPort: 8080, Healthcheck: &sourceimport.ServiceHealthcheck{Test: []string{"CMD", "true"}}},
 		},
 	}
 }
 
 func githubTopologyApp(id, dockerfile, directory string, port int) model.App {
-	return model.App{
-		ID: id, Name: "name-" + id, TenantID: "tenant", ProjectID: "project",
-		Spec:   model.AppSpec{Image: "registry.example.org/repo:old", RuntimeID: "runtime_managed_shared", Ports: []int{port}, Replicas: 1, Env: map[string]string{"UPSTREAM": "https://existing.example.org"}},
-		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/fixture/cohort", RepoBranch: "main", CommitSHA: "previous", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: dockerfile, BuildContextDir: directory},
-	}
+	return model.App{ID: id, Name: "name-" + id, TenantID: "tenant", ProjectID: "project", Spec: model.AppSpec{Image: "registry.example.org/repo:old", RuntimeID: "runtime_managed_shared", Ports: []int{port}, Replicas: 1, Env: map[string]string{"UPSTREAM": "https://existing.example.org"}}, Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/fixture/cohort", RepoBranch: "main", CommitSHA: "previous", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: dockerfile, BuildContextDir: directory}}
 }
 
 func TestExistingGitHubTopologyMatchesCurrentAppsAndPreservesPort(t *testing.T) {
@@ -62,9 +49,7 @@ func TestExistingGitHubTopologyMatchesCurrentAppsAndPreservesPort(t *testing.T) 
 	results = planExistingGitHubTopology(plan, existing, "target")
 	for _, app := range existing {
 		got := results[app.ID]
-		if got.preview == nil || got.preview.Phase != "needs_confirmation" || got.checks != nil {
-			t.Fatalf("ambiguous component member %s: %+v", app.ID, got)
-		}
+		testkit.Requiref(t, !(got.preview == nil || got.preview.Phase != "needs_confirmation" || got.checks != nil), "ambiguous component member %s: %+v", app.ID, got)
 	}
 	existing[2].Spec.Replicas = 0
 	existing[2].Source.ComposeService = "upstream"

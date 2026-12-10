@@ -10,10 +10,7 @@ import (
 func TestNormalizeManagedAppRuntimeImageRefsMapsLegacyManagedImage(t *testing.T) {
 	t.Parallel()
 	svc := &Service{registryPushBase: "registry.push.example", registryPullBase: "registry.fugue.internal:5000"}
-	app := model.App{
-		Spec:   model.AppSpec{Image: "10.128.0.2:30500/fugue-apps/demo@sha256:abc123"},
-		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", CommitSHA: "abcdef123456", ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-abcdef123456"},
-	}
+	app := model.App{Spec: model.AppSpec{Image: "10.128.0.2:30500/fugue-apps/demo@sha256:abc123"}, Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", CommitSHA: "abcdef123456", ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-abcdef123456"}}
 	got, changed := svc.normalizeManagedAppRuntimeImageRefs(app)
 	testkit.Require(t, changed, "expected legacy runtime image ref to be normalized")
 	want := "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc123"

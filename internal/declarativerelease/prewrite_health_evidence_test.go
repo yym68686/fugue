@@ -29,8 +29,7 @@ func TestPrepareRejectionRetainsPredecessorHealthEvidenceWithoutWrites(t *testin
 				fake.healthErrors = []error{forwardErr}
 			}
 			_, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-			testkit.Requiref(t, !(!errors.Is(err, cause) || !errors.Is(err, ErrDegradedPredecessorHealth) ||
-				!strings.Contains(err.Error(), "requires an explicit same-LKG retry or failed-release successor")), "health evidence or recovery refusal lost: %v", err)
+			testkit.Requiref(t, !(!errors.Is(err, cause) || !errors.Is(err, ErrDegradedPredecessorHealth) || !strings.Contains(err.Error(), "requires an explicit same-LKG retry or failed-release successor")), "health evidence or recovery refusal lost: %v", err)
 			testkit.Requiref(t, !(forwardErr != nil && !errors.Is(err, forwardErr)), "final health failure lost: %v", err)
 			testkit.Requiref(t, !(len(fake.verifiedTargets) != 0 || len(fake.casManifests) != 0 || fake.dryRuns != 0 || fake.applies != 0 || fake.deleteCreated != 0 || len(fake.converged) != 0), "unauthorized recovery reached artifact/CAS/dry-run/write: %+v", fake)
 		})

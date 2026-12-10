@@ -24,26 +24,14 @@ func qualityRestoreInputFixture(t *testing.T, snapshot platformconfig.RuntimeSna
 	s := NewServer(st, auth.New(st, ""), nil, ServerConfig{BundleSigningKey: "synthetic-quality-input", BundleSigningKeyID: "quality-input"})
 	digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(t)
 	mustNoErr(t, st.EnsurePlatformCompilerInput(snapshot, digest))
-	for _, artifact := range []model.PlatformArtifact{
-		{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Generation: "policy-a", Content: map[string]any{"generation": "policy-a", "scope": "global"}},
-		{ID: "quality-child", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Generation: "quality-child", Content: map[string]any{"lineage": map[string]any{"input_snapshot_digest": digest}}},
-	} {
+	for _, artifact := range []model.PlatformArtifact{{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Generation: "policy-a", Content: map[string]any{"generation": "policy-a", "scope": "global"}}, {ID: "quality-child", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Generation: "quality-child", Content: map[string]any{"lineage": map[string]any{"input_snapshot_digest": digest}}}} {
 		artifact.Status = model.PlatformArtifactStatusValidated
 		testkit.NoErr(t, testkit.Err(st.CreatePlatformArtifact(artifact)))
 	}
-	parent := testkit.Must(st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
-		Generation: "quality-parent", Status: model.PlatformArtifactStatusValidated, Content: map[string]any{"artifact_ids": []string{"quality-child"}},
-		Metadata: map[string]string{"input_snapshot_digest": digest, "intent_generation": "intent-a", "policy_generation": "policy-a"}}))(t)
+	parent := testkit.Must(st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet, Generation: "quality-parent", Status: model.PlatformArtifactStatusValidated, Content: map[string]any{"artifact_ids": []string{"quality-child"}}, Metadata: map[string]string{"input_snapshot_digest": digest, "intent_generation": "intent-a", "policy_generation": "policy-a"}}))(t)
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	release := model.PlatformArtifactRelease{ID: "quality-full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind,
-		Scope: parent.Scope, ScopeKey: parent.ScopeKey, Generation: parent.Generation, ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-		Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1, VerificationState: model.PlatformArtifactVerificationStateVerified,
-		VerifiedLKGGeneration: parent.Generation, VerifiedAt: &at, ReleasedAt: at, UpdatedAt: at}
-	lkg := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "quality-lkg", ArtifactID: parent.ID,
-		ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion,
-		Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance,
-		VerifiedByReleaseID: release.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
-		ExpiresAt: at.Add(time.Hour), CreatedAt: at, UpdatedAt: at}, s.bundleKeyring()))(t)
+	release := model.PlatformArtifactRelease{ID: "quality-full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, Generation: parent.Generation, ReleaseChannel: model.PlatformArtifactReleaseChannelFull, Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1, VerificationState: model.PlatformArtifactVerificationStateVerified, VerifiedLKGGeneration: parent.Generation, VerifiedAt: &at, ReleasedAt: at, UpdatedAt: at}
+	lkg := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "quality-lkg", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: release.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: at.Add(time.Hour), CreatedAt: at, UpdatedAt: at}, s.bundleKeyring()))(t)
 	db := openStoreTestSQL(t, fixture)
 	tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()

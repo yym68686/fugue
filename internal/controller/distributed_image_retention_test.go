@@ -31,10 +31,7 @@ func TestPlanDistributedImageRetentionKeepsLatestLimitAndCurrentWorkload(t *test
 func TestPlanDistributedImageRetentionCountsCurrentWorkloadAgainstLimit(t *testing.T) {
 	now := time.Date(2026, 7, 6, 0, 0, 0, 0, time.UTC)
 	digestCurrent := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	images := []model.Image{
-		{ID: "img-current-old", AppID: "app_1", ImageRef: "registry.example/fugue-apps/demo:old", CanonicalDigest: digestCurrent, LifecycleState: model.ImageLifecycleAvailable, CreatedAt: now.Add(-3 * time.Hour), UpdatedAt: now.Add(-3 * time.Hour)},
-		{ID: "img-newer", AppID: "app_1", ImageRef: "registry.example/fugue-apps/demo:newer", LifecycleState: model.ImageLifecycleAvailable, CreatedAt: now.Add(-1 * time.Hour), UpdatedAt: now.Add(-1 * time.Hour)},
-	}
+	images := []model.Image{{ID: "img-current-old", AppID: "app_1", ImageRef: "registry.example/fugue-apps/demo:old", CanonicalDigest: digestCurrent, LifecycleState: model.ImageLifecycleAvailable, CreatedAt: now.Add(-3 * time.Hour), UpdatedAt: now.Add(-3 * time.Hour)}, {ID: "img-newer", AppID: "app_1", ImageRef: "registry.example/fugue-apps/demo:newer", LifecycleState: model.ImageLifecycleAvailable, CreatedAt: now.Add(-1 * time.Hour), UpdatedAt: now.Add(-1 * time.Hour)}}
 	plan := planDistributedImageRetention(model.App{ID: "app_1", Spec: model.AppSpec{ImageMirrorLimit: 1}}, images, nil, nil, map[string]struct{}{"registry.example/fugue-apps/demo@" + digestCurrent: {}}, now)
 	kept := stringSet(plan.KeepImageIDs)
 	testkit.Requiref(t, len(kept) == 1, "expected current workload to consume limit=1, got %+v", plan)
@@ -72,14 +69,8 @@ func TestPlanDistributedImageRetentionHonorsUserPinAndActiveOperation(t *testing
 func TestDistributedImageRetirementSettledRequiresNoActiveWork(t *testing.T) {
 	t.Parallel()
 	image := model.Image{ID: "img_settled", LifecycleState: model.ImageLifecycleDeleting}
-	testkit.Require(t, distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
-		replicasByImageID:        map[string][]model.ImageReplica{image.ID: {{ImageID: image.ID, Status: model.ImageReplicaStatusStale}}},
-		cancellableTaskByImageID: map[string]bool{},
-	}), "deleting image with only stale replicas should already be settled")
-	testkit.Require(t, !distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
-		replicasByImageID:        map[string][]model.ImageReplica{image.ID: {{ImageID: image.ID, Status: model.ImageReplicaStatusPresent}}},
-		cancellableTaskByImageID: map[string]bool{},
-	}), "present replica must keep retirement reconciliation active")
+	testkit.Require(t, distributedImageRetirementSettled(image, &distributedImageRetirementFacts{replicasByImageID: map[string][]model.ImageReplica{image.ID: {{ImageID: image.ID, Status: model.ImageReplicaStatusStale}}}, cancellableTaskByImageID: map[string]bool{}}), "deleting image with only stale replicas should already be settled")
+	testkit.Require(t, !distributedImageRetirementSettled(image, &distributedImageRetirementFacts{replicasByImageID: map[string][]model.ImageReplica{image.ID: {{ImageID: image.ID, Status: model.ImageReplicaStatusPresent}}}, cancellableTaskByImageID: map[string]bool{}}), "present replica must keep retirement reconciliation active")
 	testkit.Require(t, !distributedImageRetirementSettled(image, &distributedImageRetirementFacts{replicasByImageID: map[string][]model.ImageReplica{}, cancellableTaskByImageID: map[string]bool{image.ID: true}}), "cancellable replication task must keep retirement reconciliation active")
 	image.LifecycleState = model.ImageLifecycleLost
 	testkit.Require(t, !distributedImageRetirementSettled(image, &distributedImageRetirementFacts{replicasByImageID: map[string][]model.ImageReplica{}, cancellableTaskByImageID: map[string]bool{}}), "lost image still requires the deleting lifecycle transition")

@@ -34,11 +34,7 @@ func TestImportedCustomDomainTLSChangesCaddyLoadAndPrefersValidatedMaterial(t *t
 	route.TLSPolicy = model.EdgeRouteTLSPolicyCustomDomain
 	bundle.Routes = []model.EdgeRouteBinding{route}
 	bundle.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: host, AppID: route.AppID, TenantID: route.TenantID, Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady}}
-	s := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret",
-		EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: admin.URL,
-		CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand,
-		CaddyTLSAskURL:       "http://127.0.0.1:7832/edge/tls/ask",
-		CaddyProxyListenAddr: ":7833", CaddyDataDir: t.TempDir(), CaddySharedTLSEnabled: true}, log.New(io.Discard, "", 0))
+	s := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyTLSAskURL: "http://127.0.0.1:7832/edge/tls/ask", CaddyProxyListenAddr: ":7833", CaddyDataDir: t.TempDir(), CaddySharedTLSEnabled: true}, log.New(io.Discard, "", 0))
 	before, err := s.caddyConfigSignature(bundle)
 	mustNoErr(t, err)
 	testkit.NoErr(t, testkit.Err(s.applyCaddyConfigOnly(context.Background(), bundle)))

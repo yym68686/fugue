@@ -76,9 +76,7 @@ func TestHistoricalDNSReceiptsReplayAfterSelectorRetirement(t *testing.T) {
 	seen := map[string]bool{}
 	for _, receipt := range receipts {
 		result, err := ReplayDNSDecision(receipt)
-		if err != nil || !result.Matched {
-			t.Fatal(receipt.DecisionID, err)
-		}
+		testkit.Require(t, !(err != nil || !result.Matched), receipt.DecisionID, err)
 		seen[receipt.Records[0].ExplorationKind] = true
 		testkit.Require(t, result.Records[0].Policy.PolicyKind == "latency_aware", "history reinterpreted with current selector")
 	}

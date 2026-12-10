@@ -35,13 +35,7 @@ func TestRendererWideNarrowStatesAndMouseOptional(t *testing.T) {
 }
 
 func TestEmptyErrorPermissionOfflineStatesRender(t *testing.T) {
-	for _, state := range []State{
-		{Kind: StateLoading, Message: "loading projects"},
-		{Kind: StateEmpty, Message: "no projects"},
-		{Kind: StateError, Message: "api failed"},
-		{Kind: StatePermission, Message: "admin required"},
-		{Kind: StateOffline, Message: "network unavailable"},
-	} {
+	for _, state := range []State{{Kind: StateLoading, Message: "loading projects"}, {Kind: StateEmpty, Message: "no projects"}, {Kind: StateError, Message: "api failed"}, {Kind: StatePermission, Message: "admin required"}, {Kind: StateOffline, Message: "network unavailable"}} {
 		view := sampleView()
 		view.State = state
 		out := NewRenderer(80, terminal.Palette{}).Render(NewModel(view))
@@ -50,16 +44,5 @@ func TestEmptyErrorPermissionOfflineStatesRender(t *testing.T) {
 }
 
 func sampleView() View {
-	return View{
-		State:      State{Kind: StateReady},
-		Project:    "demo",
-		ActivePage: PageProjects,
-		Summary:    []string{"projects=1", "apps=1", "operations=1"},
-		Tables: []Table{
-			{Title: string(PageProjects), Headers: []string{"PROJECT", "APPS"}, Rows: []Row{{Cells: []string{"demo", "1"}}}},
-			{Title: string(PageApps), Headers: []string{"APP", "STATUS"}, Rows: []Row{{Cells: []string{"web", "ready"}}, {Cells: []string{"worker", "degraded"}}}},
-		},
-		Logs:    []string{"line 1", "line 2"},
-		Actions: []string{"restart requires confirmation", "redeploy requires confirmation"},
-	}
+	return View{State: State{Kind: StateReady}, Project: "demo", ActivePage: PageProjects, Summary: []string{"projects=1", "apps=1", "operations=1"}, Tables: []Table{{Title: string(PageProjects), Headers: []string{"PROJECT", "APPS"}, Rows: []Row{{Cells: []string{"demo", "1"}}}}, {Title: string(PageApps), Headers: []string{"APP", "STATUS"}, Rows: []Row{{Cells: []string{"web", "ready"}}, {Cells: []string{"worker", "degraded"}}}}}, Logs: []string{"line 1", "line 2"}, Actions: []string{"restart requires confirmation", "redeploy requires confirmation"}}
 }

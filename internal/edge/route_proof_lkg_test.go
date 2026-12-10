@@ -21,9 +21,7 @@ func TestRetainedRouteProofObservesAppliedSignedLKGWithoutRenewal(t *testing.T) 
 		t.Run(scenario, func(t *testing.T) {
 			now := time.Now().UTC()
 			s := NewService(config.EdgeConfig{EdgeID: "edge-a", EdgeGroupID: "group-a", CaddyEnabled: true, MaxStale: time.Hour, BundleSigningKey: "synthetic-lkg-signing-key", BundleSigningKeyID: "key-a"}, nil)
-			b := model.EdgeRouteBundle{Version: "already-applied", EdgeGroupID: "group-a", GeneratedAt: now.Add(-2 * time.Minute), Routes: []model.EdgeRouteBinding{
-				{Hostname: "app.example.test", PathPrefix: "/", EdgeGroupID: "group-a", Status: "active", RoutePolicy: "edge_enabled", UpstreamURL: "http://origin.invalid"},
-			}}
+			b := model.EdgeRouteBundle{Version: "already-applied", EdgeGroupID: "group-a", GeneratedAt: now.Add(-2 * time.Minute), Routes: []model.EdgeRouteBinding{{Hostname: "app.example.test", PathPrefix: "/", EdgeGroupID: "group-a", Status: "active", RoutePolicy: "edge_enabled", UpstreamURL: "http://origin.invalid"}}}
 			if scenario == "excluded" {
 				b.Routes[0].ExcludedEdgeIDs = []string{"edge-a"}
 			}
@@ -66,10 +64,7 @@ func TestRetainedRouteProofObservesAppliedSignedLKGWithoutRenewal(t *testing.T) 
 					testkit.Require(t, !(w.Code != 503 || w.Header().Get(routeproof.DigestHeader) != ""), "invalid LKG was observed", w)
 					continue
 				}
-				testkit.Require(t, !(w.Code != 204 || w.Header().Get(routeproof.ModeHeader) != routeproof.RetainedLKGMode ||
-					w.Header().Get(routeproof.BundleExpiryHeader) != b.ValidUntil.Format(time.RFC3339Nano) ||
-					w.Header().Get(routeproof.ExpiryHeader) != b.ValidUntil.Add(time.Hour).Format(time.RFC3339Nano) ||
-					w.Header().Get(routeproof.AppTrafficHeader) != ""), "retained proof lost original lease or renewed its deadline", w)
+				testkit.Require(t, !(w.Code != 204 || w.Header().Get(routeproof.ModeHeader) != routeproof.RetainedLKGMode || w.Header().Get(routeproof.BundleExpiryHeader) != b.ValidUntil.Format(time.RFC3339Nano) || w.Header().Get(routeproof.ExpiryHeader) != b.ValidUntil.Add(time.Hour).Format(time.RFC3339Nano) || w.Header().Get(routeproof.AppTrafficHeader) != ""), "retained proof lost original lease or renewed its deadline", w)
 				testkit.WantErr(t, testkit.Err(routeprobe.ParseResponse(w.Result(), "0123456789abcdef0123456789abcdef", now)), "retained observation admitted as a new release proof")
 			}
 			after, _ := s.Bundle()

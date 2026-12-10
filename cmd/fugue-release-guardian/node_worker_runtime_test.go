@@ -25,15 +25,10 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 	uid := func(i int) types.UID { return types.UID(fmt.Sprintf("00000000-0000-4000-8000-%012d", i)) }
 	digest := func(x string) string { return "sha256:" + strings.Repeat(x, 64) }
 	source := func(x string) string { return strings.Repeat(x, 40) }
-	n := &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: node, UID: uid(1), ResourceVersion: "1", Labels: map[string]string{"fugue.io/edge-group-id": group, "fugue.io/role.edge": "true"}},
-		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
-	}
+	n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node, UID: uid(1), ResourceVersion: "1", Labels: map[string]string{"fugue.io/edge-group-id": group, "fugue.io/role.edge": "true"}}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}}
 	s := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: "node-public", Namespace: namespace, UID: uid(2), ResourceVersion: "2", Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue-front-serving-transport"}},
-		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal,
-			ExternalIPs: []string{ip}, Selector: map[string]string{"app": "front", "fugue.io/edge-node": node},
-			Ports: []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromInt(80), Protocol: corev1.ProtocolTCP}, {Name: "https", Port: 443, TargetPort: intstr.FromInt(443), Protocol: corev1.ProtocolTCP}}},
+		Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal, ExternalIPs: []string{ip}, Selector: map[string]string{"app": "front", "fugue.io/edge-node": node}, Ports: []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromInt(80), Protocol: corev1.ProtocolTCP}, {Name: "https", Port: 443, TargetPort: intstr.FromInt(443), Protocol: corev1.ProtocolTCP}}},
 	}
 	now := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	localState := corev1.Volume{Name: "activation", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/lib/fugue/edge-owned/" + group + "/front"}}}
@@ -44,11 +39,7 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 		return corev1.ContainerStatus{Name: name, Ready: true, ContainerID: "containerd://" + pod + "-" + name, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(now)}}}
 	}
 	base := func(i int, name string) corev1.Pod {
-		return corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, UID: uid(i), ResourceVersion: "3", Labels: map[string]string{"fugue.io/edge-group-id": group, "fugue.io/edge-node": node}},
-			Spec:       corev1.PodSpec{NodeName: node, Volumes: []corev1.Volume{localState}},
-			Status:     corev1.PodStatus{HostIP: ip, PodIP: fmt.Sprintf("10.0.0.%d", i), Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
-		}
+		return corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, UID: uid(i), ResourceVersion: "3", Labels: map[string]string{"fugue.io/edge-group-id": group, "fugue.io/edge-node": node}}, Spec: corev1.PodSpec{NodeName: node, Volumes: []corev1.Volume{localState}}, Status: corev1.PodStatus{HostIP: ip, PodIP: fmt.Sprintf("10.0.0.%d", i), Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}}
 	}
 	f := base(3, "selected-front")
 	f.Labels["app"] = "front"
@@ -70,14 +61,10 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 	}
 	old, next := worker(4, "prior", "b", "b", 28443), worker(5, "next", "a", "a", 38443)
 	endpoint := &discoveryv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{Name: "primary-1", Namespace: namespace, ResourceVersion: "4",
-			Labels:          map[string]string{discoveryv1.LabelServiceName: s.Name},
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(s, corev1.SchemeGroupVersion.WithKind("Service"))}},
+		ObjectMeta:  metav1.ObjectMeta{Name: "primary-1", Namespace: namespace, ResourceVersion: "4", Labels: map[string]string{discoveryv1.LabelServiceName: s.Name}, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(s, corev1.SchemeGroupVersion.WithKind("Service"))}},
 		AddressType: discoveryv1.AddressTypeIPv4,
 		Ports:       []discoveryv1.EndpointPort{{Name: localPointer("http"), Port: localPointer(int32(80)), Protocol: localPointer(corev1.ProtocolTCP)}, {Name: localPointer("https"), Port: localPointer(int32(443)), Protocol: localPointer(corev1.ProtocolTCP)}},
-		Endpoints: []discoveryv1.Endpoint{{Addresses: []string{f.Status.PodIP}, NodeName: localPointer(node),
-			TargetRef:  &corev1.ObjectReference{Kind: "Pod", Namespace: namespace, Name: f.Name, UID: f.UID},
-			Conditions: discoveryv1.EndpointConditions{Ready: localPointer(true), Serving: localPointer(true), Terminating: localPointer(false)}}},
+		Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{f.Status.PodIP}, NodeName: localPointer(node), TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: namespace, Name: f.Name, UID: f.UID}, Conditions: discoveryv1.EndpointConditions{Ready: localPointer(true), Serving: localPointer(true), Terminating: localPointer(false)}}},
 	}
 	journal := testkit.Must((edgegroupfront.NodeWorkerJournal{
 		Schema:    edgegroupfront.NodeWorkerJournalSchema,
@@ -86,11 +73,7 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 		PredecessorProcess: edgegroupfront.NodeWorkerProcessDigest(old.Status.ContainerStatuses[0].ContainerID, old.Status.ContainerStatuses[1].ContainerID),
 		CandidateProcess:   edgegroupfront.NodeWorkerProcessDigest(next.Status.ContainerStatuses[0].ContainerID, next.Status.ContainerStatuses[1].ContainerID),
 		CandidateComponent: "node-worker-candidate", ReleaseDigest: digest("e"),
-		Expected: edgegroupfront.ActivationState{
-			Schema: edgegroupfront.ActivationStateSchemaV1, GroupID: group, Generation: 912, ActiveSlot: "b",
-			BundleGeneration: "test.p20.r1", WorkerSourceCommit: source("b"), WorkerImageDigest: digest("b"),
-			Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationInit, Reason: "observed physical predecessor", UpdatedAt: now,
-		},
+		Expected:  edgegroupfront.ActivationState{Schema: edgegroupfront.ActivationStateSchemaV1, GroupID: group, Generation: 912, ActiveSlot: "b", BundleGeneration: "test.p20.r1", WorkerSourceCommit: source("b"), WorkerImageDigest: digest("b"), Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationInit, Reason: "observed physical predecessor", UpdatedAt: now},
 		Candidate: edgegroupfront.ActivationRepairRelease{Slot: "a", BundleGeneration: "test.p21.r1", WorkerSourceCommit: source("a"), WorkerImageDigest: digest("a")},
 		CreatedAt: now.Add(time.Second),
 	}).Seal())(t)

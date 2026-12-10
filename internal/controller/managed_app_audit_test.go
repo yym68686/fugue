@@ -167,9 +167,7 @@ func TestManagedAppQueueBoundsAndAllowsRequeueWhileInFlight(t *testing.T) {
 
 func TestManagedAppAuditListRequestsBoundedMetadata(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.Path != "/apis/fugue.pro/v1alpha1/managedapps" ||
-			r.URL.Query().Get("limit") != "64" || r.URL.Query().Get("continue") != "token:1" ||
-			r.Header.Get("Accept") != metadataListAccept), "unexpected list request: %s %s %s", r.Method, r.URL, r.Header.Get("Accept"))
+		testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.Path != "/apis/fugue.pro/v1alpha1/managedapps" || r.URL.Query().Get("limit") != "64" || r.URL.Query().Get("continue") != "token:1" || r.Header.Get("Accept") != metadataListAccept), "unexpected list request: %s %s %s", r.Method, r.URL, r.Header.Get("Accept"))
 		fmt.Fprint(w, `{"metadata":{"continue":"token:2"},"items":[{"metadata":{"namespace":"sandbox","name":"one"}}]}`)
 	}))
 	defer server.Close()

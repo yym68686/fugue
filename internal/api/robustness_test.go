@@ -42,38 +42,8 @@ func TestRobustnessStatusIncludesNodeBackupAndOperationEvidence(t *testing.T) {
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
 	now := time.Now().UTC()
-	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
-		ID:                  "edge-us-1",
-		EdgeGroupID:         "edge-group-country-us",
-		Status:              model.EdgeHealthHealthy,
-		Healthy:             true,
-		PublicIPv4:          "203.0.113.10",
-		RouteBundleVersion:  "routegen_live",
-		ServingGeneration:   "routegen_live",
-		LKGGeneration:       "routegen_live",
-		CaddyRouteCount:     3,
-		CaddyAppliedVersion: "routegen_live",
-		TLSStatus:           model.EdgeTLSStatusReady,
-		LastSeenAt:          &now,
-		LastHeartbeatAt:     &now,
-	}), "record edge heartbeat")
-	testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(model.DNSNode{
-		ID:                "dns-us-1",
-		EdgeGroupID:       "edge-group-country-us",
-		Status:            model.EdgeHealthHealthy,
-		Healthy:           true,
-		PublicIPv4:        "198.51.100.10",
-		Zone:              "fugue.pro",
-		DNSBundleVersion:  "dnsgen_live",
-		ServingGeneration: "dnsgen_live",
-		LKGGeneration:     "dnsgen_live",
-		RecordCount:       4,
-		CacheStatus:       "ready",
-		UDPListen:         true,
-		TCPListen:         true,
-		LastSeenAt:        &now,
-		LastHeartbeatAt:   &now,
-	})), "record dns heartbeat")
+	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, PublicIPv4: "203.0.113.10", RouteBundleVersion: "routegen_live", ServingGeneration: "routegen_live", LKGGeneration: "routegen_live", CaddyRouteCount: 3, CaddyAppliedVersion: "routegen_live", TLSStatus: model.EdgeTLSStatusReady, LastSeenAt: &now, LastHeartbeatAt: &now}), "record edge heartbeat")
+	testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, PublicIPv4: "198.51.100.10", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_live", ServingGeneration: "dnsgen_live", LKGGeneration: "dnsgen_live", RecordCount: 4, CacheStatus: "ready", UDPListen: true, TCPListen: true, LastSeenAt: &now, LastHeartbeatAt: &now})), "record dns heartbeat")
 	replicas := 2
 	testkit.NoErr(t, testkit.Err(storeState.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &replicas})), "create operation")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
@@ -89,24 +59,7 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
 	raiseManagedTestCap(t, storeState, app.TenantID)
-	dbApp := testkit.Must(storeState.CreateApp(app.TenantID, app.ProjectID, "database-app", "", model.AppSpec{
-		Image:     "ghcr.io/example/database-app:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{
-			RuntimeID:           "runtime_managed_shared",
-			Database:            "app",
-			User:                "app",
-			Password:            "postgres-password-123",
-			ServiceName:         "database-app-postgres",
-			StorageSize:         "5Gi",
-			StorageClassName:    "fugue-postgres-rwo",
-			PrimaryNodeName:     "node-a",
-			Instances:           1,
-			SynchronousReplicas: 0,
-		},
-	}))(t)
+	dbApp := testkit.Must(storeState.CreateApp(app.TenantID, app.ProjectID, "database-app", "", model.AppSpec{Image: "ghcr.io/example/database-app:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{RuntimeID: "runtime_managed_shared", Database: "app", User: "app", Password: "postgres-password-123", ServiceName: "database-app-postgres", StorageSize: "5Gi", StorageClassName: "fugue-postgres-rwo", PrimaryNodeName: "node-a", Instances: 1, SynchronousReplicas: 0}}))(t)
 	testkit.Requiref(t, len(dbApp.BackingServices) == 1, "expected owned postgres backing service, got %+v", dbApp.BackingServices)
 	startedAt := time.Now().UTC().Add(-5 * time.Minute)
 	testkit.NoErr(t, storeState.SyncManagedAppRuntimeStatus(dbApp.ID, &startedAt, &startedAt, []store.ManagedBackingServiceRuntimeStatus{{ServiceID: dbApp.BackingServices[0].ID, CurrentRuntimeStartedAt: &startedAt, CurrentRuntimeReadyAt: nil}}), "sync runtime status")
@@ -120,9 +73,7 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 			break
 		}
 	}
-	if incident == nil {
-		t.Fatalf("expected managed postgres runtime incident, got %+v", response.Status.Incidents)
-	}
+	testkit.Requiref(t, incident != nil, "expected managed postgres runtime incident, got %+v", response.Status.Incidents)
 	testkit.Requiref(t, incident.Severity == model.RobustnessSeverityDegraded, "expected degraded severity, got %+v", incident)
 	testkit.Requiref(t, !(incident.Evidence["owner_app_id"] != dbApp.ID || incident.Evidence["storage_size"] != "5Gi"), "expected postgres evidence, got %+v", incident.Evidence)
 	var storageIncident *model.RobustnessIncident
@@ -132,16 +83,12 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 			break
 		}
 	}
-	if storageIncident == nil {
-		t.Fatalf("expected managed postgres storage floor incident, got %+v", response.Status.Incidents)
-	}
+	testkit.Requiref(t, storageIncident != nil, "expected managed postgres storage floor incident, got %+v", response.Status.Incidents)
 	testkit.Requiref(t, !(storageIncident.Severity != model.RobustnessSeverityWarning || storageIncident.Evidence["storage_floor_gib"] != "20"), "expected storage warning evidence, got %+v", storageIncident)
 	planRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incident.ID+"/repair-plan", platformAdminKey, nil, http.StatusOK)
 	var planResponse model.RobustnessRepairPlanResponse
 	mustDecodeJSON(t, planRecorder, &planResponse)
-	if !robustnessPlanHasCommand(planResponse.Plan, "fugue app db configure "+dbApp.ID+" --storage-size <larger-than-current> --wait") {
-		t.Fatalf("expected storage expansion command in repair plan, got %+v", planResponse.Plan.Actions)
-	}
+	testkit.Requiref(t, robustnessPlanHasCommand(planResponse.Plan, "fugue app db configure "+dbApp.ID+" --storage-size <larger-than-current> --wait"), "expected storage expansion command in repair plan, got %+v", planResponse.Plan.Actions)
 }
 
 func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.T) {
@@ -149,22 +96,7 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
 	raiseManagedTestCap(t, storeState, app.TenantID)
-	dbApp := testkit.Must(storeState.CreateApp(app.TenantID, app.ProjectID, "suspended-database-app", "", model.AppSpec{
-		Image:     "ghcr.io/example/suspended-database-app:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{
-			RuntimeID:        "runtime_managed_shared",
-			Database:         "app",
-			User:             "app",
-			Password:         "postgres-password-123",
-			ServiceName:      "suspended-database-app-postgres",
-			StorageSize:      "20Gi",
-			StorageClassName: "fugue-postgres-rwo",
-			Instances:        1,
-		},
-	}))(t)
+	dbApp := testkit.Must(storeState.CreateApp(app.TenantID, app.ProjectID, "suspended-database-app", "", model.AppSpec{Image: "ghcr.io/example/suspended-database-app:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{RuntimeID: "runtime_managed_shared", Database: "app", User: "app", Password: "postgres-password-123", ServiceName: "suspended-database-app-postgres", StorageSize: "20Gi", StorageClassName: "fugue-postgres-rwo", Instances: 1}}))(t)
 	testkit.Requiref(t, len(dbApp.BackingServices) == 1, "expected one suspended postgres service, got %+v", dbApp.BackingServices)
 	serviceID := dbApp.BackingServices[0].ID
 	zero := 0
@@ -189,9 +121,7 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 		testkit.Requiref(t, !(checkName == "managed_postgres_storage_headroom" && matched.Severity != model.RobustnessSeverityInfo), "deferred suspended headroom check must be informational: %+v", matched)
 	}
 	for _, incident := range response.Status.Incidents {
-		testkit.Requiref(t, !(incident.Evidence["service_id"] == serviceID &&
-			(incident.CheckName == "managed_postgres_storage_floor" ||
-				incident.CheckName == "managed_postgres_storage_headroom")), "intentional suspension must not create a mounted filesystem incident: %+v", incident)
+		testkit.Requiref(t, !(incident.Evidence["service_id"] == serviceID && (incident.CheckName == "managed_postgres_storage_floor" || incident.CheckName == "managed_postgres_storage_headroom")), "intentional suspension must not create a mounted filesystem incident: %+v", incident)
 	}
 }
 
@@ -209,15 +139,8 @@ func TestEvaluateManagedPostgresStorageHealthUsesActualCapacityAndUsage(t *testi
 	secondCapacity := int64(32 << 30)
 	secondUsed := int64(10 << 30)
 	secondAvailable := int64(20 << 30)
-	health = evaluateManagedPostgresStorageHealth("40Gi", 2, []persistentVolumeObservation{
-		{ClaimKey: "tenant/demo-postgres-1", UsedBytes: &firstUsed, CapacityBytes: &firstCapacity, AvailableBytes: &firstAvailable},
-		{ClaimKey: "tenant/demo-postgres-2", UsedBytes: &secondUsed, CapacityBytes: &secondCapacity, AvailableBytes: &secondAvailable},
-	})
-	testkit.Requiref(t, !(health.CapacityConverged ||
-		health.ProvisionedBytes != 80<<30 ||
-		health.RequiredCapacityBytes != 2*localpvsafety.MinimumFilesystemCapacityBytes(40<<30) ||
-		len(health.CapacityUnhealthyClaims) != 1 ||
-		health.CapacityUnhealthyClaims[0] != "tenant/demo-postgres-2"), "aggregate capacity must not hide one undersized instance volume: %+v", health)
+	health = evaluateManagedPostgresStorageHealth("40Gi", 2, []persistentVolumeObservation{{ClaimKey: "tenant/demo-postgres-1", UsedBytes: &firstUsed, CapacityBytes: &firstCapacity, AvailableBytes: &firstAvailable}, {ClaimKey: "tenant/demo-postgres-2", UsedBytes: &secondUsed, CapacityBytes: &secondCapacity, AvailableBytes: &secondAvailable}})
+	testkit.Requiref(t, !(health.CapacityConverged || health.ProvisionedBytes != 80<<30 || health.RequiredCapacityBytes != 2*localpvsafety.MinimumFilesystemCapacityBytes(40<<30) || len(health.CapacityUnhealthyClaims) != 1 || health.CapacityUnhealthyClaims[0] != "tenant/demo-postgres-2"), "aggregate capacity must not hide one undersized instance volume: %+v", health)
 	capacity = 40 << 30
 	used = 10 << 30
 	available = 1 << 30
@@ -242,93 +165,42 @@ func TestRobustnessLocalPVChecksFailOnStaleAndLowCapacityInventory(t *testing.T)
 	testkit.Requiref(t, !(checks[0].Name != "localpv_inventory_freshness" || checks[0].Pass), "expected stale inventory failure, got %+v", checks[0])
 	testkit.Requiref(t, !(checks[1].Name != "localpv_capacity_headroom" || checks[1].Pass), "expected LocalPV headroom failure, got %+v", checks[1])
 	incidents := robustnessIncidentsFromChecks(checks, now)
-	testkit.Requiref(t, !(len(incidents) != 2 ||
-		incidents[0].CheckName == "" ||
-		incidents[1].CheckName == ""), "expected stale and low-capacity LocalPV incidents, got %+v", incidents)
+	testkit.Requiref(t, !(len(incidents) != 2 || incidents[0].CheckName == "" || incidents[1].CheckName == ""), "expected stale and low-capacity LocalPV incidents, got %+v", incidents)
 }
 
 func TestRobustnessLocalPVChecksDoNotInventCapacityForNodeWithoutLocalPV(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.July, 27, 8, 0, 0, 0, time.UTC)
-	checks := robustnessLocalPVInventoryChecks(now, model.LocalPVInventory{
-		ClusterNodeName: "edge-without-localpv",
-		VGName:          "fugue-vg",
-		ImagePath:       "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		ImageSizeBytes:  32 << 30,
-		ObservedAt:      now,
-		UnsafeReasons:   []string{"loop_device_missing", "lvm_tools_unavailable_or_vg_missing"},
-	}, true, "edge-without-localpv", "updater-edge")
-	testkit.Requiref(t, !(len(checks) != 1 ||
-		checks[0].Name != "localpv_inventory_freshness" ||
-		!checks[0].Pass), "an intentional no-LocalPV node should report freshness without a fabricated capacity incident: %+v", checks)
+	checks := robustnessLocalPVInventoryChecks(now, model.LocalPVInventory{ClusterNodeName: "edge-without-localpv", VGName: "fugue-vg", ImagePath: "/var/lib/fugue/lvm-localpv/fugue-vg.img", ImageSizeBytes: 32 << 30, ObservedAt: now, UnsafeReasons: []string{"loop_device_missing", "lvm_tools_unavailable_or_vg_missing"}}, true, "edge-without-localpv", "updater-edge")
+	testkit.Requiref(t, !(len(checks) != 1 || checks[0].Name != "localpv_inventory_freshness" || !checks[0].Pass), "an intentional no-LocalPV node should report freshness without a fabricated capacity incident: %+v", checks)
 }
 
 func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T) {
 	t.Parallel()
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	now := time.Now().UTC()
-	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
-		ID:                 "edge-us-1",
-		EdgeGroupID:        "edge-group-country-us",
-		Status:             model.EdgeHealthHealthy,
-		Healthy:            true,
-		RouteBundleVersion: "routegen_live",
-		ServingGeneration:  "routegen_live",
-		LKGGeneration:      "routegen_live",
-		LastHeartbeatAt:    &now,
-	}), "record edge heartbeat")
-	testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(model.DNSNode{
-		ID:                "dns-us-1",
-		EdgeGroupID:       "edge-group-country-us",
-		Status:            model.EdgeHealthDegraded,
-		Healthy:           true,
-		PublicIPv4:        "198.51.100.10",
-		Zone:              "fugue.pro",
-		DNSBundleVersion:  "dnsgen_new",
-		ServingGeneration: "dnsgen_lkg",
-		LKGGeneration:     "dnsgen_lkg",
-		CacheStatus:       "serving-lkg",
-		LastHeartbeatAt:   &now,
-	})), "record dns heartbeat")
+	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_live", ServingGeneration: "routegen_live", LKGGeneration: "routegen_live", LastHeartbeatAt: &now}), "record edge heartbeat")
+	testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthDegraded, Healthy: true, PublicIPv4: "198.51.100.10", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_new", ServingGeneration: "dnsgen_lkg", LKGGeneration: "dnsgen_lkg", CacheStatus: "serving-lkg", LastHeartbeatAt: &now})), "record dns heartbeat")
 	testkit.NoErr(t, storeState.AppendAuditEvent(model.AuditEvent{Action: "robustness.repair.dry_run", TargetType: "robustness_incident", TargetID: "robust_test", CreatedAt: now}), "append audit event")
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
-	for _, want := range []string{
-		`fugue_robustness_guardian_enabled{guardian="route-dns"} 1.000000`,
-		`fugue_robustness_node_generation_drift_seconds`,
-		`fugue_robustness_lkg_serving{edge_group_id="edge-group-country-us",kind="dns",node_id="dns-us-1",zone="fugue.pro"} 1.000000`,
-		`fugue_robustness_repair_events_total{outcome="dry_run"} 1.000000`,
-		`fugue_robustness_backup_last_success_age_seconds`,
-	} {
+	for _, want := range []string{`fugue_robustness_guardian_enabled{guardian="route-dns"} 1.000000`, `fugue_robustness_node_generation_drift_seconds`, `fugue_robustness_lkg_serving{edge_group_id="edge-group-country-us",kind="dns",node_id="dns-us-1",zone="fugue.pro"} 1.000000`, `fugue_robustness_repair_events_total{outcome="dry_run"} 1.000000`, `fugue_robustness_backup_last_success_age_seconds`} {
 		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
 	}
 }
 
 func TestRobustnessGenerationDriftIsScopedByEdgeGroupAndDNSZone(t *testing.T) {
 	t.Parallel()
-	edgeExpected := mostCommonNonEmptyEdgeRouteGenerationByGroup([]model.EdgeNode{
-		{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", RouteBundleVersion: "routegen_us"},
-		{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", RouteBundleVersion: "routegen_de"},
-	})
+	edgeExpected := mostCommonNonEmptyEdgeRouteGenerationByGroup([]model.EdgeNode{{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", RouteBundleVersion: "routegen_us"}, {ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", RouteBundleVersion: "routegen_de"}})
 	testkit.Requiref(t, !(edgeExpected["edge-group-country-us"] != "routegen_us" || edgeExpected["edge-group-country-de"] != "routegen_de"), "expected route generations to be scoped by edge group, got %+v", edgeExpected)
 	testkit.Equal(t, robustnessGenerationDriftMessage("edge", "edge-de-1", edgeExpected["edge-group-country-de"], "routegen_de"), "", "expected no drift for group-local edge generation, got")
-	dnsNodes := []model.DNSNode{
-		{ID: "dns-us-fugue", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_us_fugue"},
-		{ID: "dns-us-oaix", EdgeGroupID: "edge-group-country-us", Zone: "oaix.cc", DNSBundleVersion: "dnsgen_us_oaix"},
-		{ID: "dns-de-fugue", EdgeGroupID: "edge-group-country-de", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_de_fugue"},
-	}
+	dnsNodes := []model.DNSNode{{ID: "dns-us-fugue", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_us_fugue"}, {ID: "dns-us-oaix", EdgeGroupID: "edge-group-country-us", Zone: "oaix.cc", DNSBundleVersion: "dnsgen_us_oaix"}, {ID: "dns-de-fugue", EdgeGroupID: "edge-group-country-de", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_de_fugue"}}
 	dnsExpected := mostCommonNonEmptyDNSGenerationByScope(dnsNodes)
-	testkit.Requiref(t, !(dnsExpected[dnsGenerationScopeKey(dnsNodes[0])] != "dnsgen_us_fugue" ||
-		dnsExpected[dnsGenerationScopeKey(dnsNodes[1])] != "dnsgen_us_oaix" ||
-		dnsExpected[dnsGenerationScopeKey(dnsNodes[2])] != "dnsgen_de_fugue"), "expected DNS generations to be scoped by edge group and zone, got %+v", dnsExpected)
+	testkit.Requiref(t, !(dnsExpected[dnsGenerationScopeKey(dnsNodes[0])] != "dnsgen_us_fugue" || dnsExpected[dnsGenerationScopeKey(dnsNodes[1])] != "dnsgen_us_oaix" || dnsExpected[dnsGenerationScopeKey(dnsNodes[2])] != "dnsgen_de_fugue"), "expected DNS generations to be scoped by edge group and zone, got %+v", dnsExpected)
 	testkit.Equal(t, robustnessGenerationDriftMessage("dns", dnsNodes[1].ID, dnsExpected[dnsGenerationScopeKey(dnsNodes[1])], dnsNodes[1].DNSBundleVersion), "", "expected no drift across independent DNS zones in one edge group, got")
-	replicatedScope := []model.DNSNode{
-		{ID: "dns-us-fugue-a", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_current"},
-		{ID: "dns-us-fugue-b", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_current"},
-		{ID: "dns-us-fugue-stale", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_stale"},
-	}
+	replicatedScope := []model.DNSNode{{ID: "dns-us-fugue-a", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_current"}, {ID: "dns-us-fugue-b", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_current"}, {ID: "dns-us-fugue-stale", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_stale"}}
 	replicatedExpected := mostCommonNonEmptyDNSGenerationByScope(replicatedScope)
 	if got := replicatedExpected[dnsGenerationScopeKey(replicatedScope[0])]; got != "dnsgen_current" {
 		t.Fatalf("expected same-zone replicas to use the majority generation, got %q", got)

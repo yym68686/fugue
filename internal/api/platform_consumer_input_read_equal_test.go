@@ -19,25 +19,7 @@ func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {
 		vAt := verifiedAt
 		oAt := overrideAt
 		return consumerArtifactLookup{
-			Assignment: model.PlatformConsumerAssignment{
-				ExpectedConsumerSetID:     "set-1",
-				ReleaseSetID:              "relset-1",
-				ArtifactReleaseID:         "release-1",
-				ArtifactKind:              model.PlatformArtifactKindEdgeRouteBundle,
-				ScopeKey:                  "global",
-				ExpectedGeneration:        "gen-1",
-				Revision:                  4,
-				ArtifactID:                "art-1",
-				ContentHash:               "sha256:abc",
-				GenerationSequence:        7,
-				ReleaseChannel:            model.PlatformArtifactReleaseChannelFull,
-				FencingToken:              9,
-				ExpectedProtocolVersion:   "v1",
-				ExpectedSchemaVersion:     "v1",
-				CompatibilityCapabilities: []string{"cap-a", "cap-b"},
-				HeartbeatDeadline:         now.Add(10 * time.Second),
-				ConvergenceDeadline:       now.Add(20 * time.Second),
-			},
+			Assignment: model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set-1", ReleaseSetID: "relset-1", ArtifactReleaseID: "release-1", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: "global", ExpectedGeneration: "gen-1", Revision: 4, ArtifactID: "art-1", ContentHash: "sha256:abc", GenerationSequence: 7, ReleaseChannel: model.PlatformArtifactReleaseChannelFull, FencingToken: 9, ExpectedProtocolVersion: "v1", ExpectedSchemaVersion: "v1", CompatibilityCapabilities: []string{"cap-a", "cap-b"}, HeartbeatDeadline: now.Add(10 * time.Second), ConvergenceDeadline: now.Add(20 * time.Second)},
 			Release: model.PlatformArtifactRelease{
 				ID:                          "release-1",
 				ArtifactID:                  "relset-1",

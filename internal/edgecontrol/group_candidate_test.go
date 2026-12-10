@@ -32,11 +32,7 @@ func TestCandidatePublisherPersistsInactiveBundleWithoutChangingCurrent(t *testi
 	}
 	currentBefore, err := store.ReadGroupAuthority(ctx, groupID)
 	mustNoErr(t, err)
-	identity := CandidateReleaseIdentity{
-		SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
-		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
-		ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64),
-	}
+	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64), ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64), ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)}
 	publisher := GroupCandidatePublisher{Store: store, Signer: signer, CurrentLKG: &legacy, Identity: identity, Now: func() time.Time { return now.Add(time.Minute) }}
 	batch, err := publisher.Publish(ctx, compiled)
 	testkit.Requiref(t, !(err != nil || batch.Published != 1 || batch.Failed != 0), "candidate publication: batch=%+v err=%v", batch, err)
@@ -58,22 +54,17 @@ func TestCandidatePublisherPersistsInactiveBundleWithoutChangingCurrent(t *testi
 	request.Header.Set("Authorization", "Bearer "+readerToken)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "candidate_bundle_unavailable") {
-		t.Fatalf("historical Control self-candidate bundle was exposed: status=%d headers=%v body=%s", recorder.Code, recorder.Header(), recorder.Body.String())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), "candidate_bundle_unavailable")), "historical Control self-candidate bundle was exposed: status=%d headers=%v body=%s", recorder.Code, recorder.Header(), recorder.Body.String())
 	envelopeRequest := httptest.NewRequest(http.MethodGet, GroupCandidateEnvelopeReadPathV1+"?edge_group_id="+groupID+"&edge_id=edge-de-1", nil)
 	envelopeRequest.Header.Set("Authorization", "Bearer "+readerToken)
 	envelopeRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(envelopeRecorder, envelopeRequest)
-	if envelopeRecorder.Code != http.StatusServiceUnavailable || !strings.Contains(envelopeRecorder.Body.String(), "candidate_bundle_unavailable") {
-		t.Fatalf("historical Control self-candidate envelope was exposed: status=%d headers=%v body=%s", envelopeRecorder.Code, envelopeRecorder.Header(), envelopeRecorder.Body.String())
-	}
+	testkit.Requiref(t, !(envelopeRecorder.Code != http.StatusServiceUnavailable || !strings.Contains(envelopeRecorder.Body.String(), "candidate_bundle_unavailable")), "historical Control self-candidate envelope was exposed: status=%d headers=%v body=%s", envelopeRecorder.Code, envelopeRecorder.Header(), envelopeRecorder.Body.String())
 	currentRequest := httptest.NewRequest(http.MethodGet, GroupBundleReadPathV1+"?edge_group_id="+groupID+"&edge_id=edge-de-1", nil)
 	currentRequest.Header.Set("Authorization", "Bearer "+readerToken)
 	currentRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(currentRecorder, currentRequest)
-	testkit.Requiref(t, !(currentRecorder.Code != http.StatusOK || currentRecorder.Header().Get(GroupCandidateRecordHeader) != "" ||
-		currentRecorder.Header().Get("ETag") != `"`+currentBefore.Published.Digest+`"`), "current endpoint changed after candidate publish: status=%d headers=%v", currentRecorder.Code, currentRecorder.Header())
+	testkit.Requiref(t, !(currentRecorder.Code != http.StatusOK || currentRecorder.Header().Get(GroupCandidateRecordHeader) != "" || currentRecorder.Header().Get("ETag") != `"`+currentBefore.Published.Digest+`"`), "current endpoint changed after candidate publish: status=%d headers=%v", currentRecorder.Code, currentRecorder.Header())
 }
 
 func TestCandidateReaderReturnsNoContentWhenCandidateSlotIsEmpty(t *testing.T) {
@@ -149,11 +140,7 @@ func candidateWithCurrentRecordFixture(t *testing.T, groupID string) GroupCandid
 	state.Inventory.ObservedAt = now.Add(31 * time.Minute)
 	state.Revision++
 	mustNoErr(t, store.writeGroupState(statePath, state))
-	identity := CandidateReleaseIdentity{
-		SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
-		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
-		ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64),
-	}
+	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64), ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64), ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)}
 	publisher := GroupCandidatePublisher{Store: store, Signer: signer, CurrentLKG: &current, Identity: identity, Now: func() time.Time { return now.Add(31 * time.Minute) }}
 	if batch, err := publisher.Publish(ctx, compiled); err != nil || batch.Published != 1 {
 		t.Fatalf("publish candidate: batch=%+v err=%v", batch, err)
@@ -189,11 +176,7 @@ func TestCandidateModeRefreshesOnlyTheExactPersistedCurrentLKG(t *testing.T) {
 		t.Fatalf("seed current publication: batch=%+v err=%v", batch, err)
 	}
 	before, _ := store.ReadGroupAuthority(ctx, groupID)
-	identity := CandidateReleaseIdentity{
-		SourceSHA: strings.Repeat("6", 40), ControlImageDigest: "sha256:" + strings.Repeat("7", 64),
-		ManifestDigest: "sha256:" + strings.Repeat("8", 64), HealthContractDigest: "sha256:" + strings.Repeat("9", 64),
-		ReleaseRecordDigest: "sha256:" + strings.Repeat("a", 64),
-	}
+	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("6", 40), ControlImageDigest: "sha256:" + strings.Repeat("7", 64), ManifestDigest: "sha256:" + strings.Repeat("8", 64), HealthContractDigest: "sha256:" + strings.Repeat("9", 64), ReleaseRecordDigest: "sha256:" + strings.Repeat("a", 64)}
 	refreshAt := now.Add(16 * time.Minute)
 	publisher := GroupCandidatePublisher{Store: store, Signer: signer, CurrentLKG: &legacy, Identity: identity, Now: func() time.Time { return refreshAt }}
 	for refresh := 1; refresh <= 6; refresh++ {
@@ -263,9 +246,7 @@ func TestCandidateModeRebuildsInactiveEnvelopeFromExactCurrentLKGWhenWorkersServ
 	state.Inventory.ObservedAt = now.Add(31 * time.Minute)
 	state.Revision++
 	mustNoErr(t, store.writeGroupState(statePath, state))
-	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("6", 40), ControlImageDigest: "sha256:" + strings.Repeat("7", 64),
-		ManifestDigest: "sha256:" + strings.Repeat("8", 64), HealthContractDigest: "sha256:" + strings.Repeat("9", 64),
-		ReleaseRecordDigest: "sha256:" + strings.Repeat("a", 64)}
+	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("6", 40), ControlImageDigest: "sha256:" + strings.Repeat("7", 64), ManifestDigest: "sha256:" + strings.Repeat("8", 64), HealthContractDigest: "sha256:" + strings.Repeat("9", 64), ReleaseRecordDigest: "sha256:" + strings.Repeat("a", 64)}
 	publisher := GroupCandidatePublisher{Store: store, Signer: signer, CurrentLKG: &current, Identity: identity, Now: func() time.Time { return now.Add(31 * time.Minute) }}
 	degraded := GroupShadowBatch{Schema: GroupShadowBatchSchemaV1, RouteIntentGeneration: compiled.RouteIntentGeneration, Results: []GroupShadowResult{{GroupID: groupID, Status: GroupShadowStatusFailed, FailureCode: GroupShadowFailureNoHealthyActive}}, Failed: 1}
 	batch, err := publisher.Publish(ctx, degraded)
@@ -277,10 +258,8 @@ func TestCandidateModeRebuildsInactiveEnvelopeFromExactCurrentLKGWhenWorkersServ
 		candidate.CurrentRecord.BundleDigest != authority.Published.Digest || candidate.CandidateLedgerSequence != authority.Published.CandidateLedgerSequence ||
 		candidate.Epoch <= authority.Published.PublicationSequence || candidate.WorkerSlot == candidate.CurrentWorkerSlot), "rebuilt LKG candidate is invalid: candidate=%+v authority=%+v err=%v/%v", candidate, authority, err, authorityErr)
 	testkit.Requiref(t, !(candidate.CurrentWorkerSlot != "a" || candidate.WorkerSlot != "b"), "candidate reused historical ledger slot instead of live Front inventory: candidate=%+v", candidate)
-	testkit.Requiref(t, !(!candidate.CurrentBundle.ValidUntil.After(now.Add(31*time.Minute)) || candidate.CurrentBundle.GeneratedAt.Before(now.Add(31*time.Minute)) ||
-		candidate.CurrentRecord.BundleDigest != authority.Published.Digest), "rebuilt candidate retained an expired current LKG: candidate=%+v authority=%+v", candidate, authority)
-	if _, err := store.PutGroupCurrentLKGCandidateCAS(ctx, groupID, candidate.Epoch, candidate.CandidateLedgerSequence,
-		authority.Published.PublicationSequence+1, authority.Published.Digest, candidate); !errors.Is(err, ErrGroupAuthorityCandidateCAS) {
+	testkit.Requiref(t, !(!candidate.CurrentBundle.ValidUntil.After(now.Add(31*time.Minute)) || candidate.CurrentBundle.GeneratedAt.Before(now.Add(31*time.Minute)) || candidate.CurrentRecord.BundleDigest != authority.Published.Digest), "rebuilt candidate retained an expired current LKG: candidate=%+v authority=%+v", candidate, authority)
+	if _, err := store.PutGroupCurrentLKGCandidateCAS(ctx, groupID, candidate.Epoch, candidate.CandidateLedgerSequence, authority.Published.PublicationSequence+1, authority.Published.Digest, candidate); !errors.Is(err, ErrGroupAuthorityCandidateCAS) {
 		t.Fatalf("candidate CAS accepted a changed CurrentAuthority epoch: %v", err)
 	}
 	repeated, err := publisher.Publish(ctx, degraded)
@@ -295,6 +274,5 @@ func TestCandidateModeRebuildsInactiveEnvelopeFromExactCurrentLKGWhenWorkersServ
 	publisher.Now = func() time.Time { return now.Add(32 * time.Minute) }
 	replaced, err := publisher.Publish(ctx, degraded)
 	updated, updatedExists, readErr := store.ReadGroupCandidate(ctx, groupID)
-	testkit.Requiref(t, !(err != nil || readErr != nil || !updatedExists || replaced.Published != 1 || updated.Epoch <= candidate.Epoch ||
-		updated.CurrentWorkerSlot != "b" || updated.WorkerSlot != "a" || updated.Record.RecordDigest == candidate.Record.RecordDigest), "stale candidate was not atomically rebound after Front slot change: batch=%+v candidate=%+v err=%v/%v", replaced, updated, err, readErr)
+	testkit.Requiref(t, !(err != nil || readErr != nil || !updatedExists || replaced.Published != 1 || updated.Epoch <= candidate.Epoch || updated.CurrentWorkerSlot != "b" || updated.WorkerSlot != "a" || updated.Record.RecordDigest == candidate.Record.RecordDigest), "stale candidate was not atomically rebound after Front slot change: batch=%+v candidate=%+v err=%v/%v", replaced, updated, err, readErr)
 }

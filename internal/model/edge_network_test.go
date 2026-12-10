@@ -9,8 +9,7 @@ import (
 
 func TestClientNetworkSampleNeverInventsUnknownRTTOrRawPeerIdentity(t *testing.T) {
 	now := time.Now().UTC()
-	base := EdgeNetworkSample{ID: "sample-a", EdgeID: "edge-a", EdgeGroupID: "group-a", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", Source: "public_front_tcp_info_v1", ObservedAt: now,
-		ClientNetwork: &EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now}}
+	base := EdgeNetworkSample{ID: "sample-a", EdgeID: "edge-a", EdgeGroupID: "group-a", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", Source: "public_front_tcp_info_v1", ObservedAt: now, ClientNetwork: &EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now}}
 	testkit.NoErr(t, ValidateEdgeNetworkSample(base))
 	for _, edit := range []func(*EdgeNetworkSample){
 		func(sample *EdgeNetworkSample) { sample.ClientNetwork.Scope = "tcp_peer:203.0.113.3/32" },
@@ -33,10 +32,7 @@ func TestClientNetworkSampleNeverInventsUnknownRTTOrRawPeerIdentity(t *testing.T
 func TestServiceProbeOutcomeCannotFabricatePassiveOrFailedRTT(t *testing.T) {
 	failed := false
 	rtt := 22.0
-	base := EdgeNetworkSample{ID: "probe-a", EdgeID: "edge-a", EdgeGroupID: "group-a", Hostname: "app.example.test", PathPrefix: "/",
-		TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a",
-		Source: "service_endpoint_tcp_probe_v1", ServiceTarget: "app.tenant.svc.cluster.local:3000", ServiceConnectFailed: &failed,
-		ServiceRTTMS: &rtt, ObservedAt: time.Now().UTC()}
+	base := EdgeNetworkSample{ID: "probe-a", EdgeID: "edge-a", EdgeGroupID: "group-a", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", Source: "service_endpoint_tcp_probe_v1", ServiceTarget: "app.tenant.svc.cluster.local:3000", ServiceConnectFailed: &failed, ServiceRTTMS: &rtt, ObservedAt: time.Now().UTC()}
 	testkit.NoErr(t, ValidateEdgeNetworkSample(base))
 	for _, edit := range []func(*EdgeNetworkSample){
 		func(sample *EdgeNetworkSample) { sample.ServiceConnectFailed = nil },

@@ -23,10 +23,7 @@ func participationFixture() (appsv1.DaemonSet, corev1.PodList, corev1.NodeList, 
 	old.Name, old.UID, old.Spec.NodeName = "retained", "old-pod-uid", "intermittent"
 	old.Annotations = map[string]string{"fugue.pro/source-commit": strings.Repeat("c", 40)}
 	old.Status.Conditions[0].Status = corev1.ConditionFalse
-	nodes := corev1.NodeList{Items: []corev1.Node{
-		{ObjectMeta: metav1.ObjectMeta{Name: "online", UID: "online-uid"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}},
-		{ObjectMeta: metav1.ObjectMeta{Name: "intermittent", UID: "intermittent-uid"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}}},
-	}}
+	nodes := corev1.NodeList{Items: []corev1.Node{{ObjectMeta: metav1.ObjectMeta{Name: "online", UID: "online-uid"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}}, {ObjectMeta: metav1.ObjectMeta{Name: "intermittent", UID: "intermittent-uid"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}}}}}
 	r := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Kind: "DaemonSet", Name: "cache", Namespace: "system", Container: "cache", NodeParticipation: "reachable"}}
 	return ds, corev1.PodList{Items: []corev1.Pod{pod, old}}, nodes, r
 }

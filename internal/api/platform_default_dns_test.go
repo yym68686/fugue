@@ -8,12 +8,7 @@ import (
 )
 
 func TestProjectDefaultAppDNSAddsOnlyRootBusinessRoutes(t *testing.T) {
-	r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{
-		{Hostname: "one.example.test", AppID: "app-a", TenantID: "tenant-a", PathPrefix: "/", UpstreamURL: "http://one", Enabled: true},
-		{Hostname: "one.example.test", AppID: "app-a", TenantID: "tenant-a", PathPrefix: "/api", UpstreamURL: "http://one", Enabled: true},
-		{Hostname: "two.other.test", AppID: "app-b", TenantID: "tenant-b", PathPrefix: "/", UpstreamURL: "http://two", Enabled: true},
-		{Hostname: "platform.example.test", Kind: model.EdgeRouteKindPlatformRoute, PathPrefix: "/", UpstreamURL: "http://platform", Enabled: true},
-	}, DNS: []platformconfig.DNSIntent{{Hostname: "one.example.test", Type: "FUGUE_APP", AppID: "app-a", TenantID: "tenant-a", Values: []string{"app-a"}, TTL: 60, Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}}}
+	r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{{Hostname: "one.example.test", AppID: "app-a", TenantID: "tenant-a", PathPrefix: "/", UpstreamURL: "http://one", Enabled: true}, {Hostname: "one.example.test", AppID: "app-a", TenantID: "tenant-a", PathPrefix: "/api", UpstreamURL: "http://one", Enabled: true}, {Hostname: "two.other.test", AppID: "app-b", TenantID: "tenant-b", PathPrefix: "/", UpstreamURL: "http://two", Enabled: true}, {Hostname: "platform.example.test", Kind: model.EdgeRouteKindPlatformRoute, PathPrefix: "/", UpstreamURL: "http://platform", Enabled: true}}, DNS: []platformconfig.DNSIntent{{Hostname: "one.example.test", Type: "FUGUE_APP", AppID: "app-a", TenantID: "tenant-a", Values: []string{"app-a"}, TTL: 60, Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}}}
 	apps := map[string]model.App{"app-a": {ID: "app-a", TenantID: "tenant-a", Route: &model.AppRoute{Hostname: "one.example.test"}}}
 	mustNoErr(t, projectDefaultAppDNS(&r, apps, "example.test", 90))
 	testkit.Requiref(t, len(r.Intent.DNS) == 1, "existing explicit app record was duplicated: %+v", r.Intent.DNS)
@@ -46,9 +41,7 @@ func TestProjectDefaultAppDNSCoexistsWithMailRecords(t *testing.T) {
 					foundWeb = true
 				}
 			}
-			if !foundMail || !foundWeb {
-				t.Fatal("record ownership or content changed", r.Intent.DNS)
-			}
+			testkit.Require(t, !(!foundMail || !foundWeb), "record ownership or content changed", r.Intent.DNS)
 			if err := projectDefaultAppDNS(&r, apps, "example.test", 60); err != nil || len(r.Intent.DNS) != 2 {
 				t.Fatal("projection is not idempotent", err)
 			}
@@ -60,9 +53,7 @@ func TestProjectDefaultAppDNSRequiresFrozenDefaultHostnameAndOwner(t *testing.T)
 	for _, scenario := range []string{"matching", "project_alias", "missing_app", "missing_route", "wrong_tenant", "wrong_app", "explicit_alias"} {
 		t.Run(scenario, func(t *testing.T) {
 			app := model.App{ID: "app", TenantID: "tenant", Route: &model.AppRoute{Hostname: "default.example.test"}}
-			r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{
-				{Hostname: "default.example.test", AppID: app.ID, TenantID: app.TenantID, PathPrefix: "/", UpstreamURL: "http://application", Kind: model.EdgeRouteKindPlatform, Enabled: true},
-			}}}
+			r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{{Hostname: "default.example.test", AppID: app.ID, TenantID: app.TenantID, PathPrefix: "/", UpstreamURL: "http://application", Kind: model.EdgeRouteKindPlatform, Enabled: true}}}}
 			switch scenario {
 			case "project_alias", "explicit_alias":
 				r.Intent.Routes[0].Hostname = "alias.example.test"

@@ -8,9 +8,7 @@ import (
 
 func deliveryFixture() EdgeClientNetworkSample {
 	now := time.Now().UTC()
-	return EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now, TCPInfoAvailable: true,
-		DeliveryBaseline: &EdgeClientDeliveryCounters{ObservedAt: now.Add(-time.Second), BytesAcked: 1000, BusyMicroseconds: 100000, DataSegmentsOut: 10},
-		Delivery:         &EdgeClientDeliveryCounters{ObservedAt: now, BytesAcked: 101000, BusyMicroseconds: 600000, DataSegmentsOut: 110, RetransmittedSegments: 5, DeliveryRateBytesPerSecond: 250000}}
+	return EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now, TCPInfoAvailable: true, DeliveryBaseline: &EdgeClientDeliveryCounters{ObservedAt: now.Add(-time.Second), BytesAcked: 1000, BusyMicroseconds: 100000, DataSegmentsOut: 10}, Delivery: &EdgeClientDeliveryCounters{ObservedAt: now, BytesAcked: 101000, BusyMicroseconds: 600000, DataSegmentsOut: 110, RetransmittedSegments: 5, DeliveryRateBytesPerSecond: 250000}}
 }
 
 func TestPublicDeliveryExcludesApplicationIdleAndUsesMeasuredDenominator(t *testing.T) {

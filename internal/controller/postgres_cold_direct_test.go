@@ -34,9 +34,7 @@ func TestColdDirectGrantIsUniqueAndBounded(t *testing.T) {
 	a, _, _ := testkit.Must3(makeColdDirectGrant(ev, now))(t)
 	b, _, _ := testkit.Must3(makeColdDirectGrant(ev, now))(t)
 	var x, y coldDirectGrant
-	testkit.Require(t, !(json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil ||
-		x.Token == y.Token || x.Certificate == y.Certificate || x.Directory != "pgdata" ||
-		x.MaxBytes != 12+2*65536 || x.ExpiresAt != now.Add(coldDirectLifetime).Unix()), "transfer grant did not pin a unique receiver, deadline, and byte limit")
+	testkit.Require(t, !(json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil || x.Token == y.Token || x.Certificate == y.Certificate || x.Directory != "pgdata" || x.MaxBytes != 12+2*65536 || x.ExpiresAt != now.Add(coldDirectLifetime).Unix()), "transfer grant did not pin a unique receiver, deadline, and byte limit")
 }
 
 func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
@@ -98,8 +96,7 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 		t.Fatalf("authenticated source-to-seed transfer: %v: %s", err, out)
 	}
 	after := probe("seed", filepath.Join(dir, "seed", "pgdata"))
-	testkit.Require(t, !(before.FileDigest != after.FileDigest || before.ControlDigest != after.ControlDigest || before.SystemID != after.SystemID ||
-		probe("offline", database).FileDigest != before.FileDigest), "offline transfer did not preserve source and target physical identity")
+	testkit.Require(t, !(before.FileDigest != after.FileDigest || before.ControlDigest != after.ControlDigest || before.SystemID != after.SystemID || probe("offline", database).FileDigest != before.FileDigest), "offline transfer did not preserve source and target physical identity")
 }
 
 const coldRealPostgresTest = `

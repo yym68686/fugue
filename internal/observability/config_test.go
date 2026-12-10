@@ -11,12 +11,8 @@ func TestConfigNormalizeKeepsObservabilityDisabledByDefault(t *testing.T) {
 	testkit.Require(t, !cfg.Enabled, "expected observability to be disabled by default")
 	testkit.Requiref(t, cfg.Retention == 24*time.Hour, "expected default retention to be 24h, got %s", cfg.Retention)
 	testkit.Requiref(t, cfg.Mode() == "disabled", "expected disabled mode, got %s", cfg.Mode())
-	if cfg.QueueSize != 32768 || cfg.BatchSize != 512 || cfg.MaxPayloadBytes != DefaultMaxPayloadBytes || cfg.ClickHouseQueryMaxPayloadBytes != DefaultClickHouseQueryMaxPayloadBytes || cfg.MemoryLimitBytes != 128<<20 {
-		t.Fatalf("expected telemetry pipeline defaults, got %+v", cfg.Status())
-	}
-	if cfg.KubernetesLogTailLines != 2000 || cfg.KubernetesLogMaxLinesPerCycle != 20000 {
-		t.Fatalf("expected Kubernetes log collection defaults, got %+v", cfg.Status())
-	}
+	testkit.Requiref(t, !(cfg.QueueSize != 32768 || cfg.BatchSize != 512 || cfg.MaxPayloadBytes != DefaultMaxPayloadBytes || cfg.ClickHouseQueryMaxPayloadBytes != DefaultClickHouseQueryMaxPayloadBytes || cfg.MemoryLimitBytes != 128<<20), "expected telemetry pipeline defaults, got %+v", cfg.Status())
+	testkit.Requiref(t, !(cfg.KubernetesLogTailLines != 2000 || cfg.KubernetesLogMaxLinesPerCycle != 20000), "expected Kubernetes log collection defaults, got %+v", cfg.Status())
 }
 
 func TestLogLineLimitIsIndependentAndBounded(t *testing.T) {
@@ -32,13 +28,7 @@ func TestLogLineLimitIsIndependentAndBounded(t *testing.T) {
 }
 
 func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
-	cfg := Config{
-		Enabled: true, KubernetesLogsEnabled: true,
-		KubernetesLogNamespaces: []string{"fixture-system", "fixture-apps"},
-		KubernetesLogNodeName:   "fixture-node", KubernetesLogNodeRoot: "/fixture/cri",
-		LogCheckpointNamespace: "fixture-system", LogCheckpointName: "node-checkpoint",
-		LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test/loki/api/v1/push",
-	}
+	cfg := Config{Enabled: true, KubernetesLogsEnabled: true, KubernetesLogNamespaces: []string{"fixture-system", "fixture-apps"}, KubernetesLogNodeName: "fixture-node", KubernetesLogNodeRoot: "/fixture/cri", LogCheckpointNamespace: "fixture-system", LogCheckpointName: "node-checkpoint", LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test/loki/api/v1/push"}
 	mustNoErr(t, cfg.Validate())
 	for name, change := range map[string]func(*Config){
 		"no node":       func(c *Config) { c.KubernetesLogNodeName = "" },
@@ -64,14 +54,7 @@ func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
 }
 
 func TestNodeLogSpoolConfigurationRequiresLogBackendAndSeparateStorage(t *testing.T) {
-	cfg := Config{
-		Enabled: true, KubernetesLogsEnabled: true,
-		KubernetesLogNamespaces: []string{"fixture-system"},
-		KubernetesLogNodeName:   "fixture-node", KubernetesLogNodeRoot: "/fixture/cri",
-		LogCheckpointNamespace: "fixture-system", LogCheckpointName: "node-checkpoint",
-		LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test",
-		KubernetesLogSpoolDirectory: "/fixture/checkpoints/spool", KubernetesLogSpoolMaxBytes: 16 << 20,
-	}
+	cfg := Config{Enabled: true, KubernetesLogsEnabled: true, KubernetesLogNamespaces: []string{"fixture-system"}, KubernetesLogNodeName: "fixture-node", KubernetesLogNodeRoot: "/fixture/cri", LogCheckpointNamespace: "fixture-system", LogCheckpointName: "node-checkpoint", LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test", KubernetesLogSpoolDirectory: "/fixture/checkpoints/spool", KubernetesLogSpoolMaxBytes: 16 << 20}
 	mustNoErr(t, cfg.Validate())
 	draining := cfg
 	draining.KubernetesLogSpoolDrainOnly = true
@@ -129,21 +112,13 @@ func TestConfigStatusDoesNotExposeBackendSecrets(t *testing.T) {
 
 func TestConfigBackendsIncludeMetricsQueryWithoutExporter(t *testing.T) {
 	cfg := Config{Enabled: true, MetricsQueryURL: "https://metrics.example.test/api/v1/query"}.Normalize()
-	if cfg.HasExporters() {
-		t.Fatalf("metrics query URL should not be treated as a write exporter: %+v", cfg.Exporters())
-	}
+	testkit.Requiref(t, !(cfg.HasExporters()), "metrics query URL should not be treated as a write exporter: %+v", cfg.Exporters())
 	backends := cfg.Backends()
 	testkit.Requiref(t, !(len(backends) != 1 || backends[0] != "metrics"), "expected metrics backend from query URL, got %+v", backends)
 }
 
 func TestConfigNormalizesQuotaAndRetentionPolicies(t *testing.T) {
-	cfg := Config{
-		Retention:                 24 * time.Hour,
-		TenantEventQuotaPerMinute: -1,
-		AppEventQuotaPerMinute:    50,
-		TenantEventQuotaOverrides: map[string]int{" tenant_a ": 10, "tenant_b": 0, "": 20},
-		AppRetentionOverrides:     map[string]time.Duration{" app_a ": 6 * time.Hour, "app_b": 0},
-	}.Normalize()
+	cfg := Config{Retention: 24 * time.Hour, TenantEventQuotaPerMinute: -1, AppEventQuotaPerMinute: 50, TenantEventQuotaOverrides: map[string]int{" tenant_a ": 10, "tenant_b": 0, "": 20}, AppRetentionOverrides: map[string]time.Duration{" app_a ": 6 * time.Hour, "app_b": 0}}.Normalize()
 	testkit.Requiref(t, cfg.TenantEventQuotaPerMinute == 0, "expected negative tenant quota to be disabled, got %d", cfg.TenantEventQuotaPerMinute)
 	testkit.Requiref(t, cfg.AppEventQuotaPerMinute == 50, "expected app quota to be retained, got %d", cfg.AppEventQuotaPerMinute)
 	testkit.Equal(t, cfg.TenantEventQuotaFor("tenant_a"), 10, "expected tenant override quota, got")
@@ -160,9 +135,7 @@ func TestConfigNormalizesQuotaAndRetentionPolicies(t *testing.T) {
 
 func TestConfigModeTreatsMetricsAsBaselineExporter(t *testing.T) {
 	cfg := Config{Enabled: true, MetricsRemoteWriteURL: "https://metrics.example.test/api/v1/write", OTLPEndpoint: "otel.example.test:4317"}.Normalize()
-	if !cfg.HasExporters() {
-		t.Fatalf("metrics exporter should be active: %+v", cfg.Exporters())
-	}
+	testkit.Requiref(t, cfg.HasExporters(), "metrics exporter should be active: %+v", cfg.Exporters())
 	testkit.Equal(t, cfg.Mode(), "baseline", "expected metrics-only mode to be baseline, got")
 	cfg.LokiURL = "https://loki.example.test"
 	testkit.Equal(t, cfg.Mode(), "baseline", "expected Loki-only mode to be baseline, got")
@@ -171,14 +144,7 @@ func TestConfigModeTreatsMetricsAsBaselineExporter(t *testing.T) {
 }
 
 func TestConfigValidateRejectsBadURLs(t *testing.T) {
-	for _, cfg := range []Config{
-		{Enabled: true, MetricsRemoteWriteURL: "ftp://metrics.example.test"},
-		{Enabled: true, MetricsQueryURL: "ftp://metrics.example.test"},
-		{Enabled: true, LokiURL: "://bad"},
-		{Enabled: true, ClickHouseDSN: "postgres://clickhouse.example.test"},
-		{Enabled: true, OTLPEndpoint: "missing-port"},
-		{Enabled: true, PrometheusScrapeURLs: []string{"ftp://127.0.0.1/metrics"}},
-	} {
+	for _, cfg := range []Config{{Enabled: true, MetricsRemoteWriteURL: "ftp://metrics.example.test"}, {Enabled: true, MetricsQueryURL: "ftp://metrics.example.test"}, {Enabled: true, LokiURL: "://bad"}, {Enabled: true, ClickHouseDSN: "postgres://clickhouse.example.test"}, {Enabled: true, OTLPEndpoint: "missing-port"}, {Enabled: true, PrometheusScrapeURLs: []string{"ftp://127.0.0.1/metrics"}}} {
 		testkit.Requiref(t, cfg.Validate() != nil, "expected validation error for %+v", cfg)
 	}
 }

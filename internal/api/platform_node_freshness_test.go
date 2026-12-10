@@ -28,15 +28,6 @@ func TestEdgeNodeRouteServingCapableUsesRecentSuccessfulRouteSync(t *testing.T) 
 	now := time.Date(2026, time.August, 14, 23, 5, 0, 0, time.UTC)
 	staleHeartbeat := now.Add(-7 * 24 * time.Hour)
 	recentRouteSync := now.Add(-30 * time.Second)
-	node := model.EdgeNode{
-		ID:                 "edge-us-1",
-		EdgeGroupID:        "edge-group-country-us",
-		Healthy:            true,
-		Status:             model.EdgeHealthHealthy,
-		CaddyRouteCount:    116,
-		LastHeartbeatAt:    &staleHeartbeat,
-		LastSeenAt:         &recentRouteSync,
-		RouteBundleVersion: "routegen_current",
-	}
+	node := model.EdgeNode{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Healthy: true, Status: model.EdgeHealthHealthy, CaddyRouteCount: 116, LastHeartbeatAt: &staleHeartbeat, LastSeenAt: &recentRouteSync, RouteBundleVersion: "routegen_current"}
 	testkit.Require(t, edgeNodeRouteServingCapable(node, now), "recent successful route sync must keep an otherwise healthy edge route-capable")
 }

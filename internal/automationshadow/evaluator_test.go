@@ -22,9 +22,7 @@ func TestAutomationShadowDueWindowsAreStableAndBounded(t *testing.T) {
 	last := first[0].Add(-time.Duration(maxAutomationShadowCatchupWindows+3) * window)
 	catchup, skipped := automationShadowDueWindowEnds(last, now, window)
 	testkit.Requiref(t, !(len(catchup) != maxAutomationShadowCatchupWindows || skipped != 3), "catch-up bound drifted: windows=%d skipped=%d", len(catchup), skipped)
-	if !catchup[len(catchup)-1].Equal(first[0]) {
-		t.Fatalf("catch-up did not end at the latest complete window: got=%s want=%s", catchup[len(catchup)-1], first[0])
-	}
+	testkit.Requiref(t, catchup[len(catchup)-1].Equal(first[0]), "catch-up did not end at the latest complete window: got=%s want=%s", catchup[len(catchup)-1], first[0])
 }
 
 func TestAutomationShadowPolicyBatchRotatesWithoutStarvation(t *testing.T) {
@@ -37,10 +35,7 @@ func TestAutomationShadowPolicyBatchRotatesWithoutStarvation(t *testing.T) {
 	firstSlot := time.Unix(30, 0).UTC()
 	first, deferred := automationShadowPolicyBatch(policies, firstSlot, interval)
 	second, secondDeferred := automationShadowPolicyBatch(policies, firstSlot.Add(interval), interval)
-	testkit.Requiref(t, !(len(first) != maxAutomationShadowPoliciesPerRun ||
-		len(second) != maxAutomationShadowPoliciesPerRun ||
-		deferred != 3 ||
-		secondDeferred != 3), "unexpected rotating batch sizes: first=%d second=%d deferred=%d/%d", len(first), len(second), deferred, secondDeferred)
+	testkit.Requiref(t, !(len(first) != maxAutomationShadowPoliciesPerRun || len(second) != maxAutomationShadowPoliciesPerRun || deferred != 3 || secondDeferred != 3), "unexpected rotating batch sizes: first=%d second=%d deferred=%d/%d", len(first), len(second), deferred, secondDeferred)
 	seen := make(map[string]struct{}, len(policies))
 	for _, batch := range [][]model.AutomationPolicy{first, second} {
 		for _, policy := range batch {

@@ -72,9 +72,7 @@ func TestHistoricalPublishedOrderCannotChangePrimaryOrBypassCurrentGates(t *test
 				snapshot.HistoricalOrder.Selection.QualityObservedAt = timePointer(snapshot.CapturedAt.Add(time.Hour))
 			}
 			receipt, err := Capture(snapshot)
-			if err == nil && receipt.Result.History != nil {
-				t.Fatal("published history bypassed guard", receipt.Result)
-			}
+			testkit.Require(t, !(err == nil && receipt.Result.History != nil), "published history bypassed guard", receipt.Result)
 			if err == nil {
 				if selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt); err == nil && selection.History != nil {
 					t.Fatal("invalid historical authority published")

@@ -106,9 +106,7 @@ func TestContinuityRetainsOriginalOrderTimeAcrossSerializationAndFreshCaptures(t
 	snapshot.PreviousSelection = selection
 	for iteration := 0; iteration < 2; iteration++ {
 		receipt, err := Capture(snapshot)
-		if err != nil || receipt.Result.QualityState != "retained" || receipt.Result.QualityObservedAt == nil || !receipt.Result.QualityObservedAt.Equal(original) {
-			t.Fatal("capture erased or renewed previous quality", receipt.Result, err)
-		}
+		testkit.Require(t, !(err != nil || receipt.Result.QualityState != "retained" || receipt.Result.QualityObservedAt == nil || !receipt.Result.QualityObservedAt.Equal(original)), "capture erased or renewed previous quality", receipt.Result, err)
 		binding := DNSBinding{ReceiptID: "current-dns-answer", LoadedDigest: digest, PolicyDigest: digest, Hostname: snapshot.Hostname, Scope: snapshot.Scope, CurrentEdgeID: "edge-a", ObservedAt: snapshot.CapturedAt, ReplayMatched: true, WriteSucceeded: true}
 		compiled, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
 		testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.OrderedEdgeIDs, selection.OrderedEdgeIDs)), "fresh route proof did not preserve historical order", compiled, err)

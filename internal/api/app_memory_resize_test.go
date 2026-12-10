@@ -18,8 +18,7 @@ func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testin
 			tenant, _ := s.CreateTenant("Resize Tenant")
 			project, _ := s.CreateProject(tenant.ID, "services", "")
 			raiseManagedTestCap(t, s, tenant.ID)
-			app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:one", Ports: []int{8080}, RuntimeID: "runtime_managed_shared", Replicas: 1,
-				Resources: &model.ResourceSpec{CPUMilliCores: 5, MemoryMebibytes: 1024, MemoryLimitMebibytes: 2048}})
+			app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:one", Ports: []int{8080}, RuntimeID: "runtime_managed_shared", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 5, MemoryMebibytes: 1024, MemoryLimitMebibytes: 2048}})
 			mustNoErr(t, err)
 			mustNoErr(t, s.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 			app, _ = s.GetApp(app.ID)

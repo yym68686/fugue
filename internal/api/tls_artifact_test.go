@@ -10,12 +10,7 @@ import (
 
 func TestEdgeTLSAskUsesVerifiedTLSArtifact(t *testing.T) {
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	create := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{
-		ArtifactKind: model.PlatformArtifactKindCaddyRouteConfig,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
-		Generation:   "tls-artifact-lkg-1",
-		Content:      map[string]any{"routes": []any{map[string]any{"hostname": "artifact.fugue.pro", "upstream_url": "http://artifact:8080"}}, "certificates": []any{map[string]any{"hostname": "artifact.fugue.pro", "policy": "managed"}}},
-	})
+	create := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{ArtifactKind: model.PlatformArtifactKindCaddyRouteConfig, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Generation: "tls-artifact-lkg-1", Content: map[string]any{"routes": []any{map[string]any{"hostname": "artifact.fugue.pro", "upstream_url": "http://artifact:8080"}}, "certificates": []any{map[string]any{"hostname": "artifact.fugue.pro", "policy": "managed"}}}})
 	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)

@@ -46,27 +46,19 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-node", EdgeGroupID: "edge-group-a", Zone: "example.test", Healthy: true})))
 	// Advance shadow's independent fence counter before this ReleaseSet.
 	seedResponse := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, map[string]any{"intent": map[string]any{"generation": "seed-intent", "scope": "global", "routes": []any{map[string]any{"hostname": "seed.example.test", "upstream_url": "http://origin:8080", "enabled": true}}}, "policy": map[string]any{"generation": "seed-policy", "scope": "global"}})
-	if seedResponse.Code != 201 {
-		t.Fatal(seedResponse.Body.String())
-	}
+	testkit.Require(t, seedResponse.Code == 201, seedResponse.Body.String())
 	var seed platformConfigCompileResponse
 	mustDecodeJSON(t, seedResponse, &seed)
 	seedRelease := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+seed.ReleaseArtifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: "seed"})
-	if seedRelease.Code != 200 {
-		t.Fatal(seedRelease.Body.String())
-	}
+	testkit.Require(t, seedRelease.Code == 200, seedRelease.Body.String())
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, map[string]any{"intent": map[string]any{"generation": "binding-intent", "scope": "global", "routes": []any{map[string]any{"hostname": "app.example.test", "upstream_url": "http://origin:8080", "enabled": true}}}, "policy": map[string]any{"generation": "binding-policy", "scope": "global", "traffic_rollout_cohorts": []any{map[string]any{"id": "complete", "edge_group_ids": []string{"edge-group-a"}}}}})
-	if response.Code != 201 {
-		t.Fatal(response.Body.String())
-	}
+	testkit.Require(t, response.Code == 201, response.Body.String())
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	release := func(channel string) model.PlatformArtifactRelease {
 		t.Helper()
 		r := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+compiled.ReleaseArtifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: channel, Reason: "consumer binding regression", IdempotencyKey: channel, CanaryRuleRef: "cohort=complete"})
-		if r.Code != 200 {
-			t.Fatal(r.Code, r.Body.String())
-		}
+		testkit.Require(t, r.Code == 200, r.Code, r.Body.String())
 		var body model.PlatformArtifactReleaseResponse
 		mustDecodeJSON(t, r, &body)
 		return body.Release
@@ -81,9 +73,7 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	prepare := func(r model.PlatformArtifactRelease) []model.PlatformExpectedConsumerSet {
 		t.Helper()
 		out := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": compiled.ReleaseArtifact.ID, "artifact_release_id": r.ID})
-		if out.Code != 201 {
-			t.Fatal(out.Code, out.Body.String())
-		}
+		testkit.Require(t, out.Code == 201, out.Code, out.Body.String())
 		var body struct {
 			Sets []model.PlatformExpectedConsumerSet `json:"expected_consumer_sets"`
 		}
@@ -132,14 +122,10 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 				}
 				bad.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(bad)
 				rejected := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, bad)
-				if rejected.Code != 409 {
-					t.Fatal("wrong authority accepted", field, rejected.Code, rejected.Body.String())
-				}
+				testkit.Require(t, rejected.Code == 409, "wrong authority accepted", field, rejected.Code, rejected.Body.String())
 			}
 			accepted := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, h)
-			if accepted.Code != 200 {
-				t.Fatal(accepted.Code, accepted.Body.String())
-			}
+			testkit.Require(t, accepted.Code == 200, accepted.Code, accepted.Body.String())
 		}
 	}
 	for _, set := range sets {

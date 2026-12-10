@@ -37,14 +37,7 @@ func TestArtifactSecretScanAcceptsOnlyTypedBusinessDNSAnchor(t *testing.T) {
 			testkit.Requiref(t, (found == "") == test.allowed, "allowed=%v path=%q", test.allowed, found)
 		})
 	}
-	for _, content := range []string{
-		`{"not_initial_dns_publications":{"dns-a":{"digest":"` + digest + `","fencing_token":3}}}`,
-		`{"unrelated":{"initial_dns_publications":{"dns-a":{"digest":"` + digest + `","fencing_token":3}}}}`,
-		`{"fencing_token":3}`,
-		`{"unrelated":{"digest":"` + digest + `","fencing_token":3}}`,
-		`{"initial_dns_publications":{"dns-a":{"nested":{"digest":"` + digest + `","fencing_token":3}}}}`,
-		`{"initial_dns_publications":{"dns-a":{"digest":"` + digest + `","access_token":3}}}`,
-	} {
+	for _, content := range []string{`{"not_initial_dns_publications":{"dns-a":{"digest":"` + digest + `","fencing_token":3}}}`, `{"unrelated":{"initial_dns_publications":{"dns-a":{"digest":"` + digest + `","fencing_token":3}}}}`, `{"fencing_token":3}`, `{"unrelated":{"digest":"` + digest + `","fencing_token":3}}`, `{"initial_dns_publications":{"dns-a":{"nested":{"digest":"` + digest + `","fencing_token":3}}}}`, `{"initial_dns_publications":{"dns-a":{"digest":"` + digest + `","access_token":3}}}`} {
 		testkit.Require(t, firstSecretLikeContentPath(json.RawMessage(content), "") != "", "untyped secret-like field passed")
 	}
 	testkit.Require(t, firstSecretLikeContentPath(json.RawMessage(`{"business_exploration":{"initial_dns_publications":{"dns.a":{"digest":"`+digest+`","fencing_token":3}}}}`), "") == "", "valid DNS node identity rejected")

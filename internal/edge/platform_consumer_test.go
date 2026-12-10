@@ -36,10 +36,7 @@ func TestEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T) {
 }
 
 func TestValidatePlatformCandidateIndexIsDeterministicAndRejectsEmpty(t *testing.T) {
-	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "candidate", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", PathPrefix: "/api", UpstreamURL: "http://origin.example.test:8080", Enabled: true}}},
-		Policy: platformconfig.PolicySnapshot{Generation: "policy"},
-	})
+	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "candidate", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", PathPrefix: "/api", UpstreamURL: "http://origin.example.test:8080", Enabled: true}}}, Policy: platformconfig.PolicySnapshot{Generation: "policy"}})
 	mustNoErr(t, err)
 	first, err := validatePlatformCandidateIndex(compiled.RouteArtifact, "edge-group-test")
 	mustNoErr(t, err)
@@ -51,17 +48,9 @@ func TestValidatePlatformCandidateIndexIsDeterministicAndRejectsEmpty(t *testing
 
 func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
 	constraint := platformconfig.EdgeSelectionConstraint{TenantID: "tenant-a", Hostname: "app.example.test", AllowedPoolIDs: []string{"pool-public"}, RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 1, FactMaxAgeSeconds: 60}
-	grant := edgetopology.RouteGrant{
-		TenantID: constraint.TenantID, Hostname: constraint.Hostname, AllowedPoolIDs: constraint.AllowedPoolIDs,
-		RequiredCapabilities: constraint.RequiredCapabilities, MinCandidates: 1, FactMaxAgeSeconds: 60,
-		RequiredRouteDigestsByCell: map[string][]string{"cell-a": {"sha256:" + strings.Repeat("a", 64)}},
-	}
+	grant := edgetopology.RouteGrant{TenantID: constraint.TenantID, Hostname: constraint.Hostname, AllowedPoolIDs: constraint.AllowedPoolIDs, RequiredCapabilities: constraint.RequiredCapabilities, MinCandidates: 1, FactMaxAgeSeconds: 60, RequiredRouteDigestsByCell: map[string][]string{"cell-a": {"sha256:" + strings.Repeat("a", 64)}}}
 	fixture := func() platformRouteCandidatePayload {
-		return platformRouteCandidatePayload{
-			Policy:              platformconfig.PolicySnapshot{EdgeSelectionConstraints: []platformconfig.EdgeSelectionConstraint{constraint}},
-			EdgeSelectionGrants: []edgetopology.RouteGrant{grant},
-			Routes:              []platformconfig.CompiledRoute{{RouteIntent: platformconfig.RouteIntent{Hostname: constraint.Hostname, TenantID: constraint.TenantID}}},
-		}
+		return platformRouteCandidatePayload{Policy: platformconfig.PolicySnapshot{EdgeSelectionConstraints: []platformconfig.EdgeSelectionConstraint{constraint}}, EdgeSelectionGrants: []edgetopology.RouteGrant{grant}, Routes: []platformconfig.CompiledRoute{{RouteIntent: platformconfig.RouteIntent{Hostname: constraint.Hostname, TenantID: constraint.TenantID}}}}
 	}
 	testkit.Require(t, shadowEdgeGrantsMatchPolicy(fixture()), "matching signed grant was rejected")
 	for name, mutate := range map[string]func(*platformRouteCandidatePayload){
@@ -100,10 +89,7 @@ func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
 
 func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scenario string) {
 	keyring := bundleauth.NewKeyring("synthetic-platform-key", "signer", "", "", nil)
-	request := platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "intent-1", Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin.example.test:8080", Enabled: true}}},
-		Policy: platformconfig.PolicySnapshot{Generation: "policy-1", Scope: "global", MinimumHealthyEdges: 1, MaxStaleSeconds: 86400},
-	}
+	request := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent-1", Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin.example.test:8080", Enabled: true}}}, Policy: platformconfig.PolicySnapshot{Generation: "policy-1", Scope: "global", MinimumHealthyEdges: 1, MaxStaleSeconds: 86400}}
 	if scenario == "query strategy" {
 		request.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", ECSEnabled: true, ExplorationPercent: 5, SwitchCooldownSeconds: 1800, MinimumTTLSeconds: 60, MaximumTTLSeconds: 120}
 	}
@@ -112,13 +98,8 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		expires := captured.Add(time.Hour)
 		request.Intent.Routes[0].RuntimeID = "runtime-a"
 		request.Intent.Routes[0].OriginRef = "origin-a"
-		request.RuntimeSnapshot = platformconfig.RuntimeSnapshot{CapturedAt: &captured, Origins: []platformconfig.OriginObservation{{
-			Ref: "origin-a", ObservedAt: captured, Status: model.EdgeRouteStatusActive, RuntimeID: "runtime-a", RuntimeType: "managed", RuntimeEdgeGroupID: "group-a", RuntimeClusterNode: "node-a",
-		}}}
-		request.Policy.RouteConstraints = []platformconfig.RoutePolicyConstraint{{
-			ID: "route-policy-a", Hostname: "app.example.test", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true,
-			MinHealthyEdgeNodes: 2, ExcludedEdgeIDs: []string{"edge-excluded"}, ExcludedEdgeGroupIDs: []string{"group-excluded"}, ExclusionReason: "maintenance", ExclusionExpiresAt: &expires,
-		}}
+		request.RuntimeSnapshot = platformconfig.RuntimeSnapshot{CapturedAt: &captured, Origins: []platformconfig.OriginObservation{{Ref: "origin-a", ObservedAt: captured, Status: model.EdgeRouteStatusActive, RuntimeID: "runtime-a", RuntimeType: "managed", RuntimeEdgeGroupID: "group-a", RuntimeClusterNode: "node-a"}}}
+		request.Policy.RouteConstraints = []platformconfig.RoutePolicyConstraint{{ID: "route-policy-a", Hostname: "app.example.test", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, MinHealthyEdgeNodes: 2, ExcludedEdgeIDs: []string{"edge-excluded"}, ExcludedEdgeGroupIDs: []string{"group-excluded"}, ExclusionReason: "maintenance", ExclusionExpiresAt: &expires}}
 	}
 	if scenario == "compiled placement and cache" {
 		request.Intent.CachePolicies = []model.CachePolicy{{ID: "assets", Kind: model.CachePolicyKindStaticAssets, HostnameScope: "app.example.test", TTLSeconds: 60, MethodAllowlist: []string{"GET", "HEAD"}}}
@@ -135,15 +116,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	if scenario == "shadow Edge selection" {
 		route := &request.Intent.Routes[0]
 		route.AppID, route.TenantID = "app", "tenant"
-		request.Intent.EdgeTopology = &edgetopology.Intent{
-			SchemaVersion: edgetopology.SchemaVersion,
-			Cells:         []edgetopology.AuthorityCell{{ID: "cell-a", LegacyGroupID: "edge-group-test"}},
-			Pools:         []edgetopology.ServingPool{{ID: "pool-public"}},
-			Edges: []edgetopology.Edge{
-				{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}},
-				{ID: "edge-b", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-b"}},
-			},
-		}
+		request.Intent.EdgeTopology = &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: "cell-a", LegacyGroupID: "edge-group-test"}}, Pools: []edgetopology.ServingPool{{ID: "pool-public"}}, Edges: []edgetopology.Edge{{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}}, {ID: "edge-b", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-b"}}}}
 		request.Intent.DNS = []platformconfig.DNSIntent{{Hostname: route.Hostname, AppID: "app", TenantID: "tenant", Type: "FUGUE_APP", Values: []string{"app"}, TTL: 60, Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "ipv4_only", IPv6Policy: "ipv4_only", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}
 		request.Policy.DNSReadiness = &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 120, MaxConcurrency: 2, MaxProbes: 16}
 		request.Policy.EdgeSelectionConstraints = []platformconfig.EdgeSelectionConstraint{{TenantID: "tenant", Hostname: route.Hostname, AllowedPoolIDs: []string{"pool-public"}, RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 2, FactMaxAgeSeconds: 60}}
@@ -151,10 +124,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		compiledRoutes = testkit.Must(platformconfig.ApplyRoutePolicyConstraints(compiledRoutes, request.Policy, request.RuntimeSnapshot.CapturedAt))(t)
 		digest := testkit.Must(platformconfig.DNSPlacementInputDigest(request.Intent.DNS[0], compiledRoutes, request.Policy))(t)
 		captured := *request.RuntimeSnapshot.CapturedAt
-		request.RuntimeSnapshot.DNSPlacements = []platformconfig.DNSPlacementObservation{{InputDigest: digest, CheckedAt: captured, Status: "resolved", TargetTTL: 60, Candidates: []platformconfig.DNSPlacementCandidate{
-			{EdgeID: "edge-a", EdgeGroupID: "edge-group-test", ServingGeneration: "serving", ObservedAt: captured, ValidUntil: captured.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.8.8"}},
-			{EdgeID: "edge-b", EdgeGroupID: "edge-group-test", ServingGeneration: "serving", ObservedAt: captured, ValidUntil: captured.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.4.4"}},
-		}}}
+		request.RuntimeSnapshot.DNSPlacements = []platformconfig.DNSPlacementObservation{{InputDigest: digest, CheckedAt: captured, Status: "resolved", TargetTTL: 60, Candidates: []platformconfig.DNSPlacementCandidate{{EdgeID: "edge-a", EdgeGroupID: "edge-group-test", ServingGeneration: "serving", ObservedAt: captured, ValidUntil: captured.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.8.8"}}, {EdgeID: "edge-b", EdgeGroupID: "edge-group-test", ServingGeneration: "serving", ObservedAt: captured, ValidUntil: captured.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.4.4"}}}}}
 	}
 	if scenario == "retained partition metadata" {
 		route := &request.Intent.Routes[0]

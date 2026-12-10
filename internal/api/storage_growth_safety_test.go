@@ -36,9 +36,7 @@ func TestImageCacheDeletePlanExcludesUnsafeCandidatesAndSummaryKeepsTotals(t *te
 	reportImageCacheTestManifest(t, server, token, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	for _, mode := range []string{"observe", "delete"} {
 		r := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1&mode="+mode, key, nil)
-		if r.Code != 200 {
-			t.Fatalf("%d %s", r.Code, r.Body.String())
-		}
+		testkit.Requiref(t, r.Code == 200, "%d %s", r.Code, r.Body.String())
 		var body struct {
 			Plan model.ImageCachePrunePlan `json:"plan"`
 		}
@@ -59,7 +57,5 @@ func TestImageCacheDeletePlanExcludesUnsafeCandidatesAndSummaryKeepsTotals(t *te
 		Manifests []model.ImageCacheManifest      `json:"manifests"`
 	}
 	mustDecodeJSON(t, get, &inventory)
-	if get.Code != 200 || len(inventory.Nodes) != 1 || len(inventory.Manifests) != 0 {
-		t.Fatalf("invalid summary: %s", get.Body.String())
-	}
+	testkit.Requiref(t, !(get.Code != 200 || len(inventory.Nodes) != 1 || len(inventory.Manifests) != 0), "invalid summary: %s", get.Body.String())
 }

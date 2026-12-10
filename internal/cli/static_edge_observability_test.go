@@ -33,8 +33,7 @@ func TestStaticEdgeObservationTransportOverrideIncludesPeers(t *testing.T) {
 			return
 		}
 		calls.Add(1)
-		_ = json.NewEncoder(w).Encode(c.Response{Schema: c.RPCSchema, EdgeID: req.EdgeID, RequestID: req.RequestID, OK: true, Status: 200,
-			Observations: &o.Result{Schema: o.Schema, NodeID: req.EdgeID, Status: "not_observed", Records: []o.Record{}, Findings: []o.Finding{}, DiskScanComplete: true}})
+		_ = json.NewEncoder(w).Encode(c.Response{Schema: c.RPCSchema, EdgeID: req.EdgeID, RequestID: req.RequestID, OK: true, Status: 200, Observations: &o.Result{Schema: o.Schema, NodeID: req.EdgeID, Status: "not_observed", Records: []o.Record{}, Findings: []o.Finding{}, DiskScanComplete: true}})
 	}))
 	server.TLS = creds.Config()
 	server.StartTLS()

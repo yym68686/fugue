@@ -34,9 +34,7 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 	testkit.Requiref(t, claimed.ID == deleteOp.ID, "expected claimed delete operation %s, got %s", deleteOp.ID, claimed.ID)
 	testkit.Requiref(t, !(claimed.Status != model.OperationStatusWaitingAgent || claimed.AssignedRuntimeID != externalRuntime.ID), "expected waiting agent delete operation assigned to %s, got %+v", externalRuntime.ID, claimed)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{ControlPlaneNamespace: "fugue-system", ControlPlaneReleaseInstance: "fugue", RegistryPushBase: pushBase, RegistryPullBase: pullBase})
-	fakeRegistry := &fakeAppImageRegistry{
-		images: map[string]appImageRegistryInspectResult{imageRef: {ImageRef: imageRef, Digest: "sha256:manifest-current", Exists: true, BlobSizes: map[string]int64{"sha256:manifest-current": 10, "sha256:config-current": 20}}},
-	}
+	fakeRegistry := &fakeAppImageRegistry{images: map[string]appImageRegistryInspectResult{imageRef: {ImageRef: imageRef, Digest: "sha256:manifest-current", Exists: true, BlobSizes: map[string]int64{"sha256:manifest-current": 10, "sha256:config-current": 20}}}}
 	server.appImageRegistry = fakeRegistry
 	gcRequests := 0
 	server.requestRegistryGC = func(context.Context, string) error {

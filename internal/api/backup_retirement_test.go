@@ -57,11 +57,7 @@ func TestRecoveredBackupRetirementAPI(t *testing.T) {
 	create := func(suffix, status, provenance string, age time.Duration) {
 		t.Helper()
 		run := testkit.Must(db.CreateBackupRun(model.BackupRun{ID: "run-" + suffix, PolicyID: policy.ID, BackendID: backend.ID, Target: target, Status: status}))(t)
-		m := model.BackupManifest{RunID: run.ID, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", Metadata: map[string]string{
-			"reconciliation_source": provenance, "volume_name": "fixture-volume", "snapshot_name": "snapshot-" + suffix,
-			"longhorn_backup_name": "backup-" + suffix, "backup_target_name": "default", "backup_target_url": repo,
-			"longhorn_backup_url": remoteURL("backup-" + suffix),
-		}}
+		m := model.BackupManifest{RunID: run.ID, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", Metadata: map[string]string{"reconciliation_source": provenance, "volume_name": "fixture-volume", "snapshot_name": "snapshot-" + suffix, "longhorn_backup_name": "backup-" + suffix, "backup_target_name": "default", "backup_target_url": repo, "longhorn_backup_url": remoteURL("backup-" + suffix)}}
 		testkit.NoErr(t, testkit.Err(db.CreateBackupArtifact(model.BackupArtifact{ID: suffix, PolicyID: policy.ID, BackendID: backend.ID, RunID: run.ID, Target: target, Kind: m.Kind, Manifest: m, Protected: provenance != "", CreatedAt: time.Now().Add(-age)})))
 	}
 	create("old", model.BackupRunStatusFailed, "completed-longhorn-orphan-manifest", 30*24*time.Hour)

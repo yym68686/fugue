@@ -52,13 +52,7 @@ func TestPersistentCompressionRetainsMetadataBeyondLegacyCeiling(t *testing.T) {
 	groupID := "edge-group-country-us"
 	state := persistentGroupState{Schema: persistentGroupStateSchemaV1, GroupID: groupID, Revision: 1}
 	for index := 0; index < 60000; index++ {
-		state.Ledger = append(state.Ledger, GroupShadowLedgerEntry{
-			Schema: GroupShadowLedgerSchemaV1, GroupID: groupID, Sequence: uint64(index + 1),
-			Status: GroupShadowStatusCompiled, BundleArchived: true, Authority: "none",
-			RouteIntentGeneration: strings.Repeat("generation", 140),
-			InputDigest:           "sha256:" + strings.Repeat("a", 64), BundleGeneration: "retained-generation",
-			LastSuccessfulBundleGeneration: "retained-generation", RecordedAt: time.Date(2026, 10, 14, 0, 0, index, 0, time.UTC),
-		})
+		state.Ledger = append(state.Ledger, GroupShadowLedgerEntry{Schema: GroupShadowLedgerSchemaV1, GroupID: groupID, Sequence: uint64(index + 1), Status: GroupShadowStatusCompiled, BundleArchived: true, Authority: "none", RouteIntentGeneration: strings.Repeat("generation", 140), InputDigest: "sha256:" + strings.Repeat("a", 64), BundleGeneration: "retained-generation", LastSuccessfulBundleGeneration: "retained-generation", RecordedAt: time.Date(2026, 10, 14, 0, 0, index, 0, time.UTC)})
 	}
 	testkit.Require(t, compactPersistentGroupStateForSize(&state) != nil, "fixture did not reproduce metadata-only durable ceiling")
 	mustNoErr(t, compactPersistentGroupStateForLimit(&state, maxDecodedPersistentGroupStateBytes))

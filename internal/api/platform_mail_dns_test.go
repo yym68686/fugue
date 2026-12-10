@@ -103,11 +103,7 @@ func TestMailRelayDNSIsSpecificToExactActiveApplication(t *testing.T) {
 	otherBinding.AppID, otherBinding.Hostname = otherApp.ID, otherApp.Route.Hostname
 	otherBinding.TenantID, otherBinding.ProjectID = otherApp.TenantID, otherApp.ProjectID
 	b.AppMailBindings = append(b.AppMailBindings, otherBinding)
-	b.MailPlatformConfig.AppDNSRecords = map[string][]model.AppMailDNSRecord{
-		"app":     {{Name: "relay._domainkey", Type: "TXT", Values: []string{"v=DKIM1; p=domain-specific-public-key"}, TTL: 300}},
-		"other":   {{Name: "relay._domainkey", Type: "TXT", Values: []string{"v=DKIM1; p=other-domain-public-key"}, TTL: 300}},
-		"unbound": {{Name: "relay._domainkey", Type: "TXT", Values: []string{"v=DKIM1; p=unbound-public-key"}, TTL: 300}},
-	}
+	b.MailPlatformConfig.AppDNSRecords = map[string][]model.AppMailDNSRecord{"app": {{Name: "relay._domainkey", Type: "TXT", Values: []string{"v=DKIM1; p=domain-specific-public-key"}, TTL: 300}}, "other": {{Name: "relay._domainkey", Type: "TXT", Values: []string{"v=DKIM1; p=other-domain-public-key"}, TTL: 300}}, "unbound": {{Name: "relay._domainkey", Type: "TXT", Values: []string{"v=DKIM1; p=unbound-public-key"}, TTL: 300}}}
 	r := platformIntentProjectionResponse{}
 	mustNoErr(t, projectAppMailDNS(&r, b, "apps.example.test"))
 	count := 0
@@ -119,9 +115,7 @@ func TestMailRelayDNSIsSpecificToExactActiveApplication(t *testing.T) {
 			testkit.Require(t, !(!validAppRecord && !validPeerRecord), "domain-specific relay key leaked to another app", record)
 		}
 	}
-	if count != 2 {
-		t.Fatal("missing app-specific DKIM records", r.Intent.DNS)
-	}
+	testkit.Require(t, count == 2, "missing app-specific DKIM records", r.Intent.DNS)
 	for _, lifecycle := range []string{"revoked", "deleted", "missing", "transferred"} {
 		t.Run(lifecycle, func(t *testing.T) {
 			changed := b

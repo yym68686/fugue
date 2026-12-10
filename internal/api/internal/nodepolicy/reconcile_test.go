@@ -11,12 +11,7 @@ import (
 
 func TestBuildMachineNodeLabelsPatchPreservesLocationMetadataForDNSOnlyNode(t *testing.T) {
 	t.Parallel()
-	labels := map[string]string{
-		runtimepkg.DNSRoleLabelKey:            runtimepkg.NodeRoleLabelValue,
-		runtimepkg.EdgeGroupIDLabelKey:        "edge-group-country-us",
-		runtimepkg.EdgeWorkloadLabelKey:       runtimepkg.EdgeWorkloadStaticValue,
-		runtimepkg.EdgeLocationStatusLabelKey: runtimepkg.EdgeLocationStatusReady,
-	}
+	labels := map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.EdgeGroupIDLabelKey: "edge-group-country-us", runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadStaticValue, runtimepkg.EdgeLocationStatusLabelKey: runtimepkg.EdgeLocationStatusReady}
 	node := NodeState{}
 	node.Labels = labels
 	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
@@ -39,14 +34,7 @@ func TestBuildMachineNodeMergePatchAppliesNodePolicyRolesAndHealthGate(t *testin
 	testkit.Require(t, changed, "expected node policy patch to change empty node")
 	metadata := patch["metadata"].(map[string]any)
 	labels := metadata["labels"].(map[string]any)
-	for key, want := range map[string]string{
-		runtimepkg.EdgeRoleLabelKey:        runtimepkg.NodeRoleLabelValue,
-		runtimepkg.DNSRoleLabelKey:         runtimepkg.NodeRoleLabelValue,
-		runtimepkg.BuilderRoleLabelKey:     runtimepkg.NodeRoleLabelValue,
-		runtimepkg.BuildNodeLabelKey:       runtimepkg.BuildNodeLabelValue,
-		runtimepkg.NodeSchedulableLabelKey: "true",
-		runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
-	} {
+	for key, want := range map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.BuilderRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.NodeSchedulableLabelKey: "true", runtimepkg.NodeHealthLabelKey: runtimepkg.NodeHealthReadyValue} {
 		if got := labels[key]; got != want {
 			t.Fatalf("expected label %s=%q, got %#v in %#v", key, want, got, labels)
 		}
@@ -87,23 +75,9 @@ func TestBuildMachineNodeLabelsPatchPreservesUnmanagedMetadataLabels(t *testing.
 func TestBuildMachineNodeLabelsPatchAppliesDeclaredMetadataLabels(t *testing.T) {
 	t.Parallel()
 	node := NodeState{}
-	node.Labels = map[string]string{
-		runtimepkg.NodeKeyIDLabelKey:       "nodekey_edge",
-		runtimepkg.MachineIDLabelKey:       "machine_edge",
-		runtimepkg.MachineScopeLabelKey:    model.MachineScopeTenantRuntime,
-		runtimepkg.EdgeRoleLabelKey:        runtimepkg.NodeRoleLabelValue,
-		runtimepkg.NodeSchedulableLabelKey: "true",
-		runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
-		runtimepkg.EdgeWorkloadLabelKey:    runtimepkg.EdgeWorkloadStaticValue,
-	}
+	node.Labels = map[string]string{runtimepkg.NodeKeyIDLabelKey: "nodekey_edge", runtimepkg.MachineIDLabelKey: "machine_edge", runtimepkg.MachineScopeLabelKey: model.MachineScopeTenantRuntime, runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.NodeSchedulableLabelKey: "true", runtimepkg.NodeHealthLabelKey: runtimepkg.NodeHealthReadyValue, runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadStaticValue}
 	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
-	machine := model.Machine{
-		ID:        "machine_edge",
-		NodeKeyID: "nodekey_edge",
-		Scope:     model.MachineScopeTenantRuntime,
-		Labels:    map[string]string{runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue, runtimepkg.EdgeGroupIDLabelKey: "edge-group-country-us"},
-		Policy:    model.MachinePolicy{AllowEdge: true},
-	}
+	machine := model.Machine{ID: "machine_edge", NodeKeyID: "nodekey_edge", Scope: model.MachineScopeTenantRuntime, Labels: map[string]string{runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue, runtimepkg.EdgeGroupIDLabelKey: "edge-group-country-us"}, Policy: model.MachinePolicy{AllowEdge: true}}
 	patch, changed := machineNodeLabelsPatch(node, machine, nil)
 	testkit.Require(t, changed, "expected declared metadata label drift to be reconciled")
 	if got := patch[runtimepkg.EdgeWorkloadLabelKey]; got != runtimepkg.EdgeWorkloadDynamicValue {

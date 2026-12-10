@@ -75,8 +75,7 @@ func businessPublicationFixtureForBaselines(t *testing.T, previous *model.DNSPhy
 	plan := platformconfig.DNSReadinessPlan{Records: []platformconfig.DNSReadinessRecord{{Hostname: route.Hostname, MinimumHealthyEdges: 2}}}
 	readiness := platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 60, MaxConcurrency: 2, MaxProbes: 10}
 	facts := []map[string]any{}
-	record := model.EdgeDNSRecord{Name: route.Hostname, Type: "A", TTL: 60, AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder,
-		PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: exploration.CandidateEdgeIDs}, HealthRequired: true, RouteReadyRequired: true}}
+	record := model.EdgeDNSRecord{Name: route.Hostname, Type: "A", TTL: 60, AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: exploration.CandidateEdgeIDs}, HealthRequired: true, RouteReadyRequired: true}}
 	if baselines[nodeID] == "edge-b" {
 		record.AnswerPolicy.PhysicalOrder.OrderedEdgeIDs = []string{"edge-b", "edge-a"}
 	}
@@ -106,16 +105,12 @@ func businessPublicationFixtureForBaselines(t *testing.T, previous *model.DNSPhy
 	if previous != nil {
 		publication.Digest, publication.FencingToken = "sha256:"+strings.Repeat("d", 64), 2
 	}
-	stage := map[string]any{"publication": publication, "applied_at": now, "max_stale_seconds": 3600, "readiness": readiness,
-		"authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: nodeID, Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-		"zone":        "example.test", "record_name": route.Hostname, "exists": true, "query_at": now,
-		"entries": []map[string]any{{"record": record, "plan": plan, "facts": facts}}, "selections": []map[string]any{{"at": now, "entropy": map[string]any{"buckets": []any{}}}}}
+	stage := map[string]any{"publication": publication, "applied_at": now, "max_stale_seconds": 3600, "readiness": readiness, "authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: nodeID, Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}}, "zone": "example.test", "record_name": route.Hostname, "exists": true, "query_at": now, "entries": []map[string]any{{"record": record, "plan": plan, "facts": facts}}, "selections": []map[string]any{{"at": now, "entropy": map[string]any{"buckets": []any{}}}}}
 	if previous != nil {
 		stage["selections"] = []map[string]any{{"at": now, "entropy": map[string]any{"buckets": []map[string]any{{"purpose": "business_allocation", "modulus": 10000, "value": 0}}}}}
 	}
 	replay, _ := json.Marshal(map[string]any{"version": dnsserver.DNSDecisionSchema, "query": wire, "stages": []any{stage}})
-	actual := dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, NodeID: nodeID, Hostname: route.Hostname, QueryID: query.Id, QType: dns.TypeA, Transport: "tcp", ObservedAt: now, WriteSucceeded: true,
-		DecisionID: nodeID + "-process-1", ProcessID: nodeID + "-process", ReplayInput: replay, Authority: []string{}, Additional: []string{}, AnswerPublication: &publication}
+	actual := dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, NodeID: nodeID, Hostname: route.Hostname, QueryID: query.Id, QType: dns.TypeA, Transport: "tcp", ObservedAt: now, WriteSucceeded: true, DecisionID: nodeID + "-process-1", ProcessID: nodeID + "-process", ReplayInput: replay, Authority: []string{}, Additional: []string{}, AnswerPublication: &publication}
 	actual.Publication.ServingLKG = servingLKG
 	sign := func() {
 		actual.EvidenceDigest = ""
@@ -129,8 +124,7 @@ func businessPublicationFixtureForBaselines(t *testing.T, previous *model.DNSPhy
 	sign()
 	answer := testkit.Must(dnsserver.QualityEvidenceFromDNSDecision(actual, now, time.Minute))(t)
 	raw, _ := json.Marshal(actual)
-	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, Hostname: route.Hostname, PathPrefix: route.PathPrefix, TrafficClass: route.TrafficClass, Scope: "global", CapturedAt: now,
-		Policy: route.Policy, Candidates: candidates, ActualDNSReceipt: raw, NetworkSamples: []model.EdgeNetworkSample{}}
+	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, Hostname: route.Hostname, PathPrefix: route.PathPrefix, TrafficClass: route.TrafficClass, Scope: "global", CapturedAt: now, Policy: route.Policy, Candidates: candidates, ActualDNSReceipt: raw, NetworkSamples: []model.EdgeNetworkSample{}}
 	bindPhysicalQualityEvidence(&snapshot, answer)
 	source := testkit.Must(edgequality.Capture(snapshot))(t)
 	return source, route

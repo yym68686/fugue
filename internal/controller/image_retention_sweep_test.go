@@ -72,12 +72,7 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 		t.Helper()
 		currentSource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/" + name, ResolvedImageRef: pushBase + "/fugue-apps/" + name + ":git-current"}
 		currentSpec := model.AppSpec{Image: pullBase + "/fugue-apps/" + name + ":git-current", ImageMirrorLimit: 1, Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
-		app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, name, "", currentSpec, currentSource, model.AppRoute{
-			Hostname:    name + ".apps.example.com",
-			BaseDomain:  "apps.example.com",
-			PublicURL:   "https://" + name + ".apps.example.com",
-			ServicePort: 80,
-		}))(t)
+		app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, name, "", currentSpec, currentSource, model.AppRoute{Hostname: name + ".apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://" + name + ".apps.example.com", ServicePort: 80}))(t)
 		oldSource := currentSource
 		oldSource.ResolvedImageRef = pushBase + "/fugue-apps/" + name + ":git-old"
 		oldSpec := currentSpec

@@ -158,9 +158,7 @@ func TestRunDeployLocalWithAccountResolvesWorkspaceThroughWeb(t *testing.T) {
 	}))
 	defer apiServer.Close()
 	webServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/admin/workspaces/resolve" {
-			t.Fatalf("unexpected web request %s %s", r.Method, r.URL.String())
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/api/admin/workspaces/resolve"), "unexpected web request %s %s", r.Method, r.URL.String())
 		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer admin-token", "unexpected web auth header")
 		testkit.Equal(t, r.URL.Query().Get("email"), "user@example.com", "unexpected account query")
 		_, _ = w.Write([]byte(`{"email":"user@example.com","workspace":{"tenantId":"tenant_acct","tenantName":"User workspace","defaultProjectId":"project_default","defaultProjectName":"default"}}`))
@@ -171,9 +169,7 @@ func TestRunDeployLocalWithAccountResolvesWorkspaceThroughWeb(t *testing.T) {
 	testkit.NoErr(t, runDeployWithStreams([]string{"--base-url", apiServer.URL, "--web-base-url", webServer.URL, "--token", "admin-token", "--account", "user@example.com", "--project", "sample-api-web", "--dir", dir, "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, importRequest.TenantID == "tenant_acct", "expected tenant from workspace resolver, got %+v", importRequest)
 	testkit.Requiref(t, importRequest.ProjectID == "project_target", "expected resolved project id, got %+v", importRequest)
-	if importRequest.Project != nil {
-		t.Fatalf("expected no project creation request, got %+v", importRequest.Project)
-	}
+	testkit.Requiref(t, importRequest.Project == nil, "expected no project creation request, got %+v", importRequest.Project)
 	testkit.Requiref(t, !strings.Contains(string(mustMarshalJSON(t, importRequest)), "user@example.com"), "account email leaked into control-plane request: %+v", importRequest)
 }
 
@@ -286,20 +282,7 @@ func TestRunDeployJSONRedactsImportBundleSecretsByDefault(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runDeployWithStreams([]string{"--base-url", server.URL, "--token", "user-token", "--dir", dir, "--wait=false", "--json"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, leaked := range []string{
-		"repo-token-raw",
-		"app-secret-raw",
-		"postgres-password-raw",
-		"restart-token-raw",
-		"binding-secret-raw",
-		"service-password-raw",
-		"operation-repo-token-raw",
-		"operation-secret-raw",
-		"operation-postgres-password-raw",
-		"operation-restart-token-raw",
-		"list-secret-raw",
-		"list-operation-secret-raw",
-	} {
+	for _, leaked := range []string{"repo-token-raw", "app-secret-raw", "postgres-password-raw", "restart-token-raw", "binding-secret-raw", "service-password-raw", "operation-repo-token-raw", "operation-secret-raw", "operation-postgres-password-raw", "operation-restart-token-raw", "list-secret-raw", "list-operation-secret-raw"} {
 		testkit.Requiref(t, !strings.Contains(out, leaked), "expected deploy JSON output to redact %q, got %s", leaked, out)
 	}
 	testkit.Requiref(t, strings.Contains(out, redactedSecretValue), "expected deploy JSON output to contain redacted marker, got %s", out)
@@ -348,16 +331,7 @@ func TestRunDeployWithRepoURLImportsGitHubAndLoadsEnv(t *testing.T) {
 	defer server.Close()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runDeployWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--dir", dir,
-		"--repo-url", "https://github.com/example/demo",
-		"--branch", "main",
-		"--build-strategy", "dockerfile",
-		"--dockerfile-path", "Dockerfile",
-		"--wait=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runDeployWithStreams([]string{"--base-url", server.URL, "--token", "token", "--dir", dir, "--repo-url", "https://github.com/example/demo", "--branch", "main", "--build-strategy", "dockerfile", "--dockerfile-path", "Dockerfile", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotRequest.RepoURL == "https://github.com/example/demo", "expected repo_url to be forwarded, got %q", gotRequest.RepoURL)
 	testkit.Requiref(t, gotRequest.Branch == "main", "expected branch main, got %q", gotRequest.Branch)
 	testkit.Requiref(t, gotRequest.Name == "demo", "expected default app name demo, got %q", gotRequest.Name)

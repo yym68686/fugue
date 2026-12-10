@@ -22,9 +22,7 @@ func TestCertificateAuthorityUsesExactDomain(t *testing.T) {
 		t.Fatal(r.Code)
 	}
 	r := performJSONRequest(t, server, http.MethodPost, path, issuer, payload)
-	if r.Code != 201 {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	testkit.Require(t, r.Code == 201, r.Code, r.Body.String())
 	var result struct{ Challenge model.DNSACMEChallenge }
 	mustDecodeJSON(t, r, &result)
 	payload["name"] = "_acme-challenge.child.service.example.test"
@@ -44,25 +42,19 @@ func TestHostedZoneRequiresIndependentOwnership(t *testing.T) {
 	seedVerifiedDNSDelegationFixture(t, server, "example.test")
 	name := "claimed.example.test"
 	r := performJSONRequest(t, server, http.MethodPost, "/v1/dns/zones", key, map[string]string{"zone_name": name})
-	if r.Code != 201 {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	testkit.Require(t, r.Code == 201, r.Code, r.Body.String())
 	var result struct{ Zone model.HostedZone }
 	mustDecodeJSON(t, r, &result)
 	testkit.Require(t, result.Zone.Status == model.HostedZoneStatusPendingOwnership, result.Zone.Status)
 	server.dnsParentNSLookup = func(context.Context, string) ([]string, error) { return nil, nil }
 	server.dnsOwnershipTXTLookup = func(context.Context, string) ([]string, error) { return []string{"another registration"}, nil }
 	r = performJSONRequest(t, server, http.MethodGet, "/v1/dns/zones/"+name+"/preflight", key, nil)
-	if r.Code != 200 {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	testkit.Require(t, r.Code == 200, r.Code, r.Body.String())
 	z, err := s.GetHostedZoneByName(name)
 	testkit.Require(t, !(err != nil || z.Status != model.HostedZoneStatusPendingOwnership), z.Status, err)
 	server.dnsOwnershipTXTLookup = func(context.Context, string) ([]string, error) { return []string{result.Zone.ID}, nil }
 	r = performJSONRequest(t, server, http.MethodGet, "/v1/dns/zones/"+name+"/preflight", key, nil)
-	if r.Code != 200 {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	testkit.Require(t, r.Code == 200, r.Code, r.Body.String())
 	z, err = s.GetHostedZoneByName(name)
 	testkit.Require(t, !(err != nil || z.Status == model.HostedZoneStatusPendingOwnership), z.Status, err)
 }

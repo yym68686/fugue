@@ -31,9 +31,7 @@ func TestPlatformAppListPreservesPaginationAndSubsequentWrites(t *testing.T) {
 		Page *appListPageInfo `json:"page_info"`
 	}
 	mustDecodeJSON(t, page, &paged)
-	if len(paged.Apps) != 1 || paged.Page == nil || !paged.Page.HasNextPage {
-		t.Fatalf("platform pagination ignored: count=%d page=%+v", len(paged.Apps), paged.Page)
-	}
+	testkit.Requiref(t, !(len(paged.Apps) != 1 || paged.Page == nil || !paged.Page.HasNextPage), "platform pagination ignored: count=%d page=%+v", len(paged.Apps), paged.Page)
 	mustJSONRequest(t, server, http.MethodGet, path+"&limit=201", key, nil, http.StatusBadRequest)
 }
 

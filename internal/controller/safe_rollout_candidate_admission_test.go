@@ -24,10 +24,7 @@ func TestCandidateAdmissionRequiresOtherRevisionToReleaseItsSlot(t *testing.T) {
 			r := model.AppRelease{ID: "old-release", AppID: app.ID, TenantID: app.TenantID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusFailed, DeploymentName: "old-workload"}
 			zero, one := 0, 1
 			metadata := func(name, uid string) metav1.ObjectMeta {
-				return metav1.ObjectMeta{Name: name, Namespace: runtime.NamespaceForTenant(app.TenantID), UID: types.UID(uid), Generation: 1, Labels: map[string]string{
-					runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue,
-					runtime.FugueLabelAppReleaseID: r.ID, runtime.FugueLabelAppReleaseRole: runtime.AppRevisionRoleCandidate,
-				}}
+				return metav1.ObjectMeta{Name: name, Namespace: runtime.NamespaceForTenant(app.TenantID), UID: types.UID(uid), Generation: 1, Labels: map[string]string{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppReleaseID: r.ID, runtime.FugueLabelAppReleaseRole: runtime.AppRevisionRoleCandidate}}
 			}
 			owned := func(kind, uid string) []metav1.OwnerReference {
 				controller := true
@@ -156,10 +153,7 @@ func TestCandidateApplyRechecksAdmissionBeforeKubernetesMutation(t *testing.T) {
 		// needed to prevent the next apply from increasing its resource demand.
 		items := []map[string]any{}
 		if strings.HasSuffix(r.URL.Path, "/deployments") {
-			items = append(items, map[string]any{"metadata": map[string]any{"name": "orphan-workload", "namespace": runtime.NamespaceForTenant(app.TenantID), "uid": "orphan-uid", "labels": map[string]string{
-				runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue,
-				runtime.FugueLabelAppReleaseID: "orphan-release", runtime.FugueLabelAppReleaseRole: runtime.AppRevisionRoleCandidate,
-			}}, "spec": map[string]int{"replicas": 1}})
+			items = append(items, map[string]any{"metadata": map[string]any{"name": "orphan-workload", "namespace": runtime.NamespaceForTenant(app.TenantID), "uid": "orphan-uid", "labels": map[string]string{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppReleaseID: "orphan-release", runtime.FugueLabelAppReleaseRole: runtime.AppRevisionRoleCandidate}}, "spec": map[string]int{"replicas": 1}})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
 	}))

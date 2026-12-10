@@ -13,49 +13,12 @@ func TestViewModelsNormalStateAndFieldMapping(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2026, 6, 13, 1, 0, 0, 0, time.UTC)
 	replicas := 2
-	app := model.App{
-		ID:        "app_123",
-		TenantID:  "tenant_123",
-		ProjectID: "project_123",
-		Name:      "web",
-		Route:     &model.AppRoute{Hostname: "web", PathPrefix: "/", BaseDomain: "example.com", PublicURL: "https://web.example.com", ServicePort: 8080},
-		Spec:      model.AppSpec{RuntimeID: "runtime_a", Replicas: replicas},
-		Status:    model.AppStatus{Phase: "ready", CurrentRuntimeID: "runtime_a", CurrentReplicas: 2, LastOperationID: "op_deploy"},
-	}
+	app := model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123", Name: "web", Route: &model.AppRoute{Hostname: "web", PathPrefix: "/", BaseDomain: "example.com", PublicURL: "https://web.example.com", ServicePort: 8080}, Spec: model.AppSpec{RuntimeID: "runtime_a", Replicas: replicas}, Status: model.AppStatus{Phase: "ready", CurrentRuntimeID: "runtime_a", CurrentReplicas: 2, LastOperationID: "op_deploy"}}
 	readyEvidence := 2
 	presentEvidence := true
-	app.ObservedStatus = &model.AppObservedStatus{
-		Phase:                "deployed",
-		DesiredReplicas:      replicas,
-		ReadyReplicas:        &readyEvidence,
-		RuntimeObjectPresent: &presentEvidence,
-		NamespacePresent:     &presentEvidence,
-		ServicePresent:       &presentEvidence,
-		EndpointPresent:      &presentEvidence,
-		EndpointReady:        &presentEvidence,
-		PhysicalReplicas:     &readyEvidence,
-		ImagePresent:         &presentEvidence,
-		Fresh:                true,
-		ObservedAt:           time.Now().UTC(),
-		ClusterID:            "cluster-123",
-		Generation:           3,
-		ObservedGeneration:   3,
-		EvidenceSource:       "kubernetes_api",
-		Reason:               "managed_app_ready",
-	}
-	operations := []model.Operation{
-		{ID: "op_import", AppID: app.ID, Type: "import", Status: "completed", CreatedAt: created, UpdatedAt: created},
-		{ID: "op_deploy", AppID: app.ID, Type: "deploy", Status: "running", CreatedAt: created.Add(time.Minute), UpdatedAt: created.Add(time.Minute)},
-	}
-	service := model.BackingService{
-		ID:         "svc_123",
-		ProjectID:  "project_123",
-		OwnerAppID: app.ID,
-		Name:       "web-db",
-		Type:       "postgres",
-		Status:     "ready",
-		Spec:       model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime_a"}},
-	}
+	app.ObservedStatus = &model.AppObservedStatus{Phase: "deployed", DesiredReplicas: replicas, ReadyReplicas: &readyEvidence, RuntimeObjectPresent: &presentEvidence, NamespacePresent: &presentEvidence, ServicePresent: &presentEvidence, EndpointPresent: &presentEvidence, EndpointReady: &presentEvidence, PhysicalReplicas: &readyEvidence, ImagePresent: &presentEvidence, Fresh: true, ObservedAt: time.Now().UTC(), ClusterID: "cluster-123", Generation: 3, ObservedGeneration: 3, EvidenceSource: "kubernetes_api", Reason: "managed_app_ready"}
+	operations := []model.Operation{{ID: "op_import", AppID: app.ID, Type: "import", Status: "completed", CreatedAt: created, UpdatedAt: created}, {ID: "op_deploy", AppID: app.ID, Type: "deploy", Status: "running", CreatedAt: created.Add(time.Minute), UpdatedAt: created.Add(time.Minute)}}
+	service := model.BackingService{ID: "svc_123", ProjectID: "project_123", OwnerAppID: app.ID, Name: "web-db", Type: "postgres", Status: "ready", Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime_a"}}}
 	route := NewRoutePathFromApp(app)
 	testkit.Requiref(t, !(route.State.Kind != StateReady || route.PublicURL != "https://web.example.com" || route.Tone != TonePositive), "unexpected route view %+v", route)
 	timeline := NewOperationTimeline(operations)
@@ -79,29 +42,11 @@ func TestAppHealthGreenRequiresCompleteFreshRuntimeEvidence(t *testing.T) {
 	ready := 1
 	present := true
 	app := model.App{
-		ID:     "app_green_guard",
-		Name:   "green-guard",
-		Spec:   model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
-		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
-		ObservedStatus: &model.AppObservedStatus{
-			Phase:                "deployed",
-			DesiredReplicas:      1,
-			ReadyReplicas:        &ready,
-			RuntimeObjectPresent: &present,
-			NamespacePresent:     &present,
-			ServicePresent:       &present,
-			EndpointPresent:      &present,
-			EndpointReady:        &present,
-			PhysicalReplicas:     &ready,
-			ImagePresent:         &present,
-			Fresh:                true,
-			ObservedAt:           time.Now().UTC(),
-			ClusterID:            "cluster-uid",
-			Generation:           3,
-			ObservedGeneration:   3,
-			EvidenceSource:       "kubernetes_api",
-			Reason:               "managed_app_ready",
-		},
+		ID:             "app_green_guard",
+		Name:           "green-guard",
+		Spec:           model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
+		Status:         model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
+		ObservedStatus: &model.AppObservedStatus{Phase: "deployed", DesiredReplicas: 1, ReadyReplicas: &ready, RuntimeObjectPresent: &present, NamespacePresent: &present, ServicePresent: &present, EndpointPresent: &present, EndpointReady: &present, PhysicalReplicas: &ready, ImagePresent: &present, Fresh: true, ObservedAt: time.Now().UTC(), ClusterID: "cluster-uid", Generation: 3, ObservedGeneration: 3, EvidenceSource: "kubernetes_api", Reason: "managed_app_ready"},
 	}
 	if health := NewAppHealth(app, nil); health.Tone != TonePositive {
 		t.Fatalf("complete fresh evidence should be green, got %+v", health)
@@ -125,13 +70,7 @@ func TestAppHealthGreenRequiresCompleteFreshRuntimeEvidence(t *testing.T) {
 
 func TestStoredDeployedWithoutObservationIsNotGreen(t *testing.T) {
 	t.Parallel()
-	app := model.App{
-		ID:     "app_no_observation",
-		Name:   "no-observation",
-		Route:  &model.AppRoute{Hostname: "demo.example.com", PublicURL: "https://demo.example.com"},
-		Spec:   model.AppSpec{Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
-		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
-	}
+	app := model.App{ID: "app_no_observation", Name: "no-observation", Route: &model.AppRoute{Hostname: "demo.example.com", PublicURL: "https://demo.example.com"}, Spec: model.AppSpec{Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1}}
 	health := NewAppHealth(app, nil)
 	testkit.Requiref(t, !(health.Tone == TonePositive || health.Route.Tone == TonePositive), "stored deployed state without runtime evidence must not be green: %+v", health)
 }

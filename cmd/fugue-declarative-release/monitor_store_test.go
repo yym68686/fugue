@@ -27,9 +27,7 @@ func TestAPIGuardianHandoffDeclaresValidProductionLKGIdentity(t *testing.T) {
 		}
 	}
 	testkit.Require(t, api.ID != "", "API component is absent from the production registry")
-	if api.Delivery == nil || api.Delivery.Writer != "guardian" || api.Delivery.Group != "global" || api.Delivery.DependencyService != "fugue-fugue" {
-		t.Fatalf("API Guardian delivery is not exact: %+v", api.Delivery)
-	}
+	testkit.Requiref(t, !(api.Delivery == nil || api.Delivery.Writer != "guardian" || api.Delivery.Group != "global" || api.Delivery.DependencyService != "fugue-fugue"), "API Guardian delivery is not exact: %+v", api.Delivery)
 	intentFile := testkit.Must(os.Open(api.IntentPath))(t)
 	intent, decodeErr := declarativerelease.DecodeIntent(intentFile)
 	closeErr := intentFile.Close()
@@ -60,9 +58,7 @@ func assertProductionLKGIntent(t *testing.T, intent declarativerelease.Intent, c
 	if err := intent.Validate(); err != nil {
 		t.Fatalf("%s production intent is invalid: %v", component, err)
 	}
-	testkit.Requiref(t, !(intent.Component != component || !intent.ExpectedPreviousPresent ||
-		intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousManifestSHA ||
-		intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousOCIRevision), "%s intent does not declare one immutable production predecessor: %+v", component, intent)
+	testkit.Requiref(t, !(intent.Component != component || !intent.ExpectedPreviousPresent || intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousManifestSHA || intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousOCIRevision), "%s intent does not declare one immutable production predecessor: %+v", component, intent)
 }
 
 func TestMonitorStorePersistsImmutableRecordAndCASState(t *testing.T) {
@@ -95,8 +91,7 @@ func TestMonitorStorePersistsImmutableRecordAndCASState(t *testing.T) {
 func TestMonitorActivationCannotReplaceChangedPredecessorPointer(t *testing.T) {
 	ctx := t.Context()
 	parent, parentResult, release := monitorBundleFixture(t)
-	files, result, _ := monitorBundleFixtureBetween(t, strings.Repeat("b", 40), strings.Repeat("c", 40),
-		"sha256:"+strings.Repeat("2", 64), "sha256:"+strings.Repeat("3", 64), parent["forward.json"])
+	files, result, _ := monitorBundleFixtureBetween(t, strings.Repeat("b", 40), strings.Repeat("c", 40), "sha256:"+strings.Repeat("2", 64), "sha256:"+strings.Repeat("3", 64), parent["forward.json"])
 	client := kubernetesfake.NewSimpleClientset()
 	store := &monitorStore{client: client.CoreV1(), now: time.Now}
 	before, err := store.persistVerified(ctx, release, parent, parentResult)
@@ -155,12 +150,7 @@ func monitorBundleFixtureBetween(t *testing.T, sha1, sha2, digest1, digest2 stri
 	plan := declarativerelease.Plan{APIVersion: declarativerelease.IntentAPIVersion, Kind: "ProductionReleasePlan", BaseSHA: sha1, HeadSHA: sha2, Releases: []declarativerelease.PlanRelease{release}}
 	planRaw := testkit.Must(declarativerelease.CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestBytesForMonitorTest(planRaw)
-	verification := declarativerelease.RegistryVerification{
-		Image: "ghcr.io/example/fugue-api@" + digest2, IndexDigest: digest2,
-		ManifestDigest: "sha256:" + strings.Repeat("4", 64), ConfigDigest: "sha256:" + strings.Repeat("5", 64),
-		OCIRevision: sha2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
-		BlobCount: 2, LayerProbeCount: 1, RequestCount: 4, TotalLayerBytes: 10,
-	}
+	verification := declarativerelease.RegistryVerification{Image: "ghcr.io/example/fugue-api@" + digest2, IndexDigest: digest2, ManifestDigest: "sha256:" + strings.Repeat("4", 64), ConfigDigest: "sha256:" + strings.Repeat("5", 64), OCIRevision: sha2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 4, TotalLayerBytes: 10}
 	artifact := testkit.Must(declarativerelease.MaterializeArtifactReceipt(plan, "api", verification))(t)
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"ghcr.io/example/fugue-api:old","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	previousManifest := manifest
@@ -183,11 +173,7 @@ func monitorBundleFixtureBetween(t *testing.T, sha1, sha2, digest1, digest2 stri
 	}
 	preparedRaw := testkit.Must(declarativerelease.CanonicalJSON(prepared))(t)
 	prepared.PlanDigest = digestBytesForMonitorTest(preparedRaw)
-	terminal := declarativerelease.ExecutionResult{
-		APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind,
-		Component: "api", ConfigSHA: sha2, ExecutionPlanDigest: prepared.PlanDigest,
-		Status: "verified", Reason: "forward-verified", ForwardApplyCount: 1, Final: forward,
-	}
+	terminal := declarativerelease.ExecutionResult{APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind, Component: "api", ConfigSHA: sha2, ExecutionPlanDigest: prepared.PlanDigest, Status: "verified", Reason: "forward-verified", ForwardApplyCount: 1, Final: forward}
 	terminalRaw := testkit.Must(declarativerelease.CanonicalJSON(terminal))(t)
 	terminal.ReceiptDigest = digestBytesForMonitorTest(terminalRaw)
 	files := map[string][]byte{}

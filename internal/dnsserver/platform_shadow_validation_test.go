@@ -34,20 +34,10 @@ func TestIsolatedDNSShadowRevalidatesSourceBetweenRecoveringSweeps(t *testing.T)
 	keys := celldns.Keys()
 	now := time.Now().UTC()
 	snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
-	assignment := model.PlatformConsumerAssignment{
-		ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ArtifactReleaseID: "shadow",
-		ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: "dns-expected", Revision: 1, ScopeKey: compiled.DNSArtifact.ScopeKey,
-		ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence,
-		ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: 1, ReleaseChannel: "shadow",
-	}
-	release := model.PlatformArtifactRelease{
-		ID: assignment.ArtifactReleaseID, ArtifactID: assignment.ReleaseSetID, ArtifactKind: compiled.ReleaseArtifact.ArtifactKind,
-		ScopeKey: assignment.ScopeKey, Generation: compiled.ReleaseArtifact.Generation, ReleaseChannel: "shadow", FencingToken: assignment.FencingToken,
-		Status: model.PlatformArtifactReleaseStatusActive, ReleasedAt: now,
-	}
+	assignment := model.PlatformConsumerAssignment{ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ArtifactReleaseID: "shadow", ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: "dns-expected", Revision: 1, ScopeKey: compiled.DNSArtifact.ScopeKey, ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence, ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: 1, ReleaseChannel: "shadow"}
+	release := model.PlatformArtifactRelease{ID: assignment.ArtifactReleaseID, ArtifactID: assignment.ReleaseSetID, ArtifactKind: compiled.ReleaseArtifact.ArtifactKind, ScopeKey: assignment.ScopeKey, Generation: compiled.ReleaseArtifact.Generation, ReleaseChannel: "shadow", FencingToken: assignment.FencingToken, Status: model.PlatformArtifactReleaseStatusActive, ReleasedAt: now}
 	candidate := dnsPlatformCandidate{Artifact: compiled.DNSArtifact, Assignment: assignment, Release: release}
-	parent := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "cell-dns", PlatformScopeKey: assignment.ScopeKey,
-		Zone: "example.test", CachePath: filepath.Join(t.TempDir(), "dns"), BundleSigningKey: keys.PrimaryKey, BundleSigningKeyID: keys.PrimaryKeyID}, nil)
+	parent := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "cell-dns", PlatformScopeKey: assignment.ScopeKey, Zone: "example.test", CachePath: filepath.Join(t.TempDir(), "dns"), BundleSigningKey: keys.PrimaryKey, BundleSigningKeyID: keys.PrimaryKeyID}, nil)
 	parent.PlatformTokenFile = "unused"
 	worker := parent.newIsolatedDNSShadowValidator()
 	_, payload, err := worker.decodePlatformDNSCandidate(candidate, assignment)
@@ -91,8 +81,7 @@ func TestIsolatedDNSShadowRevalidatesSourceBetweenRecoveringSweeps(t *testing.T)
 		for _, p := range plans.Probes {
 			if p.Hostname == host && p.Path == path && p.Address == address {
 				checked := time.Now().UTC()
-				return routeprobe.Proof{EdgeID: p.EdgeID, GroupID: p.PreviousAuthority.EdgeGroupID, Digest: p.PreviousAuthority.RouteDigest,
-					Version: "observed", State: state, TrafficRelease: plans.Bindings[p.CellPublicationDigest], CheckedAt: checked, ValidUntil: checked.Add(time.Minute)}, nil
+				return routeprobe.Proof{EdgeID: p.EdgeID, GroupID: p.PreviousAuthority.EdgeGroupID, Digest: p.PreviousAuthority.RouteDigest, Version: "observed", State: state, TrafficRelease: plans.Bindings[p.CellPublicationDigest], CheckedAt: checked, ValidUntil: checked.Add(time.Minute)}, nil
 			}
 		}
 		return routeprobe.Proof{}, errors.New("unexpected physical probe")
@@ -112,22 +101,15 @@ func TestIsolatedDNSShadowRevalidatesSourceBetweenRecoveringSweeps(t *testing.T)
 		return nil
 	}
 	err = worker.observeShadowDNSRouteSources(t.Context(), client, id, candidate, payload, probe, evaluate)
-	if err != nil || reads.Load() != 5 || bodies.Load() != 1 {
-		t.Fatalf("second sweep did not revalidate each source read: %v; reads=%d bodies=%d", err, reads.Load(), bodies.Load())
-	}
+	testkit.Requiref(t, !(err != nil || reads.Load() != 5 || bodies.Load() != 1), "second sweep did not revalidate each source read: %v; reads=%d bodies=%d", err, reads.Load(), bodies.Load())
 	candidate.Assignment.Revision++
 	err = worker.observeShadowDNSRouteSources(t.Context(), client, id, candidate, payload, probe, evaluate)
-	if err != nil || reads.Load() != 8 || bodies.Load() != 2 || parent.shadowDNSRouteSource != nil {
-		t.Fatalf("new assignment did not fetch its own closure: %v; reads=%d bodies=%d", err, reads.Load(), bodies.Load())
-	}
+	testkit.Requiref(t, !(err != nil || reads.Load() != 8 || bodies.Load() != 2 || parent.shadowDNSRouteSource != nil), "new assignment did not fetch its own closure: %v; reads=%d bodies=%d", err, reads.Load(), bodies.Load())
 }
 
 func TestIsolatedDNSShadowDefersOnlyAfterExactServingAdvance(t *testing.T) {
 	now := time.Now().UTC()
-	shadow := dnsPlatformCandidate{
-		Assignment: model.PlatformConsumerAssignment{ReleaseSetID: "set", ArtifactID: "dns", ContentHash: "hash", ScopeKey: "authority-cell:cell-dns", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ReleaseChannel: "shadow", ArtifactReleaseID: "shadow", FencingToken: 19, Revision: 2},
-		Release:    model.PlatformArtifactRelease{ID: "shadow", ReleasedAt: now},
-	}
+	shadow := dnsPlatformCandidate{Assignment: model.PlatformConsumerAssignment{ReleaseSetID: "set", ArtifactID: "dns", ContentHash: "hash", ScopeKey: "authority-cell:cell-dns", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ReleaseChannel: "shadow", ArtifactReleaseID: "shadow", FencingToken: 19, Revision: 2}, Release: model.PlatformArtifactRelease{ID: "shadow", ReleasedAt: now}}
 	serving := shadow
 	serving.Assignment.ArtifactReleaseID, serving.Assignment.ReleaseChannel, serving.Assignment.FencingToken = "serving", "full", 3
 	serving.Release.ID, serving.Release.ReleasedAt = "serving", now.Add(time.Minute)

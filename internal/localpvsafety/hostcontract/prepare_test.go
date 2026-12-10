@@ -86,47 +86,11 @@ fi`
 		wantActions      []string
 		forbiddenActions []string
 	}{
-		{
-			name:             "existing backing PV belongs to requested VG",
-			imageExists:      true,
-			pvPresent:        true,
-			pvVG:             "fugue-vg",
-			wantOK:           true,
-			wantActions:      []string{"losetup --find --show", "pvs /dev/loop-test", "pvs --noheadings -o vg_name /dev/loop-test", "systemctl enable --now fugue-lvm-localpv-loop.service"},
-			forbiddenActions: []string{"pvcreate ", "vgcreate ", "losetup -d "},
-		},
-		{
-			name:             "existing backing PV belongs to another VG",
-			imageExists:      true,
-			pvPresent:        true,
-			pvVG:             "other-vg",
-			wantOutput:       "belongs to volume group other-vg, expected fugue-vg",
-			wantActions:      []string{"losetup --find --show", "pvs /dev/loop-test", "pvs --noheadings -o vg_name /dev/loop-test", "losetup -d /dev/loop-test"},
-			forbiddenActions: []string{"pvcreate ", "vgcreate ", "systemctl "},
-		},
-		{
-			name:        "new empty image is initialized",
-			pvPresent:   false,
-			wantOK:      true,
-			wantActions: []string{"fallocate -l 1G", "losetup --find --show", "pvs /dev/loop-test", "pvcreate -ff -y /dev/loop-test", "vgcreate fugue-vg /dev/loop-test", "systemctl enable --now fugue-lvm-localpv-loop.service"},
-		},
-		{
-			name:             "existing non-PV image is never overwritten",
-			imageExists:      true,
-			pvPresent:        false,
-			wantOutput:       "is not an LVM physical volume; refusing to initialize or overwrite it",
-			wantActions:      []string{"losetup --find --show", "pvs /dev/loop-test", "losetup -d /dev/loop-test"},
-			forbiddenActions: []string{"pvcreate ", "vgcreate ", "systemctl "},
-		},
-		{
-			name:             "online VG is never rebuilt",
-			imageExists:      true,
-			vgOnline:         true,
-			loopAssociated:   true,
-			wantOK:           true,
-			wantActions:      []string{"vgs fugue-vg", "systemctl enable --now fugue-lvm-localpv-loop.service"},
-			forbiddenActions: []string{"fallocate ", "losetup ", "pvs ", "pvcreate ", "vgcreate "},
-		},
+		{name: "existing backing PV belongs to requested VG", imageExists: true, pvPresent: true, pvVG: "fugue-vg", wantOK: true, wantActions: []string{"losetup --find --show", "pvs /dev/loop-test", "pvs --noheadings -o vg_name /dev/loop-test", "systemctl enable --now fugue-lvm-localpv-loop.service"}, forbiddenActions: []string{"pvcreate ", "vgcreate ", "losetup -d "}},
+		{name: "existing backing PV belongs to another VG", imageExists: true, pvPresent: true, pvVG: "other-vg", wantOutput: "belongs to volume group other-vg, expected fugue-vg", wantActions: []string{"losetup --find --show", "pvs /dev/loop-test", "pvs --noheadings -o vg_name /dev/loop-test", "losetup -d /dev/loop-test"}, forbiddenActions: []string{"pvcreate ", "vgcreate ", "systemctl "}},
+		{name: "new empty image is initialized", pvPresent: false, wantOK: true, wantActions: []string{"fallocate -l 1G", "losetup --find --show", "pvs /dev/loop-test", "pvcreate -ff -y /dev/loop-test", "vgcreate fugue-vg /dev/loop-test", "systemctl enable --now fugue-lvm-localpv-loop.service"}},
+		{name: "existing non-PV image is never overwritten", imageExists: true, pvPresent: false, wantOutput: "is not an LVM physical volume; refusing to initialize or overwrite it", wantActions: []string{"losetup --find --show", "pvs /dev/loop-test", "losetup -d /dev/loop-test"}, forbiddenActions: []string{"pvcreate ", "vgcreate ", "systemctl "}},
+		{name: "online VG is never rebuilt", imageExists: true, vgOnline: true, loopAssociated: true, wantOK: true, wantActions: []string{"vgs fugue-vg", "systemctl enable --now fugue-lvm-localpv-loop.service"}, forbiddenActions: []string{"fallocate ", "losetup ", "pvs ", "pvcreate ", "vgcreate "}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -197,17 +161,7 @@ printf '%s\n' "$(basename "$0") $*" >>"${TEST_ACTIONS}"
 			testScript := filepath.Join(scriptsDir, "prepare-localpv-test.sh")
 			testkit.NoErr(t, os.WriteFile(testScript, []byte(harness), 0o700), "write LocalPV preparation harness")
 			cmd := exec.Command("bash", testScript, "--size-gib", "1", "--node-role", "storage-agent", "--image-path", imagePath)
-			cmd.Env = append(os.Environ(),
-				"PATH="+binDir+":"+os.Getenv("PATH"),
-				"TEST_ACTIONS="+actionsPath,
-				"TEST_SERVICE_PATH="+serviceFile,
-				"TEST_VG_ONLINE="+fmt.Sprintf("%t", tt.vgOnline),
-				"TEST_LOOP_ASSOCIATED="+fmt.Sprintf("%t", tt.loopAssociated),
-				"TEST_PV_PRESENT="+fmt.Sprintf("%t", tt.pvPresent),
-				"TEST_PV_VG="+tt.pvVG,
-				"FUGUE_NODE_ROLES=",
-				"FUGUE_LOCALPV_UNIT_RENDERER=",
-			)
+			cmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"), "TEST_ACTIONS="+actionsPath, "TEST_SERVICE_PATH="+serviceFile, "TEST_VG_ONLINE="+fmt.Sprintf("%t", tt.vgOnline), "TEST_LOOP_ASSOCIATED="+fmt.Sprintf("%t", tt.loopAssociated), "TEST_PV_PRESENT="+fmt.Sprintf("%t", tt.pvPresent), "TEST_PV_VG="+tt.pvVG, "FUGUE_NODE_ROLES=", "FUGUE_LOCALPV_UNIT_RENDERER=")
 			output, runErr := cmd.CombinedOutput()
 			testkit.Requiref(t, !(tt.wantOK && runErr != nil), "LocalPV preparation harness failed: %v\n%s", runErr, output)
 			testkit.Requiref(t, !(!tt.wantOK && runErr == nil), "LocalPV preparation harness unexpectedly succeeded\n%s", output)

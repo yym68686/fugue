@@ -68,9 +68,7 @@ func TestContinuityAvailabilityRetainsBoundedVerifiedOrderWithoutRenewal(t *test
 				if expired {
 					want = []string{"edge-a", "edge-b"}
 				}
-				if !reflect.DeepEqual(rule.PhysicalOrder.OrderedEdgeIDs, want) || !expired && (rule.PhysicalOrder.QualityObservedAt == nil || !rule.PhysicalOrder.QualityObservedAt.Equal(original)) || expired && rule.PhysicalOrder.QualityObservedAt != nil {
-					t.Fatal("fallback lost bounded order, renewed timestamp or admitted foreign node", expired, rule.PhysicalOrder)
-				}
+				testkit.Require(t, !(!reflect.DeepEqual(rule.PhysicalOrder.OrderedEdgeIDs, want) || !expired && (rule.PhysicalOrder.QualityObservedAt == nil || !rule.PhysicalOrder.QualityObservedAt.Equal(original)) || expired && rule.PhysicalOrder.QualityObservedAt != nil), "fallback lost bounded order, renewed timestamp or admitted foreign node", expired, rule.PhysicalOrder)
 			}
 			raw, _ := json.Marshal(projection)
 			mustNoErr(t, json.Unmarshal(raw, &projection))

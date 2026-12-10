@@ -36,8 +36,7 @@ func TestPublicClientSamplerNeverBlocksBusinessAndBindsExactRequest(t *testing.T
 		<-release
 		now := time.Now().UTC()
 		rtt := 180.5
-		json.NewEncoder(writer).Encode(frontnetwork.Response{Schema: frontnetwork.Schema, Nonce: query.Nonce, EdgeID: query.EdgeID, GroupID: query.GroupID,
-			Sample: model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "b", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now, TCPInfoAvailable: true, RTTMS: &rtt}})
+		json.NewEncoder(writer).Encode(frontnetwork.Response{Schema: frontnetwork.Schema, Nonce: query.Nonce, EdgeID: query.EdgeID, GroupID: query.GroupID, Sample: model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "b", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now, TCPInfoAvailable: true, RTTMS: &rtt}})
 	})}
 	go server.Serve(listener)
 	t.Cleanup(func() { server.Close() })
@@ -60,9 +59,7 @@ func TestPublicClientSamplerNeverBlocksBusinessAndBindsExactRequest(t *testing.T
 		time.Sleep(time.Millisecond)
 	}
 	samples := service.originNetworkSamples()
-	if calls.Load() != 1 || len(samples) != 1 || samples[0].Source != "public_front_tcp_info_v1" || samples[0].ClientNetwork == nil || *samples[0].ClientNetwork.RTTMS != 180.5 || samples[0].ServiceRTTMS != nil || samples[0].ServiceTarget != "" || samples[0].BundleVersion != observation.BundleVersion {
-		t.Fatal(calls.Load(), samples)
-	}
+	testkit.Require(t, !(calls.Load() != 1 || len(samples) != 1 || samples[0].Source != "public_front_tcp_info_v1" || samples[0].ClientNetwork == nil || *samples[0].ClientNetwork.RTTMS != 180.5 || samples[0].ServiceRTTMS != nil || samples[0].ServiceTarget != "" || samples[0].BundleVersion != observation.BundleVersion), calls.Load(), samples)
 	raw, _ := json.Marshal(samples)
 	testkit.Require(t, !strings.Contains(string(raw), "203.0.113.1:"), "durable sample retained peer endpoint")
 	service.observePublicClientNetwork(request, observation.Route, observation.BundleVersion, time.Now().Add(2*time.Second))
@@ -94,16 +91,13 @@ func TestPublicClientSamplerDoesNotSuppressAnotherPeerCohort(t *testing.T) {
 			return
 		}
 		now := time.Now().UTC()
-		json.NewEncoder(writer).Encode(frontnetwork.Response{Schema: frontnetwork.Schema, Nonce: query.Nonce, EdgeID: query.EdgeID, GroupID: query.GroupID,
-			Sample: model.EdgeClientNetworkSample{ConnectionID: "connection-other", Slot: "b", Scope: frontnetwork.Scope(peer.Addr()), StartedAt: now.Add(-time.Minute), ObservedAt: now}})
+		json.NewEncoder(writer).Encode(frontnetwork.Response{Schema: frontnetwork.Schema, Nonce: query.Nonce, EdgeID: query.EdgeID, GroupID: query.GroupID, Sample: model.EdgeClientNetworkSample{ConnectionID: "connection-other", Slot: "b", Scope: frontnetwork.Scope(peer.Addr()), StartedAt: now.Add(-time.Minute), ObservedAt: now}})
 	})}
 	go server.Serve(listener)
 	t.Cleanup(func() { server.Close() })
 	observation := networkTestObservation()
 	service := &Service{Config: config.EdgeConfig{EdgeID: "edge-a", EdgeGroupID: "group-a", EdgeSlot: "b", CaddyEnabled: true, CaddyProxyProtocolEnabled: true, FrontNetworkSocket: path}}
-	service.networkSamples = []model.EdgeNetworkSample{{ID: "old-cohort", Source: "public_front_tcp_info_v1", Hostname: observation.Route.Hostname,
-		PathPrefix: model.NormalizeAppRoutePathPrefix(observation.Route.PathPrefix), ObservedAt: time.Now().Add(-2 * time.Second),
-		ClientNetwork: &model.EdgeClientNetworkSample{Scope: "tcp_peer:203.0.113.0/24"}}}
+	service.networkSamples = []model.EdgeNetworkSample{{ID: "old-cohort", Source: "public_front_tcp_info_v1", Hostname: observation.Route.Hostname, PathPrefix: model.NormalizeAppRoutePathPrefix(observation.Route.PathPrefix), ObservedAt: time.Now().Add(-2 * time.Second), ClientNetwork: &model.EdgeClientNetworkSample{Scope: "tcp_peer:203.0.113.0/24"}}}
 	request := httptest.NewRequest(http.MethodGet, "https://app.example.test/", nil)
 	request.RemoteAddr = "127.0.0.1:32000"
 	request.Header.Set(edgeClientRemoteAddrHeader, "198.51.100.7:41000")
@@ -165,8 +159,7 @@ func TestNetworkQueueRetainsBothSegmentsUnderOneSidedTraffic(t *testing.T) {
 
 func TestDeliveryPairRejectsOtherConnectionOrReplacedFront(t *testing.T) {
 	now := time.Now().UTC()
-	baseline := model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "b", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now.Add(-time.Second), TCPInfoAvailable: true,
-		Delivery: &model.EdgeClientDeliveryCounters{ObservedAt: now.Add(-time.Second), BytesAcked: 1000, BusyMicroseconds: 100000}}
+	baseline := model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "b", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now.Add(-time.Second), TCPInfoAvailable: true, Delivery: &model.EdgeClientDeliveryCounters{ObservedAt: now.Add(-time.Second), BytesAcked: 1000, BusyMicroseconds: 100000}}
 	current := baseline
 	current.ObservedAt = now
 	current.Delivery = &model.EdgeClientDeliveryCounters{ObservedAt: now, BytesAcked: 101000, BusyMicroseconds: 600000, DataSegmentsOut: 100, DeliveryRateBytesPerSecond: 200000}

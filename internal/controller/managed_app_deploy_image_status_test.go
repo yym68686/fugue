@@ -47,11 +47,7 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 		t.Fatalf("expected original image guard error, got %v", err)
 	}
 	testkit.Requiref(t, patched.ReadyReplicas == app.Spec.Replicas, "expected live verified replicas %d, got %d", app.Spec.Replicas, patched.ReadyReplicas)
-	testkit.Requiref(t, !(patched.CurrentReleaseKey != managed.Status.CurrentReleaseKey ||
-		patched.CurrentReleaseStartedAt != managed.Status.CurrentReleaseStartedAt ||
-		patched.CurrentReleaseReadyAt != managed.Status.CurrentReleaseReadyAt ||
-		patched.PendingReleaseKey != managed.Status.PendingReleaseKey ||
-		patched.PendingReleaseStartedAt != managed.Status.PendingReleaseStartedAt), "image preflight failure lost release state: %+v", patched)
+	testkit.Requiref(t, !(patched.CurrentReleaseKey != managed.Status.CurrentReleaseKey || patched.CurrentReleaseStartedAt != managed.Status.CurrentReleaseStartedAt || patched.CurrentReleaseReadyAt != managed.Status.CurrentReleaseReadyAt || patched.PendingReleaseKey != managed.Status.PendingReleaseKey || patched.PendingReleaseStartedAt != managed.Status.PendingReleaseStartedAt), "image preflight failure lost release state: %+v", patched)
 	testkit.Requiref(t, !(len(patched.BackingServices) != 1 || !managedAppConditionTrue(patched.Conditions, managedAppDeployImageBlockedConditionType)), "image preflight failure lost serving evidence: %+v", patched)
 	overlaid := runtime.OverlayAppStatusFromManagedApp(app, runtime.ManagedAppObject{Status: patched})
 	testkit.Requiref(t, overlaid.Status.CurrentReplicas == 1, "API status overlay would take a verified serving app offline: %+v", overlaid.Status)
@@ -68,10 +64,7 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 		name     string
 		response *http.Response
 	}{
-		{
-			name:     "deployment missing",
-			response: deployImageBlockedTestResponse(http.StatusNotFound, `{"kind":"Status","status":"Failure","reason":"NotFound","code":404}`),
-		},
+		{name: "deployment missing", response: deployImageBlockedTestResponse(http.StatusNotFound, `{"kind":"Status","status":"Failure","reason":"NotFound","code":404}`)},
 		{
 			name: "deployment unready",
 			response: deployImageBlockedTestResponse(http.StatusOK, `{
@@ -86,10 +79,7 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 				}
 			}`),
 		},
-		{
-			name:     "deployment read error",
-			response: deployImageBlockedTestResponse(http.StatusInternalServerError, `{"kind":"Status","status":"Failure","reason":"InternalError","code":500}`),
-		},
+		{name: "deployment read error", response: deployImageBlockedTestResponse(http.StatusInternalServerError, `{"kind":"Status","status":"Failure","reason":"InternalError","code":500}`)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -179,16 +169,7 @@ func TestReconcileManagedAppRepeatedImageBlockRevalidatesLiveDeployment(t *testi
 			return false, nil, nil
 		},
 	}
-	err := svc.reconcileManagedAppResolvedObject(
-		context.Background(),
-		client,
-		managed.Metadata.Namespace,
-		managed,
-		app,
-		false,
-		false,
-		true,
-	)
+	err := svc.reconcileManagedAppResolvedObject(context.Background(), client, managed.Metadata.Namespace, managed, app, false, false, true)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "missing and needs rebuild")), "expected repeated image preflight error, got %v", err)
 	testkit.Requiref(t, !(inspections != 1 || patchCount != 1 || patched.ReadyReplicas != 0), "expected repeated image block to revalidate and fail closed, inspections=%d patches=%d status=%+v", inspections, patchCount, patched)
 }
@@ -202,19 +183,7 @@ func deployImageBlockedTestManagedApp(t *testing.T, app model.App) runtime.Manag
 	managedMap := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed := testkit.Must(runtime.ManagedAppObjectFromMap(managedMap))(t)
 	managed.Metadata.Generation = 4
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:                   runtime.ManagedAppPhaseReady,
-		ReadyReplicas:           1,
-		DesiredReplicas:         1,
-		ObservedGeneration:      managed.Metadata.Generation,
-		LastAppliedSpecHash:     runtime.ManagedAppSpecHash(managed.Spec),
-		CurrentReleaseKey:       "release-current",
-		CurrentReleaseStartedAt: "2026-07-29T03:00:00Z",
-		CurrentReleaseReadyAt:   "2026-07-29T03:00:05Z",
-		PendingReleaseKey:       "release-pending",
-		PendingReleaseStartedAt: "2026-07-29T03:59:00Z",
-		BackingServices:         []runtime.ManagedBackingServiceStatus{{ServiceID: "service-db", ReadyInstances: 1}},
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1, DesiredReplicas: 1, ObservedGeneration: managed.Metadata.Generation, LastAppliedSpecHash: runtime.ManagedAppSpecHash(managed.Spec), CurrentReleaseKey: "release-current", CurrentReleaseStartedAt: "2026-07-29T03:00:00Z", CurrentReleaseReadyAt: "2026-07-29T03:00:05Z", PendingReleaseKey: "release-pending", PendingReleaseStartedAt: "2026-07-29T03:59:00Z", BackingServices: []runtime.ManagedBackingServiceStatus{{ServiceID: "service-db", ReadyInstances: 1}}}
 	return managed
 }
 

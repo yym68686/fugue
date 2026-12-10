@@ -27,12 +27,8 @@ func TestObserveBindingUsesOnlyGetAndRejectsStaleResult(t *testing.T) {
 	for _, generation := range []uint64{2, 1} {
 		p.transport = providerReadTransport(func(r *http.Request) (*http.Response, error) {
 			body, err := io.ReadAll(r.Body)
-			testkit.Require(t, !(err != nil || len(body) != 0 || r.Method != http.MethodGet ||
-				r.URL.String() != "https://mail.example.test/api/internal/fugue/mail/sample" ||
-				r.Header.Get("Authorization") != "Bearer "+token), "unexpected standby provider request")
-			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fmt.Sprintf(
-				`{"appId":"sample","tenantId":"tenant","projectId":"project","hostname":"sample.apps.example.test","generation":%d,"state":"active"}`, generation,
-			)))}, nil
+			testkit.Require(t, !(err != nil || len(body) != 0 || r.Method != http.MethodGet || r.URL.String() != "https://mail.example.test/api/internal/fugue/mail/sample" || r.Header.Get("Authorization") != "Bearer "+token), "unexpected standby provider request")
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"appId":"sample","tenantId":"tenant","projectId":"project","hostname":"sample.apps.example.test","generation":%d,"state":"active"}`, generation)))}, nil
 		})
 		if _, err := p.ObserveBinding(context.Background(), binding); (err != nil) != (generation != binding.Generation) {
 			t.Fatalf("generation %d: %v", generation, err)
@@ -47,10 +43,7 @@ func (f providerConfigFixture) GetMailPlatformConfig() (model.MailPlatformConfig
 func (f providerConfigFixture) GetApp(string) (model.App, error) { return f.app, nil }
 
 func TestProviderReadinessRejectsMismatchedSuffixAndCredentials(t *testing.T) {
-	app := model.App{
-		Route: &model.AppRoute{Hostname: "mail.example.test", PublicURL: "https://mail.example.test"},
-		Spec:  model.AppSpec{Env: map[string]string{"FUGUE_MAIL_APP_BASE_DOMAIN": "apps.example.test", "FUGUE_MAIL_SERVICE_TOKEN": strings.Repeat("t", 32)}},
-	}
+	app := model.App{Route: &model.AppRoute{Hostname: "mail.example.test", PublicURL: "https://mail.example.test"}, Spec: model.AppSpec{Env: map[string]string{"FUGUE_MAIL_APP_BASE_DOMAIN": "apps.example.test", "FUGUE_MAIL_SERVICE_TOKEN": strings.Repeat("t", 32)}}}
 	p := NewProvider(providerConfigFixture{app})
 	testkit.NoErr(t, p.CheckReconciliationConfig(" APPS.EXAMPLE.TEST. "))
 	testkit.Require(t, p.CheckReconciliationConfig("other.example.test") != nil, "wrong application suffix admitted")

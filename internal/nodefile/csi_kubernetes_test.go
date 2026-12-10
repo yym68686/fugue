@@ -25,13 +25,7 @@ func TestKubernetesCSISourceRequestsOnlyCurrentEnrolledObjects(t *testing.T) {
 	attachment := csiAttachmentName(VolumeAdmission{Target: e.Target, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle})
 	for _, scenario := range []string{"success", "stale enrollment", "unavailable attachment"} {
 		t.Run(scenario, func(t *testing.T) {
-			paths := map[string]string{
-				"/api/v1/namespaces/ns/pods/pod":                          `{"apiVersion":"v1","kind":"Pod"}`,
-				"/api/v1/namespaces/ns/persistentvolumeclaims/claim":      `{"apiVersion":"v1","kind":"PersistentVolumeClaim"}`,
-				"/api/v1/persistentvolumes/volume":                        `{"apiVersion":"v1","kind":"PersistentVolume"}`,
-				"/apis/storage.k8s.io/v1/csidrivers/" + e.CSIDriver:       `{"apiVersion":"storage.k8s.io/v1","kind":"CSIDriver"}`,
-				"/apis/storage.k8s.io/v1/volumeattachments/" + attachment: `{"apiVersion":"storage.k8s.io/v1","kind":"VolumeAttachment"}`,
-			}
+			paths := map[string]string{"/api/v1/namespaces/ns/pods/pod": `{"apiVersion":"v1","kind":"Pod"}`, "/api/v1/namespaces/ns/persistentvolumeclaims/claim": `{"apiVersion":"v1","kind":"PersistentVolumeClaim"}`, "/api/v1/persistentvolumes/volume": `{"apiVersion":"v1","kind":"PersistentVolume"}`, "/apis/storage.k8s.io/v1/csidrivers/" + e.CSIDriver: `{"apiVersion":"storage.k8s.io/v1","kind":"CSIDriver"}`, "/apis/storage.k8s.io/v1/volumeattachments/" + attachment: `{"apiVersion":"storage.k8s.io/v1","kind":"VolumeAttachment"}`}
 			var lock sync.Mutex
 			calls := make(map[string]int)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,8 +66,7 @@ func TestKubernetesCSISourceRequestsOnlyCurrentEnrolledObjects(t *testing.T) {
 			lock.Lock()
 			defer lock.Unlock()
 			if scenario == "success" {
-				testkit.Requiref(t, !(err != nil || observation.Pod == nil || observation.Claim == nil || observation.Volume == nil ||
-					observation.Driver == nil || observation.Attachment == nil || len(calls) != len(paths)), "missing expected evidence: %v, calls: %v", err, calls)
+				testkit.Requiref(t, !(err != nil || observation.Pod == nil || observation.Claim == nil || observation.Volume == nil || observation.Driver == nil || observation.Attachment == nil || len(calls) != len(paths)), "missing expected evidence: %v, calls: %v", err, calls)
 				for name, n := range calls {
 					testkit.Checkf(t, n == 1, "%s queried %d times", name, n)
 				}

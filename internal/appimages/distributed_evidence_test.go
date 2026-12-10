@@ -20,11 +20,7 @@ func TestDistributedEvidenceIndexesOnlyAuthorizedApps(t *testing.T) {
 	manifestTime := now.Add(-3 * time.Minute)
 	evidence := BuildDistributedEvidence(map[string]struct{}{"own": {}},
 		[]model.Image{{AppID: "own", ImageRef: ref, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable}},
-		[]model.ImageLocation{
-			{AppID: "own", ImageRef: ref, Digest: digest, Status: model.ImageLocationStatusPresent, LastSeenAt: &fresh},
-			{AppID: "own", ImageRef: ref, Digest: digest, Status: model.ImageLocationStatusPresent, LastSeenAt: &stale},
-			{AppID: "foreign", ImageRef: foreignRef, Digest: digest, Status: model.ImageLocationStatusPresent, LastSeenAt: &foreignFresh},
-		},
+		[]model.ImageLocation{{AppID: "own", ImageRef: ref, Digest: digest, Status: model.ImageLocationStatusPresent, LastSeenAt: &fresh}, {AppID: "own", ImageRef: ref, Digest: digest, Status: model.ImageLocationStatusPresent, LastSeenAt: &stale}, {AppID: "foreign", ImageRef: foreignRef, Digest: digest, Status: model.ImageLocationStatusPresent, LastSeenAt: &foreignFresh}},
 		[]model.ImageCacheManifest{{ImageRef: ref, Digest: digest, GraphStatus: "complete", LastSeenAt: manifestTime, ManifestSizeBytes: 10, TotalBlobBytes: 100}},
 		now.Add(-10*time.Minute),
 	)
@@ -35,18 +31,14 @@ func TestDistributedEvidenceIndexesOnlyAuthorizedApps(t *testing.T) {
 		t.Fatalf("foreign location affected scoped timestamp: %s", got)
 	}
 	measurement := evidence.Measure("own", Candidate{ImageRef: ref, Current: true})
-	testkit.Requiref(t, !(!measurement.Available || !measurement.HasSize || measurement.SizeBytes != 110 ||
-		measurement.Digest != digest || measurement.Status != ProjectImageUsageMeasurementComplete), "authorized measurement: %+v", measurement)
+	testkit.Requiref(t, !(!measurement.Available || !measurement.HasSize || measurement.SizeBytes != 110 || measurement.Digest != digest || measurement.Status != ProjectImageUsageMeasurementComplete), "authorized measurement: %+v", measurement)
 	measurement = evidence.Measure("foreign", Candidate{ImageRef: foreignRef})
 	testkit.Requiref(t, !(measurement.Available || measurement.HadFreshEvidence || measurement.HasSize), "foreign app evidence was retained: %+v", measurement)
 }
 
 func TestMergeProjectImageMeasurementReasonsIsStableAndUnique(t *testing.T) {
 	t.Parallel()
-	got := MergeMeasurementReasons(
-		[]string{ProjectImageUsageReasonSizeConflict, ProjectImageUsageReasonDigestConflict},
-		[]string{ProjectImageUsageReasonStaleInventory, ProjectImageUsageReasonSizeConflict, ""},
-	)
+	got := MergeMeasurementReasons([]string{ProjectImageUsageReasonSizeConflict, ProjectImageUsageReasonDigestConflict}, []string{ProjectImageUsageReasonStaleInventory, ProjectImageUsageReasonSizeConflict, ""})
 	want := []string{ProjectImageUsageReasonDigestConflict, ProjectImageUsageReasonSizeConflict, ProjectImageUsageReasonStaleInventory}
 	testkit.Requiref(t, reflect.DeepEqual(got, want), "measurement reasons = %#v, want stable unique order %#v", got, want)
 }
@@ -66,10 +58,8 @@ func TestDistributedImageCandidateMeasurementReportsKnownDigestLocationConflict(
 		manifestsByKey[key] = append(manifestsByKey[key], manifest)
 	}
 	evidence := DistributedEvidence{
-		imagesByAppID: map[string][]model.Image{appID: {{AppID: appID, ImageRef: imageRef, CanonicalDigest: canonicalDigest, LifecycleState: model.ImageLifecycleAvailable}}},
-		locationsByAppID: map[string][]model.ImageLocation{
-			appID: {{AppID: appID, ImageRef: imageRef, Digest: canonicalDigest, Status: model.ImageLocationStatusPresent}, {AppID: appID, ImageRef: imageRef, Digest: conflictingDigest, Status: model.ImageLocationStatusPresent}},
-		},
+		imagesByAppID:         map[string][]model.Image{appID: {{AppID: appID, ImageRef: imageRef, CanonicalDigest: canonicalDigest, LifecycleState: model.ImageLifecycleAvailable}}},
+		locationsByAppID:      map[string][]model.ImageLocation{appID: {{AppID: appID, ImageRef: imageRef, Digest: canonicalDigest, Status: model.ImageLocationStatusPresent}, {AppID: appID, ImageRef: imageRef, Digest: conflictingDigest, Status: model.ImageLocationStatusPresent}}},
 		staleLocationsByAppID: map[string][]model.ImageLocation{},
 		manifestsByKey:        manifestsByKey,
 		staleManifestsByKey:   map[string][]model.ImageCacheManifest{},
@@ -90,23 +80,14 @@ func TestDistributedImageCandidateMeasurementIgnoresMismatchedRuntimeGeneration(
 		sourceDigest  = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		runtimeDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	)
-	manifests := []model.ImageCacheManifest{
-		{Repo: "fugue-apps/example", Target: "build-source", Digest: sourceDigest, ManifestSizeBytes: 10, TotalBlobBytes: 100, Present: true},
-		{Repo: "fugue-apps/example", Target: "build-other", Digest: runtimeDigest, ManifestSizeBytes: 20, TotalBlobBytes: 200, Present: true},
-	}
+	manifests := []model.ImageCacheManifest{{Repo: "fugue-apps/example", Target: "build-source", Digest: sourceDigest, ManifestSizeBytes: 10, TotalBlobBytes: 100, Present: true}, {Repo: "fugue-apps/example", Target: "build-other", Digest: runtimeDigest, ManifestSizeBytes: 20, TotalBlobBytes: 200, Present: true}}
 	manifestsByKey := map[string][]model.ImageCacheManifest{}
 	for _, manifest := range manifests {
 		for _, key := range distributedImageManifestKeys(manifest) {
 			manifestsByKey[key] = append(manifestsByKey[key], manifest)
 		}
 	}
-	evidence := DistributedEvidence{
-		imagesByAppID:         map[string][]model.Image{},
-		locationsByAppID:      map[string][]model.ImageLocation{},
-		staleLocationsByAppID: map[string][]model.ImageLocation{},
-		manifestsByKey:        manifestsByKey,
-		staleManifestsByKey:   map[string][]model.ImageCacheManifest{},
-	}
+	evidence := DistributedEvidence{imagesByAppID: map[string][]model.Image{}, locationsByAppID: map[string][]model.ImageLocation{}, staleLocationsByAppID: map[string][]model.ImageLocation{}, manifestsByKey: manifestsByKey, staleManifestsByKey: map[string][]model.ImageCacheManifest{}}
 	candidate := Candidate{ImageRef: imageRef, RuntimeImageRef: runtimeRef, Current: true}
 	measurement := distributedImageCandidateMeasurementFor(model.App{ID: appID}, candidate, evidence)
 	testkit.Requiref(t, !(measurement.digest != sourceDigest || measurement.sizeBytes != 110 || !measurement.hasSize || !measurement.complete), "expected only the source generation's complete measurement, got %#v", measurement)

@@ -48,14 +48,7 @@ func TestAuthorizationScopeAndMetrics(t *testing.T) {
 	observations.RecordNodeLookup(200)
 	var metrics bytes.Buffer
 	observations.WritePrometheus(&metrics)
-	for _, want := range []string{
-		`fugue_edge_authentications_total{method="scoped"} 1.000000`,
-		`fugue_edge_authentications_total{method="legacy"} 1.000000`,
-		`fugue_edge_authentications_total{method="denied"} 2.000000`,
-		`fugue_node_updater_edge_identity_lookup_total{outcome="matched"} 1.000000`,
-		`fugue_node_updater_edge_identity_lookup_total{outcome="missing"} 1.000000`,
-		`fugue_node_updater_edge_identity_lookup_total{outcome="error"} 1.000000`,
-	} {
+	for _, want := range []string{`fugue_edge_authentications_total{method="scoped"} 1.000000`, `fugue_edge_authentications_total{method="legacy"} 1.000000`, `fugue_edge_authentications_total{method="denied"} 2.000000`, `fugue_node_updater_edge_identity_lookup_total{outcome="matched"} 1.000000`, `fugue_node_updater_edge_identity_lookup_total{outcome="missing"} 1.000000`, `fugue_node_updater_edge_identity_lookup_total{outcome="error"} 1.000000`} {
 		testkit.Checkf(t, strings.Contains(metrics.String(), want), "missing metric %q in %s", want, metrics.String())
 	}
 	testkit.Requiref(t, !(strings.Count(metrics.String(), "{method=") != 3 || strings.Count(metrics.String(), "{outcome=") != 3), "unexpected metric series in %s", metrics.String())

@@ -15,12 +15,7 @@ import (
 )
 
 func TestProjectHostRouteCLIPlanAndApplyWait(t *testing.T) {
-	plan := model.ProjectHostRoutePlan{
-		ProjectID: "project_123", PlanID: "plan-id",
-		Edit:   model.ProjectHostRouteEdit{Hostname: "customer.example.net", Paths: map[string]string{"/": "web", "/api": "api"}},
-		Before: map[string]string{"/": "api"}, After: map[string]string{"/": "web", "/api": "api"},
-		HostnameOwnerAppID: "api", State: "planned",
-	}
+	plan := model.ProjectHostRoutePlan{ProjectID: "project_123", PlanID: "plan-id", Edit: model.ProjectHostRouteEdit{Hostname: "customer.example.net", Paths: map[string]string{"/": "web", "/api": "api"}}, Before: map[string]string{"/": "api"}, After: map[string]string{"/": "web", "/api": "api"}, HostnameOwnerAppID: "api", State: "planned"}
 	var operations []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

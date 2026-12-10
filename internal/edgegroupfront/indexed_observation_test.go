@@ -77,9 +77,7 @@ func TestIndexedFrontObservationRejectsUntrustedOrAmbiguousIdentity(t *testing.T
 				t.Fatal("untrusted or ambiguous identity reached kernel sampling")
 				return tcpdiag.Snapshot{}
 			})
-			if writer.Code != http.StatusBadRequest && writer.Code != http.StatusNotFound {
-				t.Fatal(writer.Code, writer.Body.String())
-			}
+			testkit.Require(t, !(writer.Code != http.StatusBadRequest && writer.Code != http.StatusNotFound), writer.Code, writer.Body.String())
 		})
 	}
 }
@@ -109,9 +107,7 @@ func TestIndexedFrontObservationBoundedQueriesAndRate(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusTooManyRequests} {
 		writer := httptest.NewRecorder()
 		service.handleTCPConnections(writer, indexedObservationRequest(query))
-		if writer.Code != status {
-			t.Fatal(writer.Code, writer.Body.String())
-		}
+		testkit.Require(t, writer.Code == status, writer.Code, writer.Body.String())
 	}
 	service.networkLast = time.Time{}
 	service.mu.Lock()
@@ -154,18 +150,12 @@ func TestIndexedFrontObservationLifecycleAndEstablishedState(t *testing.T) {
 			if strings.Contains(scenario, "during_sample") {
 				want = http.StatusNotFound
 			}
-			if reads != 1 || writer.Code != want {
-				t.Fatal(reads, writer.Code, writer.Body.String())
-			}
+			testkit.Require(t, !(reads != 1 || writer.Code != want), reads, writer.Code, writer.Body.String())
 			if writer.Code == http.StatusOK {
 				var result frontnetwork.Response
-				if json.Unmarshal(writer.Body.Bytes(), &result) != nil {
-					t.Fatal(writer.Body.String())
-				}
+				testkit.Require(t, json.Unmarshal(writer.Body.Bytes(), &result) == nil, writer.Body.String())
 				testkit.Require(t, !(scenario == "unavailable" && (result.Sample.TCPInfoAvailable || result.Sample.RTTMS != nil)), "fabricated TCP_INFO")
-				if scenario == "established" && (result.Sample.RTTMS == nil || *result.Sample.RTTMS != 15) {
-					t.Fatal(result.Sample)
-				}
+				testkit.Require(t, !(scenario == "established" && (result.Sample.RTTMS == nil || *result.Sample.RTTMS != 15)), result.Sample)
 			}
 			for id := range service.active {
 				service.finishTCPConnection(id)
@@ -191,9 +181,7 @@ func TestIndexedFrontObservationIPv6AndDuplicateCleanup(t *testing.T) {
 	service.networkLast = time.Time{}
 	writer = httptest.NewRecorder()
 	service.handleTCPConnections(writer, indexedObservationRequest(query))
-	if writer.Code != http.StatusOK {
-		t.Fatal(writer.Code, writer.Body.String())
-	}
+	testkit.Require(t, writer.Code == http.StatusOK, writer.Code, writer.Body.String())
 	service.finishTCPConnection(one)
 	testkit.Require(t, len(service.connectionIndex) == 0, "duplicate key not removed")
 }
@@ -261,8 +249,6 @@ func TestIndexedFrontObservationUnaffectedByUnrelatedConnections(t *testing.T) {
 	writer := httptest.NewRecorder()
 	service.handleTCPConnections(writer, indexedObservationRequest(query))
 	var result frontnetwork.Response
-	if writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &result) != nil || result.Schema != query.Schema || result.Nonce != query.Nonce || result.EdgeID != query.EdgeID || result.GroupID != query.GroupID || result.Sample.Slot != query.Slot || result.Sample.ConnectionID == "" {
-		t.Fatalf("exact observation must not depend on unrelated inventory size: status=%d bytes=%d schema=%q", writer.Code, writer.Body.Len(), result.Schema)
-	}
+	testkit.Requiref(t, !(writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &result) != nil || result.Schema != query.Schema || result.Nonce != query.Nonce || result.EdgeID != query.EdgeID || result.GroupID != query.GroupID || result.Sample.Slot != query.Slot || result.Sample.ConnectionID == ""), "exact observation must not depend on unrelated inventory size: status=%d bytes=%d schema=%q", writer.Code, writer.Body.Len(), result.Schema)
 	testkit.Require(t, !(writer.Body.Len() > 4096 || strings.Contains(writer.Body.String(), query.RemoteAddr) || strings.Contains(writer.Body.String(), "10.0.0.5")), "unbounded or raw peer inventory returned")
 }

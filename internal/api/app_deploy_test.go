@@ -10,14 +10,7 @@ import (
 
 func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 	t.Parallel()
-	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Env:       map[string]string{"OPENAI_API_KEY": "sk-demo", "LOG_LEVEL": "debug"},
-		Files:     []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}},
-	})
+	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"OPENAI_API_KEY": "sk-demo", "LOG_LEVEL": "debug"}, Files: []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}}})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{"workspace": map[string]any{"mount_path": "/workspace"}})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
@@ -28,16 +21,12 @@ func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 1, "expected 1 queued operation, got %d", len(ops))
 	testkit.Require(t, ops[0].DesiredSpec != nil, "expected desired spec on deploy operation")
-	if ops[0].DesiredSpec.Workspace == nil || ops[0].DesiredSpec.Workspace.MountPath != "/workspace" {
-		t.Fatalf("expected workspace mount path /workspace, got %+v", ops[0].DesiredSpec.Workspace)
-	}
+	testkit.Requiref(t, !(ops[0].DesiredSpec.Workspace == nil || ops[0].DesiredSpec.Workspace.MountPath != "/workspace"), "expected workspace mount path /workspace, got %+v", ops[0].DesiredSpec.Workspace)
 	if got := ops[0].DesiredSpec.Env["OPENAI_API_KEY"]; got != "sk-demo" {
 		t.Fatalf("expected env to be preserved, got %q", got)
 	}
 	testkit.Equal(t, ops[0].DesiredSpec.Image, "ghcr.io/example/demo:latest", "expected image to be preserved, got")
-	if len(ops[0].DesiredSpec.Files) != 1 {
-		t.Fatalf("expected 1 desired file, got %d", len(ops[0].DesiredSpec.Files))
-	}
+	testkit.Requiref(t, len(ops[0].DesiredSpec.Files) == 1, "expected 1 desired file, got %d", len(ops[0].DesiredSpec.Files))
 	testkit.Equal(t, ops[0].DesiredSpec.Files[0].Content, "providers: []", "expected secret file content to be preserved in desired spec, got")
 }
 
@@ -54,9 +43,7 @@ func TestDeployAppWorkspacePatchRecoversFailedImportedAppDesiredState(t *testing
 	if got := response.Operation.DesiredSpec.Image; got != recoveredImage {
 		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
 	}
-	if response.Operation.DesiredSpec.Workspace == nil || response.Operation.DesiredSpec.Workspace.MountPath != "/workspace" {
-		t.Fatalf("expected workspace mount path /workspace, got %+v", response.Operation.DesiredSpec.Workspace)
-	}
+	testkit.Requiref(t, !(response.Operation.DesiredSpec.Workspace == nil || response.Operation.DesiredSpec.Workspace.MountPath != "/workspace"), "expected workspace mount path /workspace, got %+v", response.Operation.DesiredSpec.Workspace)
 	testkit.Require(t, response.Operation.DesiredSource != nil, "expected desired source on deploy response")
 	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
 		t.Fatalf("expected resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)

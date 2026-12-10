@@ -297,21 +297,11 @@ func TestPostgresPlacementRollbackSettlesJoinBeforeReportingSuccess(t *testing.T
 			patch, err := managedPostgresPlacementOperationPatch(cluster, desired)
 			mustNoErr(t, err)
 			err = s.applyGuardedPostgresPlacement(ctx, c, op, ns, f.cluster, cloneKubeMap(cluster), desired, patch)
-			want := map[string][]string{
-				"safe":                {"cluster", "pause job", "retain claim", "cluster", "delete job", "cluster"},
-				"journal replay":      {"retain claim", "cluster", "delete job", "cluster"},
-				"job already removed": {"cluster", "cluster"},
-				"unallocated":         {"cluster"},
-				"replaced job":        {"cluster", "pause job"},
-				"other job":           {"cluster", "pause job"},
-			}[scenario]
+			want := map[string][]string{"safe": {"cluster", "pause job", "retain claim", "cluster", "delete job", "cluster"}, "journal replay": {"retain claim", "cluster", "delete job", "cluster"}, "job already removed": {"cluster", "cluster"}, "unallocated": {"cluster"}, "replaced job": {"cluster", "pause job"}, "other job": {"cluster", "pause job"}}[scenario]
 			success := scenario == "safe" || scenario == "journal replay" || scenario == "job already removed" || scenario == "unallocated"
 			testkit.Requiref(t, !((err == nil) != success || !reflect.DeepEqual(want, actions)), "rollback outcome mismatch: got actions %v err=%v, want %v (success=%v)", actions, err, want, success)
-			if f.claim != nil && !reflect.DeepEqual(f.claim["spec"], before["spec"]) && scenario != "bound" {
-				t.Fatalf("claim storage config changed: %+v", f.claim)
-			}
-			testkit.Requiref(t, !(success && (pgretire.Object(cluster["spec"])["instances"] != float64(1) ||
-				pgretire.Object(pgretire.Meta(cluster)["annotations"])[postgresStageWitnessAnnotation] != nil || f.job != nil)), "roll back returned before topology, stage marker and job settled: %+v", cluster)
+			testkit.Requiref(t, !(f.claim != nil && !reflect.DeepEqual(f.claim["spec"], before["spec"]) && scenario != "bound"), "claim storage config changed: %+v", f.claim)
+			testkit.Requiref(t, !(success && (pgretire.Object(cluster["spec"])["instances"] != float64(1) || pgretire.Object(pgretire.Meta(cluster)["annotations"])[postgresStageWitnessAnnotation] != nil || f.job != nil)), "roll back returned before topology, stage marker and job settled: %+v", cluster)
 		})
 	}
 }

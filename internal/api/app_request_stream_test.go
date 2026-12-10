@@ -45,14 +45,7 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 			return backendTransport.RoundTrip(cloned)
 		}),
 	}
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/request-stream", apiKey, map[string]any{
-		"method":          "GET",
-		"path":            "/events",
-		"accepts":         []string{"*/*", "text/event-stream"},
-		"timeout_ms":      500,
-		"max_chunks":      3,
-		"max_chunk_bytes": 256,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/request-stream", apiKey, map[string]any{"method": "GET", "path": "/events", "accepts": []string{"*/*", "text/event-stream"}, "timeout_ms": 500, "max_chunks": 3, "max_chunk_bytes": 256})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		Probes []model.HTTPStreamProbe `json:"probes"`

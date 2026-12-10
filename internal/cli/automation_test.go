@@ -181,62 +181,31 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	createOutput, err := runAutomationCommand(
-		server.URL,
-		"--json",
-		"automation", "create", app.Name,
-		"--name", "API unavailable recovery",
-		"--description", "observe repeated upstream failures",
-		"--mode", "shadow",
-		"--window", "3m",
-		"--status-code", "504,502,502",
-		"--require-evidence", "operator_context",
-		"--reason", "repeated upstream unavailability",
-		"--metadata", "team=platform",
-	)
+	createOutput, err := runAutomationCommand(server.URL, "--json", "automation", "create", app.Name, "--name", "API unavailable recovery", "--description", "observe repeated upstream failures", "--mode", "shadow", "--window", "3m", "--status-code", "504,502,502", "--require-evidence", "operator_context", "--reason", "repeated upstream unavailability", "--metadata", "team=platform")
 	mustNoErr(t, err)
 	var created model.AutomationPolicyResponse
 	mustNoErr(t, json.Unmarshal([]byte(createOutput), &created))
-	testkit.Requiref(t, !(created.Policy.ID != "automation_policy_123" ||
-		created.Policy.Generation != 1 ||
-		created.Policy.Rules[0].Safety.ActionContractID != "app.restart"), "unexpected created policy: %+v", created.Policy)
+	testkit.Requiref(t, !(created.Policy.ID != "automation_policy_123" || created.Policy.Generation != 1 || created.Policy.Rules[0].Safety.ActionContractID != "app.restart"), "unexpected created policy: %+v", created.Policy)
 	listOutput, err := runAutomationCommand(server.URL, "automation", "ls")
 	mustNoErr(t, err)
-	testkit.Requiref(t, !(!strings.Contains(listOutput, "automation_policy_123") ||
-		!strings.Contains(listOutput, "restart_app")), "unexpected list output %q", listOutput)
+	testkit.Requiref(t, !(!strings.Contains(listOutput, "automation_policy_123") || !strings.Contains(listOutput, "restart_app")), "unexpected list output %q", listOutput)
 	showOutput, err := runAutomationCommand(server.URL, "automation", "show", "automation_policy_123")
 	mustNoErr(t, err)
 	for _, want := range []string{"request_metric=http_status", "request_window=3m", "request_status_codes=502,504", "action_contract=app.restart"} {
 		testkit.Requiref(t, strings.Contains(showOutput, want), "show output missing %q: %q", want, showOutput)
 	}
-	updateOutput, err := runAutomationCommand(
-		server.URL,
-		"--json",
-		"automation", "update", "automation_policy_123",
-		"--generation", "1",
-		"--mode", "disabled",
-		"--window", "4m",
-		"--status-code", "503,500,503",
-		"--reason", "operator reviewed",
-		"--metadata", "owner=sre",
-	)
+	updateOutput, err := runAutomationCommand(server.URL, "--json", "automation", "update", "automation_policy_123", "--generation", "1", "--mode", "disabled", "--window", "4m", "--status-code", "503,500,503", "--reason", "operator reviewed", "--metadata", "owner=sre")
 	mustNoErr(t, err)
 	var updated model.AutomationPolicyResponse
 	mustNoErr(t, json.Unmarshal([]byte(updateOutput), &updated))
 	testkit.Requiref(t, !(updated.Policy.Generation != 2 || updated.Policy.Mode != model.GatePolicyModeDisabled), "unexpected updated policy: %+v", updated.Policy)
-	_, err = runAutomationCommand(
-		server.URL,
-		"automation", "update", "automation_policy_123",
-		"--generation", "1",
-		"--name", "stale update",
-	)
+	_, err = runAutomationCommand(server.URL, "automation", "update", "automation_policy_123", "--generation", "1", "--name", "stale update")
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "generation conflict")), "expected stale CAS conflict, got %v", err)
 	state.Lock()
 	testkit.Requiref(t, state.putCount == 2, "stale update was retried: put_count=%d", state.putCount)
 	state.Unlock()
 	deleteOutput := testkit.Must(runAutomationCommand(server.URL, "automation", "delete", "automation_policy_123", "--generation", "2"))(t)
-	testkit.Requiref(t, !(!strings.Contains(deleteOutput, "deleted=true") ||
-		!strings.Contains(deleteOutput, "generation=2")), "unexpected delete output %q", deleteOutput)
+	testkit.Requiref(t, !(!strings.Contains(deleteOutput, "deleted=true") || !strings.Contains(deleteOutput, "generation=2")), "unexpected delete output %q", deleteOutput)
 }
 
 func TestAutomationCommandsRejectUnsafeOrAmbiguousMutations(t *testing.T) {
@@ -275,17 +244,7 @@ func TestAutomationCommandsRejectUnsafeOrAmbiguousMutations(t *testing.T) {
 
 func TestAutomationMultiRuleUpdateRequiresExplicitRule(t *testing.T) {
 	t.Parallel()
-	policy := automationCLITestPolicy(
-		time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC),
-		model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123"},
-		model.CreateAutomationPolicyRequest{
-			Name:  "recovery",
-			Kind:  model.AutomationPolicyKindAppRecovery,
-			Scope: model.AutomationScope{Type: model.AutomationScopeApp, ID: "app_123"},
-			Mode:  model.GatePolicyModeDisabled,
-			Rules: []model.AutomationRuleInput{automationCLIRuleInput("gateway"), automationCLIRuleInput("worker")},
-		},
-	)
+	policy := automationCLITestPolicy(time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC), model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123"}, model.CreateAutomationPolicyRequest{Name: "recovery", Kind: model.AutomationPolicyKindAppRecovery, Scope: model.AutomationScope{Type: model.AutomationScopeApp, ID: "app_123"}, Mode: model.GatePolicyModeDisabled, Rules: []model.AutomationRuleInput{automationCLIRuleInput("gateway"), automationCLIRuleInput("worker")}})
 	rules := testkit.Must(automationRuleInputsFromPolicy(policy))(t)
 	if _, err := selectAutomationRule(rules, ""); err == nil ||
 		!strings.Contains(err.Error(), "--rule-id is required") {
@@ -298,10 +257,7 @@ func TestAutomationMultiRuleUpdateRequiresExplicitRule(t *testing.T) {
 func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
 	t.Parallel()
 	output := testkit.Must(runAutomationCommand("", "automation", "--help"))(t)
-	for _, want := range []string{
-		`fugue automation create my-app --name "API unavailable recovery"`,
-		"fugue automation update automation_policy_123 --generation 1 --mode shadow",
-	} {
+	for _, want := range []string{`fugue automation create my-app --name "API unavailable recovery"`, "fugue automation update automation_policy_123 --generation 1 --mode shadow"} {
 		testkit.Requiref(t, strings.Contains(output, want), "help output missing %q: %q", want, output)
 	}
 	deleteHelp := testkit.Must(runAutomationCommand("", "automation", "delete", "--help"))(t)
@@ -320,62 +276,16 @@ func automationCLITestPolicy(
 		rules = append(rules, model.AutomationRule{
 			ID:          input.ID,
 			Description: input.Description,
-			Trigger: model.AutomationTrigger{
-				Type:                  input.Trigger.Type,
-				Source:                input.Trigger.Source,
-				InvariantID:           "app.request_unavailability",
-				RequestMetric:         input.Trigger.RequestMetric,
-				RequiredEvidence:      requiredEvidence,
-				MinimumSamples:        input.Trigger.MinimumSamples,
-				MinimumFailureDomains: input.Trigger.MinimumFailureDomains,
-			},
-			Action: model.AutomationAction{Type: input.Action.Type, Parameters: cloneStringMap(input.Action.Parameters)},
-			Safety: model.AutomationSafetyPolicy{
-				ActionContractID:       "app.restart",
-				GatePolicyID:           "automation.app-restart",
-				TTL:                    "5m",
-				RecoveryCondition:      "app readiness and request outcomes recover",
-				RollbackAction:         "restore desired app revision",
-				RequiresRollbackTarget: true,
-				RequiresAudit:          true,
-				RequiresWAL:            true,
-				RequiresIdempotencyKey: true,
-				RequiresFencingToken:   true,
-			},
+			Trigger:     model.AutomationTrigger{Type: input.Trigger.Type, Source: input.Trigger.Source, InvariantID: "app.request_unavailability", RequestMetric: input.Trigger.RequestMetric, RequiredEvidence: requiredEvidence, MinimumSamples: input.Trigger.MinimumSamples, MinimumFailureDomains: input.Trigger.MinimumFailureDomains},
+			Action:      model.AutomationAction{Type: input.Action.Type, Parameters: cloneStringMap(input.Action.Parameters)},
+			Safety:      model.AutomationSafetyPolicy{ActionContractID: "app.restart", GatePolicyID: "automation.app-restart", TTL: "5m", RecoveryCondition: "app readiness and request outcomes recover", RollbackAction: "restore desired app revision", RequiresRollbackTarget: true, RequiresAudit: true, RequiresWAL: true, RequiresIdempotencyKey: true, RequiresFencingToken: true},
 		})
 	}
-	return model.AutomationPolicy{
-		ID:          "automation_policy_123",
-		TenantID:    app.TenantID,
-		ProjectID:   app.ProjectID,
-		Name:        request.Name,
-		Description: request.Description,
-		Kind:        model.AutomationPolicyKindAppRecovery,
-		OwnerType:   model.AutomationOwnerUser,
-		Scope:       request.Scope,
-		Mode:        request.Mode,
-		Priority:    request.Priority,
-		SourceRef:   request.SourceRef,
-		Rules:       rules,
-		Generation:  1,
-		Metadata:    cloneStringMap(request.Metadata),
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
+	return model.AutomationPolicy{ID: "automation_policy_123", TenantID: app.TenantID, ProjectID: app.ProjectID, Name: request.Name, Description: request.Description, Kind: model.AutomationPolicyKindAppRecovery, OwnerType: model.AutomationOwnerUser, Scope: request.Scope, Mode: request.Mode, Priority: request.Priority, SourceRef: request.SourceRef, Rules: rules, Generation: 1, Metadata: cloneStringMap(request.Metadata), CreatedAt: now, UpdatedAt: now}
 }
 
 func automationCLIRuleInput(id string) model.AutomationRuleInput {
-	return model.AutomationRuleInput{
-		ID: id,
-		Trigger: model.AutomationTriggerInput{
-			Type:                  model.AutomationTriggerRequestMetric,
-			Source:                automationRequestOutcomeSource,
-			RequestMetric:         &model.AutomationRequestMetricSelector{Metric: automationHTTPStatusMetric, Window: "2m", StatusCodes: []int{503, 504}},
-			MinimumSamples:        3,
-			MinimumFailureDomains: 1,
-		},
-		Action: model.AutomationActionInput{Type: automationAppRestartActionType},
-	}
+	return model.AutomationRuleInput{ID: id, Trigger: model.AutomationTriggerInput{Type: model.AutomationTriggerRequestMetric, Source: automationRequestOutcomeSource, RequestMetric: &model.AutomationRequestMetricSelector{Metric: automationHTTPStatusMetric, Window: "2m", StatusCodes: []int{503, 504}}, MinimumSamples: 3, MinimumFailureDomains: 1}, Action: model.AutomationActionInput{Type: automationAppRestartActionType}}
 }
 
 func assertAutomationMutationOmitsServerSafety(t *testing.T, raw []byte) {

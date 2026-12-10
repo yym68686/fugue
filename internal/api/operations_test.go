@@ -21,12 +21,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	projectB := mustCreateProject(t, s, tenant.ID, "project-b", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "reader", []string{"app.read"})
 	appA := testkit.Must(s.CreateApp(tenant.ID, projectA.ID, "app-a", "", model.AppSpec{Image: "ghcr.io/example/a", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
-	appB := testkit.Must(s.CreateApp(tenant.ID, projectB.ID, "app-b", "", model.AppSpec{
-		Image:     "ghcr.io/example/b",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "appb", User: "appb", Password: "cross-project-postgres-secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1024}},
-	}))(t)
+	appB := testkit.Must(s.CreateApp(tenant.ID, projectB.ID, "app-b", "", model.AppSpec{Image: "ghcr.io/example/b", Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "appb", User: "appb", Password: "cross-project-postgres-secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1024}}}))(t)
 	testkit.Requiref(t, len(appB.BackingServices) == 1, "expected app B managed postgres, got %+v", appB.BackingServices)
 	zero := 0
 	scaleB := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: appB.ID, DesiredReplicas: &zero}))(t)
@@ -51,14 +46,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	desiredSpec.Postgres = &model.AppPostgresSpec{Database: "app", User: "app", Password: postgresSecret, RuntimeID: "runtime_managed_shared"}
 	desiredSpec.RestartToken = restartSecret
 	desiredSource := &model.AppSource{Type: model.AppSourceTypeGitHubPrivate, RepoURL: "https://embedded-user:embedded-password@example.com/private.git?token=" + repoQuerySecret, RepoAuthToken: repositorySecret}
-	opA := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:            tenant.ID,
-		Type:                model.OperationTypeDeploy,
-		AppID:               appA.ID,
-		DesiredSpec:         &desiredSpec,
-		DesiredSource:       desiredSource,
-		DesiredOriginSource: &model.AppSource{Type: model.AppSourceTypeGitHubPrivate, RepoURL: "https://origin-user:origin-password@origin.example.com/private.git?token=" + originSecret, RepoAuthToken: originSecret},
-	}))(t)
+	opA := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: appA.ID, DesiredSpec: &desiredSpec, DesiredSource: desiredSource, DesiredOriginSource: &model.AppSource{Type: model.AppSourceTypeGitHubPrivate, RepoURL: "https://origin-user:origin-password@origin.example.com/private.git?token=" + originSecret, RepoAuthToken: originSecret}}))(t)
 	specB := appB.Spec
 	postgresB := *serviceB.Spec.Postgres
 	postgresB.Suspended = true
@@ -81,9 +69,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 		for _, secret := range []string{envSecret, fileSecret, mountSecret, postgresSecret, repositorySecret, repoQuerySecret, originSecret, restartSecret, "embedded-user", "embedded-password", "origin-user", "origin-password", "persistent-reset-secret-sentinel"} {
 			testkit.Requiref(t, !strings.Contains(recorder.Body.String(), secret), "operation read %s leaked %q: %s", path, secret, recorder.Body.String())
 		}
-		testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), "public-content") ||
-			!strings.Contains(recorder.Body.String(), "example.com/private.git") ||
-			!strings.Contains(recorder.Body.String(), apiRedactedSecretValue)), "operation read must preserve non-sensitive structure and include redaction markers: %s", recorder.Body.String())
+		testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), "public-content") || !strings.Contains(recorder.Body.String(), "example.com/private.git") || !strings.Contains(recorder.Body.String(), apiRedactedSecretValue)), "operation read must preserve non-sensitive structure and include redaction markers: %s", recorder.Body.String())
 	}
 }
 
@@ -122,12 +108,8 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, getRecorder, &getResponse)
-	if getResponse.Operation.DesiredSpec == nil || len(getResponse.Operation.DesiredSpec.Files) != 1 {
-		t.Fatalf("expected get operation to include desired spec, got %+v", getResponse.Operation)
-	}
-	if getResponse.Operation.DesiredSource == nil || getResponse.Operation.DesiredSource.ImageRef != desiredSource.ImageRef {
-		t.Fatalf("expected get operation to include desired source, got %+v", getResponse.Operation.DesiredSource)
-	}
+	testkit.Requiref(t, !(getResponse.Operation.DesiredSpec == nil || len(getResponse.Operation.DesiredSpec.Files) != 1), "expected get operation to include desired spec, got %+v", getResponse.Operation)
+	testkit.Requiref(t, !(getResponse.Operation.DesiredSource == nil || getResponse.Operation.DesiredSource.ImageRef != desiredSource.ImageRef), "expected get operation to include desired source, got %+v", getResponse.Operation.DesiredSource)
 	testkit.NoErr(t, testkit.Err(s.SetOperationControllerTiming(op.ID, []model.OperationControllerTimingSegment{{Name: "billing_sync", DurationMilliseconds: 1200}, {Name: "post_deploy_cleanup", DurationMilliseconds: 3400}})), "set controller timing")
 	timingRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID, apiKey, nil, http.StatusOK)
 	var timingResponse struct {
@@ -163,7 +145,5 @@ func TestListOperationsAppliesServerSideFilters(t *testing.T) {
 		Operations []model.Operation `json:"operations"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if len(response.Operations) != 1 || response.Operations[0].ID != newer.ID {
-		t.Fatalf("expected newest matching operation %s, got %+v; older=%s", newer.ID, response.Operations, older.ID)
-	}
+	testkit.Requiref(t, !(len(response.Operations) != 1 || response.Operations[0].ID != newer.ID), "expected newest matching operation %s, got %+v; older=%s", newer.ID, response.Operations, older.ID)
 }

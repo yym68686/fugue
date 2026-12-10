@@ -109,18 +109,12 @@ func TestContinuousRepairReassertsStableForwardFromExactPredecessorLKG(t *testin
 	plan, _, rendered, prepared, _, lkg, forward := verifiedMonitorFixture(t)
 	cluster := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{forward}}
 	result := RepairMonitoredForward(context.Background(), cluster, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
-	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "continuous-stable-forward-repaired" ||
-		result.ForwardApplyCount != 1 || cluster.dryRuns != 1 || cluster.applies != 1 || cluster.rollbackDriftChecks != 0), "stable repair result=%+v dryRuns=%d applies=%d emergencyChecks=%d", result, cluster.dryRuns, cluster.applies, cluster.rollbackDriftChecks)
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "continuous-stable-forward-repaired" || result.ForwardApplyCount != 1 || cluster.dryRuns != 1 || cluster.applies != 1 || cluster.rollbackDriftChecks != 0), "stable repair result=%+v dryRuns=%d applies=%d emergencyChecks=%d", result, cluster.dryRuns, cluster.applies, cluster.rollbackDriftChecks)
 }
 
 func TestContinuousRepairReassertsForwardFromAnExactButUnhealthyPredecessorLKG(t *testing.T) {
 	plan, _, rendered, prepared, _, lkg, forward := verifiedMonitorFixture(t)
-	cluster := &fakeCluster{
-		observationErrors: []error{errors.New("forward is not live"), errors.New("LKG route is unhealthy")},
-		degraded:          []Observation{lkg},
-		health:            []Observation{forward},
-		convergedErrors:   []error{errors.New("ordinary convergence must not gate monitor evidence")},
-	}
+	cluster := &fakeCluster{observationErrors: []error{errors.New("forward is not live"), errors.New("LKG route is unhealthy")}, degraded: []Observation{lkg}, health: []Observation{forward}, convergedErrors: []error{errors.New("ordinary convergence must not gate monitor evidence")}}
 	result := RepairMonitoredForward(context.Background(), cluster, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
 	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "continuous-stable-forward-repaired" ||
 		result.ForwardApplyCount != 1 || cluster.applies != 1 || len(cluster.verifiedTargets) != 1 || cluster.verifiedTargets[0] != prepared.LKG ||
@@ -148,8 +142,7 @@ func TestContinuousRepairCompensatesAForwardThatFailsHealth(t *testing.T) {
 	plan, _, rendered, prepared, _, lkg, forward := verifiedMonitorFixture(t)
 	cluster := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{forward, lkg}, healthErrors: []error{errors.New("forward route unavailable"), nil}}
 	result := RepairMonitoredForward(context.Background(), cluster, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
-	testkit.Requiref(t, !(result.Status != "compensated" || result.Reason != "continuous-repair-forward-unhealthy-lkg-restored" ||
-		result.ForwardApplyCount != 1 || result.LKGApplyCount != 1 || cluster.applies != 2), "failed stable repair result=%+v applies=%d", result, cluster.applies)
+	testkit.Requiref(t, !(result.Status != "compensated" || result.Reason != "continuous-repair-forward-unhealthy-lkg-restored" || result.ForwardApplyCount != 1 || result.LKGApplyCount != 1 || cluster.applies != 2), "failed stable repair result=%+v applies=%d", result, cluster.applies)
 }
 
 func TestCurrentAnchorRepairDoesNotUseHistoricalLKG(t *testing.T) {
@@ -170,7 +163,6 @@ func TestCurrentAnchorRepairDoesNotUseHistoricalLKG(t *testing.T) {
 	t.Run("failed current repair does not rewind history", func(t *testing.T) {
 		cluster := &fakeCluster{observationErrors: []error{errors.New("forward drift")}, cas: []Observation{forward}, health: []Observation{forward, lkg}, healthErrors: []error{errors.New("forward route unavailable"), nil}}
 		result := repair(cluster)
-		testkit.Requiref(t, !(result.Status != "recovery-required" || result.Reason != "continuous-repair-forward-unproven" ||
-			result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || cluster.applies != 1), "failed current repair did not preserve its anchor: %+v", result)
+		testkit.Requiref(t, !(result.Status != "recovery-required" || result.Reason != "continuous-repair-forward-unproven" || result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || cluster.applies != 1), "failed current repair did not preserve its anchor: %+v", result)
 	})
 }

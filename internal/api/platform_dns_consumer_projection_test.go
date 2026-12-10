@@ -17,11 +17,7 @@ import (
 
 func TestDNSConsumerMigrationCapturesDeclarationsWithoutHealth(t *testing.T) {
 	now := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	nodes := []model.DNSNode{
-		{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test", PublicIPv4: "8.8.8.8"},
-		{ID: "dns-a-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "second.test", PublicIPv4: "8.8.8.8"},
-		{ID: "dns-b", PhysicalNodeID: "dns-b", EdgeGroupID: "group-b", Zone: "example.test", PublicIPv4: "9.9.9.9"},
-	}
+	nodes := []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test", PublicIPv4: "8.8.8.8"}, {ID: "dns-a-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "second.test", PublicIPv4: "8.8.8.8"}, {ID: "dns-b", PhysicalNodeID: "dns-b", EdgeGroupID: "group-b", Zone: "example.test", PublicIPv4: "9.9.9.9"}}
 	makeDraft := func() platformIntentProjectionResponse {
 		return platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "original"}}
 	}
@@ -66,18 +62,12 @@ func TestDNSConsumerMigrationRejectsConflictingOwnershipAtomically(t *testing.T)
 
 func TestDNSConsumerDeclaredZonesIgnoreHistoricalHeartbeats(t *testing.T) {
 	now := time.Now().UTC()
-	workload := appsv1.DaemonSet{Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dns", Env: []corev1.EnvVar{
-		{Name: "FUGUE_DNS_ZONE", Value: "example.test"}, {Name: "FUGUE_EDGE_GROUP_ID", Value: "group-a"}, {Name: "FUGUE_DNS_EXTRA_ZONES", Value: "static.test"},
-	}}}}}}}
+	workload := appsv1.DaemonSet{Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dns", Env: []corev1.EnvVar{{Name: "FUGUE_DNS_ZONE", Value: "example.test"}, {Name: "FUGUE_EDGE_GROUP_ID", Value: "group-a"}, {Name: "FUGUE_DNS_EXTRA_ZONES", Value: "static.test"}}}}}}}}
 	hosted := []model.HostedZone{{ZoneName: "new.test", Status: model.HostedZoneStatusPendingDelegation}, {ZoneName: "degraded.test", Status: model.HostedZoneStatusDegraded}, {ZoneName: "deleted.test", Status: model.HostedZoneStatusDeleted}, {ZoneName: "suspended.test", Status: model.HostedZoneStatusSuspended}}
 	zones := testkit.Must(dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload}, hosted))(t)
 	want := []string{"degraded.test", "example.test", "new.test", "static.test"}
 	testkit.Requiref(t, reflect.DeepEqual(zones["group-a"], want), "wrong desired zones: %v", zones)
-	nodes := []model.DNSNode{
-		{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test", PublicIPv4: "8.8.8.8", Healthy: false},
-		{ID: "dns-a-old-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "deleted.test", PublicIPv4: "9.9.9.9", Healthy: true},
-		{ID: "dns-a-unknown-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "forgotten.test", PublicIPv4: "9.9.9.9", Healthy: true},
-	}
+	nodes := []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test", PublicIPv4: "8.8.8.8", Healthy: false}, {ID: "dns-a-old-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "deleted.test", PublicIPv4: "9.9.9.9", Healthy: true}, {ID: "dns-a-unknown-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "forgotten.test", PublicIPv4: "9.9.9.9", Healthy: true}}
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Scope: "global"}}
 	mustNoErr(t, projectDNSConsumerDeclarations(&result, nodes, zones, 60, now))
 	testkit.Requiref(t, !(len(result.Intent.DNSConsumers) != 1 || !reflect.DeepEqual(result.Intent.DNSConsumers[0].Zones, want) || result.RuntimeSnapshot.DNSConsumers[0].A[0] != "8.8.8.8"), "history altered desired topology: %+v", result.Intent.DNSConsumers)

@@ -16,11 +16,7 @@ func TestEvaluatePlatformReleaseEvidenceFailsClosedAndIgnoresConnectedApplicatio
 	release := "release-1"
 	activation := model.EdgeActivationState{Phase: model.EdgeActivationPhaseEnforced, RouteAuthority: model.EdgeRouteAuthorityActiveEpoch}
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: "group-de", Slot: model.EdgeSlotB, ReleaseEpoch: release, FenceSequence: 2, MinHealthyInstances: 1}}
-	instances := []model.EdgeNodeInstance{{
-		EdgeID: "edge-de", EdgeGroupID: "group-de", Slot: model.EdgeSlotB, InstanceUID: "pod-b", ReleaseEpoch: release,
-		EffectiveHealthy: true, ConsecutiveHealthy: 2, LastHeartbeatAt: now,
-		Node: model.EdgeNode{Healthy: true, Status: model.EdgeHealthHealthy, TLSStatus: model.EdgeTLSStatusReady, RouteBundleVersion: "bundle-1", CaddyAppliedVersion: "bundle-1"},
-	}}
+	instances := []model.EdgeNodeInstance{{EdgeID: "edge-de", EdgeGroupID: "group-de", Slot: model.EdgeSlotB, InstanceUID: "pod-b", ReleaseEpoch: release, EffectiveHealthy: true, ConsecutiveHealthy: 2, LastHeartbeatAt: now, Node: model.EdgeNode{Healthy: true, Status: model.EdgeHealthHealthy, TLSStatus: model.EdgeTLSStatusReady, RouteBundleVersion: "bundle-1", CaddyAppliedVersion: "bundle-1"}}}
 	metrics := platformReleaseEvidenceMetrics{RequestCount: 10, Application5xxCount: 3, Classes: []string{model.PlatformErrorClassOriginConnectedApp5xx}}
 	passed := evaluatePlatformReleaseEvidence(now, release, activation, instances, epochs, metrics, nil)
 	testkit.Requiref(t, !(passed.Status != "passed" || passed.EvidenceDigest == "" || !strings.HasPrefix(passed.BundleVersion, "edgebundles_") || passed.Groups[0].BundleVersion != "bundle-1"), "connected application 5xx incorrectly blocked platform evidence: %+v", passed)

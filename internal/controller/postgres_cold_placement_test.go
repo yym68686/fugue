@@ -16,9 +16,7 @@ import (
 func TestColdRecoveryPreflightsActualVolumeAndPreservesRetryIntent(t *testing.T) {
 	for _, retained := range []bool{false, true} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet {
-				t.Fatalf("preflight mutated %s", r.URL.Path)
-			}
+			testkit.Requiref(t, r.Method == http.MethodGet, "preflight mutated %s", r.URL.Path)
 			if strings.Contains(r.URL.Path, "/configmaps/") {
 				if !retained {
 					http.NotFound(w, r)

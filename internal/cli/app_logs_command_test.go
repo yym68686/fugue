@@ -107,17 +107,7 @@ func TestRunAppRuntimeLogsFollowHandlesLargeSSELogEvent(t *testing.T) {
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-20T00:00:00Z","updated_at":"2026-04-20T00:00:00Z"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/runtime-logs/stream":
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = fmt.Fprint(w, strings.Join([]string{
-				"event: ready",
-				`data: {"cursor":"c0","stream":"runtime","follow":true,"component":"app","namespace":"tenant-123","selector":"app=demo","container":"app"}`,
-				"",
-				"event: log",
-				fmt.Sprintf(`data: {"cursor":"c1","source":{"stream":"runtime","namespace":"tenant-123","component":"app","pod":"demo-abc","container":"app"},"timestamp":"2026-04-20T00:00:00Z","line":%s}`, strconv.Quote(largeLine)),
-				"",
-				"event: end",
-				`data: {"cursor":"c1","reason":"snapshot_complete"}`,
-				"",
-			}, "\n"))
+			_, _ = fmt.Fprint(w, strings.Join([]string{"event: ready", `data: {"cursor":"c0","stream":"runtime","follow":true,"component":"app","namespace":"tenant-123","selector":"app=demo","container":"app"}`, "", "event: log", fmt.Sprintf(`data: {"cursor":"c1","source":{"stream":"runtime","namespace":"tenant-123","component":"app","pod":"demo-abc","container":"app"},"timestamp":"2026-04-20T00:00:00Z","line":%s}`, strconv.Quote(largeLine)), "", "event: end", `data: {"cursor":"c1","reason":"snapshot_complete"}`, ""}, "\n"))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -148,18 +138,7 @@ func TestRunAppRuntimeLogsFollowReconnectsWithCursor(t *testing.T) {
 				if got := r.Header.Get("Last-Event-ID"); got != "" {
 					t.Errorf("expected first request without Last-Event-ID, got %q", got)
 				}
-				_, _ = fmt.Fprint(w, strings.Join([]string{
-					"retry: 1",
-					"",
-					"id: c0",
-					"event: ready",
-					`data: {"cursor":"c0","stream":"runtime","follow":true,"component":"app","namespace":"tenant-123","selector":"app=demo","container":"app"}`,
-					"",
-					"id: c1",
-					"event: log",
-					`data: {"cursor":"c1","source":{"stream":"runtime","namespace":"tenant-123","component":"app","pod":"demo-abc","container":"app"},"timestamp":"2026-04-20T00:00:00Z","line":"first sample-api line"}`,
-					"",
-				}, "\n"))
+				_, _ = fmt.Fprint(w, strings.Join([]string{"retry: 1", "", "id: c0", "event: ready", `data: {"cursor":"c0","stream":"runtime","follow":true,"component":"app","namespace":"tenant-123","selector":"app=demo","container":"app"}`, "", "id: c1", "event: log", `data: {"cursor":"c1","source":{"stream":"runtime","namespace":"tenant-123","component":"app","pod":"demo-abc","container":"app"},"timestamp":"2026-04-20T00:00:00Z","line":"first sample-api line"}`, ""}, "\n"))
 				if flusher, ok := w.(http.Flusher); ok {
 					flusher.Flush()
 				}
@@ -168,16 +147,7 @@ func TestRunAppRuntimeLogsFollowReconnectsWithCursor(t *testing.T) {
 					t.Errorf("expected resume cursor c1, got %q", got)
 				}
 				sawResume.Store(true)
-				_, _ = fmt.Fprint(w, strings.Join([]string{
-					"id: c2",
-					"event: log",
-					`data: {"cursor":"c2","source":{"stream":"runtime","namespace":"tenant-123","component":"app","pod":"demo-abc","container":"app"},"timestamp":"2026-04-20T00:00:01Z","line":"second sample-api line"}`,
-					"",
-					"id: c2",
-					"event: end",
-					`data: {"cursor":"c2","reason":"snapshot_complete"}`,
-					"",
-				}, "\n"))
+				_, _ = fmt.Fprint(w, strings.Join([]string{"id: c2", "event: log", `data: {"cursor":"c2","source":{"stream":"runtime","namespace":"tenant-123","component":"app","pod":"demo-abc","container":"app"},"timestamp":"2026-04-20T00:00:01Z","line":"second sample-api line"}`, "", "id: c2", "event: end", `data: {"cursor":"c2","reason":"snapshot_complete"}`, ""}, "\n"))
 			default:
 				t.Errorf("unexpected stream request #%d", req)
 			}
@@ -208,14 +178,7 @@ func TestRunAppRuntimeLogsFollowDoesNotBlockOnSlowTextOutput(t *testing.T) {
 				t.Errorf("expected follow=true, got %q", got)
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = fmt.Fprint(w, strings.Join([]string{
-				"event: ready",
-				`data: {"cursor":"c0","stream":"runtime","follow":true,"component":"app","namespace":"tenant-123","selector":"app=demo","container":"app"}`,
-				"",
-				"event: state",
-				`data: {"cursor":"c0","component":"app","namespace":"tenant-123","selector":"app=demo","container":"app","pods":["demo-abc"],"follow":true}`,
-				"",
-			}, "\n")+"\n")
+			_, _ = fmt.Fprint(w, strings.Join([]string{"event: ready", `data: {"cursor":"c0","stream":"runtime","follow":true,"component":"app","namespace":"tenant-123","selector":"app=demo","container":"app"}`, "", "event: state", `data: {"cursor":"c0","component":"app","namespace":"tenant-123","selector":"app=demo","container":"app","pods":["demo-abc"],"follow":true}`, ""}, "\n")+"\n")
 			for i := range logEvents {
 				_, _ = fmt.Fprintf(w, "event: log\n")
 				_, _ = fmt.Fprintf(w, `data: {"cursor":"c%d","source":{"stream":"runtime","namespace":"tenant-123","component":"app","pod":"demo-abc","container":"app"},"timestamp":"2026-04-20T00:00:00Z","line":"sample-api line %d"}`+"\n\n", i+1, i)

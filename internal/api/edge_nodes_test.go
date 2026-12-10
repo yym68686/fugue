@@ -20,26 +20,7 @@ func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 	storeState, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthUnknown})), "create test control identity")
 	heartbeat := httptest.NewRecorder()
-	body := map[string]any{
-		"edge_id":              "edge-us-1",
-		"edge_group_id":        "edge-group-country-us",
-		"slot":                 model.EdgeSlotDirect,
-		"instance_uid":         "test-edge-us-1",
-		"release_epoch":        "test-edge-group-country-us",
-		"region":               "us-east",
-		"country":              "US",
-		"public_ipv4":          "203.0.113.10",
-		"mesh_ip":              "100.64.0.10",
-		"route_bundle_version": "routegen_first",
-		"dns_bundle_version":   "dnsgen_first",
-		"caddy_route_count":    3,
-		"tls_status":           model.EdgeTLSStatusReady,
-		"tls_last_message":     "static platform certificate loaded",
-		"tls_ready_at":         time.Now().UTC(),
-		"status":               model.EdgeHealthHealthy,
-		"healthy":              true,
-		"draining":             false,
-	}
+	body := map[string]any{"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us", "slot": model.EdgeSlotDirect, "instance_uid": "test-edge-us-1", "release_epoch": "test-edge-group-country-us", "region": "us-east", "country": "US", "public_ipv4": "203.0.113.10", "mesh_ip": "100.64.0.10", "route_bundle_version": "routegen_first", "dns_bundle_version": "dnsgen_first", "caddy_route_count": 3, "tls_status": model.EdgeTLSStatusReady, "tls_last_message": "static platform certificate loaded", "tls_ready_at": time.Now().UTC(), "status": model.EdgeHealthHealthy, "healthy": true, "draining": false}
 	payload := testkit.Must(json.Marshal(body))(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -70,10 +51,7 @@ func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 	}
 	mustDecodeJSON(t, list, &listResponse)
 	testkit.Requiref(t, !(len(listResponse.Nodes) != 1 || listResponse.Nodes[0].ID != "edge-us-1" || listResponse.Nodes[0].TokenHash != ""), "unexpected edge node list: %+v", listResponse.Nodes)
-	testkit.Requiref(t, !(len(listResponse.Groups) != 1 ||
-		listResponse.Groups[0].ID != "edge-group-country-us" ||
-		!listResponse.Groups[0].HasHealthyNodes ||
-		listResponse.Groups[0].HealthyNodeCount != 1), "unexpected edge group summary: %+v", listResponse.Groups)
+	testkit.Requiref(t, !(len(listResponse.Groups) != 1 || listResponse.Groups[0].ID != "edge-group-country-us" || !listResponse.Groups[0].HasHealthyNodes || listResponse.Groups[0].HealthyNodeCount != 1), "unexpected edge group summary: %+v", listResponse.Groups)
 	get := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes/edge-us-1", platformAdminKey, nil, http.StatusOK)
 	var getResponse struct {
 		Node  model.EdgeNode  `json:"node"`
@@ -87,12 +65,7 @@ func TestStandbyHeartbeatCannotOverwriteServingLegacyProjection(t *testing.T) {
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-shared", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthUnknown})), "create edge control identity")
 	heartbeat := func(slot, servingHeader, status string, healthy bool, bundle string) *httptest.ResponseRecorder {
-		body := map[string]any{
-			"edge_id": "edge-shared", "edge_group_id": "edge-group-country-us",
-			"slot": slot, "instance_uid": "pod-" + slot, "release_epoch": "release-" + slot,
-			"route_bundle_version": bundle, "caddy_route_count": 2,
-			"tls_status": model.EdgeTLSStatusReady, "status": status, "healthy": healthy, "draining": false,
-		}
+		body := map[string]any{"edge_id": "edge-shared", "edge_group_id": "edge-group-country-us", "slot": slot, "instance_uid": "pod-" + slot, "release_epoch": "release-" + slot, "route_bundle_version": bundle, "caddy_route_count": 2, "tls_status": model.EdgeTLSStatusReady, "status": status, "healthy": healthy, "draining": false}
 		payload := testkit.Must(json.Marshal(body))(t)
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", bytes.NewReader(payload))
@@ -125,23 +98,14 @@ func TestStandbyHeartbeatCannotOverwriteServingLegacyProjection(t *testing.T) {
 func TestEdgeHeartbeatRouteSourceMetricsAreLowCardinality(t *testing.T) {
 	t.Parallel()
 	_, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	for _, body := range []map[string]any{
-		{"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us", "route_bundle_source": "edge-control-group-authority/v1", "status": model.EdgeHealthHealthy, "healthy": true},
-		{"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us", "route_bundle_source": "core-api/v1", "status": model.EdgeHealthHealthy, "healthy": true},
-		{"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us", "status": model.EdgeHealthHealthy, "healthy": true},
-	} {
+	for _, body := range []map[string]any{{"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us", "route_bundle_source": "edge-control-group-authority/v1", "status": model.EdgeHealthHealthy, "healthy": true}, {"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us", "route_bundle_source": "core-api/v1", "status": model.EdgeHealthHealthy, "healthy": true}, {"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us", "status": model.EdgeHealthHealthy, "healthy": true}} {
 		mustJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", "", body, http.StatusOK)
 	}
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	metrics := recorder.Body.String()
-	for _, want := range []string{
-		`fugue_edge_route_source_heartbeats_total{source="edge_control"} 1.000000`,
-		`fugue_edge_route_source_heartbeats_total{source="core_api"} 1.000000`,
-		`fugue_edge_route_source_heartbeats_total{source="unknown"} 1.000000`,
-		`fugue_edge_route_source_heartbeats_total{source="other"} 0.000000`,
-	} {
+	for _, want := range []string{`fugue_edge_route_source_heartbeats_total{source="edge_control"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="core_api"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="unknown"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="other"} 0.000000`} {
 		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
@@ -159,11 +123,7 @@ func TestEdgeAuthenticationMethodMetricsAreLowCardinality(t *testing.T) {
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	metrics := recorder.Body.String()
-	for _, want := range []string{
-		`fugue_edge_authentications_total{method="scoped"} 1.000000`,
-		`fugue_edge_authentications_total{method="legacy"} 1.000000`,
-		`fugue_edge_authentications_total{method="denied"} 1.000000`,
-	} {
+	for _, want := range []string{`fugue_edge_authentications_total{method="scoped"} 1.000000`, `fugue_edge_authentications_total{method="legacy"} 1.000000`, `fugue_edge_authentications_total{method="denied"} 1.000000`} {
 		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 }
@@ -245,14 +205,8 @@ func TestEdgeQualityRankRetiredWithoutRunningLegacyScorer(t *testing.T) {
 
 func TestEdgeQualityShadowComparisonReportsChangedWinner(t *testing.T) {
 	t.Parallel()
-	comparison := edgeQualityShadowComparison(model.EdgeRoutePolicy{EdgeGroupID: "edge-group-country-de"}, []model.EdgeQualityRankCandidate{
-		{Rank: 1, EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Score: 100},
-		{Rank: 2, EdgeID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Score: 300},
-	})
-	testkit.Requiref(t, !(comparison == nil ||
-		!comparison.Changed ||
-		comparison.LegacySelectedEdgeGroupID != "edge-group-country-de" ||
-		comparison.QualitySelectedEdgeGroupID != "edge-group-country-us"), "expected changed shadow comparison, got %+v", comparison)
+	comparison := edgeQualityShadowComparison(model.EdgeRoutePolicy{EdgeGroupID: "edge-group-country-de"}, []model.EdgeQualityRankCandidate{{Rank: 1, EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Score: 100}, {Rank: 2, EdgeID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Score: 300}})
+	testkit.Requiref(t, !(comparison == nil || !comparison.Changed || comparison.LegacySelectedEdgeGroupID != "edge-group-country-de" || comparison.QualitySelectedEdgeGroupID != "edge-group-country-us"), "expected changed shadow comparison, got %+v", comparison)
 }
 
 func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
@@ -303,43 +257,11 @@ func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
 				"active_body_buffers":     1,
 				"sampled_at":              now.Add(-2 * time.Hour),
 			},
-			{
-				"id":                      "edge-us-sample-2",
-				"hostname":                "Demo.Fugue.Pro",
-				"path_prefix":             "/api",
-				"method":                  "GET",
-				"traffic_class":           "html_dynamic",
-				"tls_handshake_ms":        20,
-				"ttfb_ms":                 200,
-				"upstream_ms":             150,
-				"total_ms":                240,
-				"sample_count":            2,
-				"cache_hit_count":         1,
-				"cache_observation_count": 2,
-				"error_count":             0,
-				"upload_effective_bps":    256 * 1024,
-				"body_read_block_ms":      80,
-				"max_read_gap_ms":         200,
-				"response_egress_bps":     768 * 1024,
-				"response_write_ms":       4,
-				"origin_ttfb_ms":          130,
-				"origin_total_ms":         170,
-				"active_requests":         1,
-				"sampled_at":              now.Add(-1 * time.Hour),
-			},
+			{"id": "edge-us-sample-2", "hostname": "Demo.Fugue.Pro", "path_prefix": "/api", "method": "GET", "traffic_class": "html_dynamic", "tls_handshake_ms": 20, "ttfb_ms": 200, "upstream_ms": 150, "total_ms": 240, "sample_count": 2, "cache_hit_count": 1, "cache_observation_count": 2, "error_count": 0, "upload_effective_bps": 256 * 1024, "body_read_block_ms": 80, "max_read_gap_ms": 200, "response_egress_bps": 768 * 1024, "response_write_ms": 4, "origin_ttfb_ms": 130, "origin_total_ms": 170, "active_requests": 1, "sampled_at": now.Add(-1 * time.Hour)},
 		},
 	})
 	mustStatus(t, edgeHeartbeat, http.StatusOK)
-	otherEdgeHeartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", "", map[string]any{
-		"edge_id":             "edge-de-1",
-		"edge_group_id":       "edge-group-country-de",
-		"region":              "eu-central",
-		"country":             "DE",
-		"status":              model.EdgeHealthHealthy,
-		"healthy":             true,
-		"draining":            false,
-		"performance_samples": []map[string]any{{"id": "edge-de-sample-1", "hostname": "Demo.Fugue.Pro", "ttfb_ms": 999, "sample_count": 10, "error_count": 10, "sampled_at": now.Add(-30 * time.Minute)}},
-	})
+	otherEdgeHeartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", "", map[string]any{"edge_id": "edge-de-1", "edge_group_id": "edge-group-country-de", "region": "eu-central", "country": "DE", "status": model.EdgeHealthHealthy, "healthy": true, "draining": false, "performance_samples": []map[string]any{{"id": "edge-de-sample-1", "hostname": "Demo.Fugue.Pro", "ttfb_ms": 999, "sample_count": 10, "error_count": 10, "sampled_at": now.Add(-30 * time.Minute)}}})
 	mustStatus(t, otherEdgeHeartbeat, http.StatusOK)
 	quality := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes/edge-us-1/quality?since=6h", platformAdminKey, nil, http.StatusOK)
 	var response model.EdgeNodeQualityResponse
@@ -393,18 +315,7 @@ func TestEdgeHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 	_, edgeToken := testkit.Must2(storeState.CreateEdgeNodeToken(model.EdgeNode{ID: "vps-591f4447", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthUnknown}))(t)
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "vps-591f4447", Region: "north-america", InternalIP: "100.64.0.10", ExternalIP: "100.64.0.10", PublicIP: "15.204.94.71"}, countryCode: "US"}})
 	heartbeat := httptest.NewRecorder()
-	body := map[string]any{
-		"edge_id":              "vps-591f4447",
-		"edge_group_id":        "edge-group-country-us",
-		"slot":                 model.EdgeSlotB,
-		"instance_uid":         "pod-uid-b",
-		"release_epoch":        "pdp-release-b",
-		"route_bundle_version": "routegen_first",
-		"caddy_route_count":    3,
-		"status":               model.EdgeHealthHealthy,
-		"healthy":              true,
-		"draining":             false,
-	}
+	body := map[string]any{"edge_id": "vps-591f4447", "edge_group_id": "edge-group-country-us", "slot": model.EdgeSlotB, "instance_uid": "pod-uid-b", "release_epoch": "pdp-release-b", "route_bundle_version": "routegen_first", "caddy_route_count": 3, "status": model.EdgeHealthHealthy, "healthy": true, "draining": false}
 	payload := testkit.Must(json.Marshal(body))(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/edge/heartbeat?token="+edgeToken, bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -414,10 +325,7 @@ func TestEdgeHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 		Node model.EdgeNode `json:"node"`
 	}
 	mustDecodeJSON(t, heartbeat, &heartbeatResponse)
-	testkit.Requiref(t, !(heartbeatResponse.Node.PublicIPv4 != "15.204.94.71" ||
-		heartbeatResponse.Node.Region != "north-america" ||
-		heartbeatResponse.Node.Country != "us" ||
-		heartbeatResponse.Node.MeshIP != "100.64.0.10"), "expected cluster node endpoint discovery, got %+v", heartbeatResponse.Node)
+	testkit.Requiref(t, !(heartbeatResponse.Node.PublicIPv4 != "15.204.94.71" || heartbeatResponse.Node.Region != "north-america" || heartbeatResponse.Node.Country != "us" || heartbeatResponse.Node.MeshIP != "100.64.0.10"), "expected cluster node endpoint discovery, got %+v", heartbeatResponse.Node)
 }
 
 func TestEdgeHeartbeatAllowsLegacyBeforeEnforcementButRejectsMismatchedIdentity(t *testing.T) {
@@ -452,28 +360,8 @@ func performRawJSONRequest(t *testing.T, server *Server, method, path string, bo
 func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 	t.Parallel()
 	storeState, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	_, token := testkit.Must2(storeState.CreateEdgeNodeToken(model.EdgeNode{
-		ID:           "edge-jp-1",
-		EdgeGroupID:  "edge-group-country-jp",
-		WorkloadMode: model.EdgeWorkloadModeDynamic,
-		CanaryState:  model.EdgeCanaryStateJoined,
-		Region:       "asia",
-		Country:      "jp",
-		PublicIPv4:   "203.0.113.44",
-		Status:       model.EdgeHealthUnknown,
-	}))(t)
-	testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(model.EdgeNode{
-		ID:              "edge-jp-1",
-		EdgeGroupID:     "edge-group-country-jp",
-		WorkloadMode:    model.EdgeWorkloadModeDynamic,
-		Region:          "asia",
-		Country:         "jp",
-		PublicIPv4:      "203.0.113.44",
-		Status:          model.EdgeHealthHealthy,
-		Healthy:         true,
-		CaddyRouteCount: 2,
-		TLSStatus:       model.EdgeTLSStatusReady,
-	})), "record dynamic edge heartbeat")
+	_, token := testkit.Must2(storeState.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-jp-1", EdgeGroupID: "edge-group-country-jp", WorkloadMode: model.EdgeWorkloadModeDynamic, CanaryState: model.EdgeCanaryStateJoined, Region: "asia", Country: "jp", PublicIPv4: "203.0.113.44", Status: model.EdgeHealthUnknown}))(t)
+	testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-jp-1", EdgeGroupID: "edge-group-country-jp", WorkloadMode: model.EdgeWorkloadModeDynamic, Region: "asia", Country: "jp", PublicIPv4: "203.0.113.44", Status: model.EdgeHealthHealthy, Healthy: true, CaddyRouteCount: 2, TLSStatus: model.EdgeTLSStatusReady})), "record dynamic edge heartbeat")
 	desiredRecorder := httptest.NewRecorder()
 	desiredReq := httptest.NewRequest(http.MethodGet, "/v1/edge/nodes/edge-jp-1/desired-state?token="+token, nil)
 	server.Handler().ServeHTTP(desiredRecorder, desiredReq)
@@ -482,49 +370,28 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, desiredRecorder, &desiredResponse)
-	testkit.Requiref(t, !(desiredResponse.DesiredState.WorkloadMode != model.EdgeWorkloadModeDynamic ||
-		desiredResponse.DesiredState.CanaryState != model.EdgeCanaryStateJoined ||
-		desiredResponse.DesiredState.DNSEligible ||
-		!desiredResponse.DesiredState.RouteReady ||
-		!desiredResponse.DesiredState.TLSReady), "unexpected initial desired state: %+v", desiredResponse.DesiredState)
+	testkit.Requiref(t, !(desiredResponse.DesiredState.WorkloadMode != model.EdgeWorkloadModeDynamic || desiredResponse.DesiredState.CanaryState != model.EdgeCanaryStateJoined || desiredResponse.DesiredState.DNSEligible || !desiredResponse.DesiredState.RouteReady || !desiredResponse.DesiredState.TLSReady), "unexpected initial desired state: %+v", desiredResponse.DesiredState)
 	canary := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/canary", platformAdminKey, map[string]any{"state": model.EdgeCanaryStateCanary, "weight": 3})
 	mustStatus(t, canary, http.StatusOK)
 	var canaryResponse struct {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, canary, &canaryResponse)
-	testkit.Requiref(t, !(canaryResponse.DesiredState.CanaryState != model.EdgeCanaryStateCanary ||
-		canaryResponse.DesiredState.CanaryWeight != 3 ||
-		!canaryResponse.DesiredState.DNSEligible ||
-		canaryResponse.DesiredState.Draining), "unexpected canary desired state: %+v", canaryResponse.DesiredState)
+	testkit.Requiref(t, !(canaryResponse.DesiredState.CanaryState != model.EdgeCanaryStateCanary || canaryResponse.DesiredState.CanaryWeight != 3 || !canaryResponse.DesiredState.DNSEligible || canaryResponse.DesiredState.Draining), "unexpected canary desired state: %+v", canaryResponse.DesiredState)
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/drain", platformAdminKey, nil, http.StatusOK)
-	testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(model.EdgeNode{
-		ID:              "edge-jp-1",
-		EdgeGroupID:     "edge-group-country-jp",
-		WorkloadMode:    model.EdgeWorkloadModeDynamic,
-		Status:          model.EdgeHealthHealthy,
-		Healthy:         true,
-		Draining:        false,
-		CaddyRouteCount: 2,
-		TLSStatus:       model.EdgeTLSStatusReady,
-	})), "heartbeat after drain")
+	testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-jp-1", EdgeGroupID: "edge-group-country-jp", WorkloadMode: model.EdgeWorkloadModeDynamic, Status: model.EdgeHealthHealthy, Healthy: true, Draining: false, CaddyRouteCount: 2, TLSStatus: model.EdgeTLSStatusReady})), "heartbeat after drain")
 	adminDesired := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/nodes/edge-jp-1/desired-state", platformAdminKey, nil, http.StatusOK)
 	var adminDesiredResponse struct {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, adminDesired, &adminDesiredResponse)
-	testkit.Requiref(t, !(!adminDesiredResponse.DesiredState.Draining ||
-		adminDesiredResponse.DesiredState.CanaryState != model.EdgeCanaryStateDrained ||
-		adminDesiredResponse.DesiredState.DNSEligible), "expected drained desired state to survive heartbeat, got %+v", adminDesiredResponse.DesiredState)
+	testkit.Requiref(t, !(!adminDesiredResponse.DesiredState.Draining || adminDesiredResponse.DesiredState.CanaryState != model.EdgeCanaryStateDrained || adminDesiredResponse.DesiredState.DNSEligible), "expected drained desired state to survive heartbeat, got %+v", adminDesiredResponse.DesiredState)
 	undrain := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/undrain", platformAdminKey, nil, http.StatusOK)
 	var undrainResponse struct {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, undrain, &undrainResponse)
-	testkit.Requiref(t, !(undrainResponse.DesiredState.Draining ||
-		undrainResponse.DesiredState.CanaryState != model.EdgeCanaryStateCanary ||
-		undrainResponse.DesiredState.CanaryWeight != 1 ||
-		!undrainResponse.DesiredState.DNSEligible), "unexpected undrain desired state: %+v", undrainResponse.DesiredState)
+	testkit.Requiref(t, !(undrainResponse.DesiredState.Draining || undrainResponse.DesiredState.CanaryState != model.EdgeCanaryStateCanary || undrainResponse.DesiredState.CanaryWeight != 1 || !undrainResponse.DesiredState.DNSEligible), "unexpected undrain desired state: %+v", undrainResponse.DesiredState)
 }
 
 func TestAdminProbeEdgeNodeFailsClosedWithoutPublicEndpoint(t *testing.T) {
@@ -537,9 +404,7 @@ func TestAdminProbeEdgeNodeFailsClosedWithoutPublicEndpoint(t *testing.T) {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
 	mustDecodeJSON(t, probe, &response)
-	testkit.Requiref(t, !(response.Node.PublicProbeStatus != model.EdgePublicProbeStatusFailing ||
-		!strings.Contains(response.Node.PublicProbeLastError, "missing public") ||
-		response.DesiredState.DNSEligible), "expected missing-public probe to fail closed, got node=%+v desired=%+v", response.Node, response.DesiredState)
+	testkit.Requiref(t, !(response.Node.PublicProbeStatus != model.EdgePublicProbeStatusFailing || !strings.Contains(response.Node.PublicProbeLastError, "missing public") || response.DesiredState.DNSEligible), "expected missing-public probe to fail closed, got node=%+v desired=%+v", response.Node, response.DesiredState)
 }
 
 func TestEdgeNodePublicProbeServerNameUsesRoutedSNIForIP(t *testing.T) {

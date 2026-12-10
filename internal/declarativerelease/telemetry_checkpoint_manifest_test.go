@@ -28,18 +28,13 @@ func TestTelemetryCheckpointReleaseSharesOneRetainedVolumeWithoutAReadinessDeadl
 		}
 		mustNoErr(t, err)
 	}
-	testkit.Require(t, !(volume.Name == "" || volume.Namespace != workload.Namespace ||
-		volume.Annotations["fugue.pro/release-retain-on-rollback"] != "true" ||
-		len(volume.Spec.AccessModes) != 1 || volume.Spec.AccessModes[0] != corev1.ReadWriteOnce), "checkpoint release requires one retained RWO claim in the collector namespace")
+	testkit.Require(t, !(volume.Name == "" || volume.Namespace != workload.Namespace || volume.Annotations["fugue.pro/release-retain-on-rollback"] != "true" || len(volume.Spec.AccessModes) != 1 || volume.Spec.AccessModes[0] != corev1.ReadWriteOnce), "checkpoint release requires one retained RWO claim in the collector namespace")
 	template := workload.Spec.Template
-	testkit.Require(t, !(template.Spec.NodeSelector["kubernetes.io/hostname"] == "" ||
-		template.Spec.NodeSelector["node.longhorn.io/create-default-disk"] != "true"), "retained Longhorn checkpoint collector must target a declared storage node; the claim alone does not constrain placement")
+	testkit.Require(t, !(template.Spec.NodeSelector["kubernetes.io/hostname"] == "" || template.Spec.NodeSelector["node.longhorn.io/create-default-disk"] != "true"), "retained Longhorn checkpoint collector must target a declared storage node; the claim alone does not constrain placement")
 	affinity := template.Spec.Affinity
-	testkit.Require(t, !(affinity == nil || affinity.PodAffinity == nil ||
-		len(affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution) != 1), "rolling collector must share its RWO attachment with a mounted predecessor")
+	testkit.Require(t, !(affinity == nil || affinity.PodAffinity == nil || len(affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution) != 1), "rolling collector must share its RWO attachment with a mounted predecessor")
 	term := affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution[0]
-	testkit.Require(t, !(term.TopologyKey != "kubernetes.io/hostname" || term.LabelSelector == nil ||
-		term.LabelSelector.MatchLabels["fugue.pro/telemetry-checkpoint-volume"] != "enabled"), "affinity must specifically select peers using the checkpoint volume")
+	testkit.Require(t, !(term.TopologyKey != "kubernetes.io/hostname" || term.LabelSelector == nil || term.LabelSelector.MatchLabels["fugue.pro/telemetry-checkpoint-volume"] != "enabled"), "affinity must specifically select peers using the checkpoint volume")
 	for key, value := range term.LabelSelector.MatchLabels {
 		testkit.Requiref(t, template.Labels[key] == value, "Pod does not match its own first-Pod affinity: %s", key)
 	}

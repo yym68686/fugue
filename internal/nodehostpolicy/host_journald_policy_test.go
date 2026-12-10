@@ -139,14 +139,7 @@ printf 'state=%s\nreason=%s\nchanged=%s\nbefore=%s\nafter=%s\n' \
 exit "${rc}"
 `
 	cmd := exec.Command("bash", "-c", script)
-	env := append(os.Environ(),
-		"PATH="+fixture.binDir+":"+os.Getenv("PATH"),
-		"FUGUE_JOURNALD_POLICY_FILE="+fixture.policyFile,
-		"FUGUE_JOURNALD_MAX_RETENTION_SEC=30day",
-		"FUGUE_JOURNALD_SYSTEM_MAX_USE=1G",
-		"FUGUE_JOURNALD_DRY_RUN=false",
-		"FUGUE_TEST_CALLS_FILE="+fixture.callsFile,
-	)
+	env := append(os.Environ(), "PATH="+fixture.binDir+":"+os.Getenv("PATH"), "FUGUE_JOURNALD_POLICY_FILE="+fixture.policyFile, "FUGUE_JOURNALD_MAX_RETENTION_SEC=30day", "FUGUE_JOURNALD_SYSTEM_MAX_USE=1G", "FUGUE_JOURNALD_DRY_RUN=false", "FUGUE_TEST_CALLS_FILE="+fixture.callsFile)
 	for key, value := range overrides {
 		env = append(env, key+"="+value)
 	}

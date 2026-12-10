@@ -23,29 +23,8 @@ import (
 func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *testing.T) {
 	publicKey, privateKey := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	now := time.Now().UTC()
-	override := testkit.Must(trafficoverride.Sign(model.TrafficOverride{
-		Hostname:           "app.example.com",
-		Generation:         1,
-		State:              model.TrafficOverrideStateStaged,
-		Answers:            []string{"192.0.2.10"},
-		RequiredHostRoutes: []string{"app.example.com"},
-		RouteGeneration:    "route-generation-1",
-		RouteDigest:        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		ActivateAt:         now.Add(time.Minute),
-		ExpiresAt:          now.Add(time.Hour),
-		Reason:             "test atomic DNS overlay",
-		Operator:           "test/operator",
-		SignedAt:           now,
-		CreatedAt:          now,
-		UpdatedAt:          now,
-	}, base64.RawStdEncoding.EncodeToString(privateKey), "test-key-1"))(t)
-	feed := trafficOverrideFeedResponse{Feed: trafficOverrideFeed{
-		Schema:      trafficOverrideFeedSchema,
-		Generation:  1,
-		GeneratedAt: now,
-		Overrides:   []model.TrafficOverride{override},
-		SigningKey:  model.TrafficOverrideSigningKeyStatus{Schema: model.TrafficOverrideSigningSchemaV1, Generation: 1, CurrentKeyID: "test-key-1", CurrentPublicKey: base64.RawStdEncoding.EncodeToString(publicKey)},
-	}}
+	override := testkit.Must(trafficoverride.Sign(model.TrafficOverride{Hostname: "app.example.com", Generation: 1, State: model.TrafficOverrideStateStaged, Answers: []string{"192.0.2.10"}, RequiredHostRoutes: []string{"app.example.com"}, RouteGeneration: "route-generation-1", RouteDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ActivateAt: now.Add(time.Minute), ExpiresAt: now.Add(time.Hour), Reason: "test atomic DNS overlay", Operator: "test/operator", SignedAt: now, CreatedAt: now, UpdatedAt: now}, base64.RawStdEncoding.EncodeToString(privateKey), "test-key-1"))(t)
+	feed := trafficOverrideFeedResponse{Feed: trafficOverrideFeed{Schema: trafficOverrideFeedSchema, Generation: 1, GeneratedAt: now, Overrides: []model.TrafficOverride{override}, SigningKey: model.TrafficOverrideSigningKeyStatus{Schema: model.TrafficOverrideSigningSchemaV1, Generation: 1, CurrentKeyID: "test-key-1", CurrentPublicKey: base64.RawStdEncoding.EncodeToString(publicKey)}}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != trafficOverrideFeedPath {
 			http.NotFound(w, r)

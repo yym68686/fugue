@@ -31,13 +31,7 @@ func TestProxyStreamsMultipartWithoutApplyingSSEJSONBufferLimit(t *testing.T) {
 	defer backend.Close()
 	bundle := testBundle("routegen_stream_multipart")
 	bundle.Routes[0].UpstreamURL = backend.URL
-	service := NewService(config.EdgeConfig{
-		APIURL:                         "https://api.example.invalid",
-		EdgeToken:                      "edge-secret",
-		RequestBodyBufferPath:          t.TempDir(),
-		RequestBodyBufferMaxBytes:      3,
-		RequestBodyBufferTotalMaxBytes: 3,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 3, RequestBodyBufferTotalMaxBytes: 3}, log.New(ioDiscard{}, "", 0))
 	service.recordSyncSuccess(bundle, `"routegen_stream_multipart"`, time.Now().UTC(), false)
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/api/upload", strings.NewReader(payload))
 	req.Header.Set("Content-Type", "multipart/form-data; boundary=upload-boundary")

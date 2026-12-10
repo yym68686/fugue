@@ -27,28 +27,16 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 	contracts := platformcontrol.AutomaticActionContracts()
 	testkit.Requiref(t, !(len(response.Policies) != len(contracts) || response.GeneratedAt.IsZero()), "unexpected automation inventory: policies=%d contracts=%d generated_at=%v", len(response.Policies), len(contracts), response.GeneratedAt)
 	for index, policy := range response.Policies {
-		if index > 0 && response.Policies[index-1].ID >= policy.ID {
-			t.Fatalf("automation inventory is not sorted: %q before %q", response.Policies[index-1].ID, policy.ID)
-		}
-		testkit.Requiref(t, !(!strings.HasPrefix(policy.ID, "system.") ||
-			policy.OwnerType != model.AutomationOwnerSystem ||
-			policy.Kind != model.AutomationPolicyKindManagedSystem ||
-			!policy.Managed ||
-			policy.Generation != 1 ||
-			len(policy.Rules) != 1), "incomplete managed automation policy: %+v", policy)
+		testkit.Requiref(t, !(index > 0 && response.Policies[index-1].ID >= policy.ID), "automation inventory is not sorted: %q before %q", response.Policies[index-1].ID, policy.ID)
+		testkit.Requiref(t, !(!strings.HasPrefix(policy.ID, "system.") || policy.OwnerType != model.AutomationOwnerSystem || policy.Kind != model.AutomationPolicyKindManagedSystem || !policy.Managed || policy.Generation != 1 || len(policy.Rules) != 1), "incomplete managed automation policy: %+v", policy)
 		testkit.Requiref(t, !(policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt)), "managed automation policy has invalid timestamps: %+v", policy)
-		testkit.Requiref(t, !(policy.Rules[0].Safety.ActionContractID == "" ||
-			policy.Rules[0].Safety.GatePolicyID == "" ||
-			policy.Rules[0].Trigger.Source == "" ||
-			policy.Rules[0].Action.Type == ""), "incomplete managed automation rule: %+v", policy.Rules[0])
+		testkit.Requiref(t, !(policy.Rules[0].Safety.ActionContractID == "" || policy.Rules[0].Safety.GatePolicyID == "" || policy.Rules[0].Trigger.Source == "" || policy.Rules[0].Action.Type == ""), "incomplete managed automation rule: %+v", policy.Rules[0])
 	}
 	policyID := "system." + platformcontrol.ActionContractDNSAnswerFilter
 	show := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/"+policyID, platformAdminKey, nil, http.StatusOK)
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, show, &policyResponse)
-	testkit.Requiref(t, !(policyResponse.Policy.ID != policyID ||
-		policyResponse.Policy.Mode == "" ||
-		policyResponse.Policy.Rules[0].Action.Type != "dns_answer_filter"), "unexpected automation policy response: %+v", policyResponse.Policy)
+	testkit.Requiref(t, !(policyResponse.Policy.ID != policyID || policyResponse.Policy.Mode == "" || policyResponse.Policy.Rules[0].Action.Type != "dns_answer_filter"), "unexpected automation policy response: %+v", policyResponse.Policy)
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/system.missing", platformAdminKey, nil, http.StatusNotFound)
 }
 
@@ -60,15 +48,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	var createdResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &createdResponse)
 	created := createdResponse.Policy
-	testkit.Requiref(t, !(created.TenantID != fixture.app.TenantID ||
-		created.ProjectID != fixture.app.ProjectID ||
-		created.OwnerType != model.AutomationOwnerUser ||
-		created.Managed ||
-		created.Kind != model.AutomationPolicyKindAppRecovery ||
-		created.Scope.Type != model.AutomationScopeApp ||
-		created.Scope.ID != fixture.app.ID ||
-		created.Generation != 1 ||
-		len(created.Rules) != 1), "unexpected created automation policy: %+v", created)
+	testkit.Requiref(t, !(created.TenantID != fixture.app.TenantID || created.ProjectID != fixture.app.ProjectID || created.OwnerType != model.AutomationOwnerUser || created.Managed || created.Kind != model.AutomationPolicyKindAppRecovery || created.Scope.Type != model.AutomationScopeApp || created.Scope.ID != fixture.app.ID || created.Generation != 1 || len(created.Rules) != 1), "unexpected created automation policy: %+v", created)
 	rule := created.Rules[0]
 	if rule.Trigger.InvariantID != "app.request_unavailability" ||
 		rule.Trigger.MinimumSamples != 3 ||
@@ -79,14 +59,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		rule.Trigger.RequestMetric.StatusCodes[1] != 504 {
 		t.Fatalf("server did not normalize and floor trigger safety: %+v", rule.Trigger)
 	}
-	testkit.Requiref(t, !(rule.Safety.ActionContractID != platformcontrol.ActionContractAppRestart ||
-		rule.Safety.GatePolicyID != "automation.app-restart" ||
-		rule.Safety.BlastRadius.MaxApps != 1 ||
-		!rule.Safety.RequiresRollbackTarget ||
-		!rule.Safety.RequiresAudit ||
-		!rule.Safety.RequiresWAL ||
-		!rule.Safety.RequiresIdempotencyKey ||
-		!rule.Safety.RequiresFencingToken), "server did not derive the registered action safety contract: %+v", rule.Safety)
+	testkit.Requiref(t, !(rule.Safety.ActionContractID != platformcontrol.ActionContractAppRestart || rule.Safety.GatePolicyID != "automation.app-restart" || rule.Safety.BlastRadius.MaxApps != 1 || !rule.Safety.RequiresRollbackTarget || !rule.Safety.RequiresAudit || !rule.Safety.RequiresWAL || !rule.Safety.RequiresIdempotencyKey || !rule.Safety.RequiresFencingToken), "server did not derive the registered action safety contract: %+v", rule.Safety)
 	for _, key := range []string{fixture.readKey, fixture.writeKey} {
 		list := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", key, nil, http.StatusOK)
 		var response model.AutomationPolicyListResponse
@@ -121,9 +94,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	for _, event := range events {
 		if event.TargetType == "automation_policy" && event.TargetID == created.ID {
 			actions[event.Action] = true
-			testkit.Requiref(t, !(event.Metadata["app_id"] != fixture.app.ID ||
-				event.Metadata["project_id"] != fixture.app.ProjectID ||
-				event.Metadata["generation"] == ""), "automation audit event lost policy identity: %+v", event)
+			testkit.Requiref(t, !(event.Metadata["app_id"] != fixture.app.ID || event.Metadata["project_id"] != fixture.app.ProjectID || event.Metadata["generation"] == ""), "automation audit event lost policy identity: %+v", event)
 		}
 	}
 	for _, action := range []string{"automation.policy.create", "automation.policy.update", "automation.policy.delete"} {
@@ -161,13 +132,7 @@ func TestUserAutomationPolicyAuthorizationIsolationAndInputBoundary(t *testing.T
 	var otherListResponse model.AutomationPolicyListResponse
 	mustDecodeJSON(t, otherList, &otherListResponse)
 	testkit.Requiref(t, len(otherListResponse.Policies) == 0, "cross-tenant automation list leaked policies: %+v", otherListResponse.Policies)
-	forgedSafety := map[string]any{
-		"name":  "forged safety",
-		"kind":  model.AutomationPolicyKindAppRecovery,
-		"scope": map[string]any{"type": model.AutomationScopeApp, "id": fixture.app.ID},
-		"mode":  model.GatePolicyModeDisabled,
-		"rules": []any{map[string]any{"id": "restart", "trigger": automationRuleInput(1).Trigger, "action": automationRuleInput(1).Action, "safety": map[string]any{"requires_audit": false}}},
-	}
+	forgedSafety := map[string]any{"name": "forged safety", "kind": model.AutomationPolicyKindAppRecovery, "scope": map[string]any{"type": model.AutomationScopeApp, "id": fixture.app.ID}, "mode": model.GatePolicyModeDisabled, "rules": []any{map[string]any{"id": "restart", "trigger": automationRuleInput(1).Trigger, "action": automationRuleInput(1).Action, "safety": map[string]any{"requires_audit": false}}}}
 	assertAutomationCreateStatus(t, fixture, forgedSafety, http.StatusBadRequest)
 	enforced := automationCreateRequest(fixture.app)
 	enforced.Name = "enforced"
@@ -243,56 +208,23 @@ func setupAutomationAPITestServer(t *testing.T) automationAPIFixture {
 	otherProject := mustCreateProject(t, stateStore, otherTenant.ID, "other", "")
 	otherApp := testkit.Must(stateStore.CreateApp(otherTenant.ID, otherProject.ID, "other", "", model.AppSpec{Image: "ghcr.io/example/other:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	_, otherReadKey := mustCreateAPIKey(t, stateStore, otherTenant.ID, "other-automation-reader", []string{automationReadScope})
-	return automationAPIFixture{
-		store:            stateStore,
-		server:           server,
-		app:              app,
-		otherApp:         otherApp,
-		readKey:          readKey,
-		writeKey:         writeKey,
-		noScopeKey:       noScopeKey,
-		otherReadKey:     otherReadKey,
-		platformAdminKey: platformAdminKey,
-	}
+	return automationAPIFixture{store: stateStore, server: server, app: app, otherApp: otherApp, readKey: readKey, writeKey: writeKey, noScopeKey: noScopeKey, otherReadKey: otherReadKey, platformAdminKey: platformAdminKey}
 }
 
 func automationCreateRequest(app model.App) model.CreateAutomationPolicyRequest {
-	return model.CreateAutomationPolicyRequest{
-		Name:     "API recovery",
-		Kind:     model.AutomationPolicyKindAppRecovery,
-		Scope:    model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID},
-		Mode:     model.GatePolicyModeDisabled,
-		Priority: 100,
-		Rules:    []model.AutomationRuleInput{automationRuleInput(1)},
-		Metadata: map[string]string{"team": "platform"},
-	}
+	return model.CreateAutomationPolicyRequest{Name: "API recovery", Kind: model.AutomationPolicyKindAppRecovery, Scope: model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}, Mode: model.GatePolicyModeDisabled, Priority: 100, Rules: []model.AutomationRuleInput{automationRuleInput(1)}, Metadata: map[string]string{"team": "platform"}}
 }
 
 func automationUpdateRequest(expectedGeneration int64) model.UpdateAutomationPolicyRequest {
-	return model.UpdateAutomationPolicyRequest{
-		ExpectedGeneration: expectedGeneration,
-		Name:               "API recovery shadow",
-		Description:        "observe request failures without production mutation",
-		Mode:               model.GatePolicyModeShadow,
-		Priority:           200,
-		Rules:              []model.AutomationRuleInput{automationRuleInput(5)},
-		Metadata:           map[string]string{"team": "platform"},
-	}
+	return model.UpdateAutomationPolicyRequest{ExpectedGeneration: expectedGeneration, Name: "API recovery shadow", Description: "observe request failures without production mutation", Mode: model.GatePolicyModeShadow, Priority: 200, Rules: []model.AutomationRuleInput{automationRuleInput(5)}, Metadata: map[string]string{"team": "platform"}}
 }
 
 func automationRuleInput(minimumSamples int) model.AutomationRuleInput {
 	return model.AutomationRuleInput{
 		ID:          "restart-on-503-504",
 		Description: "propose a restart after repeated upstream unavailable responses",
-		Trigger: model.AutomationTriggerInput{
-			Type:                  model.AutomationTriggerRequestMetric,
-			Source:                "app_request_outcomes",
-			RequestMetric:         &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{504, 503, 503}},
-			RequiredEvidence:      []string{"operator_context"},
-			MinimumSamples:        minimumSamples,
-			MinimumFailureDomains: 0,
-		},
-		Action: model.AutomationActionInput{Type: "restart_app", Parameters: map[string]string{"reason": "repeated 503/504 responses"}},
+		Trigger:     model.AutomationTriggerInput{Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes", RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{504, 503, 503}}, RequiredEvidence: []string{"operator_context"}, MinimumSamples: minimumSamples, MinimumFailureDomains: 0},
+		Action:      model.AutomationActionInput{Type: "restart_app", Parameters: map[string]string{"reason": "repeated 503/504 responses"}},
 	}
 }
 

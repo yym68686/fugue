@@ -31,13 +31,7 @@ func TestImmutableTagPreflightIsAbsentOrFullyVerified(t *testing.T) {
 	if existing, err := decodeTagPreflight([]byte(verified), image); err != nil || existing == nil || existing.Image != "ghcr.io/example/fugue-api@"+digest {
 		t.Fatalf("valid existing-tag receipt: existing=%+v err=%v", existing, err)
 	}
-	for _, invalid := range []string{
-		`{"exists":true,"image":"` + image + `"}`,
-		`{"exists":false,"image":"other"}`,
-		`{"exists":false,"image":"` + image + `","extra":true}`,
-		strings.Replace(verified, "registry_manifest_config_and_layer_get", "registry_manifest_config_get", 1),
-		strings.Replace(verified, `"layer_get_probe_count":3`, `"layer_get_probe_count":0`, 1),
-	} {
+	for _, invalid := range []string{`{"exists":true,"image":"` + image + `"}`, `{"exists":false,"image":"other"}`, `{"exists":false,"image":"` + image + `","extra":true}`, strings.Replace(verified, "registry_manifest_config_and_layer_get", "registry_manifest_config_get", 1), strings.Replace(verified, `"layer_get_probe_count":3`, `"layer_get_probe_count":0`, 1)} {
 		testkit.WantErrf(t, testkit.Err(decodeTagPreflight([]byte(invalid), image)), "invalid tag receipt was accepted: %s", invalid)
 	}
 }

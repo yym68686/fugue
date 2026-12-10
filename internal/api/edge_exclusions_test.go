@@ -15,12 +15,7 @@ import (
 func TestExpiredAndLegacyExclusionsDrainTrafficWithoutRevokingRoutes(t *testing.T) {
 	now := time.Date(2026, 8, 2, 8, 0, 0, 0, time.UTC)
 	expired := now.Add(-time.Second)
-	base := model.EdgeRouteBinding{
-		Hostname: "api.example.test", AppID: "app", TenantID: "tenant",
-		RuntimeEdgeGroupID: "edge-group-country-de", EdgeGroupID: "edge-group-country-de",
-		RouteKind: model.EdgeRouteKindPlatform, RoutePolicy: model.EdgeRoutePolicyEnabled,
-		Status: model.EdgeRouteStatusActive,
-	}
+	base := model.EdgeRouteBinding{Hostname: "api.example.test", AppID: "app", TenantID: "tenant", RuntimeEdgeGroupID: "edge-group-country-de", EdgeGroupID: "edge-group-country-de", RouteKind: model.EdgeRouteKindPlatform, RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive}
 	for _, tc := range []struct {
 		name   string
 		policy model.EdgeRoutePolicy
@@ -31,9 +26,7 @@ func TestExpiredAndLegacyExclusionsDrainTrafficWithoutRevokingRoutes(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := applyEdgeRoutePolicy(base, map[string]model.EdgeRoutePolicy{base.Hostname: tc.policy}, map[string]bool{"edge-group-country-de": true}, map[string][]string{"edge-group-country-de": {"edge-de-1"}}, now)
-			if len(got.ExcludedEdgeGroupIDs) != 1 || got.ExcludedEdgeGroupIDs[0] != "edge-group-country-de" {
-				t.Fatalf("%s exclusion silently cleared: %+v", tc.want, got)
-			}
+			testkit.Requiref(t, !(len(got.ExcludedEdgeGroupIDs) != 1 || got.ExcludedEdgeGroupIDs[0] != "edge-group-country-de"), "%s exclusion silently cleared: %+v", tc.want, got)
 			testkit.Requiref(t, got.Status == model.EdgeRouteStatusActive, "traffic exclusion revoked the existing route: %+v", got)
 			testkit.Requiref(t, !(got.EdgeRedundancyStatus != "at_risk" || !strings.Contains(got.EdgeRedundancyReason, tc.want)), "hold not explicit in route redundancy: %+v", got)
 		})
@@ -66,30 +59,16 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 	testkit.Requiref(t, len(active) == 2, "active fixture instances = %+v", active)
 	activateExactEpochForAPITest(t, storeState, active...)
 	enforceExactEpochForExclusionTest(t, storeState, active...)
-	unknownOwner := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
-		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-de-1"},
-		"exclusion_reason": "tls failure", "exclusion_owner_digest": "caller-controlled",
-	})
-	if unknownOwner.Code != 400 {
-		t.Fatalf("caller owner field accepted: %d %s", unknownOwner.Code, unknownOwner.Body.String())
-	}
-	createdRecorder := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
-		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-de-1", "edge-us-1"},
-		"exclusion_reason": "tls failure", "min_healthy_edge_nodes": 1,
-	})
-	if createdRecorder.Code != 200 {
-		t.Fatalf("create exclusion: %d %s", createdRecorder.Code, createdRecorder.Body.String())
-	}
+	unknownOwner := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-de-1"}, "exclusion_reason": "tls failure", "exclusion_owner_digest": "caller-controlled"})
+	testkit.Requiref(t, unknownOwner.Code == 400, "caller owner field accepted: %d %s", unknownOwner.Code, unknownOwner.Body.String())
+	createdRecorder := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-de-1", "edge-us-1"}, "exclusion_reason": "tls failure", "min_healthy_edge_nodes": 1})
+	testkit.Requiref(t, createdRecorder.Code == 200, "create exclusion: %d %s", createdRecorder.Code, createdRecorder.Body.String())
 	var created struct {
 		Policy model.EdgeRoutePolicy `json:"policy"`
 	}
 	mustDecodeJSON(t, createdRecorder, &created)
 	testkit.Requiref(t, !(created.Policy.ExclusionOwnerDigest == "" || created.Policy.ExclusionGeneration != 1 || created.Policy.ExclusionFence == ""), "server did not bind authenticated owner/CAS: %+v", created.Policy)
-	defaultOff := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
-		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"},
-		"exclusion_reason": "tls failure", "expected_exclusion_generation": created.Policy.ExclusionGeneration,
-		"expected_exclusion_fence": created.Policy.ExclusionFence,
-	})
+	defaultOff := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"}, "exclusion_reason": "tls failure", "expected_exclusion_generation": created.Policy.ExclusionGeneration, "expected_exclusion_fence": created.Policy.ExclusionFence})
 	testkit.Requiref(t, !(defaultOff.Code != 409 || !strings.Contains(defaultOff.Body.String(), "clear is disabled")), "default-off clear did not fail closed: %d %s", defaultOff.Code, defaultOff.Body.String())
 	t.Setenv("FUGUE_EDGE_EXCLUSION_CLEAR_ENABLED", "true")
 	for _, instance := range active {
@@ -101,11 +80,7 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 			testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(instance)))
 		}
 	}
-	tlsBlocked := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
-		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"},
-		"exclusion_reason": "tls failure", "expected_exclusion_generation": created.Policy.ExclusionGeneration,
-		"expected_exclusion_fence": created.Policy.ExclusionFence,
-	})
+	tlsBlocked := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"}, "exclusion_reason": "tls failure", "expected_exclusion_generation": created.Policy.ExclusionGeneration, "expected_exclusion_fence": created.Policy.ExclusionFence})
 	testkit.Requiref(t, !(tlsBlocked.Code != 409 || !strings.Contains(tlsBlocked.Body.String(), "TLS-ready")), "TLS-not-ready clear did not fail closed: %d %s", tlsBlocked.Code, tlsBlocked.Body.String())
 	for _, instance := range active {
 		if instance.EdgeID != "edge-de-1" {
@@ -116,62 +91,38 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 			testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(instance)))
 		}
 	}
-	partialRecorder := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
-		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"},
-		"exclusion_reason": "tls failure", "min_healthy_edge_nodes": 1,
-		"expected_exclusion_generation": created.Policy.ExclusionGeneration,
-		"expected_exclusion_fence":      created.Policy.ExclusionFence,
-	})
-	if partialRecorder.Code != 200 {
-		t.Fatalf("partial clear: %d %s", partialRecorder.Code, partialRecorder.Body.String())
-	}
+	partialRecorder := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"}, "exclusion_reason": "tls failure", "min_healthy_edge_nodes": 1, "expected_exclusion_generation": created.Policy.ExclusionGeneration, "expected_exclusion_fence": created.Policy.ExclusionFence})
+	testkit.Requiref(t, partialRecorder.Code == 200, "partial clear: %d %s", partialRecorder.Code, partialRecorder.Body.String())
 	var partial struct {
 		Policy model.EdgeRoutePolicy `json:"policy"`
 	}
 	mustDecodeJSON(t, partialRecorder, &partial)
 	testkit.Requiref(t, !(len(partial.Policy.ExcludedEdgeIDs) != 1 || partial.Policy.ExcludedEdgeIDs[0] != "edge-us-1" || partial.Policy.ExclusionGeneration != 2), "partial clear mismatch: %+v", partial.Policy)
-	stale := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
-		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"},
-		"exclusion_reason": "tls failure", "expected_exclusion_generation": created.Policy.ExclusionGeneration,
-		"expected_exclusion_fence": created.Policy.ExclusionFence,
-	})
-	if stale.Code != 409 {
-		t.Fatalf("stale replay = %d %s", stale.Code, stale.Body.String())
-	}
+	stale := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"}, "exclusion_reason": "tls failure", "expected_exclusion_generation": created.Policy.ExclusionGeneration, "expected_exclusion_fence": created.Policy.ExclusionFence})
+	testkit.Requiref(t, stale.Code == 409, "stale replay = %d %s", stale.Code, stale.Body.String())
 	expired := partial.Policy
 	past := time.Now().UTC().Add(-time.Hour)
 	expired.ExclusionExpiresAt = &past
 	expired = testkit.Must(storeState.PutEdgeRoutePolicyCAS(expired, partial.Policy.ExclusionGeneration, partial.Policy.ExclusionFence))(t)
 	testkit.Requiref(t, model.EdgeRoutePolicyExclusionLifecycleAt(expired, time.Now().UTC()) == model.EdgeExclusionLifecycleExpiredHold, "expiry did not enter hold: %+v", expired)
 	shownRecorder := performJSONRequest(t, server, "GET", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, nil)
-	if shownRecorder.Code != 200 {
-		t.Fatalf("show expired hold: %d %s", shownRecorder.Code, shownRecorder.Body.String())
-	}
+	testkit.Requiref(t, shownRecorder.Code == 200, "show expired hold: %d %s", shownRecorder.Code, shownRecorder.Body.String())
 	var shown struct {
 		Policy model.EdgeRoutePolicy `json:"policy"`
 	}
 	mustDecodeJSON(t, shownRecorder, &shown)
-	if shown.Policy.ExclusionLifecycle != model.EdgeExclusionLifecycleExpiredHold || !shown.Policy.ExclusionEvidenceFresh || shown.Policy.ExclusionEvidenceCheckedAt == nil {
-		t.Fatalf("read view omitted lifecycle/evidence freshness: %+v", shown.Policy)
-	}
+	testkit.Requiref(t, !(shown.Policy.ExclusionLifecycle != model.EdgeExclusionLifecycleExpiredHold || !shown.Policy.ExclusionEvidenceFresh || shown.Policy.ExclusionEvidenceCheckedAt == nil), "read view omitted lifecycle/evidence freshness: %+v", shown.Policy)
 	deletePath := "/v1/edge/route-policies/" + app.Route.Hostname + "?expected_exclusion_generation=" + fmt.Sprintf("%d", expired.ExclusionGeneration) + "&expected_exclusion_fence=" + url.QueryEscape(expired.ExclusionFence)
 	deleted := performJSONRequest(t, server, "DELETE", deletePath, platformAdminKey, nil)
-	if deleted.Code != 200 {
-		t.Fatalf("expired evidence-backed delete: %d %s", deleted.Code, deleted.Body.String())
-	}
+	testkit.Requiref(t, deleted.Code == 200, "expired evidence-backed delete: %d %s", deleted.Code, deleted.Body.String())
 }
 
 func TestEdgeExclusionMetricsAreLowCardinalityAndAlertOnRedundancy(t *testing.T) {
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	app = deployAppForEdgeRouteTest(t, storeState, app)
 	recordHealthyEdgeForRouteTest(t, storeState, "edge-us-1", "edge-group-country-us", "15.204.94.71")
-	created := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
-		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"},
-		"exclusion_reason": "tls failure", "min_healthy_edge_nodes": 2,
-	})
-	if created.Code != 200 {
-		t.Fatalf("create exclusion: %d %s", created.Code, created.Body.String())
-	}
+	created := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"}, "exclusion_reason": "tls failure", "min_healthy_edge_nodes": 2})
+	testkit.Requiref(t, created.Code == 200, "create exclusion: %d %s", created.Code, created.Body.String())
 	var response struct {
 		Policy model.EdgeRoutePolicy `json:"policy"`
 	}
@@ -179,11 +130,7 @@ func TestEdgeExclusionMetricsAreLowCardinalityAndAlertOnRedundancy(t *testing.T)
 	var out strings.Builder
 	server.writeEdgeExclusionMetrics(&out)
 	metrics := out.String()
-	for _, want := range []string{
-		`fugue_edge_exclusion_policies{lifecycle="active",scope="edge"} 1.000000`,
-		`fugue_edge_exclusion_redundancy_at_risk 1.000000`,
-		`fugue_edge_exclusion_no_safe_route 1.000000`,
-	} {
+	for _, want := range []string{`fugue_edge_exclusion_policies{lifecycle="active",scope="edge"} 1.000000`, `fugue_edge_exclusion_redundancy_at_risk 1.000000`, `fugue_edge_exclusion_no_safe_route 1.000000`} {
 		testkit.Requiref(t, strings.Contains(metrics, want), "metrics missing %q:\n%s", want, metrics)
 	}
 	testkit.Requiref(t, !(strings.Contains(metrics, app.Route.Hostname) || strings.Contains(metrics, response.Policy.ExclusionOwnerDigest) || strings.Contains(metrics, response.Policy.ExclusionFence)), "metrics leaked high-cardinality policy identity:\n%s", metrics)
@@ -225,9 +172,7 @@ func TestPlatformDomainDeleteCannotBypassHeldExclusion(t *testing.T) {
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	const hostname = "held.fugue.pro"
 	putDomain := performJSONRequest(t, server, "PUT", "/v1/admin/domains/"+hostname, platformAdminKey, map[string]any{"app_id": app.ID, "route_policy": model.EdgeRoutePolicyCanary, "edge_group_id": "edge-group-country-us"})
-	if putDomain.Code != 200 {
-		t.Fatalf("put domain: %d %s", putDomain.Code, putDomain.Body.String())
-	}
+	testkit.Requiref(t, putDomain.Code == 200, "put domain: %d %s", putDomain.Code, putDomain.Body.String())
 	policy := testkit.Must(storeState.GetEdgeRoutePolicy(hostname))(t)
 	policy.ExcludedEdgeIDs = []string{"edge-de-1"}
 	policy.ExclusionReason = "DE TLS failure"

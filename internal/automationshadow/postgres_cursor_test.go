@@ -37,8 +37,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	exec("CREATE TABLE IF NOT EXISTS public.fugue_meta (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())")
 	exec(cursorSchema)
 	exec(progressSchema)
-	exec("DELETE FROM public.fugue_meta WHERE key IN ($1, $2)", "automation-shadow/owner/v1",
-		observationcontract.ObservationCheckpointKey("automation-shadow-cursor/v1"))
+	exec("DELETE FROM public.fugue_meta WHERE key IN ($1, $2)", "automation-shadow/owner/v1", observationcontract.ObservationCheckpointKey("automation-shadow-cursor/v1"))
 	role := pgx.Identifier{fmt.Sprintf("fugue_shadow_cursor_%d", os.Getpid())}.Sanitize()
 	exec("CREATE ROLE " + role)
 	defer func() {
@@ -49,16 +48,8 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	defer db.Close()
 	worker := PostgresCursor{DB: db}
 	testkit.WantErr(t, testkit.Err(worker.ReadAutomationShadowCursor(ctx)), "unprovisioned worker can read cursor")
-	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
-		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_owner_v1(), fugue_automation_shadow.read_cursor_v1(), " +
-		"fugue_automation_shadow.compare_and_swap_cursor_v1(text,text), fugue_automation_shadow.read_progress_v1(), " +
-		"fugue_automation_shadow.record_pass_v1(boolean) TO " + role)
-	for _, query := range []string{
-		"SELECT value FROM public.fugue_meta",
-		"UPDATE public.fugue_meta SET value='worker' WHERE key='automation-shadow/owner/v1'",
-		"INSERT INTO public.fugue_meta(key,value) VALUES ('other-cursor','{}')",
-		"CREATE TABLE fugue_automation_shadow.unapproved (id int)",
-	} {
+	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role + "; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_owner_v1(), fugue_automation_shadow.read_cursor_v1(), " + "fugue_automation_shadow.compare_and_swap_cursor_v1(text,text), fugue_automation_shadow.read_progress_v1(), " + "fugue_automation_shadow.record_pass_v1(boolean) TO " + role)
+	for _, query := range []string{"SELECT value FROM public.fugue_meta", "UPDATE public.fugue_meta SET value='worker' WHERE key='automation-shadow/owner/v1'", "INSERT INTO public.fugue_meta(key,value) VALUES ('other-cursor','{}')", "CREATE TABLE fugue_automation_shadow.unapproved (id int)"} {
 		testkit.WantErrf(t, testkit.Err(db.ExecContext(ctx, query)), "worker could execute %s", query)
 	}
 	scheduler := PostgresScheduler{DB: db}
@@ -75,8 +66,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	if raw, err := worker.ReadAutomationShadowCursor(ctx); err != nil || raw != nil {
 		t.Fatalf("absent cursor = %s, %v", raw, err)
 	}
-	exec("INSERT INTO public.fugue_meta(key,value) VALUES ($1,$2)",
-		observationcontract.ObservationCheckpointKey("automation-shadow-cursor/v1"), string(first))
+	exec("INSERT INTO public.fugue_meta(key,value) VALUES ($1,$2)", observationcontract.ObservationCheckpointKey("automation-shadow-cursor/v1"), string(first))
 	exec("INSERT INTO public.fugue_meta(key,value) VALUES ('automation-shadow/owner/v1','worker')")
 	if owned, err := scheduler.OwnsWriter(ctx); err != nil || !owned {
 		t.Fatalf("active worker could not read ownership: %t, %v", owned, err)
@@ -127,11 +117,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	f := &runnerFixture{policy: model.AutomationPolicy{
-		ID: "policy", TenantID: "tenant", Scope: model.AutomationScope{Type: "app", ID: "app"},
-		Mode: model.GatePolicyModeShadow, Generation: 1,
-		Rules: []model.AutomationRule{{ID: "rule", Trigger: model.AutomationTrigger{Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes", RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "15m"}}}},
-	}}
+	f := &runnerFixture{policy: model.AutomationPolicy{ID: "policy", TenantID: "tenant", Scope: model.AutomationScope{Type: "app", ID: "app"}, Mode: model.GatePolicyModeShadow, Generation: 1, Rules: []model.AutomationRule{{ID: "rule", Trigger: model.AutomationTrigger{Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes", RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "15m"}}}}}}
 	ran := false
 	Runner{
 		RecordLeadershipError: func(err error) { t.Error(err); cancel() },

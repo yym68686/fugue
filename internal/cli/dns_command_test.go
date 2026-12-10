@@ -29,9 +29,7 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 	}))
 	defer apiServer.Close()
 	webServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/admin/workspaces/resolve" {
-			t.Fatalf("unexpected web request %s %s", r.Method, r.URL.String())
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/api/admin/workspaces/resolve"), "unexpected web request %s %s", r.Method, r.URL.String())
 		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer admin-token", "unexpected web auth header")
 		testkit.Equal(t, r.URL.Query().Get("email"), "user@example.com", "unexpected account query")
 		_, _ = w.Write([]byte(`{"email":"user@example.com","workspace":{"tenantId":"tenant_acct","tenantName":"User workspace","defaultProjectId":"project_default","defaultProjectName":"default"}}`))

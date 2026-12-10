@@ -13,13 +13,7 @@ import (
 
 func TestDefaultPrefersOccupiedSharedLocation(t *testing.T) {
 	older := time.Unix(1, 0)
-	nodes := []Node{
-		{Name: "dedicated", RuntimeID: "runtime_dedicated", CountryCode: "de", HasPods: true, StatusRank: 3},
-		{Name: "empty", CountryCode: "ca", StatusRank: 3},
-		{Name: "regional", Region: "central", HasPods: true, StatusRank: 3},
-		{Name: "recent", CountryCode: "fr", Region: "west", HasPods: true, StatusRank: 3, CreatedAt: older.Add(time.Second)},
-		{Name: "older", SharedPool: true, RuntimeID: "runtime_other", CountryCode: "us", Region: " east ", HasPods: true, StatusRank: 3, CreatedAt: older},
-	}
+	nodes := []Node{{Name: "dedicated", RuntimeID: "runtime_dedicated", CountryCode: "de", HasPods: true, StatusRank: 3}, {Name: "empty", CountryCode: "ca", StatusRank: 3}, {Name: "regional", Region: "central", HasPods: true, StatusRank: 3}, {Name: "recent", CountryCode: "fr", Region: "west", HasPods: true, StatusRank: 3, CreatedAt: older.Add(time.Second)}, {Name: "older", SharedPool: true, RuntimeID: "runtime_other", CountryCode: "us", Region: " east ", HasPods: true, StatusRank: 3, CreatedAt: older}}
 	labels, region, found := Default(nodes)
 	testkit.Requiref(t, !(!found || region != "east" || !reflect.DeepEqual(labels, map[string]string{runtime.LocationCountryCodeLabelKey: "us"})), "default location = %v, %q, %v", labels, region, found)
 	labels, _, found = Default(nodes[:2])

@@ -16,16 +16,7 @@ func TestImportGitHubStoresRequestedEnvStartupCommandAndPersistentStorageOnCreat
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	startupCommand := "npm run start"
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-github", apiKey, map[string]any{
-		"tenant_id":          tenant.ID,
-		"repo_url":           "https://github.com/example/demo",
-		"name":               "demo",
-		"build_strategy":     model.AppBuildStrategyDockerfile,
-		"dockerfile_path":    "Dockerfile",
-		"startup_command":    startupCommand,
-		"persistent_storage": map[string]any{"mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}, {"kind": "file", "path": "/srv/config.json", "seed_content": "{\"demo\":true}"}}},
-		"env":                map[string]string{"OPENAI_API_KEY": "sk-demo", "APP_ENV": "production"},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-github", apiKey, map[string]any{"tenant_id": tenant.ID, "repo_url": "https://github.com/example/demo", "name": "demo", "build_strategy": model.AppBuildStrategyDockerfile, "dockerfile_path": "Dockerfile", "startup_command": startupCommand, "persistent_storage": map[string]any{"mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}, {"kind": "file", "path": "/srv/config.json", "seed_content": "{\"demo\":true}"}}}, "env": map[string]string{"OPENAI_API_KEY": "sk-demo", "APP_ENV": "production"}})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
 		App       model.App       `json:"app"`
@@ -40,9 +31,7 @@ func TestImportGitHubStoresRequestedEnvStartupCommandAndPersistentStorageOnCreat
 		t.Fatalf("expected app env APP_ENV=production, got %q", got)
 	}
 	testkit.Requiref(t, !(len(app.Spec.Command) != 3 || app.Spec.Command[0] != "sh" || app.Spec.Command[1] != "-lc" || app.Spec.Command[2] != startupCommand), "expected app command to wrap startup command, got %#v", app.Spec.Command)
-	if app.Spec.PersistentStorage == nil || len(app.Spec.PersistentStorage.Mounts) != 2 {
-		t.Fatalf("expected app persistent storage mounts, got %+v", app.Spec.PersistentStorage)
-	}
+	testkit.Requiref(t, !(app.Spec.PersistentStorage == nil || len(app.Spec.PersistentStorage.Mounts) != 2), "expected app persistent storage mounts, got %+v", app.Spec.PersistentStorage)
 	if got := app.Spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
 		t.Fatalf("expected default persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
 	}
@@ -60,9 +49,7 @@ func TestImportGitHubStoresRequestedEnvStartupCommandAndPersistentStorageOnCreat
 		t.Fatalf("expected desired spec env APP_ENV=production, got %q", got)
 	}
 	testkit.Requiref(t, !(len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand), "expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
-	if op.DesiredSpec.PersistentStorage == nil || len(op.DesiredSpec.PersistentStorage.Mounts) != 2 {
-		t.Fatalf("expected desired spec persistent storage mounts, got %+v", op.DesiredSpec.PersistentStorage)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec.PersistentStorage == nil || len(op.DesiredSpec.PersistentStorage.Mounts) != 2), "expected desired spec persistent storage mounts, got %+v", op.DesiredSpec.PersistentStorage)
 	if got := op.DesiredSpec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
 		t.Fatalf("expected desired default persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
 	}
@@ -77,15 +64,7 @@ func TestImportGitHubBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Import GitHub Background Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-github", apiKey, map[string]any{
-		"tenant_id":       tenant.ID,
-		"repo_url":        "https://github.com/example/demo",
-		"name":            "demo",
-		"build_strategy":  model.AppBuildStrategyDockerfile,
-		"dockerfile_path": "Dockerfile",
-		"network_mode":    model.AppNetworkModeBackground,
-		"service_port":    8080,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-github", apiKey, map[string]any{"tenant_id": tenant.ID, "repo_url": "https://github.com/example/demo", "name": "demo", "build_strategy": model.AppBuildStrategyDockerfile, "dockerfile_path": "Dockerfile", "network_mode": model.AppNetworkModeBackground, "service_port": 8080})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
 		App       model.App       `json:"app"`
@@ -95,9 +74,7 @@ func TestImportGitHubBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	app := testkit.Must(s.GetApp(response.App.ID))(t)
 	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeBackground, "expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
 	testkit.Requiref(t, len(app.Spec.Ports) == 0, "expected background app to clear service ports, got %v", app.Spec.Ports)
-	if app.Route != nil && app.Route.Hostname != "" {
-		t.Fatalf("expected background app route to stay empty, got %+v", app.Route)
-	}
+	testkit.Requiref(t, !(app.Route != nil && app.Route.Hostname != ""), "expected background app route to stay empty, got %+v", app.Route)
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeBackground, "expected desired spec network mode %q, got %q", model.AppNetworkModeBackground, op.DesiredSpec.NetworkMode)
@@ -110,33 +87,19 @@ func TestImportGitHubInternalModeSkipsRouteButExposesInternalService(t *testing.
 	tenant := mustCreateTenant(t, s, "Import GitHub Internal Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{RegistryPushBase: "registry.internal.example"})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-github", apiKey, map[string]any{
-		"tenant_id":       tenant.ID,
-		"repo_url":        "https://github.com/example/demo",
-		"name":            "demo",
-		"build_strategy":  model.AppBuildStrategyDockerfile,
-		"dockerfile_path": "Dockerfile",
-		"network_mode":    model.AppNetworkModeInternal,
-		"service_port":    7777,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-github", apiKey, map[string]any{"tenant_id": tenant.ID, "repo_url": "https://github.com/example/demo", "name": "demo", "build_strategy": model.AppBuildStrategyDockerfile, "dockerfile_path": "Dockerfile", "network_mode": model.AppNetworkModeInternal, "service_port": 7777})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.App.InternalService == nil || response.App.InternalService.Port != 7777 {
-		t.Fatalf("expected internal service metadata with port 7777, got %+v", response.App.InternalService)
-	}
-	if response.App.Route != nil && response.App.Route.Hostname != "" {
-		t.Fatalf("expected response app route to stay empty, got %+v", response.App.Route)
-	}
+	testkit.Requiref(t, !(response.App.InternalService == nil || response.App.InternalService.Port != 7777), "expected internal service metadata with port 7777, got %+v", response.App.InternalService)
+	testkit.Requiref(t, !(response.App.Route != nil && response.App.Route.Hostname != ""), "expected response app route to stay empty, got %+v", response.App.Route)
 	app := testkit.Must(s.GetApp(response.App.ID))(t)
 	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeInternal, "expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
 	testkit.Requiref(t, !(len(app.Spec.Ports) != 1 || app.Spec.Ports[0] != 7777), "expected internal app to preserve service port 7777, got %v", app.Spec.Ports)
-	if app.Route != nil && app.Route.Hostname != "" {
-		t.Fatalf("expected internal app route to stay empty, got %+v", app.Route)
-	}
+	testkit.Requiref(t, !(app.Route != nil && app.Route.Hostname != ""), "expected internal app route to stay empty, got %+v", app.Route)
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeInternal, "expected desired spec network mode %q, got %q", model.AppNetworkModeInternal, op.DesiredSpec.NetworkMode)

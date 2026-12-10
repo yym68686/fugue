@@ -11,11 +11,7 @@ import (
 func TestTUILiveSamplesRetainKubeletTimeAcrossCachedReads(t *testing.T) {
 	_, server, _, app := setupAppConfigTestServer(t, appObservabilityTestSpec())
 	at := time.Now().Add(-10 * time.Second).UTC().Truncate(time.Second)
-	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
-		node:    model.ClusterNode{Name: "node-a", ObservedAt: &at},
-		pods:    []clusterNodePod{rightSizingTestPod("pod-a", "Running", app.ID, app.Name)},
-		summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{rightSizingTestPodUsage("pod-a", 100, 256, 80, 240, 1)}},
-	}})
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "node-a", ObservedAt: &at}, pods: []clusterNodePod{rightSizingTestPod("pod-a", "Running", app.ID, app.Name)}, summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{rightSizingTestPodUsage("pod-a", 100, 256, 80, 240, 1)}}}})
 	first := server.appLiveResourceTimeseries(context.Background(), app)
 	second := server.appLiveResourceTimeseries(context.Background(), app)
 	testkit.Requiref(t, !(len(first) != 3 || len(second) != 3), "missing live samples: %v %v", first, second)
@@ -31,15 +27,10 @@ func TestTUIResourceHistoryUsesCorrectPerReplicaSeries(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	cpu := int64(150)
 	oldCPU := int64(999)
-	testkit.NoErr(t, state.RecordResourceUsageSamples([]model.ResourceUsageSample{
-		{TenantID: app.TenantID, TargetKind: rightSizingSampleTargetKind(model.ClusterNodeWorkloadKindApp), TargetID: app.ID, ObservedAt: now.Add(-time.Minute), CPUMilliCores: &cpu},
-		{TenantID: app.TenantID, TargetKind: model.ClusterNodeWorkloadKindApp, TargetID: app.ID, ObservedAt: now.Add(-time.Minute), CPUMilliCores: &oldCPU},
-	}, time.Time{}))
+	testkit.NoErr(t, state.RecordResourceUsageSamples([]model.ResourceUsageSample{{TenantID: app.TenantID, TargetKind: rightSizingSampleTargetKind(model.ClusterNodeWorkloadKindApp), TargetID: app.ID, ObservedAt: now.Add(-time.Minute), CPUMilliCores: &cpu}, {TenantID: app.TenantID, TargetKind: model.ClusterNodeWorkloadKindApp, TargetID: app.ID, ObservedAt: now.Add(-time.Minute), CPUMilliCores: &oldCPU}}, time.Time{}))
 	series := testkit.Must(server.appResourceTimeseries(app, appObservabilityWindow{Since: now.Add(-15 * time.Minute).Format(time.RFC3339), Until: now.Format(time.RFC3339)}))(t)
 	points := series[0]["points"].([]map[string]any)
-	if len(points) != 1 || points[0]["value"] != cpu || series[0]["interval_seconds"] != int(resourceUsageSampleInterval.Seconds()) {
-		t.Fatalf("wrong measurement series %+v", series[0])
-	}
+	testkit.Requiref(t, !(len(points) != 1 || points[0]["value"] != cpu || series[0]["interval_seconds"] != int(resourceUsageSampleInterval.Seconds())), "wrong measurement series %+v", series[0])
 	if points := series[1]["points"].([]map[string]any); points[0]["value"] != nil {
 		t.Fatal("missing memory became zero")
 	}

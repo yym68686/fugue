@@ -55,16 +55,12 @@ func TestRunAppResourcesApplyEmitsDatabaseNextStepWithoutFanout(t *testing.T) {
 	mustNoErr(t, json.Unmarshal(jsonOut.Bytes(), &payload))
 	testkit.Requiref(t, !(payload.Operation.ID != "op_deploy" || payload.Operation.DesiredSpec.Postgres.Password != redactedSecretValue || len(payload.NextSteps) != 1), "unexpected apply payload: %+v", payload)
 	next := payload.NextSteps[0]
-	testkit.Requiref(t, !(next.Kind != "reapply_after_app_deploy" || next.AfterOperationID != "op_deploy" ||
-		len(next.PendingDatabases) != 1 || next.PendingDatabases[0].ServiceID != "svc_pg" ||
-		!strings.Contains(next.Command, "fugue app resources apply app_123") ||
-		!strings.Contains(next.Command, "--window-hours 168") || !strings.HasSuffix(next.Command, "--wait=false")), "unexpected database next step: %+v", next)
+	testkit.Requiref(t, !(next.Kind != "reapply_after_app_deploy" || next.AfterOperationID != "op_deploy" || len(next.PendingDatabases) != 1 || next.PendingDatabases[0].ServiceID != "svc_pg" || !strings.Contains(next.Command, "fugue app resources apply app_123") || !strings.Contains(next.Command, "--window-hours 168") || !strings.HasSuffix(next.Command, "--wait=false")), "unexpected database next step: %+v", next)
 	var textOut, textErr bytes.Buffer
 	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "resources", "apply", "demo", "--wait=false"}, &textOut, &textErr); err != nil {
 		t.Fatalf("text app resources apply: %v stderr=%s", err, textErr.String())
 	}
-	testkit.Requiref(t, !(!strings.Contains(textOut.String(), "database_resize_next_step=fugue app resources apply app_123") ||
-		!strings.Contains(textOut.String(), "after operation op_deploy is terminal")), "text output did not make the second durable step explicit:\n%s", textOut.String())
+	testkit.Requiref(t, !(!strings.Contains(textOut.String(), "database_resize_next_step=fugue app resources apply app_123") || !strings.Contains(textOut.String(), "after operation op_deploy is terminal")), "text output did not make the second durable step explicit:\n%s", textOut.String())
 	testkit.Requiref(t, mutations.Load() == 2, "two CLI invocations made %d mutations; expected exactly one server apply each and no DB fanout", mutations.Load())
 }
 
@@ -72,10 +68,7 @@ func TestAppResourceApplyNextStepFailsClosedForPartialRecommendation(t *testing.
 	t.Parallel()
 	current := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768}
 	partial := model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768, CPULimitMilliCores: 500}
-	response := appResourceRecommendationApplyResponse{
-		Operation:      &model.Operation{ID: "op_deploy", Type: model.OperationTypeDeploy},
-		Recommendation: model.AppRightSizingRecommendation{BackingServices: []model.ResourceRightSizingRecommendation{{TargetID: "svc_pg", ServiceType: model.BackingServiceTypePostgres, Ready: true, Current: &current, Recommended: &partial}}},
-	}
+	response := appResourceRecommendationApplyResponse{Operation: &model.Operation{ID: "op_deploy", Type: model.OperationTypeDeploy}, Recommendation: model.AppRightSizingRecommendation{BackingServices: []model.ResourceRightSizingRecommendation{{TargetID: "svc_pg", ServiceType: model.BackingServiceTypePostgres, Ready: true, Current: &current, Recommended: &partial}}}}
 	if steps := appResourceApplyDatabaseNextSteps("app_123", 168, 12, response); len(steps) != 0 {
 		t.Fatalf("empty recommendation produced next steps: %+v", steps)
 	}

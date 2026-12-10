@@ -26,18 +26,7 @@ func TestNodeUpdaterLocalPVDecommissionDecisionExecutesPathGuard(t *testing.T) {
 	testkit.NoErr(t, os.WriteFile(imagePath, make([]byte, 1024), 0o600), "write LocalPV image fixture")
 	inventoryPath := filepath.Join(tmpDir, "inventory.json")
 	decisionPath := filepath.Join(tmpDir, "decision.json")
-	inventory, err := json.Marshal(map[string]any{
-		"inventory": map[string]any{
-			"image_path":           imagePath,
-			"image_size_bytes":     1024,
-			"loop_device":          "/dev/loop-test",
-			"loop_backing_file":    imagePath,
-			"lv_count":             0,
-			"bound_pv_count":       0,
-			"unsafe_reasons":       []string{},
-			"safe_to_decommission": true,
-		},
-	})
+	inventory, err := json.Marshal(map[string]any{"inventory": map[string]any{"image_path": imagePath, "image_size_bytes": 1024, "loop_device": "/dev/loop-test", "loop_backing_file": imagePath, "lv_count": 0, "bound_pv_count": 0, "unsafe_reasons": []string{}, "safe_to_decommission": true}})
 	testkit.NoErrf(t, err, "marshal LocalPV inventory fixture: %v", err)
 	testkit.NoErr(t, os.WriteFile(inventoryPath, inventory, 0o600), "write LocalPV inventory fixture")
 	harness := prefix + `
@@ -122,13 +111,7 @@ localpv_inventory_json >"${TEST_OUTPUT_PATH}"
 	scriptPath := filepath.Join(tmpDir, "node-updater-localpv-inventory-test.sh")
 	testkit.NoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700), "write LocalPV inventory harness")
 	cmd := exec.Command("bash", scriptPath)
-	cmd.Env = append(os.Environ(),
-		"PATH="+binDir+":"+os.Getenv("PATH"),
-		"TEST_IMAGE_PATH="+imagePath,
-		"TEST_OUTPUT_PATH="+outputPath,
-		"FUGUE_LOCALPV_IMAGE_PATH="+imagePath,
-		"FUGUE_NODE_UPDATER_CLUSTER_NODE_NAME=fortedrape8",
-	)
+	cmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"), "TEST_IMAGE_PATH="+imagePath, "TEST_OUTPUT_PATH="+outputPath, "FUGUE_LOCALPV_IMAGE_PATH="+imagePath, "FUGUE_NODE_UPDATER_CLUSTER_NODE_NAME=fortedrape8")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("LocalPV inventory harness failed: %v\n%s", err, output)
 	}

@@ -17,12 +17,7 @@ func TestCredentialEnvelopeIsBoundToStorageIdentity(t *testing.T) {
 	if got, err := envelope.Open(binding, sealed); err != nil || got != credentials {
 		t.Fatalf("credential round trip failed: %v", err)
 	}
-	for _, other := range []Binding{
-		{SecretID: "other", TenantID: "tenant", BackendID: "backend", Revision: "first"},
-		{SecretID: "secret", TenantID: "", BackendID: "backend", Revision: "first"},
-		{SecretID: "secret", TenantID: "tenant", BackendID: "other", Revision: "first"},
-		{SecretID: "secret", TenantID: "tenant", BackendID: "backend", Revision: "second"},
-	} {
+	for _, other := range []Binding{{SecretID: "other", TenantID: "tenant", BackendID: "backend", Revision: "first"}, {SecretID: "secret", TenantID: "", BackendID: "backend", Revision: "first"}, {SecretID: "secret", TenantID: "tenant", BackendID: "other", Revision: "first"}, {SecretID: "secret", TenantID: "tenant", BackendID: "backend", Revision: "second"}} {
 		testkit.WantErrf(t, testkit.Err(envelope.Open(other, sealed)), "accepted different binding %+v", other)
 	}
 	wrongKey := testkit.Must(New(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))))(t)

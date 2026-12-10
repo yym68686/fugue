@@ -33,8 +33,7 @@ func TestDNSCandidateProjectionAppliesSignedOfflineIntent(t *testing.T) {
 	nodes := []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Healthy: true}, {ID: "edge-b", EdgeGroupID: "edge-group-a", PublicIPv4: "9.9.9.9", Healthy: false}}
 	result := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
 	mustNoErr(t, projectDNSReadiness(&result, nodes, now))
-	policy := &platformproducer.ProjectionPolicyInput{DNSReadiness: result.Policy.DNSReadiness, TLSReadiness: result.Policy.TLSReadiness, Cohorts: result.Policy.TrafficRolloutCohorts,
-		OfflineEdges: []platformproducer.OfflineEdge{{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance", ExpectedRecoveryDate: "2020-01-01"}}}
+	policy := &platformproducer.ProjectionPolicyInput{DNSReadiness: result.Policy.DNSReadiness, TLSReadiness: result.Policy.TLSReadiness, Cohorts: result.Policy.TrafficRolloutCohorts, OfflineEdges: []platformproducer.OfflineEdge{{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance", ExpectedRecoveryDate: "2020-01-01"}}}
 	mustNoErr(t, projectDNSReadinessWithPolicy(&result, nodes, now, policy))
 	testkit.Require(t, !(len(result.RuntimeSnapshot.DNSEdgeEndpoints) != 1 || result.RuntimeSnapshot.DNSEdgeEndpoints[0].EdgeID != "edge-b"), "held healthy endpoint still eligible", result.RuntimeSnapshot.DNSEdgeEndpoints)
 	previous := result

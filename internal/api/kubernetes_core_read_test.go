@@ -37,8 +37,7 @@ func TestKubernetesNodeReadNegotiatesWithoutChangingObservation(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.RequestURI() != "/api/v1/nodes/edge-a" || r.Header.Get("Authorization") != "Bearer fixture"), "unexpected request: %s %s", r.Method, r.URL.RequestURI())
-				testkit.Checkf(t, !(calls == 1 && !strings.HasPrefix(r.Header.Get("Accept"), kuberuntime.ContentTypeProtobuf) ||
-					calls == 2 && r.Header.Get("Accept") != kuberuntime.ContentTypeJSON), "unexpected negotiation: %q", r.Header.Get("Accept"))
+				testkit.Checkf(t, !(calls == 1 && !strings.HasPrefix(r.Header.Get("Accept"), kuberuntime.ContentTypeProtobuf) || calls == 2 && r.Header.Get("Accept") != kuberuntime.ContentTypeJSON), "unexpected negotiation: %q", r.Header.Get("Accept"))
 				switch mode {
 				case "fallback":
 					if calls == 1 {
@@ -96,8 +95,7 @@ func TestKubernetesObjectRevisionFailsClosed(t *testing.T) {
 			calls := 0
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				testkit.Checkf(t, !(calls == 1 && r.Header.Get("Accept") != kubernetesMetadataAccept || calls == 2 && r.Header.Get("Accept") != "application/json" ||
-					r.URL.RequestURI() != "/api/v1/namespaces/fugue-system/pods/pod-a"), "unexpected metadata request: %s %q", r.URL.RequestURI(), r.Header.Get("Accept"))
+				testkit.Checkf(t, !(calls == 1 && r.Header.Get("Accept") != kubernetesMetadataAccept || calls == 2 && r.Header.Get("Accept") != "application/json" || r.URL.RequestURI() != "/api/v1/namespaces/fugue-system/pods/pod-a"), "unexpected metadata request: %s %q", r.URL.RequestURI(), r.Header.Get("Accept"))
 				switch mode {
 				case "protobuf", "changed":
 					w.Header().Set("Content-Type", kuberuntime.ContentTypeProtobuf)
@@ -128,8 +126,7 @@ func TestKubernetesObjectRevisionFailsClosed(t *testing.T) {
 			err := c.getKubernetesObjectRevision(t.Context(), "/api/v1/namespaces/fugue-system/pods/pod-a", "Pod", &got)
 			wantMatch := mode == "protobuf" || mode == "full_json" || mode == "fallback"
 			wantErr := mode == "forbidden" || mode == "wrong_kind"
-			testkit.Requiref(t, !(got.matches(&original) != wantMatch || (err != nil) != wantErr ||
-				(calls == 2) != (mode == "fallback")), "unexpected match/calls: %+v err=%v calls=%d", got, err, calls)
+			testkit.Requiref(t, !(got.matches(&original) != wantMatch || (err != nil) != wantErr || (calls == 2) != (mode == "fallback")), "unexpected match/calls: %+v err=%v calls=%d", got, err, calls)
 		})
 	}
 }
@@ -145,9 +142,7 @@ func TestNodeCapacitySummaryOnlyRetriesExplicitRejection(t *testing.T) {
 				if calls > 1 {
 					query = ""
 				}
-				if r.URL.RawQuery != query || r.URL.Path != "/api/v1/nodes/edge-a/proxy/stats/summary" {
-					t.Errorf("unexpected stats query: %s", r.URL.RequestURI())
-				}
+				testkit.Checkf(t, !(r.URL.RawQuery != query || r.URL.Path != "/api/v1/nodes/edge-a/proxy/stats/summary"), "unexpected stats query: %s", r.URL.RequestURI())
 				if calls == 1 {
 					w.WriteHeader(tc.first)
 					if tc.first != http.StatusOK {

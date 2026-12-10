@@ -206,9 +206,7 @@ func TestHostedWorkerIndependentSelectionOnWireAndRestart(t *testing.T) {
 	for _, packet := range []routeartifact.HostedSelectedPacket{p, c} {
 		started := time.Now().UTC()
 		samples, e := s.witnessHostedWorker(t.Context(), p, packet, payload, roots)
-		if e != nil {
-			t.Fatal("local route/TLS witness failed", packet.Child, e)
-		}
+		testkit.Require(t, e == nil, "local route/TLS witness failed", packet.Child, e)
 		o := routeartifact.HostedObservation{Host: a, Member: p.Delivery.Member, Fence: p.Fence, Decision: p.Decision, StartedAt: started, Samples: samples}
 		if rows, e := o.Evaluate(packet, time.Now().UTC()); e != nil || len(rows) != 1 || !rows[0].Passing {
 			t.Fatal("server rejected exact route or TLS receipt", e)

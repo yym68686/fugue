@@ -26,11 +26,7 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 		record := &r.Intent.DNS[0]
 		options := *record.Application
 		record.Type, record.Values, record.Application = "FUGUE_ROUTE", nil, nil
-		record.Route = &platformconfig.DNSRouteIntent{
-			DNSApplicationIntent: options,
-			Hostnames:            []string{host},
-			Bindings:             []platformconfig.DNSRouteBinding{{Hostname: host, PathPrefix: "/", AppID: "web"}, {Hostname: host, PathPrefix: "/api", AppID: "app"}},
-		}
+		record.Route = &platformconfig.DNSRouteIntent{DNSApplicationIntent: options, Hostnames: []string{host}, Bindings: []platformconfig.DNSRouteBinding{{Hostname: host, PathPrefix: "/", AppID: "web"}, {Hostname: host, PathPrefix: "/api", AppID: "app"}}}
 	}, true)
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test", BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
 	payload, routeID, err := s.verifyDNSServingRelease(parent, candidate)
@@ -61,8 +57,7 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 				if hostname != host || ip != address || path == missing {
 					return routeprobe.Proof{}, errors.New("proof unavailable")
 				}
-				return routeprobe.Proof{Digest: expected[path], State: state, Version: "observed", EdgeID: edge, GroupID: group, CheckedAt: now, ValidUntil: now.Add(time.Minute),
-					TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, RouteArtifactID: routeID, PolicyDigest: payload.Lineage.PolicyDigest, IntentDigest: payload.Lineage.IntentDigest, InputSnapshotDigest: payload.Lineage.InputSnapshotDigest, ReleaseID: candidate.Release.ID, ReleaseChannel: candidate.Release.ReleaseChannel, FencingToken: candidate.Release.FencingToken, ScopeKey: "global"}}, nil
+				return routeprobe.Proof{Digest: expected[path], State: state, Version: "observed", EdgeID: edge, GroupID: group, CheckedAt: now, ValidUntil: now.Add(time.Minute), TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, RouteArtifactID: routeID, PolicyDigest: payload.Lineage.PolicyDigest, IntentDigest: payload.Lineage.IntentDigest, InputSnapshotDigest: payload.Lineage.InputSnapshotDigest, ReleaseID: candidate.Release.ID, ReleaseChannel: candidate.Release.ReleaseChannel, FencingToken: candidate.Release.FencingToken, ScopeKey: "global"}}, nil
 			})
 		for _, fact := range facts {
 			testkit.Require(t, !(fact.Ready && !dnsFactMatchesRelease(fact, parent, candidate, routeID, payload)), "probe was not bound to the exact publication")
@@ -75,14 +70,10 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 			q := new(dns.Msg).SetQuestion(dns.Fqdn(host), dns.TypeA)
 			answer, _ := testkit.Must2((&dns.Client{Net: transport.network, Timeout: time.Second}).Exchange(q, transport.target))(t)
 			if missing != "" {
-				if answer.Rcode != dns.RcodeServerFailure || len(answer.Answer) != 0 {
-					t.Fatal("missing API proof became an answer", transport.network, answer)
-				}
+				testkit.Require(t, !(answer.Rcode != dns.RcodeServerFailure || len(answer.Answer) != 0), "missing API proof became an answer", transport.network, answer)
 				continue
 			}
-			if !answer.Authoritative || answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1 {
-				t.Fatal("no verified authoritative answer", transport.network, answer)
-			}
+			testkit.Require(t, !(!answer.Authoritative || answer.Rcode != dns.RcodeSuccess || len(answer.Answer) != 1), "no verified authoritative answer", transport.network, answer)
 			a, ok := answer.Answer[0].(*dns.A)
 			testkit.Require(t, !(!ok || a.A.String() != address || a.Hdr.Ttl > 60 || a.Hdr.Ttl == 0), "address or TTL policy changed", transport.network, answer)
 		}

@@ -32,24 +32,14 @@ func candidateFixture(t *testing.T) (Intent, RouteGrant, []RouteFact, time.Time)
 		}
 		slices.Sort(proofs[cell.ID])
 	}
-	grant := RouteGrant{
-		TenantID: "tenant_example", Hostname: "app.example.test",
-		RequiredRouteDigestsByCell: proofs,
-		AllowedPoolIDs:             []string{"pool-public"}, RequiredCapabilities: []string{"http", "tls"},
-		MinCandidates: 2, MinDistinctCells: 2, MinDistinctDomains: map[string]int{"host": 2},
-		FactMaxAgeSeconds: 60,
-	}
+	grant := RouteGrant{TenantID: "tenant_example", Hostname: "app.example.test", RequiredRouteDigestsByCell: proofs, AllowedPoolIDs: []string{"pool-public"}, RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 2, MinDistinctCells: 2, MinDistinctDomains: map[string]int{"host": 2}, FactMaxAgeSeconds: 60}
 	facts := make([]RouteFact, 0, len(intent.Edges))
 	cells := make(map[string]string, len(intent.Cells))
 	for _, cell := range intent.Cells {
 		cells[cell.ID] = cell.ServingGroupID()
 	}
 	for _, edge := range intent.Edges {
-		facts = append(facts, RouteFact{
-			EdgeID: edge.ID, LegacyGroupID: cells[edge.AuthorityCellID], ReadyRouteDigests: append([]string(nil), grant.RequiredRouteDigestsByCell[edge.AuthorityCellID]...),
-			TLSHostname: grant.Hostname, ObservedAt: now.Add(-10 * time.Second), ValidUntil: now.Add(time.Minute),
-			Healthy: true, RouteReady: true, TLSReady: true, CapacityAvailable: true,
-		})
+		facts = append(facts, RouteFact{EdgeID: edge.ID, LegacyGroupID: cells[edge.AuthorityCellID], ReadyRouteDigests: append([]string(nil), grant.RequiredRouteDigestsByCell[edge.AuthorityCellID]...), TLSHostname: grant.Hostname, ObservedAt: now.Add(-10 * time.Second), ValidUntil: now.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, CapacityAvailable: true})
 	}
 	return intent, grant, facts, now
 }

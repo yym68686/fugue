@@ -123,9 +123,7 @@ func TestInitialIdleHeaderBudgetDoesNotResetOnDrippedBytes(t *testing.T) {
 			if reused {
 				wantCalls = 1
 			}
-			if err == nil || time.Since(started) > 5*testHeaderTimeout || calls.Load() != wantCalls {
-				t.Fatalf("slow header elapsed=%s err=%v calls=%d", time.Since(started), err, calls.Load())
-			}
+			testkit.Requiref(t, !(err == nil || time.Since(started) > 5*testHeaderTimeout || calls.Load() != wantCalls), "slow header elapsed=%s err=%v calls=%d", time.Since(started), err, calls.Load())
 		})
 	}
 }
@@ -227,9 +225,7 @@ func TestInitialIdleSpeculativeTransportDialRemainsUsable(t *testing.T) {
 	time.Sleep(2 * testHeaderTimeout)
 	var used net.Conn
 	testkit.NoErr(t, do(http.MethodPost, "/mutation", &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { used = info.Conn }}))
-	if used != unused || posts.Load() != 1 || dials.Load() != 2 {
-		t.Fatalf("unused connection reused=%t posts=%d dials=%d", used == unused, posts.Load(), dials.Load())
-	}
+	testkit.Requiref(t, !(used != unused || posts.Load() != 1 || dials.Load() != 2), "unused connection reused=%t posts=%d dials=%d", used == unused, posts.Load(), dials.Load())
 }
 
 func TestInitialIdleShutdownStillClosesUnusedConnections(t *testing.T) {

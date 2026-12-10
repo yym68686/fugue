@@ -42,10 +42,7 @@ func TestRootObligationDiagnosticCannotAuthorizeOrAcceptWriteFlags(t *testing.T)
 }
 
 func TestHotInventoryFailureOutputIsAggregateAndCannotAuthorizeRetirement(t *testing.T) {
-	report := store.CompilerInputHotInventory{CoherentMetadata: true, RootInventoryComplete: true,
-		RootCounts: map[string]int{"current-lkg": 2}, Progress: inputarchive.HotClosureProgress{Phase: "resolve-identities", ResolvedNodes: 7},
-		Cost:                 store.CompilerInputHotCost{RootInventoryUS: 11, Artifacts: store.CompilerInputHotReadCost{Queries: 2, Rows: 3, DecodeUS: 17}},
-		RetirementAuthorized: true, Closure: inputarchive.HotClosure{PlanSHA256: "private-proof", MetadataComplete: true}}
+	report := store.CompilerInputHotInventory{CoherentMetadata: true, RootInventoryComplete: true, RootCounts: map[string]int{"current-lkg": 2}, Progress: inputarchive.HotClosureProgress{Phase: "resolve-identities", ResolvedNodes: 7}, Cost: store.CompilerInputHotCost{RootInventoryUS: 11, Artifacts: store.CompilerInputHotReadCost{Queries: 2, Rows: 3, DecodeUS: 17}}, RetirementAuthorized: true, Closure: inputarchive.HotClosure{PlanSHA256: "private-proof", MetadataComplete: true}}
 	var output bytes.Buffer
 	testkit.NoErr(t, writeHotInventoryFailure(&output, report, fmt.Errorf("private SQL URL token: %w", context.DeadlineExceeded)))
 	testkit.Require(t, !strings.Contains(output.String(), "private"), "partial proof or arbitrary error leaked")
@@ -83,10 +80,7 @@ func TestMaintenanceErrorCategoryDoesNotExposeErrorDetails(t *testing.T) {
 }
 
 func TestRetentionInventoryFailurePreservesSafeCategoryAndWithholdsComplement(t *testing.T) {
-	report := store.CompilerInputRetentionInventory{Schema: "fugue.compiler-input-retention-inventory.v1",
-		UniverseComplete: true, ClassificationComplete: true, ExecutionAuthorized: true, AuditSHA256: "private-proof",
-		Entries: []store.CompilerInputRetentionEntry{{Digest: "private-input", Class: "U"}},
-		Totals:  map[string]store.CompilerInputRetentionTotal{"U": {Inputs: 1}}}
+	report := store.CompilerInputRetentionInventory{Schema: "fugue.compiler-input-retention-inventory.v1", UniverseComplete: true, ClassificationComplete: true, ExecutionAuthorized: true, AuditSHA256: "private-proof", Entries: []store.CompilerInputRetentionEntry{{Digest: "private-input", Class: "U"}}, Totals: map[string]store.CompilerInputRetentionTotal{"U": {Inputs: 1}}}
 	for _, code := range []string{"53400", "57014", "55P03", "private-invalid-code"} {
 		var output bytes.Buffer
 		err := fmt.Errorf("private SQL and URL: %w", &pgconn.PgError{Code: code, Message: "private-driver-message", Detail: "private-value"})
@@ -100,9 +94,7 @@ func TestRetentionInventoryFailurePreservesSafeCategoryAndWithholdsComplement(t 
 			want = "unclassified"
 		}
 		failure := got["failure"].(map[string]any)
-		if failure["stage"] != "connection-or-snapshot" || failure["category"] != want || strings.Contains(output.String(), "private") || got["entries"] != nil || got["totals"] != nil || got["audit_sha256"] != "" {
-			t.Fatal("refusal lost safe diagnosis or exposed a partial complement", output.String())
-		}
+		testkit.Require(t, !(failure["stage"] != "connection-or-snapshot" || failure["category"] != want || strings.Contains(output.String(), "private") || got["entries"] != nil || got["totals"] != nil || got["audit_sha256"] != ""), "refusal lost safe diagnosis or exposed a partial complement", output.String())
 		for _, field := range []string{"universe_complete", "classification_complete", "execution_authorized"} {
 			testkit.Require(t, got[field] == false, "failed audit retained a complete/authority flag", field)
 		}

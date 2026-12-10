@@ -195,10 +195,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			}
 		}
 		server.clusterNodeInventoryCache = newClusterInventory(time.Hour, nil)
-		server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{
-			{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}},
-			{node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}},
-		})
+		server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}}, {node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}}})
 	}
 	seedInventory()
 	principal := platformProducerPrincipal()
@@ -488,11 +485,8 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		repair, fresh := active("gray")
 		_, pending := active("full")
 		verified, err := state.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-		testkit.Require(t, !(captureCalls != 1 || fresh.ID == badGray.ID ||
-			repair.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID ||
-			repair.Metadata["compiler_version"] != platformconfig.CompactOnlyInputCompilerVersion), "changed current-compiler input remained blocked on exact same-authority recovery")
-		testkit.Require(t, !(err != nil || pending.ID != recovered.ID || pending.VerificationState != model.PlatformArtifactVerificationStateServingUnverified ||
-			verified == nil || verified.VerifiedByReleaseID != nextFull.ID), "staging changed traffic or fabricated LKG evidence", err)
+		testkit.Require(t, !(captureCalls != 1 || fresh.ID == badGray.ID || repair.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID || repair.Metadata["compiler_version"] != platformconfig.CompactOnlyInputCompilerVersion), "changed current-compiler input remained blocked on exact same-authority recovery")
+		testkit.Require(t, !(err != nil || pending.ID != recovered.ID || pending.VerificationState != model.PlatformArtifactVerificationStateServingUnverified || verified == nil || verified.VerifiedByReleaseID != nextFull.ID), "staging changed traffic or fabricated LKG evidence", err)
 		_, repairShadow := active("shadow")
 		age(repairShadow.ID, 5)
 		age(fresh.ID, 2)

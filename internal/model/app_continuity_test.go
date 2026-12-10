@@ -7,9 +7,7 @@ func TestNormalizeAppZeroDowntimePolicyDefaultsSafeCanary(t *testing.T) {
 	policy := NormalizeAppZeroDowntimePolicy(&AppZeroDowntimePolicy{Enabled: true, Mode: AppZeroDowntimeModeSafe})
 	testkit.Requiref(t, !(policy == nil || !policy.Enabled), "expected enabled policy, got %+v", policy)
 	testkit.Requiref(t, !(policy.Mode != AppZeroDowntimeModeSafe || policy.Strategy != AppZeroDowntimeStrategyStableCandidate), "unexpected safe policy defaults: %+v", policy)
-	if policy.Canary == nil || !policy.Canary.Enabled || policy.Canary.InitialWeight != 1 || policy.Canary.MaxWeight != 100 {
-		t.Fatalf("unexpected safe canary defaults: %+v", policy.Canary)
-	}
+	testkit.Requiref(t, !(policy.Canary == nil || !policy.Canary.Enabled || policy.Canary.InitialWeight != 1 || policy.Canary.MaxWeight != 100), "unexpected safe canary defaults: %+v", policy.Canary)
 	testkit.NoErr(t, ValidateAppZeroDowntimePolicy(policy), "expected safe policy to validate")
 }
 

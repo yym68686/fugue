@@ -26,10 +26,7 @@ func TestGetBackupUsageDecodesWireContract(t *testing.T) {
 	defer server.Close()
 	client := testkit.Must(NewClient(server.URL, "fixture-token"))(t)
 	usage := testkit.Must(client.GetBackupUsage())(t)
-	testkit.Requiref(t, !(usage.BillableBytes != 19 || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 0 ||
-		usage.PhysicalObjectCount == nil || *usage.PhysicalObjectCount != 0 ||
-		usage.Reconciliation == nil || usage.Reconciliation.Status != backupusagecontract.ReconciliationStatusComplete ||
-		usage.Reconciliation.BackendCount != 1), "unexpected decoded usage: %+v", usage)
+	testkit.Requiref(t, !(usage.BillableBytes != 19 || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 0 || usage.PhysicalObjectCount == nil || *usage.PhysicalObjectCount != 0 || usage.Reconciliation == nil || usage.Reconciliation.Status != backupusagecontract.ReconciliationStatusComplete || usage.Reconciliation.BackendCount != 1), "unexpected decoded usage: %+v", usage)
 }
 
 func TestRenderBackupUsageSeparatesBillableAndPhysicalBytes(t *testing.T) {
@@ -42,19 +39,7 @@ func TestRenderBackupUsageSeparatesBillableAndPhysicalBytes(t *testing.T) {
 		PhysicalObjectCount: &physicalObjects,
 		MarkupPercent:       5,
 		EffectiveMultiplier: 1.05,
-		Reconciliation: &backupusagecontract.Reconciliation{
-			Status:                   backupusagecontract.ReconciliationStatusDrift,
-			BackendCount:             1,
-			MeasuredBackendCount:     1,
-			ReferencedBytes:          178,
-			UnreferencedBytes:        70,
-			OrphanedBytes:            70,
-			OrphanedObjectCount:      1,
-			MissingActiveObjectCount: 0,
-			SizeMismatchCount:        2,
-			ObservedAt:               time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC),
-			Message:                  "R2 physical inventory differs from durable backup metadata",
-		},
+		Reconciliation:      &backupusagecontract.Reconciliation{Status: backupusagecontract.ReconciliationStatusDrift, BackendCount: 1, MeasuredBackendCount: 1, ReferencedBytes: 178, UnreferencedBytes: 70, OrphanedBytes: 70, OrphanedObjectCount: 1, MissingActiveObjectCount: 0, SizeMismatchCount: 2, ObservedAt: time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC), Message: "R2 physical inventory differs from durable backup metadata"},
 	}
 	var output bytes.Buffer
 	mustNoErr(t, renderBackupUsage(&output, usage))
@@ -64,12 +49,7 @@ func TestRenderBackupUsageSeparatesBillableAndPhysicalBytes(t *testing.T) {
 }
 
 func TestRenderBackupUsageDoesNotRenderUnavailablePhysicalBytesAsZero(t *testing.T) {
-	usage := backupusagecontract.Usage{
-		Provider:            model.DataBackendProviderCloudflareR2,
-		MarkupPercent:       5,
-		EffectiveMultiplier: 1.05,
-		Reconciliation:      &backupusagecontract.Reconciliation{Status: backupusagecontract.ReconciliationStatusUnavailable, BackendCount: 1, MeasuredBackendCount: 0, ObservedAt: time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC)},
-	}
+	usage := backupusagecontract.Usage{Provider: model.DataBackendProviderCloudflareR2, MarkupPercent: 5, EffectiveMultiplier: 1.05, Reconciliation: &backupusagecontract.Reconciliation{Status: backupusagecontract.ReconciliationStatusUnavailable, BackendCount: 1, MeasuredBackendCount: 0, ObservedAt: time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC)}}
 	var output bytes.Buffer
 	mustNoErr(t, renderBackupUsage(&output, usage))
 	testkit.Requiref(t, !(!strings.Contains(output.String(), "physical_bytes: unavailable") || !strings.Contains(output.String(), "physical_object_count: unavailable")), "unavailable physical measurement was not explicit:\n%s", output.String())

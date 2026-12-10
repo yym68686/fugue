@@ -17,14 +17,8 @@ import (
 func physicalSelectionTestRecord(now time.Time) model.EdgeDNSRecord {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	return model.EdgeDNSRecord{Name: "app.example.test", Type: "A", TTL: 60,
-		AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalQuality, HealthRequired: true, RouteReadyRequired: true,
-			PhysicalSelection: &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion, PrimaryEdgeID: "edge-b", OrderedEdgeIDs: []string{"edge-b", "edge-a"},
-				EvidenceDigest: digest, DNSReceiptID: "actual-answer-1", LoadedDigest: digest, PolicyDigest: digest, Scope: "global", CapturedAt: now}},
-		Candidates: []model.EdgeDNSAnswerCandidate{
-			{IP: "192.0.2.10", EdgeID: "edge-a", EdgeGroupID: "shared", Country: "aa", Score: 1, Weight: 9999, Healthy: true, RouteReady: true, TLSReady: true, DNSEligible: true},
-			{IP: "192.0.2.11", EdgeID: "edge-b", EdgeGroupID: "shared", Country: "bb", Score: 999999, Priority: 9999, Healthy: true, RouteReady: true, TLSReady: true, DNSEligible: true},
-			{IP: "192.0.2.12", EdgeID: "unranked", EdgeGroupID: "other", Healthy: true, RouteReady: true, TLSReady: true, DNSEligible: true},
-		}}
+		AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalQuality, HealthRequired: true, RouteReadyRequired: true, PhysicalSelection: &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion, PrimaryEdgeID: "edge-b", OrderedEdgeIDs: []string{"edge-b", "edge-a"}, EvidenceDigest: digest, DNSReceiptID: "actual-answer-1", LoadedDigest: digest, PolicyDigest: digest, Scope: "global", CapturedAt: now}},
+		Candidates:   []model.EdgeDNSAnswerCandidate{{IP: "192.0.2.10", EdgeID: "edge-a", EdgeGroupID: "shared", Country: "aa", Score: 1, Weight: 9999, Healthy: true, RouteReady: true, TLSReady: true, DNSEligible: true}, {IP: "192.0.2.11", EdgeID: "edge-b", EdgeGroupID: "shared", Country: "bb", Score: 999999, Priority: 9999, Healthy: true, RouteReady: true, TLSReady: true, DNSEligible: true}, {IP: "192.0.2.12", EdgeID: "unranked", EdgeGroupID: "other", Healthy: true, RouteReady: true, TLSReady: true, DNSEligible: true}}}
 }
 
 // Run the actual loaded serving state, readiness filter, UDP writer and replay
@@ -53,9 +47,7 @@ func testHistoricalPhysicalOrderPublishesOverUDPAndRecovers(t *testing.T, kind, 
 	selection := physicalSelectionTestRecord(now).AnswerPolicy.PhysicalSelection
 	original := now.Add(-48 * time.Hour)
 	selection.QualityState, selection.QualityObservedAt = "retained", &original
-	selection.History = &model.PhysicalQualityHistoryUse{EvidenceKind: kind, SourceArtifactID: "verified-original", InputDigest: selection.EvidenceDigest, EvidenceDigest: selection.EvidenceDigest,
-		PolicyVersion: model.PhysicalComparableDeliveryPolicyVersion, ObservedAt: original, AgeSeconds: 172800, Reason: "historical_order_retained_no_fresh_comparable_evidence",
-		OriginalOrder: []string{"edge-b", "edge-a"}, ReusedOrder: []string{"edge-b", "edge-a"}}
+	selection.History = &model.PhysicalQualityHistoryUse{EvidenceKind: kind, SourceArtifactID: "verified-original", InputDigest: selection.EvidenceDigest, EvidenceDigest: selection.EvidenceDigest, PolicyVersion: model.PhysicalComparableDeliveryPolicyVersion, ObservedAt: original, AgeSeconds: 172800, Reason: "historical_order_retained_no_fresh_comparable_evidence", OriginalOrder: []string{"edge-b", "edge-a"}, ReusedOrder: []string{"edge-b", "edge-a"}}
 	if kind == "last_valid" {
 		original = now.Add(-365 * 24 * time.Hour)
 		selection.History.EvidenceKind = ""

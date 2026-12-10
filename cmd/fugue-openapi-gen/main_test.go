@@ -24,14 +24,7 @@ func TestInferAuthKindRejectsCombinedBearerSchemes(t *testing.T) {
 
 func TestRenderRoutesUsesPlatformComponentMiddleware(t *testing.T) {
 	t.Parallel()
-	rendered, err := renderRoutesFile([]routeDefinition{{
-		Method:      "POST",
-		Path:        "/v1/platform-state/consumers/trusted-heartbeat",
-		Pattern:     "POST /v1/platform-state/consumers/trusted-heartbeat",
-		OperationID: "trustedPlatformConsumerHeartbeat",
-		HandlerName: "handleTrustedPlatformConsumerHeartbeat",
-		Auth:        "platform-component",
-	}})
+	rendered, err := renderRoutesFile([]routeDefinition{{Method: "POST", Path: "/v1/platform-state/consumers/trusted-heartbeat", Pattern: "POST /v1/platform-state/consumers/trusted-heartbeat", OperationID: "trustedPlatformConsumerHeartbeat", HandlerName: "handleTrustedPlatformConsumerHeartbeat", Auth: "platform-component"}})
 	testkit.NoErrf(t, err, "render routes: %v", err)
 	testkit.Requiref(t, strings.Contains(string(rendered), "s.auth.RequirePlatformComponent(http.HandlerFunc(s.handleTrustedPlatformConsumerHeartbeat))"), "generated route did not use platform component middleware:\n%s", rendered)
 }

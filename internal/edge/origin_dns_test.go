@@ -176,9 +176,7 @@ func TestEdgeOriginDNSHealthyUDPSkipsTCP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	ips, err := resolver.LookupNetIP(ctx, "ip4", edgeTestServiceHost+".")
-	if err != nil || len(ips) != 1 || !ips[0].IsLoopback() || tcpQueries.Load() != 0 {
-		t.Fatalf("lookup ips=%v err=%v tcp queries=%d", ips, err, tcpQueries.Load())
-	}
+	testkit.Requiref(t, !(err != nil || len(ips) != 1 || !ips[0].IsLoopback() || tcpQueries.Load() != 0), "lookup ips=%v err=%v tcp queries=%d", ips, err, tcpQueries.Load())
 }
 
 func TestEdgeOriginDNSLateUDPWhenTCPIsBlocked(t *testing.T) {

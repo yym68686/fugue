@@ -21,9 +21,7 @@ func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T)
 	ns := runtime.NamespaceForTenant(app.TenantID)
 	objects := map[string]map[string]any{}
 	add := func(name, hibernation, owner string, db model.BackingService) {
-		objects[name] = map[string]any{"metadata": map[string]any{"name": name, "uid": "uid-" + name, "resourceVersion": "1", "namespace": ns,
-			"labels":      map[string]string{runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelProjectID: app.ProjectID, runtime.FugueLabelBackingServiceID: db.ID, runtime.FugueLabelOwnerAppID: owner},
-			"annotations": map[string]any{runtime.CloudNativePGHibernationAnno: hibernation, "example.org/keep": "yes"}}}
+		objects[name] = map[string]any{"metadata": map[string]any{"name": name, "uid": "uid-" + name, "resourceVersion": "1", "namespace": ns, "labels": map[string]string{runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelProjectID: app.ProjectID, runtime.FugueLabelBackingServiceID: db.ID, runtime.FugueLabelOwnerAppID: owner}, "annotations": map[string]any{runtime.CloudNativePGHibernationAnno: hibernation, "example.org/keep": "yes"}}}
 	}
 	add("current", "off", attached.OwnerAppID, attached)
 	add("independent", "off", "", standalone)

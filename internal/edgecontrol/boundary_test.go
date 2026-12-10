@@ -18,25 +18,17 @@ func TestBoundaryStatusHasNoAuthorityOrMutationCapability(t *testing.T) {
 		testkit.Requiref(t, recorder.Code == http.StatusOK, "GET %s status = %d body=%s", path, recorder.Code, recorder.Body.String())
 		var status BoundaryStatus
 		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &status))
-		testkit.Requiref(t, !(status.Schema != BoundarySchemaV1 || status.Mode != "boundary-only" || status.Authority != "none" ||
-			!status.Enabled || status.PublicationEnabled || status.DataPlaneDependency || status.DatabaseCapability ||
-			status.KubernetesCapability || status.BundleSignerCapability), "unsafe boundary status for %s: %+v", path, status)
+		testkit.Requiref(t, !(status.Schema != BoundarySchemaV1 || status.Mode != "boundary-only" || status.Authority != "none" || !status.Enabled || status.PublicationEnabled || status.DataPlaneDependency || status.DatabaseCapability || status.KubernetesCapability || status.BundleSignerCapability), "unsafe boundary status for %s: %+v", path, status)
 	}
 }
 
 func TestBoundaryExposesNoMutationEndpoint(t *testing.T) {
 	t.Parallel()
 	handler := NewBoundary(false).Handler()
-	for _, request := range []*http.Request{
-		httptest.NewRequest(http.MethodPost, "/v1/status", strings.NewReader("{}")),
-		httptest.NewRequest(http.MethodPut, "/v1/authority", strings.NewReader("{}")),
-		httptest.NewRequest(http.MethodDelete, "/v1/bundles/current", nil),
-	} {
+	for _, request := range []*http.Request{httptest.NewRequest(http.MethodPost, "/v1/status", strings.NewReader("{}")), httptest.NewRequest(http.MethodPut, "/v1/authority", strings.NewReader("{}")), httptest.NewRequest(http.MethodDelete, "/v1/bundles/current", nil)} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, request)
-		if recorder.Code != http.StatusMethodNotAllowed && recorder.Code != http.StatusNotFound {
-			t.Fatalf("%s %s unexpectedly returned %d", request.Method, request.URL.Path, recorder.Code)
-		}
+		testkit.Requiref(t, !(recorder.Code != http.StatusMethodNotAllowed && recorder.Code != http.StatusNotFound), "%s %s unexpectedly returned %d", request.Method, request.URL.Path, recorder.Code)
 	}
 }
 

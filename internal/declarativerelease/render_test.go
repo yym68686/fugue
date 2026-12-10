@@ -10,14 +10,7 @@ import (
 
 func TestRenderManifestsChangesOnlyReleaseIdentityAndSelectedImage(t *testing.T) {
 	plan := boundAPIPlan(t)
-	verification := RegistryVerification{
-		Image:          "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		IndexDigest:    "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		ConfigDigest:   "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-		OCIRevision:    testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
-		BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 100,
-	}
+	verification := RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", IndexDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", ConfigDigest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 100}
 	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", verification))(t)
 	base := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"annotations":{"existing":"keep"},"labels":{"app":"api","app.kubernetes.io/managed-by":"Helm"},"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"selector":{"matchLabels":{"app":"api"}},"strategy":{"type":"RollingUpdate"},"template":{"metadata":{"annotations":{"fugue.pro/source-commit":"old","fugue.pro/artifact-image":"stale-image-hint","fugue.pro/artifact-receipt-digest":"stale-receipt-hint","fugue.pro/release-plan-digest":"stale-plan-hint"},"labels":{"app":"api"}},"spec":{"containers":[{"env":[{"name":"KEEP","value":"yes"}],"image":"ghcr.io/example/fugue-api:old","name":"api"},{"image":"example/sidecar@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","name":"sidecar"}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered := testkit.Must(RenderManifests(plan, "api", receipt, bytes.NewReader(base), bytes.NewReader(base)))(t)
@@ -32,9 +25,7 @@ func TestRenderManifestsChangesOnlyReleaseIdentityAndSelectedImage(t *testing.T)
 	testkit.Require(t, !(forwardContainers[1].(map[string]any)["image"] != "example/sidecar@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" || lkgContainers[1].(map[string]any)["image"] != "example/sidecar@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"), "non-selected sidecar image changed")
 	testkit.Require(t, forwardContainers[0].(map[string]any)["env"].([]any)[0].(map[string]any)["value"] == "yes", "unrelated workload configuration changed")
 	forwardAnnotations := forward.Items[0]["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]any)
-	testkit.Requiref(t, !(forwardAnnotations["fugue.pro/artifact-image"] != verification.Image ||
-		forwardAnnotations["fugue.pro/artifact-receipt-digest"] != receipt.ReceiptDigest ||
-		forwardAnnotations["fugue.pro/release-plan-digest"] != plan.PlanDigest), "forward pod provenance is incomplete: %+v", forwardAnnotations)
+	testkit.Requiref(t, !(forwardAnnotations["fugue.pro/artifact-image"] != verification.Image || forwardAnnotations["fugue.pro/artifact-receipt-digest"] != receipt.ReceiptDigest || forwardAnnotations["fugue.pro/release-plan-digest"] != plan.PlanDigest), "forward pod provenance is incomplete: %+v", forwardAnnotations)
 	lkgAnnotations := lkg.Items[0]["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]any)
 	for _, key := range []string{"fugue.pro/artifact-image", "fugue.pro/artifact-receipt-digest", "fugue.pro/release-plan-digest"} {
 		if _, exists := lkgAnnotations[key]; exists {
@@ -53,12 +44,7 @@ func TestBindGuardianLKGPreservesStableProvenanceAndRejectsRuntimeDrift(t *testi
 	plan.PlanDigest = ""
 	planRaw := testkit.Must(CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestOf(planRaw)
-	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", RegistryVerification{
-		Image: "ghcr.io/example/fugue-api@sha256:" + strings.Repeat("b", 64), IndexDigest: "sha256:" + strings.Repeat("b", 64),
-		ManifestDigest: "sha256:" + strings.Repeat("c", 64), ConfigDigest: "sha256:" + strings.Repeat("d", 64),
-		OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
-		BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10,
-	}))(t)
+	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:" + strings.Repeat("b", 64), IndexDigest: "sha256:" + strings.Repeat("b", 64), ManifestDigest: "sha256:" + strings.Repeat("c", 64), ConfigDigest: "sha256:" + strings.Repeat("d", 64), OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10}))(t)
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"placeholder","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered := testkit.Must(RenderManifests(plan, "api", receipt, bytes.NewReader(manifest), bytes.NewReader(manifest)))(t)
 	var stable ResourceSet
@@ -91,12 +77,7 @@ func TestBindGuardianLKGCarriesOnlyReviewedRuntimeResources(t *testing.T) {
 	plan.PlanDigest = ""
 	planRaw := testkit.Must(CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestOf(planRaw)
-	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", RegistryVerification{
-		Image: "ghcr.io/example/fugue-api@sha256:" + strings.Repeat("b", 64), IndexDigest: "sha256:" + strings.Repeat("b", 64),
-		ManifestDigest: "sha256:" + strings.Repeat("c", 64), ConfigDigest: "sha256:" + strings.Repeat("d", 64),
-		OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
-		BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10,
-	}))(t)
+	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:" + strings.Repeat("b", 64), IndexDigest: "sha256:" + strings.Repeat("b", 64), ManifestDigest: "sha256:" + strings.Repeat("c", 64), ConfigDigest: "sha256:" + strings.Repeat("d", 64), OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10}))(t)
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"command":["forward-command"],"env":[{"name":"MODE","value":"forward"}],"image":"placeholder","name":"api","resources":{"limits":{"memory":"1Gi"},"requests":{"memory":"256Mi"}}}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered := testkit.Must(RenderManifests(plan, "api", receipt, bytes.NewReader(manifest), bytes.NewReader(manifest)))(t)
 	var stable ResourceSet
@@ -112,25 +93,18 @@ func TestBindGuardianLKGCarriesOnlyReviewedRuntimeResources(t *testing.T) {
 	rollbackContainer := rollback.Items[0]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
 	resources := rollbackContainer["resources"].(map[string]any)
 	testkit.Requiref(t, !(resources["limits"].(map[string]any)["memory"] != "1Gi" || resources["requests"].(map[string]any)["memory"] != "256Mi"), "reviewed runtime resources were not carried into rollback: %#v", resources)
-	testkit.Requiref(t, !(rollbackContainer["command"].([]any)[0] != "lkg-command" || rollbackContainer["env"].([]any)[0].(map[string]any)["value"] != "lkg" ||
-		rollbackContainer["image"] != "ghcr.io/example/fugue-api@"+testDigest), "rollback code configuration or image changed: %#v", rollbackContainer)
+	testkit.Requiref(t, !(rollbackContainer["command"].([]any)[0] != "lkg-command" || rollbackContainer["env"].([]any)[0].(map[string]any)["value"] != "lkg" || rollbackContainer["image"] != "ghcr.io/example/fugue-api@"+testDigest), "rollback code configuration or image changed: %#v", rollbackContainer)
 	testkit.Requiref(t, !(bound.LKGDigest != digestOf(bound.LKG) || bytes.Equal(bound.LKG, exact)), "bound rollback digest was not recomputed: %s", bound.LKGDigest)
 }
 
 func TestEdgeGuardianLKGAllowsBootstrapTwinSlotsThenRequiresMixedCurrent(t *testing.T) {
 	release := PlanRelease{ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1,
 		ExpectedPreviousImageDigest: testDigest, Artifact: Artifact{Repository: "ghcr.io/example/fugue-edge"},
-		Transition: &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{FrontName: "front", WorkerAName: "worker-a", WorkerBName: "worker-b"}},
-		ArtifactTargets: []ArtifactTarget{
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "test", Name: "front", Container: "edge-front", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "test", Name: "worker-a", Container: "edge", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "test", Name: "worker-b", Container: "edge", ContainerType: "container"},
-		}}
+		Transition:      &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{FrontName: "front", WorkerAName: "worker-a", WorkerBName: "worker-b"}},
+		ArtifactTargets: []ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "test", Name: "front", Container: "edge-front", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "test", Name: "worker-a", Container: "edge", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "test", Name: "worker-b", Container: "edge", ContainerType: "container"}}}
 	item := func(name, container, source, image string) map[string]any {
-		return map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"name": name, "namespace": "test", "annotations": map[string]any{
-			"fugue.pro/production-config-sha": source, "fugue.pro/release-plan-digest": "sha256:" + strings.Repeat("b", 64), "fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("c", 64)}},
-			"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": source, "fugue.pro/oci-revision": source, "fugue.pro/production-config-sha": source}},
-				"spec": map[string]any{"containers": []any{map[string]any{"name": container, "image": image}}}}}}
+		return map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"name": name, "namespace": "test", "annotations": map[string]any{"fugue.pro/production-config-sha": source, "fugue.pro/release-plan-digest": "sha256:" + strings.Repeat("b", 64), "fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("c", 64)}},
+			"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": source, "fugue.pro/oci-revision": source, "fugue.pro/production-config-sha": source}}, "spec": map[string]any{"containers": []any{map[string]any{"name": container, "image": image}}}}}}
 	}
 	wantImage := release.Artifact.Repository + "@" + testDigest
 	set := ResourceSet{Items: []map[string]any{item("front", "edge-front", testSHA1, wantImage), item("worker-a", "edge", testSHA1, wantImage), item("worker-b", "edge", testSHA1, wantImage)}}
@@ -143,19 +117,11 @@ func TestEdgeGuardianLKGAllowsBootstrapTwinSlotsThenRequiresMixedCurrent(t *test
 
 func TestRenderManifestsBindsEveryDeclaredArtifactTarget(t *testing.T) {
 	registry := testRegistry()
-	registry.Components[0].ArtifactTargets = []ArtifactTarget{
-		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", ContainerType: "container"},
-		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "bootstrap", ContainerType: "init-container"},
-		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api-worker", Container: "api-worker", ContainerType: "container"},
-	}
+	registry.Components[0].ArtifactTargets = []ArtifactTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "bootstrap", ContainerType: "init-container"}, {APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api-worker", Container: "api-worker", ContainerType: "container"}}
 	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"cmd/fugue-api/main.go", "deploy/releases/api/intent.json"}))(t)
 	intent := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg"}
 	plan = testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": intent}, nil, nil))(t)
-	verification := RegistryVerification{
-		Image: "ghcr.io/example/fugue-api@sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), IndexDigest: "sha256:" + string(bytes.Repeat([]byte{'b'}, 64)),
-		ManifestDigest: "sha256:" + string(bytes.Repeat([]byte{'c'}, 64)), ConfigDigest: "sha256:" + string(bytes.Repeat([]byte{'d'}, 64)),
-		OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10,
-	}
+	verification := RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), IndexDigest: "sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), ManifestDigest: "sha256:" + string(bytes.Repeat([]byte{'c'}, 64)), ConfigDigest: "sha256:" + string(bytes.Repeat([]byte{'d'}, 64)), OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10}
 	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", verification))(t)
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"placeholder","name":"api"},{"image":"example/sidecar@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","name":"sidecar"}],"initContainers":[{"image":"placeholder","name":"bootstrap"}]}}}},{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api-worker","namespace":"fugue-system"},"spec":{"replicas":1,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"placeholder","name":"api-worker"}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered := testkit.Must(RenderManifests(plan, "api", receipt, bytes.NewReader(manifest), nil))(t)
@@ -191,13 +157,7 @@ func TestLKGResourceIdentitiesMayBeAForwardSubsetButNeverASuperset(t *testing.T)
 
 func TestRenderManifestsRejectsWrongWorkloadAndAmbiguousContainer(t *testing.T) {
 	plan := boundAPIPlan(t)
-	verification := RegistryVerification{
-		Image:          "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		ConfigDigest:   "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-		OCIRevision:    testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
-		BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 100,
-	}
+	verification := RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", ConfigDigest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 100}
 	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", verification))(t)
 	wrongName := `{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"other","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"name":"api"}]}}}}],"kind":"ComponentResourceSet"}`
 	testkit.WantErr(t, testkit.Err(RenderManifests(plan, "api", receipt, bytes.NewBufferString(wrongName), nil)), "wrong workload name was accepted")
@@ -207,18 +167,13 @@ func TestRenderManifestsRejectsWrongWorkloadAndAmbiguousContainer(t *testing.T) 
 
 func TestRenderManifestsPreservesExplicitLKGConfigurationAndIdentitySet(t *testing.T) {
 	plan := boundAPIPlan(t)
-	receipt, err := MaterializeArtifactReceipt(plan, "api", RegistryVerification{
-		Image: "ghcr.io/example/fugue-api@sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), IndexDigest: "sha256:" + string(bytes.Repeat([]byte{'b'}, 64)),
-		ManifestDigest: "sha256:" + string(bytes.Repeat([]byte{'c'}, 64)), ConfigDigest: "sha256:" + string(bytes.Repeat([]byte{'d'}, 64)),
-		OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10,
-	})
+	receipt, err := MaterializeArtifactReceipt(plan, "api", RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), IndexDigest: "sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), ManifestDigest: "sha256:" + string(bytes.Repeat([]byte{'c'}, 64)), ConfigDigest: "sha256:" + string(bytes.Repeat([]byte{'d'}, 64)), OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10})
 	mustNoErr(t, err)
 	forward := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"env":[{"name":"FORWARD_ONLY","value":"true"}],"image":"placeholder","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	lkg := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"env":[{"name":"LKG_ONLY","value":"true"}],"image":"placeholder","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered, err := RenderManifests(plan, "api", receipt, bytes.NewReader(forward), bytes.NewReader(lkg))
 	mustNoErr(t, err)
-	testkit.Requiref(t, !(!bytes.Contains(rendered.Forward, []byte("FORWARD_ONLY")) || bytes.Contains(rendered.Forward, []byte("LKG_ONLY")) ||
-		!bytes.Contains(rendered.LKG, []byte("LKG_ONLY")) || bytes.Contains(rendered.LKG, []byte("FORWARD_ONLY"))), "explicit LKG configuration was not kept independent: forward=%s lkg=%s", rendered.Forward, rendered.LKG)
+	testkit.Requiref(t, !(!bytes.Contains(rendered.Forward, []byte("FORWARD_ONLY")) || bytes.Contains(rendered.Forward, []byte("LKG_ONLY")) || !bytes.Contains(rendered.LKG, []byte("LKG_ONLY")) || bytes.Contains(rendered.LKG, []byte("FORWARD_ONLY"))), "explicit LKG configuration was not kept independent: forward=%s lkg=%s", rendered.Forward, rendered.LKG)
 	historicalStrategy := bytes.Replace(lkg, []byte(`"type":"RollingUpdate"`), []byte(`"type":"Recreate"`), 1)
 	withHistoricalStrategy, err := RenderManifests(plan, "api", receipt, bytes.NewReader(forward), bytes.NewReader(historicalStrategy))
 	testkit.Requiref(t, !(err != nil || !bytes.Contains(withHistoricalStrategy.LKG, []byte(`"type":"Recreate"`))), "historical LKG rollout strategy was not preserved: %v", err)

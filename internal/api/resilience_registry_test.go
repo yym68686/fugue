@@ -68,15 +68,7 @@ func TestTrafficSafetyHardGateReasonsCoverRouteExclusionAndNodeHealth(t *testing
 		HealthyEdgeGroups: map[string]bool{"edge-group-drained": false, "edge-group-route": true, "edge-group-exclusion": true, "edge-group-tls": true, "edge-group-generation": true, "edge-group-active": true},
 		Routes: []model.EdgeRouteBinding{
 			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-route", Status: "building", RouteGeneration: "route_gen_pending"},
-			{
-				Hostname:             "api.fugue.pro",
-				SelectedEdgeGroup:    "edge-group-exclusion",
-				Status:               "ready",
-				ExcludedEdgeIDs:      []string{"edge-bad"},
-				ExcludedEdgeGroupIDs: []string{"edge-group-bad"},
-				ExclusionReason:      "service-specific bad edge",
-				RouteGeneration:      "route_gen_ready",
-			},
+			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-exclusion", Status: "ready", ExcludedEdgeIDs: []string{"edge-bad"}, ExcludedEdgeGroupIDs: []string{"edge-group-bad"}, ExclusionReason: "service-specific bad edge", RouteGeneration: "route_gen_ready"},
 			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-tls", Status: "ready", TLSPolicy: "blocked: cert missing", RouteGeneration: "route_gen_tls"},
 			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-generation", Status: "ready"},
 			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-active", Status: model.EdgeRouteStatusActive, RouteGeneration: "route_gen_active"},
@@ -105,21 +97,9 @@ func TestRequestExplainSplitsUpstreamUnavailableAndFailureContracts(t *testing.T
 		wantSystem string
 	}{
 		{name: "dns", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginDNSMS: 12}, wantClass: "edge.upstream_unavailable.origin_dns", wantCause: "edge_to_origin_dns", wantSystem: "kubernetes_cni_dns"},
-		{
-			name:       "stored-dns-class",
-			sample:     model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginFailureClass: "origin_dns_failed"},
-			wantClass:  "edge.upstream_unavailable.origin_dns",
-			wantCause:  "edge_observed_request",
-			wantSystem: "observability_metrics",
-		},
+		{name: "stored-dns-class", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginFailureClass: "origin_dns_failed"}, wantClass: "edge.upstream_unavailable.origin_dns", wantCause: "edge_observed_request", wantSystem: "observability_metrics"},
 		{name: "connect", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginConnectMS: 50}, wantClass: "edge.upstream_unavailable.origin_connect", wantCause: "edge_to_origin_connect", wantSystem: "kubernetes_cni_dns"},
-		{
-			name:       "endpoint-connect",
-			sample:     model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginEndpointConnectMS: 35},
-			wantClass:  "edge.upstream_unavailable.origin_endpoint_connect",
-			wantCause:  "edge_to_origin_endpoint_connect",
-			wantSystem: "runtime_scheduler",
-		},
+		{name: "endpoint-connect", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginEndpointConnectMS: 35}, wantClass: "edge.upstream_unavailable.origin_endpoint_connect", wantCause: "edge_to_origin_endpoint_connect", wantSystem: "runtime_scheduler"},
 		{name: "timeout", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginResponseWaitMS: 5000}, wantClass: "edge.upstream_unavailable.timeout", wantCause: "origin_response_wait", wantSystem: "runtime_scheduler"},
 		{name: "origin", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable}, wantClass: "edge.upstream_unavailable.origin_unavailable", wantCause: "edge_observed_request", wantSystem: "observability_metrics"},
 	}
@@ -141,69 +121,24 @@ func TestRequestExplainSplitsUpstreamUnavailableAndFailureContracts(t *testing.T
 
 func TestRuntimeContinuityReportsTenantWorkloadRisksWithoutPlatformHardGate(t *testing.T) {
 	t.Parallel()
-	statelessChecks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{
-		AppID:           "app_stateless",
-		AppName:         "stateless",
-		State:           "degraded",
-		Strategy:        "stateless_replacement",
-		DesiredReplicas: 1,
-		ReadyReplicas:   0,
-		NodeQuarantine:  "pod_dns_failed",
-		Blockers:        []string{"runtime node quarantined: pod_dns_failed"},
-		ReplacementPlan: "create replacement pod on non-quarantined runtime node",
-	}})
+	statelessChecks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{AppID: "app_stateless", AppName: "stateless", State: "degraded", Strategy: "stateless_replacement", DesiredReplicas: 1, ReadyReplicas: 0, NodeQuarantine: "pod_dns_failed", Blockers: []string{"runtime node quarantined: pod_dns_failed"}, ReplacementPlan: "create replacement pod on non-quarantined runtime node"}})
 	testkit.Requiref(t, !(len(statelessChecks) != 2 || statelessChecks[1].Pass || statelessChecks[1].Severity != model.RobustnessSeverityDegraded), "expected stateless quarantined runtime to be degraded but not a platform hard gate, got %+v", statelessChecks)
 	testkit.Requiref(t, !(statelessChecks[1].Evidence["release_gate_scope"] != "tenant_workload" || statelessChecks[1].Evidence["report_only"] != "true"), "expected stateless continuity to be tenant workload report-only evidence, got %+v", statelessChecks[1].Evidence)
-	statefulChecks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{
-		AppID:             "app_stateful",
-		AppName:           "stateful",
-		State:             "blocked",
-		Strategy:          "stateful_preflight_only",
-		DesiredReplicas:   1,
-		ReadyReplicas:     0,
-		Blockers:          []string{"ready replicas 0 below desired 1"},
-		StatefulPreflight: []string{"lease present", "fence evidence present", "fresh backup available", "restore plan available"},
-		ReplacementPlan:   "stateful app requires lease/fence/backup/restore preflight before failover",
-	}})
+	statefulChecks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{AppID: "app_stateful", AppName: "stateful", State: "blocked", Strategy: "stateful_preflight_only", DesiredReplicas: 1, ReadyReplicas: 0, Blockers: []string{"ready replicas 0 below desired 1"}, StatefulPreflight: []string{"lease present", "fence evidence present", "fresh backup available", "restore plan available"}, ReplacementPlan: "stateful app requires lease/fence/backup/restore preflight before failover"}})
 	testkit.Requiref(t, !(len(statefulChecks) != 2 || statefulChecks[1].Pass || statefulChecks[1].Severity != model.RobustnessSeverityDegraded), "expected stateful failover without readiness to be tenant workload risk, got %+v", statefulChecks)
 	testkit.Requiref(t, !(statefulChecks[1].Evidence["release_gate_scope"] != "tenant_workload" || statefulChecks[1].Evidence["report_only"] != "true"), "expected stateful continuity to be tenant workload report-only evidence, got %+v", statefulChecks[1].Evidence)
 }
 
 func TestObservedRuntimeInvariantFailuresArePlatformHardGates(t *testing.T) {
-	checks := robustnessHardObservedInvariantChecks([]model.RuntimeContinuityStatus{{
-		AppID:           "app_missing",
-		AppName:         "missing",
-		DesiredReplicas: 1,
-		ReadyReplicas:   0,
-		Blockers:        []string{"managed app runtime object not found", "endpoint missing", "physical replicas are zero"},
-		Evidence:        map[string]string{"cluster_id": "cluster-uid", "fresh": "true"},
-	}})
+	checks := robustnessHardObservedInvariantChecks([]model.RuntimeContinuityStatus{{AppID: "app_missing", AppName: "missing", DesiredReplicas: 1, ReadyReplicas: 0, Blockers: []string{"managed app runtime object not found", "endpoint missing", "physical replicas are zero"}, Evidence: map[string]string{"cluster_id": "cluster-uid", "fresh": "true"}}})
 	testkit.Requiref(t, !(len(checks) != 1 || checks[0].Pass || checks[0].Severity != model.RobustnessSeverityBlockPublish), "observed runtime contradiction must block publication: %+v", checks)
 	testkit.Requiref(t, !(checks[0].Evidence["release_gate_scope"] != model.ReleaseSignalGateScopeControlPlane || checks[0].Evidence["report_only"] != "false"), "hard observed invariant lost control-plane gate evidence: %+v", checks[0].Evidence)
 }
 
 func TestExplicitReleaseSignalPromotesTenantWorkloadContinuityToControlPlaneGate(t *testing.T) {
 	t.Parallel()
-	checks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{
-		AppID:           "app_signal",
-		AppName:         "signal-app",
-		Hostname:        "signal.example.com",
-		State:           "degraded",
-		Strategy:        "stateless_replacement",
-		DesiredReplicas: 1,
-		ReadyReplicas:   0,
-		Blockers:        []string{"ready replicas 0 below desired 1"},
-	}})
-	checks = applyReleaseSignalsToRobustnessChecks(checks, []model.ReleaseSignal{{
-		ID:         "sig_signal_app",
-		Enabled:    true,
-		OwnerScope: model.ReleaseSignalOwnerScopeTenantWorkload,
-		GateScope:  model.ReleaseSignalGateScopeControlPlane,
-		Mode:       model.ReleaseSignalModeHardGate,
-		Subject:    "app:app_signal",
-		CheckName:  "app_continuity_invariant",
-		Reason:     "admin opted this workload into control-plane release success",
-	}})
+	checks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{AppID: "app_signal", AppName: "signal-app", Hostname: "signal.example.com", State: "degraded", Strategy: "stateless_replacement", DesiredReplicas: 1, ReadyReplicas: 0, Blockers: []string{"ready replicas 0 below desired 1"}}})
+	checks = applyReleaseSignalsToRobustnessChecks(checks, []model.ReleaseSignal{{ID: "sig_signal_app", Enabled: true, OwnerScope: model.ReleaseSignalOwnerScopeTenantWorkload, GateScope: model.ReleaseSignalGateScopeControlPlane, Mode: model.ReleaseSignalModeHardGate, Subject: "app:app_signal", CheckName: "app_continuity_invariant", Reason: "admin opted this workload into control-plane release success"}})
 	testkit.Requiref(t, !(len(checks) != 2 || checks[1].Pass || checks[1].Severity != model.RobustnessSeverityBlockPublish), "expected explicit release signal to promote failing workload to block_publish, got %+v", checks)
 	evidence := checks[1].Evidence
 	testkit.Requiref(t, !(evidence["release_signal_id"] != "sig_signal_app" || evidence["release_gate_scope"] != model.ReleaseSignalGateScopeControlPlane || evidence["report_only"] != "false"), "expected explicit control-plane release signal evidence, got %+v", evidence)
@@ -211,15 +146,6 @@ func TestExplicitReleaseSignalPromotesTenantWorkloadContinuityToControlPlaneGate
 
 func TestExplicitReleaseSignalFailsWhenConfiguredWorkloadSignalIsMissing(t *testing.T) {
 	t.Parallel()
-	checks := applyReleaseSignalsToRobustnessChecks(nil, []model.ReleaseSignal{{
-		ID:         "sig_missing",
-		Enabled:    true,
-		OwnerScope: model.ReleaseSignalOwnerScopeTenantWorkload,
-		GateScope:  model.ReleaseSignalGateScopeControlPlane,
-		Mode:       model.ReleaseSignalModeHardGate,
-		Subject:    "app:missing",
-		CheckName:  "app_continuity_invariant",
-		Reason:     "admin opted this workload into control-plane release success",
-	}})
+	checks := applyReleaseSignalsToRobustnessChecks(nil, []model.ReleaseSignal{{ID: "sig_missing", Enabled: true, OwnerScope: model.ReleaseSignalOwnerScopeTenantWorkload, GateScope: model.ReleaseSignalGateScopeControlPlane, Mode: model.ReleaseSignalModeHardGate, Subject: "app:missing", CheckName: "app_continuity_invariant", Reason: "admin opted this workload into control-plane release success"}})
 	testkit.Requiref(t, !(len(checks) != 1 || checks[0].Name != "release_signal_observed" || checks[0].Severity != model.RobustnessSeverityBlockPublish), "expected missing explicit release signal to block rollout, got %+v", checks)
 }

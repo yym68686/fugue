@@ -29,8 +29,7 @@ func TestRemoteRegistryInspectionCacheAndDeletion(t *testing.T) {
 	registry := NewRemoteRegistry()
 	first, err := registry.InspectImage(ctx, " "+tag+"\x00 ")
 	testkit.NoErr(t, err)
-	testkit.Requiref(t, !(!first.Exists || first.ImageRef != tag || first.Digest != digest.String() ||
-		first.BlobSizes[first.Digest] <= 0 || first.SizeBytes != SumBlobSizes(first.BlobSizes)), "incorrect manifest observation: %+v", first)
+	testkit.Requiref(t, !(!first.Exists || first.ImageRef != tag || first.Digest != digest.String() || first.BlobSizes[first.Digest] <= 0 || first.SizeBytes != SumBlobSizes(first.BlobSizes)), "incorrect manifest observation: %+v", first)
 	want := first.Clone()
 	first.BlobSizes[first.Digest] = -1
 	first.BlobSizes["not-from-registry"] = 9
@@ -44,11 +43,9 @@ func TestRemoteRegistryInspectionCacheAndDeletion(t *testing.T) {
 	observed, err := registry.InspectImage(ctx, digestRef)
 	testkit.Requiref(t, !(err != nil || !observed.Exists), "inspect digest = %+v, %v", observed, err)
 	deleted, err := registry.DeleteImage(ctx, digestRef)
-	testkit.Requiref(t, !(err != nil || !deleted.Deleted || deleted.AlreadyMissing ||
-		deleted.ImageRef != digestRef || deleted.Digest != digest.String()), "delete digest = %+v, %v", deleted, err)
+	testkit.Requiref(t, !(err != nil || !deleted.Deleted || deleted.AlreadyMissing || deleted.ImageRef != digestRef || deleted.Digest != digest.String()), "delete digest = %+v, %v", deleted, err)
 	missing, err := registry.InspectImage(ctx, digestRef)
-	testkit.Requiref(t, !(err != nil || missing.Exists || missing.ImageRef != digestRef ||
-		missing.Digest != "" || missing.SizeBytes != 0 || missing.BlobSizes != nil), "post-delete observation = %+v, %v", missing, err)
+	testkit.Requiref(t, !(err != nil || missing.Exists || missing.ImageRef != digestRef || missing.Digest != "" || missing.SizeBytes != 0 || missing.BlobSizes != nil), "post-delete observation = %+v, %v", missing, err)
 	deleted, err = registry.DeleteImage(ctx, digestRef)
 	testkit.Requiref(t, !(err != nil || deleted.Deleted || !deleted.AlreadyMissing), "delete missing digest = %+v, %v", deleted, err)
 }

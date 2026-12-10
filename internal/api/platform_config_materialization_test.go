@@ -28,10 +28,7 @@ func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {
 	testkit.Require(t, !(err == nil || !strings.Contains(err.Error(), "insufficient route-ready and TLS-ready edges")), "capture without DNS readiness became compilable", err)
 	// A complete fixed input exercises the persistence path independently of the
 	// fixture's deliberately unavailable runtime observations.
-	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "materialization-test", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}},
-		Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "materialization-test"},
-	})
+	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "materialization-test", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}}, Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "materialization-test"}})
 	mustNoErr(t, err)
 	before, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
 	mustNoErr(t, err)

@@ -43,14 +43,7 @@ func TestEdgePlatformErrorClassMatrix(t *testing.T) {
 func TestPlatformReleaseMetricIsLowCardinalityAndTyped(t *testing.T) {
 	t.Parallel()
 	service := NewService(config.EdgeConfig{EdgeGroupID: "group-de", EdgeSlot: "b", EdgeReleaseEpoch: "release-1"}, nil)
-	service.recordProxyObservation(edgeProxyObservation{
-		StatusCode:    http.StatusInternalServerError,
-		Host:          "customer.example.test",
-		Method:        http.MethodPost,
-		Proxied:       true,
-		OriginGotConn: true,
-		Route:         model.EdgeRouteBinding{Status: model.EdgeRouteStatusActive, EdgeGroupID: "group-de", TenantID: "tenant-secret", AppID: "app-secret"},
-	})
+	service.recordProxyObservation(edgeProxyObservation{StatusCode: http.StatusInternalServerError, Host: "customer.example.test", Method: http.MethodPost, Proxied: true, OriginGotConn: true, Route: model.EdgeRouteBinding{Status: model.EdgeRouteStatusActive, EdgeGroupID: "group-de", TenantID: "tenant-secret", AppID: "app-secret"}})
 	recorder := httptest.NewRecorder()
 	service.handleMetrics(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	var metricLine string

@@ -21,16 +21,7 @@ func TestAdminDNSDelegationPlanCommandDryRun(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.URL.Path == "/v1/dns/delegation/preflight", "unexpected path %s", r.URL.Path)
 		testkit.Equal(t, r.URL.Query().Get("min_healthy_nodes"), "2", "unexpected min_healthy_nodes")
-		writeJSONResponse(t, w, model.DNSDelegationPreflightResponse{
-			Pass:             true,
-			Zone:             "dns.fugue.pro",
-			ProbeName:        "d-test.dns.fugue.pro",
-			MinHealthyNodes:  2,
-			HealthyNodeCount: 2,
-			DNSBundleVersion: "dnsgen_test",
-			Nodes:            []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-us", Pass: true, NodeReady: true}, {DNSNodeID: "dns-de", Pass: true, NodeReady: true}},
-			DelegationPlan:   sampleDNSDelegationPlan(),
-		})
+		writeJSONResponse(t, w, model.DNSDelegationPreflightResponse{Pass: true, Zone: "dns.fugue.pro", ProbeName: "d-test.dns.fugue.pro", MinHealthyNodes: 2, HealthyNodeCount: 2, DNSBundleVersion: "dnsgen_test", Nodes: []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-us", Pass: true, NodeReady: true}, {DNSNodeID: "dns-de", Pass: true, NodeReady: true}}, DelegationPlan: sampleDNSDelegationPlan()})
 	}))
 	t.Cleanup(server.Close)
 	var stdout bytes.Buffer
@@ -79,15 +70,8 @@ func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
 	fake.addRecord(cloudflareDNSRecord{ID: "stale-a", Type: "A", Name: "ns1.dns.fugue.pro", Content: "198.51.100.99", TTL: 300})
 	actions := testkit.Must(client.applyDNSDelegationPlan(context.Background(), "fugue.pro", plan))(t)
 	testkit.Requiref(t, hasDNSDelegationAction(actions, "delete", "ns1.dns.fugue.pro", "A", "198.51.100.99", "deleted-extra"), "expected apply to delete stale glue record, got %#v", actions)
-	for _, want := range []cloudflareDNSRecord{
-		{Name: "ns1.dns.fugue.pro", Type: "A", Content: "203.0.113.10"},
-		{Name: "ns2.dns.fugue.pro", Type: "A", Content: "203.0.113.20"},
-		{Name: "dns.fugue.pro", Type: "NS", Content: "ns1.dns.fugue.pro"},
-		{Name: "dns.fugue.pro", Type: "NS", Content: "ns2.dns.fugue.pro"},
-	} {
-		if !fake.hasRecord(want.Name, want.Type, want.Content) {
-			t.Fatalf("missing applied record %#v in %#v", want, fake.snapshot())
-		}
+	for _, want := range []cloudflareDNSRecord{{Name: "ns1.dns.fugue.pro", Type: "A", Content: "203.0.113.10"}, {Name: "ns2.dns.fugue.pro", Type: "A", Content: "203.0.113.20"}, {Name: "dns.fugue.pro", Type: "NS", Content: "ns1.dns.fugue.pro"}, {Name: "dns.fugue.pro", Type: "NS", Content: "ns2.dns.fugue.pro"}} {
+		testkit.Requiref(t, fake.hasRecord(want.Name, want.Type, want.Content), "missing applied record %#v in %#v", want, fake.snapshot())
 	}
 	testkit.Require(t, !fake.hasRecord("ns1.dns.fugue.pro", "A", "198.51.100.99"), "stale glue record was not removed")
 	actions = testkit.Must(client.rollbackDNSDelegationPlan(context.Background(), "fugue.pro", plan))(t)
@@ -108,9 +92,7 @@ func TestCloudflareDelegationApplyMergesSplitRecordSets(t *testing.T) {
 	fake.addRecord(cloudflareDNSRecord{ID: "existing-ns1", Type: "NS", Name: "dns.fugue.pro", Content: "ns1.dns.fugue.pro", TTL: 300})
 	fake.addRecord(cloudflareDNSRecord{ID: "existing-ns2", Type: "NS", Name: "dns.fugue.pro", Content: "ns2.dns.fugue.pro", TTL: 300})
 	actions := testkit.Must(client.applyDNSDelegationPlan(context.Background(), "fugue.pro", plan))(t)
-	if !fake.hasRecord("dns.fugue.pro", "NS", "ns1.dns.fugue.pro") || !fake.hasRecord("dns.fugue.pro", "NS", "ns2.dns.fugue.pro") {
-		t.Fatalf("expected both NS records to remain, got %#v", fake.snapshot())
-	}
+	testkit.Requiref(t, !(!fake.hasRecord("dns.fugue.pro", "NS", "ns1.dns.fugue.pro") || !fake.hasRecord("dns.fugue.pro", "NS", "ns2.dns.fugue.pro")), "expected both NS records to remain, got %#v", fake.snapshot())
 	for _, action := range actions {
 		testkit.Requiref(t, !(action.Operation == "delete" && action.Name == "dns.fugue.pro" && action.Type == "NS"), "split NS records should not delete sibling values, got %#v", actions)
 	}
@@ -118,13 +100,9 @@ func TestCloudflareDelegationApplyMergesSplitRecordSets(t *testing.T) {
 
 func sampleDNSDelegationPlan() model.DNSDelegationPlan {
 	return model.DNSDelegationPlan{
-		PlannedARecords:  []model.DNSDelegationRecord{{Name: "ns1.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.10"}, TTL: 300}, {Name: "ns2.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.20"}, TTL: 300}},
-		PlannedNSRecords: []model.DNSDelegationRecord{{Name: "dns.fugue.pro", Type: "NS", Values: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"}, TTL: 300}},
-		RollbackDeleteRecords: []model.DNSDelegationRecord{
-			{Name: "ns1.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.10"}, TTL: 300},
-			{Name: "ns2.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.20"}, TTL: 300},
-			{Name: "dns.fugue.pro", Type: "NS", Values: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"}, TTL: 300},
-		},
+		PlannedARecords:       []model.DNSDelegationRecord{{Name: "ns1.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.10"}, TTL: 300}, {Name: "ns2.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.20"}, TTL: 300}},
+		PlannedNSRecords:      []model.DNSDelegationRecord{{Name: "dns.fugue.pro", Type: "NS", Values: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"}, TTL: 300}},
+		RollbackDeleteRecords: []model.DNSDelegationRecord{{Name: "ns1.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.10"}, TTL: 300}, {Name: "ns2.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.20"}, TTL: 300}, {Name: "dns.fugue.pro", Type: "NS", Values: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"}, TTL: 300}},
 	}
 }
 

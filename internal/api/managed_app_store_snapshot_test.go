@@ -15,11 +15,7 @@ func TestManagedAppStoreSnapshotMatchesPointReads(t *testing.T) {
 	tenant := mustCreateTenant(t, state, "snapshot tenant")
 	project := mustCreateProject(t, state, tenant.ID, "snapshot project", "")
 	app := testkit.Must(state.CreateApp(tenant.ID, project.ID, "snapshot app", "", model.AppSpec{Image: "registry.example/fugue-apps/demo:current", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
-	release := testkit.Must(state.CreateAppRelease(model.AppRelease{
-		TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable,
-		ResolvedImageRef: app.Spec.Image, DeploymentName: "stable-deployment", Status: model.AppReleaseStatusServing,
-		SpecSnapshot: &model.AppSpec{Env: map[string]string{"SECRET": "not-needed-for-observation"}},
-	}))(t)
+	release := testkit.Must(state.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, ResolvedImageRef: app.Spec.Image, DeploymentName: "stable-deployment", Status: model.AppReleaseStatusServing, SpecSnapshot: &model.AppSpec{Env: map[string]string{"SECRET": "not-needed-for-observation"}}}))(t)
 	testkit.NoErr(t, testkit.Err(state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100})))
 	s := &Server{store: state}
 	snapshot := testkit.Must(s.loadManagedAppStoreSnapshot(context.Background(), app.ID))(t)

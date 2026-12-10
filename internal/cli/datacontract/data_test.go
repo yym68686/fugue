@@ -82,12 +82,7 @@ func TestDataWorkspaceShowRendersLatestAssetSizes(t *testing.T) {
 	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "v1",
-		Manifest: model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{
-			{AssetName: "data", RelativePath: ".", Kind: model.DataManifestEntryKindDir},
-			{AssetName: "data", RelativePath: "a.txt", Kind: model.DataManifestEntryKindFile, Size: 3, SHA256: strings.Repeat("a", 64)},
-			{AssetName: "data", RelativePath: "b.txt", Kind: model.DataManifestEntryKindFile, Size: 4, SHA256: strings.Repeat("b", 64)},
-			{AssetName: "checkpoints", RelativePath: "model.pt", Kind: model.DataManifestEntryKindFile, Size: 10, SHA256: strings.Repeat("c", 64)},
-		}}),
+		Manifest:    model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: ".", Kind: model.DataManifestEntryKindDir}, {AssetName: "data", RelativePath: "a.txt", Kind: model.DataManifestEntryKindFile, Size: 3, SHA256: strings.Repeat("a", 64)}, {AssetName: "data", RelativePath: "b.txt", Kind: model.DataManifestEntryKindFile, Size: 4, SHA256: strings.Repeat("b", 64)}, {AssetName: "checkpoints", RelativePath: "model.pt", Kind: model.DataManifestEntryKindFile, Size: 10, SHA256: strings.Repeat("c", 64)}}}),
 	})
 	testkit.NoErrf(t, err, "create snapshot: %v", err)
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
@@ -186,11 +181,7 @@ func TestDataStatusWithoutLocalBindingShowsAccountOverview(t *testing.T) {
 	backendName := backend.Name
 	workspace, err = stateStore.UpdateDataWorkspace(workspace.ID, tenant.ID, false, store.DataWorkspaceUpdate{StorageBackendID: &backendName})
 	testkit.NoErrf(t, err, "update workspace backend: %v", err)
-	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{
-		WorkspaceID: workspace.ID,
-		Version:     "before-provider-move",
-		Manifest:    model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "sample.bin", Kind: model.DataManifestEntryKindFile, Size: 42, SHA256: strings.Repeat("a", 64)}}},
-	})), "create snapshot")
+	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "before-provider-move", Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "sample.bin", Kind: model.DataManifestEntryKindFile, Size: 42, SHA256: strings.Repeat("a", 64)}}}})), "create snapshot")
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
@@ -253,16 +244,7 @@ func TestS3CompatibleDataWorkspacePushPullIntegration(t *testing.T) {
 			testkit.NoErrf(t, err, "create tenant: %v", err)
 			_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write", "data.delete", "data.grant", "data.admin"})
 			testkit.NoErrf(t, err, "create api key: %v", err)
-			backend, err := stateStore.CreateDataBackend(model.DataBackend{
-				TenantID:     tenant.ID,
-				Name:         provider + "-backend",
-				Provider:     provider,
-				Bucket:       "bucket",
-				Endpoint:     objectServer.URL,
-				Region:       "us-east-1",
-				Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
-				Capabilities: model.DataBackendCapabilitiesForProvider(provider),
-			})
+			backend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: provider + "-backend", Provider: provider, Bucket: "bucket", Endpoint: objectServer.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}, Capabilities: model.DataBackendCapabilitiesForProvider(provider)})
 			testkit.NoErrf(t, err, "create backend: %v", err)
 			server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 			httpServer := httptest.NewServer(server.Handler())
@@ -313,24 +295,11 @@ func TestDataPullRefreshesExpiredPresignedURL(t *testing.T) {
 	testkit.NoErrf(t, err, "create tenant: %v", err)
 	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write"})
 	testkit.NoErrf(t, err, "create api key: %v", err)
-	backend, err := stateStore.CreateDataBackend(model.DataBackend{
-		TenantID:     tenant.ID,
-		Name:         "s3",
-		Provider:     model.DataBackendProviderS3,
-		Bucket:       "bucket",
-		Endpoint:     objectServer.URL,
-		Region:       "us-east-1",
-		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
-		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
-	})
+	backend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: objectServer.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}, Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3)})
 	testkit.NoErrf(t, err, "create backend: %v", err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "refresh-project", StorageBackendID: backend.ID, Assets: []model.DataAsset{{Name: "data", Path: "./data"}}})
 	testkit.NoErrf(t, err, "create workspace: %v", err)
-	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
-		WorkspaceID: workspace.ID,
-		Version:     "v1",
-		Manifest:    model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "sample.txt", Kind: model.DataManifestEntryKindFile, Size: int64(len(content)), SHA256: digest}}}),
-	})
+	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "v1", Manifest: model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "sample.txt", Kind: model.DataManifestEntryKindFile, Size: int64(len(content)), SHA256: digest}}})})
 	testkit.NoErrf(t, err, "create snapshot: %v", err)
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())

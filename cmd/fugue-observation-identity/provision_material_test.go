@@ -63,8 +63,7 @@ func TestProvisionMaterialReusesSecretAfterPartialRelease(t *testing.T) {
 		testkit.NoErr(t, provisionMaterial(ctx, core, spec, now.Add(time.Second), true))
 	}
 	after := secret()
-	testkit.Require(t, !(after.UID != before.UID || !bytes.Equal(before.Data["diagnostic-ca.key"], after.Data["diagnostic-ca.key"]) ||
-		!bytes.Equal(before.Data["issuer-tls.key"], after.Data["issuer-tls.key"])), "retry replaced the original runtime keys")
+	testkit.Require(t, !(after.UID != before.UID || !bytes.Equal(before.Data["diagnostic-ca.key"], after.Data["diagnostic-ca.key"]) || !bytes.Equal(before.Data["issuer-tls.key"], after.Data["issuer-tls.key"])), "retry replaced the original runtime keys")
 	trust, err := core.ConfigMaps(materialNamespace).Get(ctx, name, metav1.GetOptions{})
 	testkit.Require(t, !(err != nil || trust.Immutable == nil || !*trust.Immutable || len(trust.BinaryData) != 0 || len(trust.Data) != 2), "public trust does not match its immutable projection")
 	for k, v := range trust.Data {

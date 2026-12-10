@@ -25,10 +25,7 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 	testkit.Requiref(t, de.Control.ManifestPath == "internal/edgecontrol/component/resources.authority.de.json", "DE Edge Control manifest path=%q", de.Control.ManifestPath)
 	deIngress := materializedNetworkPolicyIngress(t, de.Control.ManifestPath, de.Control.ManifestVariables)
 	sharedIngress := materializedNetworkPolicyIngress(t, "internal/edgecontrol/component/resources.authority.group.json", de.Control.ManifestVariables)
-	importerRule := map[string]any{
-		"from":  []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}}, "podSelector": map[string]any{"matchLabels": map[string]any{"fugue.io/edge-authority-importer": "true"}}}},
-		"ports": []any{map[string]any{"port": float64(8092), "protocol": "TCP"}},
-	}
+	importerRule := map[string]any{"from": []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}}, "podSelector": map[string]any{"matchLabels": map[string]any{"fugue.io/edge-authority-importer": "true"}}}}, "ports": []any{map[string]any{"port": float64(8092), "protocol": "TCP"}}}
 	importerRules := 0
 	for _, rawRule := range sharedIngress {
 		if reflect.DeepEqual(rawRule, importerRule) {
@@ -37,26 +34,10 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 	}
 	testkit.Requiref(t, importerRules == 1, "shared Edge Control NetworkPolicy importer rules=%d want=1: %#v", importerRules, sharedIngress)
 	testkit.Requiref(t, !(len(deIngress) != len(sharedIngress)+2 || !reflect.DeepEqual(deIngress[:len(sharedIngress)], sharedIngress)), "DE NetworkPolicy changed existing ingress rules: DE=%#v shared=%#v", deIngress, sharedIngress)
-	want := map[string]any{
-		"from": []any{map[string]any{
-			"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
-			"podSelector":       map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-route-intent-tls": "true"}},
-		}},
-		"ports": []any{map[string]any{"port": float64(8092), "protocol": "TCP"}},
-	}
-	if !reflect.DeepEqual(deIngress[len(sharedIngress)], want) {
-		t.Fatalf("DE API authority reader ingress=%#v, want %#v", deIngress[len(sharedIngress)], want)
-	}
-	workerRule := map[string]any{
-		"from": []any{map[string]any{
-			"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
-			"podSelector":       map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": de.Control.ManifestVariables["GROUP_ID"]}},
-		}},
-		"ports": []any{map[string]any{"port": float64(8443), "protocol": "TCP"}},
-	}
-	if !reflect.DeepEqual(deIngress[len(sharedIngress)+1], workerRule) {
-		t.Fatalf("DE Worker TLS ingress must be limited to its exact group: %#v", deIngress[len(sharedIngress)+1])
-	}
+	want := map[string]any{"from": []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}}, "podSelector": map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-route-intent-tls": "true"}}}}, "ports": []any{map[string]any{"port": float64(8092), "protocol": "TCP"}}}
+	testkit.Requiref(t, reflect.DeepEqual(deIngress[len(sharedIngress)], want), "DE API authority reader ingress=%#v, want %#v", deIngress[len(sharedIngress)], want)
+	workerRule := map[string]any{"from": []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}}, "podSelector": map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": de.Control.ManifestVariables["GROUP_ID"]}}}}, "ports": []any{map[string]any{"port": float64(8443), "protocol": "TCP"}}}
+	testkit.Requiref(t, reflect.DeepEqual(deIngress[len(sharedIngress)+1], workerRule), "DE Worker TLS ingress must be limited to its exact group: %#v", deIngress[len(sharedIngress)+1])
 	baseItems := materializedResourceSetItems(t, "internal/edgecontrol/component/resources.authority.group.json", de.Control.ManifestVariables)
 	deItems := materializedResourceSetItems(t, de.Control.ManifestPath, de.Control.ManifestVariables)
 	for i, item := range deItems {

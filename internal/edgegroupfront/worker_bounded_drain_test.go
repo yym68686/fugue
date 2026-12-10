@@ -22,13 +22,7 @@ func drainFixture(t *testing.T) (Config, WorkerDrainGrant, *Service) {
 	// two distinct physical transports pinned to different images.
 	req.WorkerImageDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	next := testkit.Must(ApplyActivationCAS(path, req, start))(t)
-	cfg := Config{
-		ActiveSlotFile: path, EdgeGroupID: first.Current.GroupID, EdgeID: "fixture-node",
-		WorkerDrainGrantPath:   filepath.Join(filepath.Dir(path), "drain.json"),
-		WorkerDrainFrontUID:    "01234567-89ab-cdef-0123-456789abcdef",
-		RequireActivationState: true, WorkerTransport: "fixture-pinned-transport",
-		workerTargets: map[workerImagePin]SlotTargets{workerPin(first.Current): {HTTPSAddress: "127.0.0.1:18443"}, workerPin(next.Current): {HTTPSAddress: "127.0.0.1:28443"}},
-	}
+	cfg := Config{ActiveSlotFile: path, EdgeGroupID: first.Current.GroupID, EdgeID: "fixture-node", WorkerDrainGrantPath: filepath.Join(filepath.Dir(path), "drain.json"), WorkerDrainFrontUID: "01234567-89ab-cdef-0123-456789abcdef", RequireActivationState: true, WorkerTransport: "fixture-pinned-transport", workerTargets: map[workerImagePin]SlotTargets{workerPin(first.Current): {HTTPSAddress: "127.0.0.1:18443"}, workerPin(next.Current): {HTTPSAddress: "127.0.0.1:28443"}}}
 	g := WorkerDrainGrant{Schema: WorkerDrainSchema, FrontUID: cfg.WorkerDrainFrontUID, Node: cfg.EdgeID, Previous: first.Current, Serving: next.Current, Start: start, Deadline: start.Add(WorkerDrainLimit), HealthyAt: start}
 	return cfg, g, NewService(cfg, log.New(io.Discard, "", 0))
 }

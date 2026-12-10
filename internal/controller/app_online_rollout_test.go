@@ -13,22 +13,7 @@ import (
 )
 
 func TestOnlineDurableRolloutSchedulingSkipsWorkspaceRWOPersistentStorage(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueWorkspaceRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}}
 	desired := current
 	desired.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
 	svc := &Service{
@@ -54,22 +39,7 @@ func TestOnlineDurableRolloutSchedulingPinsSupportedRWOPersistentStorage(t *test
 }
 
 func testOnlineDurableRolloutSchedulingPinsRWO(t *testing.T, storageClass string) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: storageClass,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: storageClass, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}}
 	desired := current
 	desired.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
 	namespace := runtime.NamespaceForTenant(current.TenantID)
@@ -98,19 +68,7 @@ func testOnlineDurableRolloutSchedulingPinsRWO(t *testing.T, storageClass string
 }
 
 func TestOnlineDurableRolloutSchedulingSkipsSharedRWXPersistentStorage(t *testing.T) {
-	current := model.App{
-		ID:        "app_demo",
-		TenantID:  "tenant_demo",
-		ProjectID: "project_demo",
-		Name:      "demo",
-		Spec: model.AppSpec{
-			Image:             "ghcr.io/example/demo:latest",
-			Ports:             []int{8080},
-			Replicas:          1,
-			RuntimeID:         "runtime_demo",
-			PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeSharedProjectRWX, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", ProjectID: "project_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeSharedProjectRWX, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}}
 	desired := current
 	desired.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
 	svc := &Service{

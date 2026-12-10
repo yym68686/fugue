@@ -22,13 +22,8 @@ func platformDomainDNSFixture(t *testing.T) (*Server, platformIntentProjectionRe
 		{Name: "pending.example.test", Type: "A", Values: []string{"192.0.2.3"}, TTL: 300},
 		{Name: "name.dns.example.test", Type: "A", Values: []string{"192.0.2.4"}, TTL: 300},
 	}
-	domains := []model.AppDomain{{Hostname: "example.test", AppID: "root", TenantID: "tenant", Status: "verified"}, {Hostname: "www.example.test", AppID: "root", TenantID: "tenant", Status: "verified"},
-		{Hostname: "api.example.test", AppID: "root", TenantID: "tenant", Status: "verified"}, {Hostname: "pending.example.test", AppID: "root", TenantID: "tenant", Status: "pending"}, {Hostname: "name.dns.example.test", AppID: "root", TenantID: "tenant", Status: "verified"}}
-	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "before", Routes: []platformconfig.RouteIntent{
-		{Hostname: "example.test", AppID: "root", TenantID: "tenant", UpstreamURL: "http://root", Enabled: true},
-		{Hostname: "example.test", PathPrefix: "/api", AppID: "child", TenantID: "tenant", UpstreamURL: "http://child", Enabled: false},
-		{Hostname: "www.example.test", AppID: "root", TenantID: "tenant", UpstreamURL: "http://root", Enabled: true},
-	}}}
+	domains := []model.AppDomain{{Hostname: "example.test", AppID: "root", TenantID: "tenant", Status: "verified"}, {Hostname: "www.example.test", AppID: "root", TenantID: "tenant", Status: "verified"}, {Hostname: "api.example.test", AppID: "root", TenantID: "tenant", Status: "verified"}, {Hostname: "pending.example.test", AppID: "root", TenantID: "tenant", Status: "pending"}, {Hostname: "name.dns.example.test", AppID: "root", TenantID: "tenant", Status: "verified"}}
+	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "before", Routes: []platformconfig.RouteIntent{{Hostname: "example.test", AppID: "root", TenantID: "tenant", UpstreamURL: "http://root", Enabled: true}, {Hostname: "example.test", PathPrefix: "/api", AppID: "child", TenantID: "tenant", UpstreamURL: "http://child", Enabled: false}, {Hostname: "www.example.test", AppID: "root", TenantID: "tenant", UpstreamURL: "http://root", Enabled: true}}}}
 	result.Intent.DNS, _ = projectBusinessDNSDraft(&result, nil, nil, nil, s.dnsStaticRecords)
 	return s, result, domains
 }

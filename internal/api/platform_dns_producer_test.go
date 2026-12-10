@@ -52,8 +52,7 @@ func dnsProducerServer(t *testing.T) (*Server, *sql.DB, platformproducer.Policy,
 	now := time.Now().UTC()
 	lkg := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "source-lkg", ArtifactID: previous.Parent.ID, ArtifactKind: previous.Parent.ArtifactKind, Scope: previous.Parent.Scope, ScopeKey: previous.Parent.ScopeKey, SchemaVersion: previous.Parent.SchemaVersion, Generation: previous.Parent.Generation, GenerationSequence: previous.Parent.GenerationSequence, ContentHash: previous.Parent.ContentHash, ArtifactProvenance: previous.Parent.Provenance, VerifiedByReleaseID: r.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, keys))(t)
 	state.lkgs = append(state.lkgs, lkg)
-	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-producer", PublicationRole: platformconfig.PublicationRoleCellDNS, AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource, IntervalSeconds: 30, RefreshSeconds: 120,
-		DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *previous.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
+	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-producer", PublicationRole: platformconfig.PublicationRoleCellDNS, AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource, IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *previous.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
 	raw, _ := json.Marshal(p)
 	content := map[string]any{}
 	json.Unmarshal(raw, &content)

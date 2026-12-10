@@ -19,22 +19,9 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 	server.auth.PlatformComponentIdentityKeyring = keyring
 	server.heartbeatAuditKeyring = trustedHeartbeatAuditTestKeyring()
 	now := time.Now().UTC().Truncate(time.Second)
-	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
-		ReleaseSetID: "release-set-api-trusted",
-		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
-		ScopeKey:     "global",
-		Generation:   "generation-42",
-		PreparedAt:   now,
-		Topology:     platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-node-api-trusted", EdgeGroupID: "edge-group-api-trusted", Country: "US"}}},
-	}))(t)
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "release-set-api-trusted", ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global", Generation: "generation-42", PreparedAt: now, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-node-api-trusted", EdgeGroupID: "edge-group-api-trusted", Country: "US"}}}}))(t)
 	testkit.NoErr(t, testkit.Err(storeState.CreatePlatformExpectedConsumerSet(set)), "persist expected consumer set")
-	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID:  "credential-api-trusted",
-		Component:     model.PlatformConsumerComponentEdgeWorker,
-		NodeID:        "edge-node-api-trusted",
-		ScopeKey:      "global",
-		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
-	}, now.Add(-time.Second), 5*time.Minute))(t)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential-api-trusted", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-node-api-trusted", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy}}, now.Add(-time.Second), 5*time.Minute))(t)
 	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keyring, token, now))(t)
 	boundHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now, 12, 42, 8, "nonce-value-api-0001")
 	heartbeat := boundHeartbeat
@@ -62,8 +49,7 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 			heartbeatAudit = append(heartbeatAudit, event)
 		}
 	}
-	testkit.Requiref(t, !(len(heartbeatAudit) != 1 || heartbeatAudit[0].Action != "platform_consumer.heartbeat_accepted" ||
-		heartbeatAudit[0].Metadata["evidence_hash"] != acceptedResponse.Consumer.EvidenceHash), "trusted endpoint did not atomically persist heartbeat audit: %+v", heartbeatAudit)
+	testkit.Requiref(t, !(len(heartbeatAudit) != 1 || heartbeatAudit[0].Action != "platform_consumer.heartbeat_accepted" || heartbeatAudit[0].Metadata["evidence_hash"] != acceptedResponse.Consumer.EvidenceHash), "trusted endpoint did not atomically persist heartbeat audit: %+v", heartbeatAudit)
 	mustNoErr(t, platformsafety.VerifyTamperEvidentAuditChain(heartbeatAudit, chainID, server.heartbeatAuditKeyring))
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat, http.StatusConflict)
 	auditEvents = testkit.Must(storeState.ListAuditEvents("", true, 100))(t)
@@ -111,9 +97,7 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 			impersonated.Nonce = test.nonce
 			test.mutate(&impersonated)
 			evidenceHash, hashErr := platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(impersonated)
-			if hashErr != nil {
-				t.Fatalf("compute valid evidence hash for %s impersonation: %v", test.name, hashErr)
-			}
+			testkit.Requiref(t, hashErr == nil, "compute valid evidence hash for %s impersonation: %v", test.name, hashErr)
 			impersonated.EvidenceHash = evidenceHash
 			mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, impersonated, http.StatusForbidden)
 		})
@@ -128,22 +112,9 @@ func TestTrustedPlatformConsumerHeartbeatEndpointRejectsFutureAndGenerationRollb
 	server.auth.PlatformComponentIdentityKeyring = keyring
 	server.heartbeatAuditKeyring = trustedHeartbeatAuditTestKeyring()
 	now := time.Now().UTC().Truncate(time.Second)
-	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
-		ReleaseSetID: "release-set-api-monotonic",
-		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
-		ScopeKey:     "global",
-		Generation:   "generation-42",
-		PreparedAt:   now,
-		Topology:     platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-node-api-monotonic", EdgeGroupID: "edge-group-api-monotonic", Country: "US"}}},
-	}))(t)
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "release-set-api-monotonic", ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global", Generation: "generation-42", PreparedAt: now, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-node-api-monotonic", EdgeGroupID: "edge-group-api-monotonic", Country: "US"}}}}))(t)
 	testkit.NoErr(t, testkit.Err(storeState.CreatePlatformExpectedConsumerSet(set)), "persist expected consumer set")
-	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID:  "credential-api-monotonic",
-		Component:     model.PlatformConsumerComponentEdgeWorker,
-		NodeID:        "edge-node-api-monotonic",
-		ScopeKey:      "global",
-		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
-	}, now.Add(-time.Second), 5*time.Minute))(t)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential-api-monotonic", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-node-api-monotonic", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy}}, now.Add(-time.Second), 5*time.Minute))(t)
 	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keyring, token, now))(t)
 	acceptedHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now, 20, 42, 8, "nonce-value-api-1001")
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, acceptedHeartbeat, http.StatusOK)
@@ -160,22 +131,9 @@ func TestTrustedPlatformConsumerHeartbeatEndpointFailsClosedWithoutAuditKey(t *t
 	server.auth.PlatformComponentIdentityKeyring = keyring
 	server.heartbeatAuditKeyring = bundleauth.Keyring{}
 	now := time.Now().UTC().Truncate(time.Second)
-	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
-		ReleaseSetID: "release-set-audit-required",
-		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
-		ScopeKey:     "global",
-		Generation:   "generation-audit-required",
-		PreparedAt:   now,
-		Topology:     platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-audit-required", EdgeGroupID: "edge-group-audit-required", Country: "US"}}},
-	}))(t)
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "release-set-audit-required", ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global", Generation: "generation-audit-required", PreparedAt: now, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-audit-required", EdgeGroupID: "edge-group-audit-required", Country: "US"}}}}))(t)
 	testkit.NoErr(t, testkit.Err(storeState.CreatePlatformExpectedConsumerSet(set)), "persist expected consumer set")
-	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID:  "credential-audit-required",
-		Component:     model.PlatformConsumerComponentEdgeWorker,
-		NodeID:        "edge-audit-required",
-		ScopeKey:      "global",
-		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
-	}, now.Add(-time.Second), 5*time.Minute))(t)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential-audit-required", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-audit-required", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy}}, now.Add(-time.Second), 5*time.Minute))(t)
 	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keyring, token, now))(t)
 	heartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now, 1, 1, 1, "nonce-audit-required")
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat, http.StatusInternalServerError)
@@ -198,19 +156,7 @@ func trustedPlatformHeartbeatRequest(
 	nonce string,
 ) platformcontrol.PlatformConsumerHeartbeatEnvelope {
 	t.Helper()
-	heartbeat := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
-		ArtifactKind:       set.ArtifactKind,
-		FencingToken:       fencingToken,
-		ProtocolVersion:    model.PlatformConsumerProtocolVersionV1,
-		SchemaVersion:      model.PlatformConsumerSchemaVersionV1,
-		Sequence:           sequence,
-		IssuedAt:           issuedAt,
-		Nonce:              nonce,
-		GenerationSequence: generationSequence,
-		ActualGeneration:   set.ExpectedGeneration,
-		ApplyStatus:        model.PlatformConsumerApplyStatusApplied,
-		ProbeStatus:        model.PlatformConsumerProbeStatusPassed,
-	}))(t)
+	heartbeat := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{ArtifactKind: set.ArtifactKind, FencingToken: fencingToken, ProtocolVersion: model.PlatformConsumerProtocolVersionV1, SchemaVersion: model.PlatformConsumerSchemaVersionV1, Sequence: sequence, IssuedAt: issuedAt, Nonce: nonce, GenerationSequence: generationSequence, ActualGeneration: set.ExpectedGeneration, ApplyStatus: model.PlatformConsumerApplyStatusApplied, ProbeStatus: model.PlatformConsumerProbeStatusPassed}))(t)
 	heartbeat.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat))(t)
 	return heartbeat
 }

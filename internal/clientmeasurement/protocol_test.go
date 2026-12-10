@@ -18,15 +18,11 @@ func reportFixture(t *testing.T) (model.EdgeClientProbeReport, bundleauth.Keyrin
 	seed := strings.Repeat("ab", 32)
 	report := model.EdgeClientProbeReport{Schema: "fugue.client-probe-report/v1", Plan: model.EdgeClientProbePlan{Schema: "fugue.client-probe-plan/v1", RoundID: "round-a", ObserverLabel: "test-observer"}}
 	for _, edge := range []string{"edge-a", "edge-b"} {
-		permit := model.EdgeClientProbePermit{Schema: "fugue.client-probe-permit/v1", RoundID: "round-a", AttemptID: "attempt-" + edge, ObserverID: "observer-a", Hostname: "app.example.test", Path: "/", TrafficClass: "streaming",
-			EdgeID: edge, EdgeGroupID: "group-a", Address: "8.8.8.8", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", IssuedAt: now, ExpiresAt: now.Add(2 * time.Minute),
-			BodyBytes: BodyBytes, BodySeed: seed, BodySHA256: Digest(Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}
+		permit := model.EdgeClientProbePermit{Schema: "fugue.client-probe-permit/v1", RoundID: "round-a", AttemptID: "attempt-" + edge, ObserverID: "observer-a", Hostname: "app.example.test", Path: "/", TrafficClass: "streaming", EdgeID: edge, EdgeGroupID: "group-a", Address: "8.8.8.8", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", IssuedAt: now, ExpiresAt: now.Add(2 * time.Minute), BodyBytes: BodyBytes, BodySeed: seed, BodySHA256: Digest(Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}
 		permit = testkit.Must(SignPermit(permit, keys))(t)
 		rtt := 50.0
-		network := model.EdgeClientNetworkSample{ConnectionID: "connection-" + edge, Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(time.Second), ObservedAt: now.Add(2 * time.Second), TCPInfoAvailable: true, RTTMS: &rtt,
-			Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("b", 64)}}
-		attestation := testkit.Must(SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: edge, EdgeGroupID: permit.EdgeGroupID,
-			RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: network.ObservedAt, ClientNetwork: network}, keys))(t)
+		network := model.EdgeClientNetworkSample{ConnectionID: "connection-" + edge, Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(time.Second), ObservedAt: now.Add(2 * time.Second), TCPInfoAvailable: true, RTTMS: &rtt, Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("b", 64)}}
+		attestation := testkit.Must(SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: edge, EdgeGroupID: permit.EdgeGroupID, RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: network.ObservedAt, ClientNetwork: network}, keys))(t)
 		report.Plan.Permits = append(report.Plan.Permits, permit)
 		report.Outcomes = append(report.Outcomes, model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: now.Add(time.Second), CompletedAt: now.Add(4 * time.Second), BytesReceived: BodyBytes, BodySHA256: permit.BodySHA256, BodySeconds: 2, Attestation: &attestation})
 	}

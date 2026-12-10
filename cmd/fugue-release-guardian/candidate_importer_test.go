@@ -61,8 +61,7 @@ func TestCandidateImporterBootstrapsExactGroupPointersIdempotently(t *testing.T)
 		testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{})))
 	}
 	current, _, _, err := store.LoadCurrent(context.Background(), groupID)
-	testkit.Requiref(t, !(err != nil || current.CurrentRecordDigest != envelope.CurrentRecord.RecordDigest || current.CurrentWorkerSlot != envelope.CurrentWorkerSlot ||
-		current.AuthorityEpoch != envelope.CurrentRecord.Epoch || current.PreviousRecordDigest != ""), "current authority=%+v err=%v", current, err)
+	testkit.Requiref(t, !(err != nil || current.CurrentRecordDigest != envelope.CurrentRecord.RecordDigest || current.CurrentWorkerSlot != envelope.CurrentWorkerSlot || current.AuthorityEpoch != envelope.CurrentRecord.Epoch || current.PreviousRecordDigest != ""), "current authority=%+v err=%v", current, err)
 	candidate, _, _, err := store.LoadCandidate(context.Background(), groupID)
 	testkit.Requiref(t, !(err != nil || candidate.RecordDigest != envelope.Record.RecordDigest || candidate.WorkerSlot != envelope.WorkerSlot ||
 		candidate.BundleGeneration != envelope.Bundle.Version ||
@@ -82,12 +81,7 @@ func TestCandidateImportEdgeIDSupportsMultipleGroupNodes(t *testing.T) {
 	terminating := pod("old-worker", "edge-node-0", groupID)
 	now := metav1.Now()
 	terminating.DeletionTimestamp = &now
-	client := fake.NewSimpleClientset(
-		pod("worker-a", "edge-node-b", groupID),
-		pod("worker-b", "edge-node-a", groupID),
-		pod("standby", "edge-node-a", groupID),
-		pod("unrelated", "edge-node-0", "edge-pool-b"), terminating,
-	)
+	client := fake.NewSimpleClientset(pod("worker-a", "edge-node-b", groupID), pod("worker-b", "edge-node-a", groupID), pod("standby", "edge-node-a", groupID), pod("unrelated", "edge-node-0", "edge-pool-b"), terminating)
 	got, err := candidateImportEdgeID(context.Background(), client, groupID)
 	testkit.Requiref(t, !(err != nil || got != "edge-node-a"), "group reader selection: edge=%q err=%v", got, err)
 	testkit.WantErr(t, testkit.Err(candidateImportEdgeID(context.Background(), client, "edge-pool-missing")), "missing group obtained a reader identity")
@@ -122,9 +116,7 @@ func TestCandidateImporterNeverRefreshesAnExistingCurrentAuthority(t *testing.T)
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
 	client := fake.NewSimpleClientset(pod)
 	store, _ := releaseguardian.NewAuthorityStore(client, "fugue-system")
-	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
-		GroupID: groupID, CurrentRecordDigest: "sha256:" + strings.Repeat("8", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotB,
-		PreviousRecordDigest: "sha256:" + strings.Repeat("9", 64), PreviousWorkerSlot: releaseguardian.AuthoritySlotA, AuthorityEpoch: 20}
+	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: groupID, CurrentRecordDigest: "sha256:" + strings.Repeat("8", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotB, PreviousRecordDigest: "sha256:" + strings.Repeat("9", 64), PreviousWorkerSlot: releaseguardian.AuthoritySlotA, AuthorityEpoch: 20}
 	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(context.Background(), current, "", "")))
 	setMutableAuthorityFixture(t, client, "fugue-current-authority-"+groupID, "current-authority", "20")
 	config := candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}
@@ -140,14 +132,8 @@ func TestCandidateImporterAcceptsExactServingAuthorityWitness(t *testing.T) {
 	groupID := "edge-pool-a"
 	token := strings.Repeat("t", 48)
 	envelope := candidateImporterEnvelopeFixture(t, groupID, now)
-	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
-		GroupID: groupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA,
-		CurrentFrontGeneration: 8, CurrentBundleGeneration: "routes-candidate.p3.r1", CurrentWorkerSourceSHA: strings.Repeat("b", 40),
-		CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), AuthorityEpoch: 23}
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: current.CurrentFrontGeneration,
-		BundleVersion: current.CurrentBundleGeneration, WorkerSlot: current.CurrentWorkerSlot, WorkerSourceSHA: current.CurrentWorkerSourceSHA,
-		WorkerImageDigest: current.CurrentWorkerImageDigest}
+	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: groupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA, CurrentFrontGeneration: 8, CurrentBundleGeneration: "routes-candidate.p3.r1", CurrentWorkerSourceSHA: strings.Repeat("b", 40), CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), AuthorityEpoch: 23}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: current.CurrentFrontGeneration, BundleVersion: current.CurrentBundleGeneration, WorkerSlot: current.CurrentWorkerSlot, WorkerSourceSHA: current.CurrentWorkerSourceSHA, WorkerImageDigest: current.CurrentWorkerImageDigest}
 	envelope.AllowDegradedPrevious = true
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(envelope) }))
 	defer server.Close()
@@ -175,14 +161,8 @@ func TestCandidateImporterAcceptsExactServingAuthorityWitness(t *testing.T) {
 func TestCandidateImporterAcceptsExactCompensatedServingAuthorityWitness(t *testing.T) {
 	now := time.Date(2026, 8, 25, 20, 10, 0, 0, time.UTC)
 	envelope := candidateImporterEnvelopeFixture(t, "edge-group-country-us", now)
-	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
-		GroupID: envelope.GroupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA,
-		CurrentFrontGeneration: 29, CurrentBundleGeneration: envelope.CurrentBundle.Generation + ".p39713.r124",
-		CurrentWorkerSourceSHA: strings.Repeat("b", 40), CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), AuthorityEpoch: 39557}
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "78226983", FrontGeneration: 79,
-		BundleVersion: current.CurrentBundleGeneration, WorkerSlot: current.CurrentWorkerSlot, WorkerSourceSHA: current.CurrentWorkerSourceSHA,
-		WorkerImageDigest: current.CurrentWorkerImageDigest}
+	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: envelope.GroupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA, CurrentFrontGeneration: 29, CurrentBundleGeneration: envelope.CurrentBundle.Generation + ".p39713.r124", CurrentWorkerSourceSHA: strings.Repeat("b", 40), CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), AuthorityEpoch: 39557}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "78226983", FrontGeneration: 79, BundleVersion: current.CurrentBundleGeneration, WorkerSlot: current.CurrentWorkerSlot, WorkerSourceSHA: current.CurrentWorkerSourceSHA, WorkerImageDigest: current.CurrentWorkerImageDigest}
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983"), "exact compensated serving authority was rejected")
 	envelope.ServingAuthority.FrontGeneration = 78
 	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983") != nil, "odd same-slot compensated serving authority was accepted")
@@ -209,10 +189,7 @@ func TestCandidateImporterAcceptsCommittedFrontPreviousLKGRecoveryWitness(t *tes
 		CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), PreviousRecordDigest: "sha256:" + strings.Repeat("d", 64),
 		PreviousWorkerSlot: releaseguardian.AuthoritySlotB, PreviousFrontGeneration: 136, PreviousBundleGeneration: envelope.CurrentBundle.Generation + ".p19710.r328",
 		PreviousWorkerSourceSHA: strings.Repeat("e", 40), PreviousWorkerImageDigest: "sha256:" + strings.Repeat("f", 64), AuthorityEpoch: 23}
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 138,
-		BundleVersion: current.PreviousBundleGeneration, WorkerSlot: current.PreviousWorkerSlot, WorkerSourceSHA: current.PreviousWorkerSourceSHA,
-		WorkerImageDigest: current.PreviousWorkerImageDigest}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 138, BundleVersion: current.PreviousBundleGeneration, WorkerSlot: current.PreviousWorkerSlot, WorkerSourceSHA: current.PreviousWorkerSourceSHA, WorkerImageDigest: current.PreviousWorkerImageDigest}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "recovery candidate envelope was rejected")
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "committed Front previous-LKG witness was rejected")
 	envelope.ServingAuthority.FrontGeneration = 140
@@ -239,10 +216,7 @@ func TestCandidateImporterAcceptsCommittedFrontDeclaredLKGRecoveryWitness(t *tes
 		CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), PreviousRecordDigest: "sha256:" + strings.Repeat("d", 64),
 		PreviousWorkerSlot: releaseguardian.AuthoritySlotA, PreviousFrontGeneration: 149, PreviousBundleGeneration: envelope.CurrentBundle.Generation + ".p4.r1",
 		PreviousWorkerSourceSHA: strings.Repeat("e", 40), PreviousWorkerImageDigest: "sha256:" + strings.Repeat("f", 64), AuthorityEpoch: 23}
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 151,
-		BundleVersion: envelope.CurrentBundle.Generation + ".p6.r1", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("1", 40),
-		WorkerImageDigest: "sha256:" + strings.Repeat("2", 64)}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 151, BundleVersion: envelope.CurrentBundle.Generation + ".p6.r1", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("2", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "declared LKG recovery envelope was rejected")
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "committed Front declared-LKG witness was rejected")
 	envelope.AllowDegradedPrevious = false
@@ -272,10 +246,7 @@ func TestCandidateImporterAcceptsSameSlotAfterRepeatedFrontRecovery(t *testing.T
 		CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), PreviousRecordDigest: "sha256:" + strings.Repeat("d", 64),
 		PreviousWorkerSlot: releaseguardian.AuthoritySlotA, PreviousFrontGeneration: 149, PreviousBundleGeneration: envelope.CurrentBundle.Generation + ".p4.r1",
 		PreviousWorkerSourceSHA: strings.Repeat("e", 40), PreviousWorkerImageDigest: "sha256:" + strings.Repeat("f", 64), AuthorityEpoch: 23}
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 154,
-		BundleVersion: envelope.CurrentBundle.Generation + ".p6.r1", WorkerSlot: releaseguardian.AuthoritySlotB,
-		WorkerSourceSHA: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("2", 64)}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 154, BundleVersion: envelope.CurrentBundle.Generation + ".p6.r1", WorkerSlot: releaseguardian.AuthoritySlotB, WorkerSourceSHA: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("2", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "same-slot recovery envelope was rejected")
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "same-slot repeated recovery witness was rejected")
 	envelope.ServingAuthority.FrontGeneration--
@@ -297,14 +268,8 @@ func TestCandidateImporterAcceptsExplicitCrossFamilyRuntimeRecovery(t *testing.T
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
 	record := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = record
-	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
-		GroupID: envelope.GroupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA,
-		CurrentFrontGeneration: 23, CurrentBundleGeneration: "edgegroupbundle_old.p14252.r103", CurrentWorkerSourceSHA: strings.Repeat("b", 40),
-		CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), AuthorityEpoch: 14221}
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 24,
-		BundleVersion: "edgegroupbundle_front.p16641.r104", WorkerSlot: releaseguardian.AuthoritySlotB,
-		WorkerSourceSHA: strings.Repeat("5", 40), WorkerImageDigest: "sha256:" + strings.Repeat("6", 64)}
+	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: envelope.GroupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA, CurrentFrontGeneration: 23, CurrentBundleGeneration: "edgegroupbundle_old.p14252.r103", CurrentWorkerSourceSHA: strings.Repeat("b", 40), CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), AuthorityEpoch: 14221}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 24, BundleVersion: "edgegroupbundle_front.p16641.r104", WorkerSlot: releaseguardian.AuthoritySlotB, WorkerSourceSHA: strings.Repeat("5", 40), WorkerImageDigest: "sha256:" + strings.Repeat("6", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "cross-family recovery envelope was rejected")
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "41"), "cross-family runtime recovery witness was rejected")
 	envelope.AllowDegradedPrevious = false
@@ -319,14 +284,8 @@ func TestCandidateImporterPersistsRecordsBeforeRejectingServingAuthorityCASDrift
 	groupID := "edge-pool-a"
 	token := strings.Repeat("t", 48)
 	envelope := candidateImporterEnvelopeFixture(t, groupID, now)
-	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
-		GroupID: groupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA,
-		CurrentFrontGeneration: 8, CurrentBundleGeneration: "routes-candidate.p3.r1", CurrentWorkerSourceSHA: strings.Repeat("b", 40),
-		CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), AuthorityEpoch: 23}
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "stale-rv", FrontGeneration: current.CurrentFrontGeneration,
-		BundleVersion: current.CurrentBundleGeneration, WorkerSlot: current.CurrentWorkerSlot, WorkerSourceSHA: current.CurrentWorkerSourceSHA,
-		WorkerImageDigest: current.CurrentWorkerImageDigest}
+	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: groupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA, CurrentFrontGeneration: 8, CurrentBundleGeneration: "routes-candidate.p3.r1", CurrentWorkerSourceSHA: strings.Repeat("b", 40), CurrentWorkerImageDigest: "sha256:" + strings.Repeat("c", 64), AuthorityEpoch: 23}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: current.CurrentRecordDigest, AuthorityEpoch: current.AuthorityEpoch, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "stale-rv", FrontGeneration: current.CurrentFrontGeneration, BundleVersion: current.CurrentBundleGeneration, WorkerSlot: current.CurrentWorkerSlot, WorkerSourceSHA: current.CurrentWorkerSourceSHA, WorkerImageDigest: current.CurrentWorkerImageDigest}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(envelope) }))
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
@@ -355,12 +314,7 @@ func TestCandidateImporterTreatsPromotedServingWitnessAsSettled(t *testing.T) {
 	envelope := candidateImporterEnvelopeFixture(t, groupID, now)
 	previousSource := strings.Repeat("a", 40)
 	previousImage := "sha256:" + strings.Repeat("b", 64)
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{
-		CurrentRecordDigest: envelope.CurrentRecord.RecordDigest, AuthorityEpoch: 23,
-		CurrentAuthorityUID: "previous-current", CurrentAuthorityRV: "41", FrontGeneration: 8,
-		BundleVersion: envelope.Bundle.Generation + ".p4.r0", WorkerSlot: envelope.CurrentWorkerSlot,
-		WorkerSourceSHA: previousSource, WorkerImageDigest: previousImage,
-	}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: envelope.CurrentRecord.RecordDigest, AuthorityEpoch: 23, CurrentAuthorityUID: "previous-current", CurrentAuthorityRV: "41", FrontGeneration: 8, BundleVersion: envelope.Bundle.Generation + ".p4.r0", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: previousSource, WorkerImageDigest: previousImage}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(envelope) }))
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
@@ -394,9 +348,7 @@ func TestCandidateImporterTreatsPromotedServingWitnessAsSettled(t *testing.T) {
 
 func TestCandidateEnvelopeSettledCurrentRequiresExactTransitionIdentity(t *testing.T) {
 	envelope := candidateImporterEnvelopeFixture(t, "edge-pool-a", time.Date(2026, 8, 15, 22, 15, 0, 0, time.UTC))
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: envelope.CurrentRecord.RecordDigest, AuthorityEpoch: 23,
-		FrontGeneration: 8, BundleVersion: envelope.CurrentBundle.Version, WorkerSlot: envelope.CurrentWorkerSlot,
-		WorkerSourceSHA: strings.Repeat("a", 40), WorkerImageDigest: "sha256:" + strings.Repeat("b", 64)}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: envelope.CurrentRecord.RecordDigest, AuthorityEpoch: 23, FrontGeneration: 8, BundleVersion: envelope.CurrentBundle.Version, WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("a", 40), WorkerImageDigest: "sha256:" + strings.Repeat("b", 64)}
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: envelope.GroupID, CurrentRecordDigest: envelope.Record.RecordDigest, CurrentWorkerSlot: envelope.WorkerSlot,
 		CurrentFrontGeneration: 9, CurrentBundleGeneration: envelope.Bundle.Version,
@@ -490,10 +442,7 @@ func TestCandidateImporterAcceptsDegradedServingAuthorityAcrossRecoveryEpochs(t 
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
 	record := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = record
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 23,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 8,
-		BundleVersion: "routes-pruned.p3.r0", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40),
-		WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 23, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 8, BundleVersion: "routes-pruned.p3.r0", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40), WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "degraded serving publication in current recovery window was rejected")
 	envelope.ServingAuthority.BundleVersion = "routes-future.p4.r0"
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "normalized degraded serving publication was rejected")
@@ -515,10 +464,7 @@ func TestCandidateImporterAcceptsNormalizedServingAuthorityAheadOfControl(t *tes
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
 	record := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = record
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 24,
-		CurrentAuthorityUID: "normalized-current", CurrentAuthorityRV: "51", FrontGeneration: 132,
-		BundleVersion: "routes-normalized.p8.r0", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40),
-		WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 24, CurrentAuthorityUID: "normalized-current", CurrentAuthorityRV: "51", FrontGeneration: 132, BundleVersion: "routes-normalized.p8.r0", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40), WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "normalized serving authority ahead of Control was rejected")
 	envelope.ServingAuthority.BundleVersion = "routes-recovery.p8.r1"
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "normalized serving authority in a newer recovery epoch was rejected")
@@ -547,20 +493,9 @@ func TestCandidateImporterBindsCrossRecoveryWitnessToExactGuardianCurrent(t *tes
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
 	candidateRecord := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = candidateRecord
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{
-		CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 26082,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "78363034", FrontGeneration: 157,
-		BundleVersion: "edgegroupbundle-front.p26135.r503", WorkerSlot: envelope.CurrentWorkerSlot,
-		WorkerSourceSHA: strings.Repeat("b", 40), WorkerImageDigest: "sha256:" + strings.Repeat("c", 64),
-	}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 26082, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "78363034", FrontGeneration: 157, BundleVersion: "edgegroupbundle-front.p26135.r503", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40), WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "cross-recovery candidate envelope was rejected")
-	current := releaseguardian.CurrentAuthority{
-		APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: envelope.GroupID,
-		CurrentRecordDigest: envelope.ServingAuthority.CurrentRecordDigest, CurrentWorkerSlot: envelope.ServingAuthority.WorkerSlot,
-		CurrentFrontGeneration: envelope.ServingAuthority.FrontGeneration, CurrentBundleGeneration: envelope.ServingAuthority.BundleVersion,
-		CurrentWorkerSourceSHA: envelope.ServingAuthority.WorkerSourceSHA, CurrentWorkerImageDigest: envelope.ServingAuthority.WorkerImageDigest,
-		AuthorityEpoch: envelope.ServingAuthority.AuthorityEpoch,
-	}
+	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: envelope.GroupID, CurrentRecordDigest: envelope.ServingAuthority.CurrentRecordDigest, CurrentWorkerSlot: envelope.ServingAuthority.WorkerSlot, CurrentFrontGeneration: envelope.ServingAuthority.FrontGeneration, CurrentBundleGeneration: envelope.ServingAuthority.BundleVersion, CurrentWorkerSourceSHA: envelope.ServingAuthority.WorkerSourceSHA, CurrentWorkerImageDigest: envelope.ServingAuthority.WorkerImageDigest, AuthorityEpoch: envelope.ServingAuthority.AuthorityEpoch}
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78363034"), "exact Guardian CurrentAuthority binding was rejected")
 	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78363035") != nil, "cross-recovery candidate accepted a stale Guardian resource version")
 }
@@ -581,19 +516,8 @@ func TestCandidateImporterAcceptsSameFrontGenerationAfterSignedBundleRepublish(t
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
 	candidateRecord := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = candidateRecord
-	envelope.ServingAuthority = &candidateServingAuthorityWitness{
-		CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 26086,
-		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "78994090", FrontGeneration: 161,
-		BundleVersion: envelope.CurrentBundle.Version, WorkerSlot: envelope.CurrentWorkerSlot,
-		WorkerSourceSHA: strings.Repeat("b", 40), WorkerImageDigest: "sha256:" + strings.Repeat("c", 64),
-	}
-	current := releaseguardian.CurrentAuthority{
-		APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: envelope.GroupID,
-		CurrentRecordDigest: envelope.ServingAuthority.CurrentRecordDigest, AuthorityEpoch: envelope.ServingAuthority.AuthorityEpoch,
-		CurrentFrontGeneration: envelope.ServingAuthority.FrontGeneration, CurrentBundleGeneration: oldGeneration + ".p3.r513",
-		CurrentWorkerSlot: envelope.ServingAuthority.WorkerSlot, CurrentWorkerSourceSHA: envelope.ServingAuthority.WorkerSourceSHA,
-		CurrentWorkerImageDigest: envelope.ServingAuthority.WorkerImageDigest,
-	}
+	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 26086, CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "78994090", FrontGeneration: 161, BundleVersion: envelope.CurrentBundle.Version, WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40), WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
+	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: envelope.GroupID, CurrentRecordDigest: envelope.ServingAuthority.CurrentRecordDigest, AuthorityEpoch: envelope.ServingAuthority.AuthorityEpoch, CurrentFrontGeneration: envelope.ServingAuthority.FrontGeneration, CurrentBundleGeneration: oldGeneration + ".p3.r513", CurrentWorkerSlot: envelope.ServingAuthority.WorkerSlot, CurrentWorkerSourceSHA: envelope.ServingAuthority.WorkerSourceSHA, CurrentWorkerImageDigest: envelope.ServingAuthority.WorkerImageDigest}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "republished candidate envelope was rejected")
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, "current-authority", "78994090"), "same-front-generation bundle republish was rejected")
 	envelope.ServingAuthority.WorkerSourceSHA = strings.Repeat("d", 40)
@@ -603,13 +527,7 @@ func TestCandidateImporterAcceptsSameFrontGenerationAfterSignedBundleRepublish(t
 func TestCandidateImporterAcceptsTheSharedEdgeControlRecordIdentity(t *testing.T) {
 	now := time.Date(2026, 8, 12, 5, 0, 0, 0, time.UTC)
 	envelope := candidateImporterEnvelopeFixture(t, "edge-pool-a", now)
-	producer, err := (edgeauthority.RouteBundleRecord{
-		GroupID: envelope.Record.GroupID, Epoch: envelope.Record.Epoch, BundleDigest: envelope.Record.BundleDigest,
-		SourceSHA: envelope.Record.SourceSHA, ControlImageDigest: envelope.Record.ControlImageDigest,
-		InventoryDigest: envelope.Record.InventoryDigest, ManifestDigest: envelope.Record.ManifestDigest,
-		HealthContractDigest: envelope.Record.HealthContractDigest, IssuedAt: envelope.Record.IssuedAt,
-		KeyID: envelope.Record.KeyID, Signature: envelope.Record.Signature,
-	}).Seal()
+	producer, err := (edgeauthority.RouteBundleRecord{GroupID: envelope.Record.GroupID, Epoch: envelope.Record.Epoch, BundleDigest: envelope.Record.BundleDigest, SourceSHA: envelope.Record.SourceSHA, ControlImageDigest: envelope.Record.ControlImageDigest, InventoryDigest: envelope.Record.InventoryDigest, ManifestDigest: envelope.Record.ManifestDigest, HealthContractDigest: envelope.Record.HealthContractDigest, IssuedAt: envelope.Record.IssuedAt, KeyID: envelope.Record.KeyID, Signature: envelope.Record.Signature}).Seal()
 	testkit.Requiref(t, !(err != nil || producer.RecordDigest != envelope.Record.RecordDigest || envelope.Record.Validate() != nil), "Guardian diverged from the Edge Control record identity: producer=%+v consumer=%+v err=%v", producer, envelope.Record, err)
 }
 
@@ -625,19 +543,13 @@ func TestCandidateImporterMigratesLoadedPointerToSignedBundleIdentity(t *testing
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
 	client := fake.NewSimpleClientset(pod)
 	store, _ := releaseguardian.NewAuthorityStore(client, "fugue-system")
-	legacy := releaseguardian.CandidateAuthority{
-		APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CandidateAuthorityKind, GroupID: groupID,
-		RecordDigest: envelope.Record.RecordDigest, WorkerSlot: envelope.WorkerSlot, ReleaseRecordDigest: envelope.ReleaseRecordDigest,
-		State: releaseguardian.CandidateAuthorityLoaded, Generation: 11,
-	}
+	legacy := releaseguardian.CandidateAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CandidateAuthorityKind, GroupID: groupID, RecordDigest: envelope.Record.RecordDigest, WorkerSlot: envelope.WorkerSlot, ReleaseRecordDigest: envelope.ReleaseRecordDigest, State: releaseguardian.CandidateAuthorityLoaded, Generation: 11}
 	testkit.NoErr(t, testkit.Err2(store.PutCandidate(context.Background(), legacy, "", "")))
 	setMutableAuthorityFixture(t, client, "fugue-candidate-authority-"+groupID, "legacy-candidate", "40")
 	changed, err := importCandidateOnce(context.Background(), store, client, candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}, now)
 	testkit.Requiref(t, !(err != nil || !changed), "legacy candidate migration: changed=%v err=%v", changed, err)
 	migrated, _, _, err := store.LoadCandidate(context.Background(), groupID)
-	testkit.Requiref(t, !(err != nil || migrated.BundleGeneration != envelope.Bundle.Version || migrated.Generation != legacy.Generation+1 ||
-		migrated.AuthoritySequence != envelope.AuthorityLedgerSequence || migrated.CandidateSequence != envelope.CandidateLedgerSequence ||
-		migrated.RecordDigest != legacy.RecordDigest || migrated.WorkerSlot != legacy.WorkerSlot), "migrated candidate=%+v err=%v", migrated, err)
+	testkit.Requiref(t, !(err != nil || migrated.BundleGeneration != envelope.Bundle.Version || migrated.Generation != legacy.Generation+1 || migrated.AuthoritySequence != envelope.AuthorityLedgerSequence || migrated.CandidateSequence != envelope.CandidateLedgerSequence || migrated.RecordDigest != legacy.RecordDigest || migrated.WorkerSlot != legacy.WorkerSlot), "migrated candidate=%+v err=%v", migrated, err)
 }
 
 func setMutableAuthorityFixture(t *testing.T, client *fake.Clientset, name, uid, rv string) {
@@ -651,12 +563,7 @@ func TestParseCandidateImportsRequiresExactEndpointAndPrivateTokenPath(t *testin
 	valid := "edge-pool-a,http://edge-control-a.fugue-system.svc:8092/v1/edge/candidate-envelope,/var/run/secrets/fugue-candidate-import-a/token"
 	configs, err := parseCandidateImports(valid)
 	testkit.Requiref(t, !(err != nil || len(configs) != 1 || configs[0].GroupID != "edge-pool-a"), "valid candidate import rejected: configs=%+v err=%v", configs, err)
-	for _, invalid := range []string{
-		"edge-pool-a,http://edge-control-a/v1/edge/candidate-routes,/var/run/token",
-		"edge-pool-a,http://edge-control-a/v1/edge/candidate-envelope?slot=a,/var/run/token",
-		"edge-pool-a,http://edge-control-a/v1/edge/candidate-envelope,relative/token",
-		valid + ";" + valid,
-	} {
+	for _, invalid := range []string{"edge-pool-a,http://edge-control-a/v1/edge/candidate-routes,/var/run/token", "edge-pool-a,http://edge-control-a/v1/edge/candidate-envelope?slot=a,/var/run/token", "edge-pool-a,http://edge-control-a/v1/edge/candidate-envelope,relative/token", valid + ";" + valid} {
 		testkit.WantErrf(t, testkit.Err(parseCandidateImports(invalid)), "invalid candidate import accepted: %s", invalid)
 	}
 }

@@ -12,11 +12,7 @@ import (
 )
 
 func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
-	app := managedAppLiveGuardTestApp(&model.AppPersistentStorageSpec{
-		Mode: model.AppPersistentStorageModeDedicatedPVC, WriterPolicy: model.AppStorageWriterPolicyExclusive,
-		StorageClassName: model.AppStorageClassFugueLonghornRWO,
-		StorageSize:      "1Gi", Mounts: []model.AppPersistentStorageMount{{Path: "/state"}},
-	})
+	app := managedAppLiveGuardTestApp(&model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, WriterPolicy: model.AppStorageWriterPolicyExclusive, StorageClassName: model.AppStorageClassFugueLonghornRWO, StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Path: "/state"}}})
 	svc := &Service{Renderer: runtime.Renderer{}}
 	objects := svc.Renderer.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil)
 	live, found := svc.expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})

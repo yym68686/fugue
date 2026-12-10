@@ -190,14 +190,8 @@ func TestObservationPolicyRejectionIdentifiesTheExactUnchangedGate(t *testing.T)
 
 func TestObservationPolicyRecoveryMembershipIsNotObservedAnswerLearning(t *testing.T) {
 	now := time.Now().UTC()
-	record := model.EdgeDNSRecord{Type: "A", Values: []string{"192.0.2.99"}, AnswerPolicy: model.DNSAnswerPolicy{
-		PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, AllowedEdgeGroups: []string{"group-a"},
-		PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}},
-		Availability:  &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}},
-		Candidates: []model.EdgeDNSAnswerCandidate{{EdgeID: "edge-a", EdgeGroupID: "group-a", IP: "192.0.2.1"},
-			{EdgeID: "edge-b", EdgeGroupID: "group-a", IP: "192.0.2.2", Healthy: false, RouteReady: false},
-			{EdgeID: "edge-c", EdgeGroupID: "group-a", IP: "192.0.2.3"},
-			{EdgeID: "edge-b", EdgeGroupID: "foreign", IP: "192.0.2.4"}}}
+	record := model.EdgeDNSRecord{Type: "A", Values: []string{"192.0.2.99"}, AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, AllowedEdgeGroups: []string{"group-a"}, PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Availability: &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}},
+		Candidates: []model.EdgeDNSAnswerCandidate{{EdgeID: "edge-a", EdgeGroupID: "group-a", IP: "192.0.2.1"}, {EdgeID: "edge-b", EdgeGroupID: "group-a", IP: "192.0.2.2", Healthy: false, RouteReady: false}, {EdgeID: "edge-c", EdgeGroupID: "group-a", IP: "192.0.2.3"}, {EdgeID: "edge-b", EdgeGroupID: "foreign", IP: "192.0.2.4"}}}
 	values, err := observationRecordAddresses(record, now)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(values, []string{"192.0.2.1", "192.0.2.2"})), values, err)
 	// A recovered authorized candidate was never removed by transient health;

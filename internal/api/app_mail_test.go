@@ -17,9 +17,7 @@ func TestAppMailAPIRequiresOwnershipCASAndReportsUnreconciledIntent(t *testing.T
 		}
 	}
 	res := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/mail", writer, map[string]any{"state": "active", "expected_generation": 0})
-	if res.Code != 200 {
-		t.Fatal(res.Code, res.Body.String())
-	}
+	testkit.Require(t, res.Code == 200, res.Code, res.Body.String())
 	var observed struct {
 		Binding    model.AppMailBinding `json:"binding"`
 		Reconciled bool                 `json:"reconciled"`
@@ -50,9 +48,7 @@ func TestMailboxLoginRequiresExplicitActionExactGenerationAndOwnership(t *testin
 	s, server, writer, _, app, _ := setupAppDomainTestServer(t)
 	mustNoErr(t, s.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}))
 	res := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/mail", writer, map[string]any{"state": "active", "expected_generation": 0})
-	if res.Code != 200 {
-		t.Fatal(res.Code, res.Body.String())
-	}
+	testkit.Require(t, res.Code == 200, res.Code, res.Body.String())
 	path := "/v1/apps/" + app.ID + "/mail/login"
 	for _, input := range []any{map[string]any{"generation": 1, "mailbox_id": "mailbox"}, map[string]any{"generation": 0, "mailbox_id": "mailbox", "enabled": true}, map[string]any{"generation": 1, "mailbox_id": "", "enabled": false}, map[string]any{"generation": 1, "mailbox_id": "mailbox", "enabled": false, "extra": true}} {
 		if r := performJSONRequest(t, server, http.MethodPost, path, writer, input); r.Code != 400 {

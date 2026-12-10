@@ -28,10 +28,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 	testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(model.DNSNode{ID: f.claims.NodeID, EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "8.8.8.8"})))
 	seedVerifiedDNSDelegationFixture(t, s, "example.test", platformconfig.RouteIntent{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true})
 	s.clusterNodeInventoryCache = newClusterInventory(time.Hour, nil)
-	s.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{
-		{node: model.ClusterNode{Name: f.claims.NodeID}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}},
-		{node: model.ClusterNode{Name: "delegation-edge-0"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}},
-	})
+	s.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: f.claims.NodeID}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}}, {node: model.ClusterNode{Name: "delegation-edge-0"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}}})
 	parent, release, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "gray")
 	testkit.Require(t, !(err != nil || !found), err)
 	sets, err := s.currentReleaseSetExpectations(parent)
@@ -140,12 +137,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 func convergenceStoreFacts(t *testing.T, db *sql.DB) map[string]string {
 	t.Helper()
 	facts := make(map[string]string)
-	for _, table := range []string{
-		"fugue_platform_artifacts", "fugue_platform_artifact_releases", "fugue_platform_release_lanes",
-		"fugue_platform_release_messages", "fugue_platform_lkg_snapshots", "fugue_platform_lkg_snapshot_history",
-		"fugue_platform_consumer_instances", "fugue_platform_expected_consumer_sets", "fugue_dns_nodes", "fugue_audit_events",
-		"fugue_platform_input_manifests", "fugue_platform_input_hot_chunks",
-	} {
+	for _, table := range []string{"fugue_platform_artifacts", "fugue_platform_artifact_releases", "fugue_platform_release_lanes", "fugue_platform_release_messages", "fugue_platform_lkg_snapshots", "fugue_platform_lkg_snapshot_history", "fugue_platform_consumer_instances", "fugue_platform_expected_consumer_sets", "fugue_dns_nodes", "fugue_audit_events", "fugue_platform_input_manifests", "fugue_platform_input_hot_chunks"} {
 		var value string
 		mustNoErr(t, db.QueryRow(`SELECT coalesce(jsonb_agg(to_jsonb(f) ORDER BY to_jsonb(f)), '[]')::text FROM `+table+` f`).Scan(&value))
 		facts[table] = value
@@ -193,6 +185,5 @@ func assertProducerRejectsRetiredDNSBackend(t *testing.T, s *Server, fixture str
 		t.Fatal(handled, err)
 	}
 	after := convergenceStoreFacts(t, db)
-	testkit.Require(t, !(before["fugue_platform_artifact_releases"] != after["fugue_platform_artifact_releases"] ||
-		before["fugue_platform_lkg_snapshots"] != after["fugue_platform_lkg_snapshots"]), "producer advanced with retired DNS backend")
+	testkit.Require(t, !(before["fugue_platform_artifact_releases"] != after["fugue_platform_artifact_releases"] || before["fugue_platform_lkg_snapshots"] != after["fugue_platform_lkg_snapshots"]), "producer advanced with retired DNS backend")
 }

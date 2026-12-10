@@ -315,9 +315,7 @@ func TestAppCPUResizeLegacyPodsRequireVerifiedDeploymentOwnership(t *testing.T) 
 			candidate := makePod("legacy-candidate", "candidate-rs", "")
 			pods := []kubeResizePod{modern, legacy, candidate, makePod("candidate", "candidate-rs", workload+"-candidate"), makePod("orphan", "", "")}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet {
-					t.Errorf("pod discovery mutated Kubernetes: %s %s", r.Method, r.URL.Path)
-				}
+				testkit.Checkf(t, r.Method == http.MethodGet, "pod discovery mutated Kubernetes: %s %s", r.Method, r.URL.Path)
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case strings.HasSuffix(r.URL.Path, "/pods"):

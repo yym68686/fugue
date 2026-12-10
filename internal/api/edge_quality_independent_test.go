@@ -13,8 +13,7 @@ import (
 
 func TestQualityCandidateOutsideDNSObtainsIndependentProofAndCapacityTarget(t *testing.T) {
 	now := time.Now().UTC()
-	witness := model.EdgeNetworkSample{ID: "candidate-route", EdgeID: "edge-b", EdgeGroupID: "group-b", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", Source: "route_tls_witness_v1",
-		RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "candidate-bundle", ObservedAt: now.Add(-time.Second), RouteWitness: &model.EdgeNetworkRouteWitness{Address: "8.8.8.8", ValidUntil: now.Add(time.Minute)}}
+	witness := model.EdgeNetworkSample{ID: "candidate-route", EdgeID: "edge-b", EdgeGroupID: "group-b", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", Source: "route_tls_witness_v1", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "candidate-bundle", ObservedAt: now.Add(-time.Second), RouteWitness: &model.EdgeNetworkRouteWitness{Address: "8.8.8.8", ValidUntil: now.Add(time.Minute)}}
 	mustNoErr(t, model.ValidateEdgeNetworkSample(witness))
 	evidence := dnsserver.QualityAnswerEvidence{EdgeID: "edge-a", Hostname: witness.Hostname, Scope: "global"}
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: witness.Hostname, PathPrefix: "/", TrafficClass: "streaming", Scope: "global", CurrentEdgeID: "edge-a", Policy: edgequality.DefaultPairedContinuityPolicy(), Candidates: []edgequality.Candidate{{EdgeID: "edge-b", EdgeGroupID: "group-b", HardGates: []string{}}}, NetworkSamples: []model.EdgeNetworkSample{witness}}

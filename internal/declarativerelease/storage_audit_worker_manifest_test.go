@@ -47,8 +47,7 @@ func TestStorageAuditWorkerManifestDoesNotInheritAPIPrivileges(t *testing.T) {
 		labels := apiTLSObject(t, apiTLSObject(t, template, "metadata"), "labels")
 		port := apiTLSNamedObject(t, apiTLSArray(t, container, "ports"), "name", "metrics")
 		expected := strings.Join([]string{stringField(labels, "app.kubernetes.io/name"), stringField(container, "name"), stringField(port, "name"), "Running"}, ";")
-		testkit.Require(t, !(job.Path != "/metrics" || len(job.Labels) != 5 || job.Labels[0].Action != "keep" || job.Labels[0].Regex != expected ||
-			job.Labels[1].Target != "pod" || job.Labels[2].Target != "pod_uid" || job.Labels[3].Target != "namespace"), "storage audit scrape is not limited to its exact Pod or does not preserve capacity alert labels")
+		testkit.Require(t, !(job.Path != "/metrics" || len(job.Labels) != 5 || job.Labels[0].Action != "keep" || job.Labels[0].Regex != expected || job.Labels[1].Target != "pod" || job.Labels[2].Target != "pod_uid" || job.Labels[3].Target != "namespace"), "storage audit scrape is not limited to its exact Pod or does not preserve capacity alert labels")
 		count++
 	}
 	testkit.Require(t, count == 1, "expected one separate storage audit metrics source")

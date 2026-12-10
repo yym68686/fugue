@@ -24,10 +24,7 @@ func TestOverlapRetirementUsesTheSameProbeAndClaimFence(t *testing.T) {
 	raw, err := json.Marshal(p)
 	testkit.NoErr(t, err)
 	immutable := true
-	_, err = client.CoreV1().ConfigMaps(a.config.Namespace).Create(ctx, &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: retirementName("retirement", j), UID: "input-uid", ResourceVersion: "1", Labels: map[string]string{"fugue.pro/group": j.Recipient.Group, "fugue.pro/authority-kind": "node-worker-retirement"}},
-		Immutable:  &immutable, Data: map[string]string{"retirement.json": string(raw)},
-	}, metav1.CreateOptions{})
+	_, err = client.CoreV1().ConfigMaps(a.config.Namespace).Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: retirementName("retirement", j), UID: "input-uid", ResourceVersion: "1", Labels: map[string]string{"fugue.pro/group": j.Recipient.Group, "fugue.pro/authority-kind": "node-worker-retirement"}}, Immutable: &immutable, Data: map[string]string{"retirement.json": string(raw)}}, metav1.CreateOptions{})
 	testkit.NoErr(t, err)
 	plan, err := a.buildNodeWorkerPlan(ctx, j, nodeWorkerRuntime{}, "", "")
 	testkit.Requiref(t, !(err != nil || plan.Scope != releaseguardian.NodeWorkerScopeShared || plan.Retirement == nil || plan.Retirement.DaemonSet != p.DaemonSet), "wrong overlap retirement plan: %+v %v", plan, err)
@@ -60,10 +57,7 @@ func TestNodeWorkerPlanFencesTransportNotOtherNodeReadiness(t *testing.T) {
 	testkit.Require(t, !(err != nil || newPlan.TransportDigest == plan.TransportDigest), "changed target transport was not detected")
 	// Another node being unready cannot change the transport plan of this
 	// target. The separate legacy peer check is not bypassed by this plan.
-	testkit.NoErr(t, testkit.Err(client.CoreV1().Nodes().Create(ctx, &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "other-node", Labels: map[string]string{"fugue.io/edge-group-id": j.Recipient.Group}},
-		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionFalse}}},
-	}, metav1.CreateOptions{})))
+	testkit.NoErr(t, testkit.Err(client.CoreV1().Nodes().Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "other-node", Labels: map[string]string{"fugue.io/edge-group-id": j.Recipient.Group}}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionFalse}}}}, metav1.CreateOptions{})))
 	r, err = a.observeNodeWorkerRuntime(ctx, j, true, true)
 	testkit.NoErr(t, err)
 	unchanged, err := a.buildNodeWorkerPlan(ctx, j, r, "", "")

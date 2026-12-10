@@ -141,11 +141,7 @@ func TestKubectlGetTimeoutIsBounded(t *testing.T) {
 }
 
 func TestGetResourceUsesRetriedNativeKubernetesRead(t *testing.T) {
-	resource := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "apps/v1",
-		"kind":       "DaemonSet",
-		"metadata":   map[string]any{"name": "edge-worker", "namespace": "fugue-system", "uid": "uid-1", "resourceVersion": "42", "managedFields": []any{map[string]any{"manager": "fugue", "operation": "Apply"}}},
-	}}
+	resource := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"name": "edge-worker", "namespace": "fugue-system", "uid": "uid-1", "resourceVersion": "42", "managedFields": []any{map[string]any{"manager": "fugue", "operation": "Apply"}}}}}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), resource)
 	reads := 0
 	client.PrependReactor("get", "daemonsets", func(action clienttesting.Action) (bool, runtime.Object, error) {
@@ -186,32 +182,15 @@ esac
 	revision := strings.Repeat("a", 40)
 	image := "ghcr.io/example/edge@sha256:" + strings.Repeat("b", 64)
 	manager := "fugue-edge-worker-de-declarative"
-	release := declarativerelease.PlanRelease{
-		ComponentID:     "edge-worker-de",
-		Workload:        declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front", Container: "edge-front", FieldManager: manager, RolloutMode: "on-delete"},
-		ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front", Container: "edge-front", ContainerType: "container"}},
-	}
-	desired := map[string]any{
-		"apiVersion": "apps/v1", "kind": "DaemonSet",
-		"metadata": map[string]any{"name": "edge-front", "namespace": "fugue-system", "uid": "uid-1", "resourceVersion": "41", "annotations": map[string]any{"fugue.pro/production-config-sha": revision}},
-		"spec": map[string]any{"template": map[string]any{
-			"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": revision, "fugue.pro/oci-revision": revision}},
-			"spec":     map[string]any{"containers": []any{map[string]any{"name": "edge-front", "image": image}}},
-		}},
-	}
+	release := declarativerelease.PlanRelease{ComponentID: "edge-worker-de", Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front", Container: "edge-front", FieldManager: manager, RolloutMode: "on-delete"}, ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front", Container: "edge-front", ContainerType: "container"}}}
+	desired := map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"name": "edge-front", "namespace": "fugue-system", "uid": "uid-1", "resourceVersion": "41", "annotations": map[string]any{"fugue.pro/production-config-sha": revision}}, "spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": revision, "fugue.pro/oci-revision": revision}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "edge-front", "image": image}}}}}}
 	live := deepCopyJSONMap(t, desired)
 	metadata := mapField(live, "metadata")
 	metadata["resourceVersion"] = "42"
 	metadata["generation"] = 8
 	metadata["managedFields"] = []any{map[string]any{
 		"manager": manager, "operation": "Apply", "apiVersion": "apps/v1", "fieldsType": "FieldsV1",
-		"fieldsV1": map[string]any{
-			"f:metadata": map[string]any{"f:annotations": map[string]any{".": map[string]any{}, "f:fugue.pro/production-config-sha": map[string]any{}}},
-			"f:spec": map[string]any{"f:template": map[string]any{
-				"f:metadata": map[string]any{"f:annotations": map[string]any{".": map[string]any{}, "f:fugue.pro/source-commit": map[string]any{}, "f:fugue.pro/oci-revision": map[string]any{}}},
-				"f:spec":     map[string]any{"f:containers": map[string]any{`k:{"name":"edge-front"}`: map[string]any{".": map[string]any{}, "f:image": map[string]any{}, "f:name": map[string]any{}}}},
-			}},
-		},
+		"fieldsV1": map[string]any{"f:metadata": map[string]any{"f:annotations": map[string]any{".": map[string]any{}, "f:fugue.pro/production-config-sha": map[string]any{}}}, "f:spec": map[string]any{"f:template": map[string]any{"f:metadata": map[string]any{"f:annotations": map[string]any{".": map[string]any{}, "f:fugue.pro/source-commit": map[string]any{}, "f:fugue.pro/oci-revision": map[string]any{}}}, "f:spec": map[string]any{"f:containers": map[string]any{`k:{"name":"edge-front"}`: map[string]any{".": map[string]any{}, "f:image": map[string]any{}, "f:name": map[string]any{}}}}}}},
 	}}
 	liveRaw := testkit.Must(declarativerelease.CanonicalJSON(live))(t)
 	t.Setenv("LIVE_RESOURCE", string(liveRaw))
@@ -229,10 +208,7 @@ esac
 func TestObserveTreatsKubectlJSONNullAsAbsentFirstInstall(t *testing.T) {
 	kubectl := filepath.Join(t.TempDir(), "kubectl")
 	testkit.NoErr(t, os.WriteFile(kubectl, []byte("#!/bin/sh\nprintf 'null\\n'\n"), 0o700))
-	release := declarativerelease.PlanRelease{
-		ComponentID: "edge-control-us",
-		Workload:    declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-us", Container: "edge-control", FieldManager: "fugue-edge-control-us-declarative", Replicas: 1},
-	}
+	release := declarativerelease.PlanRelease{ComponentID: "edge-control-us", Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-us", Container: "edge-control", FieldManager: "fugue-edge-control-us-declarative", Replicas: 1}}
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","kind":"ComponentResourceSet","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"edge-control-us","namespace":"fugue-system"}},{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"annotations":{"fugue.pro/release-retain-on-rollback":"true"},"name":"edge-control-us-state","namespace":"fugue-system"}}]}`)
 	cluster := &kubectlCluster{kubectl: kubectl, timeout: time.Second}
 	observation, err := cluster.Observe(context.Background(), release, declarativerelease.TargetIdentity{Present: false}, manifest)
@@ -275,19 +251,7 @@ func TestPublicRouteCanaryDialsExactEdgeWithTLSHostAndExpectedBody(t *testing.T)
 }
 
 func TestMonitorConvergenceIgnoresOnlyRendererEvidenceAnnotations(t *testing.T) {
-	desired := map[string]any{
-		"apiVersion": "v1", "kind": "Service",
-		"metadata": map[string]any{
-			"name": "fugue-api-tls", "namespace": "fugue-system",
-			"annotations": map[string]any{
-				"fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("a", 64),
-				"fugue.pro/production-config-sha":   strings.Repeat("1", 40),
-				"fugue.pro/release-plan-digest":     "sha256:" + strings.Repeat("b", 64),
-				"fugue.pro/ownership":               "declarative",
-			},
-		},
-		"spec": map[string]any{"selector": map[string]any{"app": "api"}},
-	}
+	desired := map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": "fugue-api-tls", "namespace": "fugue-system", "annotations": map[string]any{"fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("a", 64), "fugue.pro/production-config-sha": strings.Repeat("1", 40), "fugue.pro/release-plan-digest": "sha256:" + strings.Repeat("b", 64), "fugue.pro/ownership": "declarative"}}, "spec": map[string]any{"selector": map[string]any{"app": "api"}}}
 	live := deepCopyJSONMap(t, desired)
 	annotations := mapField(mapField(live, "metadata"), "annotations")
 	annotations["fugue.pro/artifact-receipt-digest"] = "sha256:" + strings.Repeat("c", 64)
@@ -394,20 +358,11 @@ func TestWorkloadOriginatedServiceProbeParsersAreExact(t *testing.T) {
 }
 
 func TestMonitorAcceptsDeclarativeOwnershipWithoutDeletingManagedFields(t *testing.T) {
-	release := declarativerelease.PlanRelease{
-		Workload:        declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", FieldManager: "fugue-api-declarative"},
-		ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", ContainerType: "container"}},
-	}
+	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", FieldManager: "fugue-api-declarative"}, ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", ContainerType: "container"}}}
 	desired := map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{
-			"name": "fugue-fugue-api", "namespace": "fugue-system", "uid": "api-uid", "resourceVersion": "42",
-			"annotations": map[string]any{"fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("a", 64), "fugue.pro/production-config-sha": strings.Repeat("1", 40), "fugue.pro/release-plan-digest": "sha256:" + strings.Repeat("b", 64)},
-		},
-		"spec": map[string]any{"template": map[string]any{
-			"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/oci-revision": strings.Repeat("1", 40), "fugue.pro/production-config-sha": strings.Repeat("1", 40), "fugue.pro/source-commit": strings.Repeat("1", 40)}},
-			"spec":     map[string]any{"containers": []any{map[string]any{"name": "api", "image": "ghcr.io/example/api@sha256:" + strings.Repeat("c", 64)}}},
-		}},
+		"metadata": map[string]any{"name": "fugue-fugue-api", "namespace": "fugue-system", "uid": "api-uid", "resourceVersion": "42", "annotations": map[string]any{"fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("a", 64), "fugue.pro/production-config-sha": strings.Repeat("1", 40), "fugue.pro/release-plan-digest": "sha256:" + strings.Repeat("b", 64)}},
+		"spec":     map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/oci-revision": strings.Repeat("1", 40), "fugue.pro/production-config-sha": strings.Repeat("1", 40), "fugue.pro/source-commit": strings.Repeat("1", 40)}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "api", "image": "ghcr.io/example/api@sha256:" + strings.Repeat("c", 64)}}}}},
 	}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"}
 	allowed := ownershipConvergencePointers(release, identity, desired)
@@ -427,13 +382,7 @@ func TestMonitorAcceptsDeclarativeOwnershipWithoutDeletingManagedFields(t *testi
 
 func TestEmergencyOwnershipAllowlistIncludesPrimaryWorkloadImageWithoutArtifactTargets(t *testing.T) {
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", FieldManager: "fugue-api-declarative"}}
-	desired := map[string]any{
-		"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/production-config-sha": strings.Repeat("a", 40)}},
-		"spec": map[string]any{"template": map[string]any{
-			"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": strings.Repeat("a", 40)}},
-			"spec":     map[string]any{"containers": []any{map[string]any{"name": "api", "image": "ghcr.io/example/api@sha256:" + strings.Repeat("b", 64)}}},
-		}},
-	}
+	desired := map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/production-config-sha": strings.Repeat("a", 40)}}, "spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": strings.Repeat("a", 40)}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "api", "image": "ghcr.io/example/api@sha256:" + strings.Repeat("b", 64)}}}}}}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"}
 	allowed := emergencyOwnershipPointers(release, identity, desired)
 	testkit.Requiref(t, stringSubset([]string{"/spec/template/spec/containers[name=api]/image"}, allowed), "primary workload image is absent from emergency ownership allowlist: %v", allowed)
@@ -445,23 +394,14 @@ func TestEmergencyOwnershipAllowlistIncludesPrimaryWorkloadImageWithoutArtifactT
 }
 
 func TestOwnershipConvergenceAllowlistIncludesOnlyReviewedRuntimeScalars(t *testing.T) {
-	release := declarativerelease.PlanRelease{
-		Workload:        declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker", Container: "edge", FieldManager: "fugue-edge-worker-declarative"},
-		ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker", Container: "edge", ContainerType: "container"}},
-	}
+	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker", Container: "edge", FieldManager: "fugue-edge-worker-declarative"}, ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker", Container: "edge", ContainerType: "container"}}}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker"}
 	desired := map[string]any{
 		"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": strings.Repeat("a", 40)}},
 		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
 			"containers": []any{map[string]any{
 				"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("b", 64),
-				"env": []any{
-					map[string]any{"name": "FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED", "value": "true"},
-					map[string]any{"name": "FUGUE_DNS_TOKEN", "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": "dns-token", "key": "token"}}},
-					map[string]any{"name": "INVALID-NAME", "value": "false"},
-					map[string]any{"name": "DUPLICATE", "value": "first"},
-					map[string]any{"name": "DUPLICATE", "value": "second"},
-				},
+				"env":            []any{map[string]any{"name": "FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED", "value": "true"}, map[string]any{"name": "FUGUE_DNS_TOKEN", "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": "dns-token", "key": "token"}}}, map[string]any{"name": "INVALID-NAME", "value": "false"}, map[string]any{"name": "DUPLICATE", "value": "first"}, map[string]any{"name": "DUPLICATE", "value": "second"}},
 				"resources":      map[string]any{"limits": map[string]any{"cpu": "2", "memory": "512Mi", "ephemeral-storage": "1Gi", "example.com/gpu": "1"}, "requests": map[string]any{"cpu": "100m", "memory": "128Mi", "ephemeral-storage": "256Mi"}},
 				"livenessProbe":  map[string]any{"httpGet": map[string]any{"path": "/livez", "port": "health"}, "periodSeconds": json.Number("10")},
 				"readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "health"}, "timeoutSeconds": json.Number("3")},
@@ -493,23 +433,10 @@ func TestOwnershipConvergenceAllowlistIncludesOnlyReviewedRuntimeScalars(t *test
 	for _, structural := range []string{"/spec/template/spec/containers[name=edge]/name", "/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/name"} {
 		testkit.Requiref(t, stringSubset([]string{structural}, cleanupAllowed), "associative-list identity leaf missing from cleanup allowlist: %s in %v", structural, cleanupAllowed)
 	}
-	for _, forbidden := range []string{
-		"/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_TOKEN]/name",
-		"/spec/template/spec/containers[name=other]/name",
-		"/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/valueFrom",
-	} {
+	for _, forbidden := range []string{"/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_TOKEN]/name", "/spec/template/spec/containers[name=other]/name", "/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/valueFrom"} {
 		testkit.Requiref(t, !stringSubset([]string{forbidden}, cleanupAllowed), "unreviewed structural field entered ownership cleanup allowlist: %s in %v", forbidden, cleanupAllowed)
 	}
-	for _, forbidden := range []string{
-		"/spec/template/spec/containers[name=edge]/livenessProbe/periodSeconds",
-		"/spec/template/spec/containers[name=edge]/readinessProbe/timeoutSeconds",
-		"/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/port",
-		"/spec/template/spec/containers[name=edge]/resources/limits/example.com~1gpu",
-		"/spec/template/spec/containers[name=edge]/resources/limits",
-		"/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_TOKEN]/value",
-		"/spec/template/spec/containers[name=edge]/env[name=INVALID-NAME]/value",
-		"/spec/template/spec/containers[name=edge]/env[name=DUPLICATE]/value",
-	} {
+	for _, forbidden := range []string{"/spec/template/spec/containers[name=edge]/livenessProbe/periodSeconds", "/spec/template/spec/containers[name=edge]/readinessProbe/timeoutSeconds", "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/port", "/spec/template/spec/containers[name=edge]/resources/limits/example.com~1gpu", "/spec/template/spec/containers[name=edge]/resources/limits", "/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_TOKEN]/value", "/spec/template/spec/containers[name=edge]/env[name=INVALID-NAME]/value", "/spec/template/spec/containers[name=edge]/env[name=DUPLICATE]/value"} {
 		testkit.Requiref(t, !stringSubset([]string{forbidden}, allowed), "unreviewed workload field entered ownership convergence allowlist: %s in %v", forbidden, allowed)
 	}
 	live := deepCopyJSONMap(t, desired)
@@ -553,14 +480,7 @@ func TestOwnershipTransferPatchMovesOnlyExactProbePaths(t *testing.T) {
 	readiness := "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/path"
 	image := "/spec/template/spec/containers[name=edge]/image"
 	port := "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/port"
-	desired := map[string]any{
-		"metadata": map[string]any{"uid": "worker-uid", "resourceVersion": "42"},
-		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{
-			"name": "edge", "image": "target",
-			"livenessProbe":  map[string]any{"httpGet": map[string]any{"path": "/livez", "port": "health"}},
-			"readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "health"}},
-		}}}}},
-	}
+	desired := map[string]any{"metadata": map[string]any{"uid": "worker-uid", "resourceVersion": "42"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "target", "livenessProbe": map[string]any{"httpGet": map[string]any{"path": "/livez", "port": "health"}}, "readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "health"}}}}}}}}
 	entry := map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness, image, port})}
 	live := deepCopyJSONMap(t, desired)
 	liveMetadata := mapField(live, "metadata")
@@ -573,8 +493,7 @@ func TestOwnershipTransferPatchMovesOnlyExactProbePaths(t *testing.T) {
 	testkit.NoErr(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "", applyErr), "exact legacy probe conflicts were rejected")
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, "", applyErr)
 	testkit.Requiref(t, !(err != nil || !found), "legacy probe value patch was not produced: patch=%v found=%v err=%v", patch, found, err)
-	testkit.Requiref(t, !(len(patch) != 7 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" ||
-		patch[2]["path"] != "/spec/template/spec/containers/0/name"), "legacy probe value patch lacks exact CAS tests: %v", patch)
+	testkit.Requiref(t, !(len(patch) != 7 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" || patch[2]["path"] != "/spec/template/spec/containers/0/name"), "legacy probe value patch lacks exact CAS tests: %v", patch)
 	replacements := make(map[string]any)
 	for _, operation := range patch {
 		path := fmt.Sprint(operation["path"])
@@ -583,13 +502,8 @@ func TestOwnershipTransferPatchMovesOnlyExactProbePaths(t *testing.T) {
 			replacements[path] = operation["value"]
 		}
 	}
-	testkit.Requiref(t, !(replacements["/spec/template/spec/containers/0/livenessProbe/httpGet/path"] != "/livez" ||
-		replacements["/spec/template/spec/containers/0/readinessProbe/httpGet/path"] != "/readyz"), "legacy probe patch moved unexpected values: %v", patch)
-	mixed := errors.New(strings.Join([]string{
-		"Apply failed with 2 conflicts:",
-		`conflict with "kubectl-patch" using apps/v1: ` + ssaFieldForPointer(liveness),
-		`conflict with "kubectl" using apps/v1: ` + ssaFieldForPointer(image),
-	}, "\n"))
+	testkit.Requiref(t, !(replacements["/spec/template/spec/containers/0/livenessProbe/httpGet/path"] != "/livez" || replacements["/spec/template/spec/containers/0/readinessProbe/httpGet/path"] != "/readyz"), "legacy probe patch moved unexpected values: %v", patch)
+	mixed := errors.New(strings.Join([]string{"Apply failed with 2 conflicts:", `conflict with "kubectl-patch" using apps/v1: ` + ssaFieldForPointer(liveness), `conflict with "kubectl" using apps/v1: ` + ssaFieldForPointer(image)}, "\n"))
 	if patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, "", mixed); err != nil || !found || len(patch) == 0 {
 		t.Fatalf("mixed reviewed scalar ownership transfer was rejected: patch=%v found=%v err=%v", patch, found, err)
 	}
@@ -624,10 +538,7 @@ func TestExistingBridgeOwnershipTransfersOnlyReviewedAssociativeValue(t *testing
 	enabled := "/spec/template/spec/containers[name=dns]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/value"
 	containerName := "/spec/template/spec/containers[name=dns]/name"
 	envName := "/spec/template/spec/containers[name=dns]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/name"
-	desired := map[string]any{
-		"metadata": map[string]any{"uid": "dns-uid", "resourceVersion": "43"},
-		"spec":     map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "dns", "env": []any{map[string]any{"name": "FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED", "value": "false"}}}}}}},
-	}
+	desired := map[string]any{"metadata": map[string]any{"uid": "dns-uid", "resourceVersion": "43"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "dns", "env": []any{map[string]any{"name": "FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED", "value": "false"}}}}}}}}
 	live := deepCopyJSONMap(t, desired)
 	mapField(live, "metadata")["managedFields"] = []any{map[string]any{"manager": "fugue-probe-bridge-0123456789abcdef", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{containerName, envName, enabled})}}
 	applyErr := errors.New("Apply failed with 1 conflict: conflict with \"fugue-probe-bridge-0123456789abcdef\" using apps/v1: " + ssaFieldForPointer(enabled))
@@ -648,14 +559,7 @@ func TestProbeOwnershipTransferAcceptsAlreadyDesiredBroadEmergencyManager(t *tes
 	liveness := "/spec/template/spec/containers[name=edge]/livenessProbe/httpGet/path"
 	readiness := "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/path"
 	unreviewed := "/spec/template/spec/containers[name=edge]/env[name=EXTRA]/value"
-	desired := map[string]any{
-		"metadata": map[string]any{"uid": "worker-uid", "resourceVersion": "43"},
-		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{
-			"name":           "edge",
-			"livenessProbe":  map[string]any{"httpGet": map[string]any{"path": "/livez"}},
-			"readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz"}},
-		}}}}},
-	}
+	desired := map[string]any{"metadata": map[string]any{"uid": "worker-uid", "resourceVersion": "43"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "livenessProbe": map[string]any{"httpGet": map[string]any{"path": "/livez"}}, "readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz"}}}}}}}}
 	live := deepCopyJSONMap(t, desired)
 	mapField(live, "metadata")["managedFields"] = []any{map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness, unreviewed})}}
 	allowed := []string{liveness, readiness}
@@ -693,15 +597,7 @@ func TestProbeOwnershipConvergenceUsesCASBoundValueMove(t *testing.T) {
 	patchesPath := filepath.Join(directory, "patches.log")
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a", Container: "edge", FieldManager: "fugue-edge-worker-de-declarative"}}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a"}
-	desired := map[string]any{
-		"apiVersion": "apps/v1", "kind": "DaemonSet",
-		"metadata": map[string]any{"name": "worker-a", "namespace": "fugue-system", "uid": "worker-uid", "resourceVersion": "42"},
-		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{
-			"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64),
-			"livenessProbe":  map[string]any{"httpGet": map[string]any{"path": "/livez", "port": "health"}},
-			"readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "health"}},
-		}}}}},
-	}
+	desired := map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"name": "worker-a", "namespace": "fugue-system", "uid": "worker-uid", "resourceVersion": "42"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64), "livenessProbe": map[string]any{"httpGet": map[string]any{"path": "/livez", "port": "health"}}, "readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "health"}}}}}}}}
 	liveness := "/spec/template/spec/containers[name=edge]/livenessProbe/httpGet/path"
 	readiness := "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/path"
 	allowed := emergencyOwnershipPointers(release, identity, desired)
@@ -712,18 +608,12 @@ func TestProbeOwnershipConvergenceUsesCASBoundValueMove(t *testing.T) {
 	edge := containers[0].(map[string]any)
 	mapField(mapField(edge, "livenessProbe"), "httpGet")["path"] = "/healthz"
 	mapField(mapField(edge, "readinessProbe"), "httpGet")["path"] = "/healthz"
-	liveMetadata["managedFields"] = []any{
-		map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, allowed)},
-		map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness})},
-	}
+	liveMetadata["managedFields"] = []any{map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, allowed)}, map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness})}}
 	transferred := deepCopyJSONMap(t, desired)
 	transferredMetadata := mapField(transferred, "metadata")
 	transferredMetadata["resourceVersion"] = "43"
 	transferredMetadata["generation"] = json.Number("8")
-	transferredMetadata["managedFields"] = []any{
-		map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, allowed)},
-		map[string]any{"manager": release.Workload.FieldManager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness})},
-	}
+	transferredMetadata["managedFields"] = []any{map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, allowed)}, map[string]any{"manager": release.Workload.FieldManager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness})}}
 	testkit.NoErr(t, os.WriteFile(livePath, mustJSON(t, live), 0o600))
 	testkit.NoErr(t, os.WriteFile(transferredPath, mustJSON(t, transferred), 0o600))
 	program := `#!/bin/sh
@@ -769,9 +659,7 @@ esac
 	testkit.Requiref(t, len(lines) == 2, "unexpected apply sequence: %q", arguments)
 	patches := testkit.Must(os.ReadFile(patchesPath))(t)
 	patchLines := strings.Split(strings.TrimSpace(string(patches)), "\n")
-	testkit.Requiref(t, !(len(patchLines) != 1 || !strings.Contains(patchLines[0], "--field-manager "+release.Workload.FieldManager) ||
-		!strings.Contains(patchLines[0], `"path":"/metadata/uid"`) ||
-		!strings.Contains(patchLines[0], `"op":"replace"`) || strings.Contains(patchLines[0], "/managedFields/")), "unexpected same-manager scalar transfer patch: %q", patches)
+	testkit.Requiref(t, !(len(patchLines) != 1 || !strings.Contains(patchLines[0], "--field-manager "+release.Workload.FieldManager) || !strings.Contains(patchLines[0], `"path":"/metadata/uid"`) || !strings.Contains(patchLines[0], `"op":"replace"`) || strings.Contains(patchLines[0], "/managedFields/")), "unexpected same-manager scalar transfer patch: %q", patches)
 	applyInput := testkit.Must(os.ReadFile(applyInputPath))(t)
 	var rebound map[string]any
 	testkit.NoErr(t, json.Unmarshal(applyInput, &rebound))
@@ -791,21 +679,14 @@ func TestScalarOwnershipApplyRetriesStatusOnlyResourceVersionConflict(t *testing
 	patchesPath := filepath.Join(directory, "patches.log")
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a", Container: "edge", FieldManager: "fugue-edge-worker-de-declarative"}}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a"}
-	desired := map[string]any{
-		"apiVersion": "apps/v1", "kind": "DaemonSet",
-		"metadata": map[string]any{"name": "worker-a", "namespace": "fugue-system", "uid": "worker-uid", "resourceVersion": "42"},
-		"spec":     map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64)}}}}},
-	}
+	desired := map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"name": "worker-a", "namespace": "fugue-system", "uid": "worker-uid", "resourceVersion": "42"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64)}}}}}}
 	image := "/spec/template/spec/containers[name=edge]/image"
 	live := deepCopyJSONMap(t, desired)
 	liveMetadata := mapField(live, "metadata")
 	liveMetadata["generation"] = json.Number("7")
 	liveContainers := anySlice(mapField(mapField(mapField(live, "spec"), "template"), "spec")["containers"])
 	liveContainers[0].(map[string]any)["image"] = "ghcr.io/example/edge@sha256:" + strings.Repeat("b", 64)
-	liveMetadata["managedFields"] = []any{
-		map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{image})},
-		map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{image})},
-	}
+	liveMetadata["managedFields"] = []any{map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{image})}, map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{image})}}
 	transferred := deepCopyJSONMap(t, desired)
 	transferredMetadata := mapField(transferred, "metadata")
 	transferredMetadata["resourceVersion"] = "43"
@@ -874,10 +755,7 @@ esac
 func TestManagedFieldsOwnershipMaySpanDeclarativeApplyAndUpdateEntries(t *testing.T) {
 	manager := "fugue-edge-client-us-declarative"
 	pointers := []string{"/spec/template/spec/containers[name=edge]/image", "/spec/template/spec/containers[name=edge]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/value"}
-	metadata := map[string]any{"managedFields": []any{
-		map[string]any{"manager": manager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, pointers[:1])},
-		map[string]any{"manager": manager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, pointers[1:])},
-	}}
+	metadata := map[string]any{"managedFields": []any{map[string]any{"manager": manager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, pointers[:1])}, map[string]any{"manager": manager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, pointers[1:])}}}
 	testkit.Requiref(t, managedFieldsOwnPointers(metadata, manager, pointers), "same declarative manager ownership was not aggregated across Apply and Update entries: %v", pointers)
 	metadata["managedFields"].([]any)[1].(map[string]any)["manager"] = "kubectl-patch"
 	testkit.Require(t, !managedFieldsOwnPointers(metadata, manager, pointers), "legacy manager ownership was incorrectly accepted as declarative")
@@ -886,10 +764,7 @@ func TestManagedFieldsOwnershipMaySpanDeclarativeApplyAndUpdateEntries(t *testin
 func TestDeclarativeUpdateOwnershipTransfersOnlyExactEnvironmentValue(t *testing.T) {
 	manager := "fugue-edge-client-us-declarative"
 	enabled := "/spec/template/spec/containers[name=dns]/env[name=FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED]/value"
-	desired := map[string]any{
-		"metadata": map[string]any{"uid": "dns-uid", "resourceVersion": "42", "generation": json.Number("7")},
-		"spec":     map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "dns", "env": []any{map[string]any{"name": "FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED", "value": "true"}}}}}}},
-	}
+	desired := map[string]any{"metadata": map[string]any{"uid": "dns-uid", "resourceVersion": "42", "generation": json.Number("7")}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "dns", "env": []any{map[string]any{"name": "FUGUE_DNS_EDGE_HEALTH_PROBE_ENABLED", "value": "true"}}}}}}}}
 	live := deepCopyJSONMap(t, desired)
 	mapField(live, "metadata")["managedFields"] = []any{map[string]any{"manager": manager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{enabled})}}
 	dns := anySlice(mapField(mapField(mapField(live, "spec"), "template"), "spec")["containers"])[0].(map[string]any)
@@ -899,8 +774,7 @@ func TestDeclarativeUpdateOwnershipTransfersOnlyExactEnvironmentValue(t *testing
 	patch, found, err := nextOwnershipTransferPatch(desired, live, []string{enabled}, manager, applyErr)
 	testkit.Requiref(t, !(err != nil || !found), "exact declarative Update ownership did not produce a scalar transfer: patch=%v found=%v err=%v", patch, found, err)
 	encoded := string(mustJSON(t, patch))
-	testkit.Requiref(t, !(!strings.Contains(encoded, `"path":"/spec/template/spec/containers/0/env/0/value"`) ||
-		!strings.Contains(encoded, `"value":"true"`) || strings.Contains(encoded, "/managedFields/")), "declarative Update ownership transfer was not an exact value patch: %s", encoded)
+	testkit.Requiref(t, !(!strings.Contains(encoded, `"path":"/spec/template/spec/containers/0/env/0/value"`) || !strings.Contains(encoded, `"value":"true"`) || strings.Contains(encoded, "/managedFields/")), "declarative Update ownership transfer was not an exact value patch: %s", encoded)
 	expanded := deepCopyJSONMap(t, live)
 	entry := anySlice(mapField(expanded, "metadata")["managedFields"])[0].(map[string]any)
 	entry["fieldsV1"] = managedFieldsTree(t, []string{enabled, "/spec/template/spec/containers[name=dns]/env[name=FUGUE_DNS_MAX_STALE]/name"})
@@ -919,15 +793,7 @@ func TestProbeOwnershipConvergenceRecoversBroadKubectlPatchIntermediate(t *testi
 	patchesPath := filepath.Join(directory, "patches.log")
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a", Container: "edge", FieldManager: "fugue-edge-worker-de-declarative"}}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a"}
-	desired := map[string]any{
-		"apiVersion": "apps/v1", "kind": "DaemonSet",
-		"metadata": map[string]any{"name": "worker-a", "namespace": "fugue-system", "uid": "worker-uid", "resourceVersion": "43"},
-		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{
-			"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64),
-			"livenessProbe":  map[string]any{"httpGet": map[string]any{"path": "/livez", "port": "health"}},
-			"readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "health"}},
-		}}}}},
-	}
+	desired := map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"name": "worker-a", "namespace": "fugue-system", "uid": "worker-uid", "resourceVersion": "43"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64), "livenessProbe": map[string]any{"httpGet": map[string]any{"path": "/livez", "port": "health"}}, "readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "health"}}}}}}}}
 	liveness := "/spec/template/spec/containers[name=edge]/livenessProbe/httpGet/path"
 	readiness := "/spec/template/spec/containers[name=edge]/readinessProbe/httpGet/path"
 	unreviewed := "/spec/template/spec/containers[name=edge]/env[name=EXTRA]/value"
@@ -935,19 +801,12 @@ func TestProbeOwnershipConvergenceRecoversBroadKubectlPatchIntermediate(t *testi
 	live := deepCopyJSONMap(t, desired)
 	liveMetadata := mapField(live, "metadata")
 	liveMetadata["generation"] = json.Number("8")
-	liveMetadata["managedFields"] = []any{
-		map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{image})},
-		map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness, unreviewed})},
-	}
+	liveMetadata["managedFields"] = []any{map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{image})}, map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness, unreviewed})}}
 	transferred := deepCopyJSONMap(t, desired)
 	transferredMetadata := mapField(transferred, "metadata")
 	transferredMetadata["resourceVersion"] = "44"
 	transferredMetadata["generation"] = json.Number("8")
-	transferredMetadata["managedFields"] = []any{
-		map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{image})},
-		map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{unreviewed})},
-		map[string]any{"manager": release.Workload.FieldManager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness})},
-	}
+	transferredMetadata["managedFields"] = []any{map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{image})}, map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{unreviewed})}, map[string]any{"manager": release.Workload.FieldManager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{liveness, readiness})}}
 	for filename, value := range map[string]map[string]any{livePath: live, transferredPath: transferred} {
 		testkit.NoErr(t, os.WriteFile(filename, mustJSON(t, value), 0o600))
 	}
@@ -988,32 +847,21 @@ esac
 	testkit.NoErr(t, cluster.applyResourceWithOwnershipConvergence(context.Background(), release, identity, desired, mustJSON(t, desired), false), "broad kubectl-patch intermediate was not recovered")
 	patches := testkit.Must(os.ReadFile(patchesPath))(t)
 	patchLines := strings.Split(strings.TrimSpace(string(patches)), "\n")
-	testkit.Requiref(t, !(len(patchLines) != 1 || !strings.Contains(patchLines[0], "--field-manager "+release.Workload.FieldManager) ||
-		strings.Contains(patchLines[0], "/managedFields/")), "unexpected broad-manager scalar transfer patch: %q", patches)
+	testkit.Requiref(t, !(len(patchLines) != 1 || !strings.Contains(patchLines[0], "--field-manager "+release.Workload.FieldManager) || strings.Contains(patchLines[0], "/managedFields/")), "unexpected broad-manager scalar transfer patch: %q", patches)
 	applyInput := testkit.Must(os.ReadFile(applyInputPath))(t)
 	var rebound map[string]any
 	testkit.NoErr(t, json.Unmarshal(applyInput, &rebound))
 	metadata := mapField(rebound, "metadata")
-	testkit.Requiref(t, !(stringValue(metadata["uid"]) != "worker-uid" || stringValue(metadata["resourceVersion"]) != "44" ||
-		int64Value(metadata["generation"]) != 0), "ordinary apply was not rebound to the exact recovered CAS: %s", applyInput)
+	testkit.Requiref(t, !(stringValue(metadata["uid"]) != "worker-uid" || stringValue(metadata["resourceVersion"]) != "44" || int64Value(metadata["generation"]) != 0), "ordinary apply was not rebound to the exact recovered CAS: %s", applyInput)
 }
 
 func TestValidateEmergencyRollbackDriftAllowsOnlyExactOwnedRuntimePointer(t *testing.T) {
-	release := declarativerelease.PlanRelease{
-		ComponentID: "edge-control-de",
-		Workload:    declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control", FieldManager: "fugue-edge-control-de-declarative"},
-	}
+	release := declarativerelease.PlanRelease{ComponentID: "edge-control-de", Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control", FieldManager: "fugue-edge-control-de-declarative"}}
 	desiredImage := "ghcr.io/example/edge-control@sha256:" + strings.Repeat("a", 64)
 	desired := map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
 		"metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system", "annotations": map[string]any{"fugue.pro/production-config-sha": strings.Repeat("1", 40)}},
-		"spec": map[string]any{
-			"replicas": json.Number("1"),
-			"template": map[string]any{
-				"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/oci-revision": strings.Repeat("1", 40), "fugue.pro/source-commit": strings.Repeat("1", 40)}},
-				"spec":     map[string]any{"containers": []any{map[string]any{"name": "edge-control", "image": desiredImage, "env": []any{map[string]any{"name": "MODE", "value": "safe"}}}}},
-			},
-		},
+		"spec":     map[string]any{"replicas": json.Number("1"), "template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/oci-revision": strings.Repeat("1", 40), "fugue.pro/source-commit": strings.Repeat("1", 40)}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "edge-control", "image": desiredImage, "env": []any{map[string]any{"name": "MODE", "value": "safe"}}}}}}},
 	}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de"}
 	serviceAccountIdentity := declarativerelease.ResourceIdentity{APIVersion: "v1", Kind: "ServiceAccount", Namespace: "fugue-system", Name: "edge-control-de"}
@@ -1068,11 +916,7 @@ func TestValidateEmergencyRollbackDriftAllowsOnlyExactOwnedRuntimePointer(t *tes
 }
 
 func TestSanitizeObservedResourceDropsDaemonSetControllerGenerationAnnotation(t *testing.T) {
-	resource := map[string]any{
-		"metadata": map[string]any{"annotations": map[string]any{"deprecated.daemonset.template.generation": "109", "fugue.pro/source-commit": strings.Repeat("a", 40)}},
-		"spec":     map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("b", 64)}}}}},
-		"status":   map[string]any{"numberReady": 1},
-	}
+	resource := map[string]any{"metadata": map[string]any{"annotations": map[string]any{"deprecated.daemonset.template.generation": "109", "fugue.pro/source-commit": strings.Repeat("a", 40)}}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("b", 64)}}}}}, "status": map[string]any{"numberReady": 1}}
 	clean := sanitizeObservedResource(resource)
 	annotations := mapField(clean["metadata"].(map[string]any), "annotations")
 	if _, ok := annotations["deprecated.daemonset.template.generation"]; ok {
@@ -1098,28 +942,14 @@ func TestParseObservationRequiresOneStableImmutableCohort(t *testing.T) {
 	release := declarativerelease.PlanRelease{ComponentID: "api", Workload: declarativerelease.Workload{Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", FieldManager: "fugue-api-declarative", Replicas: 2}}
 	workload := map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{
-			"name": "fugue-fugue-api", "namespace": "fugue-system", "uid": "api-uid", "resourceVersion": "42", "generation": 7,
-			"annotations":   map[string]any{"fugue.pro/production-config-sha": strings.Repeat("1", 40)},
-			"managedFields": []any{map[string]any{"manager": "fugue-api-declarative"}},
-		},
-		"spec": map[string]any{
-			"replicas": 2,
-			"selector": map[string]any{"matchLabels": map[string]any{"app": "api"}},
-			"template": map[string]any{
-				"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": strings.Repeat("1", 40), "fugue.pro/oci-revision": strings.Repeat("1", 40)}},
-				"spec":     map[string]any{"containers": []any{map[string]any{"name": "api", "image": "ghcr.io/example/fugue-api@sha256:" + strings.Repeat("a", 64)}}},
-			},
-		},
-		"status": map[string]any{"observedGeneration": 7, "updatedReplicas": 2, "readyReplicas": 2, "availableReplicas": 2, "unavailableReplicas": 0},
+		"metadata": map[string]any{"name": "fugue-fugue-api", "namespace": "fugue-system", "uid": "api-uid", "resourceVersion": "42", "generation": 7, "annotations": map[string]any{"fugue.pro/production-config-sha": strings.Repeat("1", 40)}, "managedFields": []any{map[string]any{"manager": "fugue-api-declarative"}}},
+		"spec":     map[string]any{"replicas": 2, "selector": map[string]any{"matchLabels": map[string]any{"app": "api"}}, "template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": strings.Repeat("1", 40), "fugue.pro/oci-revision": strings.Repeat("1", 40)}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "api", "image": "ghcr.io/example/fugue-api@sha256:" + strings.Repeat("a", 64)}}}}},
+		"status":   map[string]any{"observedGeneration": 7, "updatedReplicas": 2, "readyReplicas": 2, "availableReplicas": 2, "unavailableReplicas": 0},
 	}
 	pods := map[string]any{"items": []any{podFixture("api-1", "uid-1", strings.Repeat("1", 40), strings.Repeat("b", 64)), podFixture("api-2", "uid-2", strings.Repeat("1", 40), strings.Repeat("b", 64))}}
 	observation, err := parseObservation(mustJSON(t, workload), mustJSON(t, pods), release)
 	testkit.NoErrf(t, err, "parse observation: %v", err)
-	testkit.Requiref(t, !(observation.UID != "api-uid" || observation.ResourceVersion != "42" || observation.Desired != 2 || observation.Ready != 2 ||
-		observation.ImageID != "sha256:"+strings.Repeat("b", 64) || observation.ConfigSHA != strings.Repeat("1", 40) ||
-		observation.OCIRevision != strings.Repeat("1", 40) ||
-		len(observation.FieldManagers) != 1 || observation.FieldManagers[0] != "fugue-api-declarative"), "unexpected observation: %+v", observation)
+	testkit.Requiref(t, !(observation.UID != "api-uid" || observation.ResourceVersion != "42" || observation.Desired != 2 || observation.Ready != 2 || observation.ImageID != "sha256:"+strings.Repeat("b", 64) || observation.ConfigSHA != strings.Repeat("1", 40) || observation.OCIRevision != strings.Repeat("1", 40) || len(observation.FieldManagers) != 1 || observation.FieldManagers[0] != "fugue-api-declarative"), "unexpected observation: %+v", observation)
 	pods["items"].([]any)[1] = podFixture("api-2", "uid-2", strings.Repeat("1", 40), strings.Repeat("c", 64))
 	if _, err := parseObservation(mustJSON(t, workload), mustJSON(t, pods), release); err == nil || !strings.Contains(err.Error(), "mixed image IDs") || errors.Is(err, declarativerelease.ErrDegradedPredecessorHealth) {
 		t.Fatalf("mixed cohort was accepted: %v", err)
@@ -1133,11 +963,7 @@ func TestParseObservationRequiresOneStableImmutableCohort(t *testing.T) {
 func TestTypedHealthShortCircuitIsRestrictedToTheExactPrewritePredecessor(t *testing.T) {
 	revision := strings.Repeat("1", 40)
 	digest := "sha256:" + strings.Repeat("a", 64)
-	release := declarativerelease.PlanRelease{
-		Artifact:                declarativerelease.Artifact{Repository: "ghcr.io/example/fugue-edge"},
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: revision, ExpectedPreviousManifestSHA: revision,
-		ExpectedPreviousOCIRevision: revision, ExpectedPreviousImageDigest: digest,
-	}
+	release := declarativerelease.PlanRelease{Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/fugue-edge"}, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: revision, ExpectedPreviousManifestSHA: revision, ExpectedPreviousOCIRevision: revision, ExpectedPreviousImageDigest: digest}
 	predecessor := declarativerelease.TargetIdentity{Present: true, ImageRef: release.Artifact.Repository + "@" + digest, ConfigSHA: revision, ManifestSHA: revision, OCIRevision: revision}
 	marked := declarativerelease.WithPrewritePredecessorHealthWait(context.Background())
 	typed := fmt.Errorf("%w: ready workload pod count mismatch", declarativerelease.ErrDegradedPredecessorHealth)
@@ -1188,29 +1014,15 @@ func TestTypedHealthShortCircuitIsRestrictedToTheExactPrewritePredecessor(t *tes
 
 func TestParseDegradedObservationKeepsOwnedIdentityWithoutPodHealth(t *testing.T) {
 	revision := strings.Repeat("9", 40)
-	release := declarativerelease.PlanRelease{
-		ComponentID: "telemetry",
-		Workload:    declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "telemetry", Container: "telemetry-agent", FieldManager: "fugue-telemetry-declarative", Replicas: 1},
-	}
+	release := declarativerelease.PlanRelease{ComponentID: "telemetry", Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "telemetry", Container: "telemetry-agent", FieldManager: "fugue-telemetry-declarative", Replicas: 1}}
 	workload := map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{
-			"name": "telemetry", "namespace": "fugue-system", "uid": "telemetry-uid", "resourceVersion": "42", "generation": 7,
-			"annotations":   map[string]any{"fugue.pro/production-config-sha": revision},
-			"managedFields": []any{map[string]any{"manager": "fugue-telemetry-declarative"}},
-		},
-		"spec": map[string]any{
-			"replicas": 1,
-			"template": map[string]any{
-				"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": revision, "fugue.pro/oci-revision": revision}},
-				"spec":     map[string]any{"containers": []any{map[string]any{"name": "telemetry-agent", "image": "ghcr.io/example/telemetry@sha256:" + strings.Repeat("a", 64)}}},
-			},
-		},
-		"status": map[string]any{"observedGeneration": 7, "updatedReplicas": 1, "readyReplicas": 0, "availableReplicas": 0, "unavailableReplicas": 1},
+		"metadata": map[string]any{"name": "telemetry", "namespace": "fugue-system", "uid": "telemetry-uid", "resourceVersion": "42", "generation": 7, "annotations": map[string]any{"fugue.pro/production-config-sha": revision}, "managedFields": []any{map[string]any{"manager": "fugue-telemetry-declarative"}}},
+		"spec":     map[string]any{"replicas": 1, "template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": revision, "fugue.pro/oci-revision": revision}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "telemetry-agent", "image": "ghcr.io/example/telemetry@sha256:" + strings.Repeat("a", 64)}}}}},
+		"status":   map[string]any{"observedGeneration": 7, "updatedReplicas": 1, "readyReplicas": 0, "availableReplicas": 0, "unavailableReplicas": 1},
 	}
 	observation := testkit.Must(parseDegradedObservation(mustJSON(t, workload), release))(t)
-	testkit.Requiref(t, !(observation.ConfigSHA != revision || observation.ManifestSHA != revision || observation.OCIRevision != revision ||
-		observation.Ready != 0 || observation.HealthDigest != "" || len(observation.FieldManagers) != 1), "unexpected degraded observation: %+v", observation)
+	testkit.Requiref(t, !(observation.ConfigSHA != revision || observation.ManifestSHA != revision || observation.OCIRevision != revision || observation.Ready != 0 || observation.HealthDigest != "" || len(observation.FieldManagers) != 1), "unexpected degraded observation: %+v", observation)
 }
 
 func TestApplyResourceSetConsumesDependentCASBeforeStartingTheWorkload(t *testing.T) {
@@ -1225,13 +1037,7 @@ printf '{}\n'
 	testkit.NoErr(t, os.WriteFile(kubectl, []byte(program), 0o700))
 	t.Setenv("ORDER_LOG", logPath)
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", FieldManager: "fugue-edge-control-de-declarative"}}
-	manifest := mustJSON(t, map[string]any{
-		"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{
-			map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system"}},
-			map[string]any{"apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system"}},
-			map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system"}},
-		},
-	})
+	manifest := mustJSON(t, map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system"}}, map[string]any{"apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system"}}, map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system"}}}})
 	cluster := &kubectlCluster{kubectl: kubectl, timeout: time.Second}
 	testkit.NoErr(t, cluster.applyResourceSet(context.Background(), release, manifest, false))
 	raw := testkit.Must(os.ReadFile(logPath))(t)
@@ -1241,36 +1047,18 @@ printf '{}\n'
 }
 
 func TestEmergencyOwnershipConvergenceIsExactAndCASBound(t *testing.T) {
-	release := declarativerelease.PlanRelease{
-		Workload: declarativerelease.Workload{FieldManager: "fugue-edge-control-de-declarative"},
-		ArtifactTargets: []declarativerelease.ArtifactTarget{
-			{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "state-permissions", ContainerType: "init-container"},
-		},
-	}
+	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{FieldManager: "fugue-edge-control-de-declarative"}, ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "state-permissions", ContainerType: "init-container"}}}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de"}
 	desired := map[string]any{
 		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{
-			"name": "edge-control-de", "namespace": "fugue-system", "uid": "control-uid", "resourceVersion": "42",
-			"annotations": map[string]any{"fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("a", 64), "fugue.pro/production-config-sha": strings.Repeat("1", 40), "fugue.pro/release-plan-digest": "sha256:" + strings.Repeat("b", 64)},
-		},
-		"spec": map[string]any{"template": map[string]any{
-			"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/oci-revision": strings.Repeat("1", 40), "fugue.pro/production-config-sha": strings.Repeat("1", 40), "fugue.pro/source-commit": strings.Repeat("1", 40)}},
-			"spec": map[string]any{
-				"containers":     []any{map[string]any{"name": "edge-control", "image": "ghcr.io/example/control@sha256:" + strings.Repeat("c", 64)}},
-				"initContainers": []any{map[string]any{"name": "state-permissions", "image": "ghcr.io/example/control@sha256:" + strings.Repeat("c", 64)}},
-			},
-		}},
+		"metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system", "uid": "control-uid", "resourceVersion": "42", "annotations": map[string]any{"fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("a", 64), "fugue.pro/production-config-sha": strings.Repeat("1", 40), "fugue.pro/release-plan-digest": "sha256:" + strings.Repeat("b", 64)}},
+		"spec":     map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/oci-revision": strings.Repeat("1", 40), "fugue.pro/production-config-sha": strings.Repeat("1", 40), "fugue.pro/source-commit": strings.Repeat("1", 40)}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "edge-control", "image": "ghcr.io/example/control@sha256:" + strings.Repeat("c", 64)}}, "initContainers": []any{map[string]any{"name": "state-permissions", "image": "ghcr.io/example/control@sha256:" + strings.Repeat("c", 64)}}}}},
 	}
 	allowed := emergencyOwnershipPointers(release, identity, desired)
 	testkit.Requiref(t, len(allowed) == 8, "allowlist=%v", allowed)
 	live := deepCopyJSONMap(t, desired)
 	metadata := mapField(live, "metadata")
-	metadata["managedFields"] = []any{
-		map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, allowed)},
-		map[string]any{"manager": "kubectl", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, allowed)},
-	}
+	metadata["managedFields"] = []any{map[string]any{"manager": release.Workload.FieldManager, "operation": "Apply", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, allowed)}, map[string]any{"manager": "kubectl", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, allowed)}}
 	conflictLines := make([]string, 0, len(allowed)+1)
 	conflictLines = append(conflictLines, fmt.Sprintf("Apply failed with %d conflicts: conflicts with \"kubectl\" using apps/v1:", len(allowed)))
 	for _, pointer := range allowed {
@@ -1279,8 +1067,7 @@ func TestEmergencyOwnershipConvergenceIsExactAndCASBound(t *testing.T) {
 	applyErr := errors.New(strings.Join(conflictLines, "\n"))
 	testkit.NoErr(t, validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "", applyErr), "exact emergency conflict rejected")
 	patch, found, err := nextOwnershipTransferPatch(desired, live, allowed, "", applyErr)
-	testkit.Requiref(t, !(err != nil || !found || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" ||
-		strings.Contains(string(mustJSON(t, patch)), "/managedFields/")), "unexpected exact scalar transfer patch: patch=%v found=%v err=%v", patch, found, err)
+	testkit.Requiref(t, !(err != nil || !found || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" || strings.Contains(string(mustJSON(t, patch)), "/managedFields/")), "unexpected exact scalar transfer patch: patch=%v found=%v err=%v", patch, found, err)
 	extra := append(append([]string(nil), allowed...), "/spec/replicas")
 	metadata["managedFields"].([]any)[1].(map[string]any)["fieldsV1"] = managedFieldsTree(t, extra)
 	if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "", applyErr); err == nil || !strings.Contains(err.Error(), "expands beyond") {
@@ -1289,17 +1076,8 @@ func TestEmergencyOwnershipConvergenceIsExactAndCASBound(t *testing.T) {
 }
 
 func TestScalarTransferRebindsOnlyFreshResourceVersion(t *testing.T) {
-	desired := map[string]any{
-		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{"name": "edge-control-us", "namespace": "fugue-system", "uid": "control-uid", "resourceVersion": "42"},
-		"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge-control", "image": "target"}}}}},
-	}
-	before := map[string]any{
-		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{"name": "edge-control-us", "namespace": "fugue-system", "uid": "control-uid", "resourceVersion": "42", "generation": json.Number("8"), "managedFields": []any{map[string]any{"manager": "kubectl", "operation": "Update"}}},
-		"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge-control", "image": "lkg"}}}}},
-		"status":   map[string]any{"readyReplicas": 1},
-	}
+	desired := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "edge-control-us", "namespace": "fugue-system", "uid": "control-uid", "resourceVersion": "42"}, "spec": map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge-control", "image": "target"}}}}}}
+	before := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "edge-control-us", "namespace": "fugue-system", "uid": "control-uid", "resourceVersion": "42", "generation": json.Number("8"), "managedFields": []any{map[string]any{"manager": "kubectl", "operation": "Update"}}}, "spec": map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge-control", "image": "lkg"}}}}}, "status": map[string]any{"readyReplicas": 1}}
 	fresh := deepCopyJSONMap(t, before)
 	freshMetadata := mapField(fresh, "metadata")
 	freshMetadata["resourceVersion"] = "43"
@@ -1327,16 +1105,7 @@ func TestScalarTransferRebindsOnlyFreshResourceVersion(t *testing.T) {
 func TestOwnershipConvergenceTransfersOnlyDeclaredCaddyDataHostPath(t *testing.T) {
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front", Container: "edge-front", FieldManager: "fugue-edge-worker-declarative"}, ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker", Container: "edge", ContainerType: "container"}}}
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker"}
-	desired := map[string]any{
-		"metadata": map[string]any{"uid": "worker-uid", "resourceVersion": "42"},
-		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
-			"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64)}},
-			"volumes": []any{
-				map[string]any{"name": "caddy-data", "hostPath": map[string]any{"path": "/var/lib/fugue/edge-owned/edge-group/caddy-data"}},
-				map[string]any{"name": "worker-state", "hostPath": map[string]any{"path": "/var/lib/fugue/edge-owned/edge-group/slot-a"}},
-			},
-		}}},
-	}
+	desired := map[string]any{"metadata": map[string]any{"uid": "worker-uid", "resourceVersion": "42"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64)}}, "volumes": []any{map[string]any{"name": "caddy-data", "hostPath": map[string]any{"path": "/var/lib/fugue/edge-owned/edge-group/caddy-data"}}, map[string]any{"name": "worker-state", "hostPath": map[string]any{"path": "/var/lib/fugue/edge-owned/edge-group/slot-a"}}}}}}}
 	allowed := ownershipConvergencePointers(release, identity, desired)
 	testkit.Requiref(t, stringSubset([]string{caddyDataHostPathPointer}, allowed), "declared caddy-data hostPath is absent from ownership allowlist: %v", allowed)
 	testkit.Require(t, !stringSubset([]string{caddyDataHostPathPointer}, emergencyOwnershipPointers(release, identity, desired)), "caddy-data hostPath entered emergency rollback allowlist")
@@ -1370,10 +1139,7 @@ func TestOwnershipConvergenceTransfersOnlyDeclaredCaddyDataHostPath(t *testing.T
 
 func TestEmergencyOwnershipRejectsUnknownManagerAndField(t *testing.T) {
 	allowed := []string{"/spec/template/spec/containers[name=edge-control]/image"}
-	for _, failure := range []error{
-		errors.New(`Apply failed with 1 conflict: conflict with "controller" using apps/v1: .spec.template.spec.containers[name="edge-control"].image`),
-		errors.New(`Apply failed with 1 conflict: conflict with "kubectl" using apps/v1: .spec.replicas`),
-	} {
+	for _, failure := range []error{errors.New(`Apply failed with 1 conflict: conflict with "controller" using apps/v1: .spec.template.spec.containers[name="edge-control"].image`), errors.New(`Apply failed with 1 conflict: conflict with "kubectl" using apps/v1: .spec.replicas`)} {
 		desired := map[string]any{"metadata": map[string]any{"uid": "u", "resourceVersion": "1"}}
 		live := map[string]any{"metadata": map[string]any{"uid": "u", "resourceVersion": "1", "managedFields": []any{}}}
 		if err := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, "", failure); err == nil || !strings.Contains(err.Error(), "outside the exact allowlist") {
@@ -1412,14 +1178,7 @@ func TestLegacyOwnershipTransferAllowsOnlyDeclaredEnvironmentScalar(t *testing.T
 			applyErr := errors.New(`Apply failed with 1 conflict: conflict with "` + manager + `" using apps/v1: ` + ssaFieldForPointer(pointer))
 			testkit.NoErr(t, validateEmergencyOwnershipConflictEvidence(desired, live, []string{pointer}, "fugue-controller-declarative", applyErr), "declared legacy environment scalar conflict was rejected")
 			patch, found, err := nextOwnershipTransferPatch(desired, live, []string{pointer}, "fugue-controller-declarative", applyErr)
-			expected := []map[string]any{
-				{"op": "test", "path": "/metadata/uid", "value": "controller-uid"},
-				{"op": "test", "path": "/metadata/resourceVersion", "value": "42"},
-				{"op": "test", "path": "/spec/template/spec/containers/0/name", "value": "controller"},
-				{"op": "test", "path": "/spec/template/spec/containers/0/env/0/name", "value": "WORKER_RECONCILE_INTERVAL"},
-				{"op": "test", "path": "/spec/template/spec/containers/0/env/0/value", "value": "30s"},
-				{"op": "replace", "path": "/spec/template/spec/containers/0/env/0/value", "value": "10s"},
-			}
+			expected := []map[string]any{{"op": "test", "path": "/metadata/uid", "value": "controller-uid"}, {"op": "test", "path": "/metadata/resourceVersion", "value": "42"}, {"op": "test", "path": "/spec/template/spec/containers/0/name", "value": "controller"}, {"op": "test", "path": "/spec/template/spec/containers/0/env/0/name", "value": "WORKER_RECONCILE_INTERVAL"}, {"op": "test", "path": "/spec/template/spec/containers/0/env/0/value", "value": "30s"}, {"op": "replace", "path": "/spec/template/spec/containers/0/env/0/value", "value": "10s"}}
 			testkit.Requiref(t, !(err != nil || !found || !reflect.DeepEqual(patch, expected)), "declared legacy environment scalar transfer patch=%v found=%v err=%v", patch, found, err)
 			for _, operation := range patch {
 				path := fmt.Sprint(operation["path"])
@@ -1437,15 +1196,7 @@ func TestClientSideApplyOwnershipPreservesNarrowBoundary(t *testing.T) {
 	const manager = "before-first-apply"
 	env := "/spec/template/spec/containers[name=worker]/env[name=WORKER_RECONCILE_INTERVAL]/value"
 	desired := map[string]any{"metadata": map[string]any{"uid": "worker-uid", "resourceVersion": "42"}}
-	for _, pointer := range []string{
-		"/metadata/annotations/fugue.pro~1source-commit",
-		"/spec/template/spec/containers[name=worker]/image",
-		"/spec/template/spec/containers[name=worker]/resources/limits/cpu",
-		"/spec/template/spec/containers[name=worker]/resources/limits/memory",
-		"/spec/template/spec/containers[name=worker]/readinessProbe/httpGet/path",
-		"/spec/template/spec/containers[name=worker]/env[name=WORKER_RECONCILE_INTERVAL]/valueFrom",
-		"/spec/replicas",
-	} {
+	for _, pointer := range []string{"/metadata/annotations/fugue.pro~1source-commit", "/spec/template/spec/containers[name=worker]/image", "/spec/template/spec/containers[name=worker]/resources/limits/cpu", "/spec/template/spec/containers[name=worker]/resources/limits/memory", "/spec/template/spec/containers[name=worker]/readinessProbe/httpGet/path", "/spec/template/spec/containers[name=worker]/env[name=WORKER_RECONCILE_INTERVAL]/valueFrom", "/spec/replicas"} {
 		live := deepCopyJSONMap(t, desired)
 		mapField(live, "metadata")["managedFields"] = []any{map[string]any{"manager": manager, "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{pointer})}}
 		failure := errors.New(`Apply failed with 1 conflict: conflict with "before-first-apply" using apps/v1: ` + ssaFieldForPointer(pointer))
@@ -1461,10 +1212,7 @@ func TestClientSideApplyOwnershipPreservesNarrowBoundary(t *testing.T) {
 
 func TestHelmCPUOwnershipTransferKeepsExactScalarAndCASBoundary(t *testing.T) {
 	pointer := "/spec/template/spec/containers[name=worker]/resources/limits/cpu"
-	desired := map[string]any{
-		"metadata": map[string]any{"uid": "workload-uid", "resourceVersion": "42"},
-		"spec":     map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "worker", "resources": map[string]any{"limits": map[string]any{"cpu": "2", "memory": "1Gi"}}}}}}},
-	}
+	desired := map[string]any{"metadata": map[string]any{"uid": "workload-uid", "resourceVersion": "42"}, "spec": map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "worker", "resources": map[string]any{"limits": map[string]any{"cpu": "2", "memory": "1Gi"}}}}}}}}
 	live := deepCopyJSONMap(t, desired)
 	metadata := mapField(live, "metadata")
 	metadata["managedFields"] = []any{map[string]any{"manager": "helm", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{pointer, "/spec/replicas"})}}
@@ -1473,13 +1221,7 @@ func TestHelmCPUOwnershipTransferKeepsExactScalarAndCASBoundary(t *testing.T) {
 	applyErr := errors.New(`Apply failed with 1 conflict: conflict with "helm" using apps/v1: ` + ssaFieldForPointer(pointer))
 	testkit.NoErr(t, validateEmergencyOwnershipConflictEvidence(desired, live, []string{pointer}, "workload-declarative", applyErr), "reviewed CPU quantity was rejected")
 	patch, found, err := nextOwnershipTransferPatch(desired, live, []string{pointer}, "workload-declarative", applyErr)
-	expected := []map[string]any{
-		{"op": "test", "path": "/metadata/uid", "value": "workload-uid"},
-		{"op": "test", "path": "/metadata/resourceVersion", "value": "42"},
-		{"op": "test", "path": "/spec/template/spec/containers/0/name", "value": "worker"},
-		{"op": "test", "path": "/spec/template/spec/containers/0/resources/limits/cpu", "value": "1"},
-		{"op": "replace", "path": "/spec/template/spec/containers/0/resources/limits/cpu", "value": "2"},
-	}
+	expected := []map[string]any{{"op": "test", "path": "/metadata/uid", "value": "workload-uid"}, {"op": "test", "path": "/metadata/resourceVersion", "value": "42"}, {"op": "test", "path": "/spec/template/spec/containers/0/name", "value": "worker"}, {"op": "test", "path": "/spec/template/spec/containers/0/resources/limits/cpu", "value": "1"}, {"op": "replace", "path": "/spec/template/spec/containers/0/resources/limits/cpu", "value": "2"}}
 	testkit.Requiref(t, !(err != nil || !found || !reflect.DeepEqual(patch, expected)), "CPU transfer escaped exact CAS boundary: patch=%v found=%v err=%v", patch, found, err)
 	for _, field := range []string{"resources/limits/ephemeral-storage", "resources", "image", "resources/limits/vendor.example~1device"} {
 		outside := "/spec/template/spec/containers[name=worker]/" + field
@@ -1493,10 +1235,7 @@ func TestHelmMemoryOwnershipTransferKeepsExactScalarAndCASBoundary(t *testing.T)
 	for _, class := range []string{"requests", "limits"} {
 		t.Run(class, func(t *testing.T) {
 			pointer := "/spec/template/spec/containers[name=worker]/resources/" + class + "/memory"
-			desired := map[string]any{
-				"metadata": map[string]any{"uid": "workload-uid", "resourceVersion": "42"},
-				"spec":     map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "worker", "resources": map[string]any{class: map[string]any{"cpu": "1", "memory": "512Mi"}}}}}}},
-			}
+			desired := map[string]any{"metadata": map[string]any{"uid": "workload-uid", "resourceVersion": "42"}, "spec": map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "worker", "resources": map[string]any{class: map[string]any{"cpu": "1", "memory": "512Mi"}}}}}}}}
 			live := deepCopyJSONMap(t, desired)
 			mapField(live, "metadata")["managedFields"] = []any{map[string]any{"manager": "helm", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{pointer, "/spec/replicas"})}}
 			container := anySlice(mapField(mapField(mapField(live, "spec"), "template"), "spec")["containers"])[0].(map[string]any)
@@ -1504,13 +1243,7 @@ func TestHelmMemoryOwnershipTransferKeepsExactScalarAndCASBoundary(t *testing.T)
 			applyErr := errors.New(`Apply failed with 1 conflict: conflict with "helm" using apps/v1: ` + ssaFieldForPointer(pointer))
 			testkit.NoErr(t, validateEmergencyOwnershipConflictEvidence(desired, live, []string{pointer}, "workload-declarative", applyErr))
 			patch, found, err := nextOwnershipTransferPatch(desired, live, []string{pointer}, "workload-declarative", applyErr)
-			expected := []map[string]any{
-				{"op": "test", "path": "/metadata/uid", "value": "workload-uid"},
-				{"op": "test", "path": "/metadata/resourceVersion", "value": "42"},
-				{"op": "test", "path": "/spec/template/spec/containers/0/name", "value": "worker"},
-				{"op": "test", "path": "/spec/template/spec/containers/0/resources/" + class + "/memory", "value": "256Mi"},
-				{"op": "replace", "path": "/spec/template/spec/containers/0/resources/" + class + "/memory", "value": "512Mi"},
-			}
+			expected := []map[string]any{{"op": "test", "path": "/metadata/uid", "value": "workload-uid"}, {"op": "test", "path": "/metadata/resourceVersion", "value": "42"}, {"op": "test", "path": "/spec/template/spec/containers/0/name", "value": "worker"}, {"op": "test", "path": "/spec/template/spec/containers/0/resources/" + class + "/memory", "value": "256Mi"}, {"op": "replace", "path": "/spec/template/spec/containers/0/resources/" + class + "/memory", "value": "512Mi"}}
 			testkit.Requiref(t, !(err != nil || !found || !reflect.DeepEqual(patch, expected)), "memory transfer escaped exact CAS boundary: patch=%v found=%v err=%v", patch, found, err)
 			testkit.Require(t, validateEmergencyOwnershipConflictEvidence(desired, live, nil, "workload-declarative", applyErr) != nil, "undeclared memory quantity was admitted")
 			mapField(desired, "metadata")["uid"] = "another-workload"
@@ -1521,10 +1254,7 @@ func TestHelmMemoryOwnershipTransferKeepsExactScalarAndCASBoundary(t *testing.T)
 
 func TestDeclaredSecondaryWorkloadResourceOwnershipIncludesPinnedSidecar(t *testing.T) {
 	identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system-test", Name: "worker-a"}
-	release := declarativerelease.PlanRelease{
-		Workload:        declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system-test", Name: "front", Container: "front", FieldManager: "worker-declarative"},
-		ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system-test", Name: "worker-a", Container: "worker", ContainerType: "container"}},
-	}
+	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system-test", Name: "front", Container: "front", FieldManager: "worker-declarative"}, ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system-test", Name: "worker-a", Container: "worker", ContainerType: "container"}}}
 	container := func(name string) map[string]any {
 		return map[string]any{"name": name, "image": "registry.example/runtime@sha256:" + strings.Repeat("a", 64), "resources": map[string]any{"requests": map[string]any{"memory": "64Mi", "cpu": "25m", "ephemeral-storage": "32Mi"}}}
 	}
@@ -1547,13 +1277,7 @@ func TestDeclaredSecondaryWorkloadResourceOwnershipIncludesPinnedSidecar(t *test
 		testkit.Requiref(t, !(err != nil || !found || len(patch) != 5 || patch[0]["path"] != "/metadata/uid" || patch[1]["path"] != "/metadata/resourceVersion" || patch[3]["value"] != "128Mi" || patch[4]["value"] != "64Mi"), "secondary scalar transfer lost CAS boundary: %v %v %v", patch, found, err)
 		testkit.Require(t, !stringSubset([]string{pointer}, emergencyOwnershipPointers(release, identity, desired)), "normal convergence widened emergency rollback")
 	}
-	for _, pointer := range []string{
-		"/spec/template/spec/containers[name=proxy]/image",
-		"/spec/template/spec/containers[name=proxy]/resources",
-		"/spec/template/spec/containers[name=proxy]/resources/requests/ephemeral-storage",
-		"/spec/template/spec/containers[name=unlisted]/resources/requests/memory",
-		"/spec/template/spec/nodeSelector",
-	} {
+	for _, pointer := range []string{"/spec/template/spec/containers[name=proxy]/image", "/spec/template/spec/containers[name=proxy]/resources", "/spec/template/spec/containers[name=proxy]/resources/requests/ephemeral-storage", "/spec/template/spec/containers[name=unlisted]/resources/requests/memory", "/spec/template/spec/nodeSelector"} {
 		testkit.Requiref(t, !stringSubset([]string{pointer}, allowed), "resource convergence broadened unrelated field: %s", pointer)
 	}
 	other := identity
@@ -1574,15 +1298,8 @@ func TestArtifactIdentityOwnershipTransfersFromBroadKubectlPatch(t *testing.T) {
 		"apiVersion": "apps/v1", "kind": "DaemonSet",
 		"metadata": map[string]any{"name": "worker-a", "namespace": "fugue-system", "uid": "worker-uid", "resourceVersion": "42"},
 		"spec": map[string]any{"template": map[string]any{
-			"metadata": map[string]any{"annotations": map[string]any{
-				"fugue.pro/artifact-image":          "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64),
-				"fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("b", 64),
-				"fugue.pro/oci-revision":            strings.Repeat("c", 40),
-				"fugue.pro/production-config-sha":   strings.Repeat("c", 40),
-				"fugue.pro/release-plan-digest":     "sha256:" + strings.Repeat("d", 64),
-				"fugue.pro/source-commit":           strings.Repeat("c", 40),
-			}},
-			"spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64)}}},
+			"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/artifact-image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64), "fugue.pro/artifact-receipt-digest": "sha256:" + strings.Repeat("b", 64), "fugue.pro/oci-revision": strings.Repeat("c", 40), "fugue.pro/production-config-sha": strings.Repeat("c", 40), "fugue.pro/release-plan-digest": "sha256:" + strings.Repeat("d", 64), "fugue.pro/source-commit": strings.Repeat("c", 40)}},
+			"spec":     map[string]any{"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/edge@sha256:" + strings.Repeat("a", 64)}}},
 		}},
 	}
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a", Container: "edge", FieldManager: "fugue-edge-worker-us-declarative"}}
@@ -1608,14 +1325,7 @@ func TestArtifactIdentityOwnershipTransfersFromBroadKubectlPatch(t *testing.T) {
 }
 
 func TestGuardianRoleRulesOwnershipTransfersByExactCAS(t *testing.T) {
-	desired := map[string]any{
-		"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
-		"metadata": map[string]any{"name": "fugue-release-guardian", "namespace": "fugue-system", "uid": "role-uid", "resourceVersion": "42"},
-		"rules": []any{
-			map[string]any{"apiGroups": []any{""}, "resources": []any{"configmaps"}, "verbs": []any{"get", "update"}},
-			map[string]any{"apiGroups": []any{""}, "resourceNames": []any{"transition-us"}, "resources": []any{"configmaps"}, "verbs": []any{"delete"}},
-		},
-	}
+	desired := map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": map[string]any{"name": "fugue-release-guardian", "namespace": "fugue-system", "uid": "role-uid", "resourceVersion": "42"}, "rules": []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"configmaps"}, "verbs": []any{"get", "update"}}, map[string]any{"apiGroups": []any{""}, "resourceNames": []any{"transition-us"}, "resources": []any{"configmaps"}, "verbs": []any{"delete"}}}}
 	live := deepCopyJSONMap(t, desired)
 	live["rules"] = []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"configmaps"}, "verbs": []any{"get", "update"}}}
 	mapField(live, "metadata")["managedFields"] = []any{map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsType": "FieldsV1", "fieldsV1": managedFieldsTree(t, []string{"/rules"})}}
@@ -1650,14 +1360,7 @@ func TestGuardianRoleRulesOwnershipTransfersByExactCAS(t *testing.T) {
 
 func TestEmergencyOwnershipVerificationAcceptsOpaqueKubernetesListSelectors(t *testing.T) {
 	allowed := []string{"/spec/template/spec/containers[name=edge]/image"}
-	metadata := map[string]any{"managedFields": []any{
-		map[string]any{"manager": "fugue-edge-worker-de-declarative", "operation": "Apply", "fieldsV1": managedFieldsTree(t, allowed)},
-		map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsV1": map[string]any{
-			"f:spec": map[string]any{"f:template": map[string]any{"f:spec": map[string]any{"f:containers": map[string]any{
-				`k:{"name":"edge"}`: map[string]any{"f:ports": map[string]any{`k:{"containerPort":7832,"protocol":"TCP"}`: map[string]any{"f:name": map[string]any{}}}},
-			}}}},
-		}},
-	}}
+	metadata := map[string]any{"managedFields": []any{map[string]any{"manager": "fugue-edge-worker-de-declarative", "operation": "Apply", "fieldsV1": managedFieldsTree(t, allowed)}, map[string]any{"manager": "kubectl-patch", "operation": "Update", "fieldsV1": map[string]any{"f:spec": map[string]any{"f:template": map[string]any{"f:spec": map[string]any{"f:containers": map[string]any{`k:{"name":"edge"}`: map[string]any{"f:ports": map[string]any{`k:{"containerPort":7832,"protocol":"TCP"}`: map[string]any{"f:name": map[string]any{}}}}}}}}}}}}
 	pointers, err := managedFieldsEntryPointers(mapField(metadata["managedFields"].([]any)[1].(map[string]any), "fieldsV1"))
 	testkit.Requiref(t, !(err != nil || len(pointers) != 1 || !strings.Contains(pointers[0], "/ports[selector=") || !strings.HasSuffix(pointers[0], "]/name")), "opaque associative selector was not preserved safely: pointers=%v err=%v", pointers, err)
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{FieldManager: "fugue-edge-worker-de-declarative"}, ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "worker-a", Container: "edge", ContainerType: "container"}}}
@@ -1715,16 +1418,7 @@ func TestParseLeaderLeaseRequiresTypedRenewTime(t *testing.T) {
 }
 
 func TestResourceDeletionAllowlistContainsOnlyOwnedComponentKinds(t *testing.T) {
-	for _, identity := range []declarativerelease.ResourceIdentity{
-		{APIVersion: "apps/v1", Kind: "Deployment"},
-		{APIVersion: "apps/v1", Kind: "DaemonSet"},
-		{APIVersion: "batch/v1", Kind: "Job"},
-		{APIVersion: "v1", Kind: "Service"},
-		{APIVersion: "v1", Kind: "ServiceAccount"},
-		{APIVersion: "v1", Kind: "PersistentVolumeClaim"},
-		{APIVersion: "policy/v1", Kind: "PodDisruptionBudget"},
-		{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"},
-	} {
+	for _, identity := range []declarativerelease.ResourceIdentity{{APIVersion: "apps/v1", Kind: "Deployment"}, {APIVersion: "apps/v1", Kind: "DaemonSet"}, {APIVersion: "batch/v1", Kind: "Job"}, {APIVersion: "v1", Kind: "Service"}, {APIVersion: "v1", Kind: "ServiceAccount"}, {APIVersion: "v1", Kind: "PersistentVolumeClaim"}, {APIVersion: "policy/v1", Kind: "PodDisruptionBudget"}, {APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}} {
 		if _, err := resourceGVR(identity); err != nil {
 			t.Fatalf("owned kind is missing from deletion allowlist: %+v: %v", identity, err)
 		}
@@ -1738,11 +1432,7 @@ func TestCreatedResourceDeletionsSelectOnlyAbsentToPresentNonRetainedObjects(t *
 	pvc := declarativerelease.ResourceIdentity{APIVersion: "v1", Kind: "PersistentVolumeClaim", Namespace: "fugue-system", Name: "state"}
 	identities := []declarativerelease.ResourceIdentity{deployment, pvc, service}
 	before := declarativerelease.Observation{Resources: []declarativerelease.ResourceObservation{{Identity: deployment, Present: true}, {Identity: pvc}, {Identity: service}}}
-	after := declarativerelease.Observation{Resources: []declarativerelease.ResourceObservation{
-		{Identity: deployment, Present: true, UID: "api-uid", ResourceVersion: "10"},
-		{Identity: pvc, Present: true, RetainOnRollback: true, UID: "pvc-uid", ResourceVersion: "11"},
-		{Identity: service, Present: true, UID: "service-uid", ResourceVersion: "12"},
-	}}
+	after := declarativerelease.Observation{Resources: []declarativerelease.ResourceObservation{{Identity: deployment, Present: true, UID: "api-uid", ResourceVersion: "10"}, {Identity: pvc, Present: true, RetainOnRollback: true, UID: "pvc-uid", ResourceVersion: "11"}, {Identity: service, Present: true, UID: "service-uid", ResourceVersion: "12"}}}
 	deletions, err := createdResourceDeletions(identities, before, after)
 	testkit.Requiref(t, !(err != nil || len(deletions) != 1 || deletions[0].Identity != service || deletions[0].UID != "service-uid"), "created-resource deletions=%+v err=%v", deletions, err)
 	after.Resources = after.Resources[:2]
@@ -1751,16 +1441,10 @@ func TestCreatedResourceDeletionsSelectOnlyAbsentToPresentNonRetainedObjects(t *
 
 func TestFreshDeletionPreconditionsRefreshStatusOnlyResourceVersion(t *testing.T) {
 	gvr := schema.GroupVersionResource{Group: "policy", Version: "v1", Resource: "poddisruptionbudgets"}
-	object := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "policy/v1", "kind": "PodDisruptionBudget",
-		"metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system", "uid": "pdb-uid", "resourceVersion": "22", "generation": int64(1)},
-	}}
+	object := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "policy/v1", "kind": "PodDisruptionBudget", "metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system", "uid": "pdb-uid", "resourceVersion": "22", "generation": int64(1)}}}
 	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), object)
 	resource := client.Resource(gvr).Namespace("fugue-system")
-	expected := declarativerelease.ResourceObservation{
-		Identity: declarativerelease.ResourceIdentity{APIVersion: "policy/v1", Kind: "PodDisruptionBudget", Namespace: "fugue-system", Name: "edge-control-de"},
-		Present:  true, UID: "pdb-uid", ResourceVersion: "10", Generation: 1,
-	}
+	expected := declarativerelease.ResourceObservation{Identity: declarativerelease.ResourceIdentity{APIVersion: "policy/v1", Kind: "PodDisruptionBudget", Namespace: "fugue-system", Name: "edge-control-de"}, Present: true, UID: "pdb-uid", ResourceVersion: "10", Generation: 1}
 	uid, rv, present, err := freshDeletionPreconditions(context.Background(), resource, expected)
 	testkit.Requiref(t, !(err != nil || !present || uid != types.UID("pdb-uid") || rv != "22"), "fresh delete preconditions: uid=%q rv=%q present=%t err=%v", uid, rv, present, err)
 	expected.UID = "replacement-uid"
@@ -1775,12 +1459,7 @@ func TestFreshDeletionPreconditionsRefreshStatusOnlyResourceVersion(t *testing.T
 func TestTerminalJobFailureIsScopedToTheExactImmutableTarget(t *testing.T) {
 	revision := strings.Repeat("a", 40)
 	digest := "sha256:" + strings.Repeat("b", 64)
-	release := declarativerelease.PlanRelease{
-		Workload:                declarativerelease.Workload{APIVersion: "batch/v1", Kind: "Job", Namespace: "fugue-system", Name: "prewarm", Container: "edge", FieldManager: "prewarm-release"},
-		Artifact:                declarativerelease.Artifact{Repository: "ghcr.io/example/edge"},
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: revision, ExpectedPreviousManifestSHA: revision,
-		ExpectedPreviousOCIRevision: revision, ExpectedPreviousImageDigest: digest,
-	}
+	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "batch/v1", Kind: "Job", Namespace: "fugue-system", Name: "prewarm", Container: "edge", FieldManager: "prewarm-release"}, Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/edge"}, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: revision, ExpectedPreviousManifestSHA: revision, ExpectedPreviousOCIRevision: revision, ExpectedPreviousImageDigest: digest}
 	target := declarativerelease.TargetIdentity{Present: true, ConfigSHA: revision, ManifestSHA: revision, OCIRevision: revision, ImageRef: release.Artifact.Repository + "@" + digest}
 	prewrite := declarativerelease.WithPrewritePredecessorHealthWait(context.Background())
 	for _, tc := range []struct {
@@ -1809,14 +1488,9 @@ func TestTerminalJobFailureIsScopedToTheExactImmutableTarget(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			job := map[string]any{
 				"apiVersion": "batch/v1", "kind": "Job",
-				"metadata": map[string]any{"namespace": release.Workload.Namespace, "name": release.Workload.Name, "uid": "uid", "resourceVersion": "1", "generation": int64(1),
-					"annotations":   map[string]any{"fugue.pro/production-config-sha": revision},
-					"managedFields": []any{map[string]any{"manager": release.Workload.FieldManager}}},
-				"spec": map[string]any{"template": map[string]any{
-					"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": revision, "fugue.pro/oci-revision": revision}},
-					"spec":     map[string]any{"containers": []any{map[string]any{"name": "edge", "image": target.ImageRef}}},
-				}},
-				"status": map[string]any{"failed": int64(1), "conditions": []any{map[string]any{"type": "Failed", "status": "True"}}},
+				"metadata": map[string]any{"namespace": release.Workload.Namespace, "name": release.Workload.Name, "uid": "uid", "resourceVersion": "1", "generation": int64(1), "annotations": map[string]any{"fugue.pro/production-config-sha": revision}, "managedFields": []any{map[string]any{"manager": release.Workload.FieldManager}}},
+				"spec":     map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": revision, "fugue.pro/oci-revision": revision}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "edge", "image": target.ImageRef}}}}},
+				"status":   map[string]any{"failed": int64(1), "conditions": []any{map[string]any{"type": "Failed", "status": "True"}}},
 			}
 			if tc.mutate != nil {
 				tc.mutate(job)
@@ -1847,13 +1521,7 @@ func TestParseSucceededJobPodRequiresOneZeroExitImmutableExecution(t *testing.T)
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Container: "schema-migrate"}}
 	source := strings.Repeat("a", 40)
 	digest := strings.Repeat("b", 64)
-	pods := map[string]any{"items": []any{map[string]any{
-		"metadata": map[string]any{"uid": "job-pod", "annotations": map[string]any{"fugue.pro/source-commit": source}},
-		"status": map[string]any{"phase": "Succeeded", "containerStatuses": []any{map[string]any{
-			"name": "schema-migrate", "restartCount": 0, "imageID": "docker-pullable://ghcr.io/example/schema@sha256:" + digest,
-			"state": map[string]any{"terminated": map[string]any{"exitCode": 0, "reason": "Completed"}},
-		}}},
-	}}}
+	pods := map[string]any{"items": []any{map[string]any{"metadata": map[string]any{"uid": "job-pod", "annotations": map[string]any{"fugue.pro/source-commit": source}}, "status": map[string]any{"phase": "Succeeded", "containerStatuses": []any{map[string]any{"name": "schema-migrate", "restartCount": 0, "imageID": "docker-pullable://ghcr.io/example/schema@sha256:" + digest, "state": map[string]any{"terminated": map[string]any{"exitCode": 0, "reason": "Completed"}}}}}}}}
 	imageID, health, err := parseSucceededJobPod(mustJSON(t, pods), release, source)
 	testkit.Requiref(t, !(err != nil || imageID != "sha256:"+digest || !strings.HasPrefix(health, "sha256:")), "parse succeeded Job pod: image=%q health=%q err=%v", imageID, health, err)
 	pods["items"].([]any)[0].(map[string]any)["status"].(map[string]any)["containerStatuses"].([]any)[0].(map[string]any)["state"].(map[string]any)["terminated"].(map[string]any)["exitCode"] = 1
@@ -1864,28 +1532,9 @@ func TestDeclaredArtifactImageIDsAcceptVerifiedPlatformManifest(t *testing.T) {
 	topDigest := "sha256:" + strings.Repeat("a", 64)
 	platformDigest := "sha256:" + strings.Repeat("b", 64)
 	image := "ghcr.io/example/edge-control@" + topDigest
-	release := declarativerelease.PlanRelease{
-		Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control"},
-		ArtifactTargets: []declarativerelease.ArtifactTarget{
-			{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", ContainerType: "container", Container: "edge-control"},
-			{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", ContainerType: "init-container", Container: "state-permissions"},
-		},
-	}
-	manifest := mustJSON(t, map[string]any{
-		"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet",
-		"items": []any{map[string]any{
-			"apiVersion": "apps/v1", "kind": "Deployment",
-			"metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system"},
-			"spec":     map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge-control", "image": image}}, "initContainers": []any{map[string]any{"name": "state-permissions", "image": image}}}}},
-		}},
-	})
-	pods := map[string]any{"items": []any{map[string]any{
-		"metadata": map[string]any{"name": "edge-control-de-1"},
-		"status": map[string]any{
-			"containerStatuses":     []any{map[string]any{"name": "edge-control", "imageID": "containerd://" + platformDigest}},
-			"initContainerStatuses": []any{map[string]any{"name": "state-permissions", "imageID": "docker-pullable://ghcr.io/example/edge-control@" + platformDigest}},
-		},
-	}}}
+	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control"}, ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", ContainerType: "container", Container: "edge-control"}, {APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", ContainerType: "init-container", Container: "state-permissions"}}}
+	manifest := mustJSON(t, map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "edge-control-de", "namespace": "fugue-system"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "edge-control", "image": image}}, "initContainers": []any{map[string]any{"name": "state-permissions", "image": image}}}}}}}})
+	pods := map[string]any{"items": []any{map[string]any{"metadata": map[string]any{"name": "edge-control-de-1"}, "status": map[string]any{"containerStatuses": []any{map[string]any{"name": "edge-control", "imageID": "containerd://" + platformDigest}}, "initContainerStatuses": []any{map[string]any{"name": "state-permissions", "imageID": "docker-pullable://ghcr.io/example/edge-control@" + platformDigest}}}}}}
 	testkit.NoErr(t, verifyDeclaredArtifactImageIDs(mustJSON(t, pods), manifest, release, image, platformDigest), "verified platform manifest was rejected")
 	pods["items"].([]any)[0].(map[string]any)["status"].(map[string]any)["containerStatuses"].([]any)[0].(map[string]any)["imageID"] = "containerd://sha256:" + strings.Repeat("c", 64)
 	testkit.Require(t, verifyDeclaredArtifactImageIDs(mustJSON(t, pods), manifest, release, image, platformDigest) != nil, "unverified runtime digest was accepted")
@@ -1896,11 +1545,7 @@ func TestObservedFailedAtomImageIDsRequireVerifiedLiveWorkloadAndPods(t *testing
 	platformDigest := "sha256:" + strings.Repeat("b", 64)
 	image := "ghcr.io/example/fugue-api@" + topDigest
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api"}}
-	workload := mustJSON(t, map[string]any{
-		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{"name": "fugue-fugue-api", "namespace": "fugue-system"},
-		"spec":     map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "api", "image": image}}}}},
-	})
+	workload := mustJSON(t, map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "fugue-fugue-api", "namespace": "fugue-system"}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "api", "image": image}}}}}})
 	pods := map[string]any{"items": []any{map[string]any{"metadata": map[string]any{"name": "api-1"}, "status": map[string]any{"containerStatuses": []any{map[string]any{"name": "api", "imageID": "containerd://" + platformDigest}}}}}}
 	testkit.NoErr(t, verifyObservedArtifactImageIDs(mustJSON(t, pods), workload, release, image, platformDigest), "verified failed atom workload was rejected")
 	pods["items"].([]any)[0].(map[string]any)["status"].(map[string]any)["containerStatuses"].([]any)[0].(map[string]any)["imageID"] = "containerd://sha256:" + strings.Repeat("c", 64)
@@ -1993,12 +1638,9 @@ func TestEdgeWorkerHealthUsesCanonicalNamedPort(t *testing.T) {
 
 func TestHealthWorkloadContainerUsesTransitionBoundEdgeWorker(t *testing.T) {
 	release := declarativerelease.PlanRelease{
-		Workload:   declarativerelease.Workload{Namespace: "fugue-system"},
-		Transition: &declarativerelease.Transition{EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{WorkerAName: "edge-gamma-worker-a", WorkerBName: "edge-gamma-worker-b", WorkerContainer: "edge"}},
-		ArtifactTargets: []declarativerelease.ArtifactTarget{
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-gamma-worker-a", ContainerType: "container", Container: "edge"},
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-gamma-worker-a", ContainerType: "container", Container: "caddy"},
-		},
+		Workload:        declarativerelease.Workload{Namespace: "fugue-system"},
+		Transition:      &declarativerelease.Transition{EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{WorkerAName: "edge-gamma-worker-a", WorkerBName: "edge-gamma-worker-b", WorkerContainer: "edge"}},
+		ArtifactTargets: []declarativerelease.ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-gamma-worker-a", ContainerType: "container", Container: "edge"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-gamma-worker-a", ContainerType: "container", Container: "caddy"}},
 	}
 	container, err := healthWorkloadContainer(release, "apps/v1", "DaemonSet", "edge-gamma-worker-a")
 	testkit.Requiref(t, !(err != nil || container != "edge"), "select transition-bound worker: container=%q err=%v", container, err)
@@ -2009,12 +1651,8 @@ func TestHealthWorkloadContainerUsesTransitionBoundEdgeWorker(t *testing.T) {
 }
 
 func TestTypedPrewriteAllowsOnlyExactLKGGroupAuthorityHealth(t *testing.T) {
-	release := declarativerelease.PlanRelease{ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: strings.Repeat("1", 40),
-		ExpectedPreviousManifestSHA: strings.Repeat("1", 40), ExpectedPreviousOCIRevision: strings.Repeat("1", 40),
-		ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/fugue-edge"}}
-	target := declarativerelease.TargetIdentity{Present: true, ConfigSHA: release.ExpectedPreviousConfigSHA,
-		ManifestSHA: release.ExpectedPreviousManifestSHA, OCIRevision: release.ExpectedPreviousOCIRevision,
-		ImageRef: release.Artifact.Repository + "@" + release.ExpectedPreviousImageDigest}
+	release := declarativerelease.PlanRelease{ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: strings.Repeat("1", 40), ExpectedPreviousManifestSHA: strings.Repeat("1", 40), ExpectedPreviousOCIRevision: strings.Repeat("1", 40), ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/fugue-edge"}}
+	target := declarativerelease.TargetIdentity{Present: true, ConfigSHA: release.ExpectedPreviousConfigSHA, ManifestSHA: release.ExpectedPreviousManifestSHA, OCIRevision: release.ExpectedPreviousOCIRevision, ImageRef: release.Artifact.Repository + "@" + release.ExpectedPreviousImageDigest}
 	healthErr := fmt.Errorf("%w: inventory is not current", errEdgeGroupAuthorityHealth)
 	ctx := declarativerelease.WithPrewritePredecessorHealthWait(context.Background())
 	if err := typedPrewritePredecessorHealth(ctx, release, target, healthErr); !errors.Is(err, declarativerelease.ErrDegradedPredecessorHealth) {
@@ -2026,13 +1664,7 @@ func TestTypedPrewriteAllowsOnlyExactLKGGroupAuthorityHealth(t *testing.T) {
 }
 
 func podFixture(name, uid, source, imageDigest string) map[string]any {
-	return map[string]any{
-		"metadata": map[string]any{"name": name, "uid": uid, "annotations": map[string]any{"fugue.pro/source-commit": source}},
-		"status": map[string]any{
-			"conditions":        []any{map[string]any{"type": "Ready", "status": "True"}},
-			"containerStatuses": []any{map[string]any{"name": "api", "imageID": "docker-pullable://ghcr.io/example/fugue-api@sha256:" + imageDigest, "restartCount": 0}},
-		},
-	}
+	return map[string]any{"metadata": map[string]any{"name": name, "uid": uid, "annotations": map[string]any{"fugue.pro/source-commit": source}}, "status": map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}, "containerStatuses": []any{map[string]any{"name": "api", "imageID": "docker-pullable://ghcr.io/example/fugue-api@sha256:" + imageDigest, "restartCount": 0}}}}
 }
 
 func TestParseReadyPodsAcceptsStableHistoricalRestarts(t *testing.T) {
@@ -2088,9 +1720,7 @@ func TestArtifactImageProofDiagnosesLiveWrongSourceWithoutExemptingIt(t *testing
 	image := "registry.example.test/api@" + top
 	expected := map[string]string{"container\x00api": image}
 	good := podFixture("current-pod", "current-uid", source, strings.Repeat("a", 64))
-	for _, test := range []struct {
-		name, source, imageID, wantSource, wantImage string
-	}{{"old source", strings.Repeat("2", 40), "registry.private.test/protected@" + wrong, "different", wrong}, {"current source", source, wrong, "same", wrong}, {"missing evidence", "", "sensitive-unparsed-image-id", "unknown", "invalid"}} {
+	for _, test := range []struct{ name, source, imageID, wantSource, wantImage string }{{"old source", strings.Repeat("2", 40), "registry.private.test/protected@" + wrong, "different", wrong}, {"current source", source, wrong, "same", wrong}, {"missing evidence", "", "sensitive-unparsed-image-id", "unknown", "invalid"}} {
 		t.Run(test.name, func(t *testing.T) {
 			bad := podFixture("protected-pod", "protected-uid", test.source, strings.Repeat("c", 64))
 			metadata := bad["metadata"].(map[string]any)
@@ -2131,13 +1761,7 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 	}
 	binding := declarativerelease.ResourceIdentity{APIVersion: "v1", Kind: "ConfigMap", Namespace: "fugue-system", Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-5"}
 	testkit.Require(t, slices.Contains(bindings, binding), "production backend admission no longer exercises the new immutable binding")
-	for _, name := range []string{
-		"fugue-observation-identity-bindings-r1-worker-v2-standby-1",
-		"fugue-observation-identity-bindings-r1-worker-v2-standby-2",
-		"fugue-observation-identity-bindings-r1-worker-v2-standby-3",
-		"fugue-observation-identity-bindings-r1-worker-v2-standby-4",
-		"fugue-observation-identity-bindings-r1-worker-v2-compare-4",
-	} {
+	for _, name := range []string{"fugue-observation-identity-bindings-r1-worker-v2-standby-1", "fugue-observation-identity-bindings-r1-worker-v2-standby-2", "fugue-observation-identity-bindings-r1-worker-v2-standby-3", "fugue-observation-identity-bindings-r1-worker-v2-standby-4", "fugue-observation-identity-bindings-r1-worker-v2-compare-4"} {
 		nextBinding := binding
 		nextBinding.Name = name
 		if !slices.Contains(bindings, nextBinding) {
@@ -2189,11 +1813,7 @@ func TestDirectObservationScrapeConfigIsReadThroughExactReleaseAllowlist(t *test
 		if got, err := route(config); err != nil || got != want {
 			t.Fatalf("direct observation ConfigMap lacks exact read/rollback mapping: %+v %v", got, err)
 		}
-		for _, unrelated := range []declarativerelease.ResourceIdentity{
-			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: config.Name},
-			{APIVersion: "v1", Kind: "ConfigMap", Namespace: config.Namespace, Name: "unreviewed-config"},
-			{APIVersion: "v1", Kind: "Secret", Namespace: config.Namespace, Name: config.Name},
-		} {
+		for _, unrelated := range []declarativerelease.ResourceIdentity{{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: config.Name}, {APIVersion: "v1", Kind: "ConfigMap", Namespace: config.Namespace, Name: "unreviewed-config"}, {APIVersion: "v1", Kind: "Secret", Namespace: config.Namespace, Name: config.Name}} {
 			testkit.WantErrf(t, testkit.Err(route(unrelated)), "unrelated resource entered the direct observation read/rollback allowlist: %+v", unrelated)
 		}
 	}

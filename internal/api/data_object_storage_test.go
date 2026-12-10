@@ -39,27 +39,14 @@ func TestDataPresignTTLClamp(t *testing.T) {
 }
 
 func TestPresignedURLScopesObjectAndMultipartPart(t *testing.T) {
-	backend := testkit.Must(newDataObjectBackend(model.DataBackend{
-		Name:         "r2",
-		Provider:     model.DataBackendProviderCloudflareR2,
-		Bucket:       "bucket",
-		Endpoint:     "https://example.r2.cloudflarestorage.com",
-		Region:       "auto",
-		Prefix:       "tenant-a/workspace-a",
-		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
-		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2),
-	}))(t)
+	backend := testkit.Must(newDataObjectBackend(model.DataBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com", Region: "auto", Prefix: "tenant-a/workspace-a", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}, Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2)}))(t)
 	objectKey := "blobs/sha256/aa/bb/" + strings.Repeat("a", 64)
 	putURL, _ := testkit.Must2(backend.PresignPut(context.Background(), objectKey, 15*time.Minute))(t)
 	parsed := testkit.Must(url.Parse(putURL))(t)
-	if !strings.Contains(parsed.Path, "/bucket/tenant-a/workspace-a/"+objectKey) {
-		t.Fatalf("presigned put path is not object scoped: %s", parsed.String())
-	}
+	testkit.Requiref(t, strings.Contains(parsed.Path, "/bucket/tenant-a/workspace-a/"+objectKey), "presigned put path is not object scoped: %s", parsed.String())
 	partURL, _ := testkit.Must2(backend.PresignUploadPart(context.Background(), objectKey, "upload-1", 7, 15*time.Minute))(t)
 	parsed = testkit.Must(url.Parse(partURL))(t)
-	if parsed.Query().Get("uploadId") != "upload-1" || parsed.Query().Get("partNumber") != "7" {
-		t.Fatalf("presigned part URL is not scoped to upload and part: %s", parsed.String())
-	}
+	testkit.Requiref(t, !(parsed.Query().Get("uploadId") != "upload-1" || parsed.Query().Get("partNumber") != "7"), "presigned part URL is not scoped to upload and part: %s", parsed.String())
 }
 
 func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
@@ -74,9 +61,7 @@ func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
 	testkit.Requiref(t, fake.abortCalls == 0, "expected no abort call, got %d", fake.abortCalls)
 	testkit.Requiref(t, fake.completeCalls == 1, "expected one complete call, got %d", fake.completeCalls)
 	testkit.Equal(t, len(fake.parts), 3, "expected 3 uploaded parts, got")
-	if int64(len(fake.parts[1])) != objectstorage.MultipartMinPartSize || int64(len(fake.parts[2])) != objectstorage.MultipartMinPartSize || len(fake.parts[3]) != 17 {
-		t.Fatalf("unexpected part sizes: part1=%d part2=%d part3=%d", len(fake.parts[1]), len(fake.parts[2]), len(fake.parts[3]))
-	}
+	testkit.Requiref(t, !(int64(len(fake.parts[1])) != objectstorage.MultipartMinPartSize || int64(len(fake.parts[2])) != objectstorage.MultipartMinPartSize || len(fake.parts[3]) != 17), "unexpected part sizes: part1=%d part2=%d part3=%d", len(fake.parts[1]), len(fake.parts[2]), len(fake.parts[3]))
 	for _, want := range []string{"<PartNumber>1</PartNumber>", "<ETag>etag-1</ETag>", "<PartNumber>2</PartNumber>", "<ETag>etag-2</ETag>", "<PartNumber>3</PartNumber>", "<ETag>etag-3</ETag>"} {
 		testkit.Requiref(t, strings.Contains(fake.completeBody, want), "complete request missing %q: %s", want, fake.completeBody)
 	}
@@ -134,16 +119,7 @@ func TestLogicalObjectKeyRequiresExactBackendPrefix(t *testing.T) {
 	if got, ok := objectstorage.LogicalKey("backup-root", "backup-root/apps/tenant/run/database.dump"); !ok || got != "apps/tenant/run/database.dump" {
 		t.Fatalf("expected exact logical key, got %q ok=%t", got, ok)
 	}
-	for _, key := range []string{
-		"backup-root",
-		"/backup-root/apps/tenant/run/database.dump",
-		" backup-root/apps/tenant/run/database.dump",
-		"backup-root/apps/tenant/run/database.dump ",
-		"backup-rooted/apps/tenant/run/database.dump",
-		"other/apps/tenant/run/database.dump",
-		"backup-root/../other/object",
-		"backup-root/apps/tenant/run/database.dump\x00suffix",
-	} {
+	for _, key := range []string{"backup-root", "/backup-root/apps/tenant/run/database.dump", " backup-root/apps/tenant/run/database.dump", "backup-root/apps/tenant/run/database.dump ", "backup-rooted/apps/tenant/run/database.dump", "other/apps/tenant/run/database.dump", "backup-root/../other/object", "backup-root/apps/tenant/run/database.dump\x00suffix"} {
 		if got, ok := objectstorage.LogicalKey("backup-root", key); ok || got != "" {
 			t.Fatalf("expected physical key %q to be rejected, got %q ok=%t", key, got, ok)
 		}
@@ -241,15 +217,6 @@ func newTestDataObjectBackend(t *testing.T, endpoint string, prefixes ...string)
 	if len(prefixes) > 0 {
 		prefix = prefixes[0]
 	}
-	backend := testkit.Must(newDataObjectBackend(model.DataBackend{
-		Name:         "fake-s3",
-		Provider:     model.DataBackendProviderS3,
-		Bucket:       "bucket",
-		Endpoint:     endpoint,
-		Region:       "us-east-1",
-		Prefix:       prefix,
-		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
-		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
-	}))(t)
+	backend := testkit.Must(newDataObjectBackend(model.DataBackend{Name: "fake-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: endpoint, Region: "us-east-1", Prefix: prefix, Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}, Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3)}))(t)
 	return backend
 }

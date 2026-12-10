@@ -82,9 +82,7 @@ func BenchmarkSourceValidator(b *testing.B) {
 }
 
 func TestValidatorBindsActualContentsAndFreshAuthority(t *testing.T) {
-	response := model.PlatformConsumerDNSRouteSourcesResponse{Snapshot: model.PlatformDNSRouteSourceSnapshot{
-		ObservedAt: time.Now(), SelectionDigest: "claimed-same", Scopes: []model.PlatformDNSRouteSourceScope{{Publications: []model.PlatformDNSRouteSourcePublication{{Route: model.PlatformArtifact{ContentHash: "claimed-same", Content: map[string]any{"value": "original"}}}}}},
-	}}
+	response := model.PlatformConsumerDNSRouteSourcesResponse{Snapshot: model.PlatformDNSRouteSourceSnapshot{ObservedAt: time.Now(), SelectionDigest: "claimed-same", Scopes: []model.PlatformDNSRouteSourceScope{{Publications: []model.PlatformDNSRouteSourcePublication{{Route: model.PlatformArtifact{ContentHash: "claimed-same", Content: map[string]any{"value": "original"}}}}}}}}
 	first := testkit.Must(Validator(response, nil))(t)
 	response.Snapshot.ObservedAt = time.Now().Add(time.Second)
 	if next, _ := Validator(response, nil); next != first {

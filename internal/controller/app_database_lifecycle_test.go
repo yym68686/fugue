@@ -23,31 +23,20 @@ func TestManagedPostgresLifecycleDesiredAppDoesNotMutatePersistedSnapshot(t *tes
 	resources := &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 256}
 	postgres := model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_demo", StorageSize: "10Gi", Instances: 1, Resources: resources, Suspended: false}
 	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_demo", Replicas: 0},
-		Bindings: []model.ServiceBinding{{ID: "binding_pg", TenantID: "tenant_demo", AppID: "app_demo", ServiceID: "service_pg", Env: map[string]string{"DATABASE_URL": "postgres://redacted"}}},
-		BackingServices: []model.BackingService{{
-			ID:          "service_pg",
-			TenantID:    "tenant_demo",
-			OwnerAppID:  "app_demo",
-			Type:        model.BackingServiceTypePostgres,
-			Provisioner: model.BackingServiceProvisionerManaged,
-			Spec:        model.BackingServiceSpec{Postgres: &postgres},
-		}},
+		ID:              "app_demo",
+		TenantID:        "tenant_demo",
+		Name:            "demo",
+		Spec:            model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_demo", Replicas: 0},
+		Bindings:        []model.ServiceBinding{{ID: "binding_pg", TenantID: "tenant_demo", AppID: "app_demo", ServiceID: "service_pg", Env: map[string]string{"DATABASE_URL": "postgres://redacted"}}},
+		BackingServices: []model.BackingService{{ID: "service_pg", TenantID: "tenant_demo", OwnerAppID: "app_demo", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Spec: model.BackingServiceSpec{Postgres: &postgres}}},
 	}
 	target := store.ManagedPostgresOperationTarget{ServiceID: "service_pg", Service: &app.BackingServices[0], Postgres: postgres, AppOwned: true}
 	desired := postgres
 	desired.Suspended = true
 	next := testkit.Must(managedPostgresLifecycleDesiredApp(app, target, desired))(t)
-	if next.BackingServices[0].Spec.Postgres == nil || !next.BackingServices[0].Spec.Postgres.Suspended {
-		t.Fatalf("expected cloned service to be suspended, got %+v", next.BackingServices[0].Spec.Postgres)
-	}
+	testkit.Requiref(t, !(next.BackingServices[0].Spec.Postgres == nil || !next.BackingServices[0].Spec.Postgres.Suspended), "expected cloned service to be suspended, got %+v", next.BackingServices[0].Spec.Postgres)
 	testkit.Require(t, !app.BackingServices[0].Spec.Postgres.Suspended, "expected original persisted snapshot to remain active")
-	if next.Spec.Postgres != nil {
-		t.Fatalf("expected modern service lifecycle to stay on backing service, got app postgres %+v", next.Spec.Postgres)
-	}
+	testkit.Requiref(t, next.Spec.Postgres == nil, "expected modern service lifecycle to stay on backing service, got app postgres %+v", next.Spec.Postgres)
 	next.BackingServices[0].Spec.Postgres.Resources.CPUMilliCores = 1000
 	testkit.Equal(t, app.BackingServices[0].Spec.Postgres.Resources.CPUMilliCores, 250, "expected postgres resources to be deeply cloned, got original CPU request")
 	next.Bindings[0].Env["DATABASE_URL"] = "changed"
@@ -391,12 +380,7 @@ func TestManagedPostgresLifecycleApplyUpdatesExistingClusterHibernationAnnotatio
 		}
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-	desired := map[string]any{
-		"apiVersion": runtime.CloudNativePGAPIVersion,
-		"kind":       runtime.CloudNativePGClusterKind,
-		"metadata":   map[string]any{"name": "demo-postgres", "annotations": map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOn}},
-		"spec":       map[string]any{"instances": 1},
-	}
+	desired := map[string]any{"apiVersion": runtime.CloudNativePGAPIVersion, "kind": runtime.CloudNativePGClusterKind, "metadata": map[string]any{"name": "demo-postgres", "annotations": map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOn}}, "spec": map[string]any{"instances": 1}}
 	backgroundCtx := withSkipExistingCloudNativePGWrites(context.Background())
 	mustNoErr(t, client.applyObject(managedPostgresLifecycleApplyContext(backgroundCtx), desired, nil))
 	if got, want := strings.Join(requests, "\n"), "GET "+path+"\nPATCH "+path; got != want {
@@ -423,11 +407,7 @@ func TestVerifyManagedPostgresLifecycleObservedStatusReadsTerminalManagedAppStat
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed["status"] = map[string]any{
-		"phase":              runtime.ManagedAppPhaseDisabled,
-		"observedGeneration": 1,
-		"backingServices":    []map[string]any{{"serviceID": "service_pg", "phase": model.ManagedPostgresRuntimePhaseSuspending, "readyInstances": 0, "desiredInstances": 1}},
-	}
+	managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseDisabled, "observedGeneration": 1, "backingServices": []map[string]any{{"serviceID": "service_pg", "phase": model.ManagedPostgresRuntimePhaseSuspending, "readyInstances": 0, "desiredInstances": 1}}}
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != managedAppAPIPath(namespace, managedName) {
 			http.NotFound(w, r)
@@ -450,21 +430,7 @@ func TestVerifyManagedPostgresLifecycleObservedStatusReadsTerminalManagedAppStat
 
 func lifecycleControllerTestApp(suspended bool) model.App {
 	postgres := &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_demo", Instances: 1, Suspended: suspended}
-	return model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_demo", Replicas: 0},
-		Bindings: []model.ServiceBinding{{ID: "binding_pg", TenantID: "tenant_demo", AppID: "app_demo", ServiceID: "service_pg"}},
-		BackingServices: []model.BackingService{{
-			ID:          "service_pg",
-			TenantID:    "tenant_demo",
-			OwnerAppID:  "app_demo",
-			Type:        model.BackingServiceTypePostgres,
-			Provisioner: model.BackingServiceProvisionerManaged,
-			Spec:        model.BackingServiceSpec{Postgres: postgres},
-		}},
-	}
+	return model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_demo", Replicas: 0}, Bindings: []model.ServiceBinding{{ID: "binding_pg", TenantID: "tenant_demo", AppID: "app_demo", ServiceID: "service_pg"}}, BackingServices: []model.BackingService{{ID: "service_pg", TenantID: "tenant_demo", OwnerAppID: "app_demo", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Spec: model.BackingServiceSpec{Postgres: postgres}}}}
 }
 
 func lifecycleControllerTestSuspended(app model.App) bool {

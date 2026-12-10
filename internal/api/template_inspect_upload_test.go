@@ -63,9 +63,7 @@ services:
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Upload.ArchiveFilename == "demo-stack.tgz", "expected archive filename demo-stack.tgz, got %+v", response.Upload)
 	testkit.Requiref(t, !(response.Upload.DefaultAppName != "demo-stack" || response.Upload.SourceKind != "compose" || response.Upload.SourcePath != "docker-compose.yml"), "unexpected upload metadata: %+v", response.Upload)
-	if response.FugueManifest != nil {
-		t.Fatalf("expected fugue_manifest to be absent, got %+v", response.FugueManifest)
-	}
+	testkit.Requiref(t, response.FugueManifest == nil, "expected fugue_manifest to be absent, got %+v", response.FugueManifest)
 	testkit.Require(t, response.ComposeStack != nil, "expected compose_stack inspection")
 	testkit.Requiref(t, !(response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "web"), "unexpected compose stack metadata: %+v", response.ComposeStack)
 	testkit.Requiref(t, len(response.ComposeStack.Services) == 1, "expected one service, got %+v", response.ComposeStack.Services)

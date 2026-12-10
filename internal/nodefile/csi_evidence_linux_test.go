@@ -20,10 +20,7 @@ func csiMetadataFixture(t *testing.T) (string, CRIMountWitness, string) {
 	t.Helper()
 	root := testkit.Must(filepath.EvalSymlinks(t.TempDir()))(t)
 	parent := filepath.Join(root, "pods", "pod-uid", "volumes", "kubernetes.io~csi", "volume")
-	witness := CRIMountWitness{VolumeAdmission: VolumeAdmission{
-		Target:     Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod-uid", ContainerID: "containerd://" + strings.Repeat("a", 64), ContainerName: "workload"},
-		VolumeName: "volume", VolumeHandle: "fixture/handle", CSIDriver: "volume.example",
-	}, RuntimeSource: filepath.Join(parent, "mount")}
+	witness := CRIMountWitness{VolumeAdmission: VolumeAdmission{Target: Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod-uid", ContainerID: "containerd://" + strings.Repeat("a", 64), ContainerName: "workload"}, VolumeName: "volume", VolumeHandle: "fixture/handle", CSIDriver: "volume.example"}, RuntimeSource: filepath.Join(parent, "mount")}
 	return root, witness, parent
 }
 

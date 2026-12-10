@@ -25,9 +25,7 @@ func TestBackupRunListLimitAggregatesAcrossServerPages(t *testing.T) {
 	const total = 663
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/backups/runs" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/backups/runs"), "unexpected request %s %s", r.Method, r.URL.String())
 		requests++
 		cursor := r.URL.Query().Get("cursor")
 		limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -77,9 +75,7 @@ func TestBackupArtifactListAllAggregatesEveryServerPage(t *testing.T) {
 	const total = 1019
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/backups/artifacts" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/backups/artifacts"), "unexpected request %s %s", r.Method, r.URL.String())
 		if r.URL.Query().Get("include_deleted") != "true" {
 			http.Error(w, "include_deleted filter was not preserved", http.StatusBadRequest)
 			return

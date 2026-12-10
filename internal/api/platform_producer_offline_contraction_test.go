@@ -17,8 +17,7 @@ import (
 
 func TestOfflineContractionDoesNotChangeUnrelatedConsumers(t *testing.T) {
 	offline := map[string]string{"offline": "edge-group-fixture"}
-	assessment := model.PlatformConsumerEvidenceAssessment{Required: true, State: model.InvariantEvidenceStateUnknown,
-		Expected: model.PlatformExpectedConsumer{NodeID: "offline", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Component: model.PlatformConsumerComponentEdgeWorker, Cohort: "edge-group-fixture", AuthorityID: platformcontrol.ConsumerAuthorityID("edge-group-fixture")}}
+	assessment := model.PlatformConsumerEvidenceAssessment{Required: true, State: model.InvariantEvidenceStateUnknown, Expected: model.PlatformExpectedConsumer{NodeID: "offline", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Component: model.PlatformConsumerComponentEdgeWorker, Cohort: "edge-group-fixture", AuthorityID: platformcontrol.ConsumerAuthorityID("edge-group-fixture")}}
 	survivor := model.PlatformConsumerEvidenceAssessment{Required: true, State: model.InvariantEvidenceStatePass, Expected: model.PlatformExpectedConsumer{NodeID: "healthy", Component: model.PlatformConsumerComponentEdgeWorker}}
 	st := model.PlatformConsumerConvergenceStatus{RequiredExpected: 2, Assessments: []model.PlatformConsumerEvidenceAssessment{assessment, survivor}}
 	testkit.Require(t, checkOfflineContractionSurvivors(st, offline, nil) == nil, "stale receipts from the withdrawn Worker blocked its own withdrawal")
@@ -37,11 +36,7 @@ func TestOfflineContractionDoesNotChangeUnrelatedConsumers(t *testing.T) {
 
 func TestOfflineContractionOnlyProjectsDNSProbeFailure(t *testing.T) {
 	const node = "resolver"
-	status := model.PlatformConsumerConvergenceStatus{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: platformconfig.GlobalScopeKey, RequiredExpected: 1, Assessments: []model.PlatformConsumerEvidenceAssessment{{
-		Required: true, State: model.InvariantEvidenceStateFail, Reasons: []string{probeNotPassedReason},
-		Expected: model.PlatformExpectedConsumer{NodeID: node, Component: model.PlatformConsumerComponentDNSServer, ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: platformconfig.GlobalScopeKey, ExpectedGeneration: "verified"},
-		Observed: &model.PlatformConsumerInstance{IdentityVerified: true, CredentialID: "kubernetes:namespace:dns:pod", ProbeStatus: "failed", LastError: retainedDNSProbeError, ServingLKG: true, LKGGeneration: "verified"},
-	}}}
+	status := model.PlatformConsumerConvergenceStatus{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: platformconfig.GlobalScopeKey, RequiredExpected: 1, Assessments: []model.PlatformConsumerEvidenceAssessment{{Required: true, State: model.InvariantEvidenceStateFail, Reasons: []string{probeNotPassedReason}, Expected: model.PlatformExpectedConsumer{NodeID: node, Component: model.PlatformConsumerComponentDNSServer, ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: platformconfig.GlobalScopeKey, ExpectedGeneration: "verified"}, Observed: &model.PlatformConsumerInstance{IdentityVerified: true, CredentialID: "kubernetes:namespace:dns:pod", ProbeStatus: "failed", LastError: retainedDNSProbeError, ServingLKG: true, LKGGeneration: "verified"}}}}
 	for _, tt := range []struct {
 		name     string
 		mutate   func(*model.PlatformConsumerEvidenceAssessment)
@@ -115,21 +110,12 @@ func TestOfflineContractionDNSProjectionBindsLiveTransportAndSurvivingQuorum(t *
 		t.Run(tt.name, func(t *testing.T) {
 			now := time.Now().UTC()
 			fresh := now.Add(time.Minute)
-			plan := &platformconfig.DNSReadinessPlan{
-				Probes: []platformconfig.DNSReadinessProbe{{ID: "offline", EdgeID: "offline", EdgeGroupID: "pool", Address: "192.0.2.1:443"}, {ID: "healthy", EdgeID: "healthy", EdgeGroupID: "pool", Address: "192.0.2.2:443"}},
-				Records: []platformconfig.DNSReadinessRecord{{Hostname: "app.example.test", MinimumHealthyEdges: 1, Targets: []platformconfig.DNSReadinessTarget{
-					{EdgeID: "offline", EdgeGroupID: "pool", Address: "192.0.2.1", ProbeIDs: []string{"offline"}},
-					{EdgeID: "healthy", EdgeGroupID: "pool", Address: "192.0.2.2", ProbeIDs: []string{"healthy"}},
-				}}},
-			}
-			source := platformconfig.HostedAddressSource{Prior: platformconfig.DNSArtifactPayload{ReadinessPlan: plan}, Publication: platformconfig.PreviousTrafficPublicationReference{
-				ReleaseSetID: "parent", ReleaseSetDigest: "pd", ReleaseID: "full", FencingToken: 7, RouteArtifactID: "route", DNSArtifactID: "dns", DNSArtifactDigest: "dd",
-			}}
+			plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{{ID: "offline", EdgeID: "offline", EdgeGroupID: "pool", Address: "192.0.2.1:443"}, {ID: "healthy", EdgeID: "healthy", EdgeGroupID: "pool", Address: "192.0.2.2:443"}}, Records: []platformconfig.DNSReadinessRecord{{Hostname: "app.example.test", MinimumHealthyEdges: 1, Targets: []platformconfig.DNSReadinessTarget{{EdgeID: "offline", EdgeGroupID: "pool", Address: "192.0.2.1", ProbeIDs: []string{"offline"}}, {EdgeID: "healthy", EdgeGroupID: "pool", Address: "192.0.2.2", ProbeIDs: []string{"healthy"}}}}}}
+			source := platformconfig.HostedAddressSource{Prior: platformconfig.DNSArtifactPayload{ReadinessPlan: plan}, Publication: platformconfig.PreviousTrafficPublicationReference{ReleaseSetID: "parent", ReleaseSetDigest: "pd", ReleaseID: "full", FencingToken: 7, RouteArtifactID: "route", DNSArtifactID: "dns", DNSArtifactDigest: "dd"}}
 			facts := platformDNSRuntimeFactsResponse{readinessPlan: plan, transportReady: true, heartbeatValidUntil: fresh, ReadyProbeIDs: []string{"healthy"}, Backend: dnsRuntimeBackend{PodUID: "dns-pod"}, Snapshot: dnsfacts.Snapshot{
 				NodeID: resolver, ParentDigest: "pd", RouteArtifactID: "route", CheckpointValidUntil: fresh,
-				Assignment: model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: platformconfig.GlobalScopeKey,
-					ArtifactID: "dns", ContentHash: "dd", ReleaseChannel: model.PlatformArtifactReleaseChannelFull, FencingToken: 7},
-				Facts: []dnsfacts.Probe{{ProbeID: "healthy", Ready: true, Proof: routeprobe.Proof{GroupID: "pool", ValidUntil: fresh, TrafficRelease: &model.TrafficReleaseBinding{ReleaseID: "full"}}}},
+				Assignment: model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: platformconfig.GlobalScopeKey, ArtifactID: "dns", ContentHash: "dd", ReleaseChannel: model.PlatformArtifactReleaseChannelFull, FencingToken: 7},
+				Facts:      []dnsfacts.Probe{{ProbeID: "healthy", Ready: true, Proof: routeprobe.Proof{GroupID: "pool", ValidUntil: fresh, TrafficRelease: &model.TrafficReleaseBinding{ReleaseID: "full"}}}},
 			}}
 			a := model.PlatformConsumerEvidenceAssessment{FreshUntil: &fresh, Expected: model.PlatformExpectedConsumer{NodeID: resolver}, Observed: &model.PlatformConsumerInstance{CredentialID: "kubernetes:test:dns:dns-pod", ExpectedConsumerSetID: "set"}}
 			if tt.mutate != nil {
@@ -164,17 +150,12 @@ func TestOfflineContractionDefersConcurrentReadmission(t *testing.T) {
 	lost := platformproducer.OfflineEdge{EdgeID: "new-hold"}
 	ready := []platformproducer.OfflineRecoveryObservation{{EdgeID: old.EdgeID}, {EdgeID: "already-serving"}}
 	holds, evidence := offlineContractionHolds([]platformproducer.OfflineEdge{old}, []platformproducer.OfflineEdge{lost}, ready)
-	testkit.Requiref(t, !(len(holds) != 2 || holds[0].EdgeID != old.EdgeID || holds[1].EdgeID != lost.EdgeID ||
-		len(evidence) != 1 || evidence[0].EdgeID != "already-serving" || len(ready) != 2 || ready[0].EdgeID != old.EdgeID), "contraction must preserve existing holds without changing observation history: %v, %v", holds, evidence)
+	testkit.Requiref(t, !(len(holds) != 2 || holds[0].EdgeID != old.EdgeID || holds[1].EdgeID != lost.EdgeID || len(evidence) != 1 || evidence[0].EdgeID != "already-serving" || len(ready) != 2 || ready[0].EdgeID != old.EdgeID), "contraction must preserve existing holds without changing observation history: %v, %v", holds, evidence)
 }
 
 func TestOfflineContractionPreservesDNSDeclarationsExceptProvenAddressWithdrawal(t *testing.T) {
 	rr := platformconfig.DNSIntent{Hostname: "app.example.test", Type: "A", TTL: 60, Values: []string{"8.8.8.8", "9.9.9.9"}}
-	prior := platformconfig.DNSArtifactPayload{
-		Records: []platformconfig.DNSIntent{rr},
-		ReadinessPlan: &platformconfig.DNSReadinessPlan{Records: []platformconfig.DNSReadinessRecord{{Hostname: rr.Hostname,
-			Targets: []platformconfig.DNSReadinessTarget{{EdgeID: "offline", Family: "A", Address: "8.8.8.8"}, {EdgeID: "healthy", Family: "A", Address: "9.9.9.9"}}}}},
-	}
+	prior := platformconfig.DNSArtifactPayload{Records: []platformconfig.DNSIntent{rr}, ReadinessPlan: &platformconfig.DNSReadinessPlan{Records: []platformconfig.DNSReadinessRecord{{Hostname: rr.Hostname, Targets: []platformconfig.DNSReadinessTarget{{EdgeID: "offline", Family: "A", Address: "8.8.8.8"}, {EdgeID: "healthy", Family: "A", Address: "9.9.9.9"}}}}}}
 	for _, tc := range []struct {
 		name string
 		edit func(*platformconfig.DNSIntent)
@@ -246,15 +227,13 @@ func TestOfflineContractionCompilesOnlyWithdrawalFromVerifiedInputs(t *testing.T
 	p.DNSAnswerRules[0].SelectionMode, p.DNSAnswerRules[0].PhysicalOrder = model.DNSAnswerPolicyKindPhysicalQuality, nil
 	f := &projection.RuntimeSnapshot.DNSSelections[0]
 	f.RankingVersion, f.RankingScope = model.DNSPhysicalSelectionVersion, "global"
-	f.PhysicalSelection = &model.DNSPhysicalSelection{Version: f.RankingVersion, Scope: f.RankingScope, QualityState: "measured", CapturedAt: f.ObservedAt,
-		PrimaryEdgeID: nodes[0].ID, OrderedEdgeIDs: []string{nodes[0].ID}, EvidenceDigest: f.SourceDigest, LoadedDigest: f.SourceDigest, PolicyDigest: f.SourceDigest, DNSReceiptID: "observed"}
+	f.PhysicalSelection = &model.DNSPhysicalSelection{Version: f.RankingVersion, Scope: f.RankingScope, QualityState: "measured", CapturedAt: f.ObservedAt, PrimaryEdgeID: nodes[0].ID, OrderedEdgeIDs: []string{nodes[0].ID}, EvidenceDigest: f.SourceDigest, LoadedDigest: f.SourceDigest, PolicyDigest: f.SourceDigest, DNSReceiptID: "observed"}
 	baseline := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: *p, RuntimeSnapshot: projection.RuntimeSnapshot}))(t)
 	baseline.DNSArtifact.ScopeKey = platformconfig.GlobalScopeKey
 	prior := testkit.Must(platformconfig.DecodeDNSArtifact(baseline.DNSArtifact))(t)
 	h := platformconfig.HostedAddressHold{EdgeID: nodes[0].ID, EdgeGroupID: nodes[0].EdgeGroupID, Address: nodes[0].PublicIPv4}
 	source := platformconfig.HostedAddressSource{Prior: prior, PriorIntent: projection.Intent, PriorRuntime: baseline.InputSnapshot, PriorRoute: &baseline.RouteArtifact, PriorTLS: &baseline.TLSArtifact}
-	compiled := testkit.Must(compileOfflineContractionCandidate(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "unrelated-new-input"}}, source,
-		map[string]platformconfig.HostedAddressHold{h.EdgeID: h}, map[string]bool{h.EdgeID: true}, []platformproducer.OfflineEdge{{EdgeID: h.EdgeID, EdgeGroupID: h.EdgeGroupID, PublicIPv4: h.Address, Reason: "network_unavailable"}}))(t)
+	compiled := testkit.Must(compileOfflineContractionCandidate(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "unrelated-new-input"}}, source, map[string]platformconfig.HostedAddressHold{h.EdgeID: h}, map[string]bool{h.EdgeID: true}, []platformproducer.OfflineEdge{{EdgeID: h.EdgeID, EdgeGroupID: h.EdgeGroupID, PublicIPv4: h.Address, Reason: "network_unavailable"}}))(t)
 	compiled.DNSArtifact.ScopeKey = platformconfig.GlobalScopeKey
 	next := testkit.Must(platformconfig.DecodeDNSArtifact(compiled.DNSArtifact))(t)
 	for _, rr := range next.QueryViews[0].Records {

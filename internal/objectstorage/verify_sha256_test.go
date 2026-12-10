@@ -140,16 +140,7 @@ func TestBackupVerificationTruncatedSmallObjectFallsBackToBoundRanges(t *testing
 
 func newVerificationBackend(t *testing.T, endpoint string) *S3Backend {
 	t.Helper()
-	backend, err := NewS3Backend(model.DataBackend{
-		Name:         "fake-s3",
-		Provider:     model.DataBackendProviderS3,
-		Bucket:       "bucket",
-		Endpoint:     endpoint,
-		Region:       "us-east-1",
-		Prefix:       "",
-		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
-		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
-	})
+	backend, err := NewS3Backend(model.DataBackend{Name: "fake-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: endpoint, Region: "us-east-1", Prefix: "", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}, Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3)})
 	testkit.NoErrf(t, err, "create backend: %v", err)
 	return backend
 }

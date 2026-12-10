@@ -26,27 +26,11 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 		target := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID}
 		run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: target}))(t)
 		objectDir := "apps/" + tenant.ID + "/" + project.ID + "/" + app.ID + "/" + run.ID
-		artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
-			ID:                id,
-			RunID:             run.ID,
-			TenantID:          tenant.ID,
-			Target:            target,
-			Kind:              model.BackupArtifactKindAppPGDump,
-			ObjectKey:         objectDir + "/database.dump",
-			ManifestObjectKey: objectDir + "/manifest.json",
-			Status:            model.BackupArtifactStatusActive,
-		}))(t)
+		artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{ID: id, RunID: run.ID, TenantID: tenant.ID, Target: target, Kind: model.BackupArtifactKindAppPGDump, ObjectKey: objectDir + "/database.dump", ManifestObjectKey: objectDir + "/manifest.json", Status: model.BackupArtifactStatusActive}))(t)
 		return artifact
 	}
 	protectedByPlan := newArtifact("with-plan")
-	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{
-		ID:         "plan-with-artifact",
-		ArtifactID: protectedByPlan.ID,
-		TenantID:   protectedByPlan.TenantID,
-		Target:     protectedByPlan.Target,
-		Mode:       model.BackupRestoreModePlanOnly,
-		Status:     model.BackupRestoreStatusPlanned,
-	})), "create restore plan")
+	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{ID: "plan-with-artifact", ArtifactID: protectedByPlan.ID, TenantID: protectedByPlan.TenantID, Target: protectedByPlan.Target, Mode: model.BackupRestoreModePlanOnly, Status: model.BackupRestoreStatusPlanned})), "create restore plan")
 	if _, err := stateStore.MarkBackupArtifactDeleted(protectedByPlan.ID, protectedByPlan.TenantID, false); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("delete artifact with restore plan error = %v, want conflict", err)
 	}
@@ -64,14 +48,7 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 	}
 	alreadyDeleted := newArtifact("deleted-cannot-plan")
 	testkit.NoErr(t, testkit.Err(stateStore.MarkBackupArtifactDeleted(alreadyDeleted.ID, alreadyDeleted.TenantID, false)), "delete artifact before restore plan")
-	if _, err := stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{
-		ID:         "plan-after-delete",
-		ArtifactID: alreadyDeleted.ID,
-		TenantID:   alreadyDeleted.TenantID,
-		Target:     alreadyDeleted.Target,
-		Mode:       model.BackupRestoreModePlanOnly,
-		Status:     model.BackupRestoreStatusPlanned,
-	}); !errors.Is(err, store.ErrConflict) {
+	if _, err := stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{ID: "plan-after-delete", ArtifactID: alreadyDeleted.ID, TenantID: alreadyDeleted.TenantID, Target: alreadyDeleted.Target, Mode: model.BackupRestoreModePlanOnly, Status: model.BackupRestoreStatusPlanned}); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("restore plan for deleted artifact error = %v, want conflict", err)
 	}
 }
@@ -95,32 +72,12 @@ func TestSweepDeletedBackupArtifactsDeletesObjectsAndPersistsMarker(t *testing.T
 	}))
 	defer s3Server.Close()
 	stateStore := newStoreTestDatabase(t, "")
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:         "gc-test",
-		Provider:     model.DataBackendProviderS3,
-		Bucket:       "bucket",
-		Endpoint:     s3Server.URL,
-		Region:       "us-east-1",
-		Prefix:       "backup-root",
-		Status:       "active",
-		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
-		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "gc-test", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: s3Server.URL, Region: "us-east-1", Prefix: "backup-root", Status: "active", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}, Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3)}))(t)
 	target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}
 	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{Target: target, BackendID: backend.ID}))(t)
 	objectDir := "control-plane/2026/07/29/" + run.ID
 	deletedAt := time.Now().UTC().Add(-2 * backupArtifactGCGrace)
-	artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
-		ID:                "artifact-gc",
-		RunID:             run.ID,
-		Target:            target,
-		BackendID:         backend.ID,
-		Kind:              model.BackupArtifactKindControlPlanePGDump,
-		ObjectKey:         objectDir + "/control-plane.dump",
-		ManifestObjectKey: objectDir + "/manifest.json",
-		Status:            model.BackupArtifactStatusDeleted,
-		DeletedAt:         &deletedAt,
-	}))(t)
+	artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{ID: "artifact-gc", RunID: run.ID, Target: target, BackendID: backend.ID, Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: objectDir + "/control-plane.dump", ManifestObjectKey: objectDir + "/manifest.json", Status: model.BackupArtifactStatusDeleted, DeletedAt: &deletedAt}))(t)
 	server := &Server{store: stateStore}
 	server.sweepDeletedBackupArtifacts(t.Context())
 	for _, key := range []string{"backup-root/" + artifact.ObjectKey, "backup-root/" + artifact.ManifestObjectKey} {

@@ -11,11 +11,7 @@ import (
 )
 
 func TestCloudflareBatchChangesOnlyAllowlistedAddressRecords(t *testing.T) {
-	records := map[string]Record{
-		"example.test":       {ID: "apex", Name: "example.test", Type: "A", Content: "192.0.2.10", TTL: 1, Comment: "keep", Tags: []string{"owner:customer"}},
-		"api.example.test":   {ID: "api", Name: "api.example.test", Type: "A", Content: "192.0.2.10", TTL: 1},
-		"other.example.test": {ID: "other", Name: "other.example.test", Type: "A", Content: "192.0.2.99", TTL: 1},
-	}
+	records := map[string]Record{"example.test": {ID: "apex", Name: "example.test", Type: "A", Content: "192.0.2.10", TTL: 1, Comment: "keep", Tags: []string{"owner:customer"}}, "api.example.test": {ID: "api", Name: "api.example.test", Type: "A", Content: "192.0.2.10", TTL: 1}, "other.example.test": {ID: "other", Name: "other.example.test", Type: "A", Content: "192.0.2.99", TTL: 1}}
 	writes := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {
@@ -68,8 +64,7 @@ func TestCloudflareBatchChangesOnlyAllowlistedAddressRecords(t *testing.T) {
 }
 
 func TestRecordComparisonCatchesSettingsDrift(t *testing.T) {
-	a := Record{ID: "id", Name: "example.test", Type: "CNAME", Content: "target.example.test", TTL: 1,
-		Settings: json.RawMessage(`{"flatten_cname":true,"ipv4_only":false}`)}
+	a := Record{ID: "id", Name: "example.test", Type: "CNAME", Content: "target.example.test", TTL: 1, Settings: json.RawMessage(`{"flatten_cname":true,"ipv4_only":false}`)}
 	b := a
 	b.Settings = json.RawMessage(`{"ipv4_only":false,"flatten_cname":true}`)
 	testkit.Require(t, recordMatches(a, b), "equivalent structured settings should match")

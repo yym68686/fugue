@@ -176,11 +176,7 @@ func TestMigrationTargetImageReplicationUsesAppliedSchedulingNode(t *testing.T) 
 	t.Parallel()
 	svc, app, op, imageRef := migrationImageEvidenceFixture(t, true)
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(svc.Store.UpsertImageLocation(model.ImageLocation{
-		TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef,
-		RuntimeID: "runtime-physical-node", ClusterNodeName: "node-de",
-		Status: model.ImageLocationStatusPresent, LastSeenAt: &now,
-	})), "record physical target image location")
+	testkit.NoErr(t, testkit.Err(svc.Store.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef, RuntimeID: "runtime-physical-node", ClusterNodeName: "node-de", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "record physical target image location")
 	verified, reason, err := svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "node-de", true)
 	testkit.Requiref(t, !(err != nil || !verified || reason == ""), "applied target scheduling node must verify replication: verified=%v reason=%q err=%v", verified, reason, err)
 }

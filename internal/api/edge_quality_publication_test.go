@@ -14,10 +14,8 @@ import (
 func TestPhysicalPublicationReconstructsMeasuredEvidenceRatherThanTrustingScores(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)
-	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global",
-		Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: proof}}}
-	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global",
-		Policy: edgequality.DefaultNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
+	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: proof}}}
+	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
 	testkit.Require(t, !(len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil), "valid raw observation was not reconstructed", snapshot)
 	for _, test := range []struct {
@@ -56,8 +54,7 @@ func TestPhysicalAliasKeepsActualQuerySeparateFromMeasuredService(t *testing.T) 
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)
 	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: "alias.example.test", Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: proof}}}
-	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, DNSHostname: evidence.Hostname, TrafficClass: sample.TrafficClass, Scope: "global",
-		Policy: edgequality.DefaultDeliveryNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
+	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, DNSHostname: evidence.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultDeliveryNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
 	testkit.Require(t, !(len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil || snapshot.NetworkSamples[0].Hostname != sample.Hostname), "alias discarded or relabeled its declared service evidence", snapshot)
 	receipt := testkit.Must(edgequality.Capture(snapshot))(t)

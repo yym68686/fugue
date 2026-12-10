@@ -21,24 +21,13 @@ func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *tes
 		switch r.URL.Path {
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
-				{
-					"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app) + "-abc"},
-					"spec":     map[string]any{"nodeName": "node-a", "containers": []map[string]any{{"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "128Mi"}}}}},
-					"status":   map[string]any{"phase": "Running", "conditions": []map[string]any{{"type": "Ready", "status": "True"}}},
-				},
-				{
-					"metadata": map[string]any{"name": "other-app-abc"},
-					"spec":     map[string]any{"nodeName": "node-a", "containers": []map[string]any{{"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "900Mi"}}}}},
-					"status":   map[string]any{"phase": "Running"},
-				},
+				{"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app) + "-abc"}, "spec": map[string]any{"nodeName": "node-a", "containers": []map[string]any{{"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "128Mi"}}}}}, "status": map[string]any{"phase": "Running", "conditions": []map[string]any{{"type": "Ready", "status": "True"}}}},
+				{"metadata": map[string]any{"name": "other-app-abc"}, "spec": map[string]any{"nodeName": "node-a", "containers": []map[string]any{{"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "900Mi"}}}}}, "status": map[string]any{"phase": "Running"}},
 			}})
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "node-a"}}}})
 		case "/api/v1/nodes/node-a":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": "node-a", "labels": selector},
-				"status":   map[string]any{"allocatable": map[string]any{"cpu": "1", "memory": "1Gi"}, "conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "node-a", "labels": selector}, "status": map[string]any{"allocatable": map[string]any{"cpu": "1", "memory": "1Gi"}, "conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -84,20 +73,9 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 					http.NotFound(w, r)
 					return
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app), "annotations": map[string]any{runtimepkg.FugueAnnotationReleaseKey: releaseKey}},
-					"spec": map[string]any{
-						"replicas": 1,
-						"template": map[string]any{"spec": map[string]any{"nodeName": "", "nodeSelector": pinnedSelector, "tolerations": base.Tolerations, "containers": []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}}}},
-					},
-					"status": map[string]any{"replicas": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1},
-				})
+				_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app), "annotations": map[string]any{runtimepkg.FugueAnnotationReleaseKey: releaseKey}}, "spec": map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"nodeName": "", "nodeSelector": pinnedSelector, "tolerations": base.Tolerations, "containers": []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}}}}}, "status": map[string]any{"replicas": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1}})
 			case "/api/v1/nodes/node-a":
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"metadata": map[string]any{"name": "node-a", "labels": pinnedSelector},
-					"spec":     map[string]any{"unschedulable": nodeUnschedulable},
-					"status":   map[string]any{"allocatable": map[string]any{"cpu": "2", "memory": "4Gi"}, "conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}},
-				})
+				_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "node-a", "labels": pinnedSelector}, "spec": map[string]any{"unschedulable": nodeUnschedulable}, "status": map[string]any{"allocatable": map[string]any{"cpu": "2", "memory": "4Gi"}, "conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}}})
 			case "/api/v1/pods":
 				podsCalls++
 				_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{}})
@@ -173,17 +151,9 @@ func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 						http.NotFound(w, r)
 						return
 					}
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app), "annotations": map[string]any{runtimepkg.FugueAnnotationReleaseKey: tc.releaseKey}},
-						"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"nodeSelector": pinnedSelector, "containers": []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}}}}},
-						"status":   map[string]any{"replicas": 1, "readyReplicas": tc.readyReplicas, "availableReplicas": tc.readyReplicas, "updatedReplicas": 1},
-					})
+					_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app), "annotations": map[string]any{runtimepkg.FugueAnnotationReleaseKey: tc.releaseKey}}, "spec": map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"nodeSelector": pinnedSelector, "containers": []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}}}}}, "status": map[string]any{"replicas": 1, "readyReplicas": tc.readyReplicas, "availableReplicas": tc.readyReplicas, "updatedReplicas": 1}})
 				case "/api/v1/nodes/node-a":
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"metadata": map[string]any{"name": "node-a", "labels": pinnedSelector},
-						"spec":     map[string]any{"unschedulable": tc.nodeUnschedulable},
-						"status":   map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": tc.nodeReady}, {"type": "DiskPressure", "status": "False"}}},
-					})
+					_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "node-a", "labels": pinnedSelector}, "spec": map[string]any{"unschedulable": tc.nodeUnschedulable}, "status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": tc.nodeReady}, {"type": "DiskPressure", "status": "False"}}}})
 				case "/api/v1/pods":
 					podsCalls++
 					http.Error(w, "should not list pods in fast path", http.StatusInternalServerError)

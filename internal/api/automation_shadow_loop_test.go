@@ -68,8 +68,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		queryCount++
 		testkit.Requiref(t, appID == fixture.app.ID, "query app=%q, want %q", appID, fixture.app.ID)
 		testkit.Requiref(t, reflect.DeepEqual(statusCodes, []int{503, 504}), "query status codes=%v", statusCodes)
-		testkit.Requiref(t, !(endedAt.Sub(startedAt) != 2*time.Minute ||
-			endedAt.After(now.Add(-automationShadowLoopSettleDelay))), "query window start=%s end=%s now=%s", startedAt, endedAt, now)
+		testkit.Requiref(t, !(endedAt.Sub(startedAt) != 2*time.Minute || endedAt.After(now.Add(-automationShadowLoopSettleDelay))), "query window start=%s end=%s now=%s", startedAt, endedAt, now)
 		return []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2, FailureDomain: "edge:edge-us"}, {StatusCode: 504, Count: 1, FailureDomain: "edge:edge-us"}}, "edge", nil
 	}
 	operationsBefore, err := fixture.store.ListOperations(fixture.app.TenantID, false)
@@ -77,15 +76,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 	cursor := automationShadowLoopCursor{}
 	first, _, err := fixture.server.runAutomationShadowLoopOnce(context.Background(), now, cursor)
 	mustNoErr(t, err)
-	testkit.Requiref(t, !(first.PoliciesScanned != 1 ||
-		first.ShadowPolicies != 1 ||
-		first.Evaluations != 1 ||
-		first.Matches != 1 ||
-		first.IntentsCreated != 1 ||
-		first.IntentsReused != 0 ||
-		first.DispatchesCreated != 1 ||
-		first.DispatchesReused != 0 ||
-		first.Errors != 0), "unexpected first run summary: %+v", first)
+	testkit.Requiref(t, !(first.PoliciesScanned != 1 || first.ShadowPolicies != 1 || first.Evaluations != 1 || first.Matches != 1 || first.IntentsCreated != 1 || first.IntentsReused != 0 || first.DispatchesCreated != 1 || first.DispatchesReused != 0 || first.Errors != 0), "unexpected first run summary: %+v", first)
 	repeated, _, err := fixture.server.runAutomationShadowLoopOnce(context.Background(), now, cursor)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(repeated.Evaluations != 0 || queryCount != 1), "same leader reprocessed a completed window: summary=%+v queries=%d", repeated, queryCount)
@@ -98,22 +89,11 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		t.Fatalf("stale leader replaced the committed automation cursor: %v", err)
 	}
 	failover, _ := testkit.Must2(fixture.server.runAutomationShadowLoopOnce(context.Background(), now, automationShadowLoopCursor{}))(t)
-	testkit.Requiref(t, !(failover.Evaluations != 1 ||
-		failover.Matches != 1 ||
-		failover.IntentsCreated != 0 ||
-		failover.IntentsReused != 1 ||
-		failover.DispatchesCreated != 0 ||
-		failover.DispatchesReused != 1 ||
-		queryCount != 2), "leader replay was not idempotent: summary=%+v queries=%d", failover, queryCount)
+	testkit.Requiref(t, !(failover.Evaluations != 1 || failover.Matches != 1 || failover.IntentsCreated != 0 || failover.IntentsReused != 1 || failover.DispatchesCreated != 0 || failover.DispatchesReused != 1 || queryCount != 2), "leader replay was not idempotent: summary=%+v queries=%d", failover, queryCount)
 	intents := testkit.Must(fixture.server.store.ListAutomationActionIntents(automationIntentFilterForTest(policy, fixture.app)))(t)
 	testkit.Requiref(t, len(intents) == 1, "control loop intent count=%d, want 1", len(intents))
 	intent := intents[0]
-	testkit.Requiref(t, !(intent.Source != model.AutomationIntentSourceControlLoop ||
-		!intent.Evidence.Trusted ||
-		intent.Mode != model.GatePolicyModeShadow ||
-		intent.Status != model.AutomationIntentStatusObserved ||
-		intent.ProductionMutationAllowed ||
-		intent.Decision.ProductionMutationAllowed), "control loop crossed observe-only boundary: %+v", intent)
+	testkit.Requiref(t, !(intent.Source != model.AutomationIntentSourceControlLoop || !intent.Evidence.Trusted || intent.Mode != model.GatePolicyModeShadow || intent.Status != model.AutomationIntentStatusObserved || intent.ProductionMutationAllowed || intent.Decision.ProductionMutationAllowed), "control loop crossed observe-only boundary: %+v", intent)
 	testkit.Requiref(t, intent.Decision.EvaluatedAt.Nanosecond()%1_000 == 0, "control-loop decision timestamp is not PostgreSQL-canonical: %s", intent.Decision.EvaluatedAt)
 	events := testkit.Must(fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100))(t)
 	controlLoopAudits := 0
@@ -124,33 +104,17 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 			continue
 		}
 		controlLoopAudits++
-		testkit.Requiref(t, !(event.ActorType != model.ActorTypeSystem ||
-			event.ActorID != automationShadowLoopActorID ||
-			event.Metadata["intent_id"] != intent.ID ||
-			event.Metadata["production_mutation_allowed"] != "false" ||
-			event.Metadata["observation_layer"] != "edge"), "incomplete control-loop audit: %+v", event)
+		testkit.Requiref(t, !(event.ActorType != model.ActorTypeSystem || event.ActorID != automationShadowLoopActorID || event.Metadata["intent_id"] != intent.ID || event.Metadata["production_mutation_allowed"] != "false" || event.Metadata["observation_layer"] != "edge"), "incomplete control-loop audit: %+v", event)
 	}
 	testkit.Requiref(t, controlLoopAudits == 1, "control-loop audit count=%d, want 1", controlLoopAudits)
 	dispatch := testkit.Must(fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID))(t)
-	testkit.Requiref(t, !(dispatch.Status != model.AutomationActionDispatchStatusHeld ||
-		dispatch.FencingToken != 1 ||
-		dispatch.SafetyDecision.ProductionMutationAllowed ||
-		dispatch.SafetyDecision.EffectiveMode == model.GatePolicyModeEnforced), "shadow action dispatch crossed safety boundary: %+v", dispatch)
+	testkit.Requiref(t, !(dispatch.Status != model.AutomationActionDispatchStatusHeld || dispatch.FencingToken != 1 || dispatch.SafetyDecision.ProductionMutationAllowed || dispatch.SafetyDecision.EffectiveMode == model.GatePolicyModeEnforced), "shadow action dispatch crossed safety boundary: %+v", dispatch)
 	operationsAfter := testkit.Must(fixture.store.ListOperations(fixture.app.TenantID, false))(t)
 	testkit.Requiref(t, len(operationsAfter) == len(operationsBefore), "shadow loop created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
 	fixture.server.recordAutomationShadowLoopRun(now, 25*time.Millisecond, first, nil)
 	var metrics bytes.Buffer
 	fixture.server.writeAutomationShadowLoopMetrics(&metrics)
-	for _, expected := range []string{
-		"fugue_automation_shadow_loop_enabled 1.000000",
-		"fugue_automation_shadow_loop_active 1.000000",
-		"fugue_automation_shadow_loop_runs_total 1.000000",
-		"fugue_automation_shadow_loop_evaluations_total 1.000000",
-		"fugue_automation_shadow_loop_matches_total 1.000000",
-		"fugue_automation_shadow_loop_intents_created_total 1.000000",
-		"fugue_automation_shadow_loop_dispatches_created_total 1.000000",
-		"fugue_automation_shadow_loop_dispatches_reused_total 0.000000",
-	} {
+	for _, expected := range []string{"fugue_automation_shadow_loop_enabled 1.000000", "fugue_automation_shadow_loop_active 1.000000", "fugue_automation_shadow_loop_runs_total 1.000000", "fugue_automation_shadow_loop_evaluations_total 1.000000", "fugue_automation_shadow_loop_matches_total 1.000000", "fugue_automation_shadow_loop_intents_created_total 1.000000", "fugue_automation_shadow_loop_dispatches_created_total 1.000000", "fugue_automation_shadow_loop_dispatches_reused_total 0.000000"} {
 		testkit.Requiref(t, strings.Contains(metrics.String(), expected), "metrics missing %q:\n%s", expected, metrics.String())
 	}
 }
@@ -180,9 +144,7 @@ func TestAutomationShadowLoopContinuesAfterPolicyQueryError(t *testing.T) {
 	}
 	summary, _, err := fixture.server.runAutomationShadowLoopOnce(context.Background(), time.Now().UTC(), automationShadowLoopCursor{})
 	testkit.Requiref(t, !(err == nil || summary.Errors != 1), "expected one isolated query error, summary=%+v err=%v", summary, err)
-	testkit.Requiref(t, !(summary.Evaluations != 1 ||
-		summary.Matches != 1 ||
-		summary.IntentsCreated != 1), "healthy policy was blocked by another policy error: %+v", summary)
+	testkit.Requiref(t, !(summary.Evaluations != 1 || summary.Matches != 1 || summary.IntentsCreated != 1), "healthy policy was blocked by another policy error: %+v", summary)
 }
 
 var errorsForAutomationShadowLoopTest = fmt.Errorf("synthetic analytics failure")
@@ -200,15 +162,7 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 	mustStatus(t, response, http.StatusCreated)
 	app := testkit.Must(fixture.store.GetApp(fixture.app.ID))(t)
 	app.Spec.Replicas = 0
-	disableOperation := testkit.Must(fixture.server.store.CreateOperation(model.Operation{
-		TenantID:        app.TenantID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "automation-shadow-loop-test",
-		AppID:           app.ID,
-		DesiredSpec:     &app.Spec,
-		ExecutionMode:   model.ExecutionModeManaged,
-	}))(t)
+	disableOperation := testkit.Must(fixture.server.store.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "automation-shadow-loop-test", AppID: app.ID, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged}))(t)
 	testkit.NoErr(t, testkit.Err(fixture.server.store.CompleteManagedOperationWithResult(disableOperation.ID, "", "disabled", &app.Spec, nil)))
 	queryCount := 0
 	fixture.server.automationRequestOutcomeQuery = func(
@@ -223,10 +177,7 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 	}
 	cursor := automationShadowLoopCursor{}
 	summary, _ := testkit.Must2(fixture.server.runAutomationShadowLoopOnce(context.Background(), time.Date(2026, 7, 29, 3, 20, 7, 0, time.UTC), cursor))(t)
-	testkit.Requiref(t, !(summary.IneligiblePolicies != 1 ||
-		summary.Evaluations != 0 ||
-		queryCount != 0 ||
-		len(cursor) != 2), "ineligible app did not fail closed: summary=%+v queries=%d cursor=%v", summary, queryCount, cursor)
+	testkit.Requiref(t, !(summary.IneligiblePolicies != 1 || summary.Evaluations != 0 || queryCount != 0 || len(cursor) != 2), "ineligible app did not fail closed: summary=%+v queries=%d cursor=%v", summary, queryCount, cursor)
 }
 
 func automationIntentFilterForTest(

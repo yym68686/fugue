@@ -21,9 +21,7 @@ func TestAppendAndReadAll(t *testing.T) {
 	testkit.NoErrf(t, err, "read wal: %v", err)
 	testkit.Requiref(t, len(records) == 1, "expected 1 record, got %d", len(records))
 	testkit.Requiref(t, !(records[0].EvidenceHash == "" || records[0].EvidenceHash != EvidenceHash(records[0].Evidence)), "expected stable evidence hash, got %+v", records[0])
-	if records[0].ExpiresAt == nil || !records[0].ExpiresAt.Equal(expires) {
-		t.Fatalf("expected expires_at, got %+v", records[0].ExpiresAt)
-	}
+	testkit.Requiref(t, !(records[0].ExpiresAt == nil || !records[0].ExpiresAt.Equal(expires)), "expected expires_at, got %+v", records[0].ExpiresAt)
 }
 
 func TestReadAllRejectsEvidenceHashMismatch(t *testing.T) {

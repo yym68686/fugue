@@ -38,9 +38,7 @@ func TestPhysicalCheckpointScanRequiresTwoContiguousExactPasses(t *testing.T) {
 		req := p.Plan.Probes[i]
 		proof := routeprobe.Proof{Version: "serving", Digest: req.RouteDigest, State: req.State, EdgeID: req.EdgeID, GroupID: req.EdgeGroupID,
 			CheckedAt: start.Add(time.Second), ValidUntil: start.Add(100 * time.Second),
-			TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash,
-				RouteArtifactID: routeID, PolicyDigest: p.Lineage.PolicyDigest, IntentDigest: p.Lineage.IntentDigest,
-				InputSnapshotDigest: p.Lineage.InputSnapshotDigest, ReleaseID: candidate.Release.ID, ReleaseChannel: candidate.Release.ReleaseChannel, FencingToken: candidate.Release.FencingToken, ScopeKey: "global"}}
+			TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, RouteArtifactID: routeID, PolicyDigest: p.Lineage.PolicyDigest, IntentDigest: p.Lineage.IntentDigest, InputSnapshotDigest: p.Lineage.InputSnapshotDigest, ReleaseID: candidate.Release.ID, ReleaseChannel: candidate.Release.ReleaseChannel, FencingToken: candidate.Release.FencingToken, ScopeKey: "global"}}
 		f := evaluateDNSReadinessFact(req, p.Policy.DNSReadiness, proof, nil, start.Add(2*time.Second))
 		f.ObservationID = observation
 		return f
@@ -60,11 +58,7 @@ func TestPhysicalCheckpointScanRequiresTwoContiguousExactPasses(t *testing.T) {
 	testkit.Require(t, reflect.DeepEqual(rawB[0], missing(firstFact.ProbeID)), "rewrote scheduler output")
 	changed := a
 	changed.FencingToken++
-	for _, rejected := range []map[string]dnsReadinessFact{
-		scan.prior(changed, parent, routeID, base, p, second), scan.prior(a, parent, routeID+"x", base, p, second),
-		scan.prior(a, parent, routeID, base.Add(time.Second), p, second), scan.prior(a, parent, routeID, base, p, epoch.Add(3*time.Minute)),
-		(*dnsCheckpointScan)(nil).prior(a, parent, routeID, base, p, second),
-	} {
+	for _, rejected := range []map[string]dnsReadinessFact{scan.prior(changed, parent, routeID, base, p, second), scan.prior(a, parent, routeID+"x", base, p, second), scan.prior(a, parent, routeID, base.Add(time.Second), p, second), scan.prior(a, parent, routeID, base, p, epoch.Add(3*time.Minute)), (*dnsCheckpointScan)(nil).prior(a, parent, routeID, base, p, second)} {
 		testkit.Require(t, len(rejected) == 0, "crossed a fence, restart, or expired deadline")
 	}
 	for _, reason := range []string{"probe_unavailable", "probe_failed", "route_digest_mismatch", "retained_valid_proof"} {

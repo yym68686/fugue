@@ -32,9 +32,7 @@ func mustCreateAPIKey(t testing.TB, s *store.Store, tenantID, name string, scope
 
 func mustStatus(t testing.TB, recorder *httptest.ResponseRecorder, want int) {
 	t.Helper()
-	if recorder.Code != want {
-		t.Fatalf("expected status %d, got %d body=%s", want, recorder.Code, recorder.Body.String())
-	}
+	testkit.Requiref(t, recorder.Code == want, "expected status %d, got %d body=%s", want, recorder.Code, recorder.Body.String())
 }
 
 func mustJSONRequest(t *testing.T, server *Server, method, target, apiKey string, body any, wantStatus int) *httptest.ResponseRecorder {

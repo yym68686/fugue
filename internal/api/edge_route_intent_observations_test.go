@@ -30,11 +30,7 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 	proof.evidence.DeploymentObservedGeneration = 8
 	proof.evidence.InvariantViolations = []string{"deployment_generation_unobserved"}
 	now := time.Now().UTC()
-	server.managedAppStatusCache.SetList(managedAppStatusListData{
-		Items:    map[string]runtime.ManagedAppObject{app.ID: managed},
-		Evidence: map[string]managedAppRuntimeEvidence{app.ID: proof.evidence},
-		OK:       true, ClusterID: "cluster-test", RefreshedAt: now, ExpiresAt: now.Add(time.Hour),
-	})
+	server.managedAppStatusCache.SetList(managedAppStatusListData{Items: map[string]runtime.ManagedAppObject{app.ID: managed}, Evidence: map[string]managedAppRuntimeEvidence{app.ID: proof.evidence}, OK: true, ClusterID: "cluster-test", RefreshedAt: now, ExpiresAt: now.Add(time.Hour)})
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/route-intents", nil)
 	server.log = nil
 	before := testkit.Must(server.deriveEdgeRouteIntentSnapshot(req, state))(t)
@@ -68,9 +64,7 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 	testkit.Requiref(t, !(material.DeploymentKubernetesGeneration != 9 || material.DeploymentObservedGeneration != 8 || material.DeploymentReadyReplicas != 1 || material.EndpointReady == nil || !*material.EndpointReady || !material.ObservationFresh), "generation/serving evidence was lost: %+v", material)
 	logs.Reset()
 	testkit.NoErr(t, testkit.Err(server.deriveEdgeRouteIntentSnapshot(req, state)))
-	if len(observations()) != 0 {
-		t.Fatalf("unchanged polling duplicated evidence: %s", logs.String())
-	}
+	testkit.Requiref(t, len(observations()) == 0, "unchanged polling duplicated evidence: %s", logs.String())
 }
 
 func TestEdgeRouteIntentObservationEmitsFactChangesButNotRefreshChurn(t *testing.T) {

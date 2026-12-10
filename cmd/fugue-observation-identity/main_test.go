@@ -18,9 +18,7 @@ func TestStandbyTLSLeafCannotAuthorizeEnrollment(t *testing.T) {
 	testkit.NoErr(t, err)
 	leaf, err := x509.ParseCertificate(first.Certificate[0])
 	testkit.NoErr(t, err)
-	testkit.Require(t, !(leaf.IsCA || leaf.KeyUsage != x509.KeyUsageDigitalSignature ||
-		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth ||
-		first.PrivateKey == second.PrivateKey || leaf.Equal(mustParseLeaf(t, second.Certificate[0]))), "standby must use an ephemeral server-only certificate")
+	testkit.Require(t, !(leaf.IsCA || leaf.KeyUsage != x509.KeyUsageDigitalSignature || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth || first.PrivateKey == second.PrivateKey || leaf.Equal(mustParseLeaf(t, second.Certificate[0]))), "standby must use an ephemeral server-only certificate")
 	err = run(t.Context(), []string{"issuer", "--listen=127.0.0.1:0", "--deny-all", "--signing-key=/signing.key"}, log.New(io.Discard, "", 0))
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "cannot load credentials or bindings")), "standby accepted a signing-key path: %v", err)
 }
@@ -39,11 +37,7 @@ func TestBindingsRequireOneStrictDeclaration(t *testing.T) {
 	valid := prefix + "[" + entry + "]}"
 	got, err := parseBindings([]byte(valid))
 	testkit.Require(t, !(err != nil || len(got) != 1 || got[0].ServiceAccountUID != "identity" || got[0].Role != "worker"), "strict declaration failed")
-	for _, invalid := range []string{
-		prefix + "[]}", valid + "{}",
-		strings.Replace(valid, `"bindings":`, `"bindings":[],"bindings":`, 1),
-		strings.Replace(valid, `"namespace":`, `"unknown":`, 1),
-	} {
+	for _, invalid := range []string{prefix + "[]}", valid + "{}", strings.Replace(valid, `"bindings":`, `"bindings":[],"bindings":`, 1), strings.Replace(valid, `"namespace":`, `"unknown":`, 1)} {
 		testkit.WantErr(t, testkit.Err(parseBindings([]byte(invalid))), "malformed declaration admitted")
 	}
 }

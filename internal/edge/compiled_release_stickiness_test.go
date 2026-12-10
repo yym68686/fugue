@@ -29,12 +29,9 @@ func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {
 	candidate := stable
 	candidate.ID, candidate.UpstreamURL, candidate.ResolvedImageRef = "candidate", candidateOrigin.URL, "image-candidate"
 	request := platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "intent", Routes: []platformconfig.RouteIntent{{Hostname: "sticky.example.test", PathPrefix: "/api", AppID: "app", TenantID: "tenant", RuntimeID: "runtime", UpstreamURL: stable.UpstreamURL, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, ServicePort: 8080, Enabled: true}}},
-		Policy: platformconfig.PolicySnapshot{Generation: "policy", MaxStaleSeconds: 120, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "policy-app", AppID: "app", TenantID: "tenant", Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 80, CandidateWeight: 20, StickyCookie: "Fugue-Release-Stickiness"}}},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, Releases: []platformconfig.ReleaseObservation{
-			{ID: stable.ID, AppID: stable.AppID, TenantID: stable.TenantID, RuntimeID: stable.RuntimeID, UpstreamURL: stable.UpstreamURL, DeploymentGeneration: stable.ResolvedImageRef, ObservedAt: now, Status: model.EdgeRouteStatusActive},
-			{ID: candidate.ID, AppID: candidate.AppID, TenantID: candidate.TenantID, RuntimeID: candidate.RuntimeID, UpstreamURL: candidate.UpstreamURL, DeploymentGeneration: candidate.ResolvedImageRef, ObservedAt: now, Status: model.EdgeRouteStatusActive},
-		}},
+		Intent:          platformconfig.PlatformIntent{Generation: "intent", Routes: []platformconfig.RouteIntent{{Hostname: "sticky.example.test", PathPrefix: "/api", AppID: "app", TenantID: "tenant", RuntimeID: "runtime", UpstreamURL: stable.UpstreamURL, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, ServicePort: 8080, Enabled: true}}},
+		Policy:          platformconfig.PolicySnapshot{Generation: "policy", MaxStaleSeconds: 120, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "policy-app", AppID: "app", TenantID: "tenant", Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 80, CandidateWeight: 20, StickyCookie: "Fugue-Release-Stickiness"}}},
+		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, Releases: []platformconfig.ReleaseObservation{{ID: stable.ID, AppID: stable.AppID, TenantID: stable.TenantID, RuntimeID: stable.RuntimeID, UpstreamURL: stable.UpstreamURL, DeploymentGeneration: stable.ResolvedImageRef, ObservedAt: now, Status: model.EdgeRouteStatusActive}, {ID: candidate.ID, AppID: candidate.AppID, TenantID: candidate.TenantID, RuntimeID: candidate.RuntimeID, UpstreamURL: candidate.UpstreamURL, DeploymentGeneration: candidate.ResolvedImageRef, ObservedAt: now, Status: model.EdgeRouteStatusActive}}},
 	}
 	compiled, err := platformconfig.Compile(request)
 	mustNoErr(t, err)

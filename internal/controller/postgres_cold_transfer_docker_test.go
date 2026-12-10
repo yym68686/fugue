@@ -63,9 +63,7 @@ func TestColdTransferNumericOwnershipAcrossImages(t *testing.T) {
 	detail := coldMetadataMismatchDetail(before.MetadataEntries, old.MetadataEntries)
 	testkit.Require(t, !(!strings.Contains(detail, "gid=26") || !strings.Contains(detail, "gid=32")), "wrong ownership witness", detail)
 	fixed := transfer(coldTarCommand)
-	if fixed.FileDigest != before.FileDigest || fixed.ControlDigest != before.ControlDigest {
-		t.Fatal("numeric-owner transfer changed files/ownership", coldMetadataMismatchDetail(before.MetadataEntries, fixed.MetadataEntries))
-	}
+	testkit.Require(t, !(fixed.FileDigest != before.FileDigest || fixed.ControlDigest != before.ControlDigest), "numeric-owner transfer changed files/ownership", coldMetadataMismatchDetail(before.MetadataEntries, fixed.MetadataEntries))
 	testkit.Require(t, probe(source).FileDigest == before.FileDigest, "source modified")
 	t.Log("old command changed GID 26 to 32; production numeric-owner command preserves full file manifest and source")
 }

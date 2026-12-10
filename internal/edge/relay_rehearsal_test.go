@@ -96,10 +96,7 @@ func rehearsalWrite(t *testing.T, dir, name string, data []byte) {
 }
 
 func rehearsalRoute() model.EdgeRouteBinding {
-	r := model.EdgeRouteBinding{Hostname: rehearsalHost, PathPrefix: "/", RouteKind: model.EdgeRouteKindCustomDomain,
-		TenantID: "tenant-test", AppID: "app-test", EdgeGroupID: "rehearsal", RoutePolicy: model.EdgeRoutePolicyEnabled,
-		Status: model.EdgeRouteStatusActive, UpstreamURL: "http://" + rehearsalOriginDial, Streaming: true,
-		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}
+	r := model.EdgeRouteBinding{Hostname: rehearsalHost, PathPrefix: "/", RouteKind: model.EdgeRouteKindCustomDomain, TenantID: "tenant-test", AppID: "app-test", EdgeGroupID: "rehearsal", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://" + rehearsalOriginDial, Streaming: true, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}
 	r.Upstreams = []model.EdgeRouteUpstream{{Role: "stable", Weight: 100, ReleaseID: "release-test", UpstreamURL: r.UpstreamURL, UpstreamKind: r.UpstreamKind, UpstreamScope: r.UpstreamScope}}
 	return r
 }
@@ -110,9 +107,7 @@ func rehearsalPolicy(t *testing.T, dir, mode string, generation uint64) []byte {
 	digest := relayRouteDigest(route)
 	p := relayroute.Policy{Schema: relayroute.Schema, Generation: generation, Mode: mode, MaxConcurrent: 1, NotBefore: now.Add(-time.Second), Expires: now.Add(3 * time.Minute), Endpoints: []relayroute.Endpoint{rehearsalIngress, rehearsalEgress}}
 	if mode != "off" {
-		p.Bindings = []relayroute.Binding{{ID: "single-hop", Host: rehearsalHost, Path: rehearsalPath,
-			Source: rehearsalIngress.Edge, Peer: rehearsalEgress.Edge, Tenant: route.TenantID, App: route.AppID,
-			Origin: route.UpstreamURL, Release: route.Upstreams[0].ReleaseID, SourceDigest: digest, PeerDigest: digest, MaxBodyBytes: 1024}}
+		p.Bindings = []relayroute.Binding{{ID: "single-hop", Host: rehearsalHost, Path: rehearsalPath, Source: rehearsalIngress.Edge, Peer: rehearsalEgress.Edge, Tenant: route.TenantID, App: route.AppID, Origin: route.UpstreamURL, Release: route.Upstreams[0].ReleaseID, SourceDigest: digest, PeerDigest: digest, MaxBodyBytes: 1024}}
 	}
 	if mode == "active" {
 		p.RelayPercent = 25
@@ -130,12 +125,7 @@ func rehearsalPolicy(t *testing.T, dir, mode string, generation uint64) []byte {
 func rehearsalWorker(t *testing.T, dir string, endpoint relayroute.Endpoint) *edgeOriginRelay {
 	t.Helper()
 	subdir := filepath.Join(dir, endpoint.Edge)
-	for k, v := range map[string]string{
-		"LISTEN_ADDR": endpoint.Address, "POLICY_FILE": filepath.Join(dir, "policy"),
-		"STATE_FILE": filepath.Join(subdir, "fence"), "POLICY_VERIFY_KEY_FILE": filepath.Join(dir, "verify"),
-		"TLS_CERT_FILE": filepath.Join(subdir, "leaf.pem"), "TLS_KEY_FILE": filepath.Join(subdir, "key.pem"),
-		"CA_FILE": filepath.Join(dir, "ca.pem"),
-	} {
+	for k, v := range map[string]string{"LISTEN_ADDR": endpoint.Address, "POLICY_FILE": filepath.Join(dir, "policy"), "STATE_FILE": filepath.Join(subdir, "fence"), "POLICY_VERIFY_KEY_FILE": filepath.Join(dir, "verify"), "TLS_CERT_FILE": filepath.Join(subdir, "leaf.pem"), "TLS_KEY_FILE": filepath.Join(subdir, "key.pem"), "CA_FILE": filepath.Join(dir, "ca.pem")} {
 		t.Setenv("FUGUE_EDGE_ORIGIN_RELAY_"+k, v)
 	}
 	route := rehearsalRoute()
@@ -236,9 +226,7 @@ func rehearsalIngressExercise(t *testing.T, dir string, e *edgeOriginRelay) {
 	count := func(want int) {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join(dir, "executions"))
-		if err != nil || bytes.Count(raw, []byte("\n")) != want {
-			t.Fatalf("origin executed %d times, want %d (read error %v)", bytes.Count(raw, []byte("\n")), want, err)
-		}
+		testkit.Requiref(t, !(err != nil || bytes.Count(raw, []byte("\n")) != want), "origin executed %d times, want %d (read error %v)", bytes.Count(raw, []byte("\n")), want, err)
 	}
 	selectPath := func(query string) (*httptest.ResponseRecorder, edgeProxyObservation, bool) {
 		t.Helper()

@@ -22,10 +22,7 @@ func TestSchedulingDecisionTenantAPIExplainsRejectionWithoutPlatformDetails(t *t
 	state, server, key, app, op := setupOperationEvidenceAPITest(t)
 	server.auth = auth.New(state, "test-platform-bootstrap")
 	d := schedulingAPIFixtureDecision()
-	testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeSchedulingDecision, Confidence: model.OperationEvidenceConfidenceConfirmed, Severity: model.OperationEvidenceSeverityError, Summary: d.Summary(), Reason: "scheduling_rejected", Payload: map[string]any{
-		"scheduling_decision_id": "decision-fixture", "scheduling_decision_part": 1, "scheduling_decision_parts": 1, "scheduling_decision": d,
-		"scheduling_diagnostics": map[string]any{"node_name": "private-physical-node", "pv_name": "private-pv-identity", "required_selector": map[string]string{"private-label": "private-label-value"}, "node_affinity": "private-affinity-value"},
-	}})))
+	testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeSchedulingDecision, Confidence: model.OperationEvidenceConfidenceConfirmed, Severity: model.OperationEvidenceSeverityError, Summary: d.Summary(), Reason: "scheduling_rejected", Payload: map[string]any{"scheduling_decision_id": "decision-fixture", "scheduling_decision_part": 1, "scheduling_decision_parts": 1, "scheduling_decision": d, "scheduling_diagnostics": map[string]any{"node_name": "private-physical-node", "pv_name": "private-pv-identity", "required_selector": map[string]string{"private-label": "private-label-value"}, "node_affinity": "private-affinity-value"}}})))
 	testkit.NoErr(t, testkit.Err(state.FailOperation(op.ID, "no eligible storage attachment node matches runtime/capacity constraints: "+d.Summary())))
 	for _, suffix := range []string{"", "/diagnosis", "/evidence?include_payload=true", "/timeline?include_payload=true", "/debug-bundle"} {
 		rec := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+suffix, key, nil, http.StatusOK)
@@ -39,9 +36,7 @@ func TestSchedulingDecisionTenantAPIExplainsRejectionWithoutPlatformDetails(t *t
 				Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 			}
 			mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &out))
-			if out.Diagnosis.Confidence != "confirmed" || out.Diagnosis.ConfirmedCause == nil || out.Diagnosis.SchedulingDecision == nil || len(out.Diagnosis.MissingEvidence) != 0 {
-				t.Fatalf("incorrect diagnosis: %+v", out.Diagnosis)
-			}
+			testkit.Requiref(t, !(out.Diagnosis.Confidence != "confirmed" || out.Diagnosis.ConfirmedCause == nil || out.Diagnosis.SchedulingDecision == nil || len(out.Diagnosis.MissingEvidence) != 0), "incorrect diagnosis: %+v", out.Diagnosis)
 			testkit.Requiref(t, !(strings.Contains(body, "previous_container_logs") || strings.Contains(body, "inspect application logs")), "pre-Pod rejection misdiagnosed as application failure: %s", body)
 		}
 	}

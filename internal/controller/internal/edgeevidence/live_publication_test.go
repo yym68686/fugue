@@ -66,13 +66,7 @@ func TestSafeRolloutLiveProofCanLeadHealthyInventory(t *testing.T) {
 
 func TestSafeRolloutPublicationOrderRejectsMalformedVersions(t *testing.T) {
 	base := rolloutPublication("a", 42, 3)
-	for _, version := range []string{
-		rolloutPublication("b", 41, 3), rolloutPublication("b", 42, 3), rolloutPublication("b", 43, 2), rolloutPublication("b", 43, 4),
-		rolloutPublication("G", 43, 3), rolloutPublication("b", 43, 3) + ".extra", "legacy.p43.r3",
-		"edgegroupbundle_" + strings.Repeat("b", 64) + ".p043.r3",
-		"edgegroupbundle_" + strings.Repeat("b", 64) + ".p43.r03",
-		"edgegroupbundle_" + strings.Repeat("b", 64) + ".p18446744073709551616.r3",
-	} {
+	for _, version := range []string{rolloutPublication("b", 41, 3), rolloutPublication("b", 42, 3), rolloutPublication("b", 43, 2), rolloutPublication("b", 43, 4), rolloutPublication("G", 43, 3), rolloutPublication("b", 43, 3) + ".extra", "legacy.p43.r3", "edgegroupbundle_" + strings.Repeat("b", 64) + ".p043.r3", "edgegroupbundle_" + strings.Repeat("b", 64) + ".p43.r03", "edgegroupbundle_" + strings.Repeat("b", 64) + ".p18446744073709551616.r3"} {
 		testkit.Require(t, !safeRolloutProofPublicationAtLeast(version, base), "invalid ordering accepted", version)
 	}
 	testkit.Require(t, !(!safeRolloutProofPublicationAtLeast(base, base) || !safeRolloutProofPublicationAtLeast(rolloutPublication("b", 43, 3), base)), "valid ordering rejected")
@@ -112,9 +106,7 @@ func TestSafeRolloutWaitCoversPublicationAndHeartbeatConvergence(t *testing.T) {
 				wantElapsed = 6 * time.Minute
 			}
 			testkit.Requiref(t, now.Sub(start) == wantElapsed, "elapsed=%v want=%v", now.Sub(start), wantElapsed)
-			testkit.Requiref(t, !(got.Summary["wait_reason_counts"].(map[string]int)[node.ID+":app_traffic_proof_mismatch"] == 0 ||
-				got.Summary["inventory_applied_versions"].(map[string]string)[node.ID] != node.RouteBundleVersion ||
-				got.Summary["observed_proof_versions"].(map[string]string)[node.ID] != node.RouteBundleVersion), "missing bounded wait evidence: %+v", got.Summary)
+			testkit.Requiref(t, !(got.Summary["wait_reason_counts"].(map[string]int)[node.ID+":app_traffic_proof_mismatch"] == 0 || got.Summary["inventory_applied_versions"].(map[string]string)[node.ID] != node.RouteBundleVersion || got.Summary["observed_proof_versions"].(map[string]string)[node.ID] != node.RouteBundleVersion), "missing bounded wait evidence: %+v", got.Summary)
 		})
 	}
 }

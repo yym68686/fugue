@@ -120,9 +120,7 @@ func TestCaptureParticipantCloseDoesNotWaitBehindAdmissionIO(t *testing.T) {
 	}
 	close(db.admissionRelease)
 	admitted := <-result
-	if admitted.err != nil || admitted.finish == nil {
-		t.Fatal("already reserved attempt was canceled by close", admitted.err)
-	}
+	testkit.Require(t, !(admitted.err != nil || admitted.finish == nil), "already reserved attempt was canceled by close", admitted.err)
 	testkit.NoErr(t, admitted.finish(t.Context()))
 	testkit.NoErr(t, p.close(t.Context()))
 }

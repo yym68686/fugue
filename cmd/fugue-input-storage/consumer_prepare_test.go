@@ -18,9 +18,7 @@ import (
 )
 
 func consumerTestContract() store.ConsumerInputPreparationContract {
-	return store.ConsumerInputPreparationContract{Version: 1, Mode: "trusted", ExpectedSetID: "neutral-set", OperationKey: "neutral-consumer",
-		Heartbeat:                      &platformcontrol.PlatformConsumerHeartbeatEnvelope{ExpectedConsumerSetID: "neutral-set", DesiredGeneration: "neutral-generation"},
-		CompilerInputPreparationBudget: publicationTestContract().CompilerInputPreparationBudget}
+	return store.ConsumerInputPreparationContract{Version: 1, Mode: "trusted", ExpectedSetID: "neutral-set", OperationKey: "neutral-consumer", Heartbeat: &platformcontrol.PlatformConsumerHeartbeatEnvelope{ExpectedConsumerSetID: "neutral-set", DesiredGeneration: "neutral-generation"}, CompilerInputPreparationBudget: publicationTestContract().CompilerInputPreparationBudget}
 }
 
 func TestConsumerPreparationStrictRequestAndPurpose(t *testing.T) {
@@ -33,9 +31,7 @@ func TestConsumerPreparationStrictRequestAndPurpose(t *testing.T) {
 			t.Fatal("valid purpose rejected", mode, err)
 		}
 	}
-	for _, bad := range []string{string(raw) + `{}`, strings.TrimSuffix(string(raw), "}") + `,"guard":{}}`,
-		strings.Replace(string(raw), `"heartbeat":{`, `"heartbeat":{"allow_initial_lkg":true,`, 1),
-		strings.Replace(string(raw), `"sequence":0`, `"sequence":true`, 1), strings.Repeat(" ", (128<<10)+1) + string(raw)} {
+	for _, bad := range []string{string(raw) + `{}`, strings.TrimSuffix(string(raw), "}") + `,"guard":{}}`, strings.Replace(string(raw), `"heartbeat":{`, `"heartbeat":{"allow_initial_lkg":true,`, 1), strings.Replace(string(raw), `"sequence":0`, `"sequence":true`, 1), strings.Repeat(" ", (128<<10)+1) + string(raw)} {
 		testkit.WantErr(t, testkit.Err(decodeConsumerPreparationContract(strings.NewReader(bad))), "untyped, unknown authority or oversized request accepted")
 	}
 	for _, change := range []func(*store.ConsumerInputPreparationContract){
@@ -60,9 +56,7 @@ func TestConsumerPreparationPublicTicketPinnedKeyAndStrictDecode(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(private.Public().(ed25519.PublicKey))
 	c := consumerTestContract()
 	c.ExpectedPlanSHA256 = strings.Repeat("a", 64)
-	raw, _ := json.Marshal(map[string]any{"version": 1, "contract": c, "backend_hash": "sha256:" + strings.Repeat("b", 64), "closure_sha256": strings.Repeat("c", 64),
-		"epoch": 0, "horizon": 1, "issued_at": now, "expires_at": now.Add(10 * time.Minute), "inputs": []any{},
-		"tuples": []any{map[string]any{"table": "fugue_platform_expected_consumer_sets", "key": c.ExpectedSetID, "xmin": "1", "ctid": "(1,1)", "relation": 1, "filenode": 1}}, "signature": ""})
+	raw, _ := json.Marshal(map[string]any{"version": 1, "contract": c, "backend_hash": "sha256:" + strings.Repeat("b", 64), "closure_sha256": strings.Repeat("c", 64), "epoch": 0, "horizon": 1, "issued_at": now, "expires_at": now.Add(10 * time.Minute), "inputs": []any{}, "tuples": []any{map[string]any{"table": "fugue_platform_expected_consumer_sets", "key": c.ExpectedSetID, "xmin": "1", "ctid": "(1,1)", "relation": 1, "filenode": 1}}, "signature": ""})
 	var ticket store.ConsumerInputPreparationTicket
 	testkit.NoErr(t, json.Unmarshal(raw, &ticket))
 	raw, _ = json.Marshal(ticket)
@@ -70,8 +64,7 @@ func TestConsumerPreparationPublicTicketPinnedKeyAndStrictDecode(t *testing.T) {
 	plan := store.ConsumerInputPreparationPlan{Ticket: ticket, VerificationKey: key}
 	raw, _ = json.Marshal(plan)
 	testkit.NoErr(t, testkit.Err(decodeConsumerPreparationPlan(bytes.NewReader(raw), now)), "valid public plan")
-	for _, bad := range []string{string(raw) + `{}`, strings.TrimSuffix(string(raw), "}") + `,"private_key":"invented"}`,
-		strings.Replace(string(raw), `"epoch":0`, `"epoch":1`, 1), strings.Repeat(" ", (513<<10)+1) + string(raw)} {
+	for _, bad := range []string{string(raw) + `{}`, strings.TrimSuffix(string(raw), "}") + `,"private_key":"invented"}`, strings.Replace(string(raw), `"epoch":0`, `"epoch":1`, 1), strings.Repeat(" ", (513<<10)+1) + string(raw)} {
 		testkit.WantErr(t, testkit.Err(decodeConsumerPreparationPlan(strings.NewReader(bad), now)), "untrusted plan accepted")
 	}
 	testkit.WantErr(t, testkit.Err(decodeConsumerPreparationPlan(bytes.NewReader(raw), now.Add(10*time.Minute))), "expired ticket accepted")

@@ -21,13 +21,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  2,
-		RuntimeID: tenantSharedRuntimeID,
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 2, RuntimeID: tenantSharedRuntimeID, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}}))(t)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
@@ -36,47 +30,15 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/nodes":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{"metadata": map[string]any{"name": "node-a"}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
-					{"metadata": map[string]any{"name": "node-b"}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "node-a"}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}}, {"metadata": map[string]any{"name": "node-b"}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}}}})
 		case "/api/v1/persistentvolumes":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					persistentVolumeFixture(namespace, "demo-shared-data", "local.csi.openebs.io"),
-					persistentVolumeFixture(namespace, "demo-extra-data", "local.csi.openebs.io"),
-					persistentVolumeFixture(namespace, "demo-postgres-data", "local.csi.openebs.io"),
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{persistentVolumeFixture(namespace, "demo-shared-data", "local.csi.openebs.io"), persistentVolumeFixture(namespace, "demo-extra-data", "local.csi.openebs.io"), persistentVolumeFixture(namespace, "demo-postgres-data", "local.csi.openebs.io")}})
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": "demo-6c8f4f5d4f-a1", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}},
-						"spec":     map[string]any{"nodeName": "node-a"},
-						"status":   map[string]any{"phase": "Running"},
-					},
-					{
-						"metadata": map[string]any{"name": "demo-6c8f4f5d4f-b2", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}},
-						"spec":     map[string]any{"nodeName": "node-b"},
-						"status":   map[string]any{"phase": "Running"},
-					},
-					{
-						"metadata": map[string]any{
-							"name":      "demo-postgres-7f9d8c6d5d-p1",
-							"namespace": namespace,
-							"labels": map[string]string{
-								runtime.FugueLabelName:             service.Spec.Postgres.ServiceName,
-								runtime.FugueLabelManagedBy:        runtime.FugueLabelManagedByValue,
-								runtime.FugueLabelComponent:        "postgres",
-								runtime.FugueLabelBackingServiceID: service.ID,
-							},
-						},
-						"spec":   map[string]any{"nodeName": "node-b"},
-						"status": map[string]any{"phase": "Running"},
-					},
+					{"metadata": map[string]any{"name": "demo-6c8f4f5d4f-a1", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}}, "spec": map[string]any{"nodeName": "node-a"}, "status": map[string]any{"phase": "Running"}},
+					{"metadata": map[string]any{"name": "demo-6c8f4f5d4f-b2", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}}, "spec": map[string]any{"nodeName": "node-b"}, "status": map[string]any{"phase": "Running"}},
+					{"metadata": map[string]any{"name": "demo-postgres-7f9d8c6d5d-p1", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: service.Spec.Postgres.ServiceName, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelComponent: "postgres", runtime.FugueLabelBackingServiceID: service.ID}}, "spec": map[string]any{"nodeName": "node-b"}, "status": map[string]any{"phase": "Running"}},
 				},
 			})
 		case "/api/v1/nodes/node-a/proxy/stats/summary":
@@ -88,11 +50,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 						"cpu":               map[string]any{"usageNanoCores": 300_000_000},
 						"memory":            map[string]any{"workingSetBytes": 256 * 1024 * 1024},
 						"ephemeral-storage": map[string]any{"usedBytes": 1 * 1024 * 1024 * 1024},
-						"volume": []map[string]any{
-							{"name": "shared-data", "pvcRef": map[string]any{"name": "demo-shared-data", "namespace": namespace}, "usedBytes": 3 * 1024 * 1024 * 1024, "capacityBytes": 10 * 1024 * 1024 * 1024},
-							{"name": "extra-data", "pvcRef": map[string]any{"name": "demo-extra-data"}, "usedBytes": 1 * 1024 * 1024 * 1024, "capacityBytes": 2 * 1024 * 1024 * 1024},
-							{"name": "cache", "usedBytes": 8 * 1024 * 1024 * 1024, "capacityBytes": 10 * 1024 * 1024 * 1024},
-						},
+						"volume":            []map[string]any{{"name": "shared-data", "pvcRef": map[string]any{"name": "demo-shared-data", "namespace": namespace}, "usedBytes": 3 * 1024 * 1024 * 1024, "capacityBytes": 10 * 1024 * 1024 * 1024}, {"name": "extra-data", "pvcRef": map[string]any{"name": "demo-extra-data"}, "usedBytes": 1 * 1024 * 1024 * 1024, "capacityBytes": 2 * 1024 * 1024 * 1024}, {"name": "cache", "usedBytes": 8 * 1024 * 1024 * 1024, "capacityBytes": 10 * 1024 * 1024 * 1024}},
 					},
 				},
 			})
@@ -100,20 +58,8 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"node": map[string]any{"nodeName": "node-b"},
 				"pods": []map[string]any{
-					{
-						"podRef":            map[string]any{"name": "demo-6c8f4f5d4f-b2", "namespace": namespace},
-						"cpu":               map[string]any{"usageNanoCores": 450_000_000},
-						"memory":            map[string]any{"workingSetBytes": 384 * 1024 * 1024},
-						"ephemeral-storage": map[string]any{"usedBytes": 2 * 1024 * 1024 * 1024},
-						"volume":            []map[string]any{{"name": "shared-data", "pvcRef": map[string]any{"name": "demo-shared-data", "namespace": namespace}, "usedBytes": 4 * 1024 * 1024 * 1024, "capacityBytes": 10 * 1024 * 1024 * 1024}},
-					},
-					{
-						"podRef":            map[string]any{"name": "demo-postgres-7f9d8c6d5d-p1", "namespace": namespace},
-						"cpu":               map[string]any{"usageNanoCores": 200_000_000},
-						"memory":            map[string]any{"workingSetBytes": 128 * 1024 * 1024},
-						"ephemeral-storage": map[string]any{"usedBytes": 4 * 1024 * 1024 * 1024},
-						"volume":            []map[string]any{{"name": "database", "pvcRef": map[string]any{"name": "demo-postgres-data", "namespace": namespace}, "availableBytes": 7 * 1024 * 1024 * 1024, "capacityBytes": 20 * 1024 * 1024 * 1024}},
-					},
+					{"podRef": map[string]any{"name": "demo-6c8f4f5d4f-b2", "namespace": namespace}, "cpu": map[string]any{"usageNanoCores": 450_000_000}, "memory": map[string]any{"workingSetBytes": 384 * 1024 * 1024}, "ephemeral-storage": map[string]any{"usedBytes": 2 * 1024 * 1024 * 1024}, "volume": []map[string]any{{"name": "shared-data", "pvcRef": map[string]any{"name": "demo-shared-data", "namespace": namespace}, "usedBytes": 4 * 1024 * 1024 * 1024, "capacityBytes": 10 * 1024 * 1024 * 1024}}},
+					{"podRef": map[string]any{"name": "demo-postgres-7f9d8c6d5d-p1", "namespace": namespace}, "cpu": map[string]any{"usageNanoCores": 200_000_000}, "memory": map[string]any{"workingSetBytes": 128 * 1024 * 1024}, "ephemeral-storage": map[string]any{"usedBytes": 4 * 1024 * 1024 * 1024}, "volume": []map[string]any{{"name": "database", "pvcRef": map[string]any{"name": "demo-postgres-data", "namespace": namespace}, "availableBytes": 7 * 1024 * 1024 * 1024, "capacityBytes": 20 * 1024 * 1024 * 1024}}},
 				},
 			})
 		default:
@@ -132,9 +78,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 	mustDecodeJSON(t, recorder, &listAppsResponse)
 	testkit.Requiref(t, len(listAppsResponse.Apps) == 1, "expected one app, got %#v", listAppsResponse.Apps)
 	assertResourceUsageWithPersistentStorage(t, listAppsResponse.Apps[0].CurrentResourceUsage, 750, 640*1024*1024, 3*1024*1024*1024, 5*1024*1024*1024, 12*1024*1024*1024)
-	if len(listAppsResponse.Apps[0].BackingServices) != 1 {
-		t.Fatalf("expected one nested backing service, got %#v", listAppsResponse.Apps[0].BackingServices)
-	}
+	testkit.Requiref(t, len(listAppsResponse.Apps[0].BackingServices) == 1, "expected one nested backing service, got %#v", listAppsResponse.Apps[0].BackingServices)
 	assertResourceUsageWithPersistentStorage(t, listAppsResponse.Apps[0].BackingServices[0].CurrentResourceUsage, 200, 128*1024*1024, 4*1024*1024*1024, 13*1024*1024*1024, 20*1024*1024*1024)
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil, http.StatusOK)
 	var getAppResponse struct {
@@ -168,11 +112,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 }
 
 func persistentVolumeFixture(namespace, claimName, provisioner string) map[string]any {
-	return map[string]any{
-		"metadata": map[string]any{"name": "pv-" + claimName, "annotations": map[string]string{"pv.kubernetes.io/provisioned-by": provisioner}},
-		"spec":     map[string]any{"claimRef": map[string]string{"namespace": namespace, "name": claimName}},
-		"status":   map[string]string{"phase": "Bound"},
-	}
+	return map[string]any{"metadata": map[string]any{"name": "pv-" + claimName, "annotations": map[string]string{"pv.kubernetes.io/provisioned-by": provisioner}}, "spec": map[string]any{"claimRef": map[string]string{"namespace": namespace, "name": claimName}}, "status": map[string]string{"phase": "Bound"}}
 }
 
 func assertResourceUsageWithPersistentStorage(t *testing.T, usage *model.ResourceUsage, cpuMilliCores, memoryBytes, ephemeralStorageBytes, persistentStorageUsedBytes, persistentStorageCapacityBytes int64) {
@@ -217,9 +157,7 @@ func TestListAppsAllowsSkippingOptionalOverlays(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, len(response.Apps) == 1, "expected one app, got %#v", response.Apps)
-	if response.Apps[0].CurrentResourceUsage != nil {
-		t.Fatalf("expected current_resource_usage to be omitted when disabled, got %#v", response.Apps[0].CurrentResourceUsage)
-	}
+	testkit.Requiref(t, response.Apps[0].CurrentResourceUsage == nil, "expected current_resource_usage to be omitted when disabled, got %#v", response.Apps[0].CurrentResourceUsage)
 	serverTiming := recorder.Header().Get("Server-Timing")
 	testkit.Requiref(t, strings.Contains(serverTiming, "store_apps;dur="), "expected store_apps timing metric, got %q", serverTiming)
 	testkit.Requiref(t, !strings.Contains(serverTiming, "live_status;dur="), "expected live_status timing metric to be absent, got %q", serverTiming)

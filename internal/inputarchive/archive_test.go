@@ -107,9 +107,7 @@ func TestCopyAndReadStreamsBeyondLegacyLimit(t *testing.T) {
 	r, err := Open(context.Background(), objects, got)
 	testkit.NoErr(t, err)
 	count, err := io.Copy(io.Discard, r)
-	if err != nil || count != size || !r.Verified() {
-		t.Fatalf("stream verify bytes=%d verified=%v err=%v", count, r.Verified(), err)
-	}
+	testkit.Requiref(t, !(err != nil || count != size || !r.Verified()), "stream verify bytes=%d verified=%v err=%v", count, r.Verified(), err)
 }
 
 func TestCopyResumesFromFencedCheckpointAndRejectsCorruption(t *testing.T) {

@@ -14,10 +14,7 @@ import (
 func TestDNSRecordRecoveryScopesIntentToTheAffectedHostname(t *testing.T) {
 	view, plan, readiness, _, now := queryExecutionFixture()
 	hostname := plan.Records[0].Hostname
-	base := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Records: []platformconfig.DNSIntent{
-		{Hostname: hostname, Type: "A", TTL: 60, AppID: "application", TenantID: "tenant", Values: []string{"192.0.2.11"}},
-		{Hostname: "challenge.example.test", Type: "TXT", TTL: 30, Values: []string{"previous-value"}},
-	}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness}}
+	base := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Records: []platformconfig.DNSIntent{{Hostname: hostname, Type: "A", TTL: 60, AppID: "application", TenantID: "tenant", Values: []string{"192.0.2.11"}}, {Hostname: "challenge.example.test", Type: "TXT", TTL: 30, Values: []string{"previous-value"}}}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness}}
 	raw := mustDNSJSON(t, base)
 	for _, scenario := range []string{"add unrelated", "remove unrelated", "change unrelated", "same host type", "alias", "ipv6", "address", "tenant", "application", "ttl", "remove target"} {
 		t.Run(scenario, func(t *testing.T) {

@@ -30,14 +30,7 @@ func TestProjectScopedManagedPostgresServiceNameAvoidsReusedProjectCollisions(t 
 }
 
 func TestApplyManagedPostgresEnvironmentRewritesGeneratedDatabaseURL(t *testing.T) {
-	env := map[string]string{
-		"DATABASE_URL":      "postgresql+asyncpg://uniapi:@sample-api-web-api-db-postgres:5432/uniapi",
-		"DATABASE_HOST":     "sample-api-web-api-db-postgres",
-		"DATABASE_PORT":     "15432",
-		"DATABASE_USER":     "placeholder",
-		"DATABASE_PASSWORD": "",
-		"DATABASE_DBNAME":   "placeholder",
-	}
+	env := map[string]string{"DATABASE_URL": "postgresql+asyncpg://uniapi:@sample-api-web-api-db-postgres:5432/uniapi", "DATABASE_HOST": "sample-api-web-api-db-postgres", "DATABASE_PORT": "15432", "DATABASE_USER": "placeholder", "DATABASE_PASSWORD": "", "DATABASE_DBNAME": "placeholder"}
 	got := applyManagedPostgresEnvironment(env, model.AppPostgresSpec{ServiceName: "sample-api-web-api-db-postgres", Database: "uniapi", User: "uniapi", Password: "secret-pass"})
 	testkit.Requiref(t, got["DATABASE_URL"] == "postgresql+asyncpg://uniapi:secret-pass@sample-api-web-api-db-postgres:5432/uniapi", "unexpected DATABASE_URL rewrite: %q", got["DATABASE_URL"])
 	testkit.Requiref(t, got["DATABASE_HOST"] == "sample-api-web-api-db-postgres", "unexpected DATABASE_HOST rewrite: %q", got["DATABASE_HOST"])
@@ -54,18 +47,7 @@ func TestApplyManagedPostgresEnvironmentKeepsExternalDatabaseURL(t *testing.T) {
 }
 
 func TestBuildQueuedGitHubSourcePreservesComposeMetadata(t *testing.T) {
-	source := testkit.Must(buildQueuedGitHubSource(
-		"https://github.com/example/demo",
-		model.AppSourceTypeGitHubPublic,
-		"",
-		"main",
-		"",
-		"apps/api/Dockerfile",
-		"apps/api",
-		model.AppBuildStrategyDockerfile,
-		"api",
-		"api",
-	))(t)
+	source := testkit.Must(buildQueuedGitHubSource("https://github.com/example/demo", model.AppSourceTypeGitHubPublic, "", "main", "", "apps/api/Dockerfile", "apps/api", model.AppBuildStrategyDockerfile, "api", "api"))(t)
 	testkit.Requiref(t, source.ImageNameSuffix == "api", "expected image suffix api, got %q", source.ImageNameSuffix)
 	testkit.Requiref(t, source.ComposeService == "api", "expected compose service api, got %q", source.ComposeService)
 }
@@ -95,14 +77,7 @@ func TestImportResolvedGitHubTopologyHydratesGitHubRevisionMetadata(t *testing.T
 		1,
 		"Imported from GitHub",
 		"demo",
-		sourceimport.NormalizedTopology{
-			PrimaryService:    "web",
-			CommitSHA:         commitSHA,
-			CommitCommittedAt: committedAt,
-			Services: []sourceimport.ComposeService{
-				{Name: "web", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", InternalPort: 3000, Published: true},
-			},
-		},
+		sourceimport.NormalizedTopology{PrimaryService: "web", CommitSHA: commitSHA, CommitCommittedAt: committedAt, Services: []sourceimport.ComposeService{{Name: "web", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", InternalPort: 3000, Published: true}}},
 	))(t)
 	testkit.Requiref(t, len(result.Operations) == 1, "expected one operation, got %d", len(result.Operations))
 	source := result.Operations[0].DesiredSource
@@ -122,9 +97,7 @@ func TestBuildImportedAppSpecAllowsGenericStatefulInputs(t *testing.T) {
 		8000,
 		"providers: []\n",
 		[]model.AppFile{{Path: "/etc/demo.env", Content: "DEMO=true\n", Secret: true}},
-		&model.AppPersistentStorageSpec{
-			Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/config/api.yaml", SeedContent: "providers: []\n"}, {Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}},
-		},
+		&model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/config/api.yaml", SeedContent: "providers: []\n"}, {Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}}},
 		&model.AppPostgresSpec{Image: "postgres:17.6-alpine", Database: "demo", User: "demo"},
 		map[string]string{"DATABASE_URL": "postgresql://demo:secret@demo-api-db-postgres:5432/demo"},
 	))(t)
@@ -133,9 +106,7 @@ func TestBuildImportedAppSpecAllowsGenericStatefulInputs(t *testing.T) {
 	testkit.Requiref(t, spec.Postgres.ServiceName == "demo-api-postgres", "unexpected postgres service name: %q", spec.Postgres.ServiceName)
 	testkit.Require(t, spec.Postgres.Password != "", "expected postgres password to be generated")
 	testkit.Requiref(t, spec.Env["DATABASE_URL"] != "", "expected env to be preserved, got %v", spec.Env)
-	if spec.PersistentStorage == nil || len(spec.PersistentStorage.Mounts) != 2 {
-		t.Fatalf("expected persistent storage mounts, got %+v", spec.PersistentStorage)
-	}
+	testkit.Requiref(t, !(spec.PersistentStorage == nil || len(spec.PersistentStorage.Mounts) != 2), "expected persistent storage mounts, got %+v", spec.PersistentStorage)
 	if got := spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
 		t.Fatalf("expected default persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
 	}
@@ -152,19 +123,7 @@ func TestBuildImportedAppSpecAllowsGenericStatefulInputs(t *testing.T) {
 
 func TestBuildImportedAppSpecPreservesExplicitDedicatedPersistentStorage(t *testing.T) {
 	server := &Server{}
-	spec := testkit.Must(server.buildImportedAppSpec(
-		model.AppBuildStrategyDockerfile,
-		"demo-api",
-		"",
-		"runtime_managed_shared",
-		1,
-		8000,
-		"",
-		nil,
-		&model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, StorageClassName: "fast-rwo", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}}},
-		nil,
-		nil,
-	))(t)
+	spec := testkit.Must(server.buildImportedAppSpec(model.AppBuildStrategyDockerfile, "demo-api", "", "runtime_managed_shared", 1, 8000, "", nil, &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, StorageClassName: "fast-rwo", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}}}, nil, nil))(t)
 	testkit.Require(t, spec.PersistentStorage != nil, "expected persistent storage")
 	if got := spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeDedicatedPVC {
 		t.Fatalf("expected explicit persistent storage mode %q, got %q", model.AppPersistentStorageModeDedicatedPVC, got)
@@ -183,18 +142,12 @@ func TestResolveTopologyPrimaryServiceUsesPreferredService(t *testing.T) {
 }
 
 func TestResolveTopologyPrimaryServiceFallsBackWhenPreferredIsEmpty(t *testing.T) {
-	primary := testkit.Must(resolveTopologyPrimaryService([]sourceimport.ComposeService{
-		{Name: "api", Kind: sourceimport.ComposeServiceKindApp, Published: true, InternalPort: 8000},
-		{Name: "web", Kind: sourceimport.ComposeServiceKindApp, Published: true, InternalPort: 3000},
-	}, ""))(t)
+	primary := testkit.Must(resolveTopologyPrimaryService([]sourceimport.ComposeService{{Name: "api", Kind: sourceimport.ComposeServiceKindApp, Published: true, InternalPort: 8000}, {Name: "web", Kind: sourceimport.ComposeServiceKindApp, Published: true, InternalPort: 3000}}, ""))(t)
 	testkit.Requiref(t, primary.Name == "web", "expected auto-selected web, got %q", primary.Name)
 }
 
 func TestComposeDeployDependenciesIgnoreEnvironmentBindings(t *testing.T) {
-	deps := composeDeployDependencies(sourceimport.TopologyPlan{
-		Deployable:       []sourceimport.ComposeService{{Name: "gateway"}, {Name: "runtime"}, {Name: "cache"}},
-		BindingsBySource: map[string][]sourceimport.ServiceBinding{"gateway": {{Service: "runtime", Source: sourceimport.BindingSourceEnv}, {Service: "cache", Source: sourceimport.BindingSourceExplicit}}},
-	}, "gateway")
+	deps := composeDeployDependencies(sourceimport.TopologyPlan{Deployable: []sourceimport.ComposeService{{Name: "gateway"}, {Name: "runtime"}, {Name: "cache"}}, BindingsBySource: map[string][]sourceimport.ServiceBinding{"gateway": {{Service: "runtime", Source: sourceimport.BindingSourceEnv}, {Service: "cache", Source: sourceimport.BindingSourceExplicit}}}}, "gateway")
 	testkit.Requiref(t, !(len(deps) != 1 || deps[0] != "cache"), "expected only explicit or depends_on bindings to become deploy dependencies, got %+v", deps)
 }
 
@@ -215,26 +168,17 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 		"claude-code-hub",
 		sourceimport.NormalizedTopology{Services: []sourceimport.ComposeService{
 			{
-				Name:         "app",
-				Kind:         sourceimport.ComposeServiceKindApp,
-				ServiceType:  sourceimport.ServiceTypeCustom,
-				Image:        "ghcr.io/ding113/claude-code-hub:latest",
-				InternalPort: 3000,
-				Published:    true,
-				Environment:  map[string]string{"DSN": "postgresql://postgres:postgres@postgres:5432/claude_code_hub", "REDIS_URL": "redis://redis:6379"},
-				PersistentStorage: &model.AppPersistentStorageSpec{
-					Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"}, {Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}},
-				},
-				DependsOn: []string{"postgres", "redis"},
+				Name:              "app",
+				Kind:              sourceimport.ComposeServiceKindApp,
+				ServiceType:       sourceimport.ServiceTypeCustom,
+				Image:             "ghcr.io/ding113/claude-code-hub:latest",
+				InternalPort:      3000,
+				Published:         true,
+				Environment:       map[string]string{"DSN": "postgresql://postgres:postgres@postgres:5432/claude_code_hub", "REDIS_URL": "redis://redis:6379"},
+				PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"}, {Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}}},
+				DependsOn:         []string{"postgres", "redis"},
 			},
-			{
-				Name:           "postgres",
-				Kind:           sourceimport.ComposeServiceKindPostgres,
-				ServiceType:    sourceimport.ServiceTypePostgres,
-				BackingService: true,
-				Image:          "postgres:18",
-				Environment:    map[string]string{"POSTGRES_DB": "claude_code_hub", "POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": "postgres"},
-			},
+			{Name: "postgres", Kind: sourceimport.ComposeServiceKindPostgres, ServiceType: sourceimport.ServiceTypePostgres, BackingService: true, Image: "postgres:18", Environment: map[string]string{"POSTGRES_DB": "claude_code_hub", "POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": "postgres"}},
 			{Name: "redis", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeRedis, BackingService: true, Published: true, InternalPort: 6379, Image: "redis:7-alpine"},
 		}},
 	))(t)
@@ -244,9 +188,7 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 	testkit.Requiref(t, len(result.InferenceReport) != 0, "expected topology inference report, got %+v", result)
 	appsByService := map[string]model.App{}
 	for _, app := range result.Apps {
-		if app.Source == nil {
-			t.Fatalf("expected app %s to keep source metadata", app.Name)
-		}
+		testkit.Requiref(t, app.Source != nil, "expected app %s to keep source metadata", app.Name)
 		appsByService[app.Source.ComposeService] = app
 	}
 	primaryApp, ok := appsByService["app"]
@@ -262,24 +204,18 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 	if got := primaryApp.Spec.Env["DSN"]; got != "postgresql://claude_code_hub:postgres@"+expectedPostgresHost+":5432/claude_code_hub" {
 		t.Fatalf("expected DSN rewrite to managed postgres host, got %q", got)
 	}
-	if primaryApp.Spec.PersistentStorage == nil || len(primaryApp.Spec.PersistentStorage.Mounts) != 2 {
-		t.Fatalf("expected primary app persistent storage, got %+v", primaryApp.Spec.PersistentStorage)
-	}
+	testkit.Requiref(t, !(primaryApp.Spec.PersistentStorage == nil || len(primaryApp.Spec.PersistentStorage.Mounts) != 2), "expected primary app persistent storage, got %+v", primaryApp.Spec.PersistentStorage)
 	if got := primaryApp.Spec.PersistentStorage.Mode; got != model.AppPersistentStorageModeMovableRWO {
 		t.Fatalf("expected primary app persistent storage mode %q, got %q", model.AppPersistentStorageModeMovableRWO, got)
 	}
 	if got := primaryApp.Spec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
 		t.Fatalf("expected primary app persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
 	}
-	if primaryApp.Route == nil || primaryApp.Route.ServicePort != 3000 {
-		t.Fatalf("expected primary route to keep service port 3000, got %+v", primaryApp.Route)
-	}
+	testkit.Requiref(t, !(primaryApp.Route == nil || primaryApp.Route.ServicePort != 3000), "expected primary route to keep service port 3000, got %+v", primaryApp.Route)
 	redisApp, ok := appsByService["redis"]
 	testkit.Require(t, ok, "expected redis app compose service metadata")
 	testkit.Requiref(t, redisApp.Source.Type == model.AppSourceTypeDockerImage, "expected redis source type %q, got %q", model.AppSourceTypeDockerImage, redisApp.Source.Type)
-	if redisApp.Route != nil && redisApp.Route.ServicePort != 0 {
-		t.Fatalf("expected published redis backing service to remain internal-only, got %+v", redisApp.Route)
-	}
+	testkit.Requiref(t, !(redisApp.Route != nil && redisApp.Route.ServicePort != 0), "expected published redis backing service to remain internal-only, got %+v", redisApp.Route)
 	testkit.Requiref(t, !(len(redisApp.Spec.Ports) != 1 || redisApp.Spec.Ports[0] != 6379), "expected redis internal service port 6379, got %#v", redisApp.Spec.Ports)
 }
 
@@ -301,24 +237,8 @@ func TestImportResolvedGitHubTopologyAppliesManagedPostgresOverridesToBackingSer
 		sourceimport.NormalizedTopology{
 			PrimaryService: "web",
 			Services: []sourceimport.ComposeService{
-				{
-					Name:         "web",
-					Kind:         sourceimport.ComposeServiceKindApp,
-					ServiceType:  sourceimport.ServiceTypeApp,
-					Image:        "ghcr.io/example/web:latest",
-					InternalPort: 8080,
-					Published:    true,
-					Environment:  map[string]string{"DATABASE_URL": "postgresql://postgres:secret@db:5432/appdb"},
-					DependsOn:    []string{"db"},
-				},
-				{
-					Name:           "db",
-					Kind:           sourceimport.ComposeServiceKindPostgres,
-					ServiceType:    sourceimport.ServiceTypePostgres,
-					BackingService: true,
-					Image:          "postgres:16-alpine",
-					Environment:    map[string]string{"POSTGRES_DB": "appdb", "POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": "secret"},
-				},
+				{Name: "web", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Image: "ghcr.io/example/web:latest", InternalPort: 8080, Published: true, Environment: map[string]string{"DATABASE_URL": "postgresql://postgres:secret@db:5432/appdb"}, DependsOn: []string{"db"}},
+				{Name: "db", Kind: sourceimport.ComposeServiceKindPostgres, ServiceType: sourceimport.ServiceTypePostgres, BackingService: true, Image: "postgres:16-alpine", Environment: map[string]string{"POSTGRES_DB": "appdb", "POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": "secret"}},
 			},
 		},
 	))(t)
@@ -353,22 +273,7 @@ func TestImportResolvedGitHubTopologyPreservesBackgroundWorkerNetworkMode(t *tes
 		1,
 		"Imported from GitHub",
 		"demo",
-		sourceimport.NormalizedTopology{
-			PrimaryService: "web",
-			Services: []sourceimport.ComposeService{
-				{Name: "web", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Image: "nginx:alpine", InternalPort: 80, Published: true},
-				{
-					Name:         "worker",
-					Kind:         sourceimport.ComposeServiceKindApp,
-					ServiceType:  sourceimport.ServiceTypeApp,
-					Image:        "busybox:latest",
-					InternalPort: 80,
-					NetworkMode:  model.AppNetworkModeBackground,
-					Entrypoint:   []string{"sh", "-lc"},
-					Command:      []string{"sleep 3600"},
-				},
-			},
-		},
+		sourceimport.NormalizedTopology{PrimaryService: "web", Services: []sourceimport.ComposeService{{Name: "web", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Image: "nginx:alpine", InternalPort: 80, Published: true}, {Name: "worker", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Image: "busybox:latest", InternalPort: 80, NetworkMode: model.AppNetworkModeBackground, Entrypoint: []string{"sh", "-lc"}, Command: []string{"sleep 3600"}}}},
 	))(t)
 	var worker model.App
 	for _, app := range result.Apps {
@@ -382,9 +287,7 @@ func TestImportResolvedGitHubTopologyPreservesBackgroundWorkerNetworkMode(t *tes
 	testkit.Requiref(t, len(worker.Spec.Ports) == 0, "expected background worker ports to be cleared, got %v", worker.Spec.Ports)
 	testkit.Equal(t, strings.Join(worker.Spec.Command, " "), "sh -lc", "expected compose entrypoint to become app command, got")
 	testkit.Equal(t, strings.Join(worker.Spec.Args, " "), "sleep 3600", "expected compose command to become app args, got")
-	if worker.Route != nil && worker.Route.Hostname != "" {
-		t.Fatalf("expected background worker to stay unrouted, got %+v", worker.Route)
-	}
+	testkit.Requiref(t, !(worker.Route != nil && worker.Route.Hostname != ""), "expected background worker to stay unrouted, got %+v", worker.Route)
 }
 
 func TestImportResolvedGitHubTopologyAssignsRoutesToAllPublishedServices(t *testing.T) {
@@ -405,47 +308,23 @@ func TestImportResolvedGitHubTopologyAssignsRoutesToAllPublishedServices(t *test
 		sourceimport.NormalizedTopology{
 			PrimaryService: "web",
 			Services: []sourceimport.ComposeService{
-				{
-					Name:         "web",
-					Kind:         sourceimport.ComposeServiceKindApp,
-					ServiceType:  sourceimport.ServiceTypeApp,
-					Published:    true,
-					InternalPort: 3000,
-					Image:        "ghcr.io/example/web:latest",
-					Environment:  map[string]string{"API_URL": "http://gateway:8080"},
-				},
+				{Name: "web", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Published: true, InternalPort: 3000, Image: "ghcr.io/example/web:latest", Environment: map[string]string{"API_URL": "http://gateway:8080"}},
 				{Name: "gateway", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, InternalPort: 8080, Image: "ghcr.io/example/gateway:latest", NetworkMode: model.AppNetworkModeInternal},
-				{
-					Name:         "telegram-bot",
-					Kind:         sourceimport.ComposeServiceKindApp,
-					ServiceType:  sourceimport.ServiceTypeApp,
-					Published:    true,
-					InternalPort: 8080,
-					Image:        "ghcr.io/example/telegram-bot:latest",
-					Environment:  map[string]string{"ARGUS_GATEWAY_HTTP_URL": "http://gateway:8080"},
-				},
+				{Name: "telegram-bot", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Published: true, InternalPort: 8080, Image: "ghcr.io/example/telegram-bot:latest", Environment: map[string]string{"ARGUS_GATEWAY_HTTP_URL": "http://gateway:8080"}},
 			},
 		},
 	))(t)
 	appsByService := map[string]model.App{}
 	for _, app := range result.Apps {
-		if app.Source == nil {
-			t.Fatalf("expected app %s to keep source metadata", app.Name)
-		}
+		testkit.Requiref(t, app.Source != nil, "expected app %s to keep source metadata", app.Name)
 		appsByService[app.Source.ComposeService] = app
 	}
 	webApp := appsByService["web"]
-	if webApp.Route == nil || webApp.Route.PublicURL != "https://demo.apps.example.com" {
-		t.Fatalf("expected primary public route for web, got %+v", webApp.Route)
-	}
+	testkit.Requiref(t, !(webApp.Route == nil || webApp.Route.PublicURL != "https://demo.apps.example.com"), "expected primary public route for web, got %+v", webApp.Route)
 	gatewayApp := appsByService["gateway"]
-	if gatewayApp.Route != nil && gatewayApp.Route.Hostname != "" {
-		t.Fatalf("expected internal gateway to stay unrouted, got %+v", gatewayApp.Route)
-	}
+	testkit.Requiref(t, !(gatewayApp.Route != nil && gatewayApp.Route.Hostname != ""), "expected internal gateway to stay unrouted, got %+v", gatewayApp.Route)
 	botApp := appsByService["telegram-bot"]
-	if botApp.Route == nil || botApp.Route.PublicURL != "https://demo-telegram-bot.apps.example.com" {
-		t.Fatalf("expected secondary public route for telegram-bot, got %+v", botApp.Route)
-	}
+	testkit.Requiref(t, !(botApp.Route == nil || botApp.Route.PublicURL != "https://demo-telegram-bot.apps.example.com"), "expected secondary public route for telegram-bot, got %+v", botApp.Route)
 	testkit.Requiref(t, botApp.Route.ServicePort == 8080, "expected telegram-bot route service port 8080, got %+v", botApp.Route)
 }
 
@@ -468,23 +347,16 @@ func TestImportResolvedGitHubTopologyCompilesDomainsAndEntrypoints(t *testing.T)
 			PrimaryService: "web",
 			Domains:        []sourceimport.TopologyDomain{{Name: "api", Host: "api.apps.example.com", TLS: "managed", OwnerService: "api"}},
 			Entrypoints:    []sourceimport.TopologyEntrypoint{{Name: "api", Domain: "api", Routes: []sourceimport.TopologyEntrypointRoute{{Path: "/api/*", PathPrefix: "/api", Service: "api"}}}},
-			Services: []sourceimport.ComposeService{
-				{Name: "web", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Published: true, InternalPort: 3000, Image: "ghcr.io/example/web:latest"},
-				{Name: "api", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, InternalPort: 8080, NetworkMode: model.AppNetworkModeInternal, Image: "ghcr.io/example/api:latest"},
-			},
+			Services:       []sourceimport.ComposeService{{Name: "web", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Published: true, InternalPort: 3000, Image: "ghcr.io/example/web:latest"}, {Name: "api", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, InternalPort: 8080, NetworkMode: model.AppNetworkModeInternal, Image: "ghcr.io/example/api:latest"}},
 		},
 	))(t)
 	appsByService := map[string]model.App{}
 	for _, app := range result.Apps {
-		if app.Source == nil {
-			t.Fatalf("expected app %s to keep source metadata", app.Name)
-		}
+		testkit.Requiref(t, app.Source != nil, "expected app %s to keep source metadata", app.Name)
 		appsByService[app.Source.ComposeService] = app
 	}
 	webApp := appsByService["web"]
-	if webApp.Route == nil || webApp.Route.Hostname != "demo.apps.example.com" || webApp.Route.PathPrefix != "/" {
-		t.Fatalf("expected compatibility route for web, got %+v", webApp.Route)
-	}
+	testkit.Requiref(t, !(webApp.Route == nil || webApp.Route.Hostname != "demo.apps.example.com" || webApp.Route.PathPrefix != "/"), "expected compatibility route for web, got %+v", webApp.Route)
 	apiApp := appsByService["api"]
 	testkit.Require(t, apiApp.Route != nil, "expected explicit entrypoint route for api")
 	testkit.Requiref(t, !(apiApp.Route.Hostname != "api.apps.example.com" || apiApp.Route.PathPrefix != "/api"), "unexpected api route target: %+v", apiApp.Route)
@@ -502,33 +374,15 @@ func TestImportResolvedGitHubTopologyAppliesPersistentStorageSeedFileOverrides(t
 	result := testkit.Must(server.importResolvedGitHubTopology(
 		model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "key"},
 		tenant.ID,
-		importGitHubRequest{
-			ProjectID:                  project.ID,
-			RepoURL:                    "https://github.com/example/demo",
-			RepoVisibility:             "public",
-			PersistentStorageSeedFiles: []importGitHubPersistentStorageSeedFile{{Service: "app", Path: "/home/api.yaml", SeedContent: "providers:\n  - openai\n"}},
-		},
+		importGitHubRequest{ProjectID: project.ID, RepoURL: "https://github.com/example/demo", RepoVisibility: "public", PersistentStorageSeedFiles: []importGitHubPersistentStorageSeedFile{{Service: "app", Path: "/home/api.yaml", SeedContent: "providers:\n  - openai\n"}}},
 		"runtime_managed_shared",
 		1,
 		"Imported from GitHub",
 		"demo",
-		sourceimport.NormalizedTopology{Services: []sourceimport.ComposeService{
-			{
-				Name:                       "app",
-				Kind:                       sourceimport.ComposeServiceKindApp,
-				ServiceType:                sourceimport.ServiceTypeCustom,
-				Image:                      "ghcr.io/example/app:latest",
-				InternalPort:               3000,
-				Published:                  true,
-				PersistentStorage:          &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", Mode: 0o644, SeedContent: ""}}},
-				PersistentStorageSeedFiles: []sourceimport.PersistentStorageSeedFile{{Path: "/home/api.yaml", Mode: 0o644, SeedContent: ""}},
-			},
-		}},
+		sourceimport.NormalizedTopology{Services: []sourceimport.ComposeService{{Name: "app", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeCustom, Image: "ghcr.io/example/app:latest", InternalPort: 3000, Published: true, PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", Mode: 0o644, SeedContent: ""}}}, PersistentStorageSeedFiles: []sourceimport.PersistentStorageSeedFile{{Path: "/home/api.yaml", Mode: 0o644, SeedContent: ""}}}}},
 	))(t)
 	testkit.Requiref(t, len(result.Apps) == 1, "expected 1 app, got %d", len(result.Apps))
-	if result.Apps[0].Spec.PersistentStorage == nil || len(result.Apps[0].Spec.PersistentStorage.Mounts) != 1 {
-		t.Fatalf("expected persistent storage on imported app, got %+v", result.Apps[0].Spec.PersistentStorage)
-	}
+	testkit.Requiref(t, !(result.Apps[0].Spec.PersistentStorage == nil || len(result.Apps[0].Spec.PersistentStorage.Mounts) != 1), "expected persistent storage on imported app, got %+v", result.Apps[0].Spec.PersistentStorage)
 	fileMount := result.Apps[0].Spec.PersistentStorage.Mounts[0]
 	testkit.Requiref(t, !(fileMount.Path != "/home/api.yaml" || fileMount.SeedContent != "providers:\n  - openai\n"), "expected persistent storage seed override to apply, got %+v", fileMount)
 }
@@ -543,20 +397,12 @@ func TestImportResolvedGitHubTopologyAppliesServiceEnvOverridesPerService(t *tes
 	result := testkit.Must(server.importResolvedGitHubTopology(
 		model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "key"},
 		tenant.ID,
-		importGitHubRequest{
-			ProjectID:  project.ID,
-			RepoURL:    "https://github.com/example/demo",
-			Env:        map[string]string{"SHARED_MODE": "all-services"},
-			ServiceEnv: map[string]map[string]string{"gateway": {"SHARED_MODE": "gateway-only", "GATEWAY_FLAG": "1"}, "runtime": {"RUNTIME_FLAG": "1"}},
-		},
+		importGitHubRequest{ProjectID: project.ID, RepoURL: "https://github.com/example/demo", Env: map[string]string{"SHARED_MODE": "all-services"}, ServiceEnv: map[string]map[string]string{"gateway": {"SHARED_MODE": "gateway-only", "GATEWAY_FLAG": "1"}, "runtime": {"RUNTIME_FLAG": "1"}}},
 		"runtime_managed_shared",
 		1,
 		"Imported from GitHub",
 		"demo",
-		sourceimport.NormalizedTopology{Services: []sourceimport.ComposeService{
-			{Name: "gateway", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Image: "ghcr.io/example/gateway:latest", InternalPort: 8080, Published: true},
-			{Name: "runtime", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Image: "ghcr.io/example/runtime:latest"},
-		}},
+		sourceimport.NormalizedTopology{Services: []sourceimport.ComposeService{{Name: "gateway", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Image: "ghcr.io/example/gateway:latest", InternalPort: 8080, Published: true}, {Name: "runtime", Kind: sourceimport.ComposeServiceKindApp, ServiceType: sourceimport.ServiceTypeApp, Image: "ghcr.io/example/runtime:latest"}}},
 	))(t)
 	appsByService := map[string]model.App{}
 	for _, app := range result.Apps {
@@ -584,12 +430,7 @@ func stringsContain(values []string, target string) bool {
 }
 
 func TestComposePostgresSpecKeepsExplicitServiceName(t *testing.T) {
-	spec := testkit.Must(composePostgresSpec(sourceimport.ComposeService{
-		Name:     "db",
-		Kind:     sourceimport.ComposeServiceKindPostgres,
-		Image:    "postgres:17.6-alpine",
-		Postgres: &model.AppPostgresSpec{ServiceName: "custom-db", Database: "demo", User: "demo", Password: "secret"},
-	}, "demo-api"))(t)
+	spec := testkit.Must(composePostgresSpec(sourceimport.ComposeService{Name: "db", Kind: sourceimport.ComposeServiceKindPostgres, Image: "postgres:17.6-alpine", Postgres: &model.AppPostgresSpec{ServiceName: "custom-db", Database: "demo", User: "demo", Password: "secret"}}, "demo-api"))(t)
 	testkit.Requiref(t, spec.ServiceName == "custom-db", "expected explicit service name to be preserved, got %q", spec.ServiceName)
 }
 
@@ -605,12 +446,7 @@ func TestComposePostgresSpecKeepsExplicitCNPGImage(t *testing.T) {
 }
 
 func TestComposePostgresSpecNormalizesReservedComposeEnvUser(t *testing.T) {
-	spec := testkit.Must(composePostgresSpec(sourceimport.ComposeService{
-		Name:        "db",
-		Kind:        sourceimport.ComposeServiceKindPostgres,
-		Image:       "postgres:17.6-alpine",
-		Environment: map[string]string{"POSTGRES_DB": "claude_code_hub", "POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": "postgres"},
-	}, "claude-code-hub"))(t)
+	spec := testkit.Must(composePostgresSpec(sourceimport.ComposeService{Name: "db", Kind: sourceimport.ComposeServiceKindPostgres, Image: "postgres:17.6-alpine", Environment: map[string]string{"POSTGRES_DB": "claude_code_hub", "POSTGRES_USER": "postgres", "POSTGRES_PASSWORD": "postgres"}}, "claude-code-hub"))(t)
 	testkit.Requiref(t, spec.User == "claude_code_hub", "expected reserved compose user to normalize to claude_code_hub, got %q", spec.User)
 	testkit.Requiref(t, spec.Password == "postgres", "expected compose password to be preserved, got %q", spec.Password)
 }

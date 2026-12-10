@@ -25,13 +25,9 @@ func orphanLifecycleFixture(t *testing.T) (*Service, runtime.ManagedAppObject) {
 	stateStore := newStoreTestDatabase(t, "")
 	app := model.App{
 		ID: "app_retained", TenantID: "tenant_retained", ProjectID: "project_retained", Name: "retained",
-		Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 0},
-		BackingServices: []model.BackingService{{
-			ID: "service_retained", TenantID: "tenant_retained", ProjectID: "project_retained", OwnerAppID: "app_retained",
-			Name: "retained", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged,
-			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{ServiceName: "retained-postgres", RuntimeID: model.DefaultManagedRuntimeID, Instances: 1, StorageSize: "20Gi", Password: "retained-secret"}},
-		}},
-		Bindings: []model.ServiceBinding{{ID: "binding_retained", TenantID: "tenant_retained", AppID: "app_retained", ServiceID: "service_retained"}},
+		Spec:            model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 0},
+		BackingServices: []model.BackingService{{ID: "service_retained", TenantID: "tenant_retained", ProjectID: "project_retained", OwnerAppID: "app_retained", Name: "retained", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{ServiceName: "retained-postgres", RuntimeID: model.DefaultManagedRuntimeID, Instances: 1, StorageSize: "20Gi", Password: "retained-secret"}}}},
+		Bindings:        []model.ServiceBinding{{ID: "binding_retained", TenantID: "tenant_retained", AppID: "app_retained", ServiceID: "service_retained"}},
 	}
 	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.UID, managed.Metadata.ResourceVersion, managed.Metadata.Generation = "managed-uid", "10", 2

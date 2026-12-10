@@ -126,16 +126,7 @@ func TestRouteIntentClientCachesPodCredentialAndSupportsETag304(t *testing.T) {
 			n := exchangeCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
-			id := map[string]any{
-				"token":          "cell-component-token-" + strconv.Itoa(int(n)),
-				"component":      "edge-control",
-				"node_id":        "node-a",
-				"authority_id":   "cell-a",
-				"consumer_id":    "edge-control:cell-a:node-a",
-				"scope_key":      "global",
-				"artifact_kinds": []string{"edge_route_intent"},
-				"expires_at":     currentNow.Add(2 * time.Minute),
-			}
+			id := map[string]any{"token": "cell-component-token-" + strconv.Itoa(int(n)), "component": "edge-control", "node_id": "node-a", "authority_id": "cell-a", "consumer_id": "edge-control:cell-a:node-a", "scope_key": "global", "artifact_kinds": []string{"edge_route_intent"}, "expires_at": currentNow.Add(2 * time.Minute)}
 			_ = json.NewEncoder(w).Encode(id)
 		case RouteIntentPathV1:
 			routeCalls.Add(1)

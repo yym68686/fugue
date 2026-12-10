@@ -14,13 +14,7 @@ import (
 func TestVerifiedPhysicalSelectionCacheRespectsTimeBounds(t *testing.T) {
 	raw := json.RawMessage(`{"synthetic":"evidence-payload-v1"}`)
 	base := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
-	entry := verifiedPhysicalSelectionEntry{
-		dnsHostname: "demo.example.invalid",
-		captured:    []string{"demo.example.invalid"},
-		selection:   &model.DNSPhysicalSelection{OrderedEdgeIDs: []string{"edge-a"}},
-		notBefore:   base,
-		validUntil:  base.Add(60 * time.Second),
-	}
+	entry := verifiedPhysicalSelectionEntry{dnsHostname: "demo.example.invalid", captured: []string{"demo.example.invalid"}, selection: &model.DNSPhysicalSelection{OrderedEdgeIDs: []string{"edge-a"}}, notBefore: base, validUntil: base.Add(60 * time.Second)}
 	storeVerifiedPhysicalSelection(raw, entry)
 	if got, ok := lookupVerifiedPhysicalSelection(raw, base.Add(30*time.Second)); !ok || got.dnsHostname != "demo.example.invalid" {
 		t.Fatalf("expected cache hit within bounds, got ok=%v entry=%+v", ok, got)
@@ -35,14 +29,7 @@ func TestVerifiedPhysicalSelectionCacheRespectsTimeBounds(t *testing.T) {
 
 func TestDecodeManagedAppCachedRefreshesOnResourceVersionChange(t *testing.T) {
 	inf := &apiKubeReadInformer{}
-	obj := &unstructured.Unstructured{
-		Object: map[string]any{
-			"apiVersion": "fugue.pro/v1alpha1",
-			"kind":       "ManagedApp",
-			"metadata":   map[string]any{"name": "app-sample", "namespace": "fg-tenant-sample", "uid": string(types.UID("ma-uid-1")), "resourceVersion": "10"},
-			"spec":       map[string]any{"appId": "app_sample_1"},
-		},
-	}
+	obj := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "fugue.pro/v1alpha1", "kind": "ManagedApp", "metadata": map[string]any{"name": "app-sample", "namespace": "fg-tenant-sample", "uid": string(types.UID("ma-uid-1")), "resourceVersion": "10"}, "spec": map[string]any{"appId": "app_sample_1"}}}
 	first := testkit.Must(inf.decodeManagedAppCached(obj))(t)
 	testkit.Requiref(t, !(first.Spec.AppID != "app_sample_1" || first.Metadata.ResourceVersion != "10"), "unexpected first decode: %+v", first)
 	// Same UID and ResourceVersion hits cache.

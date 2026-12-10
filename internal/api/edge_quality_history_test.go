@@ -48,8 +48,7 @@ func historicalBoundReceiptFixture(t *testing.T) edgequality.Receipt {
 				sample.EdgeID, sample.EdgeGroupID, sample.TrafficClass = candidate.EdgeID, candidate.EdgeGroupID, snapshot.TrafficClass
 				sample.ObservedAt = at
 				snapshot.NetworkSamples = append(snapshot.NetworkSamples, sample)
-				capacity := model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-" + candidate.EdgeID, ObservedAt: at, ValidUntil: at.Add(2 * time.Minute), CPUObservedAt: at, MemoryObservedAt: at,
-					CPUUsageNanoCores: 10000000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 100, MemoryAllocatableBytes: 1000, Pressure: []string{}}
+				capacity := model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-" + candidate.EdgeID, ObservedAt: at, ValidUntil: at.Add(2 * time.Minute), CPUObservedAt: at, MemoryObservedAt: at, CPUUsageNanoCores: 10000000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 100, MemoryAllocatableBytes: 1000, Pressure: []string{}}
 				sample.ID = "witness-" + sample.ID
 				sample.Source = "route_tls_witness_v1"
 				sample.ServiceRTTMS = nil

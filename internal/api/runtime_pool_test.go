@@ -34,11 +34,7 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 				defer mu.Unlock()
 				switch {
 				case req.Method == http.MethodGet && req.URL.Path == "/api/v1/nodes/"+runtimeObj.ClusterNodeName:
-					return jsonHTTPResponse(http.StatusOK, map[string]any{
-						"metadata": map[string]any{"name": runtimeObj.ClusterNodeName, "labels": nodeLabels},
-						"spec":     map[string]any{"taints": nodeTaints},
-						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}},
-					}), nil
+					return jsonHTTPResponse(http.StatusOK, map[string]any{"metadata": map[string]any{"name": runtimeObj.ClusterNodeName, "labels": nodeLabels}, "spec": map[string]any{"taints": nodeTaints}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}}}), nil
 				case req.Method == http.MethodPatch && req.URL.Path == "/api/v1/nodes/"+runtimeObj.ClusterNodeName:
 					var patch struct {
 						Metadata struct {
@@ -112,34 +108,13 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 					return jsonHTTPResponse(http.StatusOK, map[string]any{
 						"items": []map[string]any{
 							{
-								"metadata": map[string]any{
-									"name":              ownerRuntime.ClusterNodeName,
-									"creationTimestamp": "2026-03-26T00:00:00Z",
-									"labels": map[string]string{
-										runtime.RuntimeIDLabelKey:    ownerRuntime.ID,
-										runtime.TenantIDLabelKey:     owner.ID,
-										runtime.NodeModeLabelKey:     model.RuntimeTypeManagedOwned,
-										runtime.SharedPoolLabelKey:   runtime.SharedPoolLabelValue,
-										clusterNodeLabelCountryCode:  "jp",
-										clusterNodeLabelRegion:       "ap-northeast-1",
-										clusterNodeLabelLegacyRegion: "ap-northeast-1",
-									},
-									"annotations": map[string]string{clusterNodeAnnotationCountry: "Japan"},
-								},
-								"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
+								"metadata": map[string]any{"name": ownerRuntime.ClusterNodeName, "creationTimestamp": "2026-03-26T00:00:00Z", "labels": map[string]string{runtime.RuntimeIDLabelKey: ownerRuntime.ID, runtime.TenantIDLabelKey: owner.ID, runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue, clusterNodeLabelCountryCode: "jp", clusterNodeLabelRegion: "ap-northeast-1", clusterNodeLabelLegacyRegion: "ap-northeast-1"}, "annotations": map[string]string{clusterNodeAnnotationCountry: "Japan"}},
+								"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 							},
 						},
 					}), nil
 				case req.Method == http.MethodGet && req.URL.Path == "/api/v1/pods":
-					return jsonHTTPResponse(http.StatusOK, map[string]any{
-						"items": []map[string]any{
-							{
-								"metadata": map[string]any{"name": "demo-6d9f9b9d7c-2plqm", "namespace": runtime.NamespaceForTenant(viewer.ID), "labels": map[string]string{"app.kubernetes.io/name": app.Name, "app.kubernetes.io/managed-by": "fugue"}},
-								"spec":     map[string]any{"nodeName": ownerRuntime.ClusterNodeName},
-								"status":   map[string]any{"phase": "Running"},
-							},
-						},
-					}), nil
+					return jsonHTTPResponse(http.StatusOK, map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "demo-6d9f9b9d7c-2plqm", "namespace": runtime.NamespaceForTenant(viewer.ID), "labels": map[string]string{"app.kubernetes.io/name": app.Name, "app.kubernetes.io/managed-by": "fugue"}}, "spec": map[string]any{"nodeName": ownerRuntime.ClusterNodeName}, "status": map[string]any{"phase": "Running"}}}}), nil
 				case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/proxy/stats/summary"):
 					return jsonHTTPResponse(http.StatusOK, map[string]any{"node": map[string]any{}}), nil
 				default:

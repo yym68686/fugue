@@ -18,14 +18,7 @@ func TestFailoverAppAllowsStatefulAppsWithConfiguredTarget(t *testing.T) {
 	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil))(t)
 	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-2", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.failover"})
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: sourceRuntime.ID,
-		Replicas:  1,
-		Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"},
-		Postgres:  &model.AppPostgresSpec{Database: "demo"},
-		Failover:  &model.AppFailoverSpec{TargetRuntimeID: targetRuntime.ID},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntime.ID, Replicas: 1, Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"}, Postgres: &model.AppPostgresSpec{Database: "demo"}, Failover: &model.AppFailoverSpec{TargetRuntimeID: targetRuntime.ID}}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/failover", apiKey, map[string]any{}, http.StatusAccepted)
 }

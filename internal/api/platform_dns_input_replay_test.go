@@ -35,9 +35,7 @@ func TestPinnedDNSReferencesPersistThroughOperatorReplay(t *testing.T) {
 	a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: p.Generation, Content: content})
 	mustNoErr(t, err)
 	response := performJSONRequest(t, s, http.MethodPost, "/v1/admin/artifacts/"+a.ID+"/validate", admin, model.PlatformArtifactValidateRequest{DryRun: false})
-	if response.Code != 200 {
-		t.Fatal(response.Body.String())
-	}
+	testkit.Require(t, response.Code == 200, response.Body.String())
 	control := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-control", Mode: "shadow", RequireApplicationDomains: true, RequireRouteDefaults: true, RequireDNSQueryPolicy: true, InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 60, RefreshSeconds: 600, StaticIntentArtifactID: base.ID, StaticIntentDigest: base.ContentHash, DNSPolicyArtifactID: a.ID, DNSPolicyDigest: a.ContentHash, HostedZoneTemplates: []platformproducer.HostedZoneTemplate{{NodeID: "dns-a", TemplateZone: "example.test"}}}
 	raw, _ = json.Marshal(control)
 	// Reset the decoded map so the two different policy schemas cannot mix.

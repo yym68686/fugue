@@ -74,14 +74,7 @@ func TestMaybeHandleAppProxyReturnsDisabledWhenDesiredReplicasAreZero(t *testing
 	t.Parallel()
 	stateStore, server, _, _, app, _ := setupAppDomainTestServer(t)
 	replicas := 0
-	scaleOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        app.TenantID,
-		Type:            model.OperationTypeScale,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "test-key",
-		AppID:           app.ID,
-		DesiredReplicas: &replicas,
-	}))(t)
+	scaleOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeScale, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredReplicas: &replicas}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(scaleOp.ID, "", "disabled")), "complete disable operation")
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	req := httptest.NewRequest(http.MethodGet, "http://"+app.Route.Hostname+"/healthz", nil)

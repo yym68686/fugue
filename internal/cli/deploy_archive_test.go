@@ -37,21 +37,7 @@ tests
 	for _, want := range []string{"Dockerfile", ".dockerignore", "app.py", "important.pyc"} {
 		testkit.Requiref(t, entries[want], "expected archive to contain %q, got entries %#v", want, entries)
 	}
-	for _, unwanted := range []string{
-		"ignored.pyc",
-		"tests/",
-		"tests/test_app.py",
-		".venv/",
-		".venv/pyvenv.cfg",
-		".venv-local/",
-		".venv-local/pyvenv.cfg",
-		".codex-test-venv/",
-		".codex-test-venv/pyvenv.cfg",
-		".pytest_cache/",
-		".pytest_cache/CACHEDIR.TAG",
-		"demo.egg-info/",
-		"demo.egg-info/PKG-INFO",
-	} {
+	for _, unwanted := range []string{"ignored.pyc", "tests/", "tests/test_app.py", ".venv/", ".venv/pyvenv.cfg", ".venv-local/", ".venv-local/pyvenv.cfg", ".codex-test-venv/", ".codex-test-venv/pyvenv.cfg", ".pytest_cache/", ".pytest_cache/CACHEDIR.TAG", "demo.egg-info/", "demo.egg-info/PKG-INFO"} {
 		testkit.Requiref(t, !(entries[unwanted]), "expected archive to exclude %q, got entries %#v", unwanted, entries)
 	}
 }

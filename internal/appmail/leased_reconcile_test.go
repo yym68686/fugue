@@ -87,9 +87,7 @@ func TestLeasedReconcilerOnlyUsesOwnedCurrentClaim(t *testing.T) {
 				return nil
 			}
 			claimed, err := r.RunOnce(t.Context())
-			testkit.Requiref(t, !(!errors.Is(err, test.wantErr) || claimed == test.standby || calls != test.wantProvider ||
-				fixture.checks != test.wantChecks || fixture.reaps != test.wantReaps ||
-				fixture.dnsWrites != test.wantDNS || fixture.result != test.wantResult), "claimed=%t err=%v provider=%d fixture=%+v", claimed, err, calls, fixture)
+			testkit.Requiref(t, !(!errors.Is(err, test.wantErr) || claimed == test.standby || calls != test.wantProvider || fixture.checks != test.wantChecks || fixture.reaps != test.wantReaps || fixture.dnsWrites != test.wantDNS || fixture.result != test.wantResult), "claimed=%t err=%v provider=%d fixture=%+v", claimed, err, calls, fixture)
 		})
 	}
 }

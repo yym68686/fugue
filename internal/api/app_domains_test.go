@@ -46,9 +46,7 @@ func TestPutAppDomainVerifiesWithCNAMEOnly(t *testing.T) {
 	testkit.Requiref(t, !(putResponse.Domain.VerificationTXTName != "" || putResponse.Domain.VerificationTXTValue != ""), "expected CNAME-only verification, got %+v", putResponse.Domain)
 	testkit.Requiref(t, putResponse.Domain.Status == model.AppDomainStatusVerified, "expected verified domain status, got %+v", putResponse.Domain)
 	testkit.Requiref(t, putResponse.Domain.TLSStatus == model.AppDomainTLSStatusPending, "expected pending TLS status after verification, got %+v", putResponse.Domain)
-	if putResponse.Domain.TLSReadyAt != nil {
-		t.Fatalf("expected TLS ready timestamp to be empty before edge report, got %+v", putResponse.Domain)
-	}
+	testkit.Requiref(t, putResponse.Domain.TLSReadyAt == nil, "expected TLS ready timestamp to be empty before edge report, got %+v", putResponse.Domain)
 	found := testkit.Must(s.GetAppByHostname("www.example.com"))(t)
 	testkit.Requiref(t, found.ID == app.ID, "expected app %s, got %s", app.ID, found.ID)
 }
@@ -63,18 +61,9 @@ func TestPutAppDomainManagedDNSCreatesHostedRecord(t *testing.T) {
 		Domain model.AppDomain `json:"domain"`
 	}
 	mustDecodeJSON(t, recorder, &putResponse)
-	testkit.Requiref(t, !(putResponse.Domain.DNSMode != model.AppDomainDNSModeManaged ||
-		putResponse.Domain.DNSStatus != model.AppDomainDNSStatusReady ||
-		putResponse.Domain.Status != model.AppDomainStatusVerified ||
-		putResponse.Domain.DNSZoneID != zone.ID ||
-		putResponse.Domain.DNSRecordID == ""), "expected managed DNS verified domain, got %+v", putResponse.Domain)
+	testkit.Requiref(t, !(putResponse.Domain.DNSMode != model.AppDomainDNSModeManaged || putResponse.Domain.DNSStatus != model.AppDomainDNSStatusReady || putResponse.Domain.Status != model.AppDomainStatusVerified || putResponse.Domain.DNSZoneID != zone.ID || putResponse.Domain.DNSRecordID == ""), "expected managed DNS verified domain, got %+v", putResponse.Domain)
 	record := testkit.Must(s.GetDNSRecord(zone.ID, putResponse.Domain.DNSRecordID))(t)
-	testkit.Requiref(t, !(record.Type != model.DNSRecordTypeFUGUEAPP ||
-		record.Name != "@" ||
-		record.Source != model.DNSRecordSourceAppDomain ||
-		record.SourceRefType != model.DNSRecordSourceRefTypeAppDomain ||
-		record.SourceRefID != "example.com" ||
-		strings.Join(record.Values, ",") != app.ID), "unexpected managed DNS record: %+v", record)
+	testkit.Requiref(t, !(record.Type != model.DNSRecordTypeFUGUEAPP || record.Name != "@" || record.Source != model.DNSRecordSourceAppDomain || record.SourceRefType != model.DNSRecordSourceRefTypeAppDomain || record.SourceRefID != "example.com" || strings.Join(record.Values, ",") != app.ID), "unexpected managed DNS record: %+v", record)
 }
 
 func TestGetAppDomainDiagnosisPassesManagedDNS(t *testing.T) {
@@ -88,18 +77,12 @@ func TestGetAppDomainDiagnosisPassesManagedDNS(t *testing.T) {
 		Diagnosis appDomainDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	testkit.Requiref(t, !(response.Diagnosis.Domain.DNSMode != model.AppDomainDNSModeManaged ||
-		!response.Diagnosis.DNSObservation.Verified ||
-		response.Diagnosis.DNSObservation.RecordKind != model.AppDomainDNSRecordKindFlattened), "expected managed DNS diagnosis to pass, got %+v", response.Diagnosis)
+	testkit.Requiref(t, !(response.Diagnosis.Domain.DNSMode != model.AppDomainDNSModeManaged || !response.Diagnosis.DNSObservation.Verified || response.Diagnosis.DNSObservation.RecordKind != model.AppDomainDNSRecordKindFlattened), "expected managed DNS diagnosis to pass, got %+v", response.Diagnosis)
 	for _, check := range response.Diagnosis.Checks {
-		if check.Name == "dns_record" && check.Status != "pass" {
-			t.Fatalf("expected dns_record check to pass for managed DNS, got %+v", response.Diagnosis.Checks)
-		}
+		testkit.Requiref(t, !(check.Name == "dns_record" && check.Status != "pass"), "expected dns_record check to pass for managed DNS, got %+v", response.Diagnosis.Checks)
 	}
 	for _, action := range response.Diagnosis.RecommendedActions {
-		if strings.Contains(action, "CNAME") {
-			t.Fatalf("managed DNS diagnosis must not recommend external CNAME, got %+v", response.Diagnosis.RecommendedActions)
-		}
+		testkit.Requiref(t, !(strings.Contains(action, "CNAME")), "managed DNS diagnosis must not recommend external CNAME, got %+v", response.Diagnosis.RecommendedActions)
 	}
 }
 
@@ -107,33 +90,9 @@ func TestVerifyAppDomainRestoresManagedDNSFromOwnedRecord(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, _, app, _ := setupAppDomainTestServer(t)
 	zone := putHostedDNSZoneForEdgeDNSTest(t, s, app.TenantID, "example.com")
-	record := testkit.Must(s.PutDNSRecord(zone, model.DNSRecord{
-		Name:          "@",
-		Type:          model.DNSRecordTypeFUGUEAPP,
-		Values:        []string{app.ID},
-		FlattenMode:   model.DNSRecordFlattenModeApp,
-		Source:        model.DNSRecordSourceAppDomain,
-		SourceRefType: model.DNSRecordSourceRefTypeAppDomain,
-		SourceRefID:   "example.com",
-		Status:        model.DNSRecordStatusActive,
-	}, false))(t)
+	record := testkit.Must(s.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeFUGUEAPP, Values: []string{app.ID}, FlattenMode: model.DNSRecordFlattenModeApp, Source: model.DNSRecordSourceAppDomain, SourceRefType: model.DNSRecordSourceRefTypeAppDomain, SourceRefID: "example.com", Status: model.DNSRecordStatusActive}, false))(t)
 	now := time.Now().UTC().Add(-time.Hour)
-	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{
-		Hostname:         "example.com",
-		AppID:            app.ID,
-		TenantID:         app.TenantID,
-		Status:           model.AppDomainStatusVerified,
-		DNSMode:          model.AppDomainDNSModeExternal,
-		DNSStatus:        model.AppDomainDNSStatusReady,
-		DNSRecordKind:    model.AppDomainDNSRecordKindFlattened,
-		TLSStatus:        model.AppDomainTLSStatusPending,
-		RouteTarget:      server.primaryCustomDomainTarget(app),
-		LastCheckedAt:    &now,
-		DNSLastCheckedAt: &now,
-		VerifiedAt:       &now,
-		CreatedAt:        now,
-		UpdatedAt:        now,
-	})), "put stale external domain")
+	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{Hostname: "example.com", AppID: app.ID, TenantID: app.TenantID, Status: model.AppDomainStatusVerified, DNSMode: model.AppDomainDNSModeExternal, DNSStatus: model.AppDomainDNSStatusReady, DNSRecordKind: model.AppDomainDNSRecordKindFlattened, TLSStatus: model.AppDomainTLSStatusPending, RouteTarget: server.primaryCustomDomainTarget(app), LastCheckedAt: &now, DNSLastCheckedAt: &now, VerifiedAt: &now, CreatedAt: now, UpdatedAt: now})), "put stale external domain")
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains/verify", apiKey, map[string]any{"hostname": "example.com"})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
@@ -141,25 +100,14 @@ func TestVerifyAppDomainRestoresManagedDNSFromOwnedRecord(t *testing.T) {
 		Verified bool            `json:"verified"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	testkit.Requiref(t, !(!response.Verified ||
-		response.Domain.DNSMode != model.AppDomainDNSModeManaged ||
-		response.Domain.DNSZoneID != zone.ID ||
-		response.Domain.DNSRecordID != record.ID ||
-		response.Domain.DNSRecordSource != model.DNSRecordSourceAppDomain), "expected verify to restore managed DNS relationship, got %+v", response.Domain)
+	testkit.Requiref(t, !(!response.Verified || response.Domain.DNSMode != model.AppDomainDNSModeManaged || response.Domain.DNSZoneID != zone.ID || response.Domain.DNSRecordID != record.ID || response.Domain.DNSRecordSource != model.DNSRecordSourceAppDomain), "expected verify to restore managed DNS relationship, got %+v", response.Domain)
 }
 
 func TestPutAppDomainManagedDNSDoesNotOverwriteUserRecord(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, _, app, _ := setupAppDomainTestServer(t)
 	zone := putHostedDNSZoneForEdgeDNSTest(t, s, app.TenantID, "example.com")
-	testkit.NoErr(t, testkit.Err(s.PutDNSRecord(zone, model.DNSRecord{
-		Name:        "@",
-		Type:        model.DNSRecordTypeFUGUEAPP,
-		Values:      []string{"other-app"},
-		FlattenMode: model.DNSRecordFlattenModeApp,
-		Source:      model.DNSRecordSourceUser,
-		Status:      model.DNSRecordStatusActive,
-	}, false)), "put user owned FUGUE_APP record")
+	testkit.NoErr(t, testkit.Err(s.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeFUGUEAPP, Values: []string{"other-app"}, FlattenMode: model.DNSRecordFlattenModeApp, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive}, false)), "put user owned FUGUE_APP record")
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{"dns_mode": "managed", "hostname": "example.com"})
 	mustStatus(t, recorder, http.StatusConflict)
 	records := testkit.Must(s.ListDNSRecords(zone.ID))(t)
@@ -173,20 +121,7 @@ func TestListAppDomainsRefreshesStalePendingDomain(t *testing.T) {
 	s, server, apiKey, _, app, resolver := setupAppDomainTestServer(t)
 	expectedTarget := server.primaryCustomDomainTarget(app)
 	stale := time.Now().UTC().Add(-time.Minute)
-	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{
-		Hostname:         "www.example.com",
-		AppID:            app.ID,
-		TenantID:         app.TenantID,
-		Status:           model.AppDomainStatusPending,
-		DNSStatus:        model.AppDomainDNSStatusPending,
-		RouteTarget:      expectedTarget,
-		LastMessage:      "create a CNAME record for www.example.com pointing to " + expectedTarget,
-		DNSLastMessage:   "create a CNAME record for www.example.com pointing to " + expectedTarget,
-		LastCheckedAt:    &stale,
-		DNSLastCheckedAt: &stale,
-		CreatedAt:        stale,
-		UpdatedAt:        stale,
-	})), "put stale pending domain")
+	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{Hostname: "www.example.com", AppID: app.ID, TenantID: app.TenantID, Status: model.AppDomainStatusPending, DNSStatus: model.AppDomainDNSStatusPending, RouteTarget: expectedTarget, LastMessage: "create a CNAME record for www.example.com pointing to " + expectedTarget, DNSLastMessage: "create a CNAME record for www.example.com pointing to " + expectedTarget, LastCheckedAt: &stale, DNSLastCheckedAt: &stale, CreatedAt: stale, UpdatedAt: stale})), "put stale pending domain")
 	resolver.cname["www.example.com"] = expectedTarget + "."
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains", apiKey, nil, http.StatusOK)
 	var response struct {
@@ -206,20 +141,7 @@ func TestGetAppDomainDiagnosisRefreshesStalePendingDomain(t *testing.T) {
 	s, server, apiKey, _, app, resolver := setupAppDomainTestServer(t)
 	expectedTarget := server.primaryCustomDomainTarget(app)
 	stale := time.Now().UTC().Add(-time.Minute)
-	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{
-		Hostname:         "www.example.com",
-		AppID:            app.ID,
-		TenantID:         app.TenantID,
-		Status:           model.AppDomainStatusPending,
-		DNSStatus:        model.AppDomainDNSStatusPending,
-		RouteTarget:      expectedTarget,
-		LastMessage:      "CNAME for www.example.com points to www.example.com; expected " + expectedTarget,
-		DNSLastMessage:   "CNAME for www.example.com points to www.example.com; expected " + expectedTarget,
-		LastCheckedAt:    &stale,
-		DNSLastCheckedAt: &stale,
-		CreatedAt:        stale,
-		UpdatedAt:        stale,
-	})), "put stale pending domain")
+	testkit.NoErr(t, testkit.Err(s.PutAppDomain(model.AppDomain{Hostname: "www.example.com", AppID: app.ID, TenantID: app.TenantID, Status: model.AppDomainStatusPending, DNSStatus: model.AppDomainDNSStatusPending, RouteTarget: expectedTarget, LastMessage: "CNAME for www.example.com points to www.example.com; expected " + expectedTarget, DNSLastMessage: "CNAME for www.example.com points to www.example.com; expected " + expectedTarget, LastCheckedAt: &stale, DNSLastCheckedAt: &stale, CreatedAt: stale, UpdatedAt: stale})), "put stale pending domain")
 	resolver.cname["www.example.com"] = expectedTarget + "."
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/diagnosis?hostname=www.example.com", apiKey, nil, http.StatusOK)
 	var response struct {
@@ -230,9 +152,7 @@ func TestGetAppDomainDiagnosisRefreshesStalePendingDomain(t *testing.T) {
 	testkit.Requiref(t, !(domain.Status != model.AppDomainStatusVerified || domain.DNSStatus != model.AppDomainDNSStatusReady || domain.DNSRecordKind != model.AppDomainDNSRecordKindCNAME), "expected stale pending domain diagnosis to refresh to verified, got %+v", response.Diagnosis)
 	testkit.Requiref(t, response.Diagnosis.DNSObservation.Verified == true, "expected refreshed diagnosis DNS observation to verify, got %+v", response.Diagnosis)
 	for _, check := range response.Diagnosis.Checks {
-		if check.Name == "domain_verified" && check.Status != "pass" {
-			t.Fatalf("expected domain_verified check to pass after read refresh, got %+v", response.Diagnosis.Checks)
-		}
+		testkit.Requiref(t, !(check.Name == "domain_verified" && check.Status != "pass"), "expected domain_verified check to pass after read refresh, got %+v", response.Diagnosis.Checks)
 	}
 	persisted := testkit.Must(s.GetAppDomain("www.example.com"))(t)
 	testkit.Requiref(t, !(persisted.Status != model.AppDomainStatusVerified || persisted.DNSStatus != model.AppDomainDNSStatusReady), "expected refreshed diagnosis domain to persist, got %+v", persisted)
@@ -497,11 +417,7 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 	resolver.cname["www.example.com"] = expectedTarget + "."
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{"hostname": "www.example.com"})
 	mustStatus(t, recorder, http.StatusOK)
-	errorReport := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{
-		"hostname":         "www.example.com",
-		"tls_status":       model.AppDomainTLSStatusError,
-		"tls_last_message": "certificate issuance failed",
-	})
+	errorReport := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{"hostname": "www.example.com", "tls_status": model.AppDomainTLSStatusError, "tls_last_message": "certificate issuance failed"})
 	mustStatus(t, errorReport, http.StatusOK)
 	domain := testkit.Must(s.GetAppDomain("www.example.com"))(t)
 	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusError, "expected error TLS status, got %+v", domain)
@@ -515,24 +431,13 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusPending, "expected pending TLS status without a shared certificate, got %+v", domain)
 	testkit.Requiref(t, domain.TLSLastMessage == "ignored", "expected pending report to keep the TLS last message, got %+v", domain)
 	testkit.Requiref(t, !(domain.TLSLastCheckedAt == nil || domain.TLSReadyAt != nil), "expected pending report timestamps to reflect the missing certificate, got %+v", domain)
-	readyWithCert := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{
-		"hostname":        "www.example.com",
-		"tls_status":      model.AppDomainTLSStatusReady,
-		"certificate_pem": certPEM,
-		"private_key_pem": keyPEM,
-		"metadata_json":   metadataJSON,
-		"issuer_storage":  "acme-v02.api.letsencrypt.org-directory",
-	})
+	readyWithCert := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{"hostname": "www.example.com", "tls_status": model.AppDomainTLSStatusReady, "certificate_pem": certPEM, "private_key_pem": keyPEM, "metadata_json": metadataJSON, "issuer_storage": "acme-v02.api.letsencrypt.org-directory"})
 	mustStatus(t, readyWithCert, http.StatusOK)
 	domain = testkit.Must(s.GetAppDomain("www.example.com"))(t)
 	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusReady, "expected ready TLS status after shared certificate upload, got %+v", domain)
 	testkit.Requiref(t, domain.TLSLastMessage == "", "expected ready report to clear TLS last message, got %+v", domain)
 	testkit.Requiref(t, !(domain.TLSLastCheckedAt == nil || domain.TLSReadyAt == nil), "expected ready report timestamps to be set, got %+v", domain)
-	pendingAfterCert := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{
-		"hostname":         "www.example.com",
-		"tls_status":       model.AppDomainTLSStatusPending,
-		"tls_last_message": "warmup retry still pending",
-	})
+	pendingAfterCert := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{"hostname": "www.example.com", "tls_status": model.AppDomainTLSStatusPending, "tls_last_message": "warmup retry still pending"})
 	mustStatus(t, pendingAfterCert, http.StatusOK)
 	domain = testkit.Must(s.GetAppDomain("www.example.com"))(t)
 	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusReady, "expected shared certificate to prevent TLS downgrade, got %+v", domain)
@@ -546,13 +451,7 @@ func TestEdgeDomainTLSReportAllowsSubpathRouteOnSameHostname(t *testing.T) {
 	resolver.cname["www.example.com"] = expectedTarget + "."
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{"hostname": "www.example.com"})
 	mustStatus(t, recorder, http.StatusOK)
-	testkit.NoErr(t, testkit.Err(s.CreateAppWithRoute(app.TenantID, app.ProjectID, "api", "", model.AppSpec{Image: "ghcr.io/example/api:latest", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{
-		Hostname:    "www.example.com",
-		BaseDomain:  "example.com",
-		PublicURL:   "https://www.example.com/v1",
-		PathPrefix:  "/v1",
-		ServicePort: 8000,
-	})), "create subpath app route on custom domain hostname")
+	testkit.NoErr(t, testkit.Err(s.CreateAppWithRoute(app.TenantID, app.ProjectID, "api", "", model.AppSpec{Image: "ghcr.io/example/api:latest", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{Hostname: "www.example.com", BaseDomain: "example.com", PublicURL: "https://www.example.com/v1", PathPrefix: "/v1", ServicePort: 8000})), "create subpath app route on custom domain hostname")
 	report := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{"hostname": "www.example.com", "tls_status": model.AppDomainTLSStatusPending, "tls_last_message": "warmup check"})
 	mustStatus(t, report, http.StatusOK)
 	domain := testkit.Must(s.GetAppDomain("www.example.com"))(t)
@@ -567,14 +466,7 @@ func TestEdgeDomainTLSReportAcceptsPlatformRootCustomDomain(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", platformAdminKey, map[string]any{"hostname": "fugue.pro"})
 	mustStatus(t, recorder, http.StatusOK)
 	certPEM, keyPEM, metadataJSON := generateTestTLSCertificateBundle(t, "fugue.pro")
-	report := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{
-		"hostname":        "fugue.pro",
-		"tls_status":      model.AppDomainTLSStatusReady,
-		"certificate_pem": certPEM,
-		"private_key_pem": keyPEM,
-		"metadata_json":   metadataJSON,
-		"issuer_storage":  "acme-v02.api.letsencrypt.org-directory",
-	})
+	report := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{"hostname": "fugue.pro", "tls_status": model.AppDomainTLSStatusReady, "certificate_pem": certPEM, "private_key_pem": keyPEM, "metadata_json": metadataJSON, "issuer_storage": "acme-v02.api.letsencrypt.org-directory"})
 	mustStatus(t, report, http.StatusOK)
 	domain := testkit.Must(s.GetAppDomain("fugue.pro"))(t)
 	testkit.Requiref(t, domain.TLSStatus == model.AppDomainTLSStatusReady, "expected ready TLS status, got %+v", domain)
@@ -596,12 +488,7 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 	testkit.Requiref(t, diagnosisEnvelope.Diagnosis.DNSObservation.Verified == true, "expected DNS to verify, got %+v", diagnosisEnvelope.Diagnosis)
 	testkit.Requiref(t, !diagnosisEnvelope.Diagnosis.SharedTLSCertificate.Present, "expected no shared certificate before upload, got %+v", diagnosisEnvelope.Diagnosis)
 	certPEM, keyPEM, metadataJSON := generateTestTLSCertificateBundle(t, "www.example.com")
-	putBundle := performJSONRequest(t, server, http.MethodPut, "/v1/edge/domains/www.example.com/tls-bundle?token=edge-secret", "", map[string]any{
-		"certificate_pem": certPEM,
-		"private_key_pem": keyPEM,
-		"metadata_json":   metadataJSON,
-		"issuer_storage":  "acme-v02.api.letsencrypt.org-directory",
-	})
+	putBundle := performJSONRequest(t, server, http.MethodPut, "/v1/edge/domains/www.example.com/tls-bundle?token=edge-secret", "", map[string]any{"certificate_pem": certPEM, "private_key_pem": keyPEM, "metadata_json": metadataJSON, "issuer_storage": "acme-v02.api.letsencrypt.org-directory"})
 	mustStatus(t, putBundle, http.StatusOK)
 	var putBundleEnvelope struct {
 		Certificate model.EdgeTLSCertificate `json:"certificate"`
@@ -650,16 +537,7 @@ func generateTestTLSCertificateBundleAt(t *testing.T, hostname string, notBefore
 	priv := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	serialLimit := new(big.Int).Lsh(big.NewInt(1), 62)
 	serialNumber := testkit.Must(rand.Int(rand.Reader, serialLimit))(t)
-	template := x509.Certificate{
-		SerialNumber:          serialNumber,
-		Subject:               pkix.Name{CommonName: hostname},
-		DNSNames:              []string{hostname},
-		NotBefore:             notBefore,
-		NotAfter:              notAfter,
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true,
-	}
+	template := x509.Certificate{SerialNumber: serialNumber, Subject: pkix.Name{CommonName: hostname}, DNSNames: []string{hostname}, NotBefore: notBefore, NotAfter: notAfter, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true}
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv))(t)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyBytes := testkit.Must(x509.MarshalECPrivateKey(priv))(t)
@@ -682,16 +560,7 @@ func setupAppDomainTestServerWithDomains(t *testing.T, appBaseDomain string) (*s
 	_, platformAdminKey := mustCreateAPIKey(t, s, tenant.ID, "platform-admin", []string{"platform.admin"})
 	routeHostname := "demo." + appBaseDomain
 	app := testkit.Must(s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{Hostname: routeHostname, BaseDomain: appBaseDomain, PublicURL: "https://" + routeHostname, ServicePort: 8080}))(t)
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		AppBaseDomain:                          appBaseDomain,
-		APIPublicDomain:                        "api.example.com",
-		EdgeQualityRankingMode:                 "active",
-		BundleSigningKey:                       "platform-artifact-api-test-signing-key",
-		BundleSigningKeyID:                     "platform-artifact-api-test",
-		EdgeActivationPlanSigningKey:           "edge-activation-api-test-signing-key-material",
-		EdgeActivationPlanSigningKeyID:         "public-data-plane-release",
-		EdgeActivationPlanSigningKeyGeneration: "generation-test-0001",
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: appBaseDomain, APIPublicDomain: "api.example.com", EdgeQualityRankingMode: "active", BundleSigningKey: "platform-artifact-api-test-signing-key", BundleSigningKeyID: "platform-artifact-api-test", EdgeActivationPlanSigningKey: "edge-activation-api-test-signing-key-material", EdgeActivationPlanSigningKeyID: "public-data-plane-release", EdgeActivationPlanSigningKeyGeneration: "generation-test-0001"})
 	// Test-only fixture for legacy-auth coverage. Production Server instances
 	// cannot set this unexported field and authenticate only scoped node tokens.
 	server.testLegacyEdgeToken = "edge-secret"

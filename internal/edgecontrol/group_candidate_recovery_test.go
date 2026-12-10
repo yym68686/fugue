@@ -37,9 +37,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 	stageHTTP.Header.Set("Content-Type", "application/json")
 	stageRecorder := httptest.NewRecorder()
 	stageHandler.ServeHTTP(stageRecorder, stageHTTP)
-	if stageRecorder.Code != http.StatusOK {
-		t.Fatalf("seed staged candidate status=%d body=%s", stageRecorder.Code, stageRecorder.Body.String())
-	}
+	testkit.Requiref(t, stageRecorder.Code == http.StatusOK, "seed staged candidate status=%d body=%s", stageRecorder.Code, stageRecorder.Body.String())
 	candidate, _, err = store.ReadGroupCandidate(context.Background(), groupID)
 	mustNoErr(t, err)
 	authority, err = store.ReadGroupAuthority(context.Background(), groupID)
@@ -51,10 +49,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 	authority, err = store.ReadGroupAuthority(context.Background(), groupID)
 	testkit.Requiref(t, !(err != nil || candidate.Epoch > authority.Published.PublicationSequence), "fixture candidate was not superseded by the refreshed publication: candidate=%+v authority=%+v err=%v", candidate, authority, err)
 	requestAuthoritySequence := authority.LedgerHead.Sequence
-	failed := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: groupID, Status: GroupAuthorityStatusFailed,
-		CandidateLedgerSequence: authority.Published.CandidateLedgerSequence, RouteIntentGeneration: "candidate-recovery-audit-tail",
-		LastPublishedBundleGeneration: authority.Published.Bundle.Generation, FailureCode: GroupAuthorityFailureSigning,
-		Authority: "edge-control", PublicationEnabled: true, RecordedAt: refreshedAt.Add(time.Minute)}
+	failed := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: groupID, Status: GroupAuthorityStatusFailed, CandidateLedgerSequence: authority.Published.CandidateLedgerSequence, RouteIntentGeneration: "candidate-recovery-audit-tail", LastPublishedBundleGeneration: authority.Published.Bundle.Generation, FailureCode: GroupAuthorityFailureSigning, Authority: "edge-control", PublicationEnabled: true, RecordedAt: refreshedAt.Add(time.Minute)}
 	testkit.NoErr(t, testkit.Err(store.AppendGroupAuthorityCAS(context.Background(), groupID, requestAuthoritySequence, authority.Published.CandidateLedgerSequence, failed, nil)), "append publication-preserving audit tail")
 	recoveryMetrics := NewGroupCandidateRecoveryMetrics()
 	handler, err := NewGroupCandidateRecoveryHandler(GroupCandidateRecoveryHandlerConfig{
@@ -93,9 +88,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 	replayRequest := httptest.NewRequest(http.MethodPost, GroupCandidateRecoveryPathV1, bytes.NewReader(replayRaw))
 	replayRequest.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(replay, replayRequest)
-	if replay.Code != http.StatusOK {
-		t.Fatalf("fence replay status=%d body=%s", replay.Code, replay.Body.String())
-	}
+	testkit.Requiref(t, replay.Code == http.StatusOK, "fence replay status=%d body=%s", replay.Code, replay.Body.String())
 	if metrics := recoveryMetrics.Snapshot(); metrics.Accepted != 2 || metrics.Conflict != 0 || metrics.Rejected != 0 || metrics.Unavailable != 0 {
 		t.Fatalf("candidate recovery metrics after accepted request and replay = %+v", metrics)
 	}

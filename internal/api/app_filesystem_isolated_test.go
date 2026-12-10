@@ -53,14 +53,7 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 			testkit.Requiref(t, op.ContainerName == runtime.AppWorkspaceContainerName, "expected sidecar %q, got %q", runtime.AppWorkspaceContainerName, op.ContainerName)
 			switch op.Request.Operation {
 			case workspacefs.OpTree:
-				return workspacefs.HelperResponse{
-					OK: true,
-					Entries: []workspacefs.TreeEntry{
-						{Name: "notes", Relative: "notes", Kind: "dir", Mode: 0o755, ModifiedAt: time.Unix(1700000000, 0).UTC(), HasChildren: true},
-						{Name: "hello.txt", Relative: "hello.txt", Kind: "file", Size: 5, Mode: 0o644, ModifiedAt: time.Unix(1700000001, 0).UTC()},
-						{Name: "link", Relative: "link", Kind: "symlink", Mode: 0o777, ModifiedAt: time.Unix(1700000002, 0).UTC()},
-					},
-				}, nil, nil
+				return workspacefs.HelperResponse{OK: true, Entries: []workspacefs.TreeEntry{{Name: "notes", Relative: "notes", Kind: "dir", Mode: 0o755, ModifiedAt: time.Unix(1700000000, 0).UTC(), HasChildren: true}, {Name: "hello.txt", Relative: "hello.txt", Kind: "file", Size: 5, Mode: 0o644, ModifiedAt: time.Unix(1700000001, 0).UTC()}, {Name: "link", Relative: "link", Kind: "symlink", Mode: 0o777, ModifiedAt: time.Unix(1700000002, 0).UTC()}}}, nil, nil
 			case workspacefs.OpRead:
 				if op.Request.RelativePath == "missing.txt" {
 					return workspacefs.HelperResponse{OK: false, ErrorCode: workspacefs.ErrorCodeNotFound, Error: "path not found"}, nil, nil
@@ -97,21 +90,13 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 	callsBefore := len(execFake.calls)
 	for _, blocked := range []string{"/proc/1/environ", "/run/secrets/token", "/workspace/.fugue-workspace-state/meta"} {
 		res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path="+url.QueryEscape(blocked), apiKey, nil)
-		if res.Code != http.StatusForbidden && res.Code != http.StatusBadRequest {
-			t.Fatalf("expected 403/400 for blocked path %q, got %d body=%s", blocked, res.Code, res.Body.String())
-		}
+		testkit.Requiref(t, !(res.Code != http.StatusForbidden && res.Code != http.StatusBadRequest), "expected 403/400 for blocked path %q, got %d body=%s", blocked, res.Code, res.Body.String())
 	}
 	testkit.Requiref(t, len(execFake.calls) == callsBefore, "blocked paths should not invoke helper; got %d extra calls", len(execFake.calls)-callsBefore)
 	// 4. Helper-detected symlink/protected path maps to 403.
 	res = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/escape", apiKey, nil, http.StatusForbidden)
 	// 5. Write, mkdir, delete succeed and emit correlated audit records.
-	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{
-		"path":          "/workspace/notes/new.txt",
-		"content":       base64.StdEncoding.EncodeToString([]byte("hi")),
-		"encoding":      "base64",
-		"mode":          0o640,
-		"mkdir_parents": true,
-	})
+	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{"path": "/workspace/notes/new.txt", "content": base64.StdEncoding.EncodeToString([]byte("hi")), "encoding": "base64", "mode": 0o640, "mkdir_parents": true})
 	mustStatus(t, res, http.StatusOK)
 	reqID := res.Header().Get("X-Request-ID")
 	events, err := st.ListAuditEventsByRequest(app.TenantID, false, 10, app.ProjectID, reqID)
@@ -134,19 +119,9 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 	s := newStoreTestDatabase(t, "isolated-fs-workload")
 	tenant := mustCreateTenant(t, s, "Workload FS Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "Project A", "")
-	gateway, err := s.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{
-		Image:             "ghcr.io/example/gateway:latest",
-		Replicas:          1,
-		RuntimeID:         "runtime_managed_shared",
-		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}},
-	})
+	gateway, err := s.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{Image: "ghcr.io/example/gateway:latest", Replicas: 1, RuntimeID: "runtime_managed_shared", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}})
 	mustNoErr(t, err)
-	sibling, err := s.CreateApp(tenant.ID, project.ID, "sibling", "", model.AppSpec{
-		Image:             "ghcr.io/example/sibling:latest",
-		Replicas:          1,
-		RuntimeID:         "runtime_managed_shared",
-		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}},
-	})
+	sibling, err := s.CreateApp(tenant.ID, project.ID, "sibling", "", model.AppSpec{Image: "ghcr.io/example/sibling:latest", Replicas: 1, RuntimeID: "runtime_managed_shared", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}})
 	mustNoErr(t, err)
 	authenticator := auth.New(s, "signing-secret")
 	authenticator.WorkloadIdentitySigningKey = "signing-secret"
@@ -172,13 +147,7 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 	}
 	managerToken := setAndIssueWorkloadToken(t, server, gateway, workloadidentity.ModeChildManager)
 	// Create a directly managed child app.
-	importRes := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", managerToken, map[string]any{
-		"image_ref":          "ghcr.io/example/session:1.0",
-		"name":               "child-session",
-		"service_port":       8080,
-		"network_mode":       model.AppNetworkModeInternal,
-		"persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeDedicatedPVC, "mounts": []map[string]any{{"kind": "directory", "path": "/workspace"}}},
-	})
+	importRes := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", managerToken, map[string]any{"image_ref": "ghcr.io/example/session:1.0", "name": "child-session", "service_port": 8080, "network_mode": model.AppNetworkModeInternal, "persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeDedicatedPVC, "mounts": []map[string]any{{"kind": "directory", "path": "/workspace"}}}})
 	mustStatus(t, importRes, http.StatusAccepted)
 	var imported struct {
 		App model.App `json:"app"`
@@ -272,23 +241,13 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	st, server, apiKey, wsApp := setupAppFilesystemTestServer(t, true)
 	server.auth = auth.New(st, "signing-secret")
 	server.auth.WorkloadIdentitySigningKey = "signing-secret"
-	statelessApp := testkit.Must(st.CreateApp(wsApp.TenantID, wsApp.ProjectID, "stateless-service", "", model.AppSpec{
-		Image:     "example.com/service:v1",
-		RuntimeID: wsApp.Spec.RuntimeID,
-		Replicas:  1,
-		Ports:     []int{8080},
-		Files:     []model.AppFile{{Path: "/app/secret.key", Content: "top-secret", Secret: true}},
-	}))(t)
+	statelessApp := testkit.Must(st.CreateApp(wsApp.TenantID, wsApp.ProjectID, "stateless-service", "", model.AppSpec{Image: "example.com/service:v1", RuntimeID: wsApp.Spec.RuntimeID, Replicas: 1, Ports: []int{8080}, Files: []model.AppFile{{Path: "/app/secret.key", Content: "top-secret", Secret: true}}}))(t)
 	pod := kubePodInfo{}
 	pod.Metadata.Name = "service-pod-1"
 	pod.Metadata.UID = "pod-uid-dual"
 	pod.Metadata.CreationTimestamp = time.Now().UTC()
 	pod.Status.Phase = "Running"
-	pod.Status.ContainerStatuses = []kubeContainerStatus{
-		{Name: wsApp.Name, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}},
-		{Name: statelessApp.Name, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}},
-		{Name: runtime.AppWorkspaceContainerName, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}},
-	}
+	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: wsApp.Name, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}, {Name: statelessApp.Name, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}, {Name: runtime.AppWorkspaceContainerName, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
@@ -301,17 +260,7 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 		},
 	}
 	server.isolatedFilesystem = isolatedFake
-	mainExec := &fakeFilesystemExecRunner{
-		outputs: [][]byte{
-			[]byte(encodeFilesystemTreeLine("app", "/app", "dir", 4096, 0o755, time.Unix(1700000000, 0).UTC(), true) + "\n" +
-				encodeFilesystemTreeLine("hosts", "/etc/hosts", "file", 12, 0o644, time.Unix(1700000001, 0).UTC(), false) + "\n"),
-			[]byte("12\t644\t1700000001\nservice-body"),
-			[]byte("5\t644\t1700000002\n"),
-			[]byte("4096\t755\t1700000003\n"),
-			[]byte(""),
-			[]byte("9\t644\t1700000004\nlive-file"),
-		},
-	}
+	mainExec := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte(encodeFilesystemTreeLine("app", "/app", "dir", 4096, 0o755, time.Unix(1700000000, 0).UTC(), true) + "\n" + encodeFilesystemTreeLine("hosts", "/etc/hosts", "file", 12, 0o644, time.Unix(1700000001, 0).UTC(), false) + "\n"), []byte("12\t644\t1700000001\nservice-body"), []byte("5\t644\t1700000002\n"), []byte("4096\t755\t1700000003\n"), []byte(""), []byte("9\t644\t1700000004\nlive-file")}}
 	server.filesystemExecRunner = mainExec
 	// 1. Tenant/admin on stateless app lists /, reads, writes, mkdirs, deletes via main container.
 	res := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree?depth=1", apiKey, nil, http.StatusOK)
@@ -333,9 +282,7 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	// 3. Tenant/admin on persistent-workspace app uses isolated helper for default root & /workspace,
 	// and main container exec for explicit container-rootfs paths outside /workspace.
 	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+wsApp.ID+"/filesystem/tree", apiKey, nil)
-	if res.Code != http.StatusOK || len(isolatedFake.calls) != 1 {
-		t.Fatalf("expected workspace tree via isolated helper: status=%d calls=%d body=%s", res.Code, len(isolatedFake.calls), res.Body.String())
-	}
+	testkit.Requiref(t, !(res.Code != http.StatusOK || len(isolatedFake.calls) != 1), "expected workspace tree via isolated helper: status=%d calls=%d body=%s", res.Code, len(isolatedFake.calls), res.Body.String())
 	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+wsApp.ID+"/filesystem/file?path=/app/live.txt", apiKey, nil)
 	testkit.Requiref(t, !(res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "live-file")), "expected explicit rootfs read via main container: status=%d body=%s", res.Code, res.Body.String())
 	testkit.Requiref(t, len(isolatedFake.calls) == 1, "explicit rootfs read should not invoke isolated helper, got %d calls", len(isolatedFake.calls))

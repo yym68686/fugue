@@ -27,9 +27,7 @@ func TestObjectStorageBusyIsRetryableWithoutExecutingMutation(t *testing.T) {
 		srv.objectStorageRun(rec, req, func() error { called = true; return nil })
 		var result httpx.ErrorResponse
 		mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &result))
-		if called || rec.Code != http.StatusConflict || result.Code != "object_storage_busy" || !result.Retryable || rec.Header().Get("Retry-After") != "1" {
-			t.Fatalf("unexpected busy response: called=%t status=%d body=%s headers=%v", called, rec.Code, rec.Body.String(), rec.Header())
-		}
+		testkit.Requiref(t, !(called || rec.Code != http.StatusConflict || result.Code != "object_storage_busy" || !result.Retryable || rec.Header().Get("Retry-After") != "1"), "unexpected busy response: called=%t status=%d body=%s headers=%v", called, rec.Code, rec.Body.String(), rec.Header())
 		return nil
 	})
 	testkit.Requiref(t, !(err != nil || !acquired), "hold management lock: acquired=%t err=%v", acquired, err)

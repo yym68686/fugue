@@ -97,9 +97,7 @@ func TestRegistryReachabilityCheckFallsBackToReadyNodeLocalImageCache(t *testing
 
 func TestDistributedRegistryCompatibilityDoesNotProbeLogicalHostname(t *testing.T) {
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/apis/apps/v1/namespaces/fugue-system/daemonsets" {
-			t.Fatalf("unexpected kubernetes path %q", r.URL.String())
-		}
+		testkit.Requiref(t, r.URL.Path == "/apis/apps/v1/namespaces/fugue-system/daemonsets", "unexpected kubernetes path %q", r.URL.String())
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"fugue-fugue-image-cache","labels":{"app.kubernetes.io/component":"image-cache","app.kubernetes.io/instance":"fugue"}},"status":{"desiredNumberScheduled":2,"numberReady":2,"numberAvailable":2,"updatedNumberScheduled":2}}]}`))
 	}))
@@ -172,26 +170,7 @@ func TestRegistryReachabilityCheckPassesOnRegistryV2Endpoint(t *testing.T) {
 
 func TestRouteServingModesKeepPathPrefixRoutesSeparate(t *testing.T) {
 	generatedAt := time.Date(2026, 5, 25, 0, 0, 0, 0, time.UTC)
-	routes := []model.EdgeRouteBinding{
-		{
-			Hostname:          "api.example.com",
-			PathPrefix:        "/",
-			Status:            model.EdgeRouteStatusActive,
-			RoutePolicy:       model.EdgeRoutePolicyEnabled,
-			SelectedEdgeGroup: "edge-a",
-			RuntimeEdgeGroup:  "edge-a",
-			RouteKind:         model.EdgeRouteKindPlatform,
-		},
-		{
-			Hostname:          "api.example.com",
-			PathPrefix:        "/v1",
-			Status:            model.EdgeRouteStatusActive,
-			RoutePolicy:       model.EdgeRoutePolicyEnabled,
-			SelectedEdgeGroup: "edge-b",
-			RuntimeEdgeGroup:  "edge-b",
-			RouteKind:         model.EdgeRouteKindPlatform,
-		},
-	}
+	routes := []model.EdgeRouteBinding{{Hostname: "api.example.com", PathPrefix: "/", Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, SelectedEdgeGroup: "edge-a", RuntimeEdgeGroup: "edge-a", RouteKind: model.EdgeRouteKindPlatform}, {Hostname: "api.example.com", PathPrefix: "/v1", Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, SelectedEdgeGroup: "edge-b", RuntimeEdgeGroup: "edge-b", RouteKind: model.EdgeRouteKindPlatform}}
 	modes := routeServingModes(routes, generatedAt)
 	testkit.Requiref(t, len(modes) == 2, "expected two serving modes, got %+v", modes)
 	testkit.Requiref(t, !(modes[0].Hostname != "api.example.com" || modes[0].PathPrefix != "/"), "expected root route first, got %+v", modes[0])
@@ -293,68 +272,21 @@ func TestHeadscaleReachabilityCheckFailsOnUnpinnedHostPathDeployment(t *testing.
 
 func TestEdgeInventoryHealthyAcceptsDegradedServingLKG(t *testing.T) {
 	now := time.Now().UTC()
-	nodes := []model.EdgeNode{{
-		ID:                 "edge-us-1",
-		EdgeGroupID:        "edge-group-country-us",
-		Status:             model.EdgeHealthDegraded,
-		Healthy:            true,
-		RouteBundleVersion: "routegen_lkg",
-		ServingGeneration:  "routegen_lkg",
-		LKGGeneration:      "routegen_lkg",
-		CaddyRouteCount:    44,
-		CacheStatus:        "stale",
-		LastHeartbeatAt:    &now,
-	}}
+	nodes := []model.EdgeNode{{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthDegraded, Healthy: true, RouteBundleVersion: "routegen_lkg", ServingGeneration: "routegen_lkg", LKGGeneration: "routegen_lkg", CaddyRouteCount: 44, CacheStatus: "stale", LastHeartbeatAt: &now}}
 	testkit.Requiref(t, edgeInventoryHealthy(nodes), "expected degraded edge serving LKG to satisfy autonomy edge inventory")
 }
 
 func TestEdgeInventoryHealthyIgnoresBootstrapPendingEdgeNodes(t *testing.T) {
 	now := time.Now().UTC()
-	nodes := []model.EdgeNode{
-		{
-			ID:                 "edge-us-1",
-			EdgeGroupID:        "edge-group-country-us",
-			Status:             model.EdgeHealthHealthy,
-			Healthy:            true,
-			RouteBundleVersion: "routegen_live",
-			ServingGeneration:  "routegen_live",
-			LKGGeneration:      "routegen_live",
-			CaddyRouteCount:    46,
-			CacheStatus:        "ready",
-			LastHeartbeatAt:    &now,
-		},
-		{ID: "edge-hk-1", EdgeGroupID: "edge-group-country-hk", Status: model.EdgeHealthUnknown, Healthy: false, CaddyRouteCount: 0},
-	}
+	nodes := []model.EdgeNode{{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_live", ServingGeneration: "routegen_live", LKGGeneration: "routegen_live", CaddyRouteCount: 46, CacheStatus: "ready", LastHeartbeatAt: &now}, {ID: "edge-hk-1", EdgeGroupID: "edge-group-country-hk", Status: model.EdgeHealthUnknown, Healthy: false, CaddyRouteCount: 0}}
 	testkit.Requiref(t, edgeInventoryHealthy(nodes), "expected bootstrap pending edge node to be ignored while healthy edge remains serving")
 }
 
 func TestEdgeInventoryHealthyIgnoresRouteBootstrapEdgeNodes(t *testing.T) {
 	now := time.Now().UTC()
 	nodes := []model.EdgeNode{
-		{
-			ID:                 "edge-us-1",
-			EdgeGroupID:        "edge-group-country-us",
-			Status:             model.EdgeHealthHealthy,
-			Healthy:            true,
-			RouteBundleVersion: "routegen_live",
-			ServingGeneration:  "routegen_live",
-			LKGGeneration:      "routegen_live",
-			CaddyRouteCount:    46,
-			CacheStatus:        "ready",
-			LastHeartbeatAt:    &now,
-		},
-		{
-			ID:                 "edge-hk-1",
-			EdgeGroupID:        "edge-group-country-hk",
-			Status:             model.EdgeHealthDegraded,
-			Healthy:            true,
-			RouteBundleVersion: "routegen_bootstrap",
-			ServingGeneration:  "routegen_bootstrap",
-			LKGGeneration:      "routegen_bootstrap",
-			CacheStatus:        "stale",
-			LastError:          "edge routes returned status 500: bundle bootstrap in progress",
-			LastHeartbeatAt:    &now,
-		},
+		{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_live", ServingGeneration: "routegen_live", LKGGeneration: "routegen_live", CaddyRouteCount: 46, CacheStatus: "ready", LastHeartbeatAt: &now},
+		{ID: "edge-hk-1", EdgeGroupID: "edge-group-country-hk", Status: model.EdgeHealthDegraded, Healthy: true, RouteBundleVersion: "routegen_bootstrap", ServingGeneration: "routegen_bootstrap", LKGGeneration: "routegen_bootstrap", CacheStatus: "stale", LastError: "edge routes returned status 500: bundle bootstrap in progress", LastHeartbeatAt: &now},
 	}
 	testkit.Requiref(t, edgeInventoryHealthy(nodes), "expected route bootstrap edge node to be ignored while healthy edge remains serving")
 }
@@ -363,32 +295,8 @@ func TestActiveInventoryFiltersNodesRetiredByNodePolicy(t *testing.T) {
 	now := time.Now().UTC()
 	stale := now.Add(-1 * time.Hour)
 	policies := []model.ClusterNodePolicyStatus{{NodeName: "edge-us-1", Policy: &model.ClusterNodePolicy{EffectiveEdge: true, EffectiveDNS: true}}, {NodeName: "fortedrape8", Policy: &model.ClusterNodePolicy{EffectiveEdge: false, EffectiveDNS: false}}}
-	edgeNodes := []model.EdgeNode{
-		{
-			ID:                 "edge-us-1",
-			EdgeGroupID:        "edge-group-country-us",
-			Status:             model.EdgeHealthHealthy,
-			Healthy:            true,
-			RouteBundleVersion: "routegen_live",
-			ServingGeneration:  "routegen_live",
-			CaddyRouteCount:    40,
-			LastHeartbeatAt:    &now,
-		},
-		{
-			ID:                 "fortedrape8",
-			EdgeGroupID:        "edge-group-country-hk",
-			Status:             model.EdgeHealthHealthy,
-			Healthy:            true,
-			RouteBundleVersion: "routegen_old",
-			ServingGeneration:  "routegen_old",
-			CaddyRouteCount:    40,
-			LastHeartbeatAt:    &stale,
-		},
-	}
-	dnsNodes := []model.DNSNode{
-		{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_live", ServingGeneration: "dnsgen_live", LastHeartbeatAt: &now},
-		{ID: "fortedrape8", EdgeGroupID: "edge-group-country-hk", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_old", ServingGeneration: "dnsgen_old", LastHeartbeatAt: &stale},
-	}
+	edgeNodes := []model.EdgeNode{{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_live", ServingGeneration: "routegen_live", CaddyRouteCount: 40, LastHeartbeatAt: &now}, {ID: "fortedrape8", EdgeGroupID: "edge-group-country-hk", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_old", ServingGeneration: "routegen_old", CaddyRouteCount: 40, LastHeartbeatAt: &stale}}
+	dnsNodes := []model.DNSNode{{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_live", ServingGeneration: "dnsgen_live", LastHeartbeatAt: &now}, {ID: "fortedrape8", EdgeGroupID: "edge-group-country-hk", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_old", ServingGeneration: "dnsgen_old", LastHeartbeatAt: &stale}}
 	activeEdges := activeEdgeNodesForPolicy(edgeNodes, policies)
 	testkit.Requiref(t, !(len(activeEdges) != 1 || activeEdges[0].ID != "edge-us-1"), "expected only active edge policy node, got %#v", activeEdges)
 	testkit.Requiref(t, edgeInventoryHealthy(activeEdges), "expected active edge inventory to ignore retired stale edge node")
@@ -400,11 +308,7 @@ func TestActiveInventoryFiltersNodesRetiredByNodePolicy(t *testing.T) {
 }
 
 func TestPlatformAutonomyBlockRolloutOnlyHardFailures(t *testing.T) {
-	testkit.Requiref(t, !platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{}, []model.StoreInvariantCheck{
-		{Name: "edge", Pass: false, Message: "active=3 total=5"},
-		{Name: "dns", Pass: false, Message: "generation drift"},
-		{Name: "node_policy", Pass: false, Message: "policy inventory stale"},
-	}), "expected data-plane degraded checks to stay visible without blocking rollout")
+	testkit.Requiref(t, !platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{}, []model.StoreInvariantCheck{{Name: "edge", Pass: false, Message: "active=3 total=5"}, {Name: "dns", Pass: false, Message: "generation drift"}, {Name: "node_policy", Pass: false, Message: "policy inventory stale"}}), "expected data-plane degraded checks to stay visible without blocking rollout")
 	testkit.Requiref(t, platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{}, []model.StoreInvariantCheck{{Name: "registry", Pass: false}}), "expected registry hard failure to block rollout")
 	testkit.Requiref(t, platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{BlockRollout: true}, nil), "expected control-plane store block to block rollout")
 	blocking := platformAutonomyBlockingChecks([]model.StoreInvariantCheck{{Name: "edge", Pass: false}, {Name: "discovery_bundle", Pass: false}, {Name: "registry", Pass: false}, {Name: "headscale", Pass: true}})
@@ -414,32 +318,8 @@ func TestPlatformAutonomyBlockRolloutOnlyHardFailures(t *testing.T) {
 func TestActiveInventoryFiltersNodesAbsentFromNodePolicyInventory(t *testing.T) {
 	now := time.Now().UTC()
 	policies := []model.ClusterNodePolicyStatus{{NodeName: "vps-591f4447", Policy: &model.ClusterNodePolicy{EffectiveEdge: true, EffectiveDNS: true}}}
-	edgeNodes := []model.EdgeNode{
-		{
-			ID:                 "vps-591f4447",
-			EdgeGroupID:        "edge-group-country-us",
-			Status:             model.EdgeHealthHealthy,
-			Healthy:            true,
-			RouteBundleVersion: "routegen_live",
-			ServingGeneration:  "routegen_live",
-			CaddyRouteCount:    99,
-			LastHeartbeatAt:    &now,
-		},
-		{
-			ID:                 "bwg",
-			EdgeGroupID:        "edge-group-country-us",
-			Status:             model.EdgeHealthHealthy,
-			Healthy:            true,
-			RouteBundleVersion: "routegen_stale",
-			ServingGeneration:  "routegen_stale",
-			CaddyRouteCount:    99,
-			LastHeartbeatAt:    &now,
-		},
-	}
-	dnsNodes := []model.DNSNode{
-		{ID: "vps-591f4447", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_live", ServingGeneration: "dnsgen_live", LastHeartbeatAt: &now},
-		{ID: "bwg", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_stale", ServingGeneration: "dnsgen_stale", LastHeartbeatAt: &now},
-	}
+	edgeNodes := []model.EdgeNode{{ID: "vps-591f4447", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_live", ServingGeneration: "routegen_live", CaddyRouteCount: 99, LastHeartbeatAt: &now}, {ID: "bwg", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_stale", ServingGeneration: "routegen_stale", CaddyRouteCount: 99, LastHeartbeatAt: &now}}
+	dnsNodes := []model.DNSNode{{ID: "vps-591f4447", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_live", ServingGeneration: "dnsgen_live", LastHeartbeatAt: &now}, {ID: "bwg", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_stale", ServingGeneration: "dnsgen_stale", LastHeartbeatAt: &now}}
 	activeEdges := activeEdgeNodesForPolicy(edgeNodes, policies)
 	testkit.Requiref(t, !(len(activeEdges) != 1 || activeEdges[0].ID != "vps-591f4447"), "expected absent edge node to be treated as retired, got %#v", activeEdges)
 	activeDNS := activeDNSNodesForPolicy(dnsNodes, policies)
@@ -455,14 +335,8 @@ func TestAutonomyActiveInventoryUsesHeartbeatFreshnessAndFailsClosedWhenEmpty(t 
 	now := time.Now().UTC()
 	stale := now.Add(-platformNodeHeartbeatStaleAfter - time.Second)
 	policies := []model.ClusterNodePolicyStatus{{NodeName: "fresh-node", Policy: &model.ClusterNodePolicy{EffectiveEdge: true, EffectiveDNS: true}}, {NodeName: "stale-node", Policy: &model.ClusterNodePolicy{EffectiveEdge: true, EffectiveDNS: true}}}
-	edgeNodes := []model.EdgeNode{
-		{ID: "fresh-node", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_fresh", ServingGeneration: "routegen_fresh", CaddyRouteCount: 1, LastHeartbeatAt: &now},
-		{ID: "stale-node", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_stale", ServingGeneration: "routegen_stale", CaddyRouteCount: 1, LastHeartbeatAt: &stale},
-	}
-	dnsNodes := []model.DNSNode{
-		{ID: "fresh-node", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_fresh", ServingGeneration: "dnsgen_fresh", LastHeartbeatAt: &now},
-		{ID: "stale-node", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_stale", ServingGeneration: "dnsgen_stale", LastHeartbeatAt: &stale},
-	}
+	edgeNodes := []model.EdgeNode{{ID: "fresh-node", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_fresh", ServingGeneration: "routegen_fresh", CaddyRouteCount: 1, LastHeartbeatAt: &now}, {ID: "stale-node", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_stale", ServingGeneration: "routegen_stale", CaddyRouteCount: 1, LastHeartbeatAt: &stale}}
+	dnsNodes := []model.DNSNode{{ID: "fresh-node", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_fresh", ServingGeneration: "dnsgen_fresh", LastHeartbeatAt: &now}, {ID: "stale-node", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_stale", ServingGeneration: "dnsgen_stale", LastHeartbeatAt: &stale}}
 	activeEdges := activeEdgeNodesForAutonomy(edgeNodes, policies, now)
 	testkit.Requiref(t, !(len(activeEdges) != 1 || activeEdges[0].ID != "fresh-node"), "expected autonomy edge inventory to exclude stale heartbeat, got %#v", activeEdges)
 	activeDNS := activeDNSNodesForAutonomy(dnsNodes, policies, now)

@@ -17,10 +17,7 @@ func TestDataWorkspaceTenantAccessGrantExposesGlobalWorkspace(t *testing.T) {
 	_, adminKey := mustCreateAPIKey(t, stateStore, owner.ID, "platform-admin", []string{"platform.admin"})
 	_, readerKey := mustCreateAPIKey(t, stateStore, grantee.ID, "reader", []string{"data.read", "data.write"})
 	_, secondReaderKey := mustCreateAPIKey(t, stateStore, grantee.ID, "second-reader", []string{"data.read"})
-	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{
-		Name:   "global weights",
-		Assets: []model.DataAsset{{Name: "weights", Path: "./weights.pt", MaterializePath: "./weights.pt", Mode: model.DataAssetModeReadMostly, Required: true}},
-	}))(t)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{Name: "global weights", Assets: []model.DataAsset{{Name: "weights", Path: "./weights.pt", MaterializePath: "./weights.pt", Mode: model.DataAssetModeReadMostly, Required: true}}}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "v1", Manifest: model.DataManifest{Entries: []model.DataManifestEntry{}}})), "create snapshot")
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, readerKey, nil, http.StatusNotFound)

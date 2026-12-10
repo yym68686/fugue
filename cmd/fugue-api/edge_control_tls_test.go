@@ -80,11 +80,7 @@ func TestEdgeControlRouteIntentTLSConfigDefaultsOffAndRequiresExactContract(t *t
 	}
 	defaults, err := edgeControlRouteIntentTLSConfigFromEnv(from(nil))
 	testkit.Requiref(t, !(err != nil || defaults != (edgeControlRouteIntentTLSConfig{})), "RouteIntent TLS must default off: config=%+v err=%v", defaults, err)
-	configured, err := edgeControlRouteIntentTLSConfigFromEnv(from(map[string]string{
-		"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_BIND_ADDR":      ":8443",
-		"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_PROJECTION_DIR": "/var/run/secrets/fugue-api-tls",
-		"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_SERVER_NAME":    "fugue-api-tls.fugue-system.svc",
-	}))
+	configured, err := edgeControlRouteIntentTLSConfigFromEnv(from(map[string]string{"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_BIND_ADDR": ":8443", "FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_PROJECTION_DIR": "/var/run/secrets/fugue-api-tls", "FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_SERVER_NAME": "fugue-api-tls.fugue-system.svc"}))
 	testkit.Requiref(t, !(err != nil || configured.BindAddr != ":8443" || configured.ProjectionDir != "/var/run/secrets/fugue-api-tls" || configured.ServerName != "fugue-api-tls.fugue-system.svc"), "unexpected exact config: %+v err=%v", configured, err)
 	for _, values := range []map[string]string{
 		{"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_BIND_ADDR": ":8443"},

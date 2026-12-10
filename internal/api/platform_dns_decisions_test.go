@@ -64,9 +64,7 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 	response := performJSONRequest(t, server, http.MethodGet, endpoint, "decision-admin", nil)
 	var result platformDNSDecisionResponse
 	mustDecodeJSON(t, response, &result)
-	if response.Code != 200 || reads != 1 || result.Backend.PodUID != string(fixture.pod.UID) || result.Snapshot.Publication.Loaded.Digest != "loaded-lkg" || !result.Snapshot.Publication.Rejected {
-		t.Fatal(response.Code, response.Body.String())
-	}
+	testkit.Require(t, !(response.Code != 200 || reads != 1 || result.Backend.PodUID != string(fixture.pod.UID) || result.Snapshot.Publication.Loaded.Digest != "loaded-lkg" || !result.Snapshot.Publication.Rejected), response.Code, response.Body.String())
 	testkit.Require(t, response.Header().Get("Cache-Control") == "private, no-store", "cacheable private data")
 	var after int64
 	mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages`).Scan(&after))

@@ -66,9 +66,7 @@ func TestSSHKeyListRendersTable(t *testing.T) {
 	t.Parallel()
 	createdAt := time.Date(2026, 6, 24, 1, 2, 3, 0, time.UTC)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/ssh/keys" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/ssh/keys"), "unexpected request %s %s", r.Method, r.URL.String())
 		_ = json.NewEncoder(w).Encode(map[string]any{"ssh_keys": []model.SSHKey{{ID: "sshkey_123", Label: "laptop", Fingerprint: "SHA256:test", Status: model.SSHKeyStatusActive, CreatedAt: createdAt}}})
 	}))
 	defer server.Close()
@@ -93,14 +91,7 @@ func TestSSHKeyAddSendsResolvedTenantID(t *testing.T) {
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 			testkit.Requiref(t, request.TenantID == "tenant_123", "expected tenant_123 in create ssh key request, got %q", request.TenantID)
 			testkit.Requiref(t, request.PublicKey == "ssh-ed25519 AQIDBAUGBwg= laptop", "unexpected public key %q", request.PublicKey)
-			_ = json.NewEncoder(w).Encode(map[string]any{"ssh_key": model.SSHKey{
-				ID:          "sshkey_123",
-				TenantID:    request.TenantID,
-				Label:       request.Label,
-				Fingerprint: "SHA256:test",
-				Status:      model.SSHKeyStatusActive,
-				CreatedAt:   time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC),
-			}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ssh_key": model.SSHKey{ID: "sshkey_123", TenantID: request.TenantID, Label: request.Label, Fingerprint: "SHA256:test", Status: model.SSHKeyStatusActive, CreatedAt: time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)}})
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
 		}

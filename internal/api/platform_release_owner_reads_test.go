@@ -219,9 +219,7 @@ func TestReleaseOwnerReadsBoundConcurrentRequests(t *testing.T) {
 	defer cancel()
 	client := &managedAppStatusClient{baseURL: server.URL, client: server.Client()}
 	mustNoErr(t, client.captureReleaseEndpointOwners(ctx, &snapshot))
-	if count.Load() != 12 || maximum.Load() != 4 || len(snapshot.releaseReplicaSets) != 12 {
-		t.Fatal("owner request concurrency or coverage changed", count.Load(), maximum.Load())
-	}
+	testkit.Require(t, !(count.Load() != 12 || maximum.Load() != 4 || len(snapshot.releaseReplicaSets) != 12), "owner request concurrency or coverage changed", count.Load(), maximum.Load())
 }
 
 func BenchmarkReleaseOwnerCapture(b *testing.B) {
@@ -232,20 +230,14 @@ func BenchmarkReleaseOwnerCapture(b *testing.B) {
 	slice.Metadata.Namespace = "tenant-example"
 	for i := range total {
 		name := fmt.Sprintf("revision-%d", i)
-		raw, _ := json.Marshal(map[string]any{
-			"metadata": map[string]any{"namespace": "tenant-example", "name": name, "uid": name + "-uid"},
-			"spec":     map[string]any{"template": map[string]any{"metadata": map[string]any{"labels": map[string]string{"app": "example"}}, "spec": map[string]any{"syntheticIgnoredContent": strings.Repeat("x", 8192)}}},
-		})
+		raw, _ := json.Marshal(map[string]any{"metadata": map[string]any{"namespace": "tenant-example", "name": name, "uid": name + "-uid"}, "spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"labels": map[string]string{"app": "example"}}, "spec": map[string]any{"syntheticIgnoredContent": strings.Repeat("x", 8192)}}}})
 		owners["/apis/apps/v1/namespaces/tenant-example/replicasets/"+name] = string(raw)
 		allOwners = append(allOwners, raw)
 		if i >= referenced {
 			continue
 		}
 		podName, uid := fmt.Sprintf("pod-%d", i), fmt.Sprintf("pod-uid-%d", i)
-		pod, _ := json.Marshal(map[string]any{"metadata": map[string]any{
-			"namespace": "tenant-example", "name": podName, "uid": uid,
-			"ownerReferences": []map[string]any{{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": name, "uid": name + "-uid", "controller": true}},
-		}})
+		pod, _ := json.Marshal(map[string]any{"metadata": map[string]any{"namespace": "tenant-example", "name": podName, "uid": uid, "ownerReferences": []map[string]any{{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": name, "uid": name + "-uid", "controller": true}}}})
 		pods = append(pods, pod)
 		endpoint := kubeReleaseEndpointEvidence{}
 		endpoint.TargetRef.Kind, endpoint.TargetRef.Namespace, endpoint.TargetRef.Name, endpoint.TargetRef.UID = "Pod", "tenant-example", podName, uid

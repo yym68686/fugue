@@ -50,19 +50,7 @@ func assertReconcileRefusesLegacyDemotionForNonServingPeer(t *testing.T, lifecyc
 	now := time.Now().UTC()
 	// Migration-era rows predate the digest requirement for available images.
 	testkit.NoErr(t, testkit.Err(openStoreTestSQL(t, fixture).Exec(`UPDATE fugue_images SET canonical_digest = '', updated_at = $2 WHERE id = $1`, legacy.ID, now)))
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-canonical", RuntimeID: "runtime-canonical", ClusterNodeName: "worker-canonical", ObservedAt: now, SnapshotComplete: true}, []model.ImageCacheManifest{{
-		NodeID:          "node-canonical",
-		RuntimeID:       "runtime-canonical",
-		ClusterNodeName: "worker-canonical",
-		ImageRef:        imageRef,
-		Repo:            "fugue-apps/demo",
-		Target:          "current",
-		Digest:          integrityTestDigest,
-		ReferencedBlobs: []string{"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
-		TotalBlobBytes:  100,
-		LastSeenAt:      now,
-		Present:         true,
-	}})), "record canonical cache evidence")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-canonical", RuntimeID: "runtime-canonical", ClusterNodeName: "worker-canonical", ObservedAt: now, SnapshotComplete: true}, []model.ImageCacheManifest{{NodeID: "node-canonical", RuntimeID: "runtime-canonical", ClusterNodeName: "worker-canonical", ImageRef: imageRef, Repo: "fugue-apps/demo", Target: "current", Digest: integrityTestDigest, ReferencedBlobs: []string{"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, TotalBlobBytes: 100, LastSeenAt: now, Present: true}})), "record canonical cache evidence")
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{ImageStoreMode: "distributed", ImageCacheInventoryTTL: 2 * time.Hour},
@@ -84,19 +72,7 @@ func TestImageIntegrityManifestForReplicaRequiresExactFreshCompleteProof(t *test
 	cutoff := now.Add(-2 * time.Hour)
 	image := model.Image{ImageRef: "registry.cache.example:5000/fugue-apps/demo:current", CanonicalDigest: integrityTestDigest}
 	replica := model.ImageReplica{NodeID: "node-a", RuntimeID: "runtime-a", ClusterNodeName: "worker-a"}
-	valid := model.ImageCacheManifest{
-		NodeID:          replica.NodeID,
-		RuntimeID:       replica.RuntimeID,
-		ClusterNodeName: replica.ClusterNodeName,
-		ImageRef:        image.ImageRef,
-		Repo:            "fugue-apps/demo",
-		Target:          "current",
-		Digest:          integrityTestDigest,
-		ReferencedBlobs: []string{"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
-		TotalBlobBytes:  100,
-		LastSeenAt:      now,
-		Present:         true,
-	}
+	valid := model.ImageCacheManifest{NodeID: replica.NodeID, RuntimeID: replica.RuntimeID, ClusterNodeName: replica.ClusterNodeName, ImageRef: image.ImageRef, Repo: "fugue-apps/demo", Target: "current", Digest: integrityTestDigest, ReferencedBlobs: []string{"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, TotalBlobBytes: 100, LastSeenAt: now, Present: true}
 	tests := []struct {
 		name   string
 		mutate func(*model.ImageCacheManifest)

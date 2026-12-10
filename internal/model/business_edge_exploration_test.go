@@ -34,12 +34,7 @@ func TestBusinessDNSBaselinesAreExplicitIndependentAndBounded(t *testing.T) {
 	anchor.BaselineEdgeID = "undeclared"
 	policy.InitialDNSPublications["dns-b"] = anchor
 	testkit.Require(t, ValidateBusinessEdgeExplorationPolicy(policy) != nil, "undeclared baseline accepted")
-	for _, raw := range []string{
-		`{"digest":"value","fencing_token":1,"baseline_edge_id":null}`,
-		`{"digest":"value","fencing_token":1,"baseline_edge_id":""}`,
-		`{"digest":"value","fencing_token":1,"unknown":true}`,
-		`{"digest":"value","fencing_token":null}`,
-	} {
+	for _, raw := range []string{`{"digest":"value","fencing_token":1,"baseline_edge_id":null}`, `{"digest":"value","fencing_token":1,"baseline_edge_id":""}`, `{"digest":"value","fencing_token":1,"unknown":true}`, `{"digest":"value","fencing_token":null}`} {
 		testkit.Require(t, json.Unmarshal([]byte(raw), &anchor) != nil, "accepted invalid anchor shape", raw)
 	}
 }

@@ -37,9 +37,6 @@ func TestDNSForwardPhysicalOrderChecksSharedWildcardRuleBeforeProjection(t *test
 		payload.Queries = append(payload.Queries, other)
 	}
 	testkit.Require(t, dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname], "projecting one node's shared rule vetoed the second node")
-	bridge.payload.Policy.DNSAnswerRules = append(bridge.payload.Policy.DNSAnswerRules, platformconfig.DNSAnswerRule{
-		NodeID: "other-dns", Hostname: old.payload.Plan.Records[0].Hostname, Type: "A", SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder,
-		PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"foreign"}},
-	})
+	bridge.payload.Policy.DNSAnswerRules = append(bridge.payload.Policy.DNSAnswerRules, platformconfig.DNSAnswerRule{NodeID: "other-dns", Hostname: old.payload.Plan.Records[0].Hostname, Type: "A", SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"foreign"}}})
 	testkit.Require(t, !(dnsTransitionRecords(old, bridge)[old.payload.Plan.Records[0].Hostname]), "node-specific rule disagreement was hidden by wildcard projection")
 }

@@ -131,17 +131,12 @@ func TestReadActiveSlotRejectsAnotherGroupAndPreservesLastGoodActivation(t *test
 
 func TestActivationHealthBindsFrontToExactWorkerAndBundle(t *testing.T) {
 	service := NewService(Config{}, nil)
-	service.lastActivation = &ActivationState{
-		Schema: ActivationStateSchemaV1, GroupID: testActivationGroup, Generation: 7, ActiveSlot: "b", PreviousSlot: "a",
-		BundleGeneration: "bundle-b", WorkerSourceCommit: testActivationCommit, WorkerImageDigest: testActivationDigest,
-		Authority: ActivationAuthority, Operation: ActivationOperationPromote, Reason: "promote tested group slot", UpdatedAt: time.Now().UTC(),
-	}
+	service.lastActivation = &ActivationState{Schema: ActivationStateSchemaV1, GroupID: testActivationGroup, Generation: 7, ActiveSlot: "b", PreviousSlot: "a", BundleGeneration: "bundle-b", WorkerSourceCommit: testActivationCommit, WorkerImageDigest: testActivationDigest, Authority: ActivationAuthority, Operation: ActivationOperationPromote, Reason: "promote tested group slot", UpdatedAt: time.Now().UTC()}
 	recorder := httptest.NewRecorder()
 	service.writeActivationHealth(recorder, "b", "127.0.0.1:28443")
 	var payload map[string]any
 	testkit.NoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
-	testkit.Requiref(t, !(payload["active_slot"] != "b" || payload["activation_generation"] != float64(7) || payload["bundle_generation"] != "bundle-b" ||
-		payload["worker_source_commit"] != testActivationCommit || payload["worker_image_digest"] != testActivationDigest || payload["route_authority"] != ActivationAuthority), "front health is not bound to activation state: %v", payload)
+	testkit.Requiref(t, !(payload["active_slot"] != "b" || payload["activation_generation"] != float64(7) || payload["bundle_generation"] != "bundle-b" || payload["worker_source_commit"] != testActivationCommit || payload["worker_image_digest"] != testActivationDigest || payload["route_authority"] != ActivationAuthority), "front health is not bound to activation state: %v", payload)
 }
 
 func TestActiveSlotWithActivationRefreshesMetadataAfterCASSwitch(t *testing.T) {
@@ -157,21 +152,12 @@ func TestActiveSlotWithActivationRefreshesMetadataAfterCASSwitch(t *testing.T) {
 }
 
 func TestFrontFailsClosedBeforeBindingPortsWithoutRequiredActivationState(t *testing.T) {
-	service := NewService(Config{
-		HTTPListenAddr: "127.0.0.1:0", HTTPMode: HTTPModeRedirect,
-		EdgeGroupID: testActivationGroup, ActiveSlotFile: filepath.Join(t.TempDir(), "missing.json"), DefaultSlot: "a",
-		RequireActivationState: true,
-		Slots:                  map[string]SlotTargets{"a": {}, "b": {}},
-	}, nil)
+	service := NewService(Config{HTTPListenAddr: "127.0.0.1:0", HTTPMode: HTTPModeRedirect, EdgeGroupID: testActivationGroup, ActiveSlotFile: filepath.Join(t.TempDir(), "missing.json"), DefaultSlot: "a", RequireActivationState: true, Slots: map[string]SlotTargets{"a": {}, "b": {}}}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	testkit.ErrIs(t, service.Run(ctx), context.DeadlineExceeded, "front unexpectedly started without its required group activation state")
 }
 
 func activationRequest(operation string, expectedGeneration uint64, expectedSlot, targetSlot, bundle string, rollbackOf uint64) ActivationCASRequest {
-	return ActivationCASRequest{
-		GroupID: testActivationGroup, ExpectedGeneration: expectedGeneration, ExpectedSlot: expectedSlot, TargetSlot: targetSlot,
-		BundleGeneration: bundle, WorkerSourceCommit: testActivationCommit, WorkerImageDigest: testActivationDigest,
-		Operation: operation, RollbackOfGeneration: rollbackOf, Reason: "edge group activation test",
-	}
+	return ActivationCASRequest{GroupID: testActivationGroup, ExpectedGeneration: expectedGeneration, ExpectedSlot: expectedSlot, TargetSlot: targetSlot, BundleGeneration: bundle, WorkerSourceCommit: testActivationCommit, WorkerImageDigest: testActivationDigest, Operation: operation, RollbackOfGeneration: rollbackOf, Reason: "edge group activation test"}
 }

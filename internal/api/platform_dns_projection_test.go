@@ -33,10 +33,7 @@ func TestBusinessDNSProjectionExcludesDeletedAndUnownedRecords(t *testing.T) {
 func TestBusinessDNSProjectionPreservesDesiredBindingsAndStaticInputs(t *testing.T) {
 	zones := []model.HostedZone{{ID: "zone", ZoneName: "example", TenantID: "tenant", Status: model.HostedZoneStatusActive}}
 	apps := map[string]model.App{"app-id": {ID: "app-id", TenantID: "tenant", Name: "app"}}
-	records := []model.DNSRecord{
-		{ID: "app", ZoneID: "zone", TenantID: "tenant", FQDN: "app.example", Type: model.DNSRecordTypeFUGUEAPP, Values: []string{"app-id"}, TTL: 60, SourceRefID: "app.example"},
-		{ID: "flatten", ZoneID: "zone", TenantID: "tenant", FQDN: "alias.example", Type: model.DNSRecordTypeCNAME, Values: []string{"external.example"}, TTL: 60, FlattenMode: "always", FlattenTarget: "external.example", FlattenedA: []string{"192.0.2.1"}},
-	}
+	records := []model.DNSRecord{{ID: "app", ZoneID: "zone", TenantID: "tenant", FQDN: "app.example", Type: model.DNSRecordTypeFUGUEAPP, Values: []string{"app-id"}, TTL: 60, SourceRefID: "app.example"}, {ID: "flatten", ZoneID: "zone", TenantID: "tenant", FQDN: "alias.example", Type: model.DNSRecordTypeCNAME, Values: []string{"external.example"}, TTL: 60, FlattenMode: "always", FlattenTarget: "external.example", FlattenedA: []string{"192.0.2.1"}}}
 	static := []model.EdgeDNSRecord{{Name: "example", Type: "NS", TTL: 300, Values: []string{"ns.example"}, RecordKind: "protected", Status: "active"}}
 	result := platformIntentProjectionResponse{}
 	first, excluded := projectBusinessDNSDraft(&result, apps, zones, records, static)
@@ -74,10 +71,7 @@ func TestManagedHostedDNSProjectsAllSameProjectPathsWithoutChangingRecord(t *tes
 	for _, scenario := range []string{"split", "single", "user record", "wrong DNS link", "foreign project", "foreign tenant", "missing original owner"} {
 		t.Run(scenario, func(t *testing.T) {
 			apps := map[string]model.App{"api": {ID: "api", ProjectID: "project", TenantID: "tenant"}, "web": {ID: "web", ProjectID: "project", TenantID: "tenant"}}
-			result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{
-				{Hostname: host, PathPrefix: "/", AppID: "web", TenantID: "tenant"},
-				{Hostname: host, PathPrefix: "/api", AppID: "api", TenantID: "tenant"},
-			}}}
+			result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{{Hostname: host, PathPrefix: "/", AppID: "web", TenantID: "tenant"}, {Hostname: host, PathPrefix: "/api", AppID: "api", TenantID: "tenant"}}}}
 			record, claim := row, domain
 			switch scenario {
 			case "single":

@@ -27,12 +27,8 @@ func TestEdgeRetainsServingEndpointsWithoutDeclaringRolloutComplete(t *testing.T
 	fixture := func() model.App {
 		yes, one, two := true, 1, 2
 		return model.App{Spec: model.AppSpec{Replicas: 2, RuntimeID: "runtime-a"},
-			StoredStatus: &model.AppStatus{CurrentReplicas: 2, CurrentRuntimeID: "runtime-a"},
-			ObservedStatus: &model.AppObservedStatus{Phase: "deploying", RuntimeID: "runtime-a", DesiredReplicas: 2,
-				ReadyReplicas: &one, PhysicalReplicas: &one, ServingReplicas: &two,
-				RuntimeObjectPresent: &yes, NamespacePresent: &yes, ServicePresent: &yes, EndpointPresent: &yes, EndpointReady: &yes, ImagePresent: &yes,
-				Fresh: true, ObservedAt: now, ClusterID: "cluster-a", Generation: 2, ObservedGeneration: 2, EvidenceSource: "kubernetes_api",
-				InvariantViolations: []string{"desired_replicas_unready"}}}
+			StoredStatus:   &model.AppStatus{CurrentReplicas: 2, CurrentRuntimeID: "runtime-a"},
+			ObservedStatus: &model.AppObservedStatus{Phase: "deploying", RuntimeID: "runtime-a", DesiredReplicas: 2, ReadyReplicas: &one, PhysicalReplicas: &one, ServingReplicas: &two, RuntimeObjectPresent: &yes, NamespacePresent: &yes, ServicePresent: &yes, EndpointPresent: &yes, EndpointReady: &yes, ImagePresent: &yes, Fresh: true, ObservedAt: now, ClusterID: "cluster-a", Generation: 2, ObservedGeneration: 2, EvidenceSource: "kubernetes_api", InvariantViolations: []string{"desired_replicas_unready"}}}
 	}
 	app := fixture()
 	if status, _ := edgeRouteStatus(app, app.Spec.RuntimeID, true); status != model.EdgeRouteStatusActive {

@@ -31,10 +31,7 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 	request.RuntimeSnapshot.Releases[0].StatusReason = "release service-owned endpoint Pods are not ready"
 	request.Policy.TrafficConstraints[0].StableReleaseID = "release-a-next"
 	projection := platformIntentProjectionResponse{Intent: request.Intent, Policy: request.Policy, RuntimeSnapshot: request.RuntimeSnapshot, CapturedAt: now}
-	business := store.RouteBusinessSnapshot{
-		Apps:            []model.App{app},
-		TrafficPolicies: []model.AppTrafficPolicy{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a-next", StableWeight: 100, UpdatedByType: model.ActorTypeSystem, UpdatedByID: "stable-release-sync"}},
-	}
+	business := store.RouteBusinessSnapshot{Apps: []model.App{app}, TrafficPolicies: []model.AppTrafficPolicy{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a-next", StableWeight: 100, UpdatedByType: model.ActorTypeSystem, UpdatedByID: "stable-release-sync"}}}
 	before, _ := json.Marshal(projection)
 	err := s.guardPendingStableHandoffs(context.Background(), projection, business)
 	testkit.Require(t, !(err == nil || !strings.Contains(err.Error(), "managed app serving handoff pending") || !strings.Contains(err.Error(), "endpoint Pods are not ready")), "negative publication not blocked", err)
@@ -49,11 +46,7 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 	compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot}))(t)
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content)
 	testkit.Require(t, !(!strings.Contains(string(raw), "release-a-next") || !strings.Contains(string(raw), "app-a_deploy-next") || strings.Contains(string(raw), "stable release is not ready")), "ready handoff did not compile", string(raw))
-	for _, scenario := range []string{
-		"operator selection", "disable", "route authority change", "peer config recovery", "dns recovery",
-		"policy recovery", "expired evidence", "weights", "candidate", "ready", "no old binding",
-		"custom cache", "wrong operation", "failed operation", "unmanaged runtime",
-	} {
+	for _, scenario := range []string{"operator selection", "disable", "route authority change", "peer config recovery", "dns recovery", "policy recovery", "expired evidence", "weights", "candidate", "ready", "no old binding", "custom cache", "wrong operation", "failed operation", "unmanaged runtime"} {
 		t.Run(scenario, func(t *testing.T) {
 			var p platformIntentProjectionResponse
 			_ = json.Unmarshal(before, &p)
@@ -115,11 +108,7 @@ func TestInPlaceDeployPreservesPositiveArtifactBeforeStableSync(t *testing.T) {
 	request.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
 	request.RuntimeSnapshot.Releases[0].StatusReason = inPlaceDeployReadinessReason
 	projection := platformIntentProjectionResponse{Intent: request.Intent, Policy: request.Policy, RuntimeSnapshot: request.RuntimeSnapshot, CapturedAt: now}
-	business := store.RouteBusinessSnapshot{
-		Apps:            []model.App{{ID: "app-a", TenantID: "tenant-a", Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: "deployed", LastOperationID: "deploy-next"}}},
-		Operations:      []store.RouteBusinessOperation{{ID: "deploy-next", TenantID: "tenant-a", AppID: "app-a", Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}},
-		TrafficPolicies: []model.AppTrafficPolicy{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100, UpdatedByType: "user"}},
-	}
+	business := store.RouteBusinessSnapshot{Apps: []model.App{{ID: "app-a", TenantID: "tenant-a", Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: "deployed", LastOperationID: "deploy-next"}}}, Operations: []store.RouteBusinessOperation{{ID: "deploy-next", TenantID: "tenant-a", AppID: "app-a", Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}}, TrafficPolicies: []model.AppTrafficPolicy{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100, UpdatedByType: "user"}}}
 	before, _ := json.Marshal(projection)
 	if err := s.guardPendingStableHandoffs(context.Background(), projection, business); err == nil || !strings.Contains(err.Error(), "managed app serving handoff pending") {
 		t.Fatal("in-place deploy withdrew the verified path before stable sync", err)

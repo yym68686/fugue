@@ -27,17 +27,7 @@ func TestDeriveEdgeRouteBindingCarriesAppScopedRequestBodyPolicies(t *testing.T)
 	app.Status.CurrentReplicas = 1
 	runtimeObj := model.Runtime{ID: app.Spec.RuntimeID, Type: model.RuntimeTypeManagedShared}
 	now := time.Now().UTC()
-	binding := server.compileTrafficEpochRouteBinding(
-		context.Background(),
-		app,
-		"demo.fugue.pro",
-		model.EdgeRouteKindPlatform,
-		model.EdgeRouteTLSPolicyPlatform,
-		now,
-		now,
-		map[string]model.Runtime{runtimeObj.ID: runtimeObj},
-		nil,
-	)
+	binding := server.compileTrafficEpochRouteBinding(context.Background(), app, "demo.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, now, now, map[string]model.Runtime{runtimeObj.ID: runtimeObj}, nil)
 	testkit.Requiref(t, binding.Status == model.EdgeRouteStatusActive, "expected valid policy route to stay active, got %+v", binding)
 	testkit.Requiref(t, len(binding.RequestBodyPolicies) == 1, "expected request body policy in signed route material, got %+v", binding.RequestBodyPolicies)
 	policy := binding.RequestBodyPolicies[0]
@@ -52,17 +42,7 @@ func TestDeriveEdgeRouteBindingFailsInvalidOptInPolicyClosed(t *testing.T) {
 	app.Status.CurrentReplicas = 1
 	runtimeObj := model.Runtime{ID: app.Spec.RuntimeID, Type: model.RuntimeTypeManagedShared}
 	now := time.Now().UTC()
-	binding := server.compileTrafficEpochRouteBinding(
-		context.Background(),
-		app,
-		"demo.fugue.pro",
-		model.EdgeRouteKindPlatform,
-		model.EdgeRouteTLSPolicyPlatform,
-		now,
-		now,
-		map[string]model.Runtime{runtimeObj.ID: runtimeObj},
-		nil,
-	)
+	binding := server.compileTrafficEpochRouteBinding(context.Background(), app, "demo.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, now, now, map[string]model.Runtime{runtimeObj.ID: runtimeObj}, nil)
 	testkit.Requiref(t, !(binding.Status != model.EdgeRouteStatusUnavailable || binding.UpstreamURL != ""), "expected invalid opt-in policy to fail route closed, got %+v", binding)
 	testkit.Requiref(t, binding.StatusReason == "invalid app edge request body policy", "unexpected invalid policy reason %q", binding.StatusReason)
 }

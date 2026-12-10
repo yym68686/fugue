@@ -87,9 +87,7 @@ services:
 	testkit.Require(t, response.FugueManifest != nil, "expected fugue manifest response")
 	testkit.Requiref(t, !(response.FugueManifest.ManifestPath != "fugue.yaml" || response.FugueManifest.PrimaryService != "web"), "unexpected fugue manifest: %+v", response.FugueManifest)
 	testkit.Requiref(t, !(len(response.FugueManifest.Services) != 1 || response.FugueManifest.Services[0].InternalPort != 3000 || !response.FugueManifest.Services[0].Published), "unexpected manifest services: %+v", response.FugueManifest.Services)
-	if len(response.FugueManifest.Services[0].PersistentStorageSeedFiles) != 1 {
-		t.Fatalf("expected one editable persistent storage file, got %+v", response.FugueManifest.Services[0].PersistentStorageSeedFiles)
-	}
+	testkit.Requiref(t, len(response.FugueManifest.Services[0].PersistentStorageSeedFiles) == 1, "expected one editable persistent storage file, got %+v", response.FugueManifest.Services[0].PersistentStorageSeedFiles)
 	seedFile := response.FugueManifest.Services[0].PersistentStorageSeedFiles[0]
 	testkit.Requiref(t, !(seedFile.Path != "/workspace/api.yaml" || seedFile.Mode != 0o644 || seedFile.SeedContent != ""), "unexpected persistent storage seed file: %+v", seedFile)
 	testkit.Require(t, response.Template != nil, "expected template metadata")
@@ -150,20 +148,14 @@ func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
 	testkit.Requiref(t, !(response.Repository.RepoOwner != "example" || response.Repository.RepoName != "next-template"), "unexpected repository metadata: %+v", response.Repository)
 	testkit.Requiref(t, !(response.Repository.Branch != "main" || response.Repository.DefaultAppName != "next-template"), "unexpected repository defaults: %+v", response.Repository)
 	testkit.Requiref(t, response.Repository.CommitCommittedAt != "", "expected commit timestamp, got %+v", response.Repository)
-	if response.FugueManifest != nil {
-		t.Fatalf("expected fugue manifest to be absent, got %+v", response.FugueManifest)
-	}
+	testkit.Requiref(t, response.FugueManifest == nil, "expected fugue manifest to be absent, got %+v", response.FugueManifest)
 	testkit.Require(t, response.ComposeStack != nil, "expected compose stack inspection")
 	testkit.Requiref(t, !(response.ComposeStack.ComposePath != "docker-compose.yml" || response.ComposeStack.PrimaryService != "api"), "unexpected compose stack metadata: %+v", response.ComposeStack)
 	testkit.Requiref(t, !(len(response.ComposeStack.Services) != 1 || response.ComposeStack.Services[0].Service != "api" || response.ComposeStack.Services[0].InternalPort != 3000 || !response.ComposeStack.Services[0].Published), "unexpected compose stack services: %+v", response.ComposeStack.Services)
-	if len(response.ComposeStack.Services[0].PersistentStorageSeedFiles) != 1 {
-		t.Fatalf("expected one editable persistent storage file, got %+v", response.ComposeStack.Services[0].PersistentStorageSeedFiles)
-	}
+	testkit.Requiref(t, len(response.ComposeStack.Services[0].PersistentStorageSeedFiles) == 1, "expected one editable persistent storage file, got %+v", response.ComposeStack.Services[0].PersistentStorageSeedFiles)
 	seedFile := response.ComposeStack.Services[0].PersistentStorageSeedFiles[0]
 	testkit.Requiref(t, !(seedFile.Path != "/home/api.yaml" || seedFile.Mode != 0o644 || seedFile.SeedContent != ""), "unexpected compose persistent storage seed file: %+v", seedFile)
-	if response.Template != nil {
-		t.Fatalf("expected template metadata to be absent, got %+v", response.Template)
-	}
+	testkit.Requiref(t, response.Template == nil, "expected template metadata to be absent, got %+v", response.Template)
 }
 
 type gitHubTemplateFixture struct {

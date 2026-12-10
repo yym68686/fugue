@@ -14,8 +14,7 @@ import (
 func TestKeyConfigurationSeparatesPrivateAuthorityFromPublicTrust(t *testing.T) {
 	_, private, keys, now := grantFixture(t)
 	anchor := keys["key-one"]
-	k := PrivateKeyring{Schema: PrivateKeyringSchema, Generation: 1, Keys: []PrivateKeyConfig{{PublicKeyConfig: PublicKeyConfig{
-		KeyID: "key-one", PublicKey: base64.RawURLEncoding.EncodeToString(anchor.PublicKey), NotBefore: anchor.NotBefore, NotAfter: anchor.NotAfter}, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}}}
+	k := PrivateKeyring{Schema: PrivateKeyringSchema, Generation: 1, Keys: []PrivateKeyConfig{{PublicKeyConfig: PublicKeyConfig{KeyID: "key-one", PublicKey: base64.RawURLEncoding.EncodeToString(anchor.PublicKey), NotBefore: anchor.NotBefore, NotAfter: anchor.NotAfter}, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}}}
 	path := filepath.Join(t.TempDir(), "keys.json")
 	raw, _ := json.Marshal(k)
 	testkit.NoErr(t, os.WriteFile(path, raw, 0600))

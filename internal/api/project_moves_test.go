@@ -16,13 +16,7 @@ func TestMoveAppProjectMovesOwnedBackingServiceAtomically(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Project Move API Tenant")
 	sourceProject := mustCreateProject(t, s, tenant.ID, "default", "")
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048, StorageGibibytes: 30})), "raise billing cap")
-	app := testkit.Must(s.CreateApp(tenant.ID, sourceProject.ID, "dataocean", "", model.AppSpec{
-		Image:     "ghcr.io/example/dataocean:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "dataocean", User: "dataocean", Password: "secret"},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, sourceProject.ID, "dataocean", "", model.AppSpec{Image: "ghcr.io/example/dataocean:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "dataocean", User: "dataocean", Password: "secret"}}))(t)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	ownedServiceID := app.BackingServices[0].ID
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "project.write"})

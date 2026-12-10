@@ -25,9 +25,7 @@ func TestKeepBackupRunLeaseGivesUpBeforeRecoveryOnDatabaseOutage(t *testing.T) {
 		<-renewCtx.Done()
 		return renewCtx.Err()
 	})
-	if !renewed || kept || ctx.Err() != nil {
-		t.Fatalf("attempted renewal = %v, lease kept = %v, outer context = %v", renewed, kept, ctx.Err())
-	}
+	testkit.Requiref(t, !(!renewed || kept || ctx.Err() != nil), "attempted renewal = %v, lease kept = %v, outer context = %v", renewed, kept, ctx.Err())
 }
 
 func TestExecutorReusesCompletedLonghornArtifact(t *testing.T) {

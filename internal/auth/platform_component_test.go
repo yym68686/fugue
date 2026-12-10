@@ -16,22 +16,13 @@ func TestRequirePlatformComponentBindsVerifiedClaims(t *testing.T) {
 	t.Parallel()
 	keyring := platformComponentAuthTestKeyring()
 	now := time.Now().UTC()
-	token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID:  "edge-credential-1",
-		Component:     model.PlatformConsumerComponentEdgeWorker,
-		NodeID:        "edge-node-1",
-		ScopeKey:      "global",
-		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle},
-	}, now, time.Minute)
+	token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "edge-credential-1", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-node-1", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle}}, now, time.Minute)
 	testkit.NoErrf(t, err, "issue platform component identity: %v", err)
 	authenticator := &Authenticator{PlatformComponentIdentityKeyring: keyring}
 	handler := authenticator.RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := PlatformComponentIdentityFromContext(r.Context())
 		testkit.Require(t, ok, "verified platform component claims are missing from context")
-		testkit.Requiref(t, !(claims.CredentialID != "edge-credential-1" ||
-			claims.Component != model.PlatformConsumerComponentEdgeWorker ||
-			claims.NodeID != "edge-node-1" ||
-			claims.ScopeKey != "global"), "unexpected platform component claims: %+v", claims)
+		testkit.Requiref(t, !(claims.CredentialID != "edge-credential-1" || claims.Component != model.PlatformConsumerComponentEdgeWorker || claims.NodeID != "edge-node-1" || claims.ScopeKey != "global"), "unexpected platform component claims: %+v", claims)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	req := httptest.NewRequest(http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", nil)
@@ -84,10 +75,7 @@ func TestEdgeRouteIntentKeyringCannotAuthenticateTheGeneralComponentSurface(t *t
 	routeKeyring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "route-key", Keys: map[string]string{"route-key": "route-secret"}}
 	generalKeyring := platformComponentAuthTestKeyring()
 	now := time.Now().UTC()
-	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(routeKeyring, platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID: "edge-control-route-intent-reader", Component: model.PlatformConsumerComponentEdgeControl,
-		NodeID: "edge-group-test", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteIntent},
-	}, now, time.Minute))(t)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(routeKeyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "edge-control-route-intent-reader", Component: model.PlatformConsumerComponentEdgeControl, NodeID: "edge-group-test", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteIntent}}, now, time.Minute))(t)
 	authenticator := &Authenticator{PlatformComponentIdentityKeyring: generalKeyring, EdgeRouteIntentIdentityKeyring: routeKeyring}
 	request := func(handler http.Handler) int {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)

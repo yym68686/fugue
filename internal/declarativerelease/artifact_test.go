@@ -18,14 +18,7 @@ func boundAPIPlan(t *testing.T) Plan {
 
 func TestArtifactReceiptRequiresCompleteImmutableVerification(t *testing.T) {
 	plan := boundAPIPlan(t)
-	verification := RegistryVerification{
-		Image:          "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		IndexDigest:    "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		ConfigDigest:   "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-		OCIRevision:    testSHA2, Platform: "linux/amd64",
-		Verification: "registry_manifest_config_and_layer_get", BlobCount: 3, LayerProbeCount: 2, RequestCount: 8, TotalLayerBytes: 100,
-	}
+	verification := RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", IndexDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", ConfigDigest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 3, LayerProbeCount: 2, RequestCount: 8, TotalLayerBytes: 100}
 	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", verification))(t)
 	testkit.Requiref(t, !(!digestPattern.MatchString(receipt.ReceiptDigest) || receipt.ImmutableRef != verification.Image), "invalid artifact receipt: %+v", receipt)
 	encoded := testkit.Must(CanonicalJSON(receipt))(t)
@@ -36,13 +29,7 @@ func TestArtifactReceiptRequiresCompleteImmutableVerification(t *testing.T) {
 
 func TestArtifactReceiptRejectsWrongRevisionAndRepository(t *testing.T) {
 	plan := boundAPIPlan(t)
-	verification := RegistryVerification{
-		Image:          "ghcr.io/example/other@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		ConfigDigest:   "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-		OCIRevision:    testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
-		BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10,
-	}
+	verification := RegistryVerification{Image: "ghcr.io/example/other@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", ConfigDigest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10}
 	testkit.WantErr(t, testkit.Err(MaterializeArtifactReceipt(plan, "api", verification)), "wrong repository was accepted")
 	verification.Image = "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	verification.OCIRevision = testSHA1

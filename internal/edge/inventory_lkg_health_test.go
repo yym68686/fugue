@@ -12,10 +12,7 @@ import (
 func TestInventoryPreservesVerifiedServingLKGAfterCandidateRejection(t *testing.T) {
 	now := time.Now().UTC()
 	loaded, expires := now.Add(-time.Minute), now.Add(time.Minute)
-	base := Status{Healthy: true, StaleCache: true, RouteBundleSource: edgeControlRouteSourceV1,
-		BundleVersion: "old.p7.r1", CaddyEnabled: true, CaddyAppliedVersion: "old.p7.r1",
-		ServingGeneration: "old", LKGGeneration: "old", LastSuccessAt: &loaded, BundleValidUntil: &expires,
-		LastError: "new candidate rejected by route preservation gate"}
+	base := Status{Healthy: true, StaleCache: true, RouteBundleSource: edgeControlRouteSourceV1, BundleVersion: "old.p7.r1", CaddyEnabled: true, CaddyAppliedVersion: "old.p7.r1", ServingGeneration: "old", LKGGeneration: "old", LastSuccessAt: &loaded, BundleValidUntil: &expires, LastError: "new candidate rejected by route preservation gate"}
 	cfg := config.EdgeConfig{CaddyEnabled: true}
 	state, healthy, serving, bootstrap := inventoryProducerHealth(base, cfg)
 	testkit.Requiref(t, !(state != model.EdgeHealthHealthy || !healthy || !serving || bootstrap), "valid serving LKG cannot keep recovery alive: %s healthy=%t serving=%t bootstrap=%t", state, healthy, serving, bootstrap)

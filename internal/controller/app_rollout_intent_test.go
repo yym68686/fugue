@@ -66,19 +66,7 @@ func TestRolloutIntentForManagedOperationDetectsRestartOnlyDeploy(t *testing.T) 
 }
 
 func TestRolloutIntentForManagedOperationDetectsConfigFileOnlyDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:        "ghcr.io/example/demo:latest",
-			Ports:        []int{8080},
-			Replicas:     1,
-			RuntimeID:    "runtime_demo",
-			RestartToken: "restart_old",
-			Files:        []model.AppFile{{Path: "/etc/demo/config.yaml", Content: "mode: old\n", Mode: 0o644}},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", RestartToken: "restart_old", Files: []model.AppFile{{Path: "/etc/demo/config.yaml", Content: "mode: old\n", Mode: 0o644}}}}
 	desired := current
 	desired.Spec.Files = append([]model.AppFile(nil), current.Spec.Files...)
 	desired.Spec.RestartToken = "restart_new"
@@ -90,18 +78,7 @@ func TestRolloutIntentForManagedOperationDetectsConfigFileOnlyDeploy(t *testing.
 }
 
 func TestRolloutIntentForManagedOperationRejectsPersistentStorageStructureChange(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:             "ghcr.io/example/demo:latest",
-			Ports:             []int{8080},
-			Replicas:          1,
-			RuntimeID:         "runtime_demo",
-			PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"}}},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"}}}}}
 	desired := current
 	persistent := *current.Spec.PersistentStorage
 	persistent.Mounts = append([]model.AppPersistentStorageMount(nil), current.Spec.PersistentStorage.Mounts...)
@@ -123,23 +100,7 @@ func TestRolloutIntentForManagedOperationRejectsImageAndLifecycleDeploy(t *testi
 }
 
 func TestRolloutIntentForManagedOperationDetectsEnvironmentOnlyDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Env:       map[string]string{"ROUTING_MODE": "old"},
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueLocalRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"ROUTING_MODE": "old"}, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}}
 	desired := current
 	desired.Spec.Env = map[string]string{"ROUTING_MODE": "new"}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
@@ -149,12 +110,7 @@ func TestRolloutIntentForManagedOperationDetectsEnvironmentOnlyDeploy(t *testing
 }
 
 func TestRolloutIntentForManagedOperationIgnoresInjectedEnvironmentDrift(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"ROUTING_MODE": "stable", "FUGUE_APP_ID": "old"}},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"ROUTING_MODE": "stable", "FUGUE_APP_ID": "old"}}}
 	desired := current
 	desired.Spec.Env = map[string]string{"ROUTING_MODE": "stable", "FUGUE_APP_ID": "new"}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
@@ -162,19 +118,7 @@ func TestRolloutIntentForManagedOperationIgnoresInjectedEnvironmentDrift(t *test
 }
 
 func TestRolloutIntentForManagedOperationUsesOnlineRestartForMixedZeroDowntimeChange(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:                         "ghcr.io/example/demo:v1",
-			Ports:                         []int{8080},
-			Replicas:                      1,
-			RuntimeID:                     "runtime_demo",
-			TerminationGracePeriodSeconds: 30,
-			Continuity:                    &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeDrainOnly}},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", TerminationGracePeriodSeconds: 30, Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeDrainOnly}}}}
 	desired := current
 	desired.Spec.Image = "ghcr.io/example/demo:v2"
 	desired.Spec.TerminationGracePeriodSeconds = 60
@@ -185,19 +129,7 @@ func TestRolloutIntentForManagedOperationUsesOnlineRestartForMixedZeroDowntimeCh
 }
 
 func TestRolloutIntentForManagedOperationRejectsStructuralChangeUnderZeroDowntime(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:      "ghcr.io/example/demo:latest",
-			Ports:      []int{8080},
-			Replicas:   1,
-			RuntimeID:  "runtime_demo",
-			Env:        map[string]string{"MODE": "old"},
-			Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeDrainOnly}},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"MODE": "old"}, Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeDrainOnly}}}}
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 	desired.Spec.Ports = []int{9090}
@@ -206,18 +138,7 @@ func TestRolloutIntentForManagedOperationRejectsStructuralChangeUnderZeroDowntim
 }
 
 func TestRolloutIntentForManagedOperationDoesNotRestartForSafePolicyTuning(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:      "ghcr.io/example/demo:latest",
-			Ports:      []int{8080},
-			Replicas:   1,
-			RuntimeID:  "runtime_demo",
-			Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, RollbackWindowSeconds: 60}},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, RollbackWindowSeconds: 60}}}}
 	desired := current
 	policy := *current.Spec.Continuity.ZeroDowntime
 	continuity := *current.Spec.Continuity
@@ -231,13 +152,7 @@ func TestRolloutIntentForManagedOperationDoesNotRestartForSafePolicyTuning(t *te
 }
 
 func TestRolloutIntentForManagedOperationDetectsImageOnlyDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Source:   &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest", ResolvedImageRef: "registry.push.example/demo:image-old"},
-		Spec:     model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", RestartToken: "restart_old"},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Source: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest", ResolvedImageRef: "registry.push.example/demo:image-old"}, Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", RestartToken: "restart_old"}}
 	model.NormalizeAppSourceState(&current)
 	desired := current
 	desired.Spec.Image = "registry.pull.example/fugue-apps/demo@sha256:new"
@@ -251,23 +166,7 @@ func TestRolloutIntentForManagedOperationDetectsImageOnlyDeploy(t *testing.T) {
 }
 
 func TestRolloutIntentForManagedOperationRejectsWorkspaceRWOImageOnlyDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:        "registry.pull.example/fugue-apps/demo@sha256:old",
-			Ports:        []int{8080},
-			Replicas:     1,
-			RuntimeID:    "runtime_demo",
-			RestartToken: "restart_old",
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml"}, {Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}},
-			},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", RestartToken: "restart_old", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueWorkspaceRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml"}, {Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}}}}}
 	desired := current
 	desired.Spec.Image = "registry.pull.example/fugue-apps/demo@sha256:new"
 	desired.Spec.RestartToken = "restart_new"
@@ -281,18 +180,7 @@ func TestRolloutIntentForManagedOperationDetectsLocalRWOImageOnlyDeploy(t *testi
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Source:   &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest", ResolvedImageRef: "registry.push.example/demo:image-old"},
-		Spec: model.AppSpec{
-			Image:        "registry.pull.example/fugue-apps/demo@sha256:old",
-			Ports:        []int{8080},
-			Replicas:     1,
-			RuntimeID:    "runtime_demo",
-			RestartToken: "restart_old",
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueLocalRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml"}, {Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}},
-			},
-		},
+		Spec:     model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", RestartToken: "restart_old", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml"}, {Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}}}},
 	}
 	model.NormalizeAppSourceState(&current)
 	desired := current
@@ -307,12 +195,7 @@ func TestRolloutIntentForManagedOperationDetectsLocalRWOImageOnlyDeploy(t *testi
 }
 
 func TestRolloutIntentForManagedOperationRejectsImageAndResourceDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Resources: &model.ResourceSpec{CPUMilliCores: 250}},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Resources: &model.ResourceSpec{CPUMilliCores: 250}}}
 	desired := current
 	desired.Spec.Image = "registry.pull.example/fugue-apps/demo@sha256:new"
 	desired.Spec.Resources = &model.ResourceSpec{CPUMilliCores: 500}
@@ -321,12 +204,7 @@ func TestRolloutIntentForManagedOperationRejectsImageAndResourceDeploy(t *testin
 }
 
 func TestRolloutIntentForManagedOperationDetectsResourceOnlyDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}, RuntimeID: "runtime_demo"},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}, RuntimeID: "runtime_demo"}}
 	desired := current
 	desired.Spec.Resources = &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
@@ -336,18 +214,7 @@ func TestRolloutIntentForManagedOperationDetectsResourceOnlyDeploy(t *testing.T)
 }
 
 func TestRolloutIntentForManagedOperationRejectsPostgresResourceOnlyDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}}}}
 	desired := current
 	desired.Spec.Postgres = &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
@@ -355,12 +222,7 @@ func TestRolloutIntentForManagedOperationRejectsPostgresResourceOnlyDeploy(t *te
 }
 
 func TestRolloutIntentForManagedOperationRejectsResourceAndImageDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, Resources: &model.ResourceSpec{MemoryMebibytes: 512}, RuntimeID: "runtime_demo"},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, Resources: &model.ResourceSpec{MemoryMebibytes: 512}, RuntimeID: "runtime_demo"}}
 	desired := current
 	desired.Spec.Image = "ghcr.io/example/demo:v2"
 	desired.Spec.Resources = &model.ResourceSpec{MemoryMebibytes: 1024}
@@ -376,12 +238,7 @@ func TestRolloutIntentForManagedOperationRejectsNoopDeploy(t *testing.T) {
 }
 
 func TestRolloutIntentForManagedOperationDetectsLifecycleOnlyDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", TerminationGracePeriodSeconds: 30},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", TerminationGracePeriodSeconds: 30}}
 	desired := current
 	desired.Spec.TerminationGracePeriodSeconds = 2100
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
@@ -391,12 +248,7 @@ func TestRolloutIntentForManagedOperationDetectsLifecycleOnlyDeploy(t *testing.T
 }
 
 func TestRolloutIntentForManagedOperationRejectsLifecycleAndImageDeploy(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", TerminationGracePeriodSeconds: 30},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", TerminationGracePeriodSeconds: 30}}
 	desired := current
 	desired.Spec.Image = "ghcr.io/example/demo:v2"
 	desired.Spec.TerminationGracePeriodSeconds = 2100
@@ -405,24 +257,7 @@ func TestRolloutIntentForManagedOperationRejectsLifecycleAndImageDeploy(t *testi
 }
 
 func TestRolloutIntentForManagedOperationUsesOnlineRestartForMixedDefaultServiceUpdate(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Status:   model.AppStatus{CurrentReplicas: 1},
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Resources: &model.ResourceSpec{CPUMilliCores: 250},
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueLocalRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Status: model.AppStatus{CurrentReplicas: 1}, Spec: model.AppSpec{Image: "ghcr.io/example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Resources: &model.ResourceSpec{CPUMilliCores: 250}, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}}
 	desired := current
 	desired.Spec.Image = "ghcr.io/example/demo:v2"
 	desired.Spec.Resources = &model.ResourceSpec{CPUMilliCores: 500}
@@ -438,19 +273,7 @@ func TestRolloutIntentForManagedOperationTreatsRightSizingPolicyAsResourceOnly(t
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Status:   model.AppStatus{CurrentReplicas: 1},
-		Spec: model.AppSpec{
-			Image:       "ghcr.io/example/demo:v1",
-			Ports:       []int{8080},
-			Replicas:    1,
-			RuntimeID:   "runtime_demo",
-			Resources:   &model.ResourceSpec{CPUMilliCores: 250},
-			RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12},
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueLocalRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			},
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Resources: &model.ResourceSpec{CPUMilliCores: 250}, RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12}, PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}},
 	}
 	desired := current
 	desired.Spec.Resources = &model.ResourceSpec{CPUMilliCores: 500}
@@ -471,13 +294,7 @@ func TestRolloutIntentForManagedOperationDoesNotRequireOnlinePlanForInitialDeplo
 }
 
 func TestRolloutIntentForManagedOperationDetectsStatelessRuntimeMigration(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Source:   &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:v1"},
-		Spec:     model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_source"},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Source: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:v1"}, Spec: model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_source"}}
 	desired := current
 	desired.Spec.RuntimeID = "runtime_target"
 	op := model.Operation{Type: model.OperationTypeMigrate, DesiredSpec: &desired.Spec}
@@ -485,13 +302,7 @@ func TestRolloutIntentForManagedOperationDetectsStatelessRuntimeMigration(t *tes
 }
 
 func TestRolloutIntentForManagedOperationIgnoresBuildpacksLauncherWrapper(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Source:   &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks},
-		Spec:     model.AppSpec{Image: "registry.example/demo:v1", Command: []string{"sh", "-lc", "python app.py"}, Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_source"},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Source: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks}, Spec: model.AppSpec{Image: "registry.example/demo:v1", Command: []string{"sh", "-lc", "python app.py"}, Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_source"}}
 	desired := current
 	desired.Spec.RuntimeID = "runtime_target"
 	desired.Spec.Command = []string{"/cnb/lifecycle/launcher"}
@@ -501,13 +312,7 @@ func TestRolloutIntentForManagedOperationIgnoresBuildpacksLauncherWrapper(t *tes
 }
 
 func TestRolloutIntentForManagedOperationDetectsBuildpacksImageUpdateWithLauncherWrapper(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Source:   &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks},
-		Spec:     model.AppSpec{Image: "registry.example/demo:v1", Command: []string{"sh", "-lc", "python app.py"}, Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_source"},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Source: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks}, Spec: model.AppSpec{Image: "registry.example/demo:v1", Command: []string{"sh", "-lc", "python app.py"}, Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_source"}}
 	desired := current
 	desired.Spec.Image = "registry.example/demo:v2"
 	desired.Spec.Command = []string{"/cnb/lifecycle/launcher"}
@@ -530,18 +335,7 @@ func TestRolloutIntentForManagedImageRebuildAllowsStatelessRuntimeHandoff(t *tes
 }
 
 func TestRolloutIntentForManagedImageRebuildRejectsStatefulRuntimeHandoff(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:             "registry.example/demo:v1",
-			Ports:             []int{8080},
-			Replicas:          1,
-			RuntimeID:         "runtime_source",
-			PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_source", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}}
 	desired := current
 	desired.Spec.Image = "registry.example/demo:v2"
 	desired.Spec.RuntimeID = "runtime_target"
@@ -550,22 +344,7 @@ func TestRolloutIntentForManagedImageRebuildRejectsStatefulRuntimeHandoff(t *tes
 }
 
 func TestRolloutIntentForManagedOperationRejectsStatefulRuntimeMigration(t *testing.T) {
-	current := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "registry.example/demo:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_source",
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:             model.AppPersistentStorageModeMovableRWO,
-				StorageClassName: model.AppStorageClassFugueLocalRWO,
-				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			},
-		},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_source", PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}}}}
 	desired := current
 	desired.Spec.RuntimeID = "runtime_target"
 	op := model.Operation{Type: model.OperationTypeMigrate, DesiredSpec: &desired.Spec}

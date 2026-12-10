@@ -93,15 +93,11 @@ func TestVerifyCommittedDeploymentRequiresExactSuccessorAndFreshOwnership(t *tes
 func TestCommittedGuardianCandidateFenceRequiresExactPublishedFailure(t *testing.T) {
 	key := releaseguardian.Key{Component: "edge-worker-de", Group: "de"}
 	stableDigest := "sha256:" + strings.Repeat("1", 64)
-	candidate := testkit.Must(releaseguardian.NewReleaseRecord(key, strings.Repeat("2", 40), "sha256:"+strings.Repeat("3", 64),
-		"sha256:"+strings.Repeat("4", 64), stableDigest, "sha256:"+strings.Repeat("5", 64)))(t)
+	candidate := testkit.Must(releaseguardian.NewReleaseRecord(key, strings.Repeat("2", 40), "sha256:"+strings.Repeat("3", 64), "sha256:"+strings.Repeat("4", 64), stableDigest, "sha256:"+strings.Repeat("5", 64)))(t)
 	snapshot := releaseguardian.Snapshot{
 		Key: key, Record: candidate, Managed: true, CurrentRecordDigest: stableDigest, LastSuccessfulLKG: stableDigest,
-		Desired: releaseguardian.DesiredRelease{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: candidate.RecordDigest, Generation: 9},
-		PreviousStatus: &releaseguardian.ReleaseStatus{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.ReleaseStatusKind,
-			Component: key.Component, Group: key.Group, State: releaseguardian.StateRecoveryRequired,
-			CurrentRecordDigest: stableDigest, TargetRecordDigest: candidate.RecordDigest, LastSuccessfulLKG: stableDigest,
-			Reason: "lkg-unproven: committed authority receipt was lost", RolloutReceiptDigest: "sha256:" + strings.Repeat("6", 64)},
+		Desired:        releaseguardian.DesiredRelease{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: candidate.RecordDigest, Generation: 9},
+		PreviousStatus: &releaseguardian.ReleaseStatus{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.ReleaseStatusKind, Component: key.Component, Group: key.Group, State: releaseguardian.StateRecoveryRequired, CurrentRecordDigest: stableDigest, TargetRecordDigest: candidate.RecordDigest, LastSuccessfulLKG: stableDigest, Reason: "lkg-unproven: committed authority receipt was lost", RolloutReceiptDigest: "sha256:" + strings.Repeat("6", 64)},
 	}
 	testkit.Require(t, committedGuardianCandidateFenced(snapshot, key, candidate), "exact committed Guardian failure was rejected")
 	for name, mutate := range map[string]func(*releaseguardian.Snapshot, *releaseguardian.ReleaseRecord){

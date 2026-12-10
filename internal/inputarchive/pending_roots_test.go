@@ -8,8 +8,7 @@ import (
 
 func TestPendingRootCanonicalAndExactReceipt(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	r := PendingRootRegistration{Schema: PendingRootSchema, Owner: "authority/neutral", Generation: "generation-neutral", SourceDigest: digest,
-		References: []HotReference{{Kind: "artifact", ID: "neutral", ExpectedHash: digest}, {Kind: "input", ID: digest, ExpectedHash: digest}}}
+	r := PendingRootRegistration{Schema: PendingRootSchema, Owner: "authority/neutral", Generation: "generation-neutral", SourceDigest: digest, References: []HotReference{{Kind: "artifact", ID: "neutral", ExpectedHash: digest}, {Kind: "input", ID: digest, ExpectedHash: digest}}}
 	raw, hash, err := r.Canonical()
 	testkit.Require(t, !(err != nil || len(raw) == 0 || len(hash) != 64), hash, err)
 	receipt := PendingRootReceipt{hash, 1, 0}

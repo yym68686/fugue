@@ -34,17 +34,7 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 	testkit.NoErrf(t, err, "create tenant: %v", err)
 	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write", "data.delete", "data.grant", "data.admin"})
 	testkit.NoErrf(t, err, "create api key: %v", err)
-	backend, err := stateStore.CreateDataBackend(model.DataBackend{
-		TenantID:     tenant.ID,
-		Name:         "r2-integration",
-		Provider:     model.DataBackendProviderCloudflareR2,
-		Bucket:       cfg.bucket,
-		Region:       "auto",
-		Endpoint:     cfg.endpoint,
-		Prefix:       cfg.prefix,
-		Credentials:  model.DataBackendCredentials{AccessKeyID: cfg.accessKeyID, SecretAccessKey: cfg.secretAccessKey, Token: cfg.sessionToken},
-		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2),
-	})
+	backend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "r2-integration", Provider: model.DataBackendProviderCloudflareR2, Bucket: cfg.bucket, Region: "auto", Endpoint: cfg.endpoint, Prefix: cfg.prefix, Credentials: model.DataBackendCredentials{AccessKeyID: cfg.accessKeyID, SecretAccessKey: cfg.secretAccessKey, Token: cfg.sessionToken}, Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2)})
 	testkit.NoErrf(t, err, "create backend: %v", err)
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())

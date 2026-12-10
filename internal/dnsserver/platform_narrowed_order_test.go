@@ -42,8 +42,7 @@ func narrowedPhysicalTransitionFixture(t *testing.T, reverse bool) (*dnsServingS
 	for _, payload := range []*dnsServingPayload{&before, &after} {
 		record := &payload.Queries[0].Records[0]
 		record.AppID, record.TenantID = "application", "tenant"
-		payload.Policy.DNSAnswerRules = []platformconfig.DNSAnswerRule{{NodeID: payload.Queries[0].NodeID, Hostname: record.Name, Type: record.Type,
-			SelectionMode: record.AnswerPolicy.PolicyKind, PhysicalOrder: model.CloneDNSPhysicalOrder(record.AnswerPolicy.PhysicalOrder), TTLSeconds: record.TTL}}
+		payload.Policy.DNSAnswerRules = []platformconfig.DNSAnswerRule{{NodeID: payload.Queries[0].NodeID, Hostname: record.Name, Type: record.Type, SelectionMode: record.AnswerPolicy.PolicyKind, PhysicalOrder: model.CloneDNSPhysicalOrder(record.AnswerPolicy.PhysicalOrder), TTLSeconds: record.TTL}}
 	}
 	checkpoint := base.record
 	checkpoint.AppliedAt = now.Add(-time.Minute)

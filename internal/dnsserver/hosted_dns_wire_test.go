@@ -148,9 +148,7 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 			t.Helper()
 			for _, v := range []struct{ n, a string }{{"udp", udp.LocalAddr().String()}, {"tcp", tcp.Addr().String()}} {
 				resp, _, e := (&dns.Client{Net: v.n, Timeout: time.Second}).Exchange(new(dns.Msg).SetQuestion(dns.Fqdn(name), dns.TypeA), v.a)
-				if e != nil || resp.Rcode != rcode {
-					t.Fatalf("%s %s response=%v err=%v", v.n, name, resp, e)
-				}
+				testkit.Requiref(t, !(e != nil || resp.Rcode != rcode), "%s %s response=%v err=%v", v.n, name, resp, e)
 				testkit.Require(t, !(rcode == dns.RcodeSuccess && (len(resp.Answer) != 1 || resp.Answer[0].Header().Ttl != 20 || resp.Answer[0].(*dns.A).A.String() != "8.8.8.8")), "address or TTL changed", resp)
 				testkit.Require(t, !(rcode != dns.RcodeSuccess && len(resp.Answer) > 0), "failed query leaked global answer", resp)
 			}
@@ -236,9 +234,7 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 		captured := captureDecision(t, st, q, "", when)
 		testkit.WantErr(t, testkit.Err(QualityEvidenceFromDNSDecision(captured, when, time.Minute)), "scoped answer credited to the parent quality publication")
 		replayed, err := ReplayDNSDecision(captured)
-		if err != nil || !replayed.Matched || captured.RCode != rcode || captured.AnswerPublication == nil || captured.AnswerPublication.HostedDecision != want || captured.AnswerPublication.HostedHostname != host {
-			t.Fatal("scoped DNS replay or attribution mismatch", host, err, replayed, captured.AnswerPublication)
-		}
+		testkit.Require(t, !(err != nil || !replayed.Matched || captured.RCode != rcode || captured.AnswerPublication == nil || captured.AnswerPublication.HostedDecision != want || captured.AnswerPublication.HostedHostname != host), "scoped DNS replay or attribution mismatch", host, err, replayed, captured.AnswerPublication)
 	}
 	checkReplay(idx, parent, A, fa.head.Decision, at, dns.RcodeSuccess)
 	checkReplay(idx, parent, A, fa.head.Decision, fa.head.ValidUntil, dns.RcodeServerFailure)

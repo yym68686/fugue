@@ -57,12 +57,7 @@ func TestRelaySignedPolicy(t *testing.T) {
 	now := time.Unix(1500, 0)
 	pub, key := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	digest := "sha256:" + strings.Repeat("0", 64)
-	good := Policy{Schema: Schema, Generation: 1, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute),
-		Mode: "active", RelayPercent: 1, MaxConcurrent: 2,
-		Endpoints: []Endpoint{{"edge-a", "a", "10.0.0.1:8001", "worker-a.example.test"}, {"edge-b", "b", "10.0.0.2:8001", "worker-b.example.test"}},
-		Bindings: []Binding{{ID: "test-binding", Source: "edge-a", Peer: "edge-b", Path: "/v1/stream", Host: "app.example.test",
-			Tenant: "tenant-test", App: "app-test", Release: "release-test", Origin: "http://service.ns.svc.cluster.local:80",
-			SourceDigest: digest, PeerDigest: digest, MaxBodyBytes: 500 << 10}}}
+	good := Policy{Schema: Schema, Generation: 1, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute), Mode: "active", RelayPercent: 1, MaxConcurrent: 2, Endpoints: []Endpoint{{"edge-a", "a", "10.0.0.1:8001", "worker-a.example.test"}, {"edge-b", "b", "10.0.0.2:8001", "worker-b.example.test"}}, Bindings: []Binding{{ID: "test-binding", Source: "edge-a", Peer: "edge-b", Path: "/v1/stream", Host: "app.example.test", Tenant: "tenant-test", App: "app-test", Release: "release-test", Origin: "http://service.ns.svc.cluster.local:80", SourceDigest: digest, PeerDigest: digest, MaxBodyBytes: 500 << 10}}}
 	sign := func(p Policy) []byte {
 		raw, _ := json.Marshal(p)
 		envelope, _ := json.Marshal(SignedPolicy{raw, ed25519.Sign(key, raw)})

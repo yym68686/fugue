@@ -98,8 +98,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		mustNoErr(t, err)
 		candidate := parent
 		candidate.Provenance.SignedAt = at
-		candidate.Metadata = map[string]string{platformproducer.DNSPolicyIDMetadata: source.ID, platformproducer.DNSPolicyDigestMetadata: source.ContentHash,
-			platformproducer.StaticIntentIDMetadata: intent.ID, platformproducer.StaticIntentDigestMetadata: intent.ContentHash, platformproducer.PolicyReleaseMetadata: release.ID}
+		candidate.Metadata = map[string]string{platformproducer.DNSPolicyIDMetadata: source.ID, platformproducer.DNSPolicyDigestMetadata: source.ContentHash, platformproducer.StaticIntentIDMetadata: intent.ID, platformproducer.StaticIntentDigestMetadata: intent.ContentHash, platformproducer.PolicyReleaseMetadata: release.ID}
 		inventory := topology
 		inventory.EdgeNodes = append(append([]model.EdgeNode(nil), topology.EdgeNodes...), model.EdgeNode{ID: "edge-c", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.4.4"})
 		unbound, err := server.applyGlobalOfflineConsumerIntent(candidate, inventory)
@@ -158,8 +157,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		newParent := parent
 		newParent.Provenance.SignedAt = at
 		newParent.Content = map[string]any{"artifact_ids": []any{child.ID}, "artifact_kinds": []any{model.PlatformArtifactKindDNSAnswerBundle}}
-		newParent.Metadata = map[string]string{platformproducer.DNSPolicyIDMetadata: source.ID, platformproducer.DNSPolicyDigestMetadata: source.ContentHash,
-			platformproducer.StaticIntentIDMetadata: intent.ID, platformproducer.StaticIntentDigestMetadata: intent.ContentHash, platformproducer.PolicyReleaseMetadata: newRelease.ID}
+		newParent.Metadata = map[string]string{platformproducer.DNSPolicyIDMetadata: source.ID, platformproducer.DNSPolicyDigestMetadata: source.ContentHash, platformproducer.StaticIntentIDMetadata: intent.ID, platformproducer.StaticIntentDigestMetadata: intent.ContentHash, platformproducer.PolicyReleaseMetadata: newRelease.ID}
 		testkit.WantErr(t, testkit.Err(server.applyGlobalOfflineConsumerIntent(newParent, topology)), "DNS included the replacement before signed recovery")
 		proof := platformproducer.OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(hold), LastAttempt: at, LastSuccess: at, ProofValidUntil: at.Add(time.Minute), Successes: 3, Admitted: true}
 		raw, _ := json.Marshal(map[string]any{"captured_at": at, "observations": []platformproducer.OfflineRecoveryObservation{proof}})

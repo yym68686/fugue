@@ -69,13 +69,7 @@ steps:
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "-o", "json", "workflow", "run", workflowPath}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		`"schema_version": "fugue.workflow-run.v1"`,
-		`"status": "success"`,
-		`"user_id": "user_123"`,
-		`"session_value": "abc123"`,
-		`"id": "fetch"`,
-	} {
+	for _, want := range []string{`"schema_version": "fugue.workflow-run.v1"`, `"status": "success"`, `"user_id": "user_123"`, `"session_value": "abc123"`, `"id": "fetch"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected workflow output to contain %q, got %q", want, out)
 	}
 }
@@ -115,11 +109,7 @@ func TestRunDiagnoseFSClassifiesContainerNotReady(t *testing.T) {
 		t.Fatalf("expected system fault exit code, got %d for %v", got, err)
 	}
 	out := stdout.String()
-	for _, want := range []string{
-		`"failure_class": "container-not-ready"`,
-		`"selected_container": "fugue-workspace"`,
-		`"raw_exec_error": "unable to upgrade connection: container is waiting to start: ContainerCreating"`,
-	} {
+	for _, want := range []string{`"failure_class": "container-not-ready"`, `"selected_container": "fugue-workspace"`, `"raw_exec_error": "unable to upgrade connection: container is waiting to start: ContainerCreating"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected diagnose fs output to contain %q, got %q", want, out)
 	}
 }
@@ -149,13 +139,7 @@ func TestRunLogsCollectAggregatesRelatedSources(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "logs", "collect", "demo", "--request-id", "req-123"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		`"schema_version": "fugue.logs-collect.v1"`,
-		`"name": "runtime-app"`,
-		`"name": "control-plane-api"`,
-		`"operation_id": "op_deploy_123"`,
-		`req-123`,
-	} {
+	for _, want := range []string{`"schema_version": "fugue.logs-collect.v1"`, `"name": "runtime-app"`, `"name": "control-plane-api"`, `"operation_id": "op_deploy_123"`, `req-123`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected logs collect output to contain %q, got %q", want, out)
 	}
 }

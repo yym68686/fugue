@@ -56,9 +56,7 @@ func TestExportHTTPObservationPreservesRequestResponseAndExistingTrace(t *testin
 		return response, nil
 	})}
 	got, err := observedExportHTTP(client, req, &o, exportHTTPLogs)
-	if err != nil || got != response || got.Body != body || body.reads != 0 || body.closes != 0 || existing.Load() != 1 {
-		t.Fatal("instrumentation changed response, body lifecycle or existing trace", err, body, existing.Load())
-	}
+	testkit.Require(t, !(err != nil || got != response || got.Body != body || body.reads != 0 || body.closes != 0 || existing.Load() != 1), "instrumentation changed response, body lifecycle or existing trace", err, body, existing.Load())
 	testkit.Require(t, !(req.Context() != ctx || httptrace.ContextClientTrace(ctx).GetConn != nil), "instrumentation mutated caller context/trace")
 	row := o.httpSnapshot()[exportHTTPLogs]
 	testkit.Require(t, !(row.Started != 1 || row.Completed != 1 || row.Success != 1 || row.Failed != 0 || row.Inflight != 0 || row.TotalNanos != row.MaxNanos || row.LatestFailed != nil), row)

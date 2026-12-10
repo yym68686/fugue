@@ -48,8 +48,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	db, err := sql.Open("pgx", dsn+"&role="+name)
 	testkit.NoErr(t, err)
 	defer db.Close()
-	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
-		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_gate_policy_v1() TO " + role)
+	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role + "; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_gate_policy_v1() TO " + role)
 	assertMode := func(want string) {
 		t.Helper()
 		policy, err := ReadPostgresShadowGate(ctx, db)
@@ -64,12 +63,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	assertUnavailable()
 	testkit.NoErr(t, state.RefreshAutomationShadowGate(ctx))
 	assertMode(model.GatePolicyModeShadow)
-	artifact := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindGatePolicyRegistry,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
-		Generation:   "shadow-gate-test",
-		Content:      map[string]any{"policies": []any{map[string]any{"id": "automation.app-restart", "mode": "enforced"}}},
-	}))(t)
+	artifact := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindGatePolicyRegistry, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Generation: "shadow-gate-test", Content: map[string]any{"policies": []any{map[string]any{"id": "automation.app-restart", "mode": "enforced"}}}}))(t)
 	artifact = testkit.Must(state.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "gate", Pass: true}}))(t)
 	insertShadowGateSnapshot(t, ctx, admin, keys, artifact)
 	assertUnavailable()
@@ -92,14 +86,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 func insertShadowGateSnapshot(t *testing.T, ctx context.Context, db *sql.DB, keys bundleauth.Keyring, artifact model.PlatformArtifact) {
 	t.Helper()
 	now := time.Now().UTC()
-	lkg := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
-		ID: "lkg-gate-test", ArtifactID: artifact.ID, ArtifactKind: artifact.ArtifactKind,
-		Scope: artifact.Scope, ScopeKey: artifact.ScopeKey, SchemaVersion: artifact.SchemaVersion,
-		Generation: artifact.Generation, GenerationSequence: artifact.GenerationSequence,
-		ContentHash: artifact.ContentHash, ArtifactProvenance: artifact.Provenance,
-		VerifiedByReleaseID: "release-gate-test", VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
-		CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Minute),
-	}, keys))(t)
+	lkg := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "lkg-gate-test", ArtifactID: artifact.ID, ArtifactKind: artifact.ArtifactKind, Scope: artifact.Scope, ScopeKey: artifact.ScopeKey, SchemaVersion: artifact.SchemaVersion, Generation: artifact.Generation, GenerationSequence: artifact.GenerationSequence, ContentHash: artifact.ContentHash, ArtifactProvenance: artifact.Provenance, VerifiedByReleaseID: "release-gate-test", VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Minute)}, keys))(t)
 	raw := testkit.Must(json.Marshal(lkg))(t)
 	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `
 INSERT INTO public.fugue_platform_lkg_snapshots

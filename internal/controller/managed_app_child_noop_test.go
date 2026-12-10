@@ -107,27 +107,10 @@ func TestManagedAppChildAuditRepairsDriftAndDoesNotSuppressOwnership(t *testing.
 
 func managedAppChildFixture(deployment bool) (wanted, live map[string]any) {
 	selector := map[string]any{"app": "sample"}
-	object := map[string]any{
-		"apiVersion": "v1", "kind": "Service",
-		"metadata": map[string]any{"name": "sample", "namespace": "sandbox", "labels": map[string]any{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}},
-		"spec":     map[string]any{"selector": selector, "ports": []any{map[string]any{"name": "sample", "port": 8000, "targetPort": 8000, "protocol": "TCP"}}},
-	}
+	object := map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": "sample", "namespace": "sandbox", "labels": map[string]any{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}}, "spec": map[string]any{"selector": selector, "ports": []any{map[string]any{"name": "sample", "port": 8000, "targetPort": 8000, "protocol": "TCP"}}}}
 	if deployment {
 		object["apiVersion"], object["kind"] = "apps/v1", "Deployment"
-		object["spec"] = map[string]any{
-			"replicas": 1,
-			"selector": map[string]any{"matchLabels": selector},
-			"template": map[string]any{
-				"metadata": map[string]any{"labels": selector},
-				"spec": map[string]any{
-					"containers": []any{map[string]any{
-						"name": "sample", "image": "registry.example/test:v1", "volumeMounts": []any{},
-						"readinessProbe": map[string]any{"tcpSocket": map[string]any{"port": 8000}, "timeoutSeconds": 1},
-						"resources":      map[string]any{"requests": map[string]any{"cpu": "0.1", "memory": "1048576"}},
-					}},
-				},
-			},
-		}
+		object["spec"] = map[string]any{"replicas": 1, "selector": map[string]any{"matchLabels": selector}, "template": map[string]any{"metadata": map[string]any{"labels": selector}, "spec": map[string]any{"containers": []any{map[string]any{"name": "sample", "image": "registry.example/test:v1", "volumeMounts": []any{}, "readinessProbe": map[string]any{"tcpSocket": map[string]any{"port": 8000}, "timeoutSeconds": 1}, "resources": map[string]any{"requests": map[string]any{"cpu": "0.1", "memory": "1048576"}}}}}}}
 	}
 	live = normalizeKubeMap(object)
 	meta := objectMapField(live, "metadata")
@@ -172,13 +155,7 @@ func TestManagedAppDeploymentReadinessProbeInitialDelayZeroIsNoop(t *testing.T) 
 func TestManagedAppExtendedChildKindsNoopAndDrift(t *testing.T) {
 	labels := map[string]any{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}
 	liveMeta := func(name, ns string, ownedField string) map[string]any {
-		m := map[string]any{
-			"name":            name,
-			"uid":             "uid-" + name,
-			"resourceVersion": "10",
-			"labels":          labels,
-			"managedFields":   []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{ownedField: map[string]any{}}}},
-		}
+		m := map[string]any{"name": name, "uid": "uid-" + name, "resourceVersion": "10", "labels": labels, "managedFields": []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{ownedField: map[string]any{}}}}}
 		if ns != "" {
 			m["namespace"] = ns
 		}
@@ -193,45 +170,25 @@ func TestManagedAppExtendedChildKindsNoopAndDrift(t *testing.T) {
 		{
 			name:    "Namespace",
 			desired: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "fg-tenant-x"}},
-			live: map[string]any{
-				"apiVersion": "v1", "kind": "Namespace",
-				"metadata": map[string]any{
-					"name":            "fg-tenant-x",
-					"uid":             "uid-ns",
-					"resourceVersion": "5",
-					"managedFields":   []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{"f:metadata": map[string]any{}}}},
-				},
-			},
+			live:    map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "fg-tenant-x", "uid": "uid-ns", "resourceVersion": "5", "managedFields": []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{"f:metadata": map[string]any{}}}}}},
 			drift: func(l map[string]any) {
 				objectMapField(l, "metadata")["deletionTimestamp"] = "2026-12-07T00:00:00Z"
 			},
 		},
 		{
-			name: "Role",
-			desired: map[string]any{
-				"apiVersion": runtime.KubernetesRBACAPIVersion, "kind": "Role",
-				"metadata": map[string]any{"name": "r1", "namespace": "sandbox", "labels": labels},
-				"rules":    []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"events"}, "verbs": []any{"create"}}},
-			},
-			live: map[string]any{"apiVersion": runtime.KubernetesRBACAPIVersion, "kind": "Role", "metadata": liveMeta("r1", "sandbox", "f:rules"), "rules": []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"events"}, "verbs": []any{"create"}}}},
+			name:    "Role",
+			desired: map[string]any{"apiVersion": runtime.KubernetesRBACAPIVersion, "kind": "Role", "metadata": map[string]any{"name": "r1", "namespace": "sandbox", "labels": labels}, "rules": []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"events"}, "verbs": []any{"create"}}}},
+			live:    map[string]any{"apiVersion": runtime.KubernetesRBACAPIVersion, "kind": "Role", "metadata": liveMeta("r1", "sandbox", "f:rules"), "rules": []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"events"}, "verbs": []any{"create"}}}},
 			drift: func(l map[string]any) {
 				l["rules"] = []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": []any{"get"}}}
 			},
 		},
 		{
-			name: "RoleBinding",
-			desired: map[string]any{
-				"apiVersion": runtime.KubernetesRBACAPIVersion, "kind": "RoleBinding",
-				"metadata": map[string]any{"name": "rb1", "namespace": "sandbox", "labels": labels},
-				"roleRef":  map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "r1"},
-				"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "default", "namespace": "sandbox"}},
-			},
+			name:    "RoleBinding",
+			desired: map[string]any{"apiVersion": runtime.KubernetesRBACAPIVersion, "kind": "RoleBinding", "metadata": map[string]any{"name": "rb1", "namespace": "sandbox", "labels": labels}, "roleRef": map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "r1"}, "subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "default", "namespace": "sandbox"}}},
 			live: map[string]any{
 				"apiVersion": runtime.KubernetesRBACAPIVersion, "kind": "RoleBinding",
-				"metadata": map[string]any{
-					"name": "rb1", "namespace": "sandbox", "uid": "uid-rb1", "resourceVersion": "10", "labels": labels,
-					"managedFields": []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{"f:roleRef": map[string]any{}, "f:subjects": map[string]any{}}}},
-				},
+				"metadata": map[string]any{"name": "rb1", "namespace": "sandbox", "uid": "uid-rb1", "resourceVersion": "10", "labels": labels, "managedFields": []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{"f:roleRef": map[string]any{}, "f:subjects": map[string]any{}}}}},
 				"roleRef":  map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "r1"},
 				"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "default", "namespace": "sandbox"}},
 			},
@@ -240,33 +197,17 @@ func TestManagedAppExtendedChildKindsNoopAndDrift(t *testing.T) {
 			},
 		},
 		{
-			name: "NetworkPolicy",
-			desired: map[string]any{
-				"apiVersion": runtime.KubernetesNetworkPolicyAPIVersion, "kind": "NetworkPolicy",
-				"metadata": map[string]any{"name": "np1", "namespace": "sandbox", "labels": labels},
-				"spec":     map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "web"}}, "ingress": []any{map[string]any{"ports": []any{map[string]any{"port": 8080}}}}},
-			},
-			live: map[string]any{
-				"apiVersion": runtime.KubernetesNetworkPolicyAPIVersion, "kind": "NetworkPolicy",
-				"metadata": liveMeta("np1", "sandbox", "f:spec"),
-				"spec":     map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "web"}}, "ingress": []any{map[string]any{"ports": []any{map[string]any{"port": float64(8080), "protocol": "TCP"}}}}},
-			},
+			name:    "NetworkPolicy",
+			desired: map[string]any{"apiVersion": runtime.KubernetesNetworkPolicyAPIVersion, "kind": "NetworkPolicy", "metadata": map[string]any{"name": "np1", "namespace": "sandbox", "labels": labels}, "spec": map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "web"}}, "ingress": []any{map[string]any{"ports": []any{map[string]any{"port": 8080}}}}}},
+			live:    map[string]any{"apiVersion": runtime.KubernetesNetworkPolicyAPIVersion, "kind": "NetworkPolicy", "metadata": liveMeta("np1", "sandbox", "f:spec"), "spec": map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "web"}}, "ingress": []any{map[string]any{"ports": []any{map[string]any{"port": float64(8080), "protocol": "TCP"}}}}}},
 			drift: func(l map[string]any) {
 				objectMapField(l, "spec")["ingress"] = []any{}
 			},
 		},
 		{
-			name: "PersistentVolumeClaim",
-			desired: map[string]any{
-				"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-				"metadata": map[string]any{"name": "pvc1", "namespace": "sandbox", "labels": labels},
-				"spec":     map[string]any{"accessModes": []any{"ReadWriteOnce"}, "storageClassName": "longhorn", "resources": map[string]any{"requests": map[string]any{"storage": "1Gi"}}},
-			},
-			live: map[string]any{
-				"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-				"metadata": liveMeta("pvc1", "sandbox", "f:spec"),
-				"spec":     map[string]any{"accessModes": []any{"ReadWriteOnce"}, "storageClassName": "longhorn", "volumeName": "pvc-bound-123", "volumeMode": "Filesystem", "resources": map[string]any{"requests": map[string]any{"storage": "1Gi"}}},
-			},
+			name:    "PersistentVolumeClaim",
+			desired: map[string]any{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": map[string]any{"name": "pvc1", "namespace": "sandbox", "labels": labels}, "spec": map[string]any{"accessModes": []any{"ReadWriteOnce"}, "storageClassName": "longhorn", "resources": map[string]any{"requests": map[string]any{"storage": "1Gi"}}}},
+			live:    map[string]any{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": liveMeta("pvc1", "sandbox", "f:spec"), "spec": map[string]any{"accessModes": []any{"ReadWriteOnce"}, "storageClassName": "longhorn", "volumeName": "pvc-bound-123", "volumeMode": "Filesystem", "resources": map[string]any{"requests": map[string]any{"storage": "1Gi"}}}},
 			drift: func(l map[string]any) {
 				objectMapField(objectMapField(objectMapField(l, "spec"), "resources"), "requests")["storage"] = "2Gi"
 			},

@@ -27,11 +27,7 @@ func TestMarshalCanonicalPhysicalEvidenceMatchesLegacyByteForByte(t *testing.T) 
 	got := testkit.Must(marshalCanonicalPhysicalEvidence(receipt))(t)
 	testkit.Requiref(t, bytes.Equal(got, want), "canonical bytes mismatch:\ngot:  %s\nwant: %s", string(got), string(want))
 	// Verify nested objects, arrays, escaped keys, numbers, booleans, nulls, and empty containers.
-	samples := []string{
-		`{"z":1,"a":{"d":true,"b":[3,{"y":"a\"b\\c","x":null},false,[]],"c":{}},"m":1.25e-4}`,
-		`{"\u0062":1,"a":2,"c":[{"k2":"v2","k1":"v1"},{}]}`,
-		`{"dup":1,"a":0,"dup":2}`,
-	}
+	samples := []string{`{"z":1,"a":{"d":true,"b":[3,{"y":"a\"b\\c","x":null},false,[]],"c":{}},"m":1.25e-4}`, `{"\u0062":1,"a":2,"c":[{"k2":"v2","k1":"v1"},{}]}`, `{"dup":1,"a":0,"dup":2}`}
 	for _, s := range samples {
 		var generic any
 		dec := json.NewDecoder(bytes.NewReader([]byte(s)))

@@ -15,20 +15,7 @@ func TestAdminCockpitReadOnlyOverview(t *testing.T) {
 	server := newAdminCockpitServer(t, adminCockpitFixtureModeNormal)
 	defer server.Close()
 	stdout, _ := testkit.Must2(runAdminCockpitCommand(server.URL, "admin", "cockpit"))(t)
-	for _, want := range []string{
-		"┌ Admin cockpit",
-		"release_path=GitHub Actions ci.yml declarative component lanes",
-		"control_plane=ready",
-		"backup=ready",
-		"backup posture",
-		"control-plane-db",
-		"route drilldown",
-		"shared",
-		"gcp1",
-		"edge-us",
-		"dns-us",
-		"admin_writes=disabled_until_action_plan",
-	} {
+	for _, want := range []string{"┌ Admin cockpit", "release_path=GitHub Actions ci.yml declarative component lanes", "control_plane=ready", "backup=ready", "backup posture", "control-plane-db", "route drilldown", "shared", "gcp1", "edge-us", "dns-us", "admin_writes=disabled_until_action_plan"} {
 		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
 	}
 }
@@ -46,17 +33,11 @@ func TestAdminCockpitJSONAndEdgeCases(t *testing.T) {
 			testkit.Requiref(t, payload.Backup != nil, "expected backup status in payload: %+v", payload)
 			switch mode {
 			case adminCockpitFixtureModeEmpty:
-				if len(payload.ClusterNodes) != 0 {
-					t.Fatalf("expected empty cluster nodes: %+v", payload.ClusterNodes)
-				}
+				testkit.Requiref(t, len(payload.ClusterNodes) == 0, "expected empty cluster nodes: %+v", payload.ClusterNodes)
 			case adminCockpitFixtureModeOffline:
-				if len(payload.ClusterNodes) != 1 || payload.ClusterNodes[0].Status != "offline" {
-					t.Fatalf("expected offline node: %+v", payload.ClusterNodes)
-				}
+				testkit.Requiref(t, !(len(payload.ClusterNodes) != 1 || payload.ClusterNodes[0].Status != "offline"), "expected offline node: %+v", payload.ClusterNodes)
 			case adminCockpitFixtureModePermission:
-				if len(payload.Warnings) == 0 || !strings.Contains(strings.Join(payload.Warnings, "\n"), "tenant resolve unavailable") {
-					t.Fatalf("expected permission warning, got %+v", payload.Warnings)
-				}
+				testkit.Requiref(t, !(len(payload.Warnings) == 0 || !strings.Contains(strings.Join(payload.Warnings, "\n"), "tenant resolve unavailable")), "expected permission warning, got %+v", payload.Warnings)
 			}
 		})
 	}

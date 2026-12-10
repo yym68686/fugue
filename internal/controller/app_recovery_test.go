@@ -127,11 +127,7 @@ func TestRecoveryFreezesControllerWithoutDeletingEvidencePod(t *testing.T) {
 
 func TestRecoveryFilterNeverMutatesBackingServicesOrAliasesBeforeProbe(t *testing.T) {
 	r := model.AppRecoveryRecord{AppRecovery: model.AppRecovery{ID: "recovery_fixture"}, ReplacementService: "replacement"}
-	objects := []map[string]any{
-		{"kind": "Service", "metadata": map[string]any{"name": "database", "labels": map[string]string{runtime.FugueLabelAppID: "app_fixture", runtime.FugueLabelBackingServiceType: model.BackingServiceTypePostgres}}},
-		{"kind": "Service", "metadata": map[string]any{"name": "compatibility-alias", "labels": map[string]string{runtime.FugueLabelAppID: "app_fixture"}}},
-		{"kind": "Service", "metadata": map[string]any{"name": "replacement", "labels": map[string]string{runtime.FugueLabelAppID: "app_fixture"}}},
-	}
+	objects := []map[string]any{{"kind": "Service", "metadata": map[string]any{"name": "database", "labels": map[string]string{runtime.FugueLabelAppID: "app_fixture", runtime.FugueLabelBackingServiceType: model.BackingServiceTypePostgres}}}, {"kind": "Service", "metadata": map[string]any{"name": "compatibility-alias", "labels": map[string]string{runtime.FugueLabelAppID: "app_fixture"}}}, {"kind": "Service", "metadata": map[string]any{"name": "replacement", "labels": map[string]string{runtime.FugueLabelAppID: "app_fixture"}}}}
 	got := testkit.Must(recoveryReplacementObjects(objects, r))(t)
 	testkit.Require(t, !(len(got) != 1 || nestedObjectString(got[0], "metadata", "labels", runtime.FugueLabelAppID) != "app_fixture" || nestedObjectString(got[0], "metadata", "labels", recoveryLabel) != r.ID), "lost ownership labels or included unrelated resources", got)
 }

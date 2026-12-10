@@ -36,15 +36,9 @@ func TestBuildResourceUsageSamplesUsesBusiestRunningMainContainerReplica(t *test
 	testkit.Requiref(t, len(samples) == 1, "expected one app sample, got %#v", samples)
 	sample := samples[0]
 	testkit.Requiref(t, sample.TargetKind == rightSizingSampleTargetKindAppV1, "expected versioned per-replica target kind, got %q", sample.TargetKind)
-	if sample.CPUMilliCores == nil || *sample.CPUMilliCores != 180 {
-		t.Fatalf("expected busiest main-container CPU 180m, got %#v", sample.CPUMilliCores)
-	}
-	if sample.MemoryBytes == nil || *sample.MemoryBytes != 320*1024*1024 {
-		t.Fatalf("expected busiest main-container memory 320MiB, got %#v", sample.MemoryBytes)
-	}
-	if sample.EphemeralStorageBytes == nil || *sample.EphemeralStorageBytes != 2*1024*1024 {
-		t.Fatalf("expected busiest running Pod ephemeral storage 2MiB, got %#v", sample.EphemeralStorageBytes)
-	}
+	testkit.Requiref(t, !(sample.CPUMilliCores == nil || *sample.CPUMilliCores != 180), "expected busiest main-container CPU 180m, got %#v", sample.CPUMilliCores)
+	testkit.Requiref(t, !(sample.MemoryBytes == nil || *sample.MemoryBytes != 320*1024*1024), "expected busiest main-container memory 320MiB, got %#v", sample.MemoryBytes)
+	testkit.Requiref(t, !(sample.EphemeralStorageBytes == nil || *sample.EphemeralStorageBytes != 2*1024*1024), "expected busiest running Pod ephemeral storage 2MiB, got %#v", sample.EphemeralStorageBytes)
 }
 
 func TestBuildResourceUsageSamplesUsesPerReplicaBackingServiceUsage(t *testing.T) {
@@ -57,12 +51,8 @@ func TestBuildResourceUsageSamplesUsesPerReplicaBackingServiceUsage(t *testing.T
 	samples := buildResourceUsageSamples(time.Unix(100, 0).UTC(), nil, []model.BackingService{service}, overlay)
 	testkit.Requiref(t, len(samples) == 1, "expected one backing-service sample, got %#v", samples)
 	testkit.Requiref(t, samples[0].TargetKind == rightSizingSampleTargetKindBackingServiceV1, "expected versioned backing-service target kind, got %q", samples[0].TargetKind)
-	if samples[0].CPUMilliCores == nil || *samples[0].CPUMilliCores != 300 {
-		t.Fatalf("expected per-instance CPU 300m, got %#v", samples[0].CPUMilliCores)
-	}
-	if samples[0].MemoryBytes == nil || *samples[0].MemoryBytes != 640*1024*1024 {
-		t.Fatalf("expected per-instance memory 640MiB, got %#v", samples[0].MemoryBytes)
-	}
+	testkit.Requiref(t, !(samples[0].CPUMilliCores == nil || *samples[0].CPUMilliCores != 300), "expected per-instance CPU 300m, got %#v", samples[0].CPUMilliCores)
+	testkit.Requiref(t, !(samples[0].MemoryBytes == nil || *samples[0].MemoryBytes != 640*1024*1024), "expected per-instance memory 640MiB, got %#v", samples[0].MemoryBytes)
 }
 
 func TestBuildResourceUsageSamplesSkipsPodsWithoutMainContainerMetrics(t *testing.T) {
@@ -104,18 +94,7 @@ func rightSizingTestPodUsage(name string, podCPUMilli, podMemoryMiB, mainCPUMill
 		CPU:              kubeNodeSummaryCPU{UsageNanoCores: uint64PointerForRightSizingTest(podCPUMilli * 1_000_000)},
 		Memory:           kubeNodeSummaryMem{WorkingSetBytes: uint64PointerForRightSizingTest(podMemoryMiB * 1024 * 1024)},
 		EphemeralStorage: kubeNodeSummaryFS{UsedBytes: uint64PointerForRightSizingTest(ephemeralMiB * 1024 * 1024)},
-		Containers: []kubeNodeSummaryContainer{
-			{
-				Name:   "fugue-drain-agent",
-				CPU:    kubeNodeSummaryCPU{UsageNanoCores: uint64PointerForRightSizingTest((podCPUMilli - mainCPUMilli) * 1_000_000)},
-				Memory: kubeNodeSummaryMem{WorkingSetBytes: uint64PointerForRightSizingTest((podMemoryMiB - mainMemoryMiB) * 1024 * 1024)},
-			},
-			{
-				Name:   mainContainerNameForRightSizingTest(name),
-				CPU:    kubeNodeSummaryCPU{UsageNanoCores: uint64PointerForRightSizingTest(mainCPUMilli * 1_000_000)},
-				Memory: kubeNodeSummaryMem{WorkingSetBytes: uint64PointerForRightSizingTest(mainMemoryMiB * 1024 * 1024)},
-			},
-		},
+		Containers:       []kubeNodeSummaryContainer{{Name: "fugue-drain-agent", CPU: kubeNodeSummaryCPU{UsageNanoCores: uint64PointerForRightSizingTest((podCPUMilli - mainCPUMilli) * 1_000_000)}, Memory: kubeNodeSummaryMem{WorkingSetBytes: uint64PointerForRightSizingTest((podMemoryMiB - mainMemoryMiB) * 1024 * 1024)}}, {Name: mainContainerNameForRightSizingTest(name), CPU: kubeNodeSummaryCPU{UsageNanoCores: uint64PointerForRightSizingTest(mainCPUMilli * 1_000_000)}, Memory: kubeNodeSummaryMem{WorkingSetBytes: uint64PointerForRightSizingTest(mainMemoryMiB * 1024 * 1024)}}},
 	}
 }
 

@@ -37,29 +37,11 @@ func TestEdgeRouteBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 		GeneratedAt:   now,
 		Issuer:        "fugue-edge-control",
 		EdgeGroupID:   "edge-group-test",
-		Routes: []model.EdgeRouteBinding{{
-			Hostname:        "api.example.test",
-			RouteKind:       model.EdgeRouteKindPlatform,
-			AppID:           "app_1",
-			TenantID:        "tenant_1",
-			RuntimeID:       "runtime_1",
-			EdgeGroupID:     "edge-group-test",
-			RoutePolicy:     model.EdgeRoutePolicyEnabled,
-			UpstreamKind:    model.EdgeRouteUpstreamKindKubernetesService,
-			UpstreamURL:     "http://api.default.svc.cluster.local:80",
-			ServicePort:     80,
-			TLSPolicy:       model.EdgeRouteTLSPolicyPlatform,
-			Status:          model.EdgeRouteStatusActive,
-			DecisionID:      "decision_current",
-			RouteGeneration: "route_binding_current",
-			CreatedAt:       now,
-			UpdatedAt:       now,
-		}},
+		Routes:        []model.EdgeRouteBinding{{Hostname: "api.example.test", RouteKind: model.EdgeRouteKindPlatform, AppID: "app_1", TenantID: "tenant_1", RuntimeID: "runtime_1", EdgeGroupID: "edge-group-test", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamURL: "http://api.default.svc.cluster.local:80", ServicePort: 80, TLSPolicy: model.EdgeRouteTLSPolicyPlatform, Status: model.EdgeRouteStatusActive, DecisionID: "decision_current", RouteGeneration: "route_binding_current", CreatedAt: now, UpdatedAt: now}},
 	}
 	signed := SignEdgeRouteBundleWithKeyring(bundle, keyring, time.Hour)
 	testkit.Requiref(t, len(signed.Signatures) == 2, "route signature count = %d, want one current payload per active key: %+v", len(signed.Signatures), signed.Signatures)
-	testkit.Requiref(t, !(signed.Signatures[0].KeyID != "route-current" || signed.Signatures[0].Signature != signed.Signature ||
-		signed.Signatures[1].KeyID != "route-previous"), "route keyring signatures are not canonical: %+v", signed.Signatures)
+	testkit.Requiref(t, !(signed.Signatures[0].KeyID != "route-current" || signed.Signatures[0].Signature != signed.Signature || signed.Signatures[1].KeyID != "route-previous"), "route keyring signatures are not canonical: %+v", signed.Signatures)
 	testkit.NoErr(t, VerifyEdgeRouteBundleWithKeyring(signed, keyring, now), "verify current route bundle")
 	droppedCurrentField := signed
 	droppedCurrentField.Routes = append([]model.EdgeRouteBinding(nil), signed.Routes...)
@@ -97,33 +79,11 @@ func TestEdgeDNSBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 		DNSNodeID:     "dns-test-1",
 		EdgeGroupID:   "edge-group-test",
 		Zone:          "example.test",
-		Records: []model.EdgeDNSRecord{{
-			Name:             "api.example.test.",
-			Type:             "A",
-			Values:           []string{"203.0.113.10"},
-			TTL:              30,
-			RecordKind:       "platform",
-			EdgeGroupID:      "edge-group-test",
-			Status:           "active",
-			RecordGeneration: "record_current",
-			Candidates: []model.EdgeDNSAnswerCandidate{{
-				IP:                "203.0.113.10",
-				EdgeID:            "edge-test-1",
-				EdgeGroupID:       "edge-group-test",
-				WorkloadMode:      "dynamic",
-				CanaryState:       "active",
-				PublicProbeStatus: "pass",
-				DNSEligible:       true,
-				Healthy:           true,
-				RouteReady:        true,
-				TLSReady:          true,
-			}},
-		}},
+		Records:       []model.EdgeDNSRecord{{Name: "api.example.test.", Type: "A", Values: []string{"203.0.113.10"}, TTL: 30, RecordKind: "platform", EdgeGroupID: "edge-group-test", Status: "active", RecordGeneration: "record_current", Candidates: []model.EdgeDNSAnswerCandidate{{IP: "203.0.113.10", EdgeID: "edge-test-1", EdgeGroupID: "edge-group-test", WorkloadMode: "dynamic", CanaryState: "active", PublicProbeStatus: "pass", DNSEligible: true, Healthy: true, RouteReady: true, TLSReady: true}}}},
 	}
 	signed := SignEdgeDNSBundleWithKeyring(bundle, keyring, time.Hour)
 	testkit.Requiref(t, len(signed.Signatures) == 2, "DNS signature count = %d, want one current payload per active key: %+v", len(signed.Signatures), signed.Signatures)
-	testkit.Requiref(t, !(signed.Signatures[0].KeyID != "dns-current" || signed.Signatures[0].Signature != signed.Signature ||
-		signed.Signatures[1].KeyID != "dns-previous"), "DNS keyring signatures are not canonical: %+v", signed.Signatures)
+	testkit.Requiref(t, !(signed.Signatures[0].KeyID != "dns-current" || signed.Signatures[0].Signature != signed.Signature || signed.Signatures[1].KeyID != "dns-previous"), "DNS keyring signatures are not canonical: %+v", signed.Signatures)
 	testkit.NoErr(t, VerifyEdgeDNSBundleWithKeyring(signed, keyring, now), "verify current DNS bundle")
 	droppedCurrentField := signed
 	droppedCurrentField.Records = append([]model.EdgeDNSRecord(nil), signed.Records...)

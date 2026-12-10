@@ -88,9 +88,7 @@ func TestObservabilityFromEnvDefaultsToDisabledTwentyFourHourRetention(t *testin
 	cfg := ObservabilityFromEnv()
 	testkit.Require(t, !cfg.Enabled, "expected observability to be disabled by default")
 	testkit.Requiref(t, cfg.Retention == 24*time.Hour, "expected 24h retention, got %s", cfg.Retention)
-	if cfg.HasExporters() {
-		t.Fatalf("expected no exporters by default, got %+v", cfg.Exporters())
-	}
+	testkit.Requiref(t, !(cfg.HasExporters()), "expected no exporters by default, got %+v", cfg.Exporters())
 }
 
 func TestObservabilityFromEnvReadsExporterConfiguration(t *testing.T) {
@@ -184,13 +182,11 @@ func TestAPIFromEnvReadsAutomationShadowLoopConfiguration(t *testing.T) {
 	t.Setenv("FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED", "")
 	t.Setenv("FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL", "")
 	defaults := APIFromEnv()
-	testkit.Requiref(t, !(!defaults.AutomationShadowLoopEnabled ||
-		defaults.AutomationShadowLoopInterval != 30*time.Second), "unexpected automation shadow-loop defaults: enabled=%t interval=%s", defaults.AutomationShadowLoopEnabled, defaults.AutomationShadowLoopInterval)
+	testkit.Requiref(t, !(!defaults.AutomationShadowLoopEnabled || defaults.AutomationShadowLoopInterval != 30*time.Second), "unexpected automation shadow-loop defaults: enabled=%t interval=%s", defaults.AutomationShadowLoopEnabled, defaults.AutomationShadowLoopInterval)
 	t.Setenv("FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED", "false")
 	t.Setenv("FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL", "7s")
 	configured := APIFromEnv()
-	testkit.Requiref(t, !(configured.AutomationShadowLoopEnabled ||
-		configured.AutomationShadowLoopInterval != 7*time.Second), "unexpected automation shadow-loop configuration: enabled=%t interval=%s", configured.AutomationShadowLoopEnabled, configured.AutomationShadowLoopInterval)
+	testkit.Requiref(t, !(configured.AutomationShadowLoopEnabled || configured.AutomationShadowLoopInterval != 7*time.Second), "unexpected automation shadow-loop configuration: enabled=%t interval=%s", configured.AutomationShadowLoopEnabled, configured.AutomationShadowLoopInterval)
 }
 
 func TestControllerColdDirectTransportIsOptIn(t *testing.T) {
@@ -229,10 +225,7 @@ func TestControllerFromEnvDefaultsManagedPostgresInPlaceResizeClosed(t *testing.
 	}
 	cfg := ControllerFromEnv()
 	resize := cfg.ManagedPostgresInPlaceResize
-	testkit.Requiref(t, !(resize.Enabled || resize.CPURequestUpscaleEnabled || resize.CPURequestDownscaleEnabled ||
-		resize.MemoryRequestUpscaleEnabled || resize.MemoryRequestDownscaleEnabled || resize.CPULimitUpscaleEnabled ||
-		resize.CPULimitDownscaleEnabled || resize.MemoryLimitUpscaleEnabled || resize.MemoryLimitDownscaleEnabled ||
-		resize.RecoveryEnabled), "managed postgres in-place resize must be closed by default: %+v", cfg)
+	testkit.Requiref(t, !(resize.Enabled || resize.CPURequestUpscaleEnabled || resize.CPURequestDownscaleEnabled || resize.MemoryRequestUpscaleEnabled || resize.MemoryRequestDownscaleEnabled || resize.CPULimitUpscaleEnabled || resize.CPULimitDownscaleEnabled || resize.MemoryLimitUpscaleEnabled || resize.MemoryLimitDownscaleEnabled || resize.RecoveryEnabled), "managed postgres in-place resize must be closed by default: %+v", cfg)
 }
 
 func TestManagedPostgresAutoCPURequestDefaultsOnAndCanBeDisabled(t *testing.T) {
@@ -263,10 +256,7 @@ func TestControllerFromEnvReadsManagedPostgresInPlaceResizeGates(t *testing.T) {
 	t.Setenv("FUGUE_MANAGED_POSTGRES_IN_PLACE_RECOVERY_ENABLED", "true")
 	cfg := ControllerFromEnv()
 	resize := cfg.ManagedPostgresInPlaceResize
-	testkit.Requiref(t, !(!resize.Enabled || !resize.CPURequestUpscaleEnabled || !resize.CPURequestDownscaleEnabled ||
-		!resize.MemoryRequestUpscaleEnabled || !resize.MemoryRequestDownscaleEnabled || !resize.CPULimitUpscaleEnabled ||
-		!resize.CPULimitDownscaleEnabled || !resize.MemoryLimitUpscaleEnabled || !resize.MemoryLimitDownscaleEnabled ||
-		!resize.RecoveryEnabled), "expected managed postgres in-place resize gates from env: %+v", cfg)
+	testkit.Requiref(t, !(!resize.Enabled || !resize.CPURequestUpscaleEnabled || !resize.CPURequestDownscaleEnabled || !resize.MemoryRequestUpscaleEnabled || !resize.MemoryRequestDownscaleEnabled || !resize.CPULimitUpscaleEnabled || !resize.CPULimitDownscaleEnabled || !resize.MemoryLimitUpscaleEnabled || !resize.MemoryLimitDownscaleEnabled || !resize.RecoveryEnabled), "expected managed postgres in-place resize gates from env: %+v", cfg)
 }
 
 func TestControllerFromEnvReadsStrictDrainConfiguration(t *testing.T) {
@@ -341,9 +331,7 @@ func TestControllerFromEnvReadsRegistryMaintenanceNames(t *testing.T) {
 	t.Setenv("FUGUE_CONTROLLER_REGISTRY_JANITOR_CRONJOB_NAME", "registry-retention")
 	t.Setenv("FUGUE_CONTROLLER_REGISTRY_GC_CRONJOB_NAME", "registry-gc")
 	cfg := ControllerFromEnv()
-	testkit.Requiref(t, !(cfg.RegistryGCLeaseName != "registry-gc-state" ||
-		cfg.RegistryJanitorCronJobName != "registry-retention" ||
-		cfg.RegistryGCCronJobName != "registry-gc"), "unexpected registry maintenance names: %+v", cfg)
+	testkit.Requiref(t, !(cfg.RegistryGCLeaseName != "registry-gc-state" || cfg.RegistryJanitorCronJobName != "registry-retention" || cfg.RegistryGCCronJobName != "registry-gc"), "unexpected registry maintenance names: %+v", cfg)
 }
 
 func TestAPIFromEnvReadsRegistryGCLeaseName(t *testing.T) {
@@ -358,10 +346,7 @@ func TestAPIFromEnvReadsControlPlaneBackupCoordinationLease(t *testing.T) {
 	t.Setenv("FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_DURATION_SECONDS", "120")
 	t.Setenv("FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_RENEW_SECONDS", "30")
 	cfg := APIFromEnv()
-	testkit.Requiref(t, !(cfg.BackupCoordination.LeaseName != "fugue-fugue-control-plane-db-backup" ||
-		cfg.BackupCoordination.LeaseNamespace != "fugue-system" ||
-		cfg.BackupCoordination.LeaseDuration != 120*time.Second ||
-		cfg.BackupCoordination.RenewPeriod != 30*time.Second), "unexpected backup coordination Lease config: %+v", cfg)
+	testkit.Requiref(t, !(cfg.BackupCoordination.LeaseName != "fugue-fugue-control-plane-db-backup" || cfg.BackupCoordination.LeaseNamespace != "fugue-system" || cfg.BackupCoordination.LeaseDuration != 120*time.Second || cfg.BackupCoordination.RenewPeriod != 30*time.Second), "unexpected backup coordination Lease config: %+v", cfg)
 }
 
 func TestAPIFromEnvDerivesBackupCoordinationLeaseForBootstrapRollout(t *testing.T) {

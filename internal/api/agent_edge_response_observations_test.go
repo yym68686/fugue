@@ -29,9 +29,7 @@ func TestAgentResponseObservationsDistinguishCaptureFromSigningWithoutLeaking(t 
 				f.s.agentEdgeSigningKeyFile = t.TempDir() + "/missing-private-keyring"
 			}
 			response := performJSONRequest(t, f.s, http.MethodGet, "/v1/agent/edge-candidates", f.runtimeKey, nil)
-			if response.Code != code {
-				t.Fatal(response.Code, response.Body.String())
-			}
+			testkit.Require(t, response.Code == code, response.Code, response.Body.String())
 			testkit.Require(t, !(code == 503 && (!strings.Contains(response.Body.String(), errAgentEdgeUnavailable.Error()) || strings.Contains(response.Body.String(), "private"))), "public error contract changed or private diagnostic leaked", response.Body.String())
 			value := testkit.Must(f.s.OperationSnapshot(context.Background()))(t)
 			raw, _ := json.Marshal(value)

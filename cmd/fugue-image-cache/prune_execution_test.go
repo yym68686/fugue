@@ -19,30 +19,21 @@ import (
 func newPruneExecutionFixture(t *testing.T) (*imageCache, string, []string) {
 	t.Helper()
 	root := t.TempDir()
-	c := &imageCache{
-		storeDir: root, manifestDir: filepath.Join(root, "_manifests"), pinStorePath: filepath.Join(root, "_pins.json"),
-		registry:  registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(root))),
-		diskLimit: imageCacheDiskLimit{Enabled: true, HighWatermarkPercent: 100, LowWatermarkPercent: 99, MaxDeleteBytesPerRun: 1 << 30},
-	}
+	c := &imageCache{storeDir: root, manifestDir: filepath.Join(root, "_manifests"), pinStorePath: filepath.Join(root, "_pins.json"), registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(root))), diskLimit: imageCacheDiskLimit{Enabled: true, HighWatermarkPercent: 100, LowWatermarkPercent: 99, MaxDeleteBytesPerRun: 1 << 30}}
 	blobs := []string{writeTestImageCacheBlob(t, root, []byte(`{"config":"prune"}`)), writeTestImageCacheBlob(t, root, []byte("prune-layer"))}
 	body := testImageCacheManifest(blobs[0], blobs[1])
 	request := httptest.NewRequest(http.MethodPut, "/v2/fugue-apps/synthetic/manifests/build", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
 	response := httptest.NewRecorder()
 	c.serveRegistryWrite(response, request)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("create image: %d %s", response.Code, response.Body.String())
-	}
+	testkit.Requiref(t, response.Code == http.StatusCreated, "create image: %d %s", response.Code, response.Body.String())
 	return c, manifestBodyDigest([]byte(body)), blobs
 }
 
 func fixturePrunePlan(t *testing.T, c *imageCache, digest string) imageCachePrunePlan {
 	t.Helper()
 	records := testkit.Must(c.managementManifestRecords())(t)
-	plan := testkit.Must(c.planImageCachePrune(imageCachePruneRequest{
-		targets:     []imageCachePruneTarget{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}, {Repo: "fugue-apps/synthetic", Target: digest, Digest: digest}},
-		allowDelete: true, includeUnreferencedBlobs: true, requestMaxBytes: 1 << 30,
-	}, records, nil))(t)
+	plan := testkit.Must(c.planImageCachePrune(imageCachePruneRequest{targets: []imageCachePruneTarget{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}, {Repo: "fugue-apps/synthetic", Target: digest, Digest: digest}}, allowDelete: true, includeUnreferencedBlobs: true, requestMaxBytes: 1 << 30}, records, nil))(t)
 	return plan
 }
 
@@ -204,10 +195,7 @@ func TestPruneExecutionDoesNotSweepUnadmittedUploadBlobs(t *testing.T) {
 	admitted := writeTestImageCacheBlob(t, c.storeDir, []byte("old-orphan"))
 	fresh := writeTestImageCacheBlob(t, c.storeDir, []byte("new-upload-awaiting-manifest"))
 	records := testkit.Must(c.managementManifestRecords())(t)
-	plan := testkit.Must(c.planImageCachePrune(imageCachePruneRequest{
-		targets:     []imageCachePruneTarget{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}, {Repo: "fugue-apps/synthetic", Target: digest, Digest: digest}},
-		allowDelete: true, includeUnreferencedBlobs: true, unreferencedBlobDigests: []string{admitted}, requestMaxBytes: 1 << 30,
-	}, records, nil))(t)
+	plan := testkit.Must(c.planImageCachePrune(imageCachePruneRequest{targets: []imageCachePruneTarget{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}, {Repo: "fugue-apps/synthetic", Target: digest, Digest: digest}}, allowDelete: true, includeUnreferencedBlobs: true, unreferencedBlobDigests: []string{admitted}, requestMaxBytes: 1 << 30}, records, nil))(t)
 	testkit.NoErr(t, c.executeImageCachePrunePlan(&plan))
 	requirePruneBlobs(t, c, []string{admitted}, false)
 	requirePruneBlobs(t, c, []string{fresh}, true)

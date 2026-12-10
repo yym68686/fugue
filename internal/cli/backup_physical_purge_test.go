@@ -25,14 +25,7 @@ func physicalHistoryFixture(t *testing.T) (*physicalHistoryFake, physicalBackupO
 		t.Fatalf("fixture shutdown: %v", err)
 	}
 	physicalMap(f.cron, "metadata")["annotations"] = map[string]any{physicalHistoryCapability: "v1"}
-	physicalMap(f.cron, "spec")["jobTemplate"] = map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
-		"serviceAccountName": opts.policy,
-		"volumes":            []any{map[string]any{"name": "code", "configMap": map[string]any{"name": opts.policy + "-123456789abc"}}},
-		"containers": []any{map[string]any{"name": "retention", "command": []any{"python3", "/retention/worker.py", "--worker"}, "args": []any{"old"}, "env": []any{
-			map[string]any{"name": "POLICY_NAME", "value": "wrong"}, map[string]any{"name": "HISTORY_EXECUTE", "value": "true"},
-			map[string]any{"name": "AWS_ACCESS_KEY_ID", "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": "sample-secret", "key": "access"}}},
-		}}},
-	}}}}
+	physicalMap(f.cron, "spec")["jobTemplate"] = map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"serviceAccountName": opts.policy, "volumes": []any{map[string]any{"name": "code", "configMap": map[string]any{"name": opts.policy + "-123456789abc"}}}, "containers": []any{map[string]any{"name": "retention", "command": []any{"python3", "/retention/worker.py", "--worker"}, "args": []any{"old"}, "env": []any{map[string]any{"name": "POLICY_NAME", "value": "wrong"}, map[string]any{"name": "HISTORY_EXECUTE", "value": "true"}, map[string]any{"name": "AWS_ACCESS_KEY_ID", "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": "sample-secret", "key": "access"}}}}}}}}}}
 	return &physicalHistoryFake{base: f}, opts
 }
 

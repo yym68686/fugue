@@ -17,9 +17,7 @@ func TestDecisionDedupSeparatesRouteAndIntentAndNormalizesRouteKeys(t *testing.T
 	testkit.Require(t, decisions.RouteChanged(route), "first route decision suppressed")
 	route.Hostname, route.RouteKind, route.EdgeGroupID, route.DecisionID = "example.test", "http", "edge", "decision"
 	testkit.Require(t, !decisions.RouteChanged(route), "equivalent route key not deduplicated")
-	testkit.Require(t, !(!decisions.IntentChanged("app-1", route.Hostname, "/", "http", route.DecisionID) ||
-		decisions.IntentChanged("app-1", "EXAMPLE.TEST.", "/", "http", route.DecisionID) ||
-		!decisions.IntentChanged("app-2", route.Hostname, "/", "http", route.DecisionID)), "intent identity must normalize the host without merging distinct apps or routes")
+	testkit.Require(t, !(!decisions.IntentChanged("app-1", route.Hostname, "/", "http", route.DecisionID) || decisions.IntentChanged("app-1", "EXAMPLE.TEST.", "/", "http", route.DecisionID) || !decisions.IntentChanged("app-2", route.Hostname, "/", "http", route.DecisionID)), "intent identity must normalize the host without merging distinct apps or routes")
 	route.DecisionID = "decision-2"
 	testkit.Require(t, !(!decisions.RouteChanged(route) || decisions.RouteChanged(route)), "changed decision must emit exactly once")
 }
@@ -62,15 +60,7 @@ func TestMetricsContractKeepsOnlyExistingSeries(t *testing.T) {
 			samples = append(samples, line)
 		}
 	}
-	want := strings.Join([]string{
-		`fugue_traffic_publication_timeouts_total 1.000000`,
-		`fugue_edge_route_source_heartbeats_total{source="edge_control"} 1.000000`,
-		`fugue_edge_route_source_heartbeats_total{source="core_api"} 3.000000`,
-		`fugue_edge_route_source_heartbeats_total{source="unknown"} 1.000000`,
-		`fugue_edge_route_source_heartbeats_total{source="other"} 1.000000`,
-		`fugue_edge_route_inventory_legacy_fallback_total{reason="fencing_not_ready"} 1.000000`,
-		`fugue_edge_route_inventory_legacy_fallback_total{reason="active_inventory_empty"} 1.000000`,
-	}, "\n")
+	want := strings.Join([]string{`fugue_traffic_publication_timeouts_total 1.000000`, `fugue_edge_route_source_heartbeats_total{source="edge_control"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="core_api"} 3.000000`, `fugue_edge_route_source_heartbeats_total{source="unknown"} 1.000000`, `fugue_edge_route_source_heartbeats_total{source="other"} 1.000000`, `fugue_edge_route_inventory_legacy_fallback_total{reason="fencing_not_ready"} 1.000000`, `fugue_edge_route_inventory_legacy_fallback_total{reason="active_inventory_empty"} 1.000000`}, "\n")
 	if got := strings.Join(samples, "\n"); got != want {
 		t.Fatalf("metrics contract changed:\nwant:\n%s\ngot:\n%s", want, got)
 	}

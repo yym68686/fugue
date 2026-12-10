@@ -137,9 +137,7 @@ func TestDNSShadowWithoutAssignmentWaitsWithoutServing(t *testing.T) {
 			if mode == "empty" || mode == "other-lane" {
 				want = "awaiting_release"
 			}
-			if s.platformCandidate.State != want || s.platformServing.Load() != nil {
-				t.Fatalf("state=%s want=%s serving=%v", s.platformCandidate.State, want, s.platformServing.Load())
-			}
+			testkit.Requiref(t, !(s.platformCandidate.State != want || s.platformServing.Load() != nil), "state=%s want=%s serving=%v", s.platformCandidate.State, want, s.platformServing.Load())
 			status := s.Status()
 			testkit.Require(t, !(mode != "identity-missing" && status.PlatformServing.State != "awaiting_release"), "confirmed absent serving assignment reported as recovery failure", status)
 			testkit.Require(t, !(status.Healthy || !s.platformServingRequired()), "shadow-only enrollment granted serving readiness")
@@ -159,19 +157,12 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 		captured := time.Now().UTC()
 		expires := captured.Add(-time.Hour)
 		request.Intent.Routes = []platformconfig.RouteIntent{{Hostname: "app.example.test", AppID: "app", TenantID: "tenant", Enabled: true, UpstreamURL: "http://origin"}}
-		request.Policy.RouteConstraints = []platformconfig.RoutePolicyConstraint{{ID: "route-policy", Hostname: "app.example.test", TenantID: "tenant", AppID: "app", MatchScope: "tenant_hostname", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled,
-			ExcludedEdgeGroupIDs: []string{"edge-group-excluded"}, ExclusionOwnerDigest: "sha256:" + strings.Repeat("a", 64), ExclusionGeneration: 2, ExclusionFence: "fence-2", ExclusionExpiresAt: &expires}}
+		request.Policy.RouteConstraints = []platformconfig.RoutePolicyConstraint{{ID: "route-policy", Hostname: "app.example.test", TenantID: "tenant", AppID: "app", MatchScope: "tenant_hostname", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled, ExcludedEdgeGroupIDs: []string{"edge-group-excluded"}, ExclusionOwnerDigest: "sha256:" + strings.Repeat("a", 64), ExclusionGeneration: 2, ExclusionFence: "fence-2", ExclusionExpiresAt: &expires}}
 		request.RuntimeSnapshot.CapturedAt = &captured
 	}
 	if versioned {
-		request.Intent.DNSConsumers = []platformconfig.DNSConsumerIntent{
-			{NodeID: "physical-dns-node", EdgeGroupID: group, Zones: []string{"example.test", "second.test"}, ProbeLabel: "probe", ProbeTTL: 60},
-			{NodeID: "other-dns-node", EdgeGroupID: "group-b", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60},
-		}
-		request.RuntimeSnapshot.DNSConsumers = []platformconfig.DNSConsumerObservation{
-			{NodeID: "physical-dns-node", EdgeGroupID: group, ObservedAt: *request.RuntimeSnapshot.CapturedAt, A: []string{"8.8.8.8"}},
-			{NodeID: "other-dns-node", EdgeGroupID: "group-b", ObservedAt: *request.RuntimeSnapshot.CapturedAt, A: []string{"9.9.9.9"}},
-		}
+		request.Intent.DNSConsumers = []platformconfig.DNSConsumerIntent{{NodeID: "physical-dns-node", EdgeGroupID: group, Zones: []string{"example.test", "second.test"}, ProbeLabel: "probe", ProbeTTL: 60}, {NodeID: "other-dns-node", EdgeGroupID: "group-b", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}
+		request.RuntimeSnapshot.DNSConsumers = []platformconfig.DNSConsumerObservation{{NodeID: "physical-dns-node", EdgeGroupID: group, ObservedAt: *request.RuntimeSnapshot.CapturedAt, A: []string{"8.8.8.8"}}, {NodeID: "other-dns-node", EdgeGroupID: "group-b", ObservedAt: *request.RuntimeSnapshot.CapturedAt, A: []string{"9.9.9.9"}}}
 	}
 	compiled, err := platformconfig.Compile(request)
 	mustNoErr(t, err)

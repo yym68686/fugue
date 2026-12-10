@@ -22,22 +22,9 @@ func TestMarkRegistryGCNeededUsesConfiguredRecorder(t *testing.T) {
 func TestLiveManagedImageRefsFromWorkloadProtectsContainerAndEnvDigests(t *testing.T) {
 	t.Parallel()
 	service := &Service{registryPushBase: "registry.push.example", registryPullBase: "registry.pull.example"}
-	workload := map[string]any{
-		"spec": map[string]any{
-			"template": map[string]any{
-				"spec": map[string]any{
-					"initContainers": []any{map[string]any{"image": "registry.pull.example/fugue-apps/bootstrap@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
-					"containers":     []any{map[string]any{"image": "registry.pull.example/fugue-apps/demo@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "env": []any{map[string]any{"value": "registry.pull.example/fugue-apps/sidecar:current"}}}},
-				},
-			},
-		},
-	}
+	workload := map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"initContainers": []any{map[string]any{"image": "registry.pull.example/fugue-apps/bootstrap@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}, "containers": []any{map[string]any{"image": "registry.pull.example/fugue-apps/demo@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "env": []any{map[string]any{"value": "registry.pull.example/fugue-apps/sidecar:current"}}}}}}}}
 	refs := service.liveManagedImageRefsFromWorkload(workload)
-	for _, want := range []string{
-		"registry.push.example/fugue-apps/bootstrap@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		"registry.push.example/fugue-apps/demo@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		"registry.push.example/fugue-apps/sidecar:current",
-	} {
+	for _, want := range []string{"registry.push.example/fugue-apps/bootstrap@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "registry.push.example/fugue-apps/demo@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "registry.push.example/fugue-apps/sidecar:current"} {
 		if _, exists := refs[want]; !exists {
 			t.Fatalf("expected workload keep set to contain %q, got %+v", want, refs)
 		}
@@ -52,10 +39,6 @@ func TestManagedImageDigestInUseMatchesTagCandidateToWorkloadDigest(t *testing.T
 			return "registry.push.example/fugue-apps/demo@" + digest, nil
 		},
 	}
-	inUse := testkit.Must(service.managedImageDigestInUse(
-		context.Background(),
-		"registry.push.example/fugue-apps/demo:old",
-		map[string]struct{}{"registry.push.example/fugue-apps/demo@" + digest: {}},
-	))(t)
+	inUse := testkit.Must(service.managedImageDigestInUse(context.Background(), "registry.push.example/fugue-apps/demo:old", map[string]struct{}{"registry.push.example/fugue-apps/demo@" + digest: {}}))(t)
 	testkit.Require(t, inUse, "expected tag candidate resolving to current workload digest to be protected")
 }

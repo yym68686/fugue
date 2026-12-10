@@ -101,18 +101,14 @@ func TestManagerFencesSameHolderExecutionsAndReclaimsExpiredBackup(t *testing.T)
 	testkit.Requiref(t, !(err != nil || !held), "first acquire: held=%v err=%v", held, err)
 	created, found, err := client.Get(context.Background(), "control-plane", "backup")
 	testkit.Requiref(t, !(err != nil || !found), "read initial lease: found=%v err=%v", found, err)
-	if created.Spec.LeaseTransitions == nil || *created.Spec.LeaseTransitions != 0 {
-		t.Fatalf("initial acquisition must have zero holder transitions, got %+v", created.Spec.LeaseTransitions)
-	}
+	testkit.Requiref(t, !(created.Spec.LeaseTransitions == nil || *created.Spec.LeaseTransitions != 0), "initial acquisition must have zero holder transitions, got %+v", created.Spec.LeaseTransitions)
 	held, err = second.TryAcquireOrRenew(context.Background(), now.Add(time.Minute))
 	testkit.Requiref(t, !(err != nil || held), "second execution must be fenced before expiry: held=%v err=%v", held, err)
 	held, err = second.TryAcquireOrRenew(context.Background(), now.Add(2*time.Minute))
 	testkit.Requiref(t, !(err != nil || !held), "expired backup holder should be recoverable: held=%v err=%v", held, err)
 	takenOver, found, err := client.Get(context.Background(), "control-plane", "backup")
 	testkit.Requiref(t, !(err != nil || !found), "read taken-over lease: found=%v err=%v", found, err)
-	if takenOver.Spec.LeaseTransitions == nil || *takenOver.Spec.LeaseTransitions != 1 {
-		t.Fatalf("holder takeover must increment transitions once, got %+v", takenOver.Spec.LeaseTransitions)
-	}
+	testkit.Requiref(t, !(takenOver.Spec.LeaseTransitions == nil || *takenOver.Spec.LeaseTransitions != 1), "holder takeover must increment transitions once, got %+v", takenOver.Spec.LeaseTransitions)
 	released, err := first.Release(context.Background(), now.Add(2*time.Minute))
 	testkit.Requiref(t, !(err != nil || released), "old token must not release new execution: released=%v err=%v", released, err)
 	released, err = second.Release(context.Background(), now.Add(2*time.Minute))
@@ -120,9 +116,7 @@ func TestManagerFencesSameHolderExecutionsAndReclaimsExpiredBackup(t *testing.T)
 	lease, found, err := client.Get(context.Background(), "control-plane", "backup")
 	testkit.Requiref(t, !(err != nil || !found), "read released lease: found=%v err=%v", found, err)
 	testkit.Equal(t, leaseHolder(lease), "", "expected an empty holder after release, got")
-	if lease.Spec.LeaseDurationSeconds == nil || *lease.Spec.LeaseDurationSeconds != 120 {
-		t.Fatalf("expected schema-valid duration after release, got %+v", lease.Spec.LeaseDurationSeconds)
-	}
+	testkit.Requiref(t, !(lease.Spec.LeaseDurationSeconds == nil || *lease.Spec.LeaseDurationSeconds != 120), "expected schema-valid duration after release, got %+v", lease.Spec.LeaseDurationSeconds)
 	if got := lease.Annotations["fugue.pro/coordination-token"]; got != "" {
 		t.Fatalf("expected release to clear fencing token, got %q", got)
 	}

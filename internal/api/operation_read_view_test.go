@@ -34,9 +34,7 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			rec := performJSONRequest(t, server, http.MethodGet, path, key, nil)
 			var detail struct{ Operation model.Operation }
 			mustDecodeJSON(t, rec, &detail)
-			if detail.Operation.StartedAt == nil || !detail.Operation.StartedAt.Equal(*persistedFirst.StartedAt) {
-				t.Fatal("detail lost first execution time", detail.Operation.StartedAt)
-			}
+			testkit.Require(t, !(detail.Operation.StartedAt == nil || !detail.Operation.StartedAt.Equal(*persistedFirst.StartedAt)), "detail lost first execution time", detail.Operation.StartedAt)
 			rec = performJSONRequest(t, server, http.MethodGet, "/v1/operations?status=pending&app_id="+app.ID, key, nil)
 			var list struct{ Operations []model.Operation }
 			mustDecodeJSON(t, rec, &list)
@@ -44,9 +42,7 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			rec = performJSONRequest(t, server, http.MethodGet, path+"/diagnosis", key, nil)
 			var diagnosis struct{ Diagnosis model.OperationDiagnosis }
 			mustDecodeJSON(t, rec, &diagnosis)
-			if diagnosis.Diagnosis.Category != tc.category || diagnosis.Diagnosis.ControllerLane != nil || diagnosis.Diagnosis.Summary != tc.wait {
-				t.Fatal("in-progress rollout was misdiagnosed", diagnosis.Diagnosis)
-			}
+			testkit.Require(t, !(diagnosis.Diagnosis.Category != tc.category || diagnosis.Diagnosis.ControllerLane != nil || diagnosis.Diagnosis.Summary != tc.wait), "in-progress rollout was misdiagnosed", diagnosis.Diagnosis)
 		})
 	}
 }

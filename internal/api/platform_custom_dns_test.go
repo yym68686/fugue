@@ -30,10 +30,7 @@ func TestProjectCustomDomainDNSAggregatesAliasesAndPreservesRouteOwners(t *testi
 
 func TestProjectCustomDomainDNSEmitsExplicitBindingsForSharedTenantPaths(t *testing.T) {
 	s := customDNSTestServer()
-	r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{
-		{Hostname: "shared.customer.test", PathPrefix: "/", AppID: "app-a", TenantID: "tenant-a", Enabled: true, UpstreamURL: "http://a"},
-		{Hostname: "shared.customer.test", PathPrefix: "/v1", AppID: "app-b", TenantID: "tenant-a", Enabled: true, UpstreamURL: "http://b"},
-	}}}
+	r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{{Hostname: "shared.customer.test", PathPrefix: "/", AppID: "app-a", TenantID: "tenant-a", Enabled: true, UpstreamURL: "http://a"}, {Hostname: "shared.customer.test", PathPrefix: "/v1", AppID: "app-b", TenantID: "tenant-a", Enabled: true, UpstreamURL: "http://b"}}}}
 	apps := map[string]model.App{"app-a": customDNSApp("app-a", "tenant-a", "shared.customer.test"), "app-b": {ID: "app-b", TenantID: "tenant-a"}}
 	domains := []model.AppDomain{customDNSDomain("shared.customer.test", "app-a", "tenant-a", "target.dns.example.test", model.AppDomainDNSModeManaged)}
 	mustNoErr(t, s.projectCustomDomainDNS(&r, domains, apps))

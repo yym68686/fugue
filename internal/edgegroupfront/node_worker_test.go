@@ -27,10 +27,7 @@ func nodeWorkerFixture(t *testing.T, slot string, generation uint64) (Config, No
 	if slot == "b" {
 		pin = transport.Retained[1]
 	}
-	state := testkit.Must(ApplyActivationCAS(cfg.ActiveSlotFile, ActivationCASRequest{Operation: ActivationOperationInit,
-		GroupID: cfg.EdgeGroupID, ExpectedSlot: slot, TargetSlot: slot, InitialGeneration: generation,
-		BundleGeneration: "prior.p21.r1", WorkerSourceCommit: pin.Source, WorkerImageDigest: pin.Image,
-		Reason: "observed mixed production baseline"}, now))(t)
+	state := testkit.Must(ApplyActivationCAS(cfg.ActiveSlotFile, ActivationCASRequest{Operation: ActivationOperationInit, GroupID: cfg.EdgeGroupID, ExpectedSlot: slot, TargetSlot: slot, InitialGeneration: generation, BundleGeneration: "prior.p21.r1", WorkerSourceCommit: pin.Source, WorkerImageDigest: pin.Image, Reason: "observed mixed production baseline"}, now))(t)
 	uid := func(i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", i) }
 	j := testkit.Must((NodeWorkerJournal{Schema: NodeWorkerJournalSchema,
 		Recipient: NativeRecipient{PodUID: uid(1), Node: cfg.EdgeID, Group: cfg.EdgeGroupID, Incarnation: "sha256:" + strings.Repeat("1", 64)},

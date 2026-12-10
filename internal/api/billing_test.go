@@ -37,13 +37,7 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	managedOwnedRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "billing-viewer", []string{"billing.write"})
-	sharedApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "shared-app", model.AppSpec{
-		Image:     "ghcr.io/example/shared:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: tenantSharedRuntimeID,
-		Postgres:  &model.AppPostgresSpec{Database: "shared", User: "shared", Password: "secret", RuntimeID: managedOwnedRuntime.ID},
-	})
+	sharedApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "shared-app", model.AppSpec{Image: "ghcr.io/example/shared:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: tenantSharedRuntimeID, Postgres: &model.AppPostgresSpec{Database: "shared", User: "shared", Password: "secret", RuntimeID: managedOwnedRuntime.ID}})
 	testkit.Requiref(t, len(sharedApp.BackingServices) == 1, "expected one backing service for shared app, got %#v", sharedApp.BackingServices)
 	sharedService := sharedApp.BackingServices[0]
 	byoApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "byo-app", model.AppSpec{Image: "ghcr.io/example/byo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: managedOwnedRuntime.ID})
@@ -56,58 +50,18 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{
-							"name":      "shared-app-pod",
-							"namespace": namespace,
-							"labels":    map[string]string{runtime.FugueLabelName: sharedApp.Name, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: sharedApp.ID},
-						},
-						"spec":   map[string]any{"nodeName": "node-a"},
-						"status": map[string]any{"phase": "Running"},
-					},
-					{
-						"metadata": map[string]any{
-							"name":      "shared-postgres-pod",
-							"namespace": namespace,
-							"labels": map[string]string{
-								runtime.FugueLabelName:             sharedService.Spec.Postgres.ServiceName,
-								runtime.FugueLabelManagedBy:        runtime.FugueLabelManagedByValue,
-								runtime.FugueLabelComponent:        "postgres",
-								runtime.FugueLabelBackingServiceID: sharedService.ID,
-							},
-						},
-						"spec":   map[string]any{"nodeName": "node-a"},
-						"status": map[string]any{"phase": "Running"},
-					},
-					{
-						"metadata": map[string]any{"name": "byo-app-pod", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: byoApp.Name, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: byoApp.ID}},
-						"spec":     map[string]any{"nodeName": "node-a"},
-						"status":   map[string]any{"phase": "Running"},
-					},
+					{"metadata": map[string]any{"name": "shared-app-pod", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: sharedApp.Name, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: sharedApp.ID}}, "spec": map[string]any{"nodeName": "node-a"}, "status": map[string]any{"phase": "Running"}},
+					{"metadata": map[string]any{"name": "shared-postgres-pod", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: sharedService.Spec.Postgres.ServiceName, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelComponent: "postgres", runtime.FugueLabelBackingServiceID: sharedService.ID}}, "spec": map[string]any{"nodeName": "node-a"}, "status": map[string]any{"phase": "Running"}},
+					{"metadata": map[string]any{"name": "byo-app-pod", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: byoApp.Name, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: byoApp.ID}}, "spec": map[string]any{"nodeName": "node-a"}, "status": map[string]any{"phase": "Running"}},
 				},
 			})
 		case "/api/v1/nodes/node-a/proxy/stats/summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"node": map[string]any{"nodeName": "node-a"},
 				"pods": []map[string]any{
-					{
-						"podRef":            map[string]any{"name": "shared-app-pod", "namespace": namespace},
-						"cpu":               map[string]any{"usageNanoCores": 100_000_000},
-						"memory":            map[string]any{"workingSetBytes": 128 * 1024 * 1024},
-						"ephemeral-storage": map[string]any{"usedBytes": 1 * 1024 * 1024 * 1024},
-					},
-					{
-						"podRef":            map[string]any{"name": "shared-postgres-pod", "namespace": namespace},
-						"cpu":               map[string]any{"usageNanoCores": 200_000_000},
-						"memory":            map[string]any{"workingSetBytes": 256 * 1024 * 1024},
-						"ephemeral-storage": map[string]any{"usedBytes": 2 * 1024 * 1024 * 1024},
-					},
-					{
-						"podRef":            map[string]any{"name": "byo-app-pod", "namespace": namespace},
-						"cpu":               map[string]any{"usageNanoCores": 300_000_000},
-						"memory":            map[string]any{"workingSetBytes": 512 * 1024 * 1024},
-						"ephemeral-storage": map[string]any{"usedBytes": 3 * 1024 * 1024 * 1024},
-					},
+					{"podRef": map[string]any{"name": "shared-app-pod", "namespace": namespace}, "cpu": map[string]any{"usageNanoCores": 100_000_000}, "memory": map[string]any{"workingSetBytes": 128 * 1024 * 1024}, "ephemeral-storage": map[string]any{"usedBytes": 1 * 1024 * 1024 * 1024}},
+					{"podRef": map[string]any{"name": "shared-postgres-pod", "namespace": namespace}, "cpu": map[string]any{"usageNanoCores": 200_000_000}, "memory": map[string]any{"workingSetBytes": 256 * 1024 * 1024}, "ephemeral-storage": map[string]any{"usedBytes": 2 * 1024 * 1024 * 1024}},
+					{"podRef": map[string]any{"name": "byo-app-pod", "namespace": namespace}, "cpu": map[string]any{"usageNanoCores": 300_000_000}, "memory": map[string]any{"workingSetBytes": 512 * 1024 * 1024}, "ephemeral-storage": map[string]any{"usedBytes": 3 * 1024 * 1024 * 1024}},
 				},
 			})
 		default:
@@ -158,7 +112,5 @@ func TestGetBillingAllowsSkippingCurrentUsageAggregation(t *testing.T) {
 		Billing model.TenantBillingSummary `json:"billing"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Billing.CurrentUsage != nil {
-		t.Fatalf("expected current usage to be omitted, got %#v", response.Billing.CurrentUsage)
-	}
+	testkit.Requiref(t, response.Billing.CurrentUsage == nil, "expected current usage to be omitted, got %#v", response.Billing.CurrentUsage)
 }

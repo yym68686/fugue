@@ -15,21 +15,7 @@ func TestEncodePersistentGroupStateWithDigestMatchesStandardMarshal(t *testing.T
 		GroupID:   "edge-group-test",
 		Revision:  42,
 		Inventory: &GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: "edge-group-test", Sequence: 3, Generation: "inv-3"},
-		Ledger: []GroupShadowLedgerEntry{
-			{
-				Schema:                         GroupShadowLedgerSchemaV1,
-				GroupID:                        "edge-group-test",
-				Sequence:                       1,
-				Status:                         GroupShadowStatusCompiled,
-				BundleArchived:                 true,
-				Authority:                      "none",
-				RouteIntentGeneration:          "route-1",
-				BundleGeneration:               "bundle-1",
-				LastSuccessfulBundleGeneration: "bundle-1",
-				InputDigest:                    "sha256:0000000000000000000000000000000000000000000000000000000000000001",
-				RecordedAt:                     time.Unix(1700000000, 0).UTC(),
-			},
-		},
+		Ledger:    []GroupShadowLedgerEntry{{Schema: GroupShadowLedgerSchemaV1, GroupID: "edge-group-test", Sequence: 1, Status: GroupShadowStatusCompiled, BundleArchived: true, Authority: "none", RouteIntentGeneration: "route-1", BundleGeneration: "bundle-1", LastSuccessfulBundleGeneration: "bundle-1", InputDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000001", RecordedAt: time.Unix(1700000000, 0).UTC()}},
 	}
 	gotState := state
 	gotBytes := testkit.Must(encodePersistentGroupStateWithDigest(&gotState))(t)

@@ -66,10 +66,7 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 	mustNoErr(t, err)
 	// Verify a restart or a later audit sees changes made by another field
 	// manager, rather than trusting the first pass's observation.
-	for _, drift := range []struct{ path, body string }{
-		{deploymentPath, `{"spec":{"template":{"spec":{"containers":[{"name":"sample","image":"registry.example/test:changed"}]}}}}`},
-		{servicePath, `{"spec":{"selector":{"app":"changed"}}}`},
-	} {
+	for _, drift := range []struct{ path, body string }{{deploymentPath, `{"spec":{"template":{"spec":{"containers":[{"name":"sample","image":"registry.example/test:changed"}]}}}}`}, {servicePath, `{"spec":{"selector":{"app":"changed"}}}`}} {
 		testkit.NoErr(t, testkit.Err(c.doRequest(ctx, "PATCH", drift.path+"?fieldManager=drift-test", "application/strategic-merge-patch+json", json.RawMessage(drift.body), nil)))
 	}
 	stats.reset()
@@ -82,6 +79,5 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 	currentDeploy, _, err := c.getRawObject(ctx, deploymentPath)
 	testkit.Requiref(t, !(err != nil || !managedAppChildSpecEqual(currentDeploy, deploy)), "deployment did not converge: %v", err)
 	currentService, _, err := c.getRawObject(ctx, servicePath)
-	testkit.Requiref(t, !(err != nil || !managedAppChildSpecEqual(currentService, service) ||
-		nestedObjectValue(before, "spec", "clusterIP") != nestedObjectValue(currentService, "spec", "clusterIP")), "service did not converge with original allocation: %v", err)
+	testkit.Requiref(t, !(err != nil || !managedAppChildSpecEqual(currentService, service) || nestedObjectValue(before, "spec", "clusterIP") != nestedObjectValue(currentService, "spec", "clusterIP")), "service did not converge with original allocation: %v", err)
 }

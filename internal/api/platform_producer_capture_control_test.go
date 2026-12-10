@@ -115,9 +115,7 @@ func TestCaptureControlHTTPAuthenticatesExactCallerAndTerminalReceipt(t *testing
 		t.Run(label, func(t *testing.T) {
 			before := calls
 			w := captureControlHTTP(t, handler, keys[label], captureControlPath, "application/json", string(body))
-			if w.Code != status || calls-before != map[bool]int{true: 1, false: 0}[status == 200] {
-				t.Fatal("authentication did not isolate the native adapter", status, w.Code, calls-before, w.Body.String())
-			}
+			testkit.Require(t, !(w.Code != status || calls-before != map[bool]int{true: 1, false: 0}[status == 200]), "authentication did not isolate the native adapter", status, w.Code, calls-before, w.Body.String())
 			if status == 200 {
 				var receipt store.ProducerCaptureDeferralReceipt
 				testkit.Require(t, !(json.Unmarshal(w.Body.Bytes(), &receipt) != nil || receipt.Control != control || receipt.Record.Phase != "released" || !receipt.Record.Request.ExpiresAt.Equal(original.Request.ExpiresAt) || receipt.Version != 2 || w.Header().Get("Cache-Control") != "private, no-store"), "HTTP receipt lost the original terminal binding", w.Body.String())

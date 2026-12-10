@@ -81,11 +81,7 @@ func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
 func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLabels(t *testing.T) {
 	t.Parallel()
 	stateStore := newStoreTestDatabase(t, "")
-	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
-		runtimepkg.BuildNodeLabelKey:       runtimepkg.BuildNodeLabelValue,
-		nodepolicy.LegacyBuildTierLabelKey: "large",
-		runtimepkg.SharedPoolLabelKey:      runtimepkg.SharedPoolLabelValue,
-	})
+	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, nodepolicy.LegacyBuildTierLabelKey: "large", runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue})
 	defer kubeServer.Close()
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
@@ -249,16 +245,7 @@ func TestSyncBootstrapControlPlaneMachinesPreservesAuditedControlPlaneRole(t *te
 		machine.UpdatedAt = updatedAt
 		machine.LastSeenAt = &updatedAt
 	}), "seed audited bootstrap control-plane machine")
-	testkit.NoErr(t, stateStore.AppendAuditEvent(model.AuditEvent{
-		ID:         model.NewID("audit"),
-		ActorType:  model.ActorTypeSystem,
-		ActorID:    "system",
-		Action:     "cluster.node.policy",
-		TargetType: "cluster_node",
-		TargetID:   "gcp1",
-		Metadata:   map[string]string{"cluster_node_name": "gcp1"},
-		CreatedAt:  updatedAt.Add(time.Minute),
-	}), "append cluster node policy audit event")
+	testkit.NoErr(t, stateStore.AppendAuditEvent(model.AuditEvent{ID: model.NewID("audit"), ActorType: model.ActorTypeSystem, ActorID: "system", Action: "cluster.node.policy", TargetType: "cluster_node", TargetID: "gcp1", Metadata: map[string]string{"cluster_node_name": "gcp1"}, CreatedAt: updatedAt.Add(time.Minute)}), "append cluster node policy audit event")
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue})
 	defer kubeServer.Close()
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
@@ -280,15 +267,7 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/cluster/nodes/gcp1/policy", "bootstrap-secret", map[string]any{
-		"allow_app_runtime":          true,
-		"allow_builds":               true,
-		"allow_shared_pool":          true,
-		"allow_edge":                 true,
-		"allow_dns":                  true,
-		"allow_internal_maintenance": true,
-		"desired_control_plane_role": model.MachineControlPlaneRoleCandidate,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/cluster/nodes/gcp1/policy", "bootstrap-secret", map[string]any{"allow_app_runtime": true, "allow_builds": true, "allow_shared_pool": true, "allow_edge": true, "allow_dns": true, "allow_internal_maintenance": true, "desired_control_plane_role": model.MachineControlPlaneRoleCandidate})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		ClusterNode    model.ClusterNode `json:"cluster_node"`
@@ -296,12 +275,8 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.NodeReconciled, "expected node reconciliation to succeed, got %#v", response)
-	if response.ClusterNode.Machine == nil {
-		t.Fatalf("expected patched bootstrap control-plane node to expose machine metadata, got %#v", response.ClusterNode)
-	}
-	if response.ClusterNode.Policy == nil {
-		t.Fatalf("expected patched bootstrap control-plane node policy, got %#v", response.ClusterNode)
-	}
+	testkit.Requiref(t, response.ClusterNode.Machine != nil, "expected patched bootstrap control-plane node to expose machine metadata, got %#v", response.ClusterNode)
+	testkit.Requiref(t, response.ClusterNode.Policy != nil, "expected patched bootstrap control-plane node policy, got %#v", response.ClusterNode)
 	testkit.Requiref(t, response.ClusterNode.Policy.AllowBuilds, "expected desired builds enabled after patch, got %#v", response.ClusterNode.Policy)
 	testkit.Requiref(t, response.ClusterNode.Policy.AllowAppRuntime, "expected desired app-runtime enabled after patch, got %#v", response.ClusterNode.Policy)
 	testkit.Requiref(t, response.ClusterNode.Policy.AllowSharedPool, "expected desired shared-pool enabled after patch, got %#v", response.ClusterNode.Policy)
@@ -339,14 +314,7 @@ func TestSetClusterNodePolicyRemovesStaleRuntimeAppRoleLabel(t *testing.T) {
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/cluster/nodes/gcp1/policy", "bootstrap-secret", map[string]any{
-		"allow_app_runtime":          false,
-		"allow_builds":               false,
-		"allow_shared_pool":          false,
-		"allow_edge":                 true,
-		"allow_dns":                  false,
-		"allow_internal_maintenance": false,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/cluster/nodes/gcp1/policy", "bootstrap-secret", map[string]any{"allow_app_runtime": false, "allow_builds": false, "allow_shared_pool": false, "allow_edge": true, "allow_dns": false, "allow_internal_maintenance": false})
 	mustStatus(t, recorder, http.StatusOK)
 	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
@@ -362,15 +330,7 @@ func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *test
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Mixed Role Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "mixed-role"))(t)
-	labels := map[string]string{
-		runtimepkg.AppRuntimeRoleLabelKey:      runtimepkg.NodeRoleLabelValue,
-		runtimepkg.EdgeRoleLabelKey:            runtimepkg.NodeRoleLabelValue,
-		runtimepkg.EdgeGroupIDLabelKey:         "edge-group-country-us",
-		runtimepkg.EdgeWorkloadLabelKey:        runtimepkg.EdgeWorkloadDynamicValue,
-		runtimepkg.EdgeLocationStatusLabelKey:  runtimepkg.EdgeLocationStatusReady,
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-		runtimepkg.PublicIPLabelKey:            "203.0.113.10",
-	}
+	labels := map[string]string{runtimepkg.AppRuntimeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.EdgeGroupIDLabelKey: "edge-group-country-us", runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue, runtimepkg.EdgeLocationStatusLabelKey: runtimepkg.EdgeLocationStatusReady, runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.PublicIPLabelKey: "203.0.113.10"}
 	testkit.NoErr(t, testkit.Err2(stateStore.BootstrapClusterNode(nodeSecret, "gcp1", "https://node.example", labels, "mixed-node", "mixed-fingerprint")), "bootstrap cluster node")
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, labels)
 	defer kubeServer.Close()
@@ -401,12 +361,8 @@ func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *test
 			break
 		}
 	}
-	if dynamicMatches {
-		t.Fatalf("expected disabled edge node not to match dynamic edge DaemonSet selector, labels=%+v", statusResponse.NodePolicy.Labels)
-	}
-	if statusResponse.NodePolicy.Policy == nil || statusResponse.NodePolicy.Policy.EffectiveEdge {
-		t.Fatalf("expected effective edge policy disabled after label reconcile, got %+v", statusResponse.NodePolicy)
-	}
+	testkit.Requiref(t, !(dynamicMatches), "expected disabled edge node not to match dynamic edge DaemonSet selector, labels=%+v", statusResponse.NodePolicy.Labels)
+	testkit.Requiref(t, !(statusResponse.NodePolicy.Policy == nil || statusResponse.NodePolicy.Policy.EffectiveEdge), "expected effective edge policy disabled after label reconcile, got %+v", statusResponse.NodePolicy)
 	testkit.Requiref(t, !(!statusResponse.NodePolicy.Reconciled || len(statusResponse.NodePolicy.ReconcileReasons) != 0), "expected disabled edge policy to be reconciled, got %+v", statusResponse.NodePolicy)
 }
 
@@ -426,10 +382,7 @@ func TestSharedPoolDriftReconcileHonorsEdgeOnlyMachinePolicy(t *testing.T) {
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-	refreshed, _ := testkit.Must2(server.reconcileSharedPoolPolicyDriftFromSnapshots([]clusterNodeSnapshot{{
-		node:   model.ClusterNode{Name: "gcp1", Conditions: map[string]model.ClusterNodeCondition{clusterNodeConditionReady: {Status: "true"}}},
-		labels: liveLabels,
-	}}))(t)
+	refreshed, _ := testkit.Must2(server.reconcileSharedPoolPolicyDriftFromSnapshots([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "gcp1", Conditions: map[string]model.ClusterNodeCondition{clusterNodeConditionReady: {Status: "true"}}}, labels: liveLabels}}))(t)
 	testkit.Requiref(t, len(refreshed) == 1, "expected one refreshed snapshot, got %d", len(refreshed))
 	testkit.Equal(t, strings.TrimSpace(firstNodeLabel(refreshed[0].labels, runtimepkg.AppRuntimeRoleLabelKey)), "", "expected shared-pool drift reconcile to preserve edge-only app-runtime removal, got")
 }
@@ -438,20 +391,11 @@ func TestBuildClusterNodePolicyStatusSurfacesFilesystemPressureBeforeDiskPressur
 	t.Parallel()
 	imageUsage := 91.2
 	nodeUsage := 12.3
-	snapshot := clusterNodeSnapshot{
-		node: model.ClusterNode{
-			Name:             "worker-storage-hot",
-			Conditions:       map[string]model.ClusterNodeCondition{clusterNodeConditionReady: {Status: "true"}, clusterNodeConditionDisk: {Status: "false"}},
-			EphemeralStorage: &model.ClusterNodeStorageStats{UsagePercent: &nodeUsage},
-			ImageFilesystem:  &model.ClusterNodeStorageStats{UsagePercent: &imageUsage},
-		},
-	}
+	snapshot := clusterNodeSnapshot{node: model.ClusterNode{Name: "worker-storage-hot", Conditions: map[string]model.ClusterNodeCondition{clusterNodeConditionReady: {Status: "true"}, clusterNodeConditionDisk: {Status: "false"}}, EphemeralStorage: &model.ClusterNodeStorageStats{UsagePercent: &nodeUsage}, ImageFilesystem: &model.ClusterNodeStorageStats{UsagePercent: &imageUsage}}}
 	status := buildClusterNodePolicyStatus(snapshot, nil, nil, nil)
 	testkit.Requiref(t, !(!status.Ready || status.DiskPressure || !status.NodeSchedulable), "expected node to be Ready without DiskPressure, got %+v", status)
 	testkit.Requiref(t, status.FilesystemPressure, "expected filesystem pressure before kubelet DiskPressure, got %+v", status)
-	if status.FilesystemUsage == nil || *status.FilesystemUsage != imageUsage {
-		t.Fatalf("expected filesystem usage %.1f, got %+v", imageUsage, status.FilesystemUsage)
-	}
+	testkit.Requiref(t, !(status.FilesystemUsage == nil || *status.FilesystemUsage != imageUsage), "expected filesystem usage %.1f, got %+v", imageUsage, status.FilesystemUsage)
 	testkit.Requiref(t, !(status.FilesystemReason == "" || !strings.Contains(status.FilesystemReason, "image filesystem") || !strings.Contains(status.FilesystemReason, "image-gc high watermark")), "expected filesystem pressure reason, got %q", status.FilesystemReason)
 	testkit.Requiref(t, !(status.BlockRollout || status.GateReason != ""), "expected filesystem pressure to stay visible without blocking rollout, got block=%v reason=%q", status.BlockRollout, status.GateReason)
 	summary := summarizeClusterNodePolicyStatuses([]model.ClusterNodePolicyStatus{status})
@@ -506,20 +450,7 @@ func newBootstrapControlPlaneKubeServer(t *testing.T) *httptest.Server {
 
 func legacyBootstrapControlPlaneMachine() model.Machine {
 	now := time.Date(2026, time.April, 20, 0, 0, 0, 0, time.UTC)
-	return model.Machine{
-		ID:              model.NewID("machine"),
-		Name:            "gcp1",
-		Scope:           model.MachineScopePlatformNode,
-		ConnectionMode:  model.MachineConnectionModeCluster,
-		Status:          model.RuntimeStatusActive,
-		Endpoint:        "203.0.113.10",
-		Labels:          map[string]string{"node-role.kubernetes.io/control-plane": ""},
-		ClusterNodeName: "gcp1",
-		Policy:          model.MachinePolicy{AllowBuilds: false, AllowSharedPool: false, DesiredControlPlaneRole: model.MachineControlPlaneRoleNone},
-		CreatedAt:       now,
-		UpdatedAt:       now,
-		LastSeenAt:      &now,
-	}
+	return model.Machine{ID: model.NewID("machine"), Name: "gcp1", Scope: model.MachineScopePlatformNode, ConnectionMode: model.MachineConnectionModeCluster, Status: model.RuntimeStatusActive, Endpoint: "203.0.113.10", Labels: map[string]string{"node-role.kubernetes.io/control-plane": ""}, ClusterNodeName: "gcp1", Policy: model.MachinePolicy{AllowBuilds: false, AllowSharedPool: false, DesiredControlPlaneRole: model.MachineControlPlaneRoleNone}, CreatedAt: now, UpdatedAt: now, LastSeenAt: &now}
 }
 
 func seedBootstrapControlPlaneMachine(t *testing.T, fixture string, mutate func(machine *model.Machine)) error {
@@ -574,14 +505,7 @@ func newBootstrapControlPlaneKubeServerWithLabels(
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(node)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes/gcp1/proxy/stats/summary":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"node": map[string]any{
-					"nodeName": "gcp1",
-					"cpu":      map[string]any{"usageNanoCores": 500_000_000},
-					"memory":   map[string]any{"workingSetBytes": 2 * 1024 * 1024 * 1024},
-					"fs":       map[string]any{"capacityBytes": 100 * 1024 * 1024 * 1024, "usedBytes": 25 * 1024 * 1024 * 1024},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"node": map[string]any{"nodeName": "gcp1", "cpu": map[string]any{"usageNanoCores": 500_000_000}, "memory": map[string]any{"workingSetBytes": 2 * 1024 * 1024 * 1024}, "fs": map[string]any{"capacityBytes": 100 * 1024 * 1024 * 1024, "usedBytes": 25 * 1024 * 1024 * 1024}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/nodes/gcp1":
@@ -624,21 +548,11 @@ func bootstrapControlPlaneKubeNodeJSON(labels map[string]string, taints ...[]map
 	node := map[string]any{
 		"metadata": map[string]any{"name": "gcp1", "creationTimestamp": "2026-04-20T00:00:00Z", "labels": clonedLabels},
 		"status": map[string]any{
-			"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}, {"type": "ExternalIP", "address": "203.0.113.10"}, {"type": "Hostname", "address": "gcp1-host"}},
-			"conditions": []map[string]string{
-				{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "kubelet is posting ready status", "lastTransitionTime": "2026-04-20T00:01:00Z"},
-				{"type": "DiskPressure", "status": "False", "reason": "KubeletHasNoDiskPressure", "message": "kubelet has no disk pressure", "lastTransitionTime": "2026-04-20T00:01:00Z"},
-			},
+			"addresses":   []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}, {"type": "ExternalIP", "address": "203.0.113.10"}, {"type": "Hostname", "address": "gcp1-host"}},
+			"conditions":  []map[string]string{{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "kubelet is posting ready status", "lastTransitionTime": "2026-04-20T00:01:00Z"}, {"type": "DiskPressure", "status": "False", "reason": "KubeletHasNoDiskPressure", "message": "kubelet has no disk pressure", "lastTransitionTime": "2026-04-20T00:01:00Z"}},
 			"capacity":    map[string]string{"cpu": "4", "memory": "16Gi", "ephemeral-storage": "100Gi"},
 			"allocatable": map[string]string{"cpu": "3900m", "memory": "15Gi", "ephemeral-storage": "90Gi"},
-			"nodeInfo": map[string]string{
-				"kubeletVersion":          "v1.32.2",
-				"osImage":                 "Ubuntu 24.04.1 LTS",
-				"kernelVersion":           "6.8.0",
-				"containerRuntimeVersion": "containerd://2.0.0",
-				"machineID":               "machine-id-gcp1",
-				"systemUUID":              "uuid-gcp1",
-			},
+			"nodeInfo":    map[string]string{"kubeletVersion": "v1.32.2", "osImage": "Ubuntu 24.04.1 LTS", "kernelVersion": "6.8.0", "containerRuntimeVersion": "containerd://2.0.0", "machineID": "machine-id-gcp1", "systemUUID": "uuid-gcp1"},
 		},
 	}
 	if len(taints) > 0 && taints[0] != nil {

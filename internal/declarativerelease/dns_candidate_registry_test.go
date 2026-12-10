@@ -147,11 +147,8 @@ func verifyUnselectedDNSACMEStage(t *testing.T, component Component, rawGuard []
 		PodUID     string `json:"podUID"`
 		Generation int    `json:"generation"`
 	}
-	if component.Delivery != nil && component.Delivery.Writer != "direct" {
-		t.Fatal("ACME standby staging requires the guarded direct job", component.ID)
-	}
-	testkit.Require(t, !(json.Unmarshal(rawGuard, &guard) != nil || guard.Schema != "fugue.unselected-dns-roll/v1" ||
-		guard.Namespace != component.Workload.Namespace || guard.Workload != component.Workload.Name || guard.PodUID == "" || guard.Generation < 1), "ACME standby does not have an exact unselected rollout guard", component.ID)
+	testkit.Require(t, !(component.Delivery != nil && component.Delivery.Writer != "direct"), "ACME standby staging requires the guarded direct job", component.ID)
+	testkit.Require(t, !(json.Unmarshal(rawGuard, &guard) != nil || guard.Schema != "fugue.unselected-dns-roll/v1" || guard.Namespace != component.Workload.Namespace || guard.Workload != component.Workload.Name || guard.PodUID == "" || guard.Generation < 1), "ACME standby does not have an exact unselected rollout guard", component.ID)
 	const path = "/var/run/fugue/platform-acme"
 	const key = "lease.json"
 	env := map[string]string{}
@@ -164,9 +161,7 @@ func verifyUnselectedDNSACMEStage(t *testing.T, component Component, rawGuard []
 		env[name] = stringField(item, "value")
 	}
 	public, err := base64.StdEncoding.Strict().DecodeString(env["FUGUE_DNS_PLATFORM_ACME_PUBLIC_KEY"])
-	if err != nil || len(public) != 32 || env["FUGUE_DNS_PLATFORM_ACME_LEASE_FILE"] != path+"/"+key {
-		t.Fatal("standby has no pinned restricted signer", component.ID)
-	}
+	testkit.Require(t, !(err != nil || len(public) != 32 || env["FUGUE_DNS_PLATFORM_ACME_LEASE_FILE"] != path+"/"+key), "standby has no pinned restricted signer", component.ID)
 	mount := apiTLSNamedObject(t, apiTLSArray(t, container, "volumeMounts"), "mountPath", path)
 	volume := apiTLSNamedObject(t, apiTLSArray(t, podSpec, "volumes"), "name", stringField(mount, "name"))
 	projection, _ := objectField(volume, "configMap")
@@ -188,8 +183,7 @@ func verifyDNSCandidateDiagnosticBoundary(t *testing.T, component Component, res
 			testkit.Require(t, !(identity.Name != component.Workload.Name || identity.Namespace != component.Workload.Namespace), "candidate may roll only its declared workload", component.ID)
 		case "ServiceAccount":
 			account++
-			testkit.Require(t, !(identity.Name != stringField(podSpec, "serviceAccountName") || identity.Namespace != component.Workload.Namespace ||
-				item["automountServiceAccountToken"] != false || podSpec["automountServiceAccountToken"] != false), "candidate must use its own account without ambient credentials", component.ID)
+			testkit.Require(t, !(identity.Name != stringField(podSpec, "serviceAccountName") || identity.Namespace != component.Workload.Namespace || item["automountServiceAccountToken"] != false || podSpec["automountServiceAccountToken"] != false), "candidate must use its own account without ambient credentials", component.ID)
 		case "NetworkPolicy":
 			policy++
 			spec, _ := objectField(item, "spec")
@@ -206,9 +200,7 @@ func verifyDNSCandidateDiagnosticBoundary(t *testing.T, component Component, res
 			t.Fatal("candidate changes unrelated resources", component.ID, identity.Kind)
 		}
 	}
-	if account != 1 || policy > 1 || len(resources.Items) != 2+policy || len(containers) != 1+policy {
-		t.Fatal("candidate couples unrelated executors or resources", component.ID)
-	}
+	testkit.Require(t, !(account != 1 || policy > 1 || len(resources.Items) != 2+policy || len(containers) != 1+policy), "candidate couples unrelated executors or resources", component.ID)
 	if policy == 0 {
 		return
 	}
@@ -227,8 +219,6 @@ func verifyDNSCandidateDiagnosticBoundary(t *testing.T, component Component, res
 		env, _ := raw.(map[string]any)
 		field, _ := objectField(env, "valueFrom")
 		ref, _ := objectField(field, "fieldRef")
-		if len(env) != 2 || len(field) != 1 || (stringField(ref, "fieldPath") != "metadata.namespace" && stringField(ref, "fieldPath") != "metadata.uid") {
-			t.Fatal("diagnostic renewer must not inherit service environment credentials", component.ID)
-		}
+		testkit.Require(t, !(len(env) != 2 || len(field) != 1 || (stringField(ref, "fieldPath") != "metadata.namespace" && stringField(ref, "fieldPath") != "metadata.uid")), "diagnostic renewer must not inherit service environment credentials", component.ID)
 	}
 }

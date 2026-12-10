@@ -39,20 +39,11 @@ func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *te
 		requests.Add(1)
 		switch {
 		case request.Method == http.MethodGet && request.URL.Path == edgecontrol.AuthorityGroupReadyPrefixV1+groupID+"/readyz":
-			if request.URL.RawQuery != "" || request.Header.Get("Authorization") != "" {
-				t.Fatalf("cursor request leaked credential or query: %s headers=%v", request.URL.String(), request.Header)
-			}
+			testkit.Requiref(t, !(request.URL.RawQuery != "" || request.Header.Get("Authorization") != ""), "cursor request leaked credential or query: %s headers=%v", request.URL.String(), request.Header)
 			bootstrapUntil := now.Add(time.Hour)
-			return inventoryJSONResponse(http.StatusServiceUnavailable, edgecontrol.AuthorityGroupStatus{
-				GroupID: groupID, Status: edgecontrol.GroupAuthorityHealthServingLKG, ServingHealthy: true,
-				BootstrapEligible: true, BootstrapValidUntil: &bootstrapUntil,
-				InventorySequence: 9, InventoryProducerGeneration: 7, AuthoritySequence: 12,
-				PublicationSequence: 12, CurrentPublicationSequence: 11, CandidateEpoch: 14,
-			}), nil
+			return inventoryJSONResponse(http.StatusServiceUnavailable, edgecontrol.AuthorityGroupStatus{GroupID: groupID, Status: edgecontrol.GroupAuthorityHealthServingLKG, ServingHealthy: true, BootstrapEligible: true, BootstrapValidUntil: &bootstrapUntil, InventorySequence: 9, InventoryProducerGeneration: 7, AuthoritySequence: 12, PublicationSequence: 12, CurrentPublicationSequence: 11, CandidateEpoch: 14}), nil
 		case request.Method == http.MethodPost && request.URL.Path == edgecontrol.GroupAuthorityInventoryHeartbeatPathV1:
-			if request.URL.RawQuery != "" || !strings.HasPrefix(request.Header.Get("Authorization"), "Bearer ") || request.Header.Get("Content-Type") != "application/json" {
-				t.Fatalf("heartbeat transport is not fixed bearer auth: url=%s headers=%v", request.URL.String(), request.Header)
-			}
+			testkit.Requiref(t, !(request.URL.RawQuery != "" || !strings.HasPrefix(request.Header.Get("Authorization"), "Bearer ") || request.Header.Get("Content-Type") != "application/json"), "heartbeat transport is not fixed bearer auth: url=%s headers=%v", request.URL.String(), request.Header)
 			claims, err := platformcontrol.ParsePlatformComponentIdentity(identityKeyring, strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer "), now)
 			testkit.Requiref(t, !(err != nil || claims.NodeID != nodeID || claims.ScopeKey != groupID || claims.Component != model.PlatformConsumerComponentEdgeWorker), "heartbeat bearer is not freshly group/node bound: claims=%+v err=%v", claims, err)
 			var heartbeat edgecontrol.GroupInventoryHeartbeat
@@ -65,25 +56,14 @@ func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *te
 				heartbeat.Inventory.ActiveEpoch.ReleaseEpoch != workerSourceCommit || len(heartbeat.Inventory.Instances) != 1 ||
 				heartbeat.Inventory.Instances[0].EdgeID != nodeID || heartbeat.Inventory.Instances[0].InstanceUID != "pod-uid-us-b" ||
 				heartbeat.Inventory.Instances[0].ReleaseEpoch != workerSourceCommit), "heartbeat is not group/node/cursor bound: %+v", heartbeat)
-			return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{
-				Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 10,
-				Generation: "inventory-server-generation", InventoryDigest: "sha256:" + strings.Repeat("c", 64),
-				Authority: "edge-control", Publication: true, ProducerNodeID: nodeID, ProducerGeneration: 8,
-			}), nil
+			return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 10, Generation: "inventory-server-generation", InventoryDigest: "sha256:" + strings.Repeat("c", 64), Authority: "edge-control", Publication: true, ProducerNodeID: nodeID, ProducerGeneration: 8}), nil
 		default:
 			t.Fatalf("unexpected inventory producer request: %s %s", request.Method, request.URL.String())
 			return nil, nil
 		}
 	})}
-	edgeConfig := config.EdgeConfig{
-		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, EdgeInstanceUID: "pod-uid-us-b", EdgeReleaseEpoch: workerSourceCommit, FaultDomainID: "fault-domain-primary-b", EdgePoolID: "edge-pool-public-b",
-		HTTPTimeout: time.Second,
-	}
-	producer := InventoryProducerConfig{
-		URL:                 "http://edge-control-us.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1,
-		AuthorityService:    "edge-control-us",
-		IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second,
-	}
+	edgeConfig := config.EdgeConfig{EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, EdgeInstanceUID: "pod-uid-us-b", EdgeReleaseEpoch: workerSourceCommit, FaultDomainID: "fault-domain-primary-b", EdgePoolID: "edge-pool-public-b", HTTPTimeout: time.Second}
+	producer := InventoryProducerConfig{URL: "http://edge-control-us.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1, AuthorityService: "edge-control-us", IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second}
 	service := NewServiceWithEdgeSources(edgeConfig, RouteBundleSourceConfig{}, producer, log.New(io.Discard, "", 0))
 	service.InventoryProducerHTTPClient = client
 	service.mu.Lock()
@@ -92,9 +72,7 @@ func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *te
 	service.mu.Unlock()
 	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 	status := service.Status()
-	if !status.InventoryProducerActive || status.InventoryHeartbeatGeneration != 8 || status.InventoryHeartbeatAt == nil || status.InventoryHeartbeatError != "" || requests.Load() != 2 {
-		t.Fatalf("inventory producer status is not complete: %+v requests=%d", status, requests.Load())
-	}
+	testkit.Requiref(t, !(!status.InventoryProducerActive || status.InventoryHeartbeatGeneration != 8 || status.InventoryHeartbeatAt == nil || status.InventoryHeartbeatError != "" || requests.Load() != 2), "inventory producer status is not complete: %+v requests=%d", status, requests.Load())
 }
 
 func TestInventoryProducerStatusSurvivesRouteSyncSnapshotReplacement(t *testing.T) {
@@ -103,18 +81,12 @@ func TestInventoryProducerStatusSurvivesRouteSyncSnapshotReplacement(t *testing.
 	service.recordInventoryHeartbeatSuccess(42, now)
 	service.recordSyncSuccess(testBundle("route-generation-after-heartbeat"), `"etag"`, now.Add(time.Second), false)
 	status := service.Status()
-	testkit.Requiref(t, !(!status.InventoryProducerActive || status.InventoryHeartbeatGeneration != 42 || status.InventoryHeartbeatAt == nil ||
-		!status.InventoryHeartbeatAt.Equal(now) || status.InventoryHeartbeatError != ""), "route sync dropped verified inventory heartbeat evidence: %+v", status)
+	testkit.Requiref(t, !(!status.InventoryProducerActive || status.InventoryHeartbeatGeneration != 42 || status.InventoryHeartbeatAt == nil || !status.InventoryHeartbeatAt.Equal(now) || status.InventoryHeartbeatError != ""), "route sync dropped verified inventory heartbeat evidence: %+v", status)
 }
 
 func TestInventoryProducerBreaksOnlyGroupBundleBootstrapDeadlock(t *testing.T) {
 	t.Parallel()
-	base := Status{
-		Status:       "unhealthy",
-		Healthy:      false,
-		CaddyEnabled: true,
-		LastError:    `edge routes returned status 503: {"schema":"edge-control-error/v1","error":"group_bundle_unavailable"}`,
-	}
+	base := Status{Status: "unhealthy", Healthy: false, CaddyEnabled: true, LastError: `edge routes returned status 503: {"schema":"edge-control-error/v1","error":"group_bundle_unavailable"}`}
 	nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible := inventoryProducerHealth(base, config.EdgeConfig{CaddyEnabled: true})
 	testkit.Requiref(t, !(nodeStatus != model.EdgeHealthHealthy || !nodeHealthy || servingHealthy || !bootstrapEligible), "group bundle bootstrap health = %q, node=%t serving=%t bootstrap=%t", nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible)
 	tests := []struct {
@@ -155,21 +127,9 @@ func TestInventoryProducerPublishesBootstrapHealthyHeartbeat(t *testing.T) {
 	sourceCommit := strings.Repeat("f", 40)
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, sourceCommit)
 	keyringFile, _ := writeInventoryProducerKeyringFixture(t, groupID)
-	service := NewServiceWithEdgeSources(config.EdgeConfig{
-		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-us-bootstrap", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-b", EdgePoolID: "edge-pool-public-b",
-		HTTPTimeout: time.Second, CaddyEnabled: true,
-	}, RouteBundleSourceConfig{}, InventoryProducerConfig{
-		URL:                 "http://edge-control-us.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1,
-		AuthorityService:    "edge-control-us",
-		IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second,
-	}, log.New(io.Discard, "", 0))
+	service := NewServiceWithEdgeSources(config.EdgeConfig{EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-us-bootstrap", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-b", EdgePoolID: "edge-pool-public-b", HTTPTimeout: time.Second, CaddyEnabled: true}, RouteBundleSourceConfig{}, InventoryProducerConfig{URL: "http://edge-control-us.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1, AuthorityService: "edge-control-us", IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second}, log.New(io.Discard, "", 0))
 	service.mu.Lock()
-	service.snapshot = Status{
-		Status:       "unhealthy",
-		Healthy:      false,
-		CaddyEnabled: true,
-		LastError:    `edge routes returned status 503: {"schema":"edge-control-error/v1","error":"group_bundle_unavailable"}`,
-	}
+	service.snapshot = Status{Status: "unhealthy", Healthy: false, CaddyEnabled: true, LastError: `edge routes returned status 503: {"schema":"edge-control-error/v1","error":"group_bundle_unavailable"}`}
 	service.mu.Unlock()
 	service.InventoryProducerHTTPClient = &http.Client{Transport: inventoryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodGet {
@@ -182,11 +142,7 @@ func TestInventoryProducerPublishesBootstrapHealthyHeartbeat(t *testing.T) {
 			instance.NodeStatus != model.EdgeHealthHealthy || instance.BootstrapEligibility == nil ||
 			instance.BootstrapEligibility.GroupID != groupID || instance.BootstrapEligibility.ReleaseEpoch != sourceCommit ||
 			instance.BootstrapEligibility.ProducerGeneration != 3 || instance.BootstrapEligibility.ValidUntil.IsZero()), "bootstrap heartbeat did not separate bootstrap from serving health: %+v", instance)
-		return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{
-			Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 3,
-			Generation: "inventory-bootstrap", InventoryDigest: "sha256:" + strings.Repeat("d", 64),
-			Authority: "edge-control", Publication: true, ProducerNodeID: nodeID, ProducerGeneration: 3,
-		}), nil
+		return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 3, Generation: "inventory-bootstrap", InventoryDigest: "sha256:" + strings.Repeat("d", 64), Authority: "edge-control", Publication: true, ProducerNodeID: nodeID, ProducerGeneration: 3}), nil
 	})}
 	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 }
@@ -217,14 +173,7 @@ func TestInventoryProducerInteroperatesWithGroupAuthorityVerifierAndDurableLedge
 	keyringFile := filepath.Join(t.TempDir(), "keyring.json")
 	mustNoErr(t, os.WriteFile(keyringFile, keyringRaw, 0o600))
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, sourceCommit)
-	service := NewServiceWithEdgeSources(config.EdgeConfig{
-		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-de-a", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
-		HTTPTimeout: time.Second,
-	}, RouteBundleSourceConfig{}, InventoryProducerConfig{
-		URL:                 "http://edge-control-de.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1,
-		AuthorityService:    "edge-control-de",
-		IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second,
-	}, log.New(io.Discard, "", 0))
+	service := NewServiceWithEdgeSources(config.EdgeConfig{EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-de-a", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a", HTTPTimeout: time.Second}, RouteBundleSourceConfig{}, InventoryProducerConfig{URL: "http://edge-control-de.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1, AuthorityService: "edge-control-de", IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second}, log.New(io.Discard, "", 0))
 	service.InventoryProducerHTTPClient = &http.Client{Transport: inventoryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		recorder := httptest.NewRecorder()
 		if request.Method == http.MethodGet {
@@ -250,15 +199,8 @@ func TestInventoryProducerInactiveSlotDoesNotWriteAndCrossGroupIdentityFailsClos
 	sourceCommit := strings.Repeat("d", 40)
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, sourceCommit)
 	keyringFile, _ := writeInventoryProducerKeyringFixture(t, "edge-group-country-us")
-	producer := InventoryProducerConfig{
-		URL:                 "http://edge-control-de.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1,
-		AuthorityService:    "edge-control-de",
-		IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second,
-	}
-	edgeConfig := config.EdgeConfig{
-		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, EdgeInstanceUID: "pod-uid-de-b", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
-		HTTPTimeout: time.Second,
-	}
+	producer := InventoryProducerConfig{URL: "http://edge-control-de.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1, AuthorityService: "edge-control-de", IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second}
+	edgeConfig := config.EdgeConfig{EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, EdgeInstanceUID: "pod-uid-de-b", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a", HTTPTimeout: time.Second}
 	service := NewServiceWithEdgeSources(edgeConfig, RouteBundleSourceConfig{}, producer, log.New(io.Discard, "", 0))
 	service.InventoryProducerHTTPClient = &http.Client{Transport: inventoryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		t.Fatalf("inactive slot unexpectedly contacted inventory authority: %s", request.URL.String())
@@ -281,15 +223,8 @@ func TestInventoryProducerTransportFailureDoesNotExposeProjectedIdentity(t *test
 	sourceCommit := strings.Repeat("e", 40)
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, sourceCommit)
 	keyringFile, secret := writeInventoryProducerKeyringFixture(t, groupID)
-	producer := InventoryProducerConfig{
-		URL:                 "http://edge-control-us.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1,
-		AuthorityService:    "edge-control-us",
-		IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second,
-	}
-	service := NewServiceWithEdgeSources(config.EdgeConfig{
-		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-us-a", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-b", EdgePoolID: "edge-pool-public-b",
-		HTTPTimeout: time.Second,
-	}, RouteBundleSourceConfig{}, producer, log.New(io.Discard, "", 0))
+	producer := InventoryProducerConfig{URL: "http://edge-control-us.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1, AuthorityService: "edge-control-us", IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second}
+	service := NewServiceWithEdgeSources(config.EdgeConfig{EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-us-a", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-b", EdgePoolID: "edge-pool-public-b", HTTPTimeout: time.Second}, RouteBundleSourceConfig{}, producer, log.New(io.Discard, "", 0))
 	service.InventoryProducerHTTPClient = &http.Client{Transport: inventoryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodGet {
 			return inventoryJSONResponse(http.StatusServiceUnavailable, edgecontrol.AuthorityGroupStatus{GroupID: groupID}), nil
@@ -297,9 +232,7 @@ func TestInventoryProducerTransportFailureDoesNotExposeProjectedIdentity(t *test
 		return nil, &url.Error{Op: "Post", URL: request.URL.String(), Err: errors.New("connection refused")}
 	})}
 	err := service.InventoryHeartbeatOnce(context.Background())
-	if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(service.Status().InventoryHeartbeatError, secret) {
-		t.Fatalf("transport error exposed projected identity: err=%v status=%+v", err, service.Status())
-	}
+	testkit.Requiref(t, !(err == nil || strings.Contains(err.Error(), secret) || strings.Contains(service.Status().InventoryHeartbeatError, secret)), "transport error exposed projected identity: err=%v status=%+v", err, service.Status())
 }
 
 func TestInventoryProducerRetriesWithFreshCursor(t *testing.T) {
@@ -314,15 +247,8 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 	sourceCommit := strings.Repeat("f", 40)
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotB, sourceCommit)
 	keyringFile, _ := writeInventoryProducerKeyringFixture(t, groupID)
-	producer := InventoryProducerConfig{
-		URL:                 "http://edge-control-de.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1,
-		AuthorityService:    "edge-control-de",
-		IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second,
-	}
-	service := NewServiceWithEdgeSources(config.EdgeConfig{
-		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, EdgeInstanceUID: "pod-uid-de-b", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
-		HTTPTimeout: time.Second,
-	}, RouteBundleSourceConfig{}, producer, log.New(io.Discard, "", 0))
+	producer := InventoryProducerConfig{URL: "http://edge-control-de.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1, AuthorityService: "edge-control-de", IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second}
+	service := NewServiceWithEdgeSources(config.EdgeConfig{EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, EdgeInstanceUID: "pod-uid-de-b", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a", HTTPTimeout: time.Second}, RouteBundleSourceConfig{}, producer, log.New(io.Discard, "", 0))
 	var postAttempts atomic.Int32
 	var getAttempts atomic.Int32
 	var firstHeartbeat edgecontrol.GroupInventoryHeartbeat
@@ -353,13 +279,8 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 			}
 			return inventoryJSONResponse(http.StatusConflict, map[string]string{"schema": "edge-control-error/v1", "error": "sequence_conflict"}), nil
 		}
-		testkit.Requiref(t, !(request.Header.Get("Authorization") == "" || heartbeat.ExpectedSequence != firstHeartbeat.ExpectedSequence+1 ||
-			heartbeat.ProducerGeneration != firstHeartbeat.ProducerGeneration+1 || heartbeat.Nonce == firstHeartbeat.Nonce), "retried heartbeat did not use a fresh authority cursor: first=%+v retry=%+v", firstHeartbeat, heartbeat)
-		return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{
-			Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 13,
-			Generation: "inventory-server-generation", InventoryDigest: "sha256:" + strings.Repeat("a", 64),
-			Authority: "edge-control", Publication: true, ProducerNodeID: nodeID, ProducerGeneration: 11,
-		}), nil
+		testkit.Requiref(t, !(request.Header.Get("Authorization") == "" || heartbeat.ExpectedSequence != firstHeartbeat.ExpectedSequence+1 || heartbeat.ProducerGeneration != firstHeartbeat.ProducerGeneration+1 || heartbeat.Nonce == firstHeartbeat.Nonce), "retried heartbeat did not use a fresh authority cursor: first=%+v retry=%+v", firstHeartbeat, heartbeat)
+		return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 13, Generation: "inventory-server-generation", InventoryDigest: "sha256:" + strings.Repeat("a", 64), Authority: "edge-control", Publication: true, ProducerNodeID: nodeID, ProducerGeneration: 11}), nil
 	})}
 	service.mu.Lock()
 	service.snapshot.Healthy = true
@@ -371,9 +292,7 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 		if failure != "persistent_conflict" {
 			want = 1
 		}
-		if err == nil || postAttempts.Load() != want || getAttempts.Load() != want || service.Status().InventoryHeartbeatGeneration != 0 || service.Status().InventoryHeartbeatAt != nil {
-			t.Fatal("conflict retried without bound or produced success", err, postAttempts.Load())
-		}
+		testkit.Require(t, !(err == nil || postAttempts.Load() != want || getAttempts.Load() != want || service.Status().InventoryHeartbeatGeneration != 0 || service.Status().InventoryHeartbeatAt != nil), "conflict retried without bound or produced success", err, postAttempts.Load())
 		return
 	}
 	mustNoErr(t, err)
@@ -387,13 +306,7 @@ func TestInventoryProducerDoesNotRetryHTTPFailure(t *testing.T) {
 	sourceCommit := strings.Repeat("1", 40)
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, sourceCommit)
 	keyringFile, _ := writeInventoryProducerKeyringFixture(t, groupID)
-	service := NewServiceWithEdgeSources(config.EdgeConfig{
-		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-de-a", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
-		HTTPTimeout: time.Second,
-	}, RouteBundleSourceConfig{}, InventoryProducerConfig{
-		URL:              "http://edge-control-de.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1,
-		AuthorityService: "edge-control-de", IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second,
-	}, log.New(io.Discard, "", 0))
+	service := NewServiceWithEdgeSources(config.EdgeConfig{EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-de-a", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a", HTTPTimeout: time.Second}, RouteBundleSourceConfig{}, InventoryProducerConfig{URL: "http://edge-control-de.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1, AuthorityService: "edge-control-de", IdentityKeyringFile: keyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second}, log.New(io.Discard, "", 0))
 	var attempts atomic.Int32
 	service.InventoryProducerHTTPClient = &http.Client{Transport: inventoryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodGet {
@@ -403,37 +316,21 @@ func TestInventoryProducerDoesNotRetryHTTPFailure(t *testing.T) {
 		return inventoryJSONResponse(http.StatusServiceUnavailable, map[string]string{"error": "store_unavailable"}), nil
 	})}
 	err := service.InventoryHeartbeatOnce(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "returned status 503") || attempts.Load() != 1 {
-		t.Fatalf("HTTP failure retry behavior is invalid: err=%v attempts=%d", err, attempts.Load())
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "returned status 503") || attempts.Load() != 1), "HTTP failure retry behavior is invalid: err=%v attempts=%d", err, attempts.Load())
 }
 
 func TestInventoryProducerUsesExplicitAuthorityServiceNotCountryDerivedName(t *testing.T) {
 	groupID := "edge-group-country-de"
-	producer := InventoryProducerConfig{
-		URL:                 "http://edge-control-eu-backup.fugue-system.svc:8092" + groupAuthorityInventoryHeartbeatPathV1,
-		AuthorityService:    "edge-control-eu-backup",
-		IdentityKeyringFile: "/var/run/keyring.json", ActivationStateFile: "/var/run/activation.json",
-		Interval: 30 * time.Second,
-	}
-	testkit.NoErr(t, validateInventoryProducerConfig(producer, config.EdgeConfig{
-		EdgeID: "edge-01", EdgeGroupID: groupID, EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
-	}), "explicit authority service was rejected")
+	producer := InventoryProducerConfig{URL: "http://edge-control-eu-backup.fugue-system.svc:8092" + groupAuthorityInventoryHeartbeatPathV1, AuthorityService: "edge-control-eu-backup", IdentityKeyringFile: "/var/run/keyring.json", ActivationStateFile: "/var/run/activation.json", Interval: 30 * time.Second}
+	testkit.NoErr(t, validateInventoryProducerConfig(producer, config.EdgeConfig{EdgeID: "edge-01", EdgeGroupID: groupID, EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a"}), "explicit authority service was rejected")
 	producer.URL = "http://edge-control-de.fugue-system.svc:8092" + groupAuthorityInventoryHeartbeatPathV1
 	producer.AuthorityService = "edge-control-eu-backup"
-	testkit.Require(t, validateInventoryProducerConfig(producer, config.EdgeConfig{
-		EdgeID: "edge-01", EdgeGroupID: "edge-group-neutral-a", EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
-	}) != nil, "endpoint accepted when it did not match the explicit authority service")
+	testkit.Require(t, validateInventoryProducerConfig(producer, config.EdgeConfig{EdgeID: "edge-01", EdgeGroupID: "edge-group-neutral-a", EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a"}) != nil, "endpoint accepted when it did not match the explicit authority service")
 }
 
 func TestInventoryProducerRejectsMissingExplicitAuthorityService(t *testing.T) {
-	producer := InventoryProducerConfig{
-		URL:                 "http://edge-control-de.fugue-system.svc:8092" + groupAuthorityInventoryHeartbeatPathV1,
-		IdentityKeyringFile: "/var/run/keyring.json", ActivationStateFile: "/var/run/activation.json", Interval: 30 * time.Second,
-	}
-	if err := validateInventoryProducerConfig(producer, config.EdgeConfig{
-		EdgeID: "edge-01", EdgeGroupID: "edge-group-country-de", EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
-	}); err == nil || !strings.Contains(err.Error(), "authority service") {
+	producer := InventoryProducerConfig{URL: "http://edge-control-de.fugue-system.svc:8092" + groupAuthorityInventoryHeartbeatPathV1, IdentityKeyringFile: "/var/run/keyring.json", ActivationStateFile: "/var/run/activation.json", Interval: 30 * time.Second}
+	if err := validateInventoryProducerConfig(producer, config.EdgeConfig{EdgeID: "edge-01", EdgeGroupID: "edge-group-country-de", EdgeSlot: "a", EdgeInstanceUID: "uid-1", EdgeReleaseEpoch: strings.Repeat("a", 40), FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a"}); err == nil || !strings.Contains(err.Error(), "authority service") {
 		t.Fatalf("missing authority service was not rejected: %v", err)
 	}
 }
@@ -459,12 +356,7 @@ func writeInventoryActivationFixture(t *testing.T, now time.Time, groupID, slot,
 func writeInventoryActivationFixtureWithBundle(t *testing.T, now time.Time, groupID, slot, sourceCommit, bundleGeneration string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "activation.json")
-	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{
-		GroupID: groupID, ExpectedGeneration: 0, ExpectedSlot: slot, TargetSlot: slot,
-		BundleGeneration: bundleGeneration, WorkerSourceCommit: sourceCommit,
-		WorkerImageDigest: "sha256:" + strings.Repeat("b", 64), Operation: edgegroupfront.ActivationOperationInit,
-		Reason: "inventory producer test activation",
-	}, now)))
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{GroupID: groupID, ExpectedGeneration: 0, ExpectedSlot: slot, TargetSlot: slot, BundleGeneration: bundleGeneration, WorkerSourceCommit: sourceCommit, WorkerImageDigest: "sha256:" + strings.Repeat("b", 64), Operation: edgegroupfront.ActivationOperationInit, Reason: "inventory producer test activation"}, now)))
 	return path
 }
 

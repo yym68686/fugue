@@ -19,12 +19,7 @@ func benchmarkPersistentStore(b *testing.B, entries int) (*PersistentGroupStore,
 	state := persistentGroupState{Schema: persistentGroupStateSchemaV1, GroupID: groupID, Revision: 1, Inventory: &GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: groupID, Sequence: 1, Generation: "inventory-1"}}
 	for i := 0; i < entries; i++ {
 		generation := fmt.Sprintf("route-generation-%064d", i)
-		state.Ledger = append(state.Ledger, GroupShadowLedgerEntry{
-			Schema: GroupShadowLedgerSchemaV1, GroupID: groupID, Sequence: uint64(i + 1),
-			Status: GroupShadowStatusCompiled, BundleArchived: true, Authority: "none",
-			RouteIntentGeneration: generation, BundleGeneration: generation, LastSuccessfulBundleGeneration: generation,
-			InputDigest: fmt.Sprintf("sha256:%064x", i), RecordedAt: time.Unix(int64(i+1), 0).UTC(),
-		})
+		state.Ledger = append(state.Ledger, GroupShadowLedgerEntry{Schema: GroupShadowLedgerSchemaV1, GroupID: groupID, Sequence: uint64(i + 1), Status: GroupShadowStatusCompiled, BundleArchived: true, Authority: "none", RouteIntentGeneration: generation, BundleGeneration: generation, LastSuccessfulBundleGeneration: generation, InputDigest: fmt.Sprintf("sha256:%064x", i), RecordedAt: time.Unix(int64(i+1), 0).UTC()})
 	}
 	testkit.NoErr(b, store.writeGroupState(store.groupStatePath(groupID), state))
 	return store, groupID

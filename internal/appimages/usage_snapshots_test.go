@@ -19,10 +19,7 @@ func TestUsageSnapshotsDetachValuesAndPartitionVisibility(t *testing.T) {
 	other := ScopeForPrincipal(model.Principal{TenantID: "two"})
 	admin := ScopeForPrincipal(model.Principal{TenantID: "one", Scopes: map[string]struct{}{"platform.admin": {}}})
 	observed := now.Add(-time.Hour)
-	value := ProjectUsageResponse{ObservedAt: &observed, MeasurementReasons: []string{"top"}, Projects: []ProjectUsageSummary{{
-		ProjectID: "p", MeasurementReasons: []string{"project"},
-		Apps: []ProjectUsageAppSummary{{AppID: "a", MeasurementReasons: []string{"app"}}},
-	}}}
+	value := ProjectUsageResponse{ObservedAt: &observed, MeasurementReasons: []string{"top"}, Projects: []ProjectUsageSummary{{ProjectID: "p", MeasurementReasons: []string{"project"}, Apps: []ProjectUsageAppSummary{{AppID: "a", MeasurementReasons: []string{"app"}}}}}}
 	want := cloneUsageResponse(value)
 	cache.Publish(tenant, value, time.Time{})
 	value.ObservedAt = nil
@@ -96,9 +93,7 @@ func TestUsageSnapshotsColdRefreshCoalescesAndRetainsContext(t *testing.T) {
 	close(release)
 	select {
 	case result := <-second:
-		if result.err != nil || !result.value.RegistryConfigured || calls.Load() != 1 {
-			t.Fatalf("shared refresh result = %+v, calls = %d", result, calls.Load())
-		}
+		testkit.Requiref(t, !(result.err != nil || !result.value.RegistryConfigured || calls.Load() != 1), "shared refresh result = %+v, calls = %d", result, calls.Load())
 	case <-time.After(2 * time.Second):
 		t.Fatal("shared refresh did not finish")
 	}

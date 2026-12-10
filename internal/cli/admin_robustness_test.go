@@ -16,29 +16,8 @@ func TestWriteRobustnessStatusShowsLKGServingConsumers(t *testing.T) {
 		Pass:        true,
 		Checks:      []model.RobustnessCheck{{Name: "platform_consumer_generation_inventory", Pass: true, Severity: model.RobustnessSeverityInfo}},
 		PlatformConsumers: []model.PlatformConsumerInstance{
-			{
-				ConsumerID:        "consumer-live",
-				Component:         "edge-worker",
-				NodeID:            "edge-a",
-				ArtifactKind:      model.PlatformArtifactKindEdgeRouteBundle,
-				ScopeKey:          "edge-group-a",
-				DesiredGeneration: "routegen_2",
-				ActualGeneration:  "routegen_2",
-				LKGGeneration:     "routegen_2",
-				UpdatedAt:         time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC),
-			},
-			{
-				ConsumerID:        "consumer-lkg",
-				Component:         "dns-server",
-				NodeID:            "dns-a",
-				ArtifactKind:      model.PlatformArtifactKindDNSAnswerBundle,
-				ScopeKey:          "zone:fugue.pro",
-				DesiredGeneration: "dnsgen_2",
-				ActualGeneration:  "dnsgen_1",
-				LKGGeneration:     "dnsgen_1",
-				ServingLKG:        true,
-				UpdatedAt:         time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC),
-			},
+			{ConsumerID: "consumer-live", Component: "edge-worker", NodeID: "edge-a", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: "edge-group-a", DesiredGeneration: "routegen_2", ActualGeneration: "routegen_2", LKGGeneration: "routegen_2", UpdatedAt: time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC)},
+			{ConsumerID: "consumer-lkg", Component: "dns-server", NodeID: "dns-a", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "zone:fugue.pro", DesiredGeneration: "dnsgen_2", ActualGeneration: "dnsgen_1", LKGGeneration: "dnsgen_1", ServingLKG: true, UpdatedAt: time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC)},
 		},
 	}
 	var out bytes.Buffer

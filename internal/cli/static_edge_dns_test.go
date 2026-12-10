@@ -130,10 +130,7 @@ func TestHostedDNSStaticEdgeBackendRejectsUnreadyZone(t *testing.T) {
 
 func TestHostedDNSStaticEdgeBackendIgnoresNonRoutingRecords(t *testing.T) {
 	zone := model.HostedZone{ID: "dnszone_test", ZoneName: "example.test", Status: model.HostedZoneStatusActive, DelegationStatus: model.HostedZoneDelegationStatusReady, ExpectedNameservers: []string{"ns1.example.test"}}
-	records := []model.DNSRecord{
-		{ID: "txt", ZoneID: zone.ID, Name: "@", FQDN: "example.test", Type: model.DNSRecordTypeTXT, Values: []string{"v=spf1"}, Status: model.DNSRecordStatusActive},
-		{ID: "a", ZoneID: zone.ID, Name: "@", FQDN: "example.test", Type: model.DNSRecordTypeA, Values: []string{"192.0.2.10"}, Status: model.DNSRecordStatusActive},
-	}
+	records := []model.DNSRecord{{ID: "txt", ZoneID: zone.ID, Name: "@", FQDN: "example.test", Type: model.DNSRecordTypeTXT, Values: []string{"v=spf1"}, Status: model.DNSRecordStatusActive}, {ID: "a", ZoneID: zone.ID, Name: "@", FQDN: "example.test", Type: model.DNSRecordTypeA, Values: []string{"192.0.2.10"}, Status: model.DNSRecordStatusActive}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/dns/zones/example.test" {
 			_ = json.NewEncoder(w).Encode(map[string]any{"zone": zone})

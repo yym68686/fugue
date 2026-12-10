@@ -32,37 +32,10 @@ func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTr
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Retention Transition Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
-	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-1",
-		"https://worker-1.example.com",
-		nil,
-		"machine-1",
-		"fingerprint-worker-1",
-		"v1",
-		"join-v1",
-		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache},
-	))(t)
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:old",
-		CanonicalDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v1", "join-v1", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", CanonicalDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", LifecycleState: model.ImageLifecycleAvailable}))(t)
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        image.TenantID,
-		AppID:           image.AppID,
-		Digest:          image.CanonicalDigest,
-		NodeID:          updater.MachineID,
-		RuntimeID:       updater.RuntimeID,
-		ClusterNodeName: updater.ClusterNodeName,
-		CacheEndpoint:   "http://worker-1:5000",
-		Status:          model.ImageReplicaStatusPresent,
-		LastVerifiedAt:  &now,
-	})), "upsert image replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, Digest: image.CanonicalDigest, NodeID: updater.MachineID, RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName, CacheEndpoint: "http://worker-1:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now})), "upsert image replica")
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 1, ImageStoreTargetReplicas: 1, ImageStorePruneEnabled: true, ImageStorePruneMaxDeleteBytes: "10Gi"}}
 	plan := model.DistributedImageRetentionPlan{DropImageIDs: []string{image.ID}}
 	mustNoErr(t, svc.applyDistributedImageRetentionPlan(context.Background(), model.App{ID: image.AppID}, []model.Image{image}, plan, now))
@@ -80,47 +53,16 @@ func scheduleDistributedImagePruneTestPayload(t *testing.T, pruneEnabled bool) m
 	tenant := mustCreateTenant(t, stateStore, "Distributed Image Cleanup Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
 	mustNoErr(t, err)
-	image, err := stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:git-abc",
-		CanonicalDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		LifecycleState:  model.ImageLifecycleAvailable,
-	})
+	image, err := stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-abc", CanonicalDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", LifecycleState: model.ImageLifecycleAvailable})
 	mustNoErr(t, err)
 	now := time.Now().UTC()
 	for idx, name := range []string{"worker-1", "worker-2", "worker-3"} {
-		updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
-			nodeSecret,
-			name,
-			"https://"+name+".example.com",
-			nil,
-			name,
-			"fingerprint-"+name,
-			"v1",
-			"join-v1",
-			[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache},
-		))(t)
-		if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
-			ImageID:         image.ID,
-			TenantID:        image.TenantID,
-			AppID:           image.AppID,
-			Digest:          image.CanonicalDigest,
-			NodeID:          updater.MachineID,
-			RuntimeID:       updater.RuntimeID,
-			ClusterNodeName: updater.ClusterNodeName,
-			CacheEndpoint:   "http://" + name + ":5000",
-			Status:          model.ImageReplicaStatusPresent,
-			LastVerifiedAt:  &now,
-			SizeBytes:       int64(idx + 1),
-		}); err != nil {
+		updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, name, "https://"+name+".example.com", nil, name, "fingerprint-"+name, "v1", "join-v1", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache}))(t)
+		if _, err := stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, Digest: image.CanonicalDigest, NodeID: updater.MachineID, RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName, CacheEndpoint: "http://" + name + ":5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, SizeBytes: int64(idx + 1)}); err != nil {
 			t.Fatalf("upsert replica %s: %v", name, err)
 		}
 	}
-	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 2, ImageStoreTargetReplicas: 2, ImageStorePruneEnabled: pruneEnabled, ImageStorePruneMaxDeleteBytes: "10Gi"},
-	}
+	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 2, ImageStoreTargetReplicas: 2, ImageStorePruneEnabled: pruneEnabled, ImageStorePruneMaxDeleteBytes: "10Gi"}}
 	mustNoErr(t, svc.scheduleDistributedImagePrune(context.Background(), image))
 	tasks := testkit.Must(stateStore.ListNodeUpdateTasks(image.TenantID, false, "", model.NodeUpdateTaskStatusPending))(t)
 	testkit.Requiref(t, len(tasks) == 1, "tasks = %d, want 1: %+v", len(tasks), tasks)
@@ -134,24 +76,11 @@ func TestCleanupDeletedAppDistributedImagesRetiresUnreferencedImage(t *testing.T
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_deleted_app")
 	mustNoErr(t, stateStore.Init())
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		ID:                       "img_deleted_app",
-		TenantID:                 "tenant_deleted_app",
-		AppID:                    "app_deleted",
-		ImageRef:                 "registry.example/fugue-apps/deleted:old",
-		CanonicalDigest:          "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-		LifecycleState:           model.ImageLifecycleAvailable,
-		RequiredReplicaCount:     1,
-		MinAvailableReplicaCount: 1,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{ID: "img_deleted_app", TenantID: "tenant_deleted_app", AppID: "app_deleted", ImageRef: "registry.example/fugue-apps/deleted:old", CanonicalDigest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", LifecycleState: model.ImageLifecycleAvailable, RequiredReplicaCount: 1, MinAvailableReplicaCount: 1}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1})), "upsert image pin")
 	now := time.Now().UTC()
 	lease := now.Add(time.Hour)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID,
-		Digest: image.CanonicalDigest, ClusterNodeName: "worker-1",
-		Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: &lease,
-	})), "upsert image replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, Digest: image.CanonicalDigest, ClusterNodeName: "worker-1", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: &lease})), "upsert image replica")
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 	mustNoErr(t, svc.cleanupDeletedAppDistributedImages(context.Background(), model.App{ID: image.AppID, TenantID: image.TenantID}))
 	got := testkit.Must(stateStore.GetImage(image.ID, image.TenantID, false))(t)
@@ -168,14 +97,7 @@ func TestCleanupDeletedAppDistributedImagesPreservesSharedPinnedImage(t *testing
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_shared_app")
 	mustNoErr(t, stateStore.Init())
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		ID:              "img_shared_app",
-		TenantID:        "tenant_shared_app",
-		AppID:           "app_deleted",
-		ImageRef:        "registry.example/fugue-apps/shared:current",
-		CanonicalDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{ID: "img_shared_app", TenantID: "tenant_shared_app", AppID: "app_deleted", ImageRef: "registry.example/fugue-apps/shared:current", CanonicalDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", LifecycleState: model.ImageLifecycleAvailable}))(t)
 	for _, appID := range []string{"app_deleted", "app_active"} {
 		if _, err := stateStore.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: image.TenantID, AppID: appID, Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1}); err != nil {
 			t.Fatalf("upsert image pin for %s: %v", appID, err)
@@ -195,11 +117,7 @@ func TestDistributedImageRetentionSweepReplaysDeletedAppCleanup(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Deleted App Replay Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "deleted-app-replay", "")
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "old-app", "", model.AppSpec{Image: "registry.example/fugue-apps/old-app:current", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		ID: "img_deleted_replay", TenantID: tenant.ID, AppID: app.ID,
-		ImageRef: app.Spec.Image, CanonicalDigest: "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-		LifecycleState: model.ImageLifecycleLost, RequiredReplicaCount: 1, MinAvailableReplicaCount: 1,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{ID: "img_deleted_replay", TenantID: tenant.ID, AppID: app.ID, ImageRef: app.Spec.Image, CanonicalDigest: "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", LifecycleState: model.ImageLifecycleLost, RequiredReplicaCount: 1, MinAvailableReplicaCount: 1}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: tenant.ID, AppID: app.ID, Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1})), "upsert current pin")
 	deleteOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {

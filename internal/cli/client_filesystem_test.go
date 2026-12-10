@@ -45,13 +45,9 @@ func TestFilesystemClientStopsAtFirstResponse(t *testing.T) {
 	client, err := NewClient(server.URL, "fixture-token")
 	mustNoErr(t, err)
 	_, err = client.PutAppFilesystemFile("app_fixture", "app", "/business/file", "fixture", "utf-8", "", 0, false)
-	if err == nil || ExitCodeForError(err) != ExitCodeIndeterminate || requests.Load() != 1 {
-		t.Fatalf("mutation: calls=%d err=%v", requests.Load(), err)
-	}
+	testkit.Requiref(t, !(err == nil || ExitCodeForError(err) != ExitCodeIndeterminate || requests.Load() != 1), "mutation: calls=%d err=%v", requests.Load(), err)
 	_, err = client.GetAppFilesystemFile("app_fixture", "app", "/business/file", "", 0)
-	if err == nil || requests.Load() != 2 {
-		t.Fatalf("read: calls=%d err=%v", requests.Load(), err)
-	}
+	testkit.Requiref(t, !(err == nil || requests.Load() != 2), "read: calls=%d err=%v", requests.Load(), err)
 }
 
 func TestFilesystemClientReportsUnconfirmedMutation(t *testing.T) {
@@ -87,8 +83,7 @@ func TestFilesystemClientReportsUnconfirmedMutation(t *testing.T) {
 			if tt.id == fixtureFilesystemRequestID {
 				wantID = tt.id
 			}
-			testkit.Requiref(t, !(result.RequestID != wantID || result.Retryable || (result.Code == filesystemOutcomeUnknownCode) != tt.unknown ||
-				(result.ExitCode == ExitCodeIndeterminate) != tt.unknown || (wantID != "" && !strings.Contains(err.Error(), wantID))), "unexpected filesystem result: %+v (%v)", result, err)
+			testkit.Requiref(t, !(result.RequestID != wantID || result.Retryable || (result.Code == filesystemOutcomeUnknownCode) != tt.unknown || (result.ExitCode == ExitCodeIndeterminate) != tt.unknown || (wantID != "" && !strings.Contains(err.Error(), wantID))), "unexpected filesystem result: %+v (%v)", result, err)
 		})
 	}
 }

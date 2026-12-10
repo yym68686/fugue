@@ -225,34 +225,15 @@ func (s *Server) publishImmutableEdgeDNSBundleArtifact(projection edgeDNSBundleA
 	if err != nil {
 		return model.PlatformArtifact{}, err
 	}
-	artifact, _, err := s.store.EnsurePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind:       model.PlatformArtifactKindDNSAnswerBundle,
-		Scope:              model.PlatformArtifactScope{ScopeType: "dns-node", Key: projection.ScopeKey, NodeID: projection.DNSNodeID, EdgeGroupID: projection.EdgeGroupID},
-		Generation:         generation,
-		Content:            content,
-		CompatibilityFloor: model.PlatformArtifactSchemaVersionV1,
-		CreatedByType:      model.ActorTypeSystem,
-		CreatedByID:        "edge-dns-artifact-controller",
-		CreatedAt:          projection.GeneratedAt,
-	})
+	artifact, _, err := s.store.EnsurePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Scope: model.PlatformArtifactScope{ScopeType: "dns-node", Key: projection.ScopeKey, NodeID: projection.DNSNodeID, EdgeGroupID: projection.EdgeGroupID}, Generation: generation, Content: content, CompatibilityFloor: model.PlatformArtifactSchemaVersionV1, CreatedByType: model.ActorTypeSystem, CreatedByID: "edge-dns-artifact-controller", CreatedAt: projection.GeneratedAt})
 	if err != nil {
 		return model.PlatformArtifact{}, fmt.Errorf("ensure immutable generation: %w", err)
 	}
-	artifact, err = s.store.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{
-		Name:     "edge_dns_bundle_integrity",
-		Pass:     true,
-		Severity: model.RobustnessSeverityInfo,
-		Message:  "signed DNS bundle and node scope passed activation validation",
-		Evidence: map[string]string{"dns_envelope_generation": strings.TrimSpace(projection.Bundle.Generation), "source_fingerprint": projection.SourceFingerprint},
-	}})
+	artifact, err = s.store.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "edge_dns_bundle_integrity", Pass: true, Severity: model.RobustnessSeverityInfo, Message: "signed DNS bundle and node scope passed activation validation", Evidence: map[string]string{"dns_envelope_generation": strings.TrimSpace(projection.Bundle.Generation), "source_fingerprint": projection.SourceFingerprint}}})
 	if err != nil {
 		return model.PlatformArtifact{}, fmt.Errorf("validate immutable generation: %w", err)
 	}
-	active, _, _, _, err := s.store.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
-		Reason:         "mirror validated DNS bundle into immutable artifact ledger",
-		IdempotencyKey: "edge-dns-shadow:" + projection.ScopeKey + ":" + generation,
-	}, model.Principal{ActorType: model.ActorTypeSystem, ActorID: "edge-dns-artifact-controller"})
+	active, _, _, _, err := s.store.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, Reason: "mirror validated DNS bundle into immutable artifact ledger", IdempotencyKey: "edge-dns-shadow:" + projection.ScopeKey + ":" + generation}, model.Principal{ActorType: model.ActorTypeSystem, ActorID: "edge-dns-artifact-controller"})
 	if err != nil {
 		return model.PlatformArtifact{}, fmt.Errorf("activate immutable shadow pointer: %w", err)
 	}
@@ -431,21 +412,7 @@ func (s *Server) verifyObservedEdgeDNSArtifactRelease(artifact model.PlatformArt
 	if !consumerConvergence || !localProbe || !watchWindow || !baselineMonotonic || !rollbackCompatible {
 		return false, nil
 	}
-	_, _, _, verifiedLKG, err := s.store.VerifyPlatformArtifactReleaseLKG(release.ID, model.PlatformArtifactVerifyLKGRequest{
-		FencingToken:    release.FencingToken,
-		Reason:          "DNS node served the exact signed immutable envelope after publication",
-		AllowInitialLKG: lkg == nil,
-		Evidence: model.PlatformArtifactVerificationEvidence{
-			ConsumerConvergence:        true,
-			LocalProbe:                 true,
-			PlatformEvidence:           true,
-			WatchWindow:                true,
-			BaselineMonotonic:          true,
-			DatabaseRollbackCompatible: true,
-			ExpectedConsumerSetID:      "dns-node:" + strings.TrimSpace(node.ID),
-			EvidenceRefs:               evidenceRefs,
-		},
-	}, model.Principal{ActorType: model.ActorTypeSystem, ActorID: "edge-dns-artifact-controller"})
+	_, _, _, verifiedLKG, err := s.store.VerifyPlatformArtifactReleaseLKG(release.ID, model.PlatformArtifactVerifyLKGRequest{FencingToken: release.FencingToken, Reason: "DNS node served the exact signed immutable envelope after publication", AllowInitialLKG: lkg == nil, Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, ExpectedConsumerSetID: "dns-node:" + strings.TrimSpace(node.ID), EvidenceRefs: evidenceRefs}}, model.Principal{ActorType: model.ActorTypeSystem, ActorID: "edge-dns-artifact-controller"})
 	if err != nil {
 		return false, fmt.Errorf("verify immutable release LKG: %w", err)
 	}
@@ -456,11 +423,7 @@ func (s *Server) verifyObservedEdgeDNSArtifactRelease(artifact model.PlatformArt
 }
 
 func (s *Server) releaseFullEdgeDNSBundleArtifact(artifact model.PlatformArtifact) error {
-	active, release, _, _, err := s.store.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-		Reason:         "activate DNS answer bundle with a pinned verified per-node rollback generation",
-		IdempotencyKey: "edge-dns-full:" + artifact.ScopeKey + ":" + artifact.Generation,
-	}, model.Principal{ActorType: model.ActorTypeSystem, ActorID: "edge-dns-artifact-controller"})
+	active, release, _, _, err := s.store.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, Reason: "activate DNS answer bundle with a pinned verified per-node rollback generation", IdempotencyKey: "edge-dns-full:" + artifact.ScopeKey + ":" + artifact.Generation}, model.Principal{ActorType: model.ActorTypeSystem, ActorID: "edge-dns-artifact-controller"})
 	if err != nil {
 		return err
 	}

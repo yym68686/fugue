@@ -66,12 +66,8 @@ func TestScaleAppWithCurrentImageKeepsScaleOperation(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Operation.Type == model.OperationTypeScale, "expected scale operation, got %q", response.Operation.Type)
-	if response.Operation.DesiredReplicas == nil || *response.Operation.DesiredReplicas != 3 {
-		t.Fatalf("expected desired replicas 3, got %+v", response.Operation.DesiredReplicas)
-	}
-	if response.Operation.DesiredSpec != nil {
-		t.Fatalf("expected normal scale to omit desired spec, got %+v", response.Operation.DesiredSpec)
-	}
+	testkit.Requiref(t, !(response.Operation.DesiredReplicas == nil || *response.Operation.DesiredReplicas != 3), "expected desired replicas 3, got %+v", response.Operation.DesiredReplicas)
+	testkit.Requiref(t, response.Operation.DesiredSpec == nil, "expected normal scale to omit desired spec, got %+v", response.Operation.DesiredSpec)
 }
 
 func TestScaleAppRejectsPositiveReplicasWhenDeployBaselineCannotBeRecovered(t *testing.T) {

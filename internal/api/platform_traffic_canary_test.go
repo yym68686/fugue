@@ -11,13 +11,8 @@ import (
 
 func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T) {
 	state, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, map[string]any{
-		"intent": map[string]any{"generation": "intent", "scope": "global", "routes": []any{map[string]any{"hostname": "app.example.test", "upstream_url": "http://origin:8080", "enabled": true}}},
-		"policy": map[string]any{"generation": "policy", "scope": "global", "traffic_rollout_cohorts": []any{map[string]any{"id": "first", "edge_group_ids": []string{"edge-group-a"}}, map[string]any{"id": "complete", "edge_group_ids": []string{"edge-group-a", "edge-group-b"}}}},
-	})
-	if response.Code != 201 {
-		t.Fatal(response.Code, response.Body.String())
-	}
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, map[string]any{"intent": map[string]any{"generation": "intent", "scope": "global", "routes": []any{map[string]any{"hostname": "app.example.test", "upstream_url": "http://origin:8080", "enabled": true}}}, "policy": map[string]any{"generation": "policy", "scope": "global", "traffic_rollout_cohorts": []any{map[string]any{"id": "first", "edge_group_ids": []string{"edge-group-a"}}, map[string]any{"id": "complete", "edge_group_ids": []string{"edge-group-a", "edge-group-b"}}}}})
+	testkit.Require(t, response.Code == 201, response.Code, response.Body.String())
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	_, released, _, _, err := state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=first"}, model.Principal{ActorType: "test", ActorID: "test"})
@@ -39,17 +34,11 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 				code = 200
 			}
 			assigned := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/consumers/assignment", token, nil)
-			if assigned.Code != code {
-				t.Fatal("assignment escaped cohort", expected.ConsumerID, assigned.Code, assigned.Body.String())
-			}
+			testkit.Require(t, assigned.Code == code, "assignment escaped cohort", expected.ConsumerID, assigned.Code, assigned.Body.String())
 			downloaded := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/consumers/artifacts/"+child.ID+"?expected_consumer_set_id="+set.ID, token, nil)
-			if downloaded.Code != code {
-				t.Fatal("download escaped cohort", expected.ConsumerID, downloaded.Code, downloaded.Body.String())
-			}
+			testkit.Require(t, downloaded.Code == code, "download escaped cohort", expected.ConsumerID, downloaded.Code, downloaded.Body.String())
 			parent := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/consumers/artifacts/"+compiled.ReleaseArtifact.ID+"?expected_consumer_set_id="+set.ID, token, nil)
-			if parent.Code != code {
-				t.Fatal("parent download escaped cohort", expected.ConsumerID, parent.Code, parent.Body.String())
-			}
+			testkit.Require(t, parent.Code == code, "parent download escaped cohort", expected.ConsumerID, parent.Code, parent.Body.String())
 			if selected {
 				var reply consumerArtifactLookup
 				mustDecodeJSON(t, parent, &reply)
@@ -60,9 +49,7 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 			if !selected {
 				heartbeat := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: expected.ConsumerID, Component: expected.Component, NodeID: expected.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", ExpectedConsumerSetID: set.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, FencingToken: released.FencingToken, GenerationSequence: child.GenerationSequence}
 				result := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat)
-				if result.Code != 409 {
-					t.Fatal("unselected gray receipt admitted", result.Code, result.Body.String())
-				}
+				testkit.Require(t, result.Code == 409, "unselected gray receipt admitted", result.Code, result.Body.String())
 			}
 		}
 		// An unselected group still receives its explicitly published shadow
@@ -78,9 +65,7 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 		result := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/consumers/assignment", token, nil)
 		var assignments model.PlatformConsumerAssignmentResponse
 		mustDecodeJSON(t, result, &assignments)
-		if result.Code != 200 || len(assignments.Assignments) != 1 || assignments.Assignments[0].ReleaseChannel != "shadow" {
-			t.Fatal("gray selection removed unselected shadow channel", result.Code, result.Body.String())
-		}
+		testkit.Require(t, !(result.Code != 200 || len(assignments.Assignments) != 1 || assignments.Assignments[0].ReleaseChannel != "shadow"), "gray selection removed unselected shadow channel", result.Code, result.Body.String())
 		stored, err := state.GetPlatformExpectedConsumerSet(set.ID)
 		testkit.Require(t, !(err != nil || len(stored.Consumers) != 2), "assignment changed immutable topology")
 	}

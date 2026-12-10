@@ -50,10 +50,7 @@ func TestDNSOutageUsesExactLateTransitionProofWithinOriginalDeadline(t *testing.
 					if requirement.Hostname != hostname || requirement.Address != address {
 						continue
 					}
-					binding := &model.TrafficReleaseBinding{ReleaseSetID: old.record.Parent.ID, ReleaseSetDigest: old.record.Parent.ContentHash,
-						RouteArtifactID: old.routeID, PolicyDigest: old.payload.Lineage.PolicyDigest, IntentDigest: old.payload.Lineage.IntentDigest,
-						InputSnapshotDigest: old.payload.Lineage.InputSnapshotDigest, ReleaseID: candidate.Release.ID,
-						ReleaseChannel: candidate.Release.ReleaseChannel, FencingToken: candidate.Release.FencingToken, ScopeKey: "global"}
+					binding := &model.TrafficReleaseBinding{ReleaseSetID: old.record.Parent.ID, ReleaseSetDigest: old.record.Parent.ContentHash, RouteArtifactID: old.routeID, PolicyDigest: old.payload.Lineage.PolicyDigest, IntentDigest: old.payload.Lineage.IntentDigest, InputSnapshotDigest: old.payload.Lineage.InputSnapshotDigest, ReleaseID: candidate.Release.ID, ReleaseChannel: candidate.Release.ReleaseChannel, FencingToken: candidate.Release.FencingToken, ScopeKey: "global"}
 					switch scenario {
 					case "foreign fence":
 						binding.FencingToken++
@@ -62,8 +59,7 @@ func TestDNSOutageUsesExactLateTransitionProofWithinOriginalDeadline(t *testing.
 					case "foreign scope":
 						binding.ScopeKey = "foreign-scope"
 					}
-					proof := routeprobe.Proof{Digest: requirement.RouteDigest, EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID,
-						State: requirement.State, Version: "late-successor", CheckedAt: time.Now().UTC(), ValidUntil: now.Add(time.Minute), TrafficRelease: binding}
+					proof := routeprobe.Proof{Digest: requirement.RouteDigest, EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID, State: requirement.State, Version: "late-successor", CheckedAt: time.Now().UTC(), ValidUntil: now.Add(time.Minute), TrafficRelease: binding}
 					if scenario == "foreign route" {
 						proof.Digest = "foreign-route"
 					}
@@ -91,8 +87,7 @@ func TestDNSOutageUsesExactLateTransitionProofWithinOriginalDeadline(t *testing.
 				second, err := s.refreshedDNSServingFacts(context.Background(), refreshed, probe, "control_plane_unavailable", nil, nil)
 				testkit.Require(t, !(err != nil || second.answer(q, "", deadline.Add(time.Millisecond)).Rcode != dns.RcodeServerFailure), "repeated offline observations renewed pending authority", err)
 			}
-			testkit.Require(t, !(!reflect.DeepEqual(refreshed.record, old.record) || refreshed.transition.state.record.Positive ||
-				string(before) != string(mustDNSJSON(t, []any{old.record, old.facts, next.record, next.facts}))), "offline observation mutated or promoted a publication")
+			testkit.Require(t, !(!reflect.DeepEqual(refreshed.record, old.record) || refreshed.transition.state.record.Positive || string(before) != string(mustDNSJSON(t, []any{old.record, old.facts, next.record, next.facts}))), "offline observation mutated or promoted a publication")
 		})
 	}
 }

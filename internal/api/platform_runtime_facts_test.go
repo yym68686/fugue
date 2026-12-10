@@ -16,9 +16,7 @@ func TestRuntimeFactsQueryFiltersBeforeLimitAndIncludesProducerHistory(t *testin
 	mustNoErr(t, state.AppendAuditEvent(model.AuditEvent{ID: "unrelated-newer", ActorType: "bootstrap", ActorID: "operator", Action: "app.updated", TargetType: "app", CreatedAt: at.Add(time.Second)}))
 	path := "/v1/admin/platform-state/runtime-facts?release_set_id=synthetic-parent&artifact_kind=release_set&limit=1"
 	r := performJSONRequest(t, s, http.MethodGet, path, admin, nil)
-	if r.Code != 200 {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	testkit.Require(t, r.Code == 200, r.Code, r.Body.String())
 	var out struct {
 		Facts       []model.AuditEvent `json:"runtime_facts"`
 		GeneratedAt time.Time          `json:"generated_at"`

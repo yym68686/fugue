@@ -12,10 +12,7 @@ import (
 
 func TestBuilderEvidencePrivateDiagnosticsAreNotTenantVisible(t *testing.T) {
 	state, server, key, app, op := setupOperationEvidenceAPITest(t)
-	testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeBuildAttempt, Source: "import_controller", Severity: "error", Confidence: "evidence_backed", Summary: "Build attempt failed", PayloadVersion: 1, Payload: map[string]any{
-		"build_attempt":       map[string]any{"attempt": 1, "causes": []string{"ephemeral_storage_limit_exceeded"}},
-		"builder_diagnostics": map[string]any{"node": "private-node", "log_tail": "token=secret-value", "address": "10.42.1.1"},
-	}})))
+	testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeBuildAttempt, Source: "import_controller", Severity: "error", Confidence: "evidence_backed", Summary: "Build attempt failed", PayloadVersion: 1, Payload: map[string]any{"build_attempt": map[string]any{"attempt": 1, "causes": []string{"ephemeral_storage_limit_exceeded"}}, "builder_diagnostics": map[string]any{"node": "private-node", "log_tail": "token=secret-value", "address": "10.42.1.1"}}})))
 	response := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence?include_payload=true", key, nil, http.StatusOK)
 	for _, private := range []string{"private-node", "10.42.1.1", "secret-value", "builder_diagnostics"} {
 		testkit.Requiref(t, !strings.Contains(response.Body.String(), private), "tenant evidence leaked %s", private)

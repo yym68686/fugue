@@ -72,9 +72,7 @@ func TestExecuteReportsTimeWindowRejectionBeforeClusterAccess(t *testing.T) {
 			err = runExecute([]string{"execute", directory}, &output)
 			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "stale or from the future")), "time-window rejection: %v", err)
 			result, err := declarativerelease.DecodeExecutionResult(&output)
-			testkit.Requiref(t, !(err != nil || result.Status != "failed-no-write" || result.Reason != "execution-plan-time-window-rejected" ||
-				result.ConfigSHA != prepared.ConfigSHA || result.ExecutionPlanDigest != prepared.PlanDigest ||
-				result.ForwardApplyCount != 0 || result.LKGApplyCount != 0), "unbound or missing no-write receipt: result=%+v err=%v", result, err)
+			testkit.Requiref(t, !(err != nil || result.Status != "failed-no-write" || result.Reason != "execution-plan-time-window-rejected" || result.ConfigSHA != prepared.ConfigSHA || result.ExecutionPlanDigest != prepared.PlanDigest || result.ForwardApplyCount != 0 || result.LKGApplyCount != 0), "unbound or missing no-write receipt: result=%+v err=%v", result, err)
 			writeFile(t, filepath.Join(directory, "artifact-receipt.json"), []byte(`{}`))
 			output.Reset()
 			if err := runExecute([]string{"execute", directory}, &output); err == nil || output.Len() != 0 {
@@ -113,14 +111,7 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	runGit(t, "commit", "-m", "base")
 	base := runGit(t, "rev-parse", "HEAD")
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"v2\") }\n"))
-	intent := declarativerelease.Intent{
-		APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind,
-		Component: "api", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: base,
-		ExpectedPreviousManifestSHA: base,
-		ExpectedPreviousOCIRevision: base,
-		ExpectedPreviousImageDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Rollback:                    "previous-git-lkg",
-	}
+	intent := declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: base, ExpectedPreviousManifestSHA: base, ExpectedPreviousOCIRevision: base, ExpectedPreviousImageDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Rollback: "previous-git-lkg"}
 	writeJSON(t, "deploy/releases/api/intent.json", intent)
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "release api")
@@ -188,9 +179,7 @@ func TestProductionRuntimeDiffDoesNotImportAnotherComponentIntent(t *testing.T) 
 	runGit(t, "commit", "-m", "base")
 	base := runGit(t, "rev-parse", "HEAD")
 	writeFile(t, "shared/value.go", []byte("package shared\nconst Value = 2\n"))
-	writeJSON(t, "deploy/a/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "a", Generation: 1,
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: base, ExpectedPreviousManifestSHA: base, ExpectedPreviousOCIRevision: base,
-		ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), Rollback: "previous-git-lkg"})
+	writeJSON(t, "deploy/a/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "a", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: base, ExpectedPreviousManifestSHA: base, ExpectedPreviousOCIRevision: base, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), Rollback: "previous-git-lkg"})
 	writeFile(t, "deploy/b/intent.json", []byte("old unrelated intent\n"))
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "release a")
@@ -200,9 +189,7 @@ func TestProductionRuntimeDiffDoesNotImportAnotherComponentIntent(t *testing.T) 
 	paths, err := addProductionRuntimeChanges(expanded, head, []string{"shared/value.go", "deploy/a/intent.json"})
 	testkit.NoErr(t, err)
 	testkit.Requiref(t, !(containsPath(paths, "deploy/b/intent.json") || containsPath(paths, "deploy/b/resources.json")), "selected component runtime diff imported another lane: %v", paths)
-	writeJSON(t, "deploy/b/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "b", Generation: 1,
-		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: base, ExpectedPreviousManifestSHA: base, ExpectedPreviousOCIRevision: base,
-		ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("b", 64), Rollback: "previous-git-lkg"})
+	writeJSON(t, "deploy/b/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "b", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: base, ExpectedPreviousManifestSHA: base, ExpectedPreviousOCIRevision: base, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("b", 64), Rollback: "previous-git-lkg"})
 	paths, err = addProductionRuntimeChanges(expanded, head, []string{"shared/value.go", "deploy/a/intent.json", "deploy/b/intent.json"})
 	testkit.NoErrf(t, err, "independently built artifact intents were rejected: %v", err)
 	testkit.Requiref(t, !(!containsPath(paths, "deploy/a/intent.json") || !containsPath(paths, "deploy/b/intent.json") || !containsPath(paths, "shared/value.go")), "multi-artifact runtime diff lost a selected lane: %v", paths)
@@ -213,11 +200,7 @@ func TestProductionRuntimeDiffDoesNotImportAnotherComponentIntent(t *testing.T) 
 }
 
 func TestReconcileRefusesToReplaceAnExistingCanonicalTerminalReceipt(t *testing.T) {
-	result := declarativerelease.ExecutionResult{
-		APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind,
-		Component: "api", ConfigSHA: strings.Repeat("a", 40), ExecutionPlanDigest: "sha256:" + strings.Repeat("b", 64),
-		Status: "recovery-required", Reason: "lease-release-unproven",
-	}
+	result := declarativerelease.ExecutionResult{APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind, Component: "api", ConfigSHA: strings.Repeat("a", 40), ExecutionPlanDigest: "sha256:" + strings.Repeat("b", 64), Status: "recovery-required", Reason: "lease-release-unproven"}
 	unsigned, err := declarativerelease.CanonicalJSON(result)
 	testkit.NoErr(t, err)
 	digest := sha256.Sum256(unsigned)
@@ -303,12 +286,7 @@ func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
 	liveMerge := runGit(t, "rev-parse", "HEAD")
 	runGit(t, "checkout", "-b", "release-v2")
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"v2\") }\n"))
-	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{
-		APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api",
-		Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: liveMerge,
-		ExpectedPreviousManifestSHA: liveMerge, ExpectedPreviousOCIRevision: liveMerge,
-		ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), Rollback: "previous-git-lkg",
-	})
+	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: liveMerge, ExpectedPreviousManifestSHA: liveMerge, ExpectedPreviousOCIRevision: liveMerge, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), Rollback: "previous-git-lkg"})
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "release api v2")
 	head := runGit(t, "rev-parse", "HEAD")
@@ -345,12 +323,7 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	lkg := runGit(t, "rev-parse", "HEAD")
 	runGit(t, "checkout", "-b", "failed-v2")
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"failed\") }\n"))
-	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{
-		APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api",
-		Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: lkg,
-		ExpectedPreviousManifestSHA: lkg, ExpectedPreviousOCIRevision: lkg,
-		ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), Rollback: "previous-git-lkg",
-	})
+	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: lkg, ExpectedPreviousManifestSHA: lkg, ExpectedPreviousOCIRevision: lkg, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), Rollback: "previous-git-lkg"})
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "release failed api v2")
 	runGit(t, "checkout", "main")
@@ -360,13 +333,7 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !found || priorProductionAtom != failedMerge), "failed merge was not resolved as the prior production atom: found=%v atom=%q err=%v", found, priorProductionAtom, err)
 	runGit(t, "checkout", "-b", "recovery-v3")
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"recovered\") }\n"))
-	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{
-		APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api",
-		Generation: 3, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: lkg,
-		ExpectedPreviousManifestSHA: lkg, ExpectedPreviousOCIRevision: lkg,
-		ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), SupersedesFailedConfigSHA: failedMerge,
-		Rollback: "previous-git-lkg",
-	})
+	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api", Generation: 3, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: lkg, ExpectedPreviousManifestSHA: lkg, ExpectedPreviousOCIRevision: lkg, ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("a", 64), SupersedesFailedConfigSHA: failedMerge, Rollback: "previous-git-lkg"})
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "recover api v3")
 	head := runGit(t, "rev-parse", "HEAD")
@@ -375,8 +342,7 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", failedMerge, head, "changed.txt"}, &output), "plan after failed merge release")
 	var plan declarativerelease.Plan
 	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
-	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != lkg ||
-		plan.Releases[0].SupersedesFailedConfigSHA != failedMerge || plan.Releases[0].RetrySameLKG), "failed merge successor was not preserved: %+v", plan.Releases)
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ExpectedPreviousConfigSHA != lkg || plan.Releases[0].SupersedesFailedConfigSHA != failedMerge || plan.Releases[0].RetrySameLKG), "failed merge successor was not preserved: %+v", plan.Releases)
 }
 
 func TestExactIntentAtomOrMergeRejectsUnrelatedSingleParent(t *testing.T) {
@@ -453,8 +419,7 @@ func TestPlanCommandIncludesRuntimeChangesSinceProductionOCIRevision(t *testing.
 	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output), "plan command")
 	var plan declarativerelease.Plan
 	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan))
-	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
-		!containsPath(plan.Releases[0].ChangedPaths, "cmd/fugue-api/main.go")), "production runtime delta was omitted: %+v", plan.Releases)
+	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" || !containsPath(plan.Releases[0].ChangedPaths, "cmd/fugue-api/main.go")), "production runtime delta was omitted: %+v", plan.Releases)
 }
 
 func TestPlanCommandRejectsExtraArguments(t *testing.T) {
@@ -480,14 +445,7 @@ func TestReceiptCommandMaterializesCanonicalArtifact(t *testing.T) {
 	}
 	unsigned := testkit.Must(declarativerelease.CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestBytes(unsigned)
-	verification := declarativerelease.RegistryVerification{
-		Image:          "ghcr.io/example/fugue-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		IndexDigest:    "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		ManifestDigest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-		ConfigDigest:   "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-		OCIRevision:    plan.HeadSHA, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
-		BlobCount: 2, LayerProbeCount: 1, RequestCount: 6, TotalLayerBytes: 100,
-	}
+	verification := declarativerelease.RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", IndexDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", ManifestDigest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", ConfigDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", OCIRevision: plan.HeadSHA, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 6, TotalLayerBytes: 100}
 	root := t.TempDir()
 	planPath := filepath.Join(root, "plan.json")
 	verificationPath := filepath.Join(root, "verification.json")
@@ -501,20 +459,14 @@ func TestReceiptCommandMaterializesCanonicalArtifact(t *testing.T) {
 func TestEmitGitHubOutputUsesCanonicalSingleComponentMatrix(t *testing.T) {
 	content := emitGitHubOutputForComponent(t, "api", "fugue-production-api", "ghcr.io/example/fugue-api")
 	apiLane := sha256.Sum256([]byte("ghcr.io/example/fugue-api"))
-	want := fmt.Sprintf(
-		"release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"api\"}]}\nrelease_components=[\"api\"]\nedge_client_count=0\nedge_client_matrix={\"include\":[]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n",
-		apiLane[:8],
-	)
+	want := fmt.Sprintf("release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"api\"}]}\nrelease_components=[\"api\"]\nedge_client_count=0\nedge_client_matrix={\"include\":[]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n", apiLane[:8])
 	testkit.Requiref(t, string(content) == want, "unexpected GitHub output:\n%s", content)
 }
 
 func TestEmitGitHubOutputRoutesDataDefinedEdgeClient(t *testing.T) {
 	content := emitGitHubOutputForComponent(t, "edge-client-gamma", "fugue-production-edge-client-gamma", "ghcr.io/example/fugue-edge")
 	edgeLane := sha256.Sum256([]byte("ghcr.io/example/fugue-edge"))
-	want := fmt.Sprintf(
-		"release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"edge-client-gamma\"}]}\nrelease_components=[\"edge-client-gamma\"]\nedge_client_count=1\nedge_client_matrix={\"include\":[{\"component\":\"edge-client-gamma\",\"concurrency\":\"fugue-production-edge-client-gamma\"}]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n",
-		edgeLane[:8],
-	)
+	want := fmt.Sprintf("release_count=1\nrelease_matrix={\"include\":[{\"build_lane\":\"%x\",\"component\":\"edge-client-gamma\"}]}\nrelease_components=[\"edge-client-gamma\"]\nedge_client_count=1\nedge_client_matrix={\"include\":[{\"component\":\"edge-client-gamma\",\"concurrency\":\"fugue-production-edge-client-gamma\"}]}\nedge_control_count=0\nedge_control_matrix={\"include\":[]}\nedge_worker_count=0\nedge_worker_matrix={\"include\":[]}\n", edgeLane[:8])
 	testkit.Requiref(t, string(content) == want, "unexpected Edge client GitHub output:\n%s", content)
 }
 

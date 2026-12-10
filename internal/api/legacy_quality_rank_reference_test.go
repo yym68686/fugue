@@ -111,23 +111,7 @@ func (s *Server) buildEdgeQualityRankResponseFromRollups(query edgeQualityRankQu
 	for index := range candidates {
 		candidates[index].Rank = index + 1
 	}
-	return model.EdgeQualityRankResponse{
-		Hostname:         query.Hostname,
-		TrafficClass:     selectedFilter.TrafficClass,
-		RequestSizeClass: selectedFilter.RequestSizeClass,
-		Method:           selectedFilter.Method,
-		PathPrefixBucket: selectedFilter.PathPrefixBucket,
-		RequestedScope:   query.RequestedScope.key(),
-		SelectedScope:    selectedScope.key(),
-		FallbackLevel:    fallbackLevel,
-		FallbackReason:   fallbackReason,
-		Window:           query.Window,
-		Since:            query.Since,
-		GeneratedAt:      query.GeneratedAt,
-		Candidates:       candidates,
-		HardGated:        hardGated,
-		ShadowComparison: edgeQualityShadowComparison(policy, candidates),
-	}
+	return model.EdgeQualityRankResponse{Hostname: query.Hostname, TrafficClass: selectedFilter.TrafficClass, RequestSizeClass: selectedFilter.RequestSizeClass, Method: selectedFilter.Method, PathPrefixBucket: selectedFilter.PathPrefixBucket, RequestedScope: query.RequestedScope.key(), SelectedScope: selectedScope.key(), FallbackLevel: fallbackLevel, FallbackReason: fallbackReason, Window: query.Window, Since: query.Since, GeneratedAt: query.GeneratedAt, Candidates: candidates, HardGated: hardGated, ShadowComparison: edgeQualityShadowComparison(policy, candidates)}
 }
 
 func edgeQualityShadowComparison(policy model.EdgeRoutePolicy, candidates []model.EdgeQualityRankCandidate) *model.EdgeQualityShadowComparison {

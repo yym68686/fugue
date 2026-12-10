@@ -69,9 +69,7 @@ func TestHistoricalPublishedOrderFallbackPreservesOldClockOnlyFromVerifiedBaseli
 			if verified {
 				want = "edge-b"
 			}
-			if rule.PhysicalOrder == nil || rule.PhysicalOrder.OrderedEdgeIDs[0] != want || (rule.PhysicalOrder.QualityObservedAt != nil) != verified {
-				t.Fatal("old verified order expired or unauthenticated timestamp bypassed retention", verified, rule.PhysicalOrder)
-			}
+			testkit.Require(t, !(rule.PhysicalOrder == nil || rule.PhysicalOrder.OrderedEdgeIDs[0] != want || (rule.PhysicalOrder.QualityObservedAt != nil) != verified), "old verified order expired or unauthenticated timestamp bypassed retention", verified, rule.PhysicalOrder)
 			testkit.Require(t, !(verified && !rule.PhysicalOrder.QualityObservedAt.Equal(at)), "fallback renewed old timestamp")
 		}
 	}

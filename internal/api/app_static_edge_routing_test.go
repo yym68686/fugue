@@ -21,9 +21,7 @@ func TestAppStaticDNSRequiresAdminRegistrationAndCAS(t *testing.T) {
 		t.Fatal("non-admin changed platform DNS", response.Code, response.Body.String())
 	}
 	response := performJSONRequest(t, server, http.MethodPut, path, adminKey, body)
-	if response.Code != 200 {
-		t.Fatal(response.Code, response.Body.String())
-	}
+	testkit.Require(t, response.Code == 200, response.Code, response.Body.String())
 	if response := performJSONRequest(t, server, http.MethodPut, path, adminKey, body); response.Code != 409 {
 		t.Fatal("stale CAS accepted", response.Code)
 	}
@@ -31,9 +29,7 @@ func TestAppStaticDNSRequiresAdminRegistrationAndCAS(t *testing.T) {
 	testkit.Require(t, !(err != nil || updated.Route.DNSRouting == nil), "routing not persisted", err)
 	testkit.Require(t, !(updated.ProjectID != app.ProjectID || updated.Spec.Image != app.Spec.Image), "DNS write changed application")
 	response = performJSONRequest(t, server, http.MethodPut, path, adminKey, map[string]any{"expected_revision": model.AppRouteRevision(updated.Route)})
-	if response.Code != 200 {
-		t.Fatal("restore failed", response.Code, response.Body.String())
-	}
+	testkit.Require(t, response.Code == 200, "restore failed", response.Code, response.Body.String())
 	updated, _ = s.GetApp(app.ID)
 	testkit.Require(t, updated.Route.DNSRouting == nil, "restore retained static authority")
 	routing.Candidates[0].RegistrationID = "foreign-registration"

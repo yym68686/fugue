@@ -182,17 +182,9 @@ func TestOutputCompatibilityCopySensitiveTextStaysPlainAndRawWhereExpected(t *te
 		wantStdout []string
 	}{
 		{name: "env ls", args: []string{"--base-url", server.URL, "--token", "token", "app", "env", "ls", "demo"}, wantStdout: []string{"SERVICE_KEY", "svc-secret"}},
-		{
-			name:       "env export",
-			args:       []string{"--base-url", server.URL, "--token", "token", "app", "env", "export", "demo"},
-			wantStdout: []string{"APP_PUBLIC_URL=https://demo.example.com", `GREETING="hello world"`, "SERVICE_KEY=svc-secret"},
-		},
+		{name: "env export", args: []string{"--base-url", server.URL, "--token", "token", "app", "env", "export", "demo"}, wantStdout: []string{"APP_PUBLIC_URL=https://demo.example.com", `GREETING="hello world"`, "SERVICE_KEY=svc-secret"}},
 		{name: "app db query", args: []string{"--base-url", server.URL, "--token", "token", "app", "db", "query", "demo", "--sql", "select status"}, wantStdout: []string{"database=demo", "status", "ok"}},
-		{
-			name:       "api request",
-			args:       []string{"--base-url", server.URL, "--token", "token", "api", "request", "GET", "/v1/raw"},
-			wantStdout: []string{"status=200 OK", `{"ok":true}`},
-		},
+		{name: "api request", args: []string{"--base-url", server.URL, "--token", "token", "api", "request", "GET", "/v1/raw"}, wantStdout: []string{"status=200 OK", `{"ok":true}`}},
 	}
 	for _, tc := range cases {
 		tc := tc

@@ -60,48 +60,16 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 	receiptJSON := `{"receipt_id":"receipt_public_123","event":"backup.upload.failed","error":"X-Auth-Token: ` + receiptHeaderSecret + `","headers":{"X-API-Key":"` + xAPIKeySecret + `"},"credentials":{"username":"backup-user","password":"` + receiptPassword + `"},"token_id":"token_record_123","token_prefix":"tok_public","api_key_id":"api_key_record_123","access_key_id":"access_key_record_123","credential_id":"credential_record_123","callback_url":"https://status.example/receipts/receipt_public_123"}`
 	status := appBackupStatusResponse{
 		App: model.App{
-			ID:        "app_public_123",
-			TenantID:  "tenant_public_123",
-			ProjectID: "project_public_123",
-			Name:      "demo",
-			Source:    &model.AppSource{Type: "git", RepoURL: "https://git-user:" + urlPasswordSecret + "@git.example/repo.git?access_token=" + queryTokenSecret, CommitSHA: "commit_public_123"},
-			Spec: model.AppSpec{
-				Replicas:          1,
-				RuntimeID:         "runtime_public_123",
-				Env:               map[string]string{"API_KEY": xAPIKeySecret},
-				Workspace:         &model.AppWorkspaceSpec{MountPath: "/workspace", ResetToken: workspaceResetSecret},
-				PersistentStorage: &model.AppPersistentStorageSpec{StorageSize: "10Gi", ResetToken: storageResetSecret},
-			},
-			Status: model.AppStatus{
-				Phase:               "deployed",
-				LastMessage:         "event=backup.failed Authorization: Basic " + basicSecret,
-				LastFailedOperation: &model.AppOperationFailure{ID: "op_public_123", Type: "backup", ErrorMessage: "connect postgresql://backup-user:" + urlPasswordSecret + "@db.example/app", ResultMessage: "AWS_SECRET_ACCESS_KEY=" + awsSecret},
-				SourceSync: &model.AppSourceSyncStatus{
-					Provider:         "github",
-					LastErrorCode:    "webhook_failed",
-					LastErrorMessage: `{"event":"sync.failed","authorization":"Bearer ` + bearerSecret + `","client_secret":"` + clientSecret + `"}`,
-				},
-			},
-			StoredStatus: &model.AppStatus{Phase: "deployed", LastMessage: "X-API-Key: " + xAPIKeySecret},
-			ObservedStatus: &model.AppObservedStatus{
-				Phase:               "ready",
-				RuntimeID:           "runtime_public_123",
-				EvidenceSource:      "controller",
-				EvidenceSources:     []string{"receipt=" + receiptJSON},
-				Reason:              "deployment_ready",
-				Message:             "Proxy-Authorization: Bearer " + bearerSecret,
-				InvariantViolations: []string{"Password=" + passwordSecret},
-			},
-			BackingServices: []model.BackingService{{
-				ID:            "service_public_123",
-				TenantID:      "tenant_public_123",
-				ProjectID:     "project_public_123",
-				Name:          "postgres",
-				Type:          "postgres",
-				Provisioner:   "cnpg",
-				Status:        "ready",
-				RuntimeStatus: &model.BackingServiceRuntimeStatus{Phase: "ready", Message: "Set-Cookie: session=" + cookieSecret + "; HttpOnly"},
-			}},
+			ID:              "app_public_123",
+			TenantID:        "tenant_public_123",
+			ProjectID:       "project_public_123",
+			Name:            "demo",
+			Source:          &model.AppSource{Type: "git", RepoURL: "https://git-user:" + urlPasswordSecret + "@git.example/repo.git?access_token=" + queryTokenSecret, CommitSHA: "commit_public_123"},
+			Spec:            model.AppSpec{Replicas: 1, RuntimeID: "runtime_public_123", Env: map[string]string{"API_KEY": xAPIKeySecret}, Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace", ResetToken: workspaceResetSecret}, PersistentStorage: &model.AppPersistentStorageSpec{StorageSize: "10Gi", ResetToken: storageResetSecret}},
+			Status:          model.AppStatus{Phase: "deployed", LastMessage: "event=backup.failed Authorization: Basic " + basicSecret, LastFailedOperation: &model.AppOperationFailure{ID: "op_public_123", Type: "backup", ErrorMessage: "connect postgresql://backup-user:" + urlPasswordSecret + "@db.example/app", ResultMessage: "AWS_SECRET_ACCESS_KEY=" + awsSecret}, SourceSync: &model.AppSourceSyncStatus{Provider: "github", LastErrorCode: "webhook_failed", LastErrorMessage: `{"event":"sync.failed","authorization":"Bearer ` + bearerSecret + `","client_secret":"` + clientSecret + `"}`}},
+			StoredStatus:    &model.AppStatus{Phase: "deployed", LastMessage: "X-API-Key: " + xAPIKeySecret},
+			ObservedStatus:  &model.AppObservedStatus{Phase: "ready", RuntimeID: "runtime_public_123", EvidenceSource: "controller", EvidenceSources: []string{"receipt=" + receiptJSON}, Reason: "deployment_ready", Message: "Proxy-Authorization: Bearer " + bearerSecret, InvariantViolations: []string{"Password=" + passwordSecret}},
+			BackingServices: []model.BackingService{{ID: "service_public_123", TenantID: "tenant_public_123", ProjectID: "project_public_123", Name: "postgres", Type: "postgres", Provisioner: "cnpg", Status: "ready", RuntimeStatus: &model.BackingServiceRuntimeStatus{Phase: "ready", Message: "Set-Cookie: session=" + cookieSecret + "; HttpOnly"}}},
 		},
 		Policies: []model.BackupPolicy{{ID: "policy_public_123", BackendID: "backend_public_123", Name: "hourly", DisabledReason: "X-Auth-Token: " + xAuthTokenSecret}},
 		Artifacts: []model.BackupArtifact{{
@@ -111,17 +79,7 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 			ObjectKey:         "apps/app_public_123/database.dump",
 			ManifestObjectKey: "apps/app_public_123/manifest.json",
 			SHA256:            "sha256_public_123",
-			Manifest: model.BackupManifest{
-				Metadata: map[string]string{
-					"receipt":       receiptJSON,
-					"receipt_id":    "receipt_public_123",
-					"token_id":      "token_record_123",
-					"api_key_id":    "api_key_record_123",
-					"credential_id": "credential_record_123",
-					"callback_url":  "https://status.example/receipts/receipt_public_123",
-				},
-				Invariants: map[string]string{"upload_event": "Authorization: Bearer " + bearerSecret},
-			},
+			Manifest:          model.BackupManifest{Metadata: map[string]string{"receipt": receiptJSON, "receipt_id": "receipt_public_123", "token_id": "token_record_123", "api_key_id": "api_key_record_123", "credential_id": "credential_record_123", "callback_url": "https://status.example/receipts/receipt_public_123"}, Invariants: map[string]string{"upload_event": "Authorization: Bearer " + bearerSecret}},
 		}},
 		Posture: []model.BackupPosture{{PolicyID: "policy_public_123", Status: "error", Message: "DATABASE_URL=postgresql://backup-user:" + urlPasswordSecret + "@db.example/app"}},
 	}
@@ -142,43 +100,11 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 		t.Fatalf("run app backup status: %v stderr=%s", err, stderr.String())
 	}
 	output := stdout.String()
-	for _, leaked := range []string{
-		basicSecret,
-		bearerSecret,
-		xAPIKeySecret,
-		xAuthTokenSecret,
-		urlPasswordSecret,
-		queryTokenSecret,
-		passwordSecret,
-		awsSecret,
-		clientSecret,
-		cookieSecret,
-		receiptPassword,
-		receiptHeaderSecret,
-		workspaceResetSecret,
-		storageResetSecret,
-	} {
+	for _, leaked := range []string{basicSecret, bearerSecret, xAPIKeySecret, xAuthTokenSecret, urlPasswordSecret, queryTokenSecret, passwordSecret, awsSecret, clientSecret, cookieSecret, receiptPassword, receiptHeaderSecret, workspaceResetSecret, storageResetSecret} {
 		testkit.Requiref(t, !strings.Contains(output, leaked), "default backup status JSON leaked %q: %s", leaked, output)
 	}
 	testkit.Requiref(t, strings.Count(output, redactedSecretValue) >= 10, "expected explicit redaction markers across structured and diagnostic fields: %s", output)
-	for _, preserved := range []string{
-		"app_public_123",
-		"runtime_public_123",
-		"op_public_123",
-		"policy_public_123",
-		"backend_public_123",
-		"artifact_public_123",
-		"run_public_123",
-		"apps/app_public_123/database.dump",
-		"sha256_public_123",
-		"receipt_public_123",
-		"token_record_123",
-		"tok_public",
-		"api_key_record_123",
-		"access_key_record_123",
-		"credential_record_123",
-		"https://status.example/receipts/receipt_public_123",
-	} {
+	for _, preserved := range []string{"app_public_123", "runtime_public_123", "op_public_123", "policy_public_123", "backend_public_123", "artifact_public_123", "run_public_123", "apps/app_public_123/database.dump", "sha256_public_123", "receipt_public_123", "token_record_123", "tok_public", "api_key_record_123", "access_key_record_123", "credential_record_123", "https://status.example/receipts/receipt_public_123"} {
 		testkit.Requiref(t, strings.Contains(output, preserved), "backup status redaction removed non-secret identifier %q: %s", preserved, output)
 	}
 }

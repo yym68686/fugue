@@ -34,8 +34,7 @@ func (f csiVolumeSourceFunc) ObserveNodeFileVolume(ctx context.Context, target T
 func TestStagedAndPublishedCSIRoot(t *testing.T) {
 	root, w, podParent := csiMetadataFixture(t)
 	rel, err := csiStagingParent(w)
-	testkit.Requiref(t, !(err != nil || !strings.HasPrefix(rel, "plugins/kubernetes.io/csi/volume.example/") ||
-		len(filepath.Base(rel)) != 64 || strings.Contains(rel, w.VolumeHandle)), "unexpected staging location: %q, %v", rel, err)
+	testkit.Requiref(t, !(err != nil || !strings.HasPrefix(rel, "plugins/kubernetes.io/csi/volume.example/") || len(filepath.Base(rel)) != 64 || strings.Contains(rel, w.VolumeHandle)), "unexpected staging location: %q, %v", rel, err)
 	for _, invalid := range []string{".", "..", "other/path"} {
 		bad := w
 		bad.CSIDriver = invalid
@@ -100,12 +99,7 @@ func testCSIResolverOnMountedFixture(t *testing.T, root, published string) {
 	t.Helper()
 	e, pod, claim, pv := nodeFileVolumeFixture()
 	runtime := containerStatusFunc(func(_ context.Context, req *cri.ContainerStatusRequest) (*cri.ContainerStatusResponse, error) {
-		return &cri.ContainerStatusResponse{Status: &cri.ContainerStatus{
-			Id: req.ContainerId, State: cri.ContainerState_CONTAINER_RUNNING,
-			Metadata: &cri.ContainerMetadata{Name: e.Target.ContainerName},
-			Labels:   map[string]string{"io.kubernetes.pod.uid": e.Target.PodUID, "io.kubernetes.pod.namespace": e.Target.Namespace, "io.kubernetes.pod.name": e.PodName},
-			Mounts:   []*cri.Mount{{ContainerPath: e.ContainerPath, HostPath: published}},
-		}}, nil
+		return &cri.ContainerStatusResponse{Status: &cri.ContainerStatus{Id: req.ContainerId, State: cri.ContainerState_CONTAINER_RUNNING, Metadata: &cri.ContainerMetadata{Name: e.Target.ContainerName}, Labels: map[string]string{"io.kubernetes.pod.uid": e.Target.PodUID, "io.kubernetes.pod.namespace": e.Target.Namespace, "io.kubernetes.pod.name": e.PodName}, Mounts: []*cri.Mount{{ContainerPath: e.ContainerPath, HostPath: published}}}}, nil
 	})
 	for _, tc := range []struct {
 		name   string
@@ -123,12 +117,8 @@ func testCSIResolverOnMountedFixture(t *testing.T, root, published string) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fresh := CSILiveVolume{Enrollment: e, Pod: pod.DeepCopy(), Claim: claim, Volume: pv,
-				Driver: &storagev1.CSIDriver{ObjectMeta: metav1.ObjectMeta{UID: "driver-uid", Name: e.CSIDriver}},
-				Attachment: &storagev1.VolumeAttachment{
-					ObjectMeta: metav1.ObjectMeta{UID: "attached-uid", Name: csiAttachmentName(VolumeAdmission{Target: e.Target, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle})},
-					Spec:       storagev1.VolumeAttachmentSpec{Attacher: e.CSIDriver, NodeName: e.Target.Node, Source: storagev1.VolumeAttachmentSource{PersistentVolumeName: &e.VolumeName}},
-					Status:     storagev1.VolumeAttachmentStatus{Attached: true},
-				}}
+				Driver:     &storagev1.CSIDriver{ObjectMeta: metav1.ObjectMeta{UID: "driver-uid", Name: e.CSIDriver}},
+				Attachment: &storagev1.VolumeAttachment{ObjectMeta: metav1.ObjectMeta{UID: "attached-uid", Name: csiAttachmentName(VolumeAdmission{Target: e.Target, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle})}, Spec: storagev1.VolumeAttachmentSpec{Attacher: e.CSIDriver, NodeName: e.Target.Node, Source: storagev1.VolumeAttachmentSource{PersistentVolumeName: &e.VolumeName}}, Status: storagev1.VolumeAttachmentStatus{Attached: true}}}
 			calls := 0
 			source := csiVolumeSourceFunc(func(ctx context.Context, target Target, mount string) (CSILiveVolume, error) {
 				calls++
@@ -147,8 +137,7 @@ func testCSIResolverOnMountedFixture(t *testing.T, root, published string) {
 				defer fd.Close()
 			}
 			testkit.Requiref(t, calls == 2, "expected proof before and after pinning, got %d observations: %v", calls, err)
-			testkit.Requiref(t, !(tc.change == nil && (fd == nil || err != nil) ||
-				tc.change != nil && (fd != nil || !errors.Is(err, ErrUnauthorized))), "unexpected mount result: %v, %v", fd, err)
+			testkit.Requiref(t, !(tc.change == nil && (fd == nil || err != nil) || tc.change != nil && (fd != nil || !errors.Is(err, ErrUnauthorized))), "unexpected mount result: %v, %v", fd, err)
 			if tc.change == nil {
 				testMountedReadService(t, resolver, fresh, published)
 			}

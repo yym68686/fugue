@@ -51,11 +51,7 @@ func TestCPUUsageDelta(t *testing.T) {
 
 func TestReadCgroupSnapshotIncludesMemoryBoundaries(t *testing.T) {
 	root := t.TempDir()
-	files := map[string]string{
-		"cpu.stat":       "usage_usec 10\nuser_usec 7\nsystem_usec 3\n",
-		"memory.current": "100\n", "memory.peak": "150\n", "memory.max": "1610612736\n", "memory.high": "max\n",
-		"memory.swap.current": "20\n", "memory.swap.max": "0\n", "pids.current": "4\n",
-	}
+	files := map[string]string{"cpu.stat": "usage_usec 10\nuser_usec 7\nsystem_usec 3\n", "memory.current": "100\n", "memory.peak": "150\n", "memory.max": "1610612736\n", "memory.high": "max\n", "memory.swap.current": "20\n", "memory.swap.max": "0\n", "pids.current": "4\n"}
 	for name, contents := range files {
 		testkit.NoErr(t, os.WriteFile(filepath.Join(root, name), []byte(contents), 0o600))
 	}
@@ -73,11 +69,7 @@ func TestParseLostSamples(t *testing.T) {
 }
 
 func TestParsePerfMachineReportPreservesEverySample(t *testing.T) {
-	raw := []byte(strings.Join([]string{
-		"# Samples: 4  of event 'cpu-clock'",
-		"75.00%" + perfFieldSeparator + "3" + perfFieldSeparator + "0.00%" + perfFieldSeparator + "75.00%" + perfFieldSeparator + "123" + perfFieldSeparator + "service" + perfFieldSeparator + "service" + perfFieldSeparator + "[.] runtime.execute" + perfFieldSeparator + "- -",
-		"25.00%" + perfFieldSeparator + "1" + perfFieldSeparator + "25.00%" + perfFieldSeparator + "0.00%" + perfFieldSeparator + "123" + perfFieldSeparator + "service" + perfFieldSeparator + "[unknown]" + perfFieldSeparator + "[k] 0xffffffff12345678" + perfFieldSeparator + "- -",
-	}, "\n"))
+	raw := []byte(strings.Join([]string{"# Samples: 4  of event 'cpu-clock'", "75.00%" + perfFieldSeparator + "3" + perfFieldSeparator + "0.00%" + perfFieldSeparator + "75.00%" + perfFieldSeparator + "123" + perfFieldSeparator + "service" + perfFieldSeparator + "service" + perfFieldSeparator + "[.] runtime.execute" + perfFieldSeparator + "- -", "25.00%" + perfFieldSeparator + "1" + perfFieldSeparator + "25.00%" + perfFieldSeparator + "0.00%" + perfFieldSeparator + "123" + perfFieldSeparator + "service" + perfFieldSeparator + "[unknown]" + perfFieldSeparator + "[k] 0xffffffff12345678" + perfFieldSeparator + "- -"}, "\n"))
 	entries, expected := testkit.Must2(parsePerfMachineReport(raw))(t)
 	testkit.Requiref(t, !(expected != 4 || len(entries) != 2), "unexpected parsed report expected=%d entries=%+v", expected, entries)
 	functions, samples, users, kernel, other, resolvedUsers, resolvedKernel := summarizePerfEntries(entries, nil)

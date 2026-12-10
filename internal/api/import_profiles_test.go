@@ -38,17 +38,7 @@ func TestNormalizeGenericPostgresSpecKeepsCNPGImage(t *testing.T) {
 
 func TestNormalizeGenericPostgresSpecKeepsManagedPostgresOverrides(t *testing.T) {
 	resources := &model.ResourceSpec{CPUMilliCores: 300, MemoryMebibytes: 768}
-	spec := testkit.Must(normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{
-		RuntimeID:                        "runtime_primary",
-		FailoverTargetRuntimeID:          "runtime_failover",
-		PrimaryNodeName:                  "node-a",
-		PrimaryPlacementPendingRebalance: true,
-		StorageSize:                      "5Gi",
-		StorageClassName:                 "fast-rwo",
-		Instances:                        2,
-		SynchronousReplicas:              1,
-		Resources:                        resources,
-	}))(t)
+	spec := testkit.Must(normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{RuntimeID: "runtime_primary", FailoverTargetRuntimeID: "runtime_failover", PrimaryNodeName: "node-a", PrimaryPlacementPendingRebalance: true, StorageSize: "5Gi", StorageClassName: "fast-rwo", Instances: 2, SynchronousReplicas: 1, Resources: resources}))(t)
 	testkit.Requiref(t, spec.RuntimeID == "runtime_primary", "expected runtime override to be preserved, got %q", spec.RuntimeID)
 	testkit.Requiref(t, spec.FailoverTargetRuntimeID == "runtime_failover", "expected failover runtime override to be preserved, got %q", spec.FailoverTargetRuntimeID)
 	testkit.Requiref(t, spec.PrimaryNodeName == "node-a", "expected primary node override to be preserved, got %q", spec.PrimaryNodeName)
@@ -57,9 +47,7 @@ func TestNormalizeGenericPostgresSpecKeepsManagedPostgresOverrides(t *testing.T)
 	testkit.Requiref(t, spec.StorageClassName == "fast-rwo", "expected storage class override fast-rwo, got %q", spec.StorageClassName)
 	testkit.Requiref(t, spec.Instances == 2, "expected instances override 2, got %d", spec.Instances)
 	testkit.Requiref(t, spec.SynchronousReplicas == 1, "expected synchronous replicas override 1, got %d", spec.SynchronousReplicas)
-	if spec.Resources == nil || spec.Resources.CPUMilliCores != 300 || spec.Resources.MemoryMebibytes != 768 {
-		t.Fatalf("expected resource override to be preserved, got %+v", spec.Resources)
-	}
+	testkit.Requiref(t, !(spec.Resources == nil || spec.Resources.CPUMilliCores != 300 || spec.Resources.MemoryMebibytes != 768), "expected resource override to be preserved, got %+v", spec.Resources)
 	testkit.Require(t, spec.Resources != resources, "expected resources override to be cloned")
 }
 

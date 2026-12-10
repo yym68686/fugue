@@ -8,8 +8,7 @@ import (
 
 func TestNetworkNodeCapacityRequiresOriginalTimesAndDenominators(t *testing.T) {
 	now := time.Now().UTC()
-	capacity := EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-a", ObservedAt: now, ValidUntil: now.Add(2 * time.Minute),
-		CPUObservedAt: now.Add(time.Second), MemoryObservedAt: now, CPUAllocatableMilliCores: 1000, MemoryAllocatableBytes: 1 << 30, Pressure: []string{}}
+	capacity := EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-a", ObservedAt: now, ValidUntil: now.Add(2 * time.Minute), CPUObservedAt: now.Add(time.Second), MemoryObservedAt: now, CPUAllocatableMilliCores: 1000, MemoryAllocatableBytes: 1 << 30, Pressure: []string{}}
 	testkit.NoErr(t, ValidateEdgeNetworkNodeCapacity(&capacity), "observed zero rejected")
 	for _, edit := range []func(*EdgeNetworkNodeCapacity){
 		func(value *EdgeNetworkNodeCapacity) { value.Source = "legacy_active_requests" },

@@ -59,11 +59,7 @@ func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
 			name := "release-workload"
 			key := kubeNamespacedKey(ns, name)
 			var deployment kubeDeploymentRuntimeEvidence
-			testkit.NoErr(t, decodeKubeObject(map[string]any{
-				"metadata": map[string]any{"name": name, "namespace": ns, "generation": 2},
-				"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": app.Spec.Image}}}}},
-				"status":   map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2},
-			}, &deployment))
+			testkit.NoErr(t, decodeKubeObject(map[string]any{"metadata": map[string]any{"name": name, "namespace": ns, "generation": 2}, "spec": map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": app.Spec.Image}}}}}, "status": map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2}}, &deployment))
 			snapshot := managedAppKubeSnapshot{namespaces: map[string]struct{}{ns: {}}, deployments: map[string]kubeDeploymentRuntimeEvidence{key: deployment}, services: map[string]struct{}{key: {}}, endpointSlicesAvailable: true, endpointSlices: map[string]kubeEndpointRuntimeEvidence{key: {Present: true, ReadyAddresses: 1}}}
 			release := model.AppRelease{ID: "release-a", AppID: app.ID, TenantID: app.TenantID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, ServiceName: name, DeploymentName: name}
 			frozen := &managedAppStoreSnapshot{policies: map[string]model.AppTrafficPolicy{app.ID: {Mode: model.AppTrafficModeSingle, StableWeight: 100, StableReleaseID: release.ID}}, releases: map[string]model.AppRelease{release.ID: release}}

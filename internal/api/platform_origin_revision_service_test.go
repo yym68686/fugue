@@ -15,20 +15,13 @@ import (
 )
 
 func TestRevisionOriginRequiresExactSliceOwnerEndpointAndPort(t *testing.T) {
-	svc := corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: "revision", Namespace: "fixture", UID: "vip-service"},
-		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "http", Protocol: corev1.ProtocolTCP, Port: 8080, TargetPort: intstr.FromInt(9000)}}},
-	}
+	svc := corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "revision", Namespace: "fixture", UID: "vip-service"}, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "http", Protocol: corev1.ProtocolTCP, Port: 8080, TargetPort: intstr.FromInt(9000)}}}}
 	proof := releaseproof.Readiness{EndpointPods: []releaseproof.EndpointPodIdentity{{PodName: "example-pod", PodUID: "verified-pod", Addresses: []string{"192.0.2.8"}}}}
 	exact := discoveryv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "fixture",
-			Labels:          map[string]string{discoveryv1.LabelServiceName: "revision", discoveryv1.LabelManagedBy: "endpointslice-controller.k8s.io"},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: "revision", UID: "vip-service", Controller: ptr.To(true)}},
-		},
+		ObjectMeta:  metav1.ObjectMeta{Namespace: "fixture", Labels: map[string]string{discoveryv1.LabelServiceName: "revision", discoveryv1.LabelManagedBy: "endpointslice-controller.k8s.io"}, OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: "revision", UID: "vip-service", Controller: ptr.To(true)}}},
 		AddressType: discoveryv1.AddressTypeIPv4,
 		Ports:       []discoveryv1.EndpointPort{{Name: ptr.To("http"), Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To[int32](9000)}},
-		Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"192.0.2.8"}, Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)},
-			TargetRef: &corev1.ObjectReference{APIVersion: "v1", Namespace: "fixture", Kind: "Pod", Name: "example-pod", UID: "verified-pod"}}},
+		Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{"192.0.2.8"}, Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)}, TargetRef: &corev1.ObjectReference{APIVersion: "v1", Namespace: "fixture", Kind: "Pod", Name: "example-pod", UID: "verified-pod"}}},
 	}
 	vip := netip.MustParseAddr("192.0.2.99")
 	testkit.Require(t, revisionOriginEndpointsReady(svc, proof, []discoveryv1.EndpointSlice{exact}, vip), "expected verified cohort to be usable")

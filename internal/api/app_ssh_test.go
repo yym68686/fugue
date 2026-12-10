@@ -40,9 +40,7 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 	testkit.Requiref(t, !(enableResp.SSH.User != model.DefaultAppSSHUser || enableResp.Endpoint.User != model.DefaultAppSSHUser), "expected default SSH user %q, got status=%q endpoint=%q", model.DefaultAppSSHUser, enableResp.SSH.User, enableResp.Endpoint.User)
 	testkit.Requiref(t, enableResp.Operation.ID != "", "expected deploy operation after enabling SSH, got %+v", enableResp.Operation)
 	storedApp := testkit.Must(s.GetApp(app.ID))(t)
-	if storedApp.Spec.SSH == nil || len(storedApp.Spec.SSH.AuthorizedKeys) != 1 {
-		t.Fatalf("expected app spec to include resolved SSH keys, got %+v", storedApp.Spec.SSH)
-	}
+	testkit.Requiref(t, !(storedApp.Spec.SSH == nil || len(storedApp.Spec.SSH.AuthorizedKeys) != 1), "expected app spec to include resolved SSH keys, got %+v", storedApp.Spec.SSH)
 	diagnose := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/ssh/diagnose", apiKey, nil, http.StatusOK)
 	var diagnoseResp struct {
 		Checks []appSSHDiagnosisCheck `json:"checks"`

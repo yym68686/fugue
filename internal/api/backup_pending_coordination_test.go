@@ -43,10 +43,7 @@ func newPendingLonghornBackup(t *testing.T, trigger string) (*store.Store, model
 	fixture := newBackupAuthorizationFixture(t)
 	app := fixture.victimApp
 	target := model.BackupTarget{Type: model.BackupTargetAppDatabase, Engine: model.BackupEngineLonghornSnapshot, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID}
-	policy := testkit.Must(fixture.stateStore.UpsertBackupPolicy(model.BackupPolicy{
-		Name: "snapshot-policy", TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID,
-		Target: target, BackendID: fixture.victimBackend.ID, Enabled: true, Schedule: "0 3 * * *",
-	}))(t)
+	policy := testkit.Must(fixture.stateStore.UpsertBackupPolicy(model.BackupPolicy{Name: "snapshot-policy", TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, Target: target, BackendID: fixture.victimBackend.ID, Enabled: true, Schedule: "0 3 * * *"}))(t)
 	due := time.Now().UTC().Add(-time.Minute)
 	policy.NextRunAt = &due
 	testkit.NoErr(t, testkit.Err(fixture.stateStore.UpsertBackupPolicy(policy)))
@@ -143,11 +140,7 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 	fixture := newBackupAuthorizationFixture(t)
 	stateStore := fixture.stateStore
 	app := fixture.victimApp
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		Target:   model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID},
-		TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID,
-		BackendID: fixture.victimBackend.ID, Trigger: model.BackupRunTriggerManual,
-	}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID}, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, BackendID: fixture.victimBackend.ID, Trigger: model.BackupRunTriggerManual}))(t)
 	old := time.Now().UTC().Add(-24 * time.Hour)
 	testkit.NoErr(t, testkit.Err(stateStore.UpdateBackupRun(run.ID, store.BackupRunUpdate{HeartbeatAt: timePtrPtr(&old)})))
 	first := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
@@ -187,6 +180,5 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 	close(release)
 	released = true
 	final := <-observed
-	testkit.Requiref(t, !(final.Status != model.BackupRunStatusSucceeded || final.Attempt != run.Attempt ||
-		final.RetryCount != 0 || calls.Load() != 1), "expected one terminal outcome for the original intent: calls=%d run=%+v", calls.Load(), final)
+	testkit.Requiref(t, !(final.Status != model.BackupRunStatusSucceeded || final.Attempt != run.Attempt || final.RetryCount != 0 || calls.Load() != 1), "expected one terminal outcome for the original intent: calls=%d run=%+v", calls.Load(), final)
 }

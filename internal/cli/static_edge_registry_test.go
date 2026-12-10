@@ -25,10 +25,7 @@ func TestStaticEdgeRegistryObservationRequiresReadyManager(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)
 		}
-		_ = json.NewEncoder(w).Encode(sc.Response{
-			Schema: sc.RPCSchema, RequestID: request.RequestID, EdgeID: cfg.EdgeID, OK: true, Status: 200,
-			Result: &sc.Observed{EdgeID: cfg.EdgeID, Ready: ready, RuntimeMatches: ready, RuntimeDigest: "sha256:" + strings.Repeat("a", 64)},
-		})
+		_ = json.NewEncoder(w).Encode(sc.Response{Schema: sc.RPCSchema, RequestID: request.RequestID, EdgeID: cfg.EdgeID, OK: true, Status: 200, Result: &sc.Observed{EdgeID: cfg.EdgeID, Ready: ready, RuntimeMatches: ready, RuntimeDigest: "sha256:" + strings.Repeat("a", 64)}})
 	}))
 	server.TLS = credentials.Config()
 	server.StartTLS()

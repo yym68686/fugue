@@ -89,12 +89,7 @@ func TestRunAppRequestWrapsErrorWithDiagnosis(t *testing.T) {
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "request", "demo", "/admin/requests"}, &stdout, &stderr)
 	testkit.Require(t, err != nil, "expected app request to fail")
 	text := err.Error()
-	for _, want := range []string{
-		"connection refused",
-		"app diagnosis: replacement pod is unschedulable because the PVC has a node-affinity conflict",
-		"hint: Inspect pod history with fugue app logs pods demo.",
-		"evidence: scheduling: 0/4 nodes are available: 1 node(s) had volume node affinity conflict.",
-	} {
+	for _, want := range []string{"connection refused", "app diagnosis: replacement pod is unschedulable because the PVC has a node-affinity conflict", "hint: Inspect pod history with fugue app logs pods demo.", "evidence: scheduling: 0/4 nodes are available: 1 node(s) had volume node affinity conflict."} {
 		testkit.Requiref(t, strings.Contains(text, want), "expected wrapped app request error to contain %q, got %q", want, text)
 	}
 }
@@ -169,23 +164,7 @@ func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "node", "inspect", "gcp1"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		"node=gcp1",
-		"summary=node shows disk pressure evidence and missing fresh metrics",
-		"janitor_pod=fugue-fugue-node-janitor-abc12",
-		"/var/lib",
-		"/var/lib/containerd",
-		"eviction manager: attempting to reclaim ephemeral-storage",
-		"metrics",
-		"status=missing",
-		"metrics-server scrape missing for node gcp1",
-		"control_plane_incident",
-		"primary_failure_signal=leader_election_lost_after_apiserver_or_etcd_timeouts",
-		"etcd_slow_or_timeout=3",
-		"next_check=Inspect k3s-journal-key-events.log for the first timeout before leader election was lost.",
-		"events",
-		"DiskPressure",
-	} {
+	for _, want := range []string{"node=gcp1", "summary=node shows disk pressure evidence and missing fresh metrics", "janitor_pod=fugue-fugue-node-janitor-abc12", "/var/lib", "/var/lib/containerd", "eviction manager: attempting to reclaim ephemeral-storage", "metrics", "status=missing", "metrics-server scrape missing for node gcp1", "control_plane_incident", "primary_failure_signal=leader_election_lost_after_apiserver_or_etcd_timeouts", "etcd_slow_or_timeout=3", "next_check=Inspect k3s-journal-key-events.log for the first timeout before leader election was lost.", "events", "DiskPressure"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected node inspect output to contain %q, got %q", want, out)
 	}
 }
@@ -195,9 +174,7 @@ func TestRunAdminClusterNodeCommandsRequestOnlyTheirScope(t *testing.T) {
 	for _, scope := range []string{"disk", "journal", "metrics"} {
 		t.Run(scope, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodGet || r.URL.Path != "/v1/cluster/nodes/fixture/diagnosis" || r.URL.Query().Get("scope") != scope {
-					t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/cluster/nodes/fixture/diagnosis" || r.URL.Query().Get("scope") != scope), "unexpected request: %s %s", r.Method, r.URL.String())
 				_, _ = w.Write([]byte(`{"diagnosis":{}}`))
 			}))
 			defer server.Close()

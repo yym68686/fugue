@@ -40,9 +40,7 @@ func TestPublicFrontObservationExactSocketOnly(t *testing.T) {
 		return tcpdiag.Snapshot{Available: true, RTTUsec: 185000, MinRTTUsec: 180000, RTTVarUsec: 4500, SegsOut: 100, TotalRetrans: 3}
 	})
 	var result frontnetwork.Response
-	if writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &result) != nil || reads != 1 || result.Nonce != query.Nonce || result.Sample.RTTMS == nil || *result.Sample.RTTMS != 185 || result.Sample.Scope != "tcp_peer:203.0.113.0/24" {
-		t.Fatal(writer.Code, writer.Body.String(), reads)
-	}
+	testkit.Require(t, !(writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &result) != nil || reads != 1 || result.Nonce != query.Nonce || result.Sample.RTTMS == nil || *result.Sample.RTTMS != 185 || result.Sample.Scope != "tcp_peer:203.0.113.0/24"), writer.Code, writer.Body.String(), reads)
 	testkit.Require(t, !(strings.Contains(writer.Body.String(), "203.0.113.5") || strings.Contains(writer.Body.String(), "41000")), "raw peer endpoint leaked into retained evidence")
 }
 
@@ -80,9 +78,7 @@ func TestPublicFrontObservationRejectsAmbiguousOrUntrustedConnections(t *testing
 				t.Fatal("invalid identity reached TCP sampling")
 				return tcpdiag.Snapshot{}
 			})
-			if writer.Code == http.StatusOK {
-				t.Fatal(writer.Body.String())
-			}
+			testkit.Require(t, writer.Code != http.StatusOK, writer.Body.String())
 		})
 	}
 }
@@ -105,9 +101,7 @@ func TestPublicFrontObservationRateAndContentBounds(t *testing.T) {
 		if index == 1 {
 			want = http.StatusTooManyRequests
 		}
-		if writer.Code != want {
-			t.Fatal(writer.Code, writer.Body.String())
-		}
+		testkit.Require(t, writer.Code == want, writer.Code, writer.Body.String())
 	}
 	for _, payload := range []string{strings.Repeat("x", 2049), string(raw) + `{}`, `{"unexpected":true}`} {
 		writer := httptest.NewRecorder()

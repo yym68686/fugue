@@ -34,10 +34,7 @@ func placementPolicyReaderFixture(hosts, policyRules int) platformIntentProjecti
 	}
 	for i := 0; i < policyRules; i++ {
 		host := fmt.Sprintf("policy-%04d.example.test", i)
-		projection.Policy.DNSAnswerRules = append(projection.Policy.DNSAnswerRules, platformconfig.DNSAnswerRule{
-			NodeID: "dns-a", Hostname: host, Type: "A", SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder,
-			PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, TTLSeconds: 60,
-		})
+		projection.Policy.DNSAnswerRules = append(projection.Policy.DNSAnswerRules, platformconfig.DNSAnswerRule{NodeID: "dns-a", Hostname: host, Type: "A", SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, TTLSeconds: 60})
 	}
 	return projection
 }

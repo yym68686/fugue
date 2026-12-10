@@ -75,9 +75,7 @@ func TestRegistryMaintenanceArtifactSourcesAreOwnedByController(t *testing.T) {
 func TestActiveImportsRequiresAnExplicitConnection(t *testing.T) {
 	var output bytes.Buffer
 	err := writeActiveImports(context.Background(), " ", "count", &output)
-	if err == nil || output.Len() != 0 {
-		t.Fatalf("missing DB was reported as a successful count: %q, %v", output.String(), err)
-	}
+	testkit.Requiref(t, !(err == nil || output.Len() != 0), "missing DB was reported as a successful count: %q, %v", output.String(), err)
 }
 
 func TestActiveImportsPostgresReadOnlyProjection(t *testing.T) {
@@ -110,9 +108,7 @@ func TestActiveImportsPostgresReadOnlyProjection(t *testing.T) {
 	testkit.NoErr(t, writeActiveImports(ctx, scanDSN, "json", &output))
 	var operations []model.Operation
 	testkit.NoErr(t, json.NewDecoder(&output).Decode(&operations))
-	testkit.Requiref(t, !(len(operations) != 2 || operations[0].ID != "a" || operations[1].ID != "b" ||
-		operations[0].ConfigBaseSpec == nil || operations[0].ConfigBaseSpec.Image != "registry.example/demo:old" ||
-		operations[1].DesiredSource == nil || operations[1].DesiredSource.ImageRef != "registry.example/demo:legacy"), "unexpected operation wire output: %+v", operations)
+	testkit.Requiref(t, !(len(operations) != 2 || operations[0].ID != "a" || operations[1].ID != "b" || operations[0].ConfigBaseSpec == nil || operations[0].ConfigBaseSpec.Image != "registry.example/demo:old" || operations[1].DesiredSource == nil || operations[1].DesiredSource.ImageRef != "registry.example/demo:legacy"), "unexpected operation wire output: %+v", operations)
 	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, "UPDATE registryscan.fixture SET desired_source_json = '[]' WHERE id = 'a'")))
 	output.Reset()
 	if err := writeActiveImports(ctx, scanDSN, "count", &output); err != nil || output.String() != "2\n" {

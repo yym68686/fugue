@@ -51,18 +51,7 @@ func TestRunLogsQueryEmitsStructuredEntriesAndCorrelations(t *testing.T) {
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo", "--request-id", "req-123", "--since", "2026-04-19T23:00:00Z"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		`"schema_version": "fugue.logs-query.v1"`,
-		`"backend_status": "ok"`,
-		`"result_status": "ok"`,
-		`"request_id": "req-123"`,
-		`"method": "POST"`,
-		`"path": "/chat"`,
-		`"status": "200"`,
-		`"start_at": "2026-04-20T00:00:00Z"`,
-		`"first_body_at": "2026-04-20T00:00:01Z"`,
-		`"end_at": "2026-04-20T00:00:02Z"`,
-	} {
+	for _, want := range []string{`"schema_version": "fugue.logs-query.v1"`, `"backend_status": "ok"`, `"result_status": "ok"`, `"request_id": "req-123"`, `"method": "POST"`, `"path": "/chat"`, `"status": "200"`, `"start_at": "2026-04-20T00:00:00Z"`, `"first_body_at": "2026-04-20T00:00:01Z"`, `"end_at": "2026-04-20T00:00:02Z"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected logs query output to contain %q, got %q", want, out)
 	}
 }

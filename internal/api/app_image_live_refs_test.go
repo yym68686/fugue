@@ -44,22 +44,11 @@ func TestLiveManagedImageReferencesScansAllWorkloadKinds(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/apis/apps/v1/deployments":
-			_ = json.NewEncoder(w).Encode(appsv1.DeploymentList{Items: []appsv1.Deployment{{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "web"},
-				Spec:       appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: pullBase + "/fugue-apps/demo:current"}}}}},
-			}}})
+			_ = json.NewEncoder(w).Encode(appsv1.DeploymentList{Items: []appsv1.Deployment{{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "web"}, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: pullBase + "/fugue-apps/demo:current"}}}}}}}})
 		case "/apis/apps/v1/statefulsets":
-			_ = json.NewEncoder(w).Encode(appsv1.StatefulSetList{Items: []appsv1.StatefulSet{{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "worker"},
-				Spec:       appsv1.StatefulSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "migrate", Image: pullBase + "/fugue-apps/demo@" + digest}}}}},
-			}}})
+			_ = json.NewEncoder(w).Encode(appsv1.StatefulSetList{Items: []appsv1.StatefulSet{{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "worker"}, Spec: appsv1.StatefulSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "migrate", Image: pullBase + "/fugue-apps/demo@" + digest}}}}}}}})
 		case "/apis/apps/v1/daemonsets":
-			_ = json.NewEncoder(w).Encode(appsv1.DaemonSetList{Items: []appsv1.DaemonSet{{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "sidecar"},
-				Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "sidecar", Image: "example.invalid/sidecar:latest", Env: []corev1.EnvVar{{Name: "APP_IMAGE", Value: pushBase + "/fugue-apps/demo:env"}}}}},
-				}},
-			}}})
+			_ = json.NewEncoder(w).Encode(appsv1.DaemonSetList{Items: []appsv1.DaemonSet{{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "sidecar"}, Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "sidecar", Image: "example.invalid/sidecar:latest", Env: []corev1.EnvVar{{Name: "APP_IMAGE", Value: pushBase + "/fugue-apps/demo:env"}}}}}}}}}})
 		default:
 			http.NotFound(w, r)
 		}

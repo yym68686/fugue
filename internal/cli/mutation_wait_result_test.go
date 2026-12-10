@@ -16,13 +16,7 @@ func TestMutationWaitReturnsCompletedOperation(t *testing.T) {
 	previousPoll := deployWaitPollInterval
 	deployWaitPollInterval = time.Millisecond
 	defer func() { deployWaitPollInterval = previousPoll }()
-	for _, args := range [][]string{
-		{"app", "env", "set", "demo", "TEST_VALUE=value"},
-		{"app", "env", "unset", "demo", "TEST_VALUE"},
-		{"app", "storage", "set", "demo", "--mount", "/new-data", "--size", "2Gi"},
-		{"app", "storage", "disable", "demo"},
-		{"app", "storage", "reset", "demo"},
-	} {
+	for _, args := range [][]string{{"app", "env", "set", "demo", "TEST_VALUE=value"}, {"app", "env", "unset", "demo", "TEST_VALUE"}, {"app", "storage", "set", "demo", "--mount", "/new-data", "--size", "2Gi"}, {"app", "storage", "disable", "demo"}, {"app", "storage", "reset", "demo"}} {
 		t.Run(args[1]+"_"+args[2], func(t *testing.T) {
 			app := model.App{ID: "app_demo", Name: "demo", TenantID: "tenant_demo", ProjectID: "project_demo"}
 			app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Path: "/data"}}}

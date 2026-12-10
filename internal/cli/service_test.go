@@ -127,17 +127,7 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 	defer server.Close()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"service", "localize", "main-db",
-		"--to", "target-vps",
-		"--node", "ns101351",
-		"--storage-size", "5Gi",
-		"--storage-class", "fugue-postgres-rwo",
-		"--wait=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "service", "localize", "main-db", "--to", "target-vps", "--node", "ns101351", "--storage-size", "5Gi", "--storage-class", "fugue-postgres-rwo", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody["target_runtime_id"] != "runtime_b" || gotBody["target_node_name"] != "ns101351"), "expected localize target runtime/node, got %+v", gotBody)
 	testkit.Requiref(t, !(gotBody["storage_size"] != "5Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected localize storage target, got %+v", gotBody)
 	var response struct {

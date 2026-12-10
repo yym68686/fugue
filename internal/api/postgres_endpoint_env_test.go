@@ -14,11 +14,7 @@ import (
 )
 
 func TestQueryAppDatabaseUsesRestoredStableEndpoint(t *testing.T) {
-	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image: "example.invalid/api:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{ServiceName: "original-db", Database: "demo", User: "owner", Password: "fixture"},
-		Env:      map[string]string{"DATABASE_URL": "postgresql://owner:fixture@original-db-rw:5432/demo?application_name=a"},
-	})
+	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "example.invalid/api:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{ServiceName: "original-db", Database: "demo", User: "owner", Password: "fixture"}, Env: map[string]string{"DATABASE_URL": "postgresql://owner:fixture@original-db-rw:5432/demo?application_name=a"}})
 	stored, err := s.GetApp(app.ID)
 	testkit.Require(t, !(err != nil || len(stored.BackingServices) != 1), "managed backing service missing", err)
 	service := stored.BackingServices[0]

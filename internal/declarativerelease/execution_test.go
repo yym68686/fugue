@@ -201,14 +201,7 @@ func retryExecutionFixture(t *testing.T) (Plan, ArtifactReceipt, RenderedManifes
 
 func executionFixtureForPlan(t *testing.T, plan Plan) (Plan, ArtifactReceipt, RenderedManifests, Observation, Observation) {
 	t.Helper()
-	verification := RegistryVerification{
-		Image:          "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		IndexDigest:    "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		ConfigDigest:   "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-		OCIRevision:    testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
-		BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 100,
-	}
+	verification := RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", IndexDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ManifestDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", ConfigDigest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 100}
 	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", verification))(t)
 	base := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"ghcr.io/example/fugue-api:old","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered := testkit.Must(RenderManifests(plan, "api", receipt, bytesReader(base), bytesReader(base)))(t)
@@ -232,12 +225,7 @@ func stableObservation(uid, rv, image, revision string) Observation {
 		TemplateDigest: "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
 		HealthDigest:   "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		FieldManagers:  []string{"fugue-api-declarative"},
-		Resources: []ResourceObservation{{
-			Identity: ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"},
-			Present:  true, UID: uid, ResourceVersion: rv, Generation: 5,
-			ObjectDigest:  "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			FieldManagers: []string{"fugue-api-declarative"},
-		}},
+		Resources:      []ResourceObservation{{Identity: ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"}, Present: true, UID: uid, ResourceVersion: rv, Generation: 5, ObjectDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", FieldManagers: []string{"fugue-api-declarative"}}},
 	}
 }
 
@@ -262,9 +250,7 @@ func TestExecuteRetainsApplyFailureWhenNoProductionWriteOccurred(t *testing.T) {
 	fake.health = []Observation{lkg}
 	fake.healthErrors = []error{errors.New("forward health was not reached")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "forward-apply-rejected-before-commit" ||
-		result.FailureClass != "forward_apply" || result.FailureDetail != "stage edge Worker candidate: HTTP 409 (sequence_conflict)" ||
-		result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || fake.applies != 1), "no-write apply failure lost its cause: result=%+v applies=%d", result, fake.applies)
+	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "forward-apply-rejected-before-commit" || result.FailureClass != "forward_apply" || result.FailureDetail != "stage edge Worker candidate: HTTP 409 (sequence_conflict)" || result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || fake.applies != 1), "no-write apply failure lost its cause: result=%+v applies=%d", result, fake.applies)
 }
 
 func TestFailedEdgeGroupTransitionSkipsMixedIdentityHealthCheck(t *testing.T) {
@@ -303,14 +289,10 @@ func TestReconcileExecutionUsesCommittedAuthorityForEdgeGroup(t *testing.T) {
 		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1,
 		ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest,
 		SupersedesFailedConfigSHA: strings.Repeat("f", 40), Artifact: Artifact{Repository: "ghcr.io/example/fugue-edge"},
-		Workload: Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front", Container: "edge-front", FieldManager: "fugue-api-declarative", RolloutMode: "on-delete"},
-		ArtifactTargets: []ArtifactTarget{
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front", Container: "edge-front", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-a", Container: "edge", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-b", Container: "edge", ContainerType: "container"},
-		},
-		Transition: &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{GroupID: "edge-group-country-us", FrontName: "edge-front", WorkerAName: "edge-worker-a", WorkerBName: "edge-worker-b", WorkerContainer: "edge", ActivationStatePath: "/var/lib/fugue-edge-front/activation.json", CASBinary: "/usr/local/bin/fugue-edge-front-cas", ExpectedNodes: 1, SoakSeconds: 180}},
-		Health:     []HealthProbe{{Type: "daemonset", Name: "edge-front"}}, Concurrency: "fugue-production-edge-worker-us",
+		Workload:        Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front", Container: "edge-front", FieldManager: "fugue-api-declarative", RolloutMode: "on-delete"},
+		ArtifactTargets: []ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-front", Container: "edge-front", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-a", Container: "edge", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-b", Container: "edge", ContainerType: "container"}},
+		Transition:      &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{GroupID: "edge-group-country-us", FrontName: "edge-front", WorkerAName: "edge-worker-a", WorkerBName: "edge-worker-b", WorkerContainer: "edge", ActivationStatePath: "/var/lib/fugue-edge-front/activation.json", CASBinary: "/usr/local/bin/fugue-edge-front-cas", ExpectedNodes: 1, SoakSeconds: 180}},
+		Health:          []HealthProbe{{Type: "daemonset", Name: "edge-front"}}, Concurrency: "fugue-production-edge-worker-us",
 	}
 	plan := Plan{APIVersion: IntentAPIVersion, Kind: "ProductionReleasePlan", BaseSHA: testSHA1, HeadSHA: testSHA2, Releases: []PlanRelease{release}}
 	planRaw, _ := CanonicalJSON(plan)
@@ -325,10 +307,7 @@ func TestReconcileExecutionUsesCommittedAuthorityForEdgeGroup(t *testing.T) {
 	prewrite.Primary = final.Primary
 	prewrite.Resources[0].Identity = final.Primary
 	prewrite.Desired, prewrite.Updated, prewrite.Ready, prewrite.Available = 1, 1, 1, 1
-	prepared := ExecutionPlan{APIVersion: ExecutionPlanAPIVersion, Kind: ExecutionPlanKind, Component: release.ComponentID,
-		ConfigSHA: testSHA2, ReleasePlanDigest: plan.PlanDigest, IntentDigest: release.IntentDigest,
-		ArtifactDigest: "sha256:" + strings.Repeat("4", 64), Forward: forwardTarget, LKG: lkgTarget,
-		Prewrite: prewrite, PreparedAt: time.Unix(1, 0).UTC().Format(time.RFC3339Nano)}
+	prepared := ExecutionPlan{APIVersion: ExecutionPlanAPIVersion, Kind: ExecutionPlanKind, Component: release.ComponentID, ConfigSHA: testSHA2, ReleasePlanDigest: plan.PlanDigest, IntentDigest: release.IntentDigest, ArtifactDigest: "sha256:" + strings.Repeat("4", 64), Forward: forwardTarget, LKG: lkgTarget, Prewrite: prewrite, PreparedAt: time.Unix(1, 0).UTC().Format(time.RFC3339Nano)}
 	preparedRaw, _ := CanonicalJSON(prepared)
 	prepared.PlanDigest = digestOf(preparedRaw)
 	mustNoErr(t, prepared.Validate(plan, forwardManifest, lkgManifest))
@@ -341,21 +320,14 @@ func TestReconcileExecutionUsesCommittedAuthorityForEdgeGroup(t *testing.T) {
 	t.Run("inactive slot is still draining after other members progressed", func(t *testing.T) {
 		waiting := &fakeCluster{observations: []Observation{prewrite, final}, applyErrors: []error{ErrInactiveWorkerDraining}}
 		got := Execute(t.Context(), waiting, plan, prepared, forwardManifest, lkgManifest)
-		testkit.Requiref(t, !(got.Status != "recovery-required" || got.Reason != "inactive-worker-drain-pending" || got.Final.UID != final.UID ||
-			got.ForwardApplyCount != 1 || got.LKGApplyCount != 0 || waiting.applies != 1), "draining was mistaken for completion or rollback: %+v", got)
+		testkit.Requiref(t, !(got.Status != "recovery-required" || got.Reason != "inactive-worker-drain-pending" || got.Final.UID != final.UID || got.ForwardApplyCount != 1 || got.LKGApplyCount != 0 || waiting.applies != 1), "draining was mistaken for completion or rollback: %+v", got)
 	})
 }
 
 func TestControlledEdgeRecoveryBindsCASWithoutGenericManifestConvergence(t *testing.T) {
 	lkg := stableObservation("1", "10", "ghcr.io/example/fugue-api@"+testDigest, testSHA1)
 	degraded := casOnlyObservation(lkg)
-	release := PlanRelease{
-		ExpectedPreviousPresent:   true,
-		ExpectedPreviousConfigSHA: testSHA1,
-		SupersedesFailedConfigSHA: strings.Repeat("f", 40),
-		Artifact:                  Artifact{Repository: "ghcr.io/example/fugue-api"},
-		Transition:                &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{}},
-	}
+	release := PlanRelease{ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, SupersedesFailedConfigSHA: strings.Repeat("f", 40), Artifact: Artifact{Repository: "ghcr.io/example/fugue-api"}, Transition: &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{}}}
 	fake := &fakeCluster{cas: []Observation{degraded, degraded}}
 	prepared, err := prepareControlledEdgeRecoveryPredecessor(context.Background(), fake, release, TargetIdentity{Present: true, ImageRef: lkg.ImageRef, ConfigSHA: testSHA1, ManifestSHA: testSHA1, OCIRevision: testSHA1}, []byte(`{"kind":"ComponentResourceSet"}`))
 	testkit.Requiref(t, !(err != nil || !prepared.SameSpecIdentity(degraded) || len(fake.verifiedTargets) != 1 || len(fake.casManifests) != 2 || len(fake.converged) != 0), "controlled edge recovery used invalid predecessor evidence: prepared=%+v verified=%d cas=%d converged=%d err=%v", prepared, len(fake.verifiedTargets), len(fake.casManifests), len(fake.converged), err)
@@ -375,11 +347,7 @@ func TestPrepareBindsAbsentForwardOnlyResourceWithoutWeakeningPredecessorCAS(t *
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	forwardSet, err := DecodeResourceSet(bytes.NewReader(rendered.Forward))
 	mustNoErr(t, err)
-	forwardSet.Items = append(forwardSet.Items, map[string]any{
-		"apiVersion": "v1", "kind": "Service",
-		"metadata": map[string]any{"name": "fugue-api-extra", "namespace": "fugue-system"},
-		"spec":     map[string]any{"ports": []any{map[string]any{"port": json.Number("443")}}, "selector": map[string]any{"app": "api"}},
-	})
+	forwardSet.Items = append(forwardSet.Items, map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": "fugue-api-extra", "namespace": "fugue-system"}, "spec": map[string]any{"ports": []any{map[string]any{"port": json.Number("443")}}, "selector": map[string]any{"app": "api"}}})
 	rendered.Forward, err = CanonicalJSON(forwardSet)
 	mustNoErr(t, err)
 	rendered.ForwardDigest = digestOf(rendered.Forward)
@@ -397,10 +365,7 @@ func TestPrepareRejectsExistingOrDriftedForwardOnlyResourceCAS(t *testing.T) {
 	forwardSet, err := DecodeResourceSet(bytes.NewReader(rendered.Forward))
 	mustNoErr(t, err)
 	extraIdentity := ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-extra"}
-	forwardSet.Items = append(forwardSet.Items, map[string]any{
-		"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": extraIdentity.Name, "namespace": extraIdentity.Namespace},
-		"spec": map[string]any{"ports": []any{map[string]any{"port": json.Number("443")}}},
-	})
+	forwardSet.Items = append(forwardSet.Items, map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": extraIdentity.Name, "namespace": extraIdentity.Namespace}, "spec": map[string]any{"ports": []any{map[string]any{"port": json.Number("443")}}}})
 	rendered.Forward, err = CanonicalJSON(forwardSet)
 	mustNoErr(t, err)
 	rendered.ForwardDigest = digestOf(rendered.Forward)
@@ -497,9 +462,7 @@ func TestDegradedPredecessorPreservesOnlyPreexistingPublicRouteFailure(t *testin
 	fake.health = []Observation{forward}
 	fake.healthErrors = []error{fmt.Errorf("%w: public route canary response is invalid", ErrPublicRouteHealth)}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "forward-verified-with-preserved-route-degradation" ||
-		result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || fake.applies != 1 ||
-		len(fake.healthPreservedRoute) == 0 || !fake.healthPreservedRoute[len(fake.healthPreservedRoute)-1]), "route-degraded predecessor was not preserved exactly: result=%+v applies=%d route_waits=%v", result, fake.applies, fake.healthPreservedRoute)
+	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "forward-verified-with-preserved-route-degradation" || result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || fake.applies != 1 || len(fake.healthPreservedRoute) == 0 || !fake.healthPreservedRoute[len(fake.healthPreservedRoute)-1]), "route-degraded predecessor was not preserved exactly: result=%+v applies=%d route_waits=%v", result, fake.applies, fake.healthPreservedRoute)
 }
 
 func TestExecutionPlanRejectsUnprovenDegradedRoute(t *testing.T) {
@@ -526,11 +489,7 @@ func TestPrepareFailedAtomSuccessorUsesTypedPredecessorWaitAfterObservationError
 	plan.PlanDigest = digestOf(unsigned)
 	plan, receipt, rendered, lkg, _ := executionFixtureForPlan(t, plan)
 	degraded := casOnlyObservation(lkg)
-	fake := &fakeCluster{
-		observationErrors: []error{errors.New("transient predecessor observation error")},
-		healthErrors:      []error{fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth)},
-		cas:               []Observation{degraded, degraded},
-	}
+	fake := &fakeCluster{observationErrors: []error{errors.New("transient predecessor observation error")}, healthErrors: []error{fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth)}, cas: []Observation{degraded, degraded}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || len(fake.healthTargets) != 1 || !fake.healthPrewrite[0] || len(fake.verifiedTargets) != 1 || fake.dryRuns != 2), "typed predecessor wait did not enter degraded selector: prepared=%+v health=%+v marked=%+v verified=%d dryRuns=%d err=%v", prepared, fake.healthTargets, fake.healthPrewrite, len(fake.verifiedTargets), fake.dryRuns, err)
 }
@@ -838,8 +797,7 @@ func TestExecuteClassifiesPrewriteObservationFailureAsNoWrite(t *testing.T) {
 	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	fake.observationErrors = []error{errors.New("transient observation failure")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" ||
-		result.ForwardApplyCount != 0 || result.LKGApplyCount != 0 || fake.applies != 0), "prewrite observation failure retained a false recovery fence: result=%+v applies=%d", result, fake.applies)
+	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" || result.ForwardApplyCount != 0 || result.LKGApplyCount != 0 || fake.applies != 0), "prewrite observation failure retained a false recovery fence: result=%+v applies=%d", result, fake.applies)
 }
 
 func TestExecuteRecapturesOnlyResourceCASBeforeFirstWrite(t *testing.T) {
@@ -864,9 +822,7 @@ func TestExecuteRetainsRecoveryRequiredWhenLKGUnproven(t *testing.T) {
 	fake.healthErrors = []error{errors.New("forward unhealthy"), errors.New("LKG unknown")}
 	fake.applyErrors = []error{nil, errors.New("rollback write did not commit")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
-	testkit.Requiref(t, !(result.Status != "recovery-required" || result.Reason != "lkg-unproven" ||
-		!strings.Contains(result.FailureDetail, "forward: forward unhealthy") ||
-		!strings.Contains(result.FailureDetail, "rollback: LKG apply: rollback write did not commit; LKG health: LKG unknown") || fake.applies != 2), "unproven rollback was not retained: %+v", result)
+	testkit.Requiref(t, !(result.Status != "recovery-required" || result.Reason != "lkg-unproven" || !strings.Contains(result.FailureDetail, "forward: forward unhealthy") || !strings.Contains(result.FailureDetail, "rollback: LKG apply: rollback write did not commit; LKG health: LKG unknown") || fake.applies != 2), "unproven rollback was not retained: %+v", result)
 }
 
 func TestExecuteRollbackConvergenceIgnoresRendererEvidence(t *testing.T) {
@@ -890,8 +846,7 @@ func TestExecuteRollbackConvergenceIgnoresRendererEvidence(t *testing.T) {
 
 func TestCombinedFailureDetailRetainsBothBoundedFailures(t *testing.T) {
 	detail := combinedFailureDetail(strings.Repeat("f", 600), strings.Repeat("r", 600))
-	testkit.Requiref(t, !(len(detail) > 512 || !strings.HasPrefix(detail, "forward: ") || !strings.Contains(detail, "; rollback: ") ||
-		!strings.HasSuffix(detail, strings.Repeat("r", 245))), "combined failure detail lost a terminal phase: len=%d detail=%q", len(detail), detail)
+	testkit.Requiref(t, !(len(detail) > 512 || !strings.HasPrefix(detail, "forward: ") || !strings.Contains(detail, "; rollback: ") || !strings.HasSuffix(detail, strings.Repeat("r", 245))), "combined failure detail lost a terminal phase: len=%d detail=%q", len(detail), detail)
 }
 
 func TestFirstInstallCompensatesToUIDBoundAbsentLKG(t *testing.T) {
@@ -900,22 +855,13 @@ func TestFirstInstallCompensatesToUIDBoundAbsentLKG(t *testing.T) {
 	mustNoErr(t, err)
 	plan, err = BindIntents(registry, plan, map[string]Intent{"api": {APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg"}}, nil, nil)
 	mustNoErr(t, err)
-	verification := RegistryVerification{
-		Image:       "ghcr.io/example/fugue-api@sha256:" + string(bytes.Repeat([]byte{'b'}, 64)),
-		IndexDigest: "sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), ManifestDigest: "sha256:" + string(bytes.Repeat([]byte{'c'}, 64)),
-		ConfigDigest: "sha256:" + string(bytes.Repeat([]byte{'d'}, 64)), OCIRevision: testSHA2, Platform: "linux/amd64",
-		Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10,
-	}
+	verification := RegistryVerification{Image: "ghcr.io/example/fugue-api@sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), IndexDigest: "sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), ManifestDigest: "sha256:" + string(bytes.Repeat([]byte{'c'}, 64)), ConfigDigest: "sha256:" + string(bytes.Repeat([]byte{'d'}, 64)), OCIRevision: testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10}
 	receipt, err := MaterializeArtifactReceipt(plan, "api", verification)
 	mustNoErr(t, err)
 	base := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"placeholder","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered, err := RenderManifests(plan, "api", receipt, bytes.NewReader(base), nil)
 	mustNoErr(t, err)
-	absent := Observation{
-		Present:   false,
-		Primary:   ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"},
-		Resources: []ResourceObservation{{Identity: ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"}}},
-	}
+	absent := Observation{Present: false, Primary: ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"}, Resources: []ResourceObservation{{Identity: ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"}}}}
 	fake := &fakeCluster{observations: []Observation{absent}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
 	testkit.Requiref(t, !(err != nil || fake.dryRuns != 1 || prepared.LKG.Present), "prepare first install: plan=%+v dryRuns=%d err=%v", prepared, fake.dryRuns, err)
@@ -942,14 +888,7 @@ func TestBindManifestCASPreservesDesiredSpec(t *testing.T) {
 
 func TestAbsentLKGAllowsOnlyExplicitRetainedPVC(t *testing.T) {
 	primary := ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control"}
-	observation := Observation{
-		Present: false, Primary: primary,
-		Resources: []ResourceObservation{
-			{Identity: primary},
-			{Identity: ResourceIdentity{APIVersion: "v1", Kind: "PersistentVolumeClaim", Namespace: "fugue-system", Name: "edge-control-state"},
-				Present: true, RetainOnRollback: true, UID: "pvc-uid", ResourceVersion: "9", ObjectDigest: "sha256:" + string(bytes.Repeat([]byte{'a'}, 64)), FieldManagers: []string{"fugue-edge-control-declarative"}},
-		},
-	}
+	observation := Observation{Present: false, Primary: primary, Resources: []ResourceObservation{{Identity: primary}, {Identity: ResourceIdentity{APIVersion: "v1", Kind: "PersistentVolumeClaim", Namespace: "fugue-system", Name: "edge-control-state"}, Present: true, RetainOnRollback: true, UID: "pvc-uid", ResourceVersion: "9", ObjectDigest: "sha256:" + string(bytes.Repeat([]byte{'a'}, 64)), FieldManagers: []string{"fugue-edge-control-declarative"}}}}
 	if err := observation.ValidateMustBeStable(); err != nil || !observation.Matches(TargetIdentity{Present: false}, PlanRelease{}, true) {
 		t.Fatalf("retained PVC did not preserve absent workload LKG: %v %+v", err, observation)
 	}

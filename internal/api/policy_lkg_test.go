@@ -23,10 +23,7 @@ func TestPlatformPolicyLKGStorageFailureIsUnavailable(t *testing.T) {
 				testkit.NoErr(t, testkit.Err(db.Exec(`ALTER TABLE fugue_platform_lkg_snapshots RENAME TO test_unavailable_lkg_snapshots`)))
 			} else {
 				server.store.ConfigurePlatformArtifactSigning(bundleauth.Keyring{PrimaryKey: "synthetic-policy-lkg-key", PrimaryKeyID: "test"})
-				artifact := testkit.Must(server.store.CreatePlatformArtifact(model.PlatformArtifact{
-					ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: "global"},
-					Generation: "policy-lkg-test", Content: map[string]any{"test": true},
-				}))(t)
+				artifact := testkit.Must(server.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: "global"}, Generation: "policy-lkg-test", Content: map[string]any{"test": true}}))(t)
 				// The foreign key prevents a dangling artifact. A malformed
 				// artifact body still exercises failure after LKG lookup.
 				testkit.NoErr(t, testkit.Err(db.Exec(`

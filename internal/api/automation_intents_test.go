@@ -26,24 +26,12 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	mustDecodeJSON(t, create, &policyResponse)
 	policy := policyResponse.Policy
 	now := time.Now().UTC().Truncate(time.Second)
-	replayRequest := model.EvaluateAutomationPolicyRequest{
-		PolicyID:           policy.ID,
-		ExpectedGeneration: policy.Generation,
-		RuleID:             policy.Rules[0].ID,
-		WindowStartedAt:    now.Add(-2 * time.Minute),
-		WindowEndedAt:      now,
-		RequestOutcomes:    []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2, FailureDomain: "edge-us"}, {StatusCode: 504, Count: 1, FailureDomain: "edge-us"}, {StatusCode: 200, Count: 5, FailureDomain: "edge-us"}},
-	}
+	replayRequest := model.EvaluateAutomationPolicyRequest{PolicyID: policy.ID, ExpectedGeneration: policy.Generation, RuleID: policy.Rules[0].ID, WindowStartedAt: now.Add(-2 * time.Minute), WindowEndedAt: now, RequestOutcomes: []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2, FailureDomain: "edge-us"}, {StatusCode: 504, Count: 1, FailureDomain: "edge-us"}, {StatusCode: 200, Count: 5, FailureDomain: "edge-us"}}}
 	evaluate := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/admin/automation-evaluations", fixture.platformAdminKey, replayRequest)
 	mustStatus(t, evaluate, http.StatusOK)
 	var response model.AutomationEvaluationResponse
 	mustDecodeJSON(t, evaluate, &response)
-	testkit.Requiref(t, !(!response.Decision.Matched ||
-		!response.Decision.WouldAction ||
-		response.Decision.ProductionMutationAllowed ||
-		response.Decision.MatchingSamples != 3 ||
-		!response.IntentCreated ||
-		response.Intent == nil), "unexpected replay decision: %+v", response)
+	testkit.Requiref(t, !(!response.Decision.Matched || !response.Decision.WouldAction || response.Decision.ProductionMutationAllowed || response.Decision.MatchingSamples != 3 || !response.IntentCreated || response.Intent == nil), "unexpected replay decision: %+v", response)
 	intent := *response.Intent
 	testkit.Requiref(t, !(intent.PolicyID != policy.ID ||
 		intent.PolicyGeneration != policy.Generation ||
@@ -65,9 +53,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	mustStatus(t, repeated, http.StatusOK)
 	var repeatedResponse model.AutomationEvaluationResponse
 	mustDecodeJSON(t, repeated, &repeatedResponse)
-	testkit.Requiref(t, !(repeatedResponse.IntentCreated ||
-		repeatedResponse.Intent == nil ||
-		repeatedResponse.Intent.ID != intent.ID), "identical replay was not idempotent: %+v", repeatedResponse)
+	testkit.Requiref(t, !(repeatedResponse.IntentCreated || repeatedResponse.Intent == nil || repeatedResponse.Intent.ID != intent.ID), "identical replay was not idempotent: %+v", repeatedResponse)
 	list := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents?policy_id="+policy.ID+"&app_id="+fixture.app.ID, fixture.readKey, nil)
 	mustStatus(t, list, http.StatusOK)
 	var listResponse model.AutomationActionIntentListResponse
@@ -86,8 +72,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	historical := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents/"+intent.ID, fixture.readKey, nil)
 	mustStatus(t, historical, http.StatusOK)
 	appAfter := testkit.Must(fixture.store.GetApp(fixture.app.ID))(t)
-	testkit.Requiref(t, !(!reflect.DeepEqual(appAfter.Spec, appBefore.Spec) ||
-		!reflect.DeepEqual(appAfter.Status, appBefore.Status)), "observe-only replay mutated app: before=%+v after=%+v", appBefore, appAfter)
+	testkit.Requiref(t, !(!reflect.DeepEqual(appAfter.Spec, appBefore.Spec) || !reflect.DeepEqual(appAfter.Status, appBefore.Status)), "observe-only replay mutated app: before=%+v after=%+v", appBefore, appAfter)
 	operationsAfter := testkit.Must(fixture.store.ListOperations(fixture.app.TenantID, false))(t)
 	testkit.Requiref(t, len(operationsAfter) == len(operationsBefore), "observe-only replay created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
 	events := testkit.Must(fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100))(t)
@@ -98,9 +83,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		}
 		if event.Action == "automation.policy.evaluate_replay" {
 			replayAudits++
-			testkit.Requiref(t, !(event.Metadata["production_mutation_allowed"] != "false" ||
-				event.Metadata["intent_id"] != intent.ID ||
-				event.Metadata["evidence_hash"] != intent.EvidenceHash), "incomplete replay audit: %+v", event)
+			testkit.Requiref(t, !(event.Metadata["production_mutation_allowed"] != "false" || event.Metadata["intent_id"] != intent.ID || event.Metadata["evidence_hash"] != intent.EvidenceHash), "incomplete replay audit: %+v", event)
 		}
 		testkit.Requiref(t, !(strings.Contains(event.Action, "execute") || strings.Contains(event.Action, "restart")), "replay emitted an execution audit: %+v", event)
 	}
@@ -116,23 +99,12 @@ func TestAutomationReplayFailsClosedForDisabledStaleUnauthorizedAndMalformedRequ
 	mustDecodeJSON(t, create, &policyResponse)
 	policy := policyResponse.Policy
 	now := time.Now().UTC().Truncate(time.Second)
-	valid := model.EvaluateAutomationPolicyRequest{
-		PolicyID:           policy.ID,
-		ExpectedGeneration: policy.Generation,
-		RuleID:             policy.Rules[0].ID,
-		WindowStartedAt:    now.Add(-2 * time.Minute),
-		WindowEndedAt:      now,
-		RequestOutcomes:    []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 3, FailureDomain: "edge-us"}},
-	}
+	valid := model.EvaluateAutomationPolicyRequest{PolicyID: policy.ID, ExpectedGeneration: policy.Generation, RuleID: policy.Rules[0].ID, WindowStartedAt: now.Add(-2 * time.Minute), WindowEndedAt: now, RequestOutcomes: []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 3, FailureDomain: "edge-us"}}}
 	disabled := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/admin/automation-evaluations", fixture.platformAdminKey, valid)
 	mustStatus(t, disabled, http.StatusOK)
 	var disabledResponse model.AutomationEvaluationResponse
 	mustDecodeJSON(t, disabled, &disabledResponse)
-	testkit.Requiref(t, !(disabledResponse.Decision.Matched ||
-		disabledResponse.Decision.WouldAction ||
-		disabledResponse.Intent != nil ||
-		disabledResponse.IntentCreated ||
-		!reflect.DeepEqual(disabledResponse.Decision.ReasonCodes, []string{"policy.disabled"})), "disabled policy escaped observe boundary: %+v", disabledResponse)
+	testkit.Requiref(t, !(disabledResponse.Decision.Matched || disabledResponse.Decision.WouldAction || disabledResponse.Intent != nil || disabledResponse.IntentCreated || !reflect.DeepEqual(disabledResponse.Decision.ReasonCodes, []string{"policy.disabled"})), "disabled policy escaped observe boundary: %+v", disabledResponse)
 	stale := valid
 	stale.ExpectedGeneration++
 	assertAutomationReplayStatus(t, fixture, fixture.platformAdminKey, stale, http.StatusConflict)

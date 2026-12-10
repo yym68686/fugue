@@ -21,10 +21,7 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 	state, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	compile := func(generation string) platformConfigCompileResponse {
 		t.Helper()
-		response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
-			Intent: platformconfig.PlatformIntent{Generation: generation, Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "binding.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}},
-			Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "global", TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "first", EdgeGroupIDs: []string{"edge-group-test-a"}}}},
-		})
+		response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: generation, Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "binding.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}}, Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "global", TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "first", EdgeGroupIDs: []string{"edge-group-test-a"}}}}})
 		mustStatus(t, response, http.StatusCreated)
 		var compiled platformConfigCompileResponse
 		mustDecodeJSON(t, response, &compiled)

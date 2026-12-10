@@ -4,19 +4,7 @@ import "testing"
 import "fugue/internal/testkit"
 
 func resizeObservationFixture() managedPostgresResizeObservation {
-	observation := managedPostgresResizeObservation{
-		Namespace:        "tenant-a",
-		PodName:          "database-1",
-		PodUID:           "pod-uid",
-		ResourceVersion:  "42",
-		Phase:            "Running",
-		PodReady:         true,
-		ContainerName:    managedPostgresMainContainerName,
-		ContainerReady:   true,
-		RestartCount:     3,
-		DesiredResources: kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "512Mi", "ephemeral-storage": "2Gi"}, Limits: map[string]string{"cpu": "500m", "memory": "1Gi"}},
-		ResizePolicy:     []kubeResizePolicy{{ResourceName: "cpu", RestartPolicy: "NotRequired"}, {ResourceName: "memory", RestartPolicy: "NotRequired"}},
-	}
+	observation := managedPostgresResizeObservation{Namespace: "tenant-a", PodName: "database-1", PodUID: "pod-uid", ResourceVersion: "42", Phase: "Running", PodReady: true, ContainerName: managedPostgresMainContainerName, ContainerReady: true, RestartCount: 3, DesiredResources: kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "512Mi", "ephemeral-storage": "2Gi"}, Limits: map[string]string{"cpu": "500m", "memory": "1Gi"}}, ResizePolicy: []kubeResizePolicy{{ResourceName: "cpu", RestartPolicy: "NotRequired"}, {ResourceName: "memory", RestartPolicy: "NotRequired"}}}
 	observation.Containers = []kubeResizeContainerSpec{{Name: managedPostgresMainContainerName, Resources: cloneKubeResourceRequirements(observation.DesiredResources)}}
 	return observation
 }
@@ -43,10 +31,7 @@ func TestManagedPostgresEffectivePodRequestsMatchesRestartableInitSemantics(t *t
 	always := "Always"
 	observation := resizeObservationFixture()
 	observation.Containers = append(observation.Containers, kubeResizeContainerSpec{Name: "metrics", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "50m", "memory": "64Mi"}}})
-	observation.InitContainers = []kubeResizeContainerSpec{
-		{Name: "sidecar-init", RestartPolicy: &always, Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "25m", "memory": "32Mi"}}},
-		{Name: "bootstrap", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "300m", "memory": "768Mi"}}},
-	}
+	observation.InitContainers = []kubeResizeContainerSpec{{Name: "sidecar-init", RestartPolicy: &always, Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "25m", "memory": "32Mi"}}}, {Name: "bootstrap", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "300m", "memory": "768Mi"}}}}
 	requests := testkit.Must(managedPostgresEffectivePodRequests(observation, observation.DesiredResources))(t)
 	cpu := requests["cpu"]
 	testkit.Equal(t, cpu.MilliValue(), 325, "expected restartable init CPU accumulation of 325m, got")
@@ -113,10 +98,7 @@ func TestAssessManagedPostgresResizeReportsNoop(t *testing.T) {
 }
 
 func TestMergePodResizeResourcesPreservesUnownedDimensions(t *testing.T) {
-	merged := testkit.Must(mergePodResizeResources(
-		kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "512Mi", "ephemeral-storage": "2Gi"}, Limits: map[string]string{"cpu": "500m", "memory": "1Gi"}},
-		kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}},
-	))(t)
+	merged := testkit.Must(mergePodResizeResources(kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "512Mi", "ephemeral-storage": "2Gi"}, Limits: map[string]string{"cpu": "500m", "memory": "1Gi"}}, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}}))(t)
 	testkit.Requiref(t, !(merged.Requests["cpu"] != "150m" || merged.Requests["memory"] != "512Mi" || merged.Requests["ephemeral-storage"] != "2Gi"), "unowned request dimensions were not preserved: %+v", merged)
 	testkit.Requiref(t, !(merged.Limits["cpu"] != "500m" || merged.Limits["memory"] != "1Gi"), "unowned limits were not preserved: %+v", merged)
 }

@@ -63,11 +63,7 @@ func TestNormalizeDiagnosticStartRequestUsesBoundedDefaults(t *testing.T) {
 	req := diagnosticStartRequest{}
 	mustNoErr(t, normalizeDiagnosticStartRequest(&req))
 	testkit.Requiref(t, !(req.Kind != "cpu-profile" || req.DurationSeconds != diagnosticDefaultDuration || req.FrequencyHz != diagnosticDefaultFrequency), "unexpected defaults: %+v", req)
-	for _, req := range []diagnosticStartRequest{
-		{Kind: "shell", DurationSeconds: 10, FrequencyHz: 10},
-		{Kind: "cpu-profile", DurationSeconds: diagnosticMaxDuration + 1, FrequencyHz: 10},
-		{Kind: "cpu-profile", DurationSeconds: 10, FrequencyHz: diagnosticMaxFrequency + 1},
-	} {
+	for _, req := range []diagnosticStartRequest{{Kind: "shell", DurationSeconds: 10, FrequencyHz: 10}, {Kind: "cpu-profile", DurationSeconds: diagnosticMaxDuration + 1, FrequencyHz: 10}, {Kind: "cpu-profile", DurationSeconds: 10, FrequencyHz: diagnosticMaxFrequency + 1}} {
 		testkit.Requiref(t, normalizeDiagnosticStartRequest(&req) != nil, "expected request to be rejected: %+v", req)
 	}
 }
@@ -79,20 +75,14 @@ func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T)
 	job := testkit.Must(buildDiagnosticJob(app, "diagnostic-123", "fugue-system", target, req, "registry.example/fugue-api@sha256:"+strings.Repeat("a", 64)))(t)
 	testkit.Requiref(t, !(job.Namespace != "fugue-system" || job.Namespace == target.Namespace), "diagnostic job escaped the control-plane namespace: %q", job.Namespace)
 	testkit.Requiref(t, job.Annotations[diagnosticTargetNamespaceAnnotation] == target.Namespace, "target namespace was not retained as audit metadata: %+v", job.Annotations)
-	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 105 || job.Spec.TTLSecondsAfterFinished == nil {
-		t.Fatalf("diagnostic job is missing lifecycle bounds: %+v", job.Spec)
-	}
+	testkit.Requiref(t, !(job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 105 || job.Spec.TTLSecondsAfterFinished == nil), "diagnostic job is missing lifecycle bounds: %+v", job.Spec)
 	pod := job.Spec.Template.Spec
 	testkit.Requiref(t, !(!pod.HostPID || pod.NodeName != target.NodeName || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken), "unexpected diagnostic pod isolation: %+v", pod)
 	testkit.Requiref(t, len(pod.Containers) == 1, "expected one fixed diagnostic agent container, got %d", len(pod.Containers))
 	container := pod.Containers[0]
 	testkit.Requiref(t, !(container.Command[0] != diagnosticAgentBinary || strings.Contains(strings.Join(container.Args, " "), "sh -c")), "diagnostic command is not allowlisted: command=%q args=%q", container.Command, container.Args)
-	if container.SecurityContext == nil || container.SecurityContext.Privileged == nil || *container.SecurityContext.Privileged || container.SecurityContext.ReadOnlyRootFilesystem == nil || !*container.SecurityContext.ReadOnlyRootFilesystem {
-		t.Fatalf("diagnostic security context changed: %+v", container.SecurityContext)
-	}
-	if container.SecurityContext.AllowPrivilegeEscalation == nil || *container.SecurityContext.AllowPrivilegeEscalation || len(container.SecurityContext.Capabilities.Drop) != 1 || len(container.SecurityContext.Capabilities.Add) != 4 {
-		t.Fatalf("diagnostic capabilities are not narrowly bounded: %+v", container.SecurityContext)
-	}
+	testkit.Requiref(t, !(container.SecurityContext == nil || container.SecurityContext.Privileged == nil || *container.SecurityContext.Privileged || container.SecurityContext.ReadOnlyRootFilesystem == nil || !*container.SecurityContext.ReadOnlyRootFilesystem), "diagnostic security context changed: %+v", container.SecurityContext)
+	testkit.Requiref(t, !(container.SecurityContext.AllowPrivilegeEscalation == nil || *container.SecurityContext.AllowPrivilegeEscalation || len(container.SecurityContext.Capabilities.Drop) != 1 || len(container.SecurityContext.Capabilities.Add) != 4), "diagnostic capabilities are not narrowly bounded: %+v", container.SecurityContext)
 	testkit.Equal(t, fmt.Sprint(container.SecurityContext.Capabilities.Add), "[PERFMON SYS_PTRACE SYS_ADMIN SYSLOG]", "unexpected diagnostic capabilities")
 	testkit.Equal(t, container.Resources.Limits.Cpu().MilliValue(), 250, "expected 250m CPU limit, got")
 	if got := container.Resources.Limits.Memory().Value(); got != 256<<20 {

@@ -14,15 +14,7 @@ import (
 func TestSearchResourcesFindsProjectAppAndDomain(t *testing.T) {
 	t.Parallel()
 	stateStore, server, apiKey, app := setupSearchTestServer(t)
-	domain := testkit.Must(stateStore.PutAppDomain(model.AppDomain{
-		AppID:       app.ID,
-		TenantID:    app.TenantID,
-		Hostname:    "sample-api.example.com",
-		Status:      model.AppDomainStatusVerified,
-		DNSStatus:   model.AppDomainDNSStatusReady,
-		TLSStatus:   model.AppDomainTLSStatusReady,
-		RouteTarget: "sample-api-web-api.apps.example.com",
-	}))(t)
+	domain := testkit.Must(stateStore.PutAppDomain(model.AppDomain{AppID: app.ID, TenantID: app.TenantID, Hostname: "sample-api.example.com", Status: model.AppDomainStatusVerified, DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusReady, RouteTarget: "sample-api-web-api.apps.example.com"}))(t)
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/search?q=sample-api&limit=20", apiKey, nil, http.StatusOK)
 	var response model.SearchResponse
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))

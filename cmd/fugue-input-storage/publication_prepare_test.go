@@ -17,9 +17,7 @@ import (
 )
 
 func publicationTestContract() store.PublicationInputPreparationContract {
-	return store.PublicationInputPreparationContract{Version: 1, Mode: "release", ArtifactID: "neutral-artifact", OperationKey: "neutral-publication",
-		Request:                        model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"},
-		CompilerInputPreparationBudget: store.CompilerInputPreparationBudget{MaxInputs: 2, MaxRawBytes: 2048, MaxStoredBytes: 2048, MaxGetBytes: 65536, MaxGetRequests: 2, MaxSeconds: 30}}
+	return store.PublicationInputPreparationContract{Version: 1, Mode: "release", ArtifactID: "neutral-artifact", OperationKey: "neutral-publication", Request: model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, CompilerInputPreparationBudget: store.CompilerInputPreparationBudget{MaxInputs: 2, MaxRawBytes: 2048, MaxStoredBytes: 2048, MaxGetBytes: 65536, MaxGetRequests: 2, MaxSeconds: 30}}
 }
 
 func TestPublicationPreparationContractStrictIdentityAndEnvelope(t *testing.T) {
@@ -112,9 +110,7 @@ func TestPublicationPreparationPublicPlanStrictDecoderAndPinnedKey(t *testing.T)
 	key := base64.StdEncoding.EncodeToString(private.Public().(ed25519.PublicKey))
 	c := publicationTestContract()
 	c.ExpectedPlanSHA256 = strings.Repeat("a", 64)
-	raw, _ := json.Marshal(map[string]any{"version": 1, "contract": c, "backend_hash": "sha256:" + strings.Repeat("b", 64), "closure_sha256": strings.Repeat("c", 64),
-		"epoch": 0, "horizon": 1, "issued_at": now, "expires_at": now.Add(10 * time.Minute), "inputs": []any{},
-		"tuples": []any{map[string]any{"table": "fugue_platform_artifacts", "key": c.ArtifactID, "xmin": "1", "ctid": "(1,1)", "relation": 1, "filenode": 1}}, "signature": ""})
+	raw, _ := json.Marshal(map[string]any{"version": 1, "contract": c, "backend_hash": "sha256:" + strings.Repeat("b", 64), "closure_sha256": strings.Repeat("c", 64), "epoch": 0, "horizon": 1, "issued_at": now, "expires_at": now.Add(10 * time.Minute), "inputs": []any{}, "tuples": []any{map[string]any{"table": "fugue_platform_artifacts", "key": c.ArtifactID, "xmin": "1", "ctid": "(1,1)", "relation": 1, "filenode": 1}}, "signature": ""})
 	var ticket store.PublicationInputPreparationTicket
 	testkit.NoErr(t, json.Unmarshal(raw, &ticket))
 	raw, _ = json.Marshal(ticket)

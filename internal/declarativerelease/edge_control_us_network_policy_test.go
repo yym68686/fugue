@@ -117,26 +117,10 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 		sharedIngress := sharedSpec["ingress"].([]any)
 		usIngress := usSpec["ingress"].([]any)
 		testkit.Requiref(t, !(len(usIngress) != len(sharedIngress)+2 || !reflect.DeepEqual(usIngress[:len(sharedIngress)], sharedIngress)), "US NetworkPolicy changed existing ingress rules: shared=%#v US=%#v", sharedIngress, usIngress)
-		want := map[string]any{
-			"from": []any{map[string]any{
-				"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
-				"podSelector":       map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-route-intent-tls": "true"}},
-			}},
-			"ports": []any{map[string]any{"port": json.Number("8092"), "protocol": "TCP"}},
-		}
-		if !reflect.DeepEqual(usIngress[len(sharedIngress)], want) {
-			t.Fatalf("US API authority reader ingress=%#v, want %#v", usIngress[len(sharedIngress)], want)
-		}
-		workerRead := map[string]any{
-			"from": []any{map[string]any{
-				"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
-				"podSelector":       map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": "edge-group-country-us"}},
-			}},
-			"ports": []any{map[string]any{"port": json.Number("8443"), "protocol": "TCP"}},
-		}
-		if !reflect.DeepEqual(usIngress[len(sharedIngress)+1], workerRead) {
-			t.Fatalf("US Worker TLS port allowed an unexpected peer: %#v", usIngress[len(sharedIngress)+1])
-		}
+		want := map[string]any{"from": []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}}, "podSelector": map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-route-intent-tls": "true"}}}}, "ports": []any{map[string]any{"port": json.Number("8092"), "protocol": "TCP"}}}
+		testkit.Requiref(t, reflect.DeepEqual(usIngress[len(sharedIngress)], want), "US API authority reader ingress=%#v, want %#v", usIngress[len(sharedIngress)], want)
+		workerRead := map[string]any{"from": []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}}, "podSelector": map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": "edge-group-country-us"}}}}, "ports": []any{map[string]any{"port": json.Number("8443"), "protocol": "TCP"}}}
+		testkit.Requiref(t, reflect.DeepEqual(usIngress[len(sharedIngress)+1], workerRead), "US Worker TLS port allowed an unexpected peer: %#v", usIngress[len(sharedIngress)+1])
 		copyUS := cloneJSONMap(t, usItems[index])
 		copyUS["spec"].(map[string]any)["ingress"] = sharedIngress
 		got, gotErr := CanonicalJSON(copyUS)
@@ -189,11 +173,7 @@ func stripWorkerTLSProjection(t *testing.T, pod, base map[string]any, authority,
 		testkit.Requiref(t, !(len(values) < len(want) || !equalCanonicalJSON(values[len(values)-len(want):], want)), "Worker TLS %s suffix differs: %v", key, values)
 		obj[key] = values[:len(values)-len(want)]
 	}
-	strip(container, "env",
-		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_BIND_ADDR", "value": "0.0.0.0:8443"},
-		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_PROJECTION_DIR", "value": out},
-		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_SERVER_NAME", "value": authority + ".fugue-system.svc"},
-	)
+	strip(container, "env", map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_BIND_ADDR", "value": "0.0.0.0:8443"}, map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_PROJECTION_DIR", "value": out}, map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_SERVER_NAME", "value": authority + ".fugue-system.svc"})
 	strip(container, "ports", map[string]any{"name": "worker-tls", "protocol": "TCP", "containerPort": json.Number("8443")})
 	strip(container, "volumeMounts", map[string]any{"name": "worker-authority-tls", "mountPath": out, "readOnly": true})
 	testkit.Require(t, equalCanonicalJSON(init["volumeMounts"], []any{map[string]any{"name": "worker-authority-tls-input", "mountPath": input, "readOnly": true}, map[string]any{"name": "worker-authority-tls", "mountPath": out}}), "TLS projection must not mount unrelated authority state")
@@ -211,8 +191,7 @@ func stripWorkerTLSProjection(t *testing.T, pod, base map[string]any, authority,
 	baseCommand := baseInit["command"].([]any)
 	testkit.Require(t, !(len(command) != 3 || !reflect.DeepEqual(command[:2], baseCommand[:2])), "TLS projection must use the fixed init shell")
 	script, ok := command[2].(string)
-	testkit.Require(t, !(!ok || strings.Contains(script, baseCommand[2].(string)) || !strings.Contains(script, `chmod 0400 "$generation/$file"`) ||
-		!strings.Contains(script, `chown 65532:65532 "$generation/$file"`) || !strings.Contains(script, `ln -sfn "${generation##*/}" "$output/..data"`)), "the non-root server must receive the private key as an owner-only file")
+	testkit.Require(t, !(!ok || strings.Contains(script, baseCommand[2].(string)) || !strings.Contains(script, `chmod 0400 "$generation/$file"`) || !strings.Contains(script, `chown 65532:65532 "$generation/$file"`) || !strings.Contains(script, `ln -sfn "${generation##*/}" "$output/..data"`)), "the non-root server must receive the private key as an owner-only file")
 	pod["initContainers"] = baseInits
 }
 

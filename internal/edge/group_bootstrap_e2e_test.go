@@ -31,11 +31,7 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 		_, _ = w.Write([]byte("generic-edge-route-ok"))
 	}))
 	defer origin.Close()
-	service, authorityName, authorityPort := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{
-		Hostname: "bootstrap.example.test", RouteKind: model.EdgeRouteKindPlatform,
-		UpstreamKind: model.EdgeRouteUpstreamKindMesh, UpstreamScope: model.EdgeRouteUpstreamScopeMesh,
-		UpstreamURL: origin.URL, ServicePort: 80, Streaming: true,
-	}, nil)
+	service, authorityName, authorityPort := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{Hostname: "bootstrap.example.test", RouteKind: model.EdgeRouteKindPlatform, UpstreamKind: model.EdgeRouteUpstreamKindMesh, UpstreamScope: model.EdgeRouteUpstreamScopeMesh, UpstreamURL: origin.URL, ServicePort: 80, Streaming: true}, nil)
 	request := httptest.NewRequest(http.MethodGet, "http://bootstrap.example.test/canary", nil)
 	response := httptest.NewRecorder()
 	service.ProxyHandler().ServeHTTP(response, request)
@@ -55,20 +51,9 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 	releaseEpoch := strings.Repeat("a", 40)
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, releaseEpoch)
 	identityKeyringFile, _ := writeInventoryProducerKeyringFixture(t, groupID)
-	service := NewServiceWithEdgeSources(config.EdgeConfig{
-		EdgeID: edgeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "worker-bootstrap-uid",
-		EdgeReleaseEpoch: releaseEpoch, FaultDomainID: "fault-domain-test-bootstrap", EdgePoolID: "edge-pool-test-bootstrap", APIURL: "http://core.invalid", EdgeToken: "bootstrap-heartbeat-token",
-		HTTPTimeout: 2 * time.Second, CaddyEnabled: true,
-	}, RouteBundleSourceConfig{}, InventoryProducerConfig{
-		URL:              "http://edge-control-bootstrap.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1,
-		AuthorityService: "edge-control-bootstrap", IdentityKeyringFile: identityKeyringFile,
-		ActivationStateFile: activationFile, Interval: 30 * time.Second,
-	}, log.New(io.Discard, "", 0))
+	service := NewServiceWithEdgeSources(config.EdgeConfig{EdgeID: edgeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "worker-bootstrap-uid", EdgeReleaseEpoch: releaseEpoch, FaultDomainID: "fault-domain-test-bootstrap", EdgePoolID: "edge-pool-test-bootstrap", APIURL: "http://core.invalid", EdgeToken: "bootstrap-heartbeat-token", HTTPTimeout: 2 * time.Second, CaddyEnabled: true}, RouteBundleSourceConfig{}, InventoryProducerConfig{URL: "http://edge-control-bootstrap.fugue-system.svc:8092" + edgecontrol.GroupAuthorityInventoryHeartbeatPathV1, AuthorityService: "edge-control-bootstrap", IdentityKeyringFile: identityKeyringFile, ActivationStateFile: activationFile, Interval: 30 * time.Second}, log.New(io.Discard, "", 0))
 	service.mu.Lock()
-	service.snapshot = Status{
-		Status: "unhealthy", Healthy: false, CaddyEnabled: true,
-		LastError: `edge routes returned status 503: {"schema":"edge-control-error/v1","error":"group_bundle_unavailable"}`,
-	}
+	service.snapshot = Status{Status: "unhealthy", Healthy: false, CaddyEnabled: true, LastError: `edge routes returned status 503: {"schema":"edge-control-error/v1","error":"group_bundle_unavailable"}`}
 	service.mu.Unlock()
 	var heartbeat edgecontrol.GroupInventoryHeartbeat
 	service.InventoryProducerHTTPClient = &http.Client{Transport: inventoryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
@@ -76,11 +61,7 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 			return inventoryJSONResponse(http.StatusServiceUnavailable, edgecontrol.AuthorityGroupStatus{GroupID: groupID}), nil
 		}
 		mustNoErr(t, json.NewDecoder(request.Body).Decode(&heartbeat))
-		return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{
-			Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 1,
-			Generation: edgecontrol.ProducerInventoryEnvelopeGeneration(1), InventoryDigest: "sha256:" + strings.Repeat("1", 64),
-			Authority: "edge-control", Publication: true, ProducerNodeID: edgeID, ProducerGeneration: 1,
-		}), nil
+		return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 1, Generation: edgecontrol.ProducerInventoryEnvelopeGeneration(1), InventoryDigest: "sha256:" + strings.Repeat("1", 64), Authority: "edge-control", Publication: true, ProducerNodeID: edgeID, ProducerGeneration: 1}), nil
 	})}
 	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 	instance := heartbeat.Inventory.Instances[0]
@@ -105,10 +86,7 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 	readerToken := "bootstrap-reader-token-0123456789abcdef"
 	readerDir := t.TempDir()
 	readerDigest := sha256.Sum256([]byte(readerToken))
-	readerKeyring := map[string]any{
-		"schema": edgecontrol.GroupBundleReaderKeyringSchemaV1, "generation": 1, "edge_group_id": groupID,
-		"credentials": []map[string]any{{"credential_id": "bootstrap-reader", "edge_id": edgeID, "token_digest": "sha256:" + hex.EncodeToString(readerDigest[:]), "not_before_unix": now.Add(-time.Minute).Unix(), "not_after_unix": now.Add(time.Hour).Unix()}},
-	}
+	readerKeyring := map[string]any{"schema": edgecontrol.GroupBundleReaderKeyringSchemaV1, "generation": 1, "edge_group_id": groupID, "credentials": []map[string]any{{"credential_id": "bootstrap-reader", "edge_id": edgeID, "token_digest": "sha256:" + hex.EncodeToString(readerDigest[:]), "not_before_unix": now.Add(-time.Minute).Unix(), "not_after_unix": now.Add(time.Hour).Unix()}}}
 	writePrivateJSON(t, filepath.Join(readerDir, groupID+".json"), readerKeyring)
 	bundleHandler := testkit.Must(edgecontrol.NewGroupBundleHandler(edgecontrol.GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now }}))(t)
 	bundleServer := httptest.NewTLSServer(bundleHandler)
@@ -135,9 +113,7 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 	mustNoErr(t, service.installRouteBundleBootstrap())
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible := inventoryProducerHealth(service.Status(), service.Config)
-	if nodeStatus != model.EdgeHealthHealthy || !nodeHealthy || !servingHealthy || bootstrapEligible {
-		t.Fatalf("worker did not become serving only after signed bundle sync: status=%+v", service.Status())
-	}
+	testkit.Requiref(t, !(nodeStatus != model.EdgeHealthHealthy || !nodeHealthy || !servingHealthy || bootstrapEligible), "worker did not become serving only after signed bundle sync: status=%+v", service.Status())
 	return service, name, port
 }
 

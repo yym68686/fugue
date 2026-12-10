@@ -35,21 +35,11 @@ func configurationPreviewFixture(t *testing.T, s *Server) (model.PlatformArtifac
 	states := []platformconfig.DNSRouteStateConstraint{}
 	p.MinimumHealthyEdges, p.MaxStaleSeconds, p.RouteConstraints, p.DNSRouteStateConstraints = &minimum, &stale, &rules, &states
 	p.DNSPlacementMode = platformconfig.DNSPlacementConsumerReadiness
-	p.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120,
-		OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Overrides: []platformconfig.DNSOrderOverride{}},
-		PhysicalRoutes:    []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}},
-	}
+	p.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Overrides: []platformconfig.DNSOrderOverride{}}, PhysicalRoutes: []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}}}
 	source := save(model.PlatformArtifactKindPolicySnapshot, "global", p.Generation, p)
 	testkit.NoErr(t, testkit.Err(platformproducer.DecodeProjectionPolicy(source, consumers, nil)), "invalid test projection policy")
-	base := save(model.PlatformArtifactKindPlatformIntent, "global", "preview-base", platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "preview-base",
-		ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", ReservedHostnames: []string{}, DefaultDNSTTL: 60}, DNSConsumers: consumers,
-		DNS: []platformconfig.DNSIntent{{Hostname: "mail._domainkey.example.test", Type: "TXT", TTL: 60, Values: []string{"public-verification-value"}}},
-	})
-	control := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "preview-control", Mode: "serving", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 60, RefreshSeconds: 600,
-		StaticIntentArtifactID: base.ID, StaticIntentDigest: base.ContentHash, DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash,
-		RequireApplicationDomains: true, RequireRouteDefaults: true, RequireDNSQueryPolicy: true,
-		Serving: &platformproducer.ServingPolicy{CanaryRuleRef: "cohort=complete", GrayMinSeconds: 120, FullMinSeconds: 120, RolloutTimeoutSeconds: 600},
-	}
+	base := save(model.PlatformArtifactKindPlatformIntent, "global", "preview-base", platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "preview-base", ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", ReservedHostnames: []string{}, DefaultDNSTTL: 60}, DNSConsumers: consumers, DNS: []platformconfig.DNSIntent{{Hostname: "mail._domainkey.example.test", Type: "TXT", TTL: 60, Values: []string{"public-verification-value"}}}})
+	control := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "preview-control", Mode: "serving", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 60, RefreshSeconds: 600, StaticIntentArtifactID: base.ID, StaticIntentDigest: base.ContentHash, DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash, RequireApplicationDomains: true, RequireRouteDefaults: true, RequireDNSQueryPolicy: true, Serving: &platformproducer.ServingPolicy{CanaryRuleRef: "cohort=complete", GrayMinSeconds: 120, FullMinSeconds: 120, RolloutTimeoutSeconds: 600}}
 	return save(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, control.Generation, control), control
 }
 
@@ -66,9 +56,7 @@ func TestConfigurationPreviewSurvivesUnavailableRuntimeWithoutAuthorizingPublica
 	path := "/v1/admin/platform-config/routes/project?producer_policy_artifact_id=" + policy.ID
 	for _, query := range []string{"", "&view=configuration"} {
 		response := performJSONRequest(t, s, http.MethodGet, path+query, admin, nil)
-		if response.Code != 200 {
-			t.Fatal(response.Code, response.Body.String())
-		}
+		testkit.Require(t, response.Code == 200, response.Code, response.Body.String())
 		var result platformIntentProjectionResponse
 		mustDecodeJSON(t, response, &result)
 		testkit.Require(t, reads.Load() == 0, "configuration preview consulted unavailable runtime")

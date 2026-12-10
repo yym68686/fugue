@@ -19,19 +19,14 @@ func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *t
 		Binding model.PlatformDomainBinding `json:"binding"`
 	}
 	mustDecodeJSON(t, rootRecorder, &rootResponse)
-	testkit.Requiref(t, !(rootResponse.Binding.Hostname != "fugue.pro" ||
-		rootResponse.Binding.AppID != app.ID ||
-		rootResponse.Binding.RoutePolicy != model.EdgeRoutePolicyEnabled ||
-		rootResponse.Binding.TLSStatus != model.AppDomainTLSStatusReady), "unexpected root binding: %+v", rootResponse.Binding)
+	testkit.Requiref(t, !(rootResponse.Binding.Hostname != "fugue.pro" || rootResponse.Binding.AppID != app.ID || rootResponse.Binding.RoutePolicy != model.EdgeRoutePolicyEnabled || rootResponse.Binding.TLSStatus != model.AppDomainTLSStatusReady), "unexpected root binding: %+v", rootResponse.Binding)
 	subdomainRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/www.fugue.pro", platformAdminKey, map[string]any{"app_id": app.ID, "route_policy": model.EdgeRoutePolicyCanary, "edge_group_id": "edge-group-country-us"})
 	mustStatus(t, subdomainRecorder, http.StatusOK)
 	var subdomainResponse struct {
 		Binding model.PlatformDomainBinding `json:"binding"`
 	}
 	mustDecodeJSON(t, subdomainRecorder, &subdomainResponse)
-	testkit.Requiref(t, !(subdomainResponse.Binding.Hostname != "www.fugue.pro" ||
-		subdomainResponse.Binding.RoutePolicy != model.EdgeRoutePolicyCanary ||
-		subdomainResponse.Binding.EdgeGroupID != "edge-group-country-us"), "unexpected subdomain binding: %+v", subdomainResponse.Binding)
+	testkit.Requiref(t, !(subdomainResponse.Binding.Hostname != "www.fugue.pro" || subdomainResponse.Binding.RoutePolicy != model.EdgeRoutePolicyCanary || subdomainResponse.Binding.EdgeGroupID != "edge-group-country-us"), "unexpected subdomain binding: %+v", subdomainResponse.Binding)
 	listRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/domains?zone=fugue.pro", platformAdminKey, nil, http.StatusOK)
 	var listResponse struct {
 		Bindings []model.PlatformDomainBinding `json:"bindings"`

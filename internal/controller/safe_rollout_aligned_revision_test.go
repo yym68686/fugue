@@ -23,9 +23,7 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 	if _, ok, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !ok {
 		t.Fatal("claim aligned source operation", err)
 	}
-	r := testkit.Must(s.Store.CreateAppRelease(model.AppRelease{ID: "aligned-release", TenantID: app.TenantID, AppID: app.ID,
-		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: app.Spec.RuntimeID,
-		ResolvedImageRef: app.Spec.Image, DeploymentName: old.RevisionWorkload.DeploymentName, ServiceName: old.RevisionWorkload.ServiceName}))(t)
+	r := testkit.Must(s.Store.CreateAppRelease(model.AppRelease{ID: "aligned-release", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, DeploymentName: old.RevisionWorkload.DeploymentName, ServiceName: old.RevisionWorkload.ServiceName}))(t)
 	b := *old.RevisionWorkload
 	b.BoundAt, b.RuntimeID, b.ImageRef, b.OperationID = time.Time{}, app.Spec.RuntimeID, app.Spec.Image, op.ID
 	r = testkit.Must(s.Store.BindAppReleaseWorkload(context.Background(), r, b))(t)
@@ -40,20 +38,15 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 	mapSlice(nestedObjectValue(f.deployment, "spec", "template", "spec", "containers"))[0]["image"] = app.Spec.Image
 	canonical := map[string]any{
 		"metadata": map[string]any{"name": r.DeploymentName, "uid": "canonical-uid", "generation": 1, "labels": map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}},
-		"spec": map[string]any{"replicas": app.Spec.Replicas, "template": map[string]any{
-			"metadata": map[string]any{"annotations": map[string]any{runtime.FugueAnnotationReleaseKey: "canonical-key"}},
-			"spec":     nestedObjectValue(f.deployment, "spec", "template", "spec")}},
-		"status": map[string]any{"observedGeneration": 1, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1},
+		"spec":     map[string]any{"replicas": app.Spec.Replicas, "template": map[string]any{"metadata": map[string]any{"annotations": map[string]any{runtime.FugueAnnotationReleaseKey: "canonical-key"}}, "spec": nestedObjectValue(f.deployment, "spec", "template", "spec")}},
+		"status":   map[string]any{"observedGeneration": 1, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1},
 	}
 	labels := map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppWorkload: r.DeploymentName}
-	f.replicas = append(f.replicas, map[string]any{"metadata": map[string]any{"name": "canonical-rs", "uid": "canonical-rs-uid", "labels": labels,
-		"ownerReferences": []map[string]any{{"kind": "Deployment", "name": r.DeploymentName, "uid": "canonical-uid", "controller": true}}}})
+	f.replicas = append(f.replicas, map[string]any{"metadata": map[string]any{"name": "canonical-rs", "uid": "canonical-rs-uid", "labels": labels, "ownerReferences": []map[string]any{{"kind": "Deployment", "name": r.DeploymentName, "uid": "canonical-uid", "controller": true}}}})
 	var canonicalPod map[string]any
 	rawPod, _ := json.Marshal(f.pods[0])
 	_ = json.Unmarshal(rawPod, &canonicalPod)
-	canonicalPod["metadata"] = map[string]any{"name": "canonical-pod", "uid": "canonical-pod-uid", "resourceVersion": "1", "labels": labels,
-		"annotations":     map[string]any{runtime.FugueAnnotationReleaseKey: "canonical-key"},
-		"ownerReferences": []map[string]any{{"kind": "ReplicaSet", "name": "canonical-rs", "uid": "canonical-rs-uid", "controller": true}}}
+	canonicalPod["metadata"] = map[string]any{"name": "canonical-pod", "uid": "canonical-pod-uid", "resourceVersion": "1", "labels": labels, "annotations": map[string]any{runtime.FugueAnnotationReleaseKey: "canonical-key"}, "ownerReferences": []map[string]any{{"kind": "ReplicaSet", "name": "canonical-rs", "uid": "canonical-rs-uid", "controller": true}}}
 	objectMapField(canonicalPod, "status")["podIP"] = "192.0.2.1"
 	f.pods = append(f.pods, canonicalPod)
 	patches := new(int)
@@ -143,9 +136,7 @@ func TestAlignedRevisionQuiescesOnlyAfterCanonicalPublicationAndDrain(t *testing
 			if scenario == "idle" || scenario == "scale_conflict" {
 				wantPatches = 1
 			}
-			if *patches != wantPatches || (err == nil) != (scenario == "idle") {
-				t.Fatalf("patches=%d want=%d err=%v", *patches, wantPatches, err)
-			}
+			testkit.Requiref(t, !(*patches != wantPatches || (err == nil) != (scenario == "idle")), "patches=%d want=%d err=%v", *patches, wantPatches, err)
 			current, _ := s.Store.GetAppRelease(app.TenantID, true, release.ID)
 			testkit.Require(t, !(!reflect.DeepEqual(current, release) || f.deleteCalls != 0), "retired or rewrote the serving release, provenance, or resource objects")
 			if scenario == "idle" {

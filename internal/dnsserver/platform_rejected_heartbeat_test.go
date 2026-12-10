@@ -45,8 +45,7 @@ func TestDNSRejectedSuccessorReportsFailureWithoutReplacingLKG(t *testing.T) {
 			var mu sync.Mutex
 			var reports []platformcontrol.PlatformConsumerHeartbeatEnvelope
 			var cursor *platformcontrol.PlatformConsumerHeartbeatCursor
-			expected := model.PlatformExpectedConsumerSet{ID: candidate.Assignment.ExpectedConsumerSetID, ReleaseSetID: candidate.Assignment.ReleaseSetID, ArtifactKind: candidate.Artifact.ArtifactKind, ScopeKey: "global", ExpectedGeneration: candidate.Assignment.ExpectedGeneration,
-				Consumers: []model.PlatformExpectedConsumer{{ConsumerID: "dns-server:dns-a", Component: "dns-server", NodeID: "dns-a", ArtifactKind: candidate.Artifact.ArtifactKind, ScopeKey: "global", ExpectedGeneration: candidate.Assignment.ExpectedGeneration}}}
+			expected := model.PlatformExpectedConsumerSet{ID: candidate.Assignment.ExpectedConsumerSetID, ReleaseSetID: candidate.Assignment.ReleaseSetID, ArtifactKind: candidate.Artifact.ArtifactKind, ScopeKey: "global", ExpectedGeneration: candidate.Assignment.ExpectedGeneration, Consumers: []model.PlatformExpectedConsumer{{ConsumerID: "dns-server:dns-a", Component: "dns-server", NodeID: "dns-a", ArtifactKind: candidate.Artifact.ArtifactKind, ScopeKey: "global", ExpectedGeneration: candidate.Assignment.ExpectedGeneration}}}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/v1/platform-state/consumers/identity":

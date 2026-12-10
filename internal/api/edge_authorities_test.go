@@ -85,13 +85,7 @@ func TestAdminEdgeAuthoritiesReadsCompleteControlHandlerResponse(t *testing.T) {
 }
 
 func TestAdminEdgeAuthoritiesRejectsMissingHealthFacts(t *testing.T) {
-	for _, body := range []string{
-		`{"ready":true}`,
-		`{"ready":true,"serving_healthy":true}`,
-		`{"ready":true,"bootstrap_eligible":false}`,
-		`{"ready":true,"serving_healthy":null,"bootstrap_eligible":false}`,
-		`{"ready":true,"serving_healthy":true,"bootstrap_eligible":null}`,
-	} {
+	for _, body := range []string{`{"ready":true}`, `{"ready":true,"serving_healthy":true}`, `{"ready":true,"bootstrap_eligible":false}`, `{"ready":true,"serving_healthy":null,"bootstrap_eligible":false}`, `{"ready":true,"serving_healthy":true,"bootstrap_eligible":null}`} {
 		t.Run(body, func(t *testing.T) {
 			_, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "platform.example.test")
 			server.controlPlaneNamespace = "fugue-system"

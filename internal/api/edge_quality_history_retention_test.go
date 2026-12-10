@@ -57,8 +57,7 @@ func TestComparisonHistorySurvivesAvailabilityPublicationAndRestart(t *testing.T
 			current := receipt.Snapshot
 			current.Policy, current.CapturedAt = edgequality.DefaultPairedContinuityPolicy(), time.Now().UTC()
 			s.bindHistoricalQualityEvidence(ctx, &current, fact.NodeID)
-			testkit.Require(t, !(current.HistoricalEvidence == nil || current.HistoricalEvidence.Receipt.Digest != receipt.Digest ||
-				!current.HistoricalEvidence.Selection.CapturedAt.Equal(selection.CapturedAt)), "fallback/restart lost or renewed original comparison")
+			testkit.Require(t, !(current.HistoricalEvidence == nil || current.HistoricalEvidence.Receipt.Digest != receipt.Digest || !current.HistoricalEvidence.Selection.CapturedAt.Equal(selection.CapturedAt)), "fallback/restart lost or renewed original comparison")
 		}
 	}
 }

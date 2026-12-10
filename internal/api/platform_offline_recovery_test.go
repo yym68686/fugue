@@ -55,12 +55,7 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 	mustNoErr(t, err)
 	var content map[string]any
 	mustNoErr(t, json.Unmarshal(body, &content))
-	gate, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope},
-		Generation:   policy.Generation,
-		Content:      content,
-	})
+	gate, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: policy.Generation, Content: content})
 	mustNoErr(t, err)
 	gate, err = s.store.ValidatePlatformArtifact(gate.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
 	mustNoErr(t, err)
@@ -68,11 +63,7 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 	mustNoErr(t, err)
 	static, err := s.store.GetPlatformArtifact(policy.StaticIntentArtifactID)
 	mustNoErr(t, err)
-	release := model.PlatformArtifactRelease{
-		ID: "fixture-release", ArtifactID: gate.ID, ArtifactKind: gate.ArtifactKind, ScopeKey: gate.ScopeKey,
-		Generation: gate.Generation, ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive,
-		Version: 4, FencingToken: 6,
-	}
+	release := model.PlatformArtifactRelease{ID: "fixture-release", ArtifactID: gate.ID, ArtifactKind: gate.ArtifactKind, ScopeKey: gate.ScopeKey, Generation: gate.Generation, ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive, Version: 4, FencingToken: 6}
 	current := offlinerecovery.ReleaseBinding{ReleaseID: release.ID, ReleaseVersion: release.Version, ReleaseFence: release.FencingToken, PolicyID: gate.ID, PolicyDigest: gate.ContentHash, DNSPolicyDigest: dns.ContentHash, StaticIntentDigest: static.ContentHash}
 	public, private, err := ed25519.GenerateKey(nil)
 	mustNoErr(t, err)
@@ -148,20 +139,14 @@ func TestOfflineRecoveryProbeBudgetAndConcurrentReplicas(t *testing.T) {
 	wg.Wait()
 	mustNoErr(t, s.reconcileOfflineEdgeRecovery(context.Background(), policy))
 	o, err := s.readOfflineRecovery(context.Background(), hold)
-	if err != nil || calls.Load() != 1 || o.Successes != 1 || o.Admitted {
-		t.Fatal("replicas or retries inflated recovery", calls.Load(), o, err)
-	}
+	testkit.Require(t, !(err != nil || calls.Load() != 1 || o.Successes != 1 || o.Admitted), "replicas or retries inflated recovery", calls.Load(), o, err)
 }
 
 func TestOfflineRecoveryReplacementResumesPersistedClaim(t *testing.T) {
 	s, policy, hold, _ := offlineRecoveryFixture(t)
 	key := platformproducer.OfflineRecoveryKey(hold)
 	now := time.Now().UTC()
-	prior := platformproducer.OfflineRecoveryObservation{
-		EdgeID: hold.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(hold),
-		LastAttempt: now.Add(-time.Minute), LastSuccess: now.Add(-7 * time.Minute),
-		ProofValidUntil: now.Add(time.Hour), Successes: 1,
-	}
+	prior := platformproducer.OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(hold), LastAttempt: now.Add(-time.Minute), LastSuccess: now.Add(-7 * time.Minute), ProofValidUntil: now.Add(time.Hour), Successes: 1}
 	save := func(o platformproducer.OfflineRecoveryObservation) {
 		t.Helper()
 		locked, err := s.store.UpdateObservationCheckpoint(t.Context(), key, func([]byte) ([]byte, error) { return json.Marshal(o) })
@@ -221,9 +206,7 @@ func TestPinnedWorkerRecoveryRejectsOldCodeAndDoesNotObserveOfflineNode(t *testi
 	code.ServiceUID = "22222222-2222-2222-2222-222222222222"
 	code.WorkerReleaseDigest = "sha256:" + strings.Repeat("a", 64)
 	h.Recovery.WorkerTarget = &platformproducer.OfflineWorkerTarget{NodeUID: code.NodeUID, ServiceUID: code.ServiceUID, ReleaseDigest: code.WorkerReleaseDigest, WorkerSourceSHA: code.WorkerSourceSHA, WorkerImage: code.WorkerImageDigest}
-	o := platformproducer.OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(h),
-		Admitted: true, LastAttempt: now, LastSuccess: now, ProofValidUntil: now.Add(time.Minute), Successes: h.Recovery.SuccessThreshold,
-		LastResult: "route_code_verified", RouteCode: &code}
+	o := platformproducer.OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(h), Admitted: true, LastAttempt: now, LastSuccess: now, ProofValidUntil: now.Add(time.Minute), Successes: h.Recovery.SuccessThreshold, LastResult: "route_code_verified", RouteCode: &code}
 	live, reads := code, 0
 	s.offlineCapacityCode = func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) {
 		reads++
@@ -290,11 +273,7 @@ func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T)
 	otherHold := retiredHold
 	otherHold.EdgeID, otherHold.PublicIPv4 = "edge-b", "9.9.9.9"
 	input.OfflineEdges = []platformproducer.OfflineEdge{retiredHold, otherHold}
-	nodes := []model.EdgeNode{
-		{ID: retiredHold.EdgeID, EdgeGroupID: retiredHold.EdgeGroupID, PublicIPv4: retiredHold.PublicIPv4},
-		{ID: otherHold.EdgeID, EdgeGroupID: otherHold.EdgeGroupID, PublicIPv4: otherHold.PublicIPv4},
-		{ID: "edge-c", EdgeGroupID: retiredHold.EdgeGroupID, PublicIPv4: "8.8.4.4"},
-	}
+	nodes := []model.EdgeNode{{ID: retiredHold.EdgeID, EdgeGroupID: retiredHold.EdgeGroupID, PublicIPv4: retiredHold.PublicIPv4}, {ID: otherHold.EdgeID, EdgeGroupID: otherHold.EdgeGroupID, PublicIPv4: otherHold.PublicIPv4}, {ID: "edge-c", EdgeGroupID: retiredHold.EdgeGroupID, PublicIPv4: "8.8.4.4"}}
 	for _, hold := range input.OfflineEdges {
 		o := platformproducer.OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(hold), LastAttempt: at, LastSuccess: at, ProofValidUntil: at.Add(time.Hour), Successes: 3, Admitted: true}
 		testkit.NoErr(t, testkit.Err(s.store.UpdateObservationCheckpoint(t.Context(), platformproducer.OfflineRecoveryKey(hold), func([]byte) ([]byte, error) { return json.Marshal(o) })))

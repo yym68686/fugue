@@ -36,24 +36,12 @@ func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
 	}
 	testkit.Require(t, sharedRuntimeID != "", "expected US managed shared runtime")
 	app := model.App{
-		ID:       "app_demo",
-		TenantID: tenant.ID,
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: ownedRuntime.ID, Replicas: 1},
-		Bindings: []model.ServiceBinding{{ID: "binding_pg", TenantID: tenant.ID, AppID: "app_demo", ServiceID: "svc_pg", Alias: "postgres"}},
-		BackingServices: []model.BackingService{
-			{
-				ID:          "svc_pg",
-				TenantID:    tenant.ID,
-				ProjectID:   "project_demo",
-				OwnerAppID:  "app_demo",
-				Name:        "demo-postgres",
-				Type:        model.BackingServiceTypePostgres,
-				Provisioner: model.BackingServiceProvisionerManaged,
-				Status:      model.BackingServiceStatusActive,
-				Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: ownedRuntime.ID, Instances: 1}},
-			},
-		},
+		ID:              "app_demo",
+		TenantID:        tenant.ID,
+		Name:            "demo",
+		Spec:            model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: ownedRuntime.ID, Replicas: 1},
+		Bindings:        []model.ServiceBinding{{ID: "binding_pg", TenantID: tenant.ID, AppID: "app_demo", ServiceID: "svc_pg", Alias: "postgres"}},
+		BackingServices: []model.BackingService{{ID: "svc_pg", TenantID: tenant.ID, ProjectID: "project_demo", OwnerAppID: "app_demo", Name: "demo-postgres", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Status: model.BackingServiceStatusActive, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: ownedRuntime.ID, Instances: 1}}}},
 	}
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
 	clusterName := "demo-postgres"
@@ -65,17 +53,11 @@ func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
 		case cloudNativePGClusterAPIPath(namespace, clusterName):
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": clusterName}, "spec": map[string]any{"instances": 1}, "status": map[string]any{"currentPrimary": primaryPodName}}), "encode cluster")
 		case "/api/v1/namespaces/" + namespace + "/pods/" + primaryPodName:
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": primaryPodName, "creationTimestamp": "2026-04-07T00:00:00Z"},
-				"spec":     map[string]any{"volumes": []map[string]any{{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": primaryPodName}}}},
-				"status":   map[string]any{"phase": "Pending"},
-			}), "encode pod")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": primaryPodName, "creationTimestamp": "2026-04-07T00:00:00Z"}, "spec": map[string]any{"volumes": []map[string]any{{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": primaryPodName}}}}, "status": map[string]any{"phase": "Pending"}}), "encode pod")
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims/" + primaryPodName:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": primaryPodName, "annotations": map[string]any{pvcSelectedNodeAnnotation: sharedNodeName}}, "spec": map[string]any{"volumeName": "pvc-demo"}}), "encode pvc")
 		case "/api/v1/nodes/" + sharedNodeName:
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": sharedNodeName, "labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sharedNodeName}},
-			}), "encode node")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": sharedNodeName, "labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sharedNodeName}}}), "encode node")
 		default:
 			http.NotFound(w, r)
 		}
@@ -113,22 +95,7 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 		}
 	}
 	testkit.Requiref(t, !(sourceRuntimeID == "" || targetRuntimeID == ""), "expected managed shared source/target runtimes, got source=%q target=%q", sourceRuntimeID, targetRuntimeID)
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: sourceRuntimeID,
-		Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128},
-		Postgres: &model.AppPostgresSpec{
-			ServiceName:                      "demo-postgres",
-			RuntimeID:                        sourceRuntimeID,
-			FailoverTargetRuntimeID:          targetRuntimeID,
-			Instances:                        2,
-			SynchronousReplicas:              1,
-			PrimaryPlacementPendingRebalance: true,
-			Resources:                        &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128},
-		},
-	}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", CommitSHA: "head"}, model.AppRoute{}))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: sourceRuntimeID, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}, Postgres: &model.AppPostgresSpec{ServiceName: "demo-postgres", RuntimeID: sourceRuntimeID, FailoverTargetRuntimeID: targetRuntimeID, Instances: 2, SynchronousReplicas: 1, PrimaryPlacementPendingRebalance: true, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}}}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", CommitSHA: "head"}, model.AppRoute{}))(t)
 	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "us"}}), "resync managed shared runtimes")
 	sourceRuntime := testkit.Must(stateStore.GetRuntime(sourceRuntimeID))(t)
 	testkit.Requiref(t, sourceRuntime.Status == model.RuntimeStatusOffline, "expected source runtime offline, got %q", sourceRuntime.Status)
@@ -142,17 +109,9 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case cloudNativePGClusterAPIPath(namespace, clusterName):
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": clusterName},
-				"spec":     map[string]any{"instances": 2},
-				"status":   map[string]any{"readyInstances": 2, "currentPrimary": primaryPodName, "targetPrimary": primaryPodName},
-			}), "encode cluster")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": clusterName}, "spec": map[string]any{"instances": 2}, "status": map[string]any{"readyInstances": 2, "currentPrimary": primaryPodName, "targetPrimary": primaryPodName}}), "encode cluster")
 		case "/api/v1/namespaces/" + namespace + "/pods/" + primaryPodName:
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": primaryPodName},
-				"spec":     map[string]any{"nodeName": targetNodeName},
-				"status":   map[string]any{"phase": "Running", "podIP": "10.42.0.44", "conditions": []map[string]any{{"type": "Ready", "status": "True"}}},
-			}), "encode pod")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": primaryPodName}, "spec": map[string]any{"nodeName": targetNodeName}, "status": map[string]any{"phase": "Running", "podIP": "10.42.0.44", "conditions": []map[string]any{{"type": "Ready", "status": "True"}}}}), "encode pod")
 		case "/api/v1/nodes/" + targetNodeName:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": targetNodeName, "labels": map[string]any{runtimepkg.RuntimeIDLabelKey: targetRuntime.ID, kubeHostnameLabelKey: targetNodeName}}}), "encode node")
 		default:
@@ -196,9 +155,7 @@ func TestObservedManagedPostgresDesiredAppCorrectsBoundSameRuntimeNode(t *testin
 	svc := managedPostgresPlacementControllerService(t, stateStore, app, service, runtimeObj.ID, "node-current")
 	updated, changed := testkit.Must2(svc.observedManagedPostgresDesiredApp(context.Background(), app))(t)
 	testkit.Require(t, changed, "expected same-runtime primary node correction")
-	if updated.Spec.Postgres != nil {
-		t.Fatalf("bound correction leaked postgres into app spec: %+v", updated.Spec.Postgres)
-	}
+	testkit.Requiref(t, updated.Spec.Postgres == nil, "bound correction leaked postgres into app spec: %+v", updated.Spec.Postgres)
 	postgres := store.OwnedManagedPostgresSpec(updated)
 	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != runtimeObj.ID || postgres.PrimaryNodeName != "node-current"), "bound correction did not persist exact runtime/node: %+v", postgres)
 	storedService := testkit.Must(stateStore.GetBackingService(service.ID))(t)
@@ -242,9 +199,7 @@ func newBoundManagedPostgresPlacementControllerFixture(
 	project := mustCreateProject(t, stateStore, tenant.ID, "bound-placement", "")
 	runtimeObj, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "source-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "bound-placement", "", model.AppSpec{Image: "ghcr.io/example/bound:1", Replicas: 1, RuntimeID: runtimeObj.ID}))(t)
-	service := testkit.Must(stateStore.CreateBackingService(tenant.ID, project.ID, "bound-postgres", "", model.BackingServiceSpec{
-		Postgres: &model.AppPostgresSpec{Database: "bound", User: "bound", Password: "secret", ServiceName: "bound-postgres", RuntimeID: runtimeObj.ID, PrimaryNodeName: "node-stored", StorageSize: "1Gi", Instances: 1},
-	}))(t)
+	service := testkit.Must(stateStore.CreateBackingService(tenant.ID, project.ID, "bound-postgres", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "bound", User: "bound", Password: "secret", ServiceName: "bound-postgres", RuntimeID: runtimeObj.ID, PrimaryNodeName: "node-stored", StorageSize: "1Gi", Instances: 1}}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil)), "bind placement service")
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	return stateStore, app, service, runtimeObj
@@ -268,11 +223,7 @@ func managedPostgresPlacementControllerService(
 		case cloudNativePGClusterAPIPath(namespace, clusterName):
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": clusterName}, "spec": map[string]any{"instances": 1}, "status": map[string]any{"readyInstances": 1, "currentPrimary": primaryPod, "targetPrimary": primaryPod}})
 		case "/api/v1/namespaces/" + namespace + "/pods/" + primaryPod:
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": primaryPod},
-				"spec":     map[string]any{"nodeName": observedNodeName},
-				"status":   map[string]any{"phase": "Running", "podIP": primaryIP, "conditions": []map[string]any{{"type": "Ready", "status": "True"}}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": primaryPod}, "spec": map[string]any{"nodeName": observedNodeName}, "status": map[string]any{"phase": "Running", "podIP": primaryIP, "conditions": []map[string]any{{"type": "Ready", "status": "True"}}}})
 		case "/api/v1/nodes/" + observedNodeName:
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": observedNodeName, "labels": map[string]any{runtimepkg.RuntimeIDLabelKey: observedRuntimeID}}})
 		default:
@@ -309,21 +260,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 		}
 	}
 	testkit.Require(t, sharedRuntimeID != "", "expected US managed shared runtime")
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:old",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: ownedRuntime.ID,
-		Postgres:  &model.AppPostgresSpec{ServiceName: "demo-postgres", RuntimeID: ownedRuntime.ID, Instances: 1},
-	}, model.AppSource{
-		Type:           model.AppSourceTypeGitHubPublic,
-		RepoURL:        "https://github.com/example/demo",
-		RepoBranch:     "main",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		DockerfilePath: "Dockerfile",
-		ComposeService: "web",
-		CommitSHA:      "oldcommit",
-	}, model.AppRoute{})
+	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:old", Ports: []int{8080}, Replicas: 1, RuntimeID: ownedRuntime.ID, Postgres: &model.AppPostgresSpec{ServiceName: "demo-postgres", RuntimeID: ownedRuntime.ID, Instances: 1}}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", ComposeService: "web", CommitSHA: "oldcommit"}, model.AppRoute{})
 	mustNoErr(t, err)
 	desiredSpec := app.Spec
 	desiredSpec.Image = "ghcr.io/example/demo:new"
@@ -344,15 +281,9 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 		case cloudNativePGClusterAPIPath(namespace, clusterName):
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": clusterName}, "spec": map[string]any{"instances": 1}, "status": map[string]any{"currentPrimary": primaryPodName}}), "encode cluster")
 		case "/api/v1/namespaces/" + namespace + "/pods/" + primaryPodName:
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": primaryPodName, "creationTimestamp": "2026-04-07T00:00:00Z"},
-				"spec":     map[string]any{"nodeName": sharedNodeName},
-				"status":   map[string]any{"phase": "Running"},
-			}), "encode pod")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": primaryPodName, "creationTimestamp": "2026-04-07T00:00:00Z"}, "spec": map[string]any{"nodeName": sharedNodeName}, "status": map[string]any{"phase": "Running"}}), "encode pod")
 		case "/api/v1/nodes/" + sharedNodeName:
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": sharedNodeName, "labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sharedNodeName}},
-			}), "encode node")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": sharedNodeName, "labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sharedNodeName}}}), "encode node")
 		default:
 			http.NotFound(w, r)
 		}

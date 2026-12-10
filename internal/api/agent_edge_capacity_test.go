@@ -18,11 +18,7 @@ import (
 )
 
 func agentCapacityFixture(id, address string, now time.Time) (corev1.Node, kubeNodeSummary) {
-	n := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: id, UID: types.UID(id + "-uid"), CreationTimestamp: metav1.NewTime(now.Add(-time.Hour))}, Status: corev1.NodeStatus{
-		Addresses:   []corev1.NodeAddress{{Type: corev1.NodeExternalIP, Address: address}},
-		Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("1Gi")},
-		Conditions:  []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}, {Type: corev1.NodeMemoryPressure, Status: corev1.ConditionFalse}, {Type: corev1.NodeDiskPressure, Status: corev1.ConditionFalse}, {Type: corev1.NodePIDPressure, Status: corev1.ConditionFalse}},
-	}}
+	n := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: id, UID: types.UID(id + "-uid"), CreationTimestamp: metav1.NewTime(now.Add(-time.Hour))}, Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeExternalIP, Address: address}}, Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("1Gi")}, Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}, {Type: corev1.NodeMemoryPressure, Status: corev1.ConditionFalse}, {Type: corev1.NodeDiskPressure, Status: corev1.ConditionFalse}, {Type: corev1.NodePIDPressure, Status: corev1.ConditionFalse}}}}
 	var summary kubeNodeSummary
 	summary.Node.NodeName = id
 	summary.Node.CPU.Time = now.Add(-2 * time.Second).Format(time.RFC3339Nano)

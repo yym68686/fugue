@@ -56,15 +56,13 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	before, _ := os.ReadFile(path)
 	exported, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{original.Bundle.Generation})
 	testkit.Require(t, !(err != nil || len(exported.Generations[0].PublicationBindings) != 2), "exact historical issuance no longer reproducible", err)
-	testkit.Require(t, !(!reflect.DeepEqual(exported.Generations[0].SignedBodies[0].Bundle, original.Bundle) ||
-		exported.Generations[0].SignedBodies[0].Source != "publication_originals" || exported.AdmissionAuthenticated || exported.DependencyClosure), "export rebound original or claimed admission")
+	testkit.Require(t, !(!reflect.DeepEqual(exported.Generations[0].SignedBodies[0].Bundle, original.Bundle) || exported.Generations[0].SignedBodies[0].Source != "publication_originals" || exported.AdmissionAuthenticated || exported.DependencyClosure), "export rebound original or claimed admission")
 	if result, err := (GroupAuthorityPublisher{Store: cold, Signer: signer}).RefreshPublishedLKG(t.Context(), group, inventory.ObservedAt.Add(time.Hour)); err == nil && result.Status != GroupAuthorityStatusFailed {
 		t.Fatal("reopen without trusted capture policy bypassed durable requirement")
 	}
 	after, _ := os.ReadFile(path)
 	afterState, readErr := cold.readGroupState(path, group)
-	testkit.Require(t, !(readErr != nil || bytes.Equal(before, after) || !sameGroupCompileValue(restored.PublicationOriginals, afterState.PublicationOriginals) ||
-		!sameGroupCompileValue(restored.Published, afterState.Published) || afterState.AuthorityLedger[len(afterState.AuthorityLedger)-1].FailureCode != GroupAuthorityFailurePendingRetention), "refused refresh lost originals/LKG or mandatory audit", readErr)
+	testkit.Require(t, !(readErr != nil || bytes.Equal(before, after) || !sameGroupCompileValue(restored.PublicationOriginals, afterState.PublicationOriginals) || !sameGroupCompileValue(restored.Published, afterState.Published) || afterState.AuthorityLedger[len(afterState.AuthorityLedger)-1].FailureCode != GroupAuthorityFailurePendingRetention), "refused refresh lost originals/LKG or mandatory audit", readErr)
 	// Current trust still controls authentication of an intact old original.
 	keyPath := filepath.Join(keys, group+".json")
 	var policy groupBundleSigningKeyringFile
@@ -138,8 +136,7 @@ func TestGroupPublicationOriginalBoundRefusesWholeCASWithoutPruning(t *testing.T
 		t.Fatal("publication exceeded custody capacity")
 	}
 	state, err := s.readGroupState(path, group)
-	testkit.Require(t, !(err != nil || !sameGroupCompileValue(before.PublicationOriginals, state.PublicationOriginals) || !sameGroupCompileValue(before.Published, state.Published) ||
-		len(state.PublicationOriginals) != 32 || len(state.AuthorityLedger) != 33 || state.AuthorityLedger[32].FailureCode != GroupAuthorityFailurePendingRetention), "bound refusal pruned originals or advanced publication", err)
+	testkit.Require(t, !(err != nil || !sameGroupCompileValue(before.PublicationOriginals, state.PublicationOriginals) || !sameGroupCompileValue(before.Published, state.Published) || len(state.PublicationOriginals) != 32 || len(state.AuthorityLedger) != 33 || state.AuthorityLedger[32].FailureCode != GroupAuthorityFailurePendingRetention), "bound refusal pruned originals or advanced publication", err)
 }
 
 func TestGroupPublicationOriginalDoesNotBackfillLegacyIssuance(t *testing.T) {

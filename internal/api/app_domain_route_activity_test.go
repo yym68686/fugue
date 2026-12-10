@@ -51,14 +51,10 @@ func TestStoppedDomainDiagnosisKeepsTLSReadyWithoutClaimingActiveRoute(t *testin
 	host := "stopped.customer.test"
 	resolver.cname[host] = server.primaryCustomDomainTarget(app) + "."
 	r := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", key, map[string]any{"hostname": host})
-	if r.Code != 200 {
-		t.Fatal(r.Body.String())
-	}
+	testkit.Require(t, r.Code == 200, r.Body.String())
 	cert, private, metadata := generateTestTLSCertificateBundle(t, host)
 	r = performJSONRequest(t, server, http.MethodPut, "/v1/edge/domains/"+host+"/tls-bundle?token=edge-secret", "", map[string]any{"certificate_pem": cert, "private_key_pem": private, "metadata_json": metadata, "issuer_storage": "issuer"})
-	if r.Code != 200 {
-		t.Fatal(r.Body.String())
-	}
+	testkit.Require(t, r.Code == 200, r.Body.String())
 	// A pure diagnosis of stopped intent must not need a runtime refresh or
 	// modify the existing valid domain/certificate to correct its status.
 	domain := testkit.Must(state.GetAppDomain(host))(t)

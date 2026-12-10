@@ -125,8 +125,7 @@ func TestInventoryProducerAcceptsReleaseAuditChangeAtSameServingEpoch(t *testing
 	second.Inventory.Instances[0].ReleaseEpoch = second.Inventory.ActiveEpoch.ReleaseEpoch
 	stored, err := store.StoreGroupInventoryProducerHeartbeat(ctx, identity, second, now.Add(time.Second))
 	mustNoErr(t, err)
-	testkit.Requiref(t, !(stored.Sequence != 2 || stored.ActiveEpoch.ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch ||
-		len(stored.Instances) != 1 || stored.Instances[0].ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch), "stored inventory did not advance release audit: %+v", stored)
+	testkit.Requiref(t, !(stored.Sequence != 2 || stored.ActiveEpoch.ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch || len(stored.Instances) != 1 || stored.Instances[0].ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch), "stored inventory did not advance release audit: %+v", stored)
 	producer, exists, err := store.ReadGroupInventoryProducerState(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || !exists || producer.Generation != 2 || producer.ActiveEpoch.ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch), "producer state did not advance release audit: state=%+v exists=%t err=%v", producer, exists, err)
 }

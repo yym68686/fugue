@@ -50,14 +50,11 @@ VALUES
 	defer db.Close()
 	projection := PostgresPolicies{DB: db}
 	testkit.WantErr(t, testkit.Err(projection.ListAutomationShadowPolicies(ctx)), "unprovisioned role can list policies")
-	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
-		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.list_policies_v1() TO " + role)
+	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role + "; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.list_policies_v1() TO " + role)
 	for _, query := range []string{"SELECT metadata_json FROM public.fugue_automation_policies", "UPDATE public.fugue_automation_policies SET mode='disabled'", "SELECT metadata_json FROM fugue_automation_shadow.list_policies_v1()"} {
 		testkit.WantErrf(t, testkit.Err(db.ExecContext(ctx, query)), "projection role could execute %s", query)
 	}
 	rows, err := projection.ListAutomationShadowPolicies(ctx)
 	testkit.Requiref(t, !(err != nil || len(rows) != 3), "cannot read ordered projection: rows=%d err=%v", len(rows), err)
-	testkit.Requiref(t, !(rows[0].ID != "disabled" || rows[0].Mode != model.GatePolicyModeDisabled || len(rows[0].Rules) != 0 ||
-		rows[1].ID != "shadow-a" || rows[1].Generation != 4 || len(rows[1].Rules) != 1 || rows[1].Rules[0].ID != "rule-a" ||
-		rows[2].ID != "shadow-z"), "policy order, evaluation input or redaction changed: %+v", rows)
+	testkit.Requiref(t, !(rows[0].ID != "disabled" || rows[0].Mode != model.GatePolicyModeDisabled || len(rows[0].Rules) != 0 || rows[1].ID != "shadow-a" || rows[1].Generation != 4 || len(rows[1].Rules) != 1 || rows[1].Rules[0].ID != "rule-a" || rows[2].ID != "shadow-z"), "policy order, evaluation input or redaction changed: %+v", rows)
 }

@@ -27,24 +27,15 @@ func partialFrontRollbackFixture() (releaseguardian.CurrentAuthority, []frontRep
 	var observed []frontRepairWitness
 	stale := false
 	for _, node := range cohort {
-		state := edgegroupfront.ActivationState{
-			GroupID: before.GroupID, Schema: edgegroupfront.ActivationStateSchemaV1, Authority: edgegroupfront.ActivationAuthority,
-			Generation: before.CurrentFrontGeneration, PreviousSlot: string(before.PreviousWorkerSlot), ActiveSlot: string(before.CurrentWorkerSlot),
-			BundleGeneration: before.CurrentBundleGeneration, WorkerSourceCommit: before.CurrentWorkerSourceSHA, WorkerImageDigest: before.CurrentWorkerImageDigest,
-			Operation: edgegroupfront.ActivationOperationPromote, UpdatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Reason: "test authority fixture",
-		}
+		state := edgegroupfront.ActivationState{GroupID: before.GroupID, Schema: edgegroupfront.ActivationStateSchemaV1, Authority: edgegroupfront.ActivationAuthority, Generation: before.CurrentFrontGeneration, PreviousSlot: string(before.PreviousWorkerSlot), ActiveSlot: string(before.CurrentWorkerSlot), BundleGeneration: before.CurrentBundleGeneration, WorkerSourceCommit: before.CurrentWorkerSourceSHA, WorkerImageDigest: before.CurrentWorkerImageDigest, Operation: edgegroupfront.ActivationOperationPromote, UpdatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Reason: "test authority fixture"}
 		if node.Admitted {
 			state.Generation++
 			state.PreviousSlot, state.ActiveSlot = state.ActiveSlot, state.PreviousSlot
 			state.Operation, state.RollbackOfGeneration = edgegroupfront.ActivationOperationRollback, before.CurrentFrontGeneration
 			state.WorkerSourceCommit, state.WorkerImageDigest = before.PreviousWorkerSourceSHA, before.PreviousWorkerImageDigest
 		}
-		observed = append(observed, frontRepairWitness{frontRepairMember: frontRepairMember{Node: node, FrontPodUID: node.Name + "-front-uid", TargetWorkerPodUID: node.Name + "-target-uid",
-			FrontProcessID: node.Name + "-front-process", TargetWorkerProcessID: node.Name + "-worker-process", TargetCaddyProcessID: node.Name + "-caddy-process",
-			Activation: state, TargetWorkerSlot: before.CurrentWorkerSlot, TargetWorkerSourceSHA: before.CurrentWorkerSourceSHA, TargetWorkerImage: before.CurrentWorkerImageDigest}, LiveFront: liveFrontRepairFixture(state),
-			TargetWorkerHealth: authorityWorkerHealth{Healthy: true, Status: "ok", EdgeGroupID: before.GroupID, BundleVersion: "live.p43.r3",
-				CaddyAppliedVersion: "live.p43.r3", PublicationSequence: 43, ServingGeneration: "live", StaleCache: &stale,
-				BundleValidUntil: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}})
+		observed = append(observed, frontRepairWitness{frontRepairMember: frontRepairMember{Node: node, FrontPodUID: node.Name + "-front-uid", TargetWorkerPodUID: node.Name + "-target-uid", FrontProcessID: node.Name + "-front-process", TargetWorkerProcessID: node.Name + "-worker-process", TargetCaddyProcessID: node.Name + "-caddy-process", Activation: state, TargetWorkerSlot: before.CurrentWorkerSlot, TargetWorkerSourceSHA: before.CurrentWorkerSourceSHA, TargetWorkerImage: before.CurrentWorkerImageDigest}, LiveFront: liveFrontRepairFixture(state),
+			TargetWorkerHealth: authorityWorkerHealth{Healthy: true, Status: "ok", EdgeGroupID: before.GroupID, BundleVersion: "live.p43.r3", CaddyAppliedVersion: "live.p43.r3", PublicationSequence: 43, ServingGeneration: "live", StaleCache: &stale, BundleValidUntil: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)}})
 	}
 	return before, cohort, observed
 }
@@ -58,8 +49,7 @@ func liveFrontRepairFixture(state edgegroupfront.ActivationState) observedFront 
 func TestPartialFrontRollbackRepairPlanBindsBothCodeAndPublication(t *testing.T) {
 	before, cohort, observed := partialFrontRollbackFixture()
 	plan, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed)
-	testkit.Requiref(t, !(err != nil || plan.Before != before || plan.TargetGeneration != before.CurrentFrontGeneration+2 ||
-		len(plan.Members) != len(cohort) || plan.Members[0].Node.Name != "edge-a" || !exactSHA256Digest(plan.Digest)), "unexpected plan: %+v, error=%v", plan, err)
+	testkit.Requiref(t, !(err != nil || plan.Before != before || plan.TargetGeneration != before.CurrentFrontGeneration+2 || len(plan.Members) != len(cohort) || plan.Members[0].Node.Name != "edge-a" || !exactSHA256Digest(plan.Digest)), "unexpected plan: %+v, error=%v", plan, err)
 	testkit.Require(t, !(observed[0].Node.Name != "edge-c" || before.CurrentBundleGeneration == before.PreviousBundleGeneration), "invalid test fixture or plan modified its input")
 	reordered := []frontRepairWitness{observed[2], observed[0], observed[1]}
 	replayed, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, reordered)
@@ -149,10 +139,7 @@ func TestPartialFrontRollbackRepairPlanRequiresPreparedWorkerBeforeSwitch(t *tes
 	for i := range observed {
 		observed[i].ObservedAt = now
 	}
-	p := edgegroupfront.PublicationPreparation{Schema: edgegroupfront.PublicationPreparationSchema,
-		Previous: observed[0].Activation, TargetSlot: string(before.CurrentWorkerSlot), BundleGeneration: before.CurrentBundleGeneration,
-		WorkerSourceCommit: before.CurrentWorkerSourceSHA, WorkerImageDigest: before.CurrentWorkerImageDigest,
-		CreatedAt: now, ExpiresAt: now.Add(edgegroupfront.PublicationPreparationLifetime)}
+	p := edgegroupfront.PublicationPreparation{Schema: edgegroupfront.PublicationPreparationSchema, Previous: observed[0].Activation, TargetSlot: string(before.CurrentWorkerSlot), BundleGeneration: before.CurrentBundleGeneration, WorkerSourceCommit: before.CurrentWorkerSourceSHA, WorkerImageDigest: before.CurrentWorkerImageDigest, CreatedAt: now, ExpiresAt: now.Add(edgegroupfront.PublicationPreparationLifetime)}
 	verify := func(w []frontRepairWitness, rv string, preparations map[string]edgegroupfront.PublicationPreparation, at time.Time) error {
 		return verifyFrontRepairPrepared(plan, before, "pointer-uid", rv, cohort, w, preparations, at)
 	}
@@ -196,14 +183,9 @@ func TestPartialFrontRollbackRepairOnlyPreparesDivergedMemberWithoutSwitch(t *te
 	before, cohort, observed := partialFrontRollbackFixture()
 	path := filepath.Join(t.TempDir(), "activation.json")
 	timebase := observed[0].Activation.UpdatedAt
-	init := edgegroupfront.ActivationCASRequest{GroupID: before.GroupID, ExpectedSlot: string(before.PreviousWorkerSlot), TargetSlot: string(before.PreviousWorkerSlot),
-		BundleGeneration: before.PreviousBundleGeneration, WorkerSourceCommit: before.PreviousWorkerSourceSHA, WorkerImageDigest: before.PreviousWorkerImageDigest,
-		InitialGeneration: before.PreviousFrontGeneration, Operation: edgegroupfront.ActivationOperationInit, Reason: "initialize test Front"}
+	init := edgegroupfront.ActivationCASRequest{GroupID: before.GroupID, ExpectedSlot: string(before.PreviousWorkerSlot), TargetSlot: string(before.PreviousWorkerSlot), BundleGeneration: before.PreviousBundleGeneration, WorkerSourceCommit: before.PreviousWorkerSourceSHA, WorkerImageDigest: before.PreviousWorkerImageDigest, InitialGeneration: before.PreviousFrontGeneration, Operation: edgegroupfront.ActivationOperationInit, Reason: "initialize test Front"}
 	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, init, timebase)))
-	promote := edgegroupfront.ActivationCASRequest{GroupID: before.GroupID, ExpectedGeneration: before.PreviousFrontGeneration,
-		ExpectedSlot: string(before.PreviousWorkerSlot), TargetSlot: string(before.CurrentWorkerSlot), BundleGeneration: before.CurrentBundleGeneration,
-		WorkerSourceCommit: before.CurrentWorkerSourceSHA, WorkerImageDigest: before.CurrentWorkerImageDigest,
-		Operation: edgegroupfront.ActivationOperationPromote, Reason: "activate committed test Worker"}
+	promote := edgegroupfront.ActivationCASRequest{GroupID: before.GroupID, ExpectedGeneration: before.PreviousFrontGeneration, ExpectedSlot: string(before.PreviousWorkerSlot), TargetSlot: string(before.CurrentWorkerSlot), BundleGeneration: before.CurrentBundleGeneration, WorkerSourceCommit: before.CurrentWorkerSourceSHA, WorkerImageDigest: before.CurrentWorkerImageDigest, Operation: edgegroupfront.ActivationOperationPromote, Reason: "activate committed test Worker"}
 	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, promote, timebase.Add(time.Second))))
 	rollback := init
 	rollback.InitialGeneration, rollback.ExpectedGeneration = 0, before.CurrentFrontGeneration
@@ -227,6 +209,5 @@ func TestPartialFrontRollbackRepairOnlyPreparesDivergedMemberWithoutSwitch(t *te
 	for i := range observed {
 		observed[i].ObservedAt = now
 	}
-	testkit.NoErr(t, verifyFrontRepairPrepared(plan, before, "pointer-uid", "101", cohort, observed,
-		map[string]edgegroupfront.PublicationPreparation{observed[0].Node.Name: prepared}, now.Add(time.Second)), "exact current route and real preparation were not accepted")
+	testkit.NoErr(t, verifyFrontRepairPrepared(plan, before, "pointer-uid", "101", cohort, observed, map[string]edgegroupfront.PublicationPreparation{observed[0].Node.Name: prepared}, now.Add(time.Second)), "exact current route and real preparation were not accepted")
 }

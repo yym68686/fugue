@@ -96,11 +96,7 @@ func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {
 
 func TestStaticTopologySurvivesProducerProjection(t *testing.T) {
 	_, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
-	topology := edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion,
-		Cells: []edgetopology.AuthorityCell{{ID: "cell-a", LegacyGroupID: "edge-group-a"}},
-		Pools: []edgetopology.ServingPool{{ID: "pool-a"}},
-		Edges: []edgetopology.Edge{{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-a"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}}},
-	}
+	topology := edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: "cell-a", LegacyGroupID: "edge-group-a"}}, Pools: []edgetopology.ServingPool{{ID: "pool-a"}}, Edges: []edgetopology.Edge{{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-a"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}}}}
 	projection := testkit.Must(server.capturePlatformIntentWithStatic(context.Background(), platformProducerPrincipal(), platformproducer.StaticIntentInput{EdgeTopology: &topology}))(t)
 	if projection.Intent.EdgeTopology == nil || !reflect.DeepEqual(*projection.Intent.EdgeTopology, topology) ||
 		projection.RuntimeSnapshot.IntentGeneration != projection.Intent.Generation {

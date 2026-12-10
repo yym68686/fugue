@@ -46,10 +46,7 @@ func TestLonghornObjectNameMalformedResponseDoesNotPanic(t *testing.T) {
 }
 
 func TestLonghornBackupLockConflictIsRetryable(t *testing.T) {
-	for _, message := range []string{
-		"Longhorn backup failed: failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore, please try again later",
-		"proxy: failed to backup snapshot: failed to create backup: failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore",
-	} {
+	for _, message := range []string{"Longhorn backup failed: failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore, please try again later", "proxy: failed to backup snapshot: failed to create backup: failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore"} {
 		testkit.Requiref(t, backupworker.IsLonghornLockConflict(message), "expected Longhorn lock conflict to be retryable: %q", message)
 	}
 	testkit.Require(t, !(backupworker.IsLonghornLockConflict("Longhorn backup failed: repository is unavailable") || backupworker.IsLonghornLockConflict("failed to acquire lock when listing backups")), "unrelated backup failure must not use lock recovery")
@@ -76,29 +73,14 @@ func TestLonghornErrorBackupEligibilityIsConservative(t *testing.T) {
 	}
 	errorMessage := "failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore"
 	testkit.Require(t, longhornErrorBackupEligible(base(map[string]any{"state": "Error", "error": errorMessage}), now, 24*time.Hour), "old Error CR without remote identity should be eligible")
-	for _, status := range []map[string]any{
-		{"state": "Completed", "error": errorMessage},
-		{"state": "Error", "error": errorMessage, "url": "s3://bucket?backup=b&volume=v"},
-		{"state": "Error", "error": errorMessage, "volumeName": "volume"},
-		{"state": "Error", "error": errorMessage, "size": "1048576"},
-		{"state": "Error", "error": "backup target unavailable"},
-	} {
+	for _, status := range []map[string]any{{"state": "Completed", "error": errorMessage}, {"state": "Error", "error": errorMessage, "url": "s3://bucket?backup=b&volume=v"}, {"state": "Error", "error": errorMessage, "volumeName": "volume"}, {"state": "Error", "error": errorMessage, "size": "1048576"}, {"state": "Error", "error": "backup target unavailable"}} {
 		testkit.Requiref(t, !longhornErrorBackupEligible(base(status), now, 24*time.Hour), "remote/active Longhorn object must not be eligible: %#v", status)
 	}
 }
 
 func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T) {
 	now := time.Now().UTC()
-	object := map[string]any{
-		"metadata": map[string]any{
-			"name": "backup-error", "uid": "uid-1", "resourceVersion": "42",
-			"finalizers":        []any{"longhorn.io"},
-			"creationTimestamp": now.Add(-48 * time.Hour).Format(time.RFC3339Nano),
-			"labels":            map[string]any{"fugue.pro/backup-run": "run-1"},
-		},
-		"spec":   map[string]any{"snapshotName": "snapshot-error"},
-		"status": map[string]any{"state": "Error", "error": "failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore", "url": "", "volumeName": "", "size": "", "progress": 0},
-	}
+	object := map[string]any{"metadata": map[string]any{"name": "backup-error", "uid": "uid-1", "resourceVersion": "42", "finalizers": []any{"longhorn.io"}, "creationTimestamp": now.Add(-48 * time.Hour).Format(time.RFC3339Nano), "labels": map[string]any{"fugue.pro/backup-run": "run-1"}}, "spec": map[string]any{"snapshotName": "snapshot-error"}, "status": map[string]any{"state": "Error", "error": "failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore", "url": "", "volumeName": "", "size": "", "progress": 0}}
 	var deleteOptions map[string]any
 	sourcePresent := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

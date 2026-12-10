@@ -57,8 +57,7 @@ func TestPhysicalBackupExecutorInstallsThroughIndependentDeclarativeLane(t *test
 	job := yamlMappingValue(t, yamlMappingValue(t, document.Content[0], "jobs"), "cnpg_backup_count_retention")
 	testkit.Equal(t, yamlMappingValue(t, job, "needs").Value, "production_maintenance_plan", "backup policy executor must depend only on declaration selection, not a database-backed build")
 	when := yamlMappingValue(t, job, "if").Value
-	testkit.Requiref(t, !(!strings.Contains(when, "github.event_name == 'push' && github.ref == 'refs/heads/main'") ||
-		!strings.Contains(when, "needs.production_maintenance_plan.outputs.cnpg_retention == 'true'")), "unrelated pushes or schedule ticks must not reinstall the backup policy executor: %s", when)
+	testkit.Requiref(t, !(!strings.Contains(when, "github.event_name == 'push' && github.ref == 'refs/heads/main'") || !strings.Contains(when, "needs.production_maintenance_plan.outputs.cnpg_retention == 'true'")), "unrelated pushes or schedule ticks must not reinstall the backup policy executor: %s", when)
 	testkit.Require(t, yamlMappingValue(t, job, "environment").Value == "production", "backup policy executor requires production environment authorization")
 	encoded := testkit.Must(yaml.Marshal(job))(t)
 	for _, required := range []string{"scripts.test_cnpg_backup_retention", "--install", "git diff --exit-code HEAD origin/main", "control-plane-backup-retention/install.json"} {
@@ -290,9 +289,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	checkActionPins(artifactDoc.Content[0])
 	nodeFileFixture := yamlMappingValue(t, jobs, "node_file_volume_fixture")
 	nodeFileNeeds := yamlMappingValue(t, nodeFileFixture, "needs")
-	testkit.Require(t, !(nodeFileNeeds.Kind != yaml.SequenceNode || len(nodeFileNeeds.Content) != 2 ||
-		nodeFileNeeds.Content[0].Value != "prepush" || nodeFileNeeds.Content[1].Value != "production_maintenance_plan" ||
-		yamlMappingValue(t, nodeFileFixture, "environment").Value != "production"), "node file volume fixture must wait for prepush and production declaration selection")
+	testkit.Require(t, !(nodeFileNeeds.Kind != yaml.SequenceNode || len(nodeFileNeeds.Content) != 2 || nodeFileNeeds.Content[0].Value != "prepush" || nodeFileNeeds.Content[1].Value != "production_maintenance_plan" || yamlMappingValue(t, nodeFileFixture, "environment").Value != "production"), "node file volume fixture must wait for prepush and production declaration selection")
 	const syntheticJobs = "fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]')"
 	const coldSyntheticSelection = "contains(" + syntheticJobs + ", 'postgres_cold_synthetic')"
 	const syntheticGuard = "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && " +
@@ -307,8 +304,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 				continue
 			}
 			fixtureDownloads++
-			testkit.Require(t, !(yamlMappingValue(t, step, "if").Value != coldSyntheticSelection ||
-				yamlMappingValue(t, yamlMappingValue(t, step, "with"), "name").Value != "cold-fixture"), "only the explicitly selected PostgreSQL fixture may download its same-run test binary")
+			testkit.Require(t, !(yamlMappingValue(t, step, "if").Value != coldSyntheticSelection || yamlMappingValue(t, yamlMappingValue(t, step, "with"), "name").Value != "cold-fixture"), "only the explicitly selected PostgreSQL fixture may download its same-run test binary")
 		}
 	}
 	testkit.Requiref(t, fixtureDownloads == 1, "expected one conditional same-run download, got %d", fixtureDownloads)
@@ -332,30 +328,22 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, strings.Contains(string(fixtureBuild), "\ngo mod download\ngo test ./... -run '^$'\n"), "the hosted preparation must warm Go dependencies and compile all tests")
 	previewDB := yamlMappingValue(t, jobs, "guardian_route_preview_database")
 	previewGuard := yamlMappingValue(t, previewDB, "if").Value
-	testkit.Require(t, !(yamlMappingValue(t, previewDB, "needs").Value != "prepush" ||
-		yamlMappingValue(t, previewDB, "environment").Value != "production" ||
-		!strings.Contains(previewGuard, "github.event_name == 'push' && github.ref == 'refs/heads/main'") ||
-		!strings.Contains(previewGuard, "needs.prepush.result == 'success' && needs.prepush.outputs.guardian_route_preview_database == 'true'")), "route preview database capability must require an explicit declaration on main")
+	testkit.Require(t, !(yamlMappingValue(t, previewDB, "needs").Value != "prepush" || yamlMappingValue(t, previewDB, "environment").Value != "production" || !strings.Contains(previewGuard, "github.event_name == 'push' && github.ref == 'refs/heads/main'") || !strings.Contains(previewGuard, "needs.prepush.result == 'success' && needs.prepush.outputs.guardian_route_preview_database == 'true'")), "route preview database capability must require an explicit declaration on main")
 	passiveTrial := yamlMappingValue(t, jobs, "passive_asn_comparison_trial")
 	trialQueue := yamlMappingValue(t, passiveTrial, "concurrency")
 	workerQueue := yamlMappingValue(t, yamlMappingValue(t, jobs, "deploy_observation_worker"), "concurrency")
-	testkit.Require(t, !(yamlMappingValue(t, trialQueue, "group").Value != yamlMappingValue(t, workerQueue, "group").Value ||
-		yamlMappingValue(t, trialQueue, "queue").Value != "max" || yamlMappingValue(t, trialQueue, "cancel-in-progress").Value != "false"), "comparison and recovery must serialize with Worker rollout and must not cancel one another")
-	testkit.Require(t, !(yamlMappingValue(t, passiveTrial, "needs").Value != "prepush" || yamlMappingValue(t, passiveTrial, "environment").Value != "production" ||
-		!strings.Contains(yamlMappingValue(t, passiveTrial, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.outputs.passive_asn_trial_mode != ''")), "the Passive ASN trial must require protected main and an explicit request")
+	testkit.Require(t, !(yamlMappingValue(t, trialQueue, "group").Value != yamlMappingValue(t, workerQueue, "group").Value || yamlMappingValue(t, trialQueue, "queue").Value != "max" || yamlMappingValue(t, trialQueue, "cancel-in-progress").Value != "false"), "comparison and recovery must serialize with Worker rollout and must not cancel one another")
+	testkit.Require(t, !(yamlMappingValue(t, passiveTrial, "needs").Value != "prepush" || yamlMappingValue(t, passiveTrial, "environment").Value != "production" || !strings.Contains(yamlMappingValue(t, passiveTrial, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.outputs.passive_asn_trial_mode != ''")), "the Passive ASN trial must require protected main and an explicit request")
 	originAdmission := yamlMappingValue(t, jobs, "origin_vip_admission_foundation")
-	testkit.Require(t, !(yamlMappingValue(t, originAdmission, "needs").Value != "prepush" || yamlMappingValue(t, originAdmission, "environment").Value != "production" ||
-		!strings.Contains(yamlMappingValue(t, originAdmission, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success'")), "origin VIP admission installation requires the existing production CI boundary")
+	testkit.Require(t, !(yamlMappingValue(t, originAdmission, "needs").Value != "prepush" || yamlMappingValue(t, originAdmission, "environment").Value != "production" || !strings.Contains(yamlMappingValue(t, originAdmission, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success'")), "origin VIP admission installation requires the existing production CI boundary")
 	encodedOriginAdmission, _ := yaml.Marshal(originAdmission)
 	for _, marker := range []string{"admission-foundation.json", "git diff --exit-code HEAD origin/main", "steps.origin_vip.outputs.config != ''", "reconcile_origin_vip_admission_foundation.sh --apply", "origin-vip/enrollment", "scripts.reconcile_origin_vip_enrollment", `git diff --quiet "$BASE_SHA" HEAD -- deploy/releases`} {
 		testkit.Requiref(t, strings.Contains(string(encodedOriginAdmission), marker), "origin VIP admission must require its current exact production declaration: %s", marker)
 	}
 	originTrust := yamlMappingValue(t, jobs, "origin_vip_authority_trust")
-	testkit.Require(t, !(yamlMappingValue(t, originTrust, "needs").Value != "prepush" || yamlMappingValue(t, originTrust, "environment").Value != "production" ||
-		!strings.Contains(yamlMappingValue(t, originTrust, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success'")), "origin VIP authority trust must use the existing production CI boundary")
+	testkit.Require(t, !(yamlMappingValue(t, originTrust, "needs").Value != "prepush" || yamlMappingValue(t, originTrust, "environment").Value != "production" || !strings.Contains(yamlMappingValue(t, originTrust, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success'")), "origin VIP authority trust must use the existing production CI boundary")
 	trustSteps := testkit.Must(yaml.Marshal(yamlMappingValue(t, originTrust, "steps")))(t)
-	for _, marker := range []string{"origin-vip/authority-trust.json", `git diff --quiet "$BASE_SHA" HEAD -- "$config"`,
-		"git diff --quiet HEAD origin/main", "workflow_projection", "steps.trust.outputs.selected == 'true'", `--kubeconfig "$kubeconfig" --apply`} {
+	for _, marker := range []string{"origin-vip/authority-trust.json", `git diff --quiet "$BASE_SHA" HEAD -- "$config"`, "git diff --quiet HEAD origin/main", "workflow_projection", "steps.trust.outputs.selected == 'true'", `--kubeconfig "$kubeconfig" --apply`} {
 		testkit.Requiref(t, strings.Contains(string(trustSteps), marker), "origin VIP authority trust lacks a production guard: %s", marker)
 	}
 	frontAccounts := yamlMappingValue(t, jobs, "passive_asn_front_account_prestage")
@@ -378,8 +366,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Requiref(t, yamlMappingValue(t, apiIdentityQueue, key).Value == yamlMappingValue(t, apiReleaseQueue, key).Value, "API release and identity observation must share the same non-canceling queue: %s", key)
 	}
 	apiIdentityPermissions := yamlMappingValue(t, apiIdentity, "permissions")
-	testkit.Require(t, !(!reflect.DeepEqual(yamlMappingKeys(t, apiIdentityPermissions), []string{"contents"}) ||
-		yamlMappingValue(t, apiIdentityPermissions, "contents").Value != "read"), "API release identity observation must have read-only repository access")
+	testkit.Require(t, !(!reflect.DeepEqual(yamlMappingKeys(t, apiIdentityPermissions), []string{"contents"}) || yamlMappingValue(t, apiIdentityPermissions, "contents").Value != "read"), "API release identity observation must have read-only repository access")
 	passiveInputs := yamlMappingValue(t, jobs, "passive_asn_input_observation")
 	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_input_observation == 'true'"} {
 		testkit.Requiref(t, strings.Contains(yamlMappingValue(t, passiveInputs, "if").Value, gate), "Passive ASN observation lacks admission gate: %s", gate)
@@ -390,41 +377,29 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Requiref(t, yamlMappingValue(t, inputQueue, key).Value == yamlMappingValue(t, controllerReleaseQueue, key).Value, "Passive ASN observation must share the release queue: %s", key)
 	}
 	inputPermissions := yamlMappingValue(t, passiveInputs, "permissions")
-	testkit.Require(t, !(!reflect.DeepEqual(yamlMappingKeys(t, inputPermissions), []string{"contents"}) ||
-		yamlMappingValue(t, inputPermissions, "contents").Value != "read"), "Passive ASN input observation must have read-only repository access")
+	testkit.Require(t, !(!reflect.DeepEqual(yamlMappingKeys(t, inputPermissions), []string{"contents"}) || yamlMappingValue(t, inputPermissions, "contents").Value != "read"), "Passive ASN input observation must have read-only repository access")
 	tlsIssuer := yamlMappingValue(t, jobs, "deploy_tls_issuer")
 	issuerWhen := yamlMappingValue(t, tlsIssuer, "if").Value
 	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.tls_issuer_rehearsed == 'true'", "needs.component-build.result == 'success'", "'tls-issuer')"} {
 		testkit.Requiref(t, strings.Contains(issuerWhen, gate), "TLS issuer release is missing its admission gate: %s", gate)
 	}
 	issuerQueue := yamlMappingValue(t, tlsIssuer, "concurrency")
-	testkit.Require(t, !(yamlMappingValue(t, issuerQueue, "group").Value != "fugue-production-tls-issuer" ||
-		yamlMappingValue(t, issuerQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, issuerQueue, "queue").Value != "max"), "TLS issuer must use its non-canceling release queue")
+	testkit.Require(t, !(yamlMappingValue(t, issuerQueue, "group").Value != "fugue-production-tls-issuer" || yamlMappingValue(t, issuerQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, issuerQueue, "queue").Value != "max"), "TLS issuer must use its non-canceling release queue")
 	issuerHandoff := yamlMappingValue(t, jobs, "tls_issuer_writer_handoff")
-	testkit.Require(t, !(yamlMappingValue(t, issuerHandoff, "needs").Value != "prepush" ||
-		!strings.Contains(yamlMappingValue(t, issuerHandoff, "if").Value, "needs.prepush.outputs.tls_issuer_writer_handoff == 'true'") ||
-		yamlMappingValue(t, yamlMappingValue(t, issuerHandoff, "concurrency"), "group").Value != "fugue-production-tls-issuer"), "TLS handoff must require its own declaration and run on the TLS release queue")
+	testkit.Require(t, !(yamlMappingValue(t, issuerHandoff, "needs").Value != "prepush" || !strings.Contains(yamlMappingValue(t, issuerHandoff, "if").Value, "needs.prepush.outputs.tls_issuer_writer_handoff == 'true'") || yamlMappingValue(t, yamlMappingValue(t, issuerHandoff, "concurrency"), "group").Value != "fugue-production-tls-issuer"), "TLS handoff must require its own declaration and run on the TLS release queue")
 	importWorker := yamlMappingValue(t, jobs, "deploy_database_import_worker")
 	importWorkerWhen := yamlMappingValue(t, importWorker, "if").Value
-	for _, gate := range []string{
-		"github.event_name == 'push' && github.ref == 'refs/heads/main'",
-		"needs.prepush.result == 'success'", "needs.prepush.outputs.database_import_worker_rehearsed == 'true'",
-		"needs.component-build.result == 'success'", "'database-import-worker')",
-	} {
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.database_import_worker_rehearsed == 'true'", "needs.component-build.result == 'success'", "'database-import-worker')"} {
 		testkit.Requiref(t, strings.Contains(importWorkerWhen, gate), "database import standby release is missing its admission gate: %s", gate)
 	}
 	importQueue := yamlMappingValue(t, importWorker, "concurrency")
-	testkit.Require(t, !(yamlMappingValue(t, importQueue, "group").Value != "fugue-production-database-import-worker" ||
-		yamlMappingValue(t, importQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, importQueue, "queue").Value != "max"), "database import standby must use its non-canceling release queue")
+	testkit.Require(t, !(yamlMappingValue(t, importQueue, "group").Value != "fugue-production-database-import-worker" || yamlMappingValue(t, importQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, importQueue, "queue").Value != "max"), "database import standby must use its non-canceling release queue")
 	importObservation := yamlMappingValue(t, jobs, "database_import_handoff_observation")
 	observationWhen := yamlMappingValue(t, importObservation, "if").Value
-	testkit.Require(t, !(yamlMappingValue(t, importObservation, "needs").Value != "prepush" ||
-		!strings.Contains(observationWhen, "needs.prepush.outputs.database_import_handoff_observation == 'true'")), "database import observation must use standalone main-branch admission")
+	testkit.Require(t, !(yamlMappingValue(t, importObservation, "needs").Value != "prepush" || !strings.Contains(observationWhen, "needs.prepush.outputs.database_import_handoff_observation == 'true'")), "database import observation must use standalone main-branch admission")
 	importHandoff := yamlMappingValue(t, jobs, "database_import_writer_handoff")
 	importHandoffWhen := yamlMappingValue(t, importHandoff, "if").Value
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'",
-		"needs.prepush.result == 'success'", "needs.prepush.outputs.database_import_writer_handoff == 'true'",
-		"needs.prepush.outputs.database_import_worker_rehearsed == 'true'"} {
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.database_import_writer_handoff == 'true'", "needs.prepush.outputs.database_import_worker_rehearsed == 'true'"} {
 		testkit.Requiref(t, strings.Contains(importHandoffWhen, gate), "database import writer handoff is missing its admission gate: %s", gate)
 	}
 	observationJobs := []string{"observation_writer_handoff", "quality_evidence_retention_handoff", "observation_sample_retention_handoff", "signed_heartbeat_retention_handoff"}
@@ -436,17 +411,11 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	for _, name := range append(observationJobs, "deploy_observation_worker") {
 		queue := yamlMappingValue(t, yamlMappingValue(t, jobs, name), "concurrency")
-		testkit.Requiref(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-observation-worker" ||
-			yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "%s must share the non-canceling observation release queue", name)
+		testkit.Requiref(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-observation-worker" || yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "%s must share the non-canceling observation release queue", name)
 	}
 	storageAudit := yamlMappingValue(t, jobs, "deploy_storage_audit_worker")
 	storageAuditWhen := yamlMappingValue(t, storageAudit, "if").Value
-	for _, gate := range []string{
-		"github.event_name == 'push' && github.ref == 'refs/heads/main'",
-		"needs.prepush.result == 'success'", "needs.prepush.outputs.storage_audit_worker_rehearsed == 'true'",
-		"needs.component-build.result == 'success'", "needs.observability_configuration.result == 'success'",
-		"needs.storage_policy.result == 'success'", "'storage-audit-worker')",
-	} {
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.storage_audit_worker_rehearsed == 'true'", "needs.component-build.result == 'success'", "needs.observability_configuration.result == 'success'", "needs.storage_policy.result == 'success'", "'storage-audit-worker')"} {
 		testkit.Requiref(t, strings.Contains(storageAuditWhen, gate), "storage audit release is missing its admission gate: %s", gate)
 	}
 	storageActivation := yamlMappingValue(t, jobs, "storage_audit_activation")
@@ -455,8 +424,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	for _, job := range []*yaml.Node{storageAudit, storageActivation} {
 		queue := yamlMappingValue(t, job, "concurrency")
-		testkit.Require(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-storage-audit-worker" ||
-			yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "storage audit deployment and activation must share a non-canceling queue")
+		testkit.Require(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-storage-audit-worker" || yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "storage audit deployment and activation must share a non-canceling queue")
 	}
 	nodeWorker := yamlMappingValue(t, jobs, "node_worker_handoff")
 	nodeWorkerWhen := yamlMappingValue(t, nodeWorker, "if").Value
@@ -465,8 +433,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	for _, name := range []string{"node_worker_handoff", "front_replacement", "front_replacement_recovery", "front_serving_handoff", "front_public_recovery", "front_hostport_retirement"} {
 		queue := yamlMappingValue(t, yamlMappingValue(t, jobs, name), "concurrency")
-		testkit.Requiref(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-front-executor-replacement" ||
-			yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "%s must share the non-canceling Front writer queue", name)
+		testkit.Requiref(t, !(yamlMappingValue(t, queue, "group").Value != "fugue-production-front-executor-replacement" || yamlMappingValue(t, queue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, queue, "queue").Value != "max"), "%s must share the non-canceling Front writer queue", name)
 	}
 	relayTrust := yamlMappingValue(t, jobs, "edge_origin_relay_trust")
 	relayWhen := yamlMappingValue(t, relayTrust, "if").Value
@@ -498,14 +465,9 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, !(strings.Contains(string(relayPolicySource), "SIGNING_KEY") || strings.Contains(string(relayPolicySource), "LEAF_PACKAGES")), "relay policy publication must not receive renewable private material")
 	cleanup := yamlMappingValue(t, jobs, "longhorn_cleanup_executor_release")
 	cleanupWhen := yamlMappingValue(t, cleanup, "if").Value
-	testkit.Require(t, !(!strings.Contains(cleanupWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'") ||
-		!strings.Contains(cleanupWhen, "needs.prepush.result == 'success'") ||
-		!strings.Contains(cleanupWhen, "needs.production_maintenance_plan.outputs.cleanup_executor == 'true'") ||
-		strings.Contains(cleanupWhen, "schedule")), "online cleanup executor publication requires tested main release intent")
+	testkit.Require(t, !(!strings.Contains(cleanupWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'") || !strings.Contains(cleanupWhen, "needs.prepush.result == 'success'") || !strings.Contains(cleanupWhen, "needs.production_maintenance_plan.outputs.cleanup_executor == 'true'") || strings.Contains(cleanupWhen, "schedule")), "online cleanup executor publication requires tested main release intent")
 	cleanupQueue := yamlMappingValue(t, cleanup, "concurrency")
-	testkit.Require(t, !(yamlMappingValue(t, cleanupQueue, "group").Value != "fugue-production-postgres-protection" ||
-		yamlMappingValue(t, cleanupQueue, "cancel-in-progress").Value != "false" ||
-		yamlMappingValue(t, cleanupQueue, "queue").Value != "max"), "executor publication must queue with database recovery without cancellation")
+	testkit.Require(t, !(yamlMappingValue(t, cleanupQueue, "group").Value != "fugue-production-postgres-protection" || yamlMappingValue(t, cleanupQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, cleanupQueue, "queue").Value != "max"), "executor publication must queue with database recovery without cancellation")
 	cleanupYAML := testkit.Must(yaml.Marshal(cleanup))(t)
 	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.install_longhorn_snapshot_cleanup", "tests/snapshot-native-fold", "if: always()", "longhorn-cleanup-executor.json"} {
 		testkit.Requiref(t, strings.Contains(string(cleanupYAML), required), "cleanup lane lost its release, freshness or evidence gate: %s", required)
@@ -521,8 +483,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("the snapshot observer must depend on tested, explicitly selected intent")
 	}
 	observerWhen := yamlMappingValue(t, observerRelease, "if").Value
-	testkit.Require(t, !(!strings.Contains(observerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'") ||
-		!strings.Contains(observerWhen, "needs.production_maintenance_plan.outputs.cleanup_observer == 'true'")), "the in-cluster snapshot observer must be installed only by tested main releases")
+	testkit.Require(t, !(!strings.Contains(observerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'") || !strings.Contains(observerWhen, "needs.production_maintenance_plan.outputs.cleanup_observer == 'true'")), "the in-cluster snapshot observer must be installed only by tested main releases")
 	observerYAML := testkit.Must(yaml.Marshal(observerRelease))(t)
 	for _, gate := range []string{"git diff --exit-code HEAD origin/main", "--dry-run=server", "create pods --subresource=exec", "delete snapshots.longhorn.io", "authorizes_deletion == false", "metadata.creationTimestamp > $published", "spec.timeZone", ".phase == \"blocked\""} {
 		testkit.Requiref(t, strings.Contains(string(observerYAML), gate), "snapshot observer release lacks the observation-only gate %s", gate)
@@ -533,16 +494,13 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	recovery := yamlMappingValue(t, jobs, "postgres_volume_recovery")
 	recoverySource := testkit.Must(yaml.Marshal(recovery))(t)
-	testkit.Require(t, !(!strings.Contains(string(recoverySource), `"$REQUEST/review.json" "$REQUEST/approval.json" --apply`) ||
-		strings.Contains(string(recoverySource), "local-snapshot-review/approval.json")), "snapshot apply must consume only the newly selected approval")
+	testkit.Require(t, !(!strings.Contains(string(recoverySource), `"$REQUEST/review.json" "$REQUEST/approval.json" --apply`) || strings.Contains(string(recoverySource), "local-snapshot-review/approval.json")), "snapshot apply must consume only the newly selected approval")
 	dnsWhen := yamlMappingValue(t, yamlMappingValue(t, jobs, "dns_observation_policy"), "if").Value
 	testkit.Require(t, strings.Contains(dnsWhen, "needs.dns_configuration_plan.outputs.public_observation == 'true'"), "DNS public verification must not run on unrelated pushes")
 	dnsPromotion := yamlMappingValue(t, jobs, "dns_authority_promotion")
 	releaseHold := yamlMappingValue(t, jobs, "edge_release_hold")
 	testkit.Require(t, yamlMappingValue(t, yamlMappingValue(t, jobs, "dynamic_quality_reconfiguration"), "needs").Value == "dynamic_quality_plan", "DNS availability configuration must not depend on code compilation or component deployment")
-	testkit.Require(t, !(yamlMappingValue(t, releaseHold, "needs").Value != "edge_release_hold_plan" ||
-		yamlMappingValue(t, yamlMappingValue(t, releaseHold, "concurrency"), "group").Value != "${{ needs.edge_release_hold_plan.outputs.concurrency }}" ||
-		yamlMappingValue(t, yamlMappingValue(t, releaseHold, "concurrency"), "cancel-in-progress").Value != "false"), "release hold configuration must remain independent of builds and share the affected component fence")
+	testkit.Require(t, !(yamlMappingValue(t, releaseHold, "needs").Value != "edge_release_hold_plan" || yamlMappingValue(t, yamlMappingValue(t, releaseHold, "concurrency"), "group").Value != "${{ needs.edge_release_hold_plan.outputs.concurrency }}" || yamlMappingValue(t, yamlMappingValue(t, releaseHold, "concurrency"), "cancel-in-progress").Value != "false"), "release hold configuration must remain independent of builds and share the affected component fence")
 	testkit.Equal(t, yamlMappingValue(t, dnsPromotion, "needs").Value, "dns_authority_promotion_plan", "private DNS configuration must not depend on a code rollout")
 	testkit.Equal(t, yamlMappingValue(t, yamlMappingValue(t, dnsPromotion, "concurrency"), "group").Value, "fugue-production-dns-authority-configuration", "private DNS promotion must serialize with its staging authority")
 	testkit.Require(t, strings.Contains(string(raw), `scripts/build_dns_observation_verifier.sh "$revision" "$RUNNER_TEMP/private-dns-verifier"`), "private DNS recovery must select an explicit compatible verifier revision")
@@ -556,8 +514,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 			yamlMappingValue(t, yamlMappingValue(t, nodePolicy, "concurrency"), "group").Value), "control-plane CPU policy must run only on a declared production change and share the host-maintenance fence")
 	testkit.Equal(t, yamlMappingValue(t, nodePolicy, "needs").Value, "production_maintenance_plan", "local node capacity policy publication must remain independent of code builds")
 	localNodePolicyWhen := yamlMappingValue(t, nodePolicy, "if").Value
-	testkit.Requiref(t, !(strings.Contains(localNodePolicyWhen, "'schedule'") ||
-		!strings.Contains(localNodePolicyWhen, "needs.production_maintenance_plan.outputs.local_node_resources == 'true'")), "the control-plane host timer must reconcile independently of Actions: %s", localNodePolicyWhen)
+	testkit.Requiref(t, !(strings.Contains(localNodePolicyWhen, "'schedule'") || !strings.Contains(localNodePolicyWhen, "needs.production_maintenance_plan.outputs.local_node_resources == 'true'")), "the control-plane host timer must reconcile independently of Actions: %s", localNodePolicyWhen)
 	remoteNodePolicyWhen := yamlMappingValue(t, yamlMappingValue(t, jobs, "node_resource_policy_tasks"), "if").Value
 	testkit.Require(t, strings.Contains(remoteNodePolicyWhen, "github.event_name == 'schedule'"), "preserve remote policy recovery until updater rehydration is verified")
 	cpuPolicy := yamlMappingValue(t, jobs, "managed_postgres_cpu_policy")
@@ -566,12 +523,9 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	// cancel an already-built executable release before it gets a runner.
 	for _, name := range []string{"managed_postgres_cpu_policy", "deploy_controller", "deploy_api", "app_mail_reconcile_handoff"} {
 		concurrency := yamlMappingValue(t, yamlMappingValue(t, jobs, name), "concurrency")
-		testkit.Require(t, !(yamlMappingValue(t, concurrency, "group").Value != "fugue-production-controller" ||
-			yamlMappingValue(t, concurrency, "cancel-in-progress").Value != "false" ||
-			yamlMappingValue(t, concurrency, "queue").Value != "max"), "controller configuration and executable lanes must serialize without replacing pending intents")
+		testkit.Require(t, !(yamlMappingValue(t, concurrency, "group").Value != "fugue-production-controller" || yamlMappingValue(t, concurrency, "cancel-in-progress").Value != "false" || yamlMappingValue(t, concurrency, "queue").Value != "max"), "controller configuration and executable lanes must serialize without replacing pending intents")
 	}
-	testkit.Require(t, !(yamlMappingValue(t, cpuPolicy, "needs").Value != "managed_postgres_cpu_policy_plan" ||
-		yamlMappingValue(t, cpuPolicy, "if").Value != "${{ needs.managed_postgres_cpu_policy_plan.outputs.changed == 'true' }}"), "CPU policy must acquire production serialization only for changed configuration")
+	testkit.Require(t, !(yamlMappingValue(t, cpuPolicy, "needs").Value != "managed_postgres_cpu_policy_plan" || yamlMappingValue(t, cpuPolicy, "if").Value != "${{ needs.managed_postgres_cpu_policy_plan.outputs.changed == 'true' }}"), "CPU policy must acquire production serialization only for changed configuration")
 	for _, key := range yamlMappingKeys(t, yamlMappingValue(t, jobs, "managed_postgres_cpu_policy_plan")) {
 		testkit.Require(t, !(key == "needs" || key == "concurrency"), "CPU intent selection must remain independent of builds and production serialization")
 	}
@@ -599,14 +553,12 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	for _, name := range []string{"managed_ssh_identity_maintenance", "managed_ssh_transport", "fixed_node_retention"} {
 		job := yamlMappingValue(t, jobs, name)
 		want := "${{ needs.production_maintenance_plan.outputs." + name + " == 'true' }}"
-		testkit.Requiref(t, !(yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" ||
-			yamlMappingValue(t, job, "if").Value != want), "%s must be selected before entering production, independently of builds and releases", name)
+		testkit.Requiref(t, !(yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" || yamlMappingValue(t, job, "if").Value != want), "%s must be selected before entering production, independently of builds and releases", name)
 	}
 	for _, name := range []string{"managed_ssh_front_stage", "managed_ssh_handoff_observation", "managed_ssh_keyrings", "agent_edge_activation", "agent_edge_shadow_policy", "edge_offline_configuration", "cell_member_enrollment", "agent_edge_trust", "worker_standby_observation", "front_observation", "front_probe_transport", "observability_configuration", "storage_policy", "drain_observation_access", "diagnostics_configuration"} {
 		job := yamlMappingValue(t, jobs, name)
 		want := "${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), '" + name + "') }}"
-		testkit.Requiref(t, !(yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" ||
-			yamlMappingValue(t, job, "if").Value != want), "%s must be selected before entering production, independently of builds and releases", name)
+		testkit.Requiref(t, !(yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" || yamlMappingValue(t, job, "if").Value != want), "%s must be selected before entering production, independently of builds and releases", name)
 	}
 	fixedNodeRetentionRaw := testkit.Must(yaml.Marshal(fixedNodeRetention))(t)
 	for _, required := range []string{"scripts/reconcile_fixed_node_retention.py", "scripts.test_reconcile_fixed_node_retention", "deploy/environments/production/fixed-node-retention", "--apply"} {
@@ -750,33 +702,23 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, !(yamlMappingValue(t, agentPolicy, "environment").Value != "production" || !strings.Contains(source, "scripts/publish_agent_edge_shadow.py deploy/environments/production/agent-edge-policy/shadow.json")), "Agent observation policy must use its independent declarative publisher")
 	agentTrust := yamlMappingValue(t, jobs, "agent_edge_trust")
 	trustSource := testkit.Must(yaml.Marshal(agentTrust))(t)
-	testkit.Require(t, !(yamlMappingValue(t, agentTrust, "environment").Value != "production" ||
-		!strings.Contains(string(trustSource), "secrets.FUGUE_AGENT_EDGE_SIGNING_KEYRING") ||
-		!strings.Contains(string(trustSource), "scripts/reconcile_agent_edge_trust.py") ||
-		!strings.Contains(string(trustSource), "--check") || strings.Contains(string(trustSource), " generate ")), "Agent trust requires explicit encrypted material, independent reconciliation and read-back; no implicit root generation")
+	testkit.Require(t, !(yamlMappingValue(t, agentTrust, "environment").Value != "production" || !strings.Contains(string(trustSource), "secrets.FUGUE_AGENT_EDGE_SIGNING_KEYRING") || !strings.Contains(string(trustSource), "scripts/reconcile_agent_edge_trust.py") || !strings.Contains(string(trustSource), "--check") || strings.Contains(string(trustSource), " generate ")), "Agent trust requires explicit encrypted material, independent reconciliation and read-back; no implicit root generation")
 	dnsTransport := yamlMappingValue(t, jobs, "dns_transport")
 	for _, key := range yamlMappingKeys(t, dnsTransport) {
 		testkit.Require(t, !(key == "needs" && yamlMappingValue(t, dnsTransport, key).Value != "dns_configuration_plan"), "DNS transport recovery must not depend on rebuilding consumer code")
 	}
 	dnsTransportSource := testkit.Must(os.ReadFile("../../scripts/dns_transport_ci.sh"))(t)
 	dnsTransportScript := string(dnsTransportSource)
-	testkit.Require(t, !(yamlMappingValue(t, dnsTransport, "environment").Value != "production" ||
-		!strings.Contains(source, "scripts/dns_transport_ci.sh prewrite") ||
-		!strings.Contains(source, "scripts/dns_transport_ci.sh apply") ||
-		!strings.Contains(dnsTransportScript, `scripts.reconcile_dns_transport "$config" --apply`) ||
-		!strings.Contains(dnsTransportScript, "scripts.platform_acme_dns_handoff")), "DNS transport must use the production declarative reconciler")
+	testkit.Require(t, !(yamlMappingValue(t, dnsTransport, "environment").Value != "production" || !strings.Contains(source, "scripts/dns_transport_ci.sh prewrite") || !strings.Contains(source, "scripts/dns_transport_ci.sh apply") || !strings.Contains(dnsTransportScript, `scripts.reconcile_dns_transport "$config" --apply`) || !strings.Contains(dnsTransportScript, "scripts.platform_acme_dns_handoff")), "DNS transport must use the production declarative reconciler")
 	frontObservation := yamlMappingValue(t, jobs, "front_external_observation")
 	testkit.Require(t, strings.Contains(yamlMappingValue(t, frontObservation, "if").Value, "needs.front_probe_transport.outputs.observation_target != ''"), "external probe verification must bind to the exact declared transition witness")
 	maintenance := yamlMappingValue(t, jobs, "production_maintenance_plan")
-	testkit.Require(t, !(yamlMappingValue(t, maintenance, "runs-on").Value != "ubuntu-latest" ||
-		yamlMappingValue(t, maintenance, "if").Value != "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"), "production maintenance selection must run outside production and only on main pushes")
+	testkit.Require(t, !(yamlMappingValue(t, maintenance, "runs-on").Value != "ubuntu-latest" || yamlMappingValue(t, maintenance, "if").Value != "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"), "production maintenance selection must run outside production and only on main pushes")
 	for _, name := range []string{"app_tcp_transport", "compiler_input_storage", "external_controller_release", "automation_shadow_writer_handoff"} {
 		job := yamlMappingValue(t, jobs, name)
 		needs := yamlMappingValue(t, job, "needs")
 		guard := "${{ needs.prepush.result == 'success' && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs), '" + name + "') }}"
-		testkit.Requiref(t, !(needs.Kind != yaml.SequenceNode || len(needs.Content) != 2 || needs.Content[0].Value != "prepush" ||
-			needs.Content[1].Value != "production_maintenance_plan" || yamlMappingValue(t, job, "if").Value != guard ||
-			yamlMappingValue(t, job, "environment").Value != "production"), "%s must require exact hosted selection and the existing production CI gate", name)
+		testkit.Requiref(t, !(needs.Kind != yaml.SequenceNode || len(needs.Content) != 2 || needs.Content[0].Value != "prepush" || needs.Content[1].Value != "production_maintenance_plan" || yamlMappingValue(t, job, "if").Value != guard || yamlMappingValue(t, job, "environment").Value != "production"), "%s must require exact hosted selection and the existing production CI gate", name)
 	}
 	testkit.Require(t, !(!strings.Contains(source, "steps.selected.outputs.apply == 'true'") || !strings.Contains(source, "Persist the controller recovery witness before mutation")), "external controller release needs an explicit intent and durable prewrite witness")
 	cnpgCandidate := yamlMappingValue(t, jobs, "cnpg_candidate_artifact")
@@ -816,8 +758,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	activation := yamlMappingValue(t, jobs, "diagnostics_package_activation")
 	testkit.Require(t, !(yamlMappingValue(t, activation, "needs").Value != "diagnostic_packages" || !strings.Contains(yamlMappingValue(t, activation, "if").Value, "runner_image != ''")), "diagnostic package activation requires a verified immutable package output")
 	activationQueue := yamlMappingValue(t, activation, "concurrency")
-	testkit.Require(t, !(yamlMappingValue(t, activationQueue, "group").Value != yamlMappingValue(t, diagnosticQueue, "group").Value ||
-		yamlMappingValue(t, activationQueue, "queue").Value != "max" || yamlMappingValue(t, activationQueue, "cancel-in-progress").Value != "false"), "diagnostic package activation must preserve queued catalog publications")
+	testkit.Require(t, !(yamlMappingValue(t, activationQueue, "group").Value != yamlMappingValue(t, diagnosticQueue, "group").Value || yamlMappingValue(t, activationQueue, "queue").Value != "max" || yamlMappingValue(t, activationQueue, "cancel-in-progress").Value != "false"), "diagnostic package activation must preserve queued catalog publications")
 	testkit.Require(t, !(!strings.Contains(source, "scripts/publish_diagnostic_catalog.py deploy/environments/production/diagnostics/catalog.json --runner-image") || !strings.Contains(source, "--tag \"$repository:diagnostic-git-$SOURCE_SHA\"")), "diagnostic package publication must use an independent tag and configuration path")
 	for _, required := range []string{
 		"\"${RELEASE_TOOL}\" plan",
@@ -872,11 +813,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Requiref(t, strings.Count(action, required) == 1, "declarative component action must contain %q exactly once", required)
 	}
 	testkit.Require(t, !(strings.Count(action, "continue-on-error: true") != 2 || strings.Count(action, "if: steps.delivery.outputs.writer == 'guardian'\n") != 1), "direct and Guardian writers must expose failure to their bounded reconciliation steps")
-	for _, forbidden := range []string{
-		"workflow_" + "dispatch", "deploy-" + "control-plane", "api_" + "hotfix", "historical_" + "controller",
-		"controller_" + "m16", "RP" + "5", "release_" + "recovery", "post-" + "renderer",
-		"apply_controller_" + "declarative.sh", "apply_telemetry_" + "declarative.sh",
-	} {
+	for _, forbidden := range []string{"workflow_" + "dispatch", "deploy-" + "control-plane", "api_" + "hotfix", "historical_" + "controller", "controller_" + "m16", "RP" + "5", "release_" + "recovery", "post-" + "renderer", "apply_controller_" + "declarative.sh", "apply_telemetry_" + "declarative.sh"} {
 		testkit.Requiref(t, !strings.Contains(source+"\n"+action, forbidden), "CI workflow retained legacy release token %q", forbidden)
 	}
 }
@@ -913,8 +850,7 @@ func TestOriginVIPRehearsalHasNoProductionAccess(t *testing.T) {
 	steps := yamlMappingValue(t, job, "steps")
 	testkit.Require(t, len(steps.Content) != 0, "VIP rehearsal is missing checkout")
 	checkout := steps.Content[0]
-	testkit.Require(t, !(!strings.HasPrefix(yamlMappingValue(t, checkout, "uses").Value, "actions/checkout@") ||
-		yamlMappingValue(t, yamlMappingValue(t, checkout, "with"), "persist-credentials").Value != "false"), "VIP rehearsal checkout must not persist credentials")
+	testkit.Require(t, !(!strings.HasPrefix(yamlMappingValue(t, checkout, "uses").Value, "actions/checkout@") || yamlMappingValue(t, yamlMappingValue(t, checkout, "with"), "persist-credentials").Value != "false"), "VIP rehearsal checkout must not persist credentials")
 }
 
 func TestCapacityRecoveryScheduleIsExternalObservationOnly(t *testing.T) {
@@ -962,8 +898,7 @@ func TestDailyAuditHasNoProductionAccess(t *testing.T) {
 	}
 	testkit.Requiref(t, reflect.DeepEqual(gotCases, wantCases), "daily audit shadow cases: %v", gotCases)
 	incremental := yamlMappingValue(t, choices, "shadow_incremental")
-	testkit.Require(t, !(yamlMappingValue(t, incremental, "type").Value != "boolean" ||
-		yamlMappingValue(t, incremental, "default").Value != "false"), "incremental replay must require explicit manual selection")
+	testkit.Require(t, !(yamlMappingValue(t, incremental, "type").Value != "boolean" || yamlMappingValue(t, incremental, "default").Value != "false"), "incremental replay must require explicit manual selection")
 	schedule := yamlMappingValue(t, on, "schedule").Content
 	testkit.Require(t, !(len(schedule) != 1 || yamlMappingValue(t, schedule[0], "cron").Value != "23 18 * * *"), "daily audit cadence changed")
 	if got := yamlMappingKeys(t, yamlMappingValue(t, root, "permissions")); !reflect.DeepEqual(got, []string{"contents"}) ||
@@ -988,9 +923,7 @@ func TestDailyAuditHasNoProductionAccess(t *testing.T) {
 	}
 	for _, job := range []*yaml.Node{test, shadow} {
 		steps := yamlMappingValue(t, job, "steps")
-		testkit.Require(t, !(len(steps.Content) == 0 ||
-			yamlMappingValue(t, steps.Content[0], "uses").Value != "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" ||
-			yamlMappingValue(t, yamlMappingValue(t, steps.Content[0], "with"), "persist-credentials").Value != "false"), "daily audit jobs must check out without persisting credentials")
+		testkit.Require(t, !(len(steps.Content) == 0 || yamlMappingValue(t, steps.Content[0], "uses").Value != "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0" || yamlMappingValue(t, yamlMappingValue(t, steps.Content[0], "with"), "persist-credentials").Value != "false"), "daily audit jobs must check out without persisting credentials")
 	}
 	for _, s := range []string{"secrets.", "environment:", "self-hosted", "kubectl", "uses: ./", "deploy-declarative-component", "github.token", "id-token:"} {
 		testkit.Requiref(t, !strings.Contains(string(raw), s), "daily audit retained production access: %s", s)

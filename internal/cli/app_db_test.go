@@ -88,9 +88,7 @@ func TestRunAppDatabaseConfigureAppliesPostgresResourceLimits(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--memory-mebibytes", "768", "--memory-limit-mebibytes", "1024", "--cpu-limit-millicores", "500", "--wait=false"}, &stdout, &stderr))
-	if gotDeploy.Spec.Postgres == nil || gotDeploy.Spec.Postgres.Resources == nil {
-		t.Fatalf("expected deploy postgres resources, got %+v", gotDeploy.Spec.Postgres)
-	}
+	testkit.Requiref(t, !(gotDeploy.Spec.Postgres == nil || gotDeploy.Spec.Postgres.Resources == nil), "expected deploy postgres resources, got %+v", gotDeploy.Spec.Postgres)
 	resources := gotDeploy.Spec.Postgres.Resources
 	testkit.Requiref(t, !(resources.MemoryMebibytes != 768 || resources.MemoryLimitMebibytes != 1024 || resources.CPULimitMilliCores != 500), "unexpected postgres resources %+v", resources)
 }
@@ -139,14 +137,7 @@ func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
 
 func TestIsExpectedAppDatabaseTunnelCloseClassifiesConnectionTeardown(t *testing.T) {
 	t.Parallel()
-	for _, err := range []error{
-		io.EOF,
-		&websocket.CloseError{Code: websocket.CloseAbnormalClosure, Text: "abnormal closure"},
-		&websocket.CloseError{Code: websocket.CloseNormalClosure, Text: "normal closure"},
-		errors.New("read tcp 127.0.0.1:15432->127.0.0.1:53122: use of closed network connection"),
-		errors.New("write tcp 127.0.0.1:15432->127.0.0.1:53122: broken pipe"),
-		errors.New("read tcp 127.0.0.1:15432->127.0.0.1:53122: connection reset by peer"),
-	} {
+	for _, err := range []error{io.EOF, &websocket.CloseError{Code: websocket.CloseAbnormalClosure, Text: "abnormal closure"}, &websocket.CloseError{Code: websocket.CloseNormalClosure, Text: "normal closure"}, errors.New("read tcp 127.0.0.1:15432->127.0.0.1:53122: use of closed network connection"), errors.New("write tcp 127.0.0.1:15432->127.0.0.1:53122: broken pipe"), errors.New("read tcp 127.0.0.1:15432->127.0.0.1:53122: connection reset by peer")} {
 		testkit.Requiref(t, isExpectedAppDatabaseTunnelClose(err), "expected %v to be treated as normal tunnel connection teardown", err)
 	}
 	testkit.Require(t, !isExpectedAppDatabaseTunnelClose(errors.New("websocket: bad handshake")), "expected bad handshake to remain a connection failure")
@@ -257,25 +248,9 @@ func TestRunAppDatabaseRestorePlanOutputsGuardedPlan(t *testing.T) {
 	defer server.Close()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"app", "db", "restore", "plan", "demo",
-		"--source-node", "node-a",
-		"--source-pgdata", "/var/lib/rancher/k3s/storage/pvc-old/pgdata",
-		"--expected-system-id", "7624486791372800022",
-		"--table-min-rows", "users=1",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "restore", "plan", "demo", "--source-node", "node-a", "--source-pgdata", "/var/lib/rancher/k3s/storage/pvc-old/pgdata", "--expected-system-id", "7624486791372800022", "--table-min-rows", "users=1"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		`"source_node": "node-a"`,
-		`"source_pgdata": "/var/lib/rancher/k3s/storage/pvc-old/pgdata"`,
-		`"expected_system_id": "7624486791372800022"`,
-		`"restore_mode": "plan_only"`,
-		`"table": "users"`,
-		`"current_probe"`,
-	} {
+	for _, want := range []string{`"source_node": "node-a"`, `"source_pgdata": "/var/lib/rancher/k3s/storage/pvc-old/pgdata"`, `"expected_system_id": "7624486791372800022"`, `"restore_mode": "plan_only"`, `"table": "users"`, `"current_probe"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
 	}
 }

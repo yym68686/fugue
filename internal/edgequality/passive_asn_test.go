@@ -22,12 +22,7 @@ func passiveASNFixture() ([]model.EdgeNetworkSample, map[string]PassiveEdgeIdent
 			for conn := 0; conn < 3; conn++ {
 				at := now.Add(-time.Duration(window)*PassiveASNInterval + time.Minute)
 				id, rtt := fmt.Sprintf("%s-%d-%d", edge, window, conn), 100-float64(i*40)
-				samples = append(samples, model.EdgeNetworkSample{
-					ID: id, EdgeID: edge, EdgeGroupID: identities[edge].GroupID, Hostname: fmt.Sprintf("route-%d.example.test", i),
-					PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64),
-					BundleVersion: identities[edge].Bundle, Source: "public_front_tcp_info_v1", ObservedAt: at,
-					ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: id, Slot: "a", Scope: "tcp_peer:198.51.100.0/24", StartedAt: at.Add(-time.Second), ObservedAt: at, TCPInfoAvailable: true, RTTMS: &rtt},
-				})
+				samples = append(samples, model.EdgeNetworkSample{ID: id, EdgeID: edge, EdgeGroupID: identities[edge].GroupID, Hostname: fmt.Sprintf("route-%d.example.test", i), PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: identities[edge].Bundle, Source: "public_front_tcp_info_v1", ObservedAt: at, ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: id, Slot: "a", Scope: "tcp_peer:198.51.100.0/24", StartedAt: at.Add(-time.Second), ObservedAt: at, TCPInfoAvailable: true, RTTMS: &rtt}})
 			}
 		}
 	}
@@ -37,10 +32,7 @@ func passiveASNFixture() ([]model.EdgeNetworkSample, map[string]PassiveEdgeIdent
 func TestPassiveASNReusesOnlyVerifiedTransportAcrossBundles(t *testing.T) {
 	samples, ids, now := passiveASNFixture()
 	second := ids["edge-b"]
-	second.Front = &PassiveFrontIdentity{
-		Backend:          model.EdgeClientNetworkBackend{Namespace: "edge", PodName: "front", PodUID: "uid", PodVersion: "10", ServiceName: "public", ServiceUID: "service-uid", ServiceVersion: "8", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)},
-		ProcessStartedAt: now.Add(-time.Hour), IPv4: second.IPv4,
-	}
+	second.Front = &PassiveFrontIdentity{Backend: model.EdgeClientNetworkBackend{Namespace: "edge", PodName: "front", PodUID: "uid", PodVersion: "10", ServiceName: "public", ServiceUID: "service-uid", ServiceVersion: "8", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)}, ProcessStartedAt: now.Add(-time.Hour), IPv4: second.IPv4}
 	second.Bundle = "updated"
 	ids["edge-b"] = second
 	for i := range samples {
@@ -75,9 +67,7 @@ func TestPassiveASNComparesAcrossHostsAndReplaysDeterministically(t *testing.T) 
 	samples, ids, now := passiveASNFixture()
 	resolve := func(netip.Prefix) uint32 { return 64496 }
 	results, coverage := ComparePassiveASN(samples, ids, resolve, now)
-	testkit.Requiref(t, !(len(results) != 1 || results[0].ASN != 64496 || results[0].Family != 4 || results[0].Preferred != "edge-b" ||
-		results[0].RightWinWindows != 3 || !results[0].ObservedAt.Equal(now.Add(-4*time.Minute)) ||
-		coverage.Connections != 18 || coverage.ClassifiedRTT != 18), "unexpected passive comparison: %+v %+v", results, coverage)
+	testkit.Requiref(t, !(len(results) != 1 || results[0].ASN != 64496 || results[0].Family != 4 || results[0].Preferred != "edge-b" || results[0].RightWinWindows != 3 || !results[0].ObservedAt.Equal(now.Add(-4*time.Minute)) || coverage.Connections != 18 || coverage.ClassifiedRTT != 18), "unexpected passive comparison: %+v %+v", results, coverage)
 	slices.Reverse(samples)
 	replay, replayCoverage := ComparePassiveASN(samples, ids, resolve, now.Add(time.Second))
 	testkit.Require(t, !(!reflect.DeepEqual(results, replay) || !reflect.DeepEqual(replayCoverage, coverage)), "reordering input or moving capture clock changed evidence", results, replay)

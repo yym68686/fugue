@@ -21,44 +21,17 @@ func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/admin/artifacts/artifact-1/release"), "unexpected request %s %s", r.Method, r.URL.Path)
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&got))
-		writeJSONResponse(t, w, platformArtifactReleaseEnvelope{
-			Artifact: model.PlatformArtifact{ID: "artifact-1", Generation: "generation-1"},
-			Release: model.PlatformArtifactRelease{
-				ID:                "release-1",
-				ArtifactID:        "artifact-1",
-				Generation:        "generation-1",
-				ReleaseChannel:    model.PlatformArtifactReleaseChannelFull,
-				OverrideMode:      model.PlatformArtifactOverrideModeKernelBreakGlass,
-				OverrideExpiresAt: &got.KernelBreakGlass.ExpiresAt,
-				ReleasedAt:        time.Now().UTC(),
-			},
-		})
+		writeJSONResponse(t, w, platformArtifactReleaseEnvelope{Artifact: model.PlatformArtifact{ID: "artifact-1", Generation: "generation-1"}, Release: model.PlatformArtifactRelease{ID: "release-1", ArtifactID: "artifact-1", Generation: "generation-1", ReleaseChannel: model.PlatformArtifactReleaseChannelFull, OverrideMode: model.PlatformArtifactOverrideModeKernelBreakGlass, OverrideExpiresAt: &got.KernelBreakGlass.ExpiresAt, ReleasedAt: time.Now().UTC()}})
 	}))
 	defer server.Close()
 	before := time.Now().UTC()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"admin", "artifact", "release", "artifact-1",
-		"--channel", "full",
-		"--kernel-break-glass",
-		"--break-glass-ttl", "5m",
-		"--confirm-kernel-bypass", platformsafety.KernelBreakGlassConfirmation,
-		"--confirm-target", "artifact-1",
-		"--reason", "emergency recovery test",
-	}, &stdout, &stderr)
+	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "admin", "artifact", "release", "artifact-1", "--channel", "full", "--kernel-break-glass", "--break-glass-ttl", "5m", "--confirm-kernel-bypass", platformsafety.KernelBreakGlassConfirmation, "--confirm-target", "artifact-1", "--reason", "emergency recovery test"}, &stdout, &stderr)
 	after := time.Now().UTC()
 	mustNoErr(t, err)
-	testkit.Requiref(t, !(got.KernelBreakGlass == nil ||
-		got.KernelBreakGlass.Confirmation != platformsafety.KernelBreakGlassConfirmation ||
-		got.KernelBreakGlass.TargetConfirmation != "artifact-1" ||
-		got.SoftOverride ||
-		got.ForcePublish), "unexpected serialized kernel break-glass request: %+v", got)
-	testkit.Requiref(t, !(got.KernelBreakGlass.ExpiresAt.Before(before.Add(5*time.Minute-time.Second)) ||
-		got.KernelBreakGlass.ExpiresAt.After(after.Add(5*time.Minute+time.Second))), "unexpected break-glass expiry: %s", got.KernelBreakGlass.ExpiresAt)
+	testkit.Requiref(t, !(got.KernelBreakGlass == nil || got.KernelBreakGlass.Confirmation != platformsafety.KernelBreakGlassConfirmation || got.KernelBreakGlass.TargetConfirmation != "artifact-1" || got.SoftOverride || got.ForcePublish), "unexpected serialized kernel break-glass request: %+v", got)
+	testkit.Requiref(t, !(got.KernelBreakGlass.ExpiresAt.Before(before.Add(5*time.Minute-time.Second)) || got.KernelBreakGlass.ExpiresAt.After(after.Add(5*time.Minute+time.Second))), "unexpected break-glass expiry: %s", got.KernelBreakGlass.ExpiresAt)
 }
 
 func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
@@ -66,17 +39,7 @@ func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
 	var got model.PlatformArtifactReleaseRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&got))
-		writeJSONResponse(t, w, platformArtifactReleaseEnvelope{
-			Artifact: model.PlatformArtifact{ID: "artifact-1", Generation: "generation-1"},
-			Release: model.PlatformArtifactRelease{
-				ID:             "release-1",
-				ArtifactID:     "artifact-1",
-				Generation:     "generation-1",
-				ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
-				OverrideMode:   model.PlatformArtifactOverrideModeSoft,
-				ReleasedAt:     time.Now().UTC(),
-			},
-		})
+		writeJSONResponse(t, w, platformArtifactReleaseEnvelope{Artifact: model.PlatformArtifact{ID: "artifact-1", Generation: "generation-1"}, Release: model.PlatformArtifactRelease{ID: "release-1", ArtifactID: "artifact-1", Generation: "generation-1", ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, OverrideMode: model.PlatformArtifactOverrideModeSoft, ReleasedAt: time.Now().UTC()}})
 	}))
 	defer server.Close()
 	var stdout bytes.Buffer

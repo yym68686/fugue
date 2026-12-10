@@ -10,15 +10,8 @@ import (
 )
 
 func TestProjectPlatformEntryDNSReplacesOnlyAddressRecordsAndPreservesAudit(t *testing.T) {
-	result := platformIntentProjectionResponse{
-		Intent:        platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: platformconfig.GlobalScopeKey, Generation: "before", Routes: []platformconfig.RouteIntent{{Hostname: "api.example.test", Kind: model.EdgeRouteKindPlatformRoute, UpstreamURL: "http://api.internal:8080", Enabled: true}}},
-		DNSExclusions: []platformDNSExclusion{},
-	}
-	static := []model.EdgeDNSRecord{
-		{Name: "api.example.test", Type: "A", Values: []string{"192.0.2.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProtected},
-		{Name: "api.example.test", Type: "AAAA", Values: []string{"2001:db8::10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProtected},
-		{Name: "mail.example.test", Type: "MX", Values: []string{"10 mail.example.test"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProtected},
-	}
+	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: platformconfig.GlobalScopeKey, Generation: "before", Routes: []platformconfig.RouteIntent{{Hostname: "api.example.test", Kind: model.EdgeRouteKindPlatformRoute, UpstreamURL: "http://api.internal:8080", Enabled: true}}}, DNSExclusions: []platformDNSExclusion{}}
+	static := []model.EdgeDNSRecord{{Name: "api.example.test", Type: "A", Values: []string{"192.0.2.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProtected}, {Name: "api.example.test", Type: "AAAA", Values: []string{"2001:db8::10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProtected}, {Name: "mail.example.test", Type: "MX", Values: []string{"10 mail.example.test"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProtected}}
 	entries := []model.PlatformRoute{{Hostname: "api.example.test", Kind: model.EdgeRouteKindPlatformRoute, UpstreamURL: "http://api.internal:8080", Status: model.EdgeRouteStatusActive, TTL: 30}}
 	result.Intent.DNS, _ = projectBusinessDNSDraft(&result, nil, nil, nil, static)
 	mustNoErr(t, projectPlatformEntryDNS(&result, entries, static, []string{"example.test"}))

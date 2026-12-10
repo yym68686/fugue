@@ -194,9 +194,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 		t.Fatal("local retained refresh replaced authorized recovery with new raw probe history", a)
 	}
 	for i, f := range refreshed.facts {
-		if !dnsAvailabilityRecovered(recovery, f, time.Minute, time.Now()) || f.HistoryObservation == nil || f.HistoryObservation.KeyDigest != old.facts[i].HistoryObservation.KeyDigest {
-			t.Fatal("retained proof lost its own authorized history", f.HistoryObservation)
-		}
+		testkit.Require(t, !(!dnsAvailabilityRecovered(recovery, f, time.Minute, time.Now()) || f.HistoryObservation == nil || f.HistoryObservation.KeyDigest != old.facts[i].HistoryObservation.KeyDigest), "retained proof lost its own authorized history", f.HistoryObservation)
 	}
 	// New internal history keys are not trusted from checkpoints: replay derives
 	// them from the signed DNS inputs and snapshot, independently of the cache.

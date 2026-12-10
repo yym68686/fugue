@@ -16,24 +16,11 @@ func TestEvaluatePolicyCreatesDeterministicObserveOnlyIntent(t *testing.T) {
 	input := evaluationFixture(now)
 	result, err := EvaluatePolicy(input)
 	testkit.NoErrf(t, err, "evaluate policy: %v", err)
-	testkit.Requiref(t, !(!result.Decision.Matched ||
-		!result.Decision.WouldAction ||
-		result.Decision.ProductionMutationAllowed ||
-		result.Decision.MatchingSamples != 3 ||
-		!reflect.DeepEqual(result.Decision.FailureDomains, []string{"edge-us"}) ||
-		len(result.Decision.ReasonCodes) != 0), "unexpected shadow decision: %+v", result.Decision)
-	testkit.Requiref(t, !(len(result.Evidence.RequestOutcomes) != 3 ||
-		result.Evidence.RequestOutcomes[0].StatusCode != 200 ||
-		result.Decision.EvidenceHash == ""), "evidence was not normalized and hashed: %+v", result)
+	testkit.Requiref(t, !(!result.Decision.Matched || !result.Decision.WouldAction || result.Decision.ProductionMutationAllowed || result.Decision.MatchingSamples != 3 || !reflect.DeepEqual(result.Decision.FailureDomains, []string{"edge-us"}) || len(result.Decision.ReasonCodes) != 0), "unexpected shadow decision: %+v", result.Decision)
+	testkit.Requiref(t, !(len(result.Evidence.RequestOutcomes) != 3 || result.Evidence.RequestOutcomes[0].StatusCode != 200 || result.Decision.EvidenceHash == ""), "evidence was not normalized and hashed: %+v", result)
 	intent, err := NewObservedActionIntent(input.Policy, result)
 	testkit.NoErrf(t, err, "build observed intent: %v", err)
-	testkit.Requiref(t, !(intent.Status != model.AutomationIntentStatusObserved ||
-		intent.Source != model.AutomationIntentSourceAdminReplay ||
-		intent.Mode != model.GatePolicyModeShadow ||
-		intent.ProductionMutationAllowed ||
-		intent.IdempotencyKey == "" ||
-		intent.RollbackTarget != "app-spec:sha256:revision" ||
-		!intent.ExpiresAt.Equal(now.Add(5*time.Minute))), "unexpected observed intent: %+v", intent)
+	testkit.Requiref(t, !(intent.Status != model.AutomationIntentStatusObserved || intent.Source != model.AutomationIntentSourceAdminReplay || intent.Mode != model.GatePolicyModeShadow || intent.ProductionMutationAllowed || intent.IdempotencyKey == "" || intent.RollbackTarget != "app-spec:sha256:revision" || !intent.ExpiresAt.Equal(now.Add(5*time.Minute))), "unexpected observed intent: %+v", intent)
 	repeated, err := NewObservedActionIntent(input.Policy, result)
 	testkit.NoErrf(t, err, "rebuild observed intent: %v", err)
 	testkit.Requiref(t, repeated.IdempotencyKey == intent.IdempotencyKey, "same immutable evaluation changed idempotency key: first=%s second=%s", intent.IdempotencyKey, repeated.IdempotencyKey)
@@ -45,13 +32,7 @@ func TestEvaluatePolicyCanonicalizesIntentTimestampForPostgres(t *testing.T) {
 	result, err := EvaluatePolicy(evaluationFixture(now))
 	testkit.NoErrf(t, err, "evaluate policy: %v", err)
 	expectedEvaluatedAt := now.Truncate(time.Microsecond)
-	if !result.Decision.EvaluatedAt.Equal(expectedEvaluatedAt) {
-		t.Fatalf(
-			"evaluation timestamp was not canonicalized: got=%s want=%s",
-			result.Decision.EvaluatedAt.Format(time.RFC3339Nano),
-			expectedEvaluatedAt.Format(time.RFC3339Nano),
-		)
-	}
+	testkit.Requiref(t, result.Decision.EvaluatedAt.Equal(expectedEvaluatedAt), "evaluation timestamp was not canonicalized: got=%s want=%s", result.Decision.EvaluatedAt.Format(time.RFC3339Nano), expectedEvaluatedAt.Format(time.RFC3339Nano))
 	intent, err := NewObservedActionIntent(evaluationFixture(now).Policy, result)
 	testkit.NoErrf(t, err, "build observed intent: %v", err)
 	persisted := intent
@@ -68,8 +49,7 @@ func TestEvaluatePolicyDisabledAndInsufficientEvidenceDoNotCreateIntent(t *testi
 	disabled.Policy.Mode = model.GatePolicyModeDisabled
 	result, err := EvaluatePolicy(disabled)
 	testkit.NoErrf(t, err, "evaluate disabled policy: %v", err)
-	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction ||
-		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{"policy.disabled"})), "disabled policy unexpectedly matched: %+v", result.Decision)
+	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction || !reflect.DeepEqual(result.Decision.ReasonCodes, []string{"policy.disabled"})), "disabled policy unexpectedly matched: %+v", result.Decision)
 	if _, err := NewObservedActionIntent(disabled.Policy, result); !errors.Is(err, ErrInvalidEvaluation) {
 		t.Fatalf("disabled policy created intent: %v", err)
 	}
@@ -78,8 +58,7 @@ func TestEvaluatePolicyDisabledAndInsufficientEvidenceDoNotCreateIntent(t *testi
 	insufficient.Policy.Rules[0].Trigger.MinimumFailureDomains = 2
 	result, err = EvaluatePolicy(insufficient)
 	testkit.NoErrf(t, err, "evaluate insufficient evidence: %v", err)
-	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction ||
-		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{"trigger.minimum_failure_domains", "trigger.minimum_samples"})), "insufficient evidence unexpectedly matched: %+v", result.Decision)
+	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction || !reflect.DeepEqual(result.Decision.ReasonCodes, []string{"trigger.minimum_failure_domains", "trigger.minimum_samples"})), "insufficient evidence unexpectedly matched: %+v", result.Decision)
 }
 
 func TestEvaluatePolicyAcceptsTrustedControlLoopNoDataAndRejectsTrustConfusion(t *testing.T) {
@@ -91,10 +70,7 @@ func TestEvaluatePolicyAcceptsTrustedControlLoopNoDataAndRejectsTrustConfusion(t
 	controlLoop.Evidence.RequestOutcomes = nil
 	result, err := EvaluatePolicy(controlLoop)
 	testkit.NoErrf(t, err, "evaluate trusted empty control-loop evidence: %v", err)
-	testkit.Requiref(t, !(result.Decision.Matched ||
-		result.Decision.WouldAction ||
-		result.Decision.MatchingSamples != 0 ||
-		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{"trigger.minimum_failure_domains", "trigger.minimum_samples"})), "empty trusted evidence did not fail closed: %+v", result.Decision)
+	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction || result.Decision.MatchingSamples != 0 || !reflect.DeepEqual(result.Decision.ReasonCodes, []string{"trigger.minimum_failure_domains", "trigger.minimum_samples"})), "empty trusted evidence did not fail closed: %+v", result.Decision)
 	untrustedControlLoop := controlLoop
 	untrustedControlLoop.Evidence.Trusted = false
 	if _, err := EvaluatePolicy(untrustedControlLoop); !errors.Is(err, ErrInvalidEvaluation) {
@@ -117,18 +93,12 @@ func TestEvaluationEvidenceHashIsOrderAndAggregationStable(t *testing.T) {
 	now := time.Date(2026, 7, 29, 1, 0, 0, 0, time.UTC)
 	first := evaluationFixture(now)
 	second := evaluationFixture(now)
-	second.Evidence.RequestOutcomes = []model.AutomationRequestOutcomeAggregate{
-		{StatusCode: 504, Count: 1, FailureDomain: "edge-us"},
-		{StatusCode: 200, Count: 7, FailureDomain: "edge-us"},
-		{StatusCode: 503, Count: 1, FailureDomain: "edge-us"},
-		{StatusCode: 503, Count: 1, FailureDomain: "edge-us"},
-	}
+	second.Evidence.RequestOutcomes = []model.AutomationRequestOutcomeAggregate{{StatusCode: 504, Count: 1, FailureDomain: "edge-us"}, {StatusCode: 200, Count: 7, FailureDomain: "edge-us"}, {StatusCode: 503, Count: 1, FailureDomain: "edge-us"}, {StatusCode: 503, Count: 1, FailureDomain: "edge-us"}}
 	firstResult, err := EvaluatePolicy(first)
 	testkit.NoErrf(t, err, "evaluate first evidence: %v", err)
 	secondResult, err := EvaluatePolicy(second)
 	testkit.NoErrf(t, err, "evaluate second evidence: %v", err)
-	testkit.Requiref(t, !(firstResult.Decision.EvidenceHash != secondResult.Decision.EvidenceHash ||
-		firstResult.Decision.MatchingSamples != secondResult.Decision.MatchingSamples), "equivalent evidence changed result: first=%+v second=%+v", firstResult.Decision, secondResult.Decision)
+	testkit.Requiref(t, !(firstResult.Decision.EvidenceHash != secondResult.Decision.EvidenceHash || firstResult.Decision.MatchingSamples != secondResult.Decision.MatchingSamples), "equivalent evidence changed result: first=%+v second=%+v", firstResult.Decision, secondResult.Decision)
 }
 
 func TestEvaluatePolicyRejectsMalformedOrFutureEvidence(t *testing.T) {
@@ -237,56 +207,15 @@ func TestNormalizeObservedIntentRejectsTrustMutationAndIdentityTampering(t *test
 
 func evaluationFixture(now time.Time) EvaluationInput {
 	rule := model.AutomationRule{
-		ID: "restart-on-unavailable",
-		Trigger: model.AutomationTrigger{
-			Type:                  model.AutomationTriggerRequestMetric,
-			Source:                "app_request_outcomes",
-			InvariantID:           "app.request_unavailability",
-			RequestMetric:         &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{503, 504}},
-			RequiredEvidence:      []string{"app_request_outcomes", "app_revision", "app_readiness"},
-			MinimumSamples:        3,
-			MinimumFailureDomains: 1,
-		},
-		Action: model.AutomationAction{Type: "restart_app"},
-		Safety: model.AutomationSafetyPolicy{
-			ActionContractID:       "app.restart",
-			GatePolicyID:           "automation.app-restart",
-			TTL:                    "5m",
-			BlastRadius:            model.GateBlastRadiusPolicy{MaxApps: 1},
-			RecoveryCondition:      "application requests and readiness recover",
-			RollbackAction:         "restore desired app revision",
-			RequiresRollbackTarget: true,
-			RequiresAudit:          true,
-			RequiresWAL:            true,
-			RequiresIdempotencyKey: true,
-			RequiresFencingToken:   true,
-		},
+		ID:      "restart-on-unavailable",
+		Trigger: model.AutomationTrigger{Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes", InvariantID: "app.request_unavailability", RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{503, 504}}, RequiredEvidence: []string{"app_request_outcomes", "app_revision", "app_readiness"}, MinimumSamples: 3, MinimumFailureDomains: 1},
+		Action:  model.AutomationAction{Type: "restart_app"},
+		Safety:  model.AutomationSafetyPolicy{ActionContractID: "app.restart", GatePolicyID: "automation.app-restart", TTL: "5m", BlastRadius: model.GateBlastRadiusPolicy{MaxApps: 1}, RecoveryCondition: "application requests and readiness recover", RollbackAction: "restore desired app revision", RequiresRollbackTarget: true, RequiresAudit: true, RequiresWAL: true, RequiresIdempotencyKey: true, RequiresFencingToken: true},
 	}
 	return EvaluationInput{
-		Policy: model.AutomationPolicy{
-			ID:         "automation_policy_123",
-			TenantID:   "tenant_123",
-			ProjectID:  "project_123",
-			Name:       "API recovery",
-			Kind:       model.AutomationPolicyKindAppRecovery,
-			OwnerType:  model.AutomationOwnerUser,
-			Scope:      model.AutomationScope{Type: model.AutomationScopeApp, ID: "app_123"},
-			Mode:       model.GatePolicyModeShadow,
-			Managed:    false,
-			Rules:      []model.AutomationRule{rule},
-			Generation: 7,
-		},
-		RuleID: rule.ID,
-		Evidence: model.AutomationEvaluationEvidence{
-			CollectedBy:            model.AutomationIntentSourceAdminReplay,
-			Trusted:                false,
-			WindowStartedAt:        now.Add(-2 * time.Minute),
-			WindowEndedAt:          now,
-			RequestOutcomes:        []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2, FailureDomain: "edge-us"}, {StatusCode: 504, Count: 1, FailureDomain: "edge-us"}, {StatusCode: 200, Count: 7, FailureDomain: "edge-us"}},
-			AppRevision:            "sha256:revision",
-			AppReadiness:           "degraded",
-			AppReadinessObservedAt: now.Add(-10 * time.Second),
-		},
-		Now: now,
+		Policy:   model.AutomationPolicy{ID: "automation_policy_123", TenantID: "tenant_123", ProjectID: "project_123", Name: "API recovery", Kind: model.AutomationPolicyKindAppRecovery, OwnerType: model.AutomationOwnerUser, Scope: model.AutomationScope{Type: model.AutomationScopeApp, ID: "app_123"}, Mode: model.GatePolicyModeShadow, Managed: false, Rules: []model.AutomationRule{rule}, Generation: 7},
+		RuleID:   rule.ID,
+		Evidence: model.AutomationEvaluationEvidence{CollectedBy: model.AutomationIntentSourceAdminReplay, Trusted: false, WindowStartedAt: now.Add(-2 * time.Minute), WindowEndedAt: now, RequestOutcomes: []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2, FailureDomain: "edge-us"}, {StatusCode: 504, Count: 1, FailureDomain: "edge-us"}, {StatusCode: 200, Count: 7, FailureDomain: "edge-us"}}, AppRevision: "sha256:revision", AppReadiness: "degraded", AppReadinessObservedAt: now.Add(-10 * time.Second)},
+		Now:      now,
 	}
 }

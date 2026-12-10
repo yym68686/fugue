@@ -17,8 +17,7 @@ func TestDNSReleaseBridgePreservesEquivalentPhysicalOrder(t *testing.T) {
 	record := &view.Records[0]
 	order := &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}, PrimarySince: &now}
 	record.AnswerPolicy = model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: order, HealthRequired: true, RouteReadyRequired: true, TTLSeconds: 60, AllowedEdgeGroups: []string{view.EdgeGroupID}, Reason: "preserved_order"}
-	base := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness,
-		DNSAnswerRules: []platformconfig.DNSAnswerRule{{NodeID: view.NodeID, Hostname: record.Name, Type: record.Type, SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: order, TTLSeconds: 60}}}}
+	base := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness, DNSAnswerRules: []platformconfig.DNSAnswerRule{{NodeID: view.NodeID, Hostname: record.Name, Type: record.Type, SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: order, TTLSeconds: 60}}}}
 	raw := mustDNSJSON(t, base)
 	for _, scenario := range []string{"equivalent", "reverse", "order", "epoch", "scope", "business", "address", "tenant", "quorum", "ecs", "ttl", "missing rule", "foreign node", "unknown version"} {
 		t.Run(scenario, func(t *testing.T) {

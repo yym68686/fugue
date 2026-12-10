@@ -44,12 +44,7 @@ func TestLocalizeAppDatabaseCreatesSingleInstanceOperationOnAppRuntime(t *testin
 	appRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "app-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	databaseRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "database-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write"})
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: appRuntime.ID,
-		Replicas:  1,
-		Postgres:  &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseRuntime.ID, FailoverTargetRuntimeID: appRuntime.ID, Instances: 2, SynchronousReplicas: 1},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: appRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseRuntime.ID, FailoverTargetRuntimeID: appRuntime.ID, Instances: 2, SynchronousReplicas: 1}}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/localize", apiKey, map[string]any{"target_node_name": "instance-us-1"})
 	mustStatus(t, recorder, http.StatusAccepted)
@@ -63,9 +58,7 @@ func TestLocalizeAppDatabaseCreatesSingleInstanceOperationOnAppRuntime(t *testin
 	testkit.Requiref(t, op.Type == model.OperationTypeDatabaseLocalize, "expected operation type %q, got %q", model.OperationTypeDatabaseLocalize, op.Type)
 	testkit.Requiref(t, op.SourceRuntimeID == databaseRuntime.ID, "expected source runtime %q, got %q", databaseRuntime.ID, op.SourceRuntimeID)
 	testkit.Requiref(t, op.TargetRuntimeID == appRuntime.ID, "expected target runtime %q, got %q", appRuntime.ID, op.TargetRuntimeID)
-	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
-		t.Fatalf("expected desired postgres spec, got %+v", op.DesiredSpec)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil), "expected desired postgres spec, got %+v", op.DesiredSpec)
 	postgres := op.DesiredSpec.Postgres
 	testkit.Requiref(t, !(postgres.RuntimeID != appRuntime.ID || postgres.FailoverTargetRuntimeID != "" || postgres.PrimaryNodeName != "instance-us-1"), "unexpected desired postgres placement: %+v", postgres)
 	testkit.Requiref(t, !(postgres.Instances != 1 || postgres.SynchronousReplicas != 0), "expected single async desired postgres, got %+v", postgres)
@@ -80,18 +73,14 @@ func TestDeployAppDefaultsManagedPostgresStorageWhenEnablingDatabase(t *testing.
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ManagedPostgresStorageClass: "fugue-postgres-rwo"})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{
-		"spec": map[string]any{"image": "ghcr.io/example/demo:latest", "replicas": 1, "runtime_id": "runtime_managed_shared", "postgres": map[string]any{"database": "demo", "user": "demo", "password": "secret"}},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{"spec": map[string]any{"image": "ghcr.io/example/demo:latest", "replicas": 1, "runtime_id": "runtime_managed_shared", "postgres": map[string]any{"database": "demo", "user": "demo", "password": "secret"}}})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
-	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
-		t.Fatalf("expected desired postgres spec, got %+v", op.DesiredSpec)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil), "expected desired postgres spec, got %+v", op.DesiredSpec)
 	testkit.Equal(t, op.DesiredSpec.Postgres.StorageClassName, "fugue-postgres-rwo", "expected default managed postgres storage class, got")
 }
 
@@ -102,25 +91,16 @@ func TestDeployAppPreservesExistingManagedPostgresStorageClass(t *testing.T) {
 	raiseManagedTestCap(t, s, tenant.ID)
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", StorageClassName: "legacy-local"},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", StorageClassName: "legacy-local"}}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ManagedPostgresStorageClass: "fugue-postgres-rwo"})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{
-		"spec": map[string]any{"image": "ghcr.io/example/demo:latest", "replicas": 1, "runtime_id": "runtime_managed_shared", "postgres": map[string]any{"database": "demo", "user": "demo", "password": "secret"}},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{"spec": map[string]any{"image": "ghcr.io/example/demo:latest", "replicas": 1, "runtime_id": "runtime_managed_shared", "postgres": map[string]any{"database": "demo", "user": "demo", "password": "secret"}}})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
-	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
-		t.Fatalf("expected desired postgres spec, got %+v", op.DesiredSpec)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil), "expected desired postgres spec, got %+v", op.DesiredSpec)
 	testkit.Equal(t, op.DesiredSpec.Postgres.StorageClassName, "legacy-local", "expected existing managed postgres storage class to be preserved, got")
 }
 
@@ -133,12 +113,7 @@ func TestLocalizeAppDatabaseCanTargetRuntimeBeforeAppMove(t *testing.T) {
 	databaseRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "database-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write"})
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: appRuntime.ID,
-		Replicas:  1,
-		Postgres:  &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseRuntime.ID, FailoverTargetRuntimeID: appRuntime.ID, Instances: 2, SynchronousReplicas: 1},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: appRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseRuntime.ID, FailoverTargetRuntimeID: appRuntime.ID, Instances: 2, SynchronousReplicas: 1}}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/localize", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusAccepted)
@@ -152,9 +127,7 @@ func TestLocalizeAppDatabaseCanTargetRuntimeBeforeAppMove(t *testing.T) {
 	testkit.Requiref(t, op.Type == model.OperationTypeDatabaseLocalize, "expected operation type %q, got %q", model.OperationTypeDatabaseLocalize, op.Type)
 	testkit.Requiref(t, op.SourceRuntimeID == databaseRuntime.ID, "expected source runtime %q, got %q", databaseRuntime.ID, op.SourceRuntimeID)
 	testkit.Requiref(t, op.TargetRuntimeID == targetRuntime.ID, "expected target runtime %q, got %q", targetRuntime.ID, op.TargetRuntimeID)
-	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
-		t.Fatalf("expected desired postgres spec, got %+v", op.DesiredSpec)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil), "expected desired postgres spec, got %+v", op.DesiredSpec)
 	testkit.Requiref(t, op.DesiredSpec.RuntimeID == appRuntime.ID, "expected app runtime to remain %q before app move, got %q", appRuntime.ID, op.DesiredSpec.RuntimeID)
 	postgres := op.DesiredSpec.Postgres
 	testkit.Requiref(t, !(postgres.RuntimeID != targetRuntime.ID || postgres.FailoverTargetRuntimeID != ""), "unexpected desired postgres target: %+v", postgres)
@@ -168,12 +141,7 @@ func TestLocalizeAppDatabaseAcceptsStorageMigrationTarget(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	appRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "app-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write"})
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: appRuntime.ID,
-		Replicas:  1,
-		Postgres:  &model.AppPostgresSpec{Database: "demo", RuntimeID: appRuntime.ID, StorageSize: "1Gi", StorageClassName: "fugue-local-rwo", Instances: 1},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: appRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", RuntimeID: appRuntime.ID, StorageSize: "1Gi", StorageClassName: "fugue-local-rwo", Instances: 1}}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/localize", apiKey, map[string]any{"storage_size": "5Gi", "storage_class_name": "fugue-postgres-rwo"})
 	mustStatus(t, recorder, http.StatusAccepted)
@@ -184,9 +152,7 @@ func TestLocalizeAppDatabaseAcceptsStorageMigrationTarget(t *testing.T) {
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
-	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
-		t.Fatalf("expected desired postgres spec, got %+v", op.DesiredSpec)
-	}
+	testkit.Requiref(t, !(op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil), "expected desired postgres spec, got %+v", op.DesiredSpec)
 	postgres := op.DesiredSpec.Postgres
 	testkit.Requiref(t, !(postgres.StorageSize != "5Gi" || postgres.StorageClassName != "fugue-postgres-rwo"), "expected storage migration target in desired postgres, got %+v", postgres)
 	persisted := testkit.Must(s.GetApp(app.ID))(t)

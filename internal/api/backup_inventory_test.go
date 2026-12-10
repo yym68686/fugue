@@ -94,18 +94,8 @@ func TestMetricsReadCannotStartR2Work(t *testing.T) {
 func TestInventorySeparatesDeclaredRepositoryBlocksFromArtifactObjects(t *testing.T) {
 	fake := newBackupUsageS3(t)
 	state, backend, s := newBackupUsageTestServer(t, fake)
-	artifact := createBackupUsageArtifact(t, state, model.BackupArtifact{
-		ID: "snapshot_a", RunID: "run_a", BackendID: backend.ID, Kind: model.BackupArtifactKindLonghornSnapshot,
-		ManifestObjectKey: "control-plane/run_a/manifest.json", SizeBytes: 1000000,
-		Status:   model.BackupArtifactStatusActive,
-		Manifest: model.BackupManifest{Metadata: map[string]string{"backup_target_url": "s3://bucket@auto/backup-root/shared-repository"}},
-	})
-	createBackupUsageArtifact(t, state, model.BackupArtifact{
-		ID: "snapshot_database_manifest", RunID: "run_database_manifest", BackendID: backend.ID,
-		Kind: model.BackupArtifactKindLonghornSnapshot, SizeBytes: 1000000,
-		Status:   model.BackupArtifactStatusActive,
-		Manifest: model.BackupManifest{Metadata: map[string]string{"backup_target_url": "s3://bucket@auto/backup-root/shared-repository"}},
-	})
+	artifact := createBackupUsageArtifact(t, state, model.BackupArtifact{ID: "snapshot_a", RunID: "run_a", BackendID: backend.ID, Kind: model.BackupArtifactKindLonghornSnapshot, ManifestObjectKey: "control-plane/run_a/manifest.json", SizeBytes: 1000000, Status: model.BackupArtifactStatusActive, Manifest: model.BackupManifest{Metadata: map[string]string{"backup_target_url": "s3://bucket@auto/backup-root/shared-repository"}}})
+	createBackupUsageArtifact(t, state, model.BackupArtifact{ID: "snapshot_database_manifest", RunID: "run_database_manifest", BackendID: backend.ID, Kind: model.BackupArtifactKindLonghornSnapshot, SizeBytes: 1000000, Status: model.BackupArtifactStatusActive, Manifest: model.BackupManifest{Metadata: map[string]string{"backup_target_url": "s3://bucket@auto/backup-root/shared-repository"}}})
 	old := time.Now().Add(-48 * time.Hour)
 	fake.put("backup-root/"+artifact.ManifestObjectKey, 123, old)
 	fake.put("backup-root/shared-repository/blocks/chunk", 456, old)

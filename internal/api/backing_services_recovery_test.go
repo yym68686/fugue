@@ -40,9 +40,7 @@ func TestIndependentBackingServiceRecoveryRequiresAdminAndExactIntent(t *testing
 		mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &response))
 		op := response.Operation
 		testkit.Requiref(t, !(op.Type != storagerecovery.OperationType || op.AppID != app.ID || op.ServiceID != service.ID || op.TargetRuntimeID != target.ID), "wrong recovery operation: %+v", op)
-		if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || op.DesiredSpec.Postgres.StorageClassName != "target-network" || op.DesiredSpec.Postgres.StorageSize != "10Gi" {
-			t.Fatalf("recovery destination lost: %+v", op.DesiredSpec)
-		}
+		testkit.Requiref(t, !(op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || op.DesiredSpec.Postgres.StorageClassName != "target-network" || op.DesiredSpec.Postgres.StorageSize != "10Gi"), "recovery destination lost: %+v", op.DesiredSpec)
 		if pg := op.DesiredSpec.Postgres; pg.Instances != 2 || pg.SynchronousReplicas != 1 || pg.FailoverTargetRuntimeID != source.ID {
 			t.Fatalf("recovery silently downgraded HA or retained the destination as its own replica: %+v", pg)
 		}

@@ -49,13 +49,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 		ID: "policy", TenantID: "tenant", ProjectID: "project", Kind: model.AutomationPolicyKindAppRecovery,
 		OwnerType: model.AutomationOwnerUser, Scope: model.AutomationScope{Type: model.AutomationScopeApp, ID: "app"},
 		Mode: model.GatePolicyModeShadow, Generation: 1,
-		Rules: []model.AutomationRule{{
-			ID: "rule", Trigger: model.AutomationTrigger{Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes",
-				RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{503}},
-				InvariantID:   "app.request_unavailability", MinimumSamples: 1, MinimumFailureDomains: 1},
-			Action: model.AutomationAction{Type: "restart_app"},
-			Safety: model.AutomationSafetyPolicy{TTL: "5m", ActionContractID: "app.restart", GatePolicyID: "automation.app-restart"},
-		}},
+		Rules: []model.AutomationRule{{ID: "rule", Trigger: model.AutomationTrigger{Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes", RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{503}}, InvariantID: "app.request_unavailability", MinimumSamples: 1, MinimumFailureDomains: 1}, Action: model.AutomationAction{Type: "restart_app"}, Safety: model.AutomationSafetyPolicy{TTL: "5m", ActionContractID: "app.restart", GatePolicyID: "automation.app-restart"}}},
 	}
 	rules, err := json.Marshal(policy.Rules)
 	testkit.NoErr(t, err)
@@ -78,14 +72,8 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 	worker, err := sql.Open("pgx", dsn+"&role="+name)
 	testkit.NoErr(t, err)
 	defer worker.Close()
-	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
-		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_owner_v1(), fugue_automation_shadow.append_audited_intent_v1(jsonb,text), " +
-		"fugue_automation_shadow.read_dispatch_input_v1(text), fugue_automation_shadow.append_held_dispatch_v1(jsonb,text) TO " + role)
-	evidence := model.AutomationEvaluationEvidence{
-		CollectedBy: model.AutomationIntentSourceControlLoop, Trusted: true, WindowStartedAt: now.Add(-2 * time.Minute), WindowEndedAt: now,
-		AppRevision: view.Revision, AppReadiness: view.Readiness, AppReadinessObservedAt: view.ReadinessObservedAt,
-		RequestOutcomes: []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 1, FailureDomain: "runtime-a"}},
-	}
+	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role + "; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_owner_v1(), fugue_automation_shadow.append_audited_intent_v1(jsonb,text), " + "fugue_automation_shadow.read_dispatch_input_v1(text), fugue_automation_shadow.append_held_dispatch_v1(jsonb,text) TO " + role)
+	evidence := model.AutomationEvaluationEvidence{CollectedBy: model.AutomationIntentSourceControlLoop, Trusted: true, WindowStartedAt: now.Add(-2 * time.Minute), WindowEndedAt: now, AppRevision: view.Revision, AppReadiness: view.Readiness, AppReadinessObservedAt: view.ReadinessObservedAt, RequestOutcomes: []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 1, FailureDomain: "runtime-a"}}}
 	candidate := func(evidence model.AutomationEvaluationEvidence) model.AutomationActionIntent {
 		t.Helper()
 		result := testkit.Must(automation.EvaluatePolicy(automation.EvaluationInput{Policy: policy, RuleID: "rule", Evidence: evidence, Now: evidence.WindowEndedAt}))(t)
@@ -98,16 +86,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 		var pgerr *pgconn.PgError
 		testkit.Requiref(t, !(!errors.As(err, &pgerr) || pgerr.Code != want), "error = %v, want PostgreSQL %s", err, want)
 	}
-	for _, query := range []string{
-		"SELECT id FROM public.fugue_automation_action_intents",
-		"UPDATE public.fugue_automation_action_intents SET status='observed'",
-		"INSERT INTO public.fugue_automation_action_dispatches DEFAULT VALUES",
-		"UPDATE public.fugue_automation_action_dispatches SET status='ready'",
-		"UPDATE public.fugue_automation_action_fencing SET last_token=99",
-		"INSERT INTO public.fugue_audit_events DEFAULT VALUES",
-		"SELECT * FROM fugue_automation_shadow.append_intent_v1('{}'::jsonb)",
-		"SELECT fugue_automation_shadow.worker_write_allowed_v1()",
-	} {
+	for _, query := range []string{"SELECT id FROM public.fugue_automation_action_intents", "UPDATE public.fugue_automation_action_intents SET status='observed'", "INSERT INTO public.fugue_automation_action_dispatches DEFAULT VALUES", "UPDATE public.fugue_automation_action_dispatches SET status='ready'", "UPDATE public.fugue_automation_action_fencing SET last_token=99", "INSERT INTO public.fugue_audit_events DEFAULT VALUES", "SELECT * FROM fugue_automation_shadow.append_intent_v1('{}'::jsonb)", "SELECT fugue_automation_shadow.worker_write_allowed_v1()"} {
 		_, err := worker.ExecContext(ctx, query)
 		assertCode(err, "42501")
 	}
@@ -141,16 +120,10 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 		dispatch, created, err := dispatcher.Prepare(first, "app")
 		testkit.Requiref(t, !(err != nil || !created || dispatch.Status != model.AutomationActionDispatchStatusHeld || dispatch.SafetyDecision.ProductionMutationAllowed), "dispatch = id:%s created:%t status:%s err:%v", dispatch.ID, created, dispatch.Status, err)
 		fromAPI, err := state.GetAutomationActionDispatchByIntent(first.ID)
-		testkit.Requiref(t, !(err != nil || fromAPI.ID != dispatch.ID || fromAPI.WALHash != dispatch.WALHash ||
-			!fromAPI.CreatedAt.Equal(dispatch.CreatedAt) || fromAPI.FencingToken != 1), "API could not validate the worker WAL: id:%s token:%d err:%v", fromAPI.ID, fromAPI.FencingToken, err)
+		testkit.Requiref(t, !(err != nil || fromAPI.ID != dispatch.ID || fromAPI.WALHash != dispatch.WALHash || !fromAPI.CreatedAt.Equal(dispatch.CreatedAt) || fromAPI.FencingToken != 1), "API could not validate the worker WAL: id:%s token:%d err:%v", fromAPI.ID, fromAPI.FencingToken, err)
 		decoded, err := json.Marshal(dispatch)
 		testkit.NoErr(t, err)
-		for _, rejected := range []struct{ patch, code string }{
-			{`{"status":"ready"}`, "22023"},
-			{`{"subject":"another-app"}`, "22023"},
-			{`{"fencing_token":99}`, "40001"},
-			{`{"fencing_token":2}`, "23505"},
-		} {
+		for _, rejected := range []struct{ patch, code string }{{`{"status":"ready"}`, "22023"}, {`{"subject":"another-app"}`, "22023"}, {`{"fencing_token":99}`, "40001"}, {`{"fencing_token":2}`, "23505"}} {
 			_, err := session.conn.ExecContext(ctx, `SELECT fugue_automation_shadow.append_held_dispatch_v1($1::jsonb || $2::jsonb,'app')`, decoded, rejected.patch)
 			assertCode(err, rejected.code)
 		}

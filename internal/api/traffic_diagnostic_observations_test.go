@@ -62,8 +62,6 @@ func TestTrafficFailureReceiptsBoundedPrivateAndIndependent(t *testing.T) {
 }
 
 func TestTrafficFailureReceiptsPreserveMissingEvidenceAndEmptyRequiredSet(t *testing.T) {
-	r := trafficConvergenceObservation(model.PlatformExpectedConsumerSet{}, nil, model.PlatformConsumerConvergenceStatus{
-		Assessments: []model.PlatformConsumerEvidenceAssessment{{ConsumerID: "missing", State: model.InvariantEvidenceStateUnknown, Reasons: []string{"consumer heartbeat is missing"}}},
-	})
+	r := trafficConvergenceObservation(model.PlatformExpectedConsumerSet{}, nil, model.PlatformConsumerConvergenceStatus{Assessments: []model.PlatformConsumerEvidenceAssessment{{ConsumerID: "missing", State: model.InvariantEvidenceStateUnknown, Reasons: []string{"consumer heartbeat is missing"}}}})
 	testkit.Require(t, !(r.Publication != nil || len(r.Assessments) != 1 || r.Assessments[0].Observed || r.Required != 0 || r.Passing != 0 || !r.Assessments[0].HeartbeatAt.IsZero() || r.Assessments[0].Reasons[0] != "heartbeat_missing"), "missing evidence was fabricated", r)
 }

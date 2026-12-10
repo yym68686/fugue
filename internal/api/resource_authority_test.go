@@ -20,18 +20,10 @@ func resourceAdministratorTestKey(t *testing.T, stateStore *store.Store) string 
 }
 
 func TestTenantResourceSpecKeepsPlatformAllocation(t *testing.T) {
-	current := model.AppSpec{
-		Resources:   &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 128, MemoryLimitMebibytes: 256},
-		RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12},
-		Postgres:    &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 120, MemoryMebibytes: 640}},
-	}
+	current := model.AppSpec{Resources: &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}, RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12}, Postgres: &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 120, MemoryMebibytes: 640}}}
 	proposed := model.AppSpec{Image: "example/app:next", Replicas: 2, Postgres: &model.AppPostgresSpec{Database: "app"}}
 	testkit.Require(t, acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec"), "omitting Fugue's resource fields must be allowed")
-	testkit.Requiref(t, !(!resourceSpecsEqual(proposed.Resources, current.Resources) ||
-		!appRightSizingEqual(proposed.RightSizing, current.RightSizing) ||
-		!resourceSpecsEqual(proposed.Postgres.Resources, current.Postgres.Resources) ||
-		proposed.Postgres.RuntimeResources != nil ||
-		proposed.Image != "example/app:next" || proposed.Replicas != 2), "unexpected inherited spec: %+v", proposed)
+	testkit.Requiref(t, !(!resourceSpecsEqual(proposed.Resources, current.Resources) || !appRightSizingEqual(proposed.RightSizing, current.RightSizing) || !resourceSpecsEqual(proposed.Postgres.Resources, current.Postgres.Resources) || proposed.Postgres.RuntimeResources != nil || proposed.Image != "example/app:next" || proposed.Replicas != 2), "unexpected inherited spec: %+v", proposed)
 	proposed.Postgres.RuntimeResources = model.CloneResourceSpec(current.Postgres.RuntimeResources)
 	testkit.Require(t, acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec"), "echoing the current full spec must be allowed")
 	spec := cloneAppSpec(proposed)
@@ -43,10 +35,7 @@ func TestTenantResourceSpecKeepsPlatformAllocation(t *testing.T) {
 	spec.Postgres.RuntimeResources.CPUMilliCores = 200
 	w := httptest.NewRecorder()
 	testkit.Requiref(t, !(acceptTenantResourceSpec(w, &spec, current, "spec") || w.Code != http.StatusForbidden), "tenant override accepted: %+v", spec)
-	assertResourceConflictDetails(t, w,
-		[]string{"spec.resources.cpu_limit_millicores", "spec.right_sizing.mode", "spec.workload_class", "spec.postgres.resources.memory_mebibytes", "spec.postgres.runtime_resources.cpu_millicores"},
-		[]string{"spec.resources", "spec.right_sizing", "spec.workload_class", "spec.postgres.resources", "spec.postgres.runtime_resources"},
-	)
+	assertResourceConflictDetails(t, w, []string{"spec.resources.cpu_limit_millicores", "spec.right_sizing.mode", "spec.workload_class", "spec.postgres.resources.memory_mebibytes", "spec.postgres.runtime_resources.cpu_millicores"}, []string{"spec.resources", "spec.right_sizing", "spec.workload_class", "spec.postgres.resources", "spec.postgres.runtime_resources"})
 }
 
 func TestServiceResourceAuthorityAtAPI(t *testing.T) {

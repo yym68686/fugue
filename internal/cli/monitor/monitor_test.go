@@ -25,12 +25,7 @@ func TestSessionSkipsUnchangedSnapshotsAndPause(t *testing.T) {
 
 func TestRendererFilterSortResizeAndHelp(t *testing.T) {
 	now := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
-	snapshot := Snapshot{
-		Title:      "Cluster top",
-		ObservedAt: now,
-		Controls:   Controls{Filter: "ready", Sort: "NODE"},
-		Sections:   []Section{{Title: "nodes", Headers: []string{"NODE", "STATUS", "CPU"}, Rows: [][]string{{"z-node", "degraded", "90%"}, {"a-node", "ready", "42%"}}}},
-	}
+	snapshot := Snapshot{Title: "Cluster top", ObservedAt: now, Controls: Controls{Filter: "ready", Sort: "NODE"}, Sections: []Section{{Title: "nodes", Headers: []string{"NODE", "STATUS", "CPU"}, Rows: [][]string{{"z-node", "degraded", "90%"}, {"a-node", "ready", "42%"}}}}}
 	out := NewRenderer(64, terminal.Palette{}).Render(snapshot)
 	for _, want := range []string{"Cluster top", "filter=ready", "sort=NODE", "a-node", "q quit", "space pause"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)

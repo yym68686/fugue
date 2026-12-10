@@ -16,9 +16,7 @@ func TestRunOperationEvidenceTimelineAndDebugBundle(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations/op_123/evidence":
-			if r.URL.Query().Get("include_payload") != "true" {
-				t.Fatalf("expected include_payload=true query, got %s", r.URL.RawQuery)
-			}
+			testkit.Requiref(t, r.URL.Query().Get("include_payload") == "true", "expected include_payload=true query, got %s", r.URL.RawQuery)
 			_, _ = w.Write([]byte(`{"evidence":[{"id":"evid_1","tenant_id":"tenant_123","operation_id":"op_123","type":"rollout_previous_logs","source":"app_logs","severity":"error","confidence":"confirmed","observed_at":"2026-07-03T00:00:00Z","collected_at":"2026-07-03T00:00:01Z","summary":"captured previous logs","redaction_status":"redacted","payload_version":1,"created_at":"2026-07-03T00:00:01Z","payload":{"log_tail":"startup failed"}}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations/op_123/timeline":
 			_, _ = w.Write([]byte(`{"timeline":[{"id":"op_123:created","operation_id":"op_123","type":"operation_created","summary":"operation created","at":"2026-07-03T00:00:00Z"},{"id":"evid_1","operation_id":"op_123","type":"rollout_previous_logs","source":"app_logs","severity":"error","confidence":"confirmed","summary":"captured previous logs","evidence_id":"evid_1","at":"2026-07-03T00:00:01Z"}]}`))

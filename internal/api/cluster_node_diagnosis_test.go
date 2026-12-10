@@ -18,48 +18,15 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/nodes":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": "gcp1"},
-						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "True", "reason": "KubeletHasDiskPressure", "message": "node has disk pressure"}}},
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "gcp1"}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "True", "reason": "KubeletHasDiskPressure", "message": "node has disk pressure"}}}}}})
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{}})
 		case "/api/v1/namespaces/fugue-system/pods":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-abc12"},
-						"spec":     map[string]any{"nodeName": "gcp1"},
-						"status":   map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "node-janitor", "ready": true, "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}}},
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-abc12"}, "spec": map[string]any{"nodeName": "gcp1"}, "status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "node-janitor", "ready": true, "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}}}}}})
 		case "/api/v1/events":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata":       map[string]any{"name": "gcp1.182739", "namespace": "tenant-123"},
-						"involvedObject": map[string]any{"kind": "Node", "name": "gcp1"},
-						"type":           "Warning",
-						"reason":         "NodeHasDiskPressure",
-						"message":        "Node gcp1 status is now: NodeHasDiskPressure",
-						"lastTimestamp":  "2026-04-16T00:00:00Z",
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "gcp1.182739", "namespace": "tenant-123"}, "involvedObject": map[string]any{"kind": "Node", "name": "gcp1"}, "type": "Warning", "reason": "NodeHasDiskPressure", "message": "Node gcp1 status is now: NodeHasDiskPressure", "lastTimestamp": "2026-04-16T00:00:00Z"}}})
 		case "/api/v1/nodes/gcp1/proxy/stats/summary":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"node": map[string]any{
-					"nodeName": "gcp1",
-					"cpu":      map[string]any{"usageNanoCores": 1},
-					"memory":   map[string]any{"availableBytes": 1024, "usageBytes": 2048, "workingSetBytes": 1536},
-					"fs":       map[string]any{"availableBytes": 1024, "capacityBytes": 4096, "usedBytes": 3072},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"node": map[string]any{"nodeName": "gcp1", "cpu": map[string]any{"usageNanoCores": 1}, "memory": map[string]any{"availableBytes": 1024, "usageBytes": 2048, "workingSetBytes": 1536}, "fs": map[string]any{"availableBytes": 1024, "capacityBytes": 4096, "usedBytes": 3072}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -86,9 +53,7 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	testkit.Requiref(t, !(len(response.Diagnosis.Filesystems) != 1 || response.Diagnosis.Filesystems[0].MountPath != "/var/lib"), "expected filesystem usage, got %+v", response.Diagnosis.Filesystems)
 	testkit.Requiref(t, !(len(response.Diagnosis.HotPaths) != 1 || response.Diagnosis.HotPaths[0].Path != "/var/lib/containerd"), "expected hot path usage, got %+v", response.Diagnosis.HotPaths)
 	testkit.Requiref(t, !(len(response.Diagnosis.Journal) != 1 || !strings.Contains(response.Diagnosis.Journal[0].Message, "eviction manager")), "expected kubelet journal evidence, got %+v", response.Diagnosis.Journal)
-	if response.Diagnosis.Metrics == nil || response.Diagnosis.Metrics.Status != "available" {
-		t.Fatalf("expected metrics diagnosis, got %+v", response.Diagnosis.Metrics)
-	}
+	testkit.Requiref(t, !(response.Diagnosis.Metrics == nil || response.Diagnosis.Metrics.Status != "available"), "expected metrics diagnosis, got %+v", response.Diagnosis.Metrics)
 	testkit.Requiref(t, !(len(response.Diagnosis.Events) != 1 || response.Diagnosis.Events[0].Reason != "NodeHasDiskPressure"), "expected node event evidence, got %+v", response.Diagnosis.Events)
 	testkit.Require(t, response.Diagnosis.ControlPlaneIncident != nil, "expected control-plane incident summary")
 	testkit.Requiref(t, response.Diagnosis.ControlPlaneIncident.PrimaryFailureSignal == "leader_election_lost_after_apiserver_or_etcd_timeouts", "expected incident failure signal, got %+v", response.Diagnosis.ControlPlaneIncident)
@@ -97,8 +62,7 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	server.filesystemExecRunner = runner
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis?scope=metrics", "bootstrap-secret", nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &response)
-	testkit.Requiref(t, !(len(runner.calls) != 1 || !strings.Contains(runner.calls[0].command[2], "journalctl") ||
-		len(response.Diagnosis.Filesystems) != 0 || len(response.Diagnosis.HotPaths) != 0 || len(response.Diagnosis.Journal) != 1), "metrics scope unexpectedly collected disk evidence: %+v (%d calls)", response.Diagnosis, len(runner.calls))
+	testkit.Requiref(t, !(len(runner.calls) != 1 || !strings.Contains(runner.calls[0].command[2], "journalctl") || len(response.Diagnosis.Filesystems) != 0 || len(response.Diagnosis.HotPaths) != 0 || len(response.Diagnosis.Journal) != 1), "metrics scope unexpectedly collected disk evidence: %+v (%d calls)", response.Diagnosis, len(runner.calls))
 	for _, query := range []string{"scope=unknown", "scope=", "scope=journal&scope=disk"} {
 		recorder = performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis?"+query, "bootstrap-secret", nil)
 		testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest || len(runner.calls) != 1), "invalid scope %q returned %d after %d exec calls", query, recorder.Code, len(runner.calls))
@@ -113,16 +77,8 @@ func TestFindNodeJanitorPodIgnoresPendingPods(t *testing.T) {
 		case "/api/v1/namespaces/fugue-system/pods", "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-pending"},
-						"spec":     map[string]any{"nodeName": "gcp1"},
-						"status":   map[string]any{"phase": "Pending", "containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"waiting": map[string]any{"reason": "ContainerCreating"}}}}},
-					},
-					{
-						"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-other"},
-						"spec":     map[string]any{"nodeName": "gcp2"},
-						"status":   map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}}},
-					},
+					{"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-pending"}, "spec": map[string]any{"nodeName": "gcp1"}, "status": map[string]any{"phase": "Pending", "containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"waiting": map[string]any{"reason": "ContainerCreating"}}}}}},
+					{"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-other"}, "spec": map[string]any{"nodeName": "gcp2"}, "status": map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}}}},
 				},
 			})
 		default:

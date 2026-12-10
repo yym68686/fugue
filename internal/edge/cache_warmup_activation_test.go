@@ -22,12 +22,7 @@ const testCacheWarmupGroup = "edge-group-fixture"
 
 func newActivationWarmupFixture(t *testing.T, path, listener string) (*Service, model.EdgeRouteBundle) {
 	t.Helper()
-	s := NewServiceWithRouteBundleSource(config.EdgeConfig{
-		EdgeID: "fixture-node", EdgeInstanceUID: "fixture-worker-uid",
-		EdgeGroupID: testCacheWarmupGroup, EdgeSlot: model.EdgeSlotA, EdgeReleaseEpoch: strings.Repeat("a", 40),
-		CaddyEnabled: true, CaddyTLSMode: caddyTLSModeOff, CaddyListenAddr: listener,
-		CacheWarmupEnabled: true, CacheWarmupTimeout: 30 * time.Second,
-	}, RouteBundleSourceConfig{CandidateURL: "https://authority.example.test/v1/edge/candidate-routes", ActivationStateFile: path}, log.New(io.Discard, "", 0))
+	s := NewServiceWithRouteBundleSource(config.EdgeConfig{EdgeID: "fixture-node", EdgeInstanceUID: "fixture-worker-uid", EdgeGroupID: testCacheWarmupGroup, EdgeSlot: model.EdgeSlotA, EdgeReleaseEpoch: strings.Repeat("a", 40), CaddyEnabled: true, CaddyTLSMode: caddyTLSModeOff, CaddyListenAddr: listener, CacheWarmupEnabled: true, CacheWarmupTimeout: 30 * time.Second}, RouteBundleSourceConfig{CandidateURL: "https://authority.example.test/v1/edge/candidate-routes", ActivationStateFile: path}, log.New(io.Discard, "", 0))
 	bundle := testBundle("cache-warmup-activation")
 	bundle.Routes[0].Hostname = "warmup.fixture.test"
 	bundle.Routes[0].EdgeGroupID = testCacheWarmupGroup
@@ -88,12 +83,7 @@ func TestCacheWarmupDemotionCancelsOnlyItsRequestsAndResumesOnRollback(t *testin
 	}
 	write := func(from, to, sha, op string, generation, rollbackOf uint64) {
 		t.Helper()
-		testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{
-			GroupID: testCacheWarmupGroup, ExpectedGeneration: generation, ExpectedSlot: from, TargetSlot: to,
-			BundleGeneration: "test-bundle", WorkerSourceCommit: strings.Repeat(sha, 40),
-			WorkerImageDigest: "sha256:" + strings.Repeat(sha, 64), Operation: op,
-			RollbackOfGeneration: rollbackOf, Reason: "test cache warmup selection",
-		}, now.Add(time.Duration(generation)*time.Second))))
+		testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{GroupID: testCacheWarmupGroup, ExpectedGeneration: generation, ExpectedSlot: from, TargetSlot: to, BundleGeneration: "test-bundle", WorkerSourceCommit: strings.Repeat(sha, 40), WorkerImageDigest: "sha256:" + strings.Repeat(sha, 64), Operation: op, RollbackOfGeneration: rollbackOf, Reason: "test cache warmup selection"}, now.Add(time.Duration(generation)*time.Second))))
 	}
 	write("a", "b", "b", edgegroupfront.ActivationOperationPromote, 1, 0)
 	select {

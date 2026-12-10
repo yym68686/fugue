@@ -19,24 +19,8 @@ func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing
 	reconcileNow := time.Now().UTC().Add(3 * time.Hour)
 	staleSeenAt := reconcileNow.Add(-3 * time.Hour)
 	freshSeenAt := reconcileNow.Add(-5 * time.Minute)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        "tenant_shared",
-		AppID:           "app_current",
-		ImageRef:        imageRef,
-		Digest:          "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		ClusterNodeName: "worker-old",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &staleSeenAt,
-	})), "upsert stale app location")
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID:        "tenant_shared",
-		AppID:           "app_other",
-		ImageRef:        imageRef,
-		Digest:          "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-		ClusterNodeName: "worker-fresh",
-		Status:          model.ImageLocationStatusPresent,
-		LastSeenAt:      &freshSeenAt,
-	})), "upsert fresh shared location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: "tenant_shared", AppID: "app_current", ImageRef: imageRef, Digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", ClusterNodeName: "worker-old", Status: model.ImageLocationStatusPresent, LastSeenAt: &staleSeenAt})), "upsert stale app location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: "tenant_shared", AppID: "app_other", ImageRef: imageRef, Digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", ClusterNodeName: "worker-fresh", Status: model.ImageLocationStatusPresent, LastSeenAt: &freshSeenAt})), "upsert fresh shared location")
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{ImageCacheInventoryTTL: 2 * time.Hour},

@@ -52,9 +52,7 @@ func TestPendingOperationWorkersJoinCancellationBeforeReturning(t *testing.T) {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			st, app := newSourceSyncFixture(t)
 			source := *model.AppOriginSource(app)
-			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport,
-				RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController,
-				DesiredSpec: &app.Spec, DesiredSource: &source})
+			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSpec: &app.Spec, DesiredSource: &source})
 			mustNoErr(t, err)
 			importer := &shutdownImporter{blockingImporter: blockingImporter{started: make(chan struct{})}, canceled: make(chan struct{}), finish: make(chan struct{})}
 			svc := New(st, config.ControllerConfig{PollInterval: time.Hour, RenderDir: t.TempDir()}, log.New(io.Discard, "", 0))

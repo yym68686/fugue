@@ -58,9 +58,7 @@ func TestRuntimeLogDiscoverySharesWithoutSharingCancellationOrPodSlices(t *testi
 	testkit.Requiref(t, !(err != nil || len(pods) != 1), "shared scope: pods=%v error=%v", len(pods), err)
 	pods[0].Metadata.Name = "local viewer mutation"
 	again, err := cache.list(ctx, client, "tenant-a", "app=a", time.Minute)
-	if err != nil || len(again) != 1 || again[0].Metadata.Name != "tenant-aapp=a" || client.calls.Load() != 1 {
-		t.Fatalf("must clone result and share the lookup: pods=%v calls=%d err=%v", again, client.calls.Load(), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(again) != 1 || again[0].Metadata.Name != "tenant-aapp=a" || client.calls.Load() != 1), "must clone result and share the lookup: pods=%v calls=%d err=%v", again, client.calls.Load(), err)
 	for _, scope := range []runtimeLogDiscoveryKey{{"tenant-b", "app=a"}, {"tenant-a", "app=b"}} {
 		others, err := cache.list(ctx, client, scope.namespace, scope.selector, time.Minute)
 		testkit.Requiref(t, !(err != nil || len(others) != 1 || others[0].Metadata.Name != scope.namespace+scope.selector), "cross-scope result: %+v, %v", others, err)

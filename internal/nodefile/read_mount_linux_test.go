@@ -42,9 +42,7 @@ func TestReadMountExecutorListsPinnedChildren(t *testing.T) {
 	if err := json.Unmarshal(raw, &entries); err != nil || len(entries) != 3 {
 		t.Fatalf("expected three visible children, got %q: %v", raw, err)
 	}
-	testkit.Requiref(t, !(entries[0].Name != "z-folder" || entries[0].Kind != "dir" ||
-		entries[1].Path != "a-file" || entries[1].Kind != "file" || entries[1].Size != 3 || entries[1].Mode != 0640 ||
-		entries[2].Name != "link" || entries[2].Kind != "symlink"), "wrong entries: %+v", entries)
+	testkit.Requiref(t, !(entries[0].Name != "z-folder" || entries[0].Kind != "dir" || entries[1].Path != "a-file" || entries[1].Kind != "file" || entries[1].Size != 3 || entries[1].Mode != 0640 || entries[2].Name != "link" || entries[2].Kind != "symlink"), "wrong entries: %+v", entries)
 	for _, rel := range []string{"link", "private", "a-file", "../outside"} {
 		b := bound
 		b.Request.Path = rel
@@ -84,8 +82,7 @@ func TestReadMountExecutorConfinesFilesAndIdentity(t *testing.T) {
 	got, err := e.ExecuteFile(t.Context(), bound, nil)
 	testkit.NoErrf(t, err, "expected bounded read, got %q: %v", got, err)
 	receipt, err := DecodeReadReceipt(got, 3)
-	testkit.Requiref(t, !(err != nil || string(receipt.Content) != "abc" || receipt.Size != 6 ||
-		receipt.Mode != 0600 || !receipt.Truncated || receipt.ModifiedAt.IsZero()), "expected metadata from the same file, got %+v: %v", receipt, err)
+	testkit.Requiref(t, !(err != nil || string(receipt.Content) != "abc" || receipt.Size != 6 || receipt.Mode != 0600 || !receipt.Truncated || receipt.ModifiedAt.IsZero()), "expected metadata from the same file, got %+v: %v", receipt, err)
 	for _, limit := range []int{0, 2, 4, MaxWriteBytes + 1} {
 		if _, err := DecodeReadReceipt(got, limit); !errors.Is(err, ErrNodeFileUnavailable) {
 			t.Fatalf("accepted the receipt as a different read limit %d: %v", limit, err)

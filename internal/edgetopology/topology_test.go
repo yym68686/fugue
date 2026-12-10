@@ -69,10 +69,7 @@ func TestNeutralCellCanRetireLegacyGroupAlias(t *testing.T) {
 
 func TestDecodeRejectsUnknownAndTrailingFields(t *testing.T) {
 	raw := testkit.Must(os.ReadFile("../../deploy/edge/topology.json"))(t)
-	for _, value := range [][]byte{
-		bytes.Replace(raw, []byte(`"schema_version"`), []byte(`"unknown_schema"`), 1),
-		append(append([]byte(nil), raw...), []byte(`{"schema_version":"edge-topology/v1"}`)...),
-	} {
+	for _, value := range [][]byte{bytes.Replace(raw, []byte(`"schema_version"`), []byte(`"unknown_schema"`), 1), append(append([]byte(nil), raw...), []byte(`{"schema_version":"edge-topology/v1"}`)...)} {
 		testkit.WantErr(t, testkit.Err(Decode(bytes.NewReader(value))), "invalid topology was accepted")
 	}
 }
@@ -81,7 +78,5 @@ func TestAuditReportsDriftWithoutCreatingAuthorization(t *testing.T) {
 	intent := productionIntent(t)
 	observed := []ObservedEdge{{ID: "vps-591f4447", LegacyGroupID: "edge-group-country-de"}, {ID: "new-edge", LegacyGroupID: "edge-group-country-us"}}
 	got := intent.Audit(observed)
-	testkit.Requiref(t, !(!reflect.DeepEqual(got.UnknownEdges, []string{"new-edge"}) ||
-		!reflect.DeepEqual(got.MismatchedGroups, []string{"vps-591f4447"}) ||
-		!reflect.DeepEqual(got.UnobservedEdges, []string{"bwg", "vps-84c8f0a9"})), "unexpected topology drift: %+v", got)
+	testkit.Requiref(t, !(!reflect.DeepEqual(got.UnknownEdges, []string{"new-edge"}) || !reflect.DeepEqual(got.MismatchedGroups, []string{"vps-591f4447"}) || !reflect.DeepEqual(got.UnobservedEdges, []string{"bwg", "vps-84c8f0a9"})), "unexpected topology drift: %+v", got)
 }

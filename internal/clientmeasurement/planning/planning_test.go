@@ -15,8 +15,7 @@ import (
 func TestObserverBudgetRetainsCooldownAndCapacityUntilExpiry(t *testing.T) {
 	var budget Budget
 	now := time.Now()
-	testkit.Require(t, !(!budget.Reserve("same", now) || budget.Reserve("same", now.Add(29*time.Second)) ||
-		!budget.Reserve("same", now.Add(30*time.Second))), "per-observer cooldown drifted")
+	testkit.Require(t, !(!budget.Reserve("same", now) || budget.Reserve("same", now.Add(29*time.Second)) || !budget.Reserve("same", now.Add(30*time.Second))), "per-observer cooldown drifted")
 	for i := range 127 {
 		testkit.Requiref(t, budget.Reserve(strconv.Itoa(i), now), "identity %d did not fit", i)
 	}

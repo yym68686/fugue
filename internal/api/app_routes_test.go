@@ -42,15 +42,7 @@ func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, app, occupiedApp := setupAppRouteTestServer(t)
 	domainHostname := "api2.example.com"
-	domain := testkit.Must(s.PutAppDomain(model.AppDomain{
-		Hostname:    domainHostname,
-		AppID:       app.ID,
-		TenantID:    app.TenantID,
-		Status:      model.AppDomainStatusVerified,
-		DNSStatus:   model.AppDomainDNSStatusReady,
-		TLSStatus:   model.AppDomainTLSStatusReady,
-		RouteTarget: "demo.apps.example.com",
-	}))(t)
+	domain := testkit.Must(s.PutAppDomain(model.AppDomain{Hostname: domainHostname, AppID: app.ID, TenantID: app.TenantID, Status: model.AppDomainStatusVerified, DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusReady, RouteTarget: "demo.apps.example.com"}))(t)
 	testkit.Requiref(t, domain.Status == model.AppDomainStatusVerified, "expected verified custom domain, got %+v", domain)
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+occupiedApp.ID+"/route/availability?hostname="+domainHostname+"&path_prefix=/v1", apiKey, nil, http.StatusOK)
 	var splitResponse struct {

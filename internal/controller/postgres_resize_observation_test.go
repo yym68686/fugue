@@ -20,18 +20,13 @@ func TestObserveManagedPostgresResizeUsesActualContainerResources(t *testing.T) 
 	got := testkit.Must(observeManagedPostgresResize(pod, managedPostgresMainContainerName))(t)
 	testkit.Requiref(t, !(got.PodUID != "pod-uid" || got.ResourceVersion != "42" || got.Generation != 7 || got.ObservedGeneration != 7), "unexpected pod identity observation: %+v", got)
 	testkit.Requiref(t, !(!got.PodReady || !got.ContainerReady || got.RestartCount != 0), "unexpected readiness observation: %+v", got)
-	testkit.Requiref(t, !(got.ContainerStartedAt != "2026-07-28T00:00:00Z" || got.Labels[cloudNativePGClusterLabel] != "database" ||
-		len(got.OwnerReferences) != 1 || got.OwnerReferences[0].UID != "cluster-uid"), "expected immutable identity evidence, got %+v", got)
+	testkit.Requiref(t, !(got.ContainerStartedAt != "2026-07-28T00:00:00Z" || got.Labels[cloudNativePGClusterLabel] != "database" || len(got.OwnerReferences) != 1 || got.OwnerReferences[0].UID != "cluster-uid"), "expected immutable identity evidence, got %+v", got)
 	testkit.Requiref(t, got.DesiredResources.Requests["cpu"] == "100m", "expected desired CPU from pod spec, got %+v", got.DesiredResources)
-	if got.ActualResources == nil || got.ActualResources.Requests["cpu"] != "150m" {
-		t.Fatalf("expected actual CPU from container status, got %+v", got.ActualResources)
-	}
+	testkit.Requiref(t, !(got.ActualResources == nil || got.ActualResources.Requests["cpu"] != "150m"), "expected actual CPU from container status, got %+v", got.ActualResources)
 	testkit.Requiref(t, !(len(got.Conditions) != 1 || got.Conditions[0].Reason != "Deferred"), "expected Deferred resize condition, got %+v", got.Conditions)
 	testkit.Requiref(t, !(len(got.ResizePolicy) != 2 || got.ResizePolicy[0].RestartPolicy != "NotRequired"), "unexpected resize policy: %+v", got.ResizePolicy)
 	testkit.Requiref(t, !(len(got.Containers) != 1 || len(got.InitContainers) != 1 || got.InitContainers[0].Name != "bootstrap-controller"), "expected complete Pod resource layout, got containers=%+v init=%+v", got.Containers, got.InitContainers)
-	if got.PodResources == nil || got.PodResources.Requests["cpu"] != "200m" {
-		t.Fatalf("expected Pod-level resources, got %+v", got.PodResources)
-	}
+	testkit.Requiref(t, !(got.PodResources == nil || got.PodResources.Requests["cpu"] != "200m"), "expected Pod-level resources, got %+v", got.PodResources)
 }
 
 func TestObserveManagedPostgresResizeRejectsMissingContainerStatus(t *testing.T) {
@@ -70,32 +65,14 @@ func TestPatchPodContainerResourcesUsesResizeSubresource(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
-	pod := testkit.Must(client.patchPodContainerResources(
-		context.Background(),
-		"tenant-a",
-		"database-1",
-		"pod-uid",
-		"42",
-		managedPostgresMainContainerName,
-		kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "512Mi", "ephemeral-storage": "2Gi"}, Limits: map[string]string{"cpu": "500m", "memory": "1Gi"}},
-		kubeResourceRequirements{Requests: map[string]string{"cpu": "150m", "memory": "512Mi"}},
-	))(t)
+	pod := testkit.Must(client.patchPodContainerResources(context.Background(), "tenant-a", "database-1", "pod-uid", "42", managedPostgresMainContainerName, kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "512Mi", "ephemeral-storage": "2Gi"}, Limits: map[string]string{"cpu": "500m", "memory": "1Gi"}}, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m", "memory": "512Mi"}}))(t)
 	testkit.Requiref(t, !(pod.Metadata.ResourceVersion != "43" || pod.Metadata.Generation != 8), "unexpected resized pod response: %+v", pod.Metadata)
 }
 
 func TestPatchPodContainerResourcesFailsClosed(t *testing.T) {
 	t.Run("invalid resource is rejected before transport", func(t *testing.T) {
 		client := &kubeClient{}
-		_, err := client.patchPodContainerResources(
-			context.Background(),
-			"tenant-a",
-			"database-1",
-			"pod-uid",
-			"42",
-			managedPostgresMainContainerName,
-			kubeResourceRequirements{},
-			kubeResourceRequirements{Requests: map[string]string{"ephemeral-storage": "1Gi"}},
-		)
+		_, err := client.patchPodContainerResources(context.Background(), "tenant-a", "database-1", "pod-uid", "42", managedPostgresMainContainerName, kubeResourceRequirements{}, kubeResourceRequirements{Requests: map[string]string{"ephemeral-storage": "1Gi"}})
 		testkit.Require(t, err != nil, "expected unsupported resource to fail closed")
 	})
 	t.Run("stale observation reports conflict", func(t *testing.T) {
@@ -104,16 +81,7 @@ func TestPatchPodContainerResourcesFailsClosed(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
-		_, err := client.patchPodContainerResources(
-			context.Background(),
-			"tenant-a",
-			"database-1",
-			"pod-uid",
-			"42",
-			managedPostgresMainContainerName,
-			kubeResourceRequirements{},
-			kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}},
-		)
+		_, err := client.patchPodContainerResources(context.Background(), "tenant-a", "database-1", "pod-uid", "42", managedPostgresMainContainerName, kubeResourceRequirements{}, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}})
 		testkit.Requiref(t, errors.Is(err, errKubeConflict), "expected Kubernetes conflict, got %v", err)
 	})
 }

@@ -47,18 +47,12 @@ func TestBootstrapDiagnosticMaterialSeparatesServingTrustAndSigner(t *testing.T)
 	signer, signingKey, err := readSigner(filepath.Join(dir, "diagnostic-ca.crt"), filepath.Join(dir, "diagnostic-ca.key"))
 	testkit.NoErr(t, err)
 	trust := cert("issuer-tls-ca.crt")
-	testkit.Require(t, !(!trust.IsCA || !trust.MaxPathLenZero || !signer.IsCA || !signer.MaxPathLenZero ||
-		bytes.Equal(issuerTLS.Leaf.RawSubjectPublicKeyInfo, signer.RawSubjectPublicKeyInfo) ||
-		bytes.Equal(trust.RawSubjectPublicKeyInfo, signer.RawSubjectPublicKeyInfo) || !independentTLSLeaf(signer, issuerTLS.Leaf)), "identity material shares a key or can issue subordinate CAs")
+	testkit.Require(t, !(!trust.IsCA || !trust.MaxPathLenZero || !signer.IsCA || !signer.MaxPathLenZero || bytes.Equal(issuerTLS.Leaf.RawSubjectPublicKeyInfo, signer.RawSubjectPublicKeyInfo) || bytes.Equal(trust.RawSubjectPublicKeyInfo, signer.RawSubjectPublicKeyInfo) || !independentTLSLeaf(signer, issuerTLS.Leaf)), "identity material shares a key or can issue subordinate CAs")
 	roots := x509.NewCertPool()
 	roots.AddCert(trust)
 	trustedName := "enrollment.diagnostics.svc"
 	testkit.NoErr(t, testkit.Err(issuerTLS.Leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: trustedName})), "issuer HTTPS is unavailable under its own dedicated trust")
-	for _, option := range []x509.VerifyOptions{
-		{Roots: roots, DNSName: "another.diagnostics.svc"},
-		{Roots: roots, DNSName: trustedName, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
-		{Roots: roots, DNSName: trustedName, CurrentTime: time.Now().Add(31 * 24 * time.Hour)},
-	} {
+	for _, option := range []x509.VerifyOptions{{Roots: roots, DNSName: "another.diagnostics.svc"}, {Roots: roots, DNSName: trustedName, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, {Roots: roots, DNSName: trustedName, CurrentTime: time.Now().Add(31 * 24 * time.Hour)}} {
 		testkit.WantErr(t, testkit.Err(issuerTLS.Leaf.Verify(option)), "issuer HTTPS is trusted outside its intended name, use or lifetime")
 	}
 	diagnostics := x509.NewCertPool()

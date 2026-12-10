@@ -23,9 +23,7 @@ func TestPostgresRuntimeRestoreSourceEvidence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			const previousPodUID = "old-primary"
 			prior := model.Operation{ID: "resize", RequestedByType: model.ActorTypeSystem}
-			evidence := model.OperationEvidence{OperationID: prior.ID, Type: model.OperationEvidenceTypePostgresResizeVerified,
-				SubjectNamespace: o.Namespace, SubjectUID: previousPodUID, PayloadVersion: managedPostgresResizeEvidencePayloadVersion,
-				Payload: map[string]any{"cluster_name": f.snapshot.Cluster.Metadata.Name, "cluster_uid": f.snapshot.Cluster.Metadata.UID, "system_id": f.snapshot.Cluster.Status.SystemID, "pod_uid": previousPodUID, "resources": o.DesiredResources}}
+			evidence := model.OperationEvidence{OperationID: prior.ID, Type: model.OperationEvidenceTypePostgresResizeVerified, SubjectNamespace: o.Namespace, SubjectUID: previousPodUID, PayloadVersion: managedPostgresResizeEvidencePayloadVersion, Payload: map[string]any{"cluster_name": f.snapshot.Cluster.Metadata.Name, "cluster_uid": f.snapshot.Cluster.Metadata.UID, "system_id": f.snapshot.Cluster.Status.SystemID, "pod_uid": previousPodUID, "resources": o.DesiredResources}}
 			want := false
 			switch name {
 			case "explicit":
@@ -68,10 +66,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 			project := mustCreateProject(t, state, tenant.ID, "test", "")
 			testkit.NoErr(t, testkit.Err(state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20})))
 			bootstrap := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1024, CPULimitMilliCores: 200, MemoryLimitMebibytes: 1536}
-			app, err := state.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{
-				Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-				Postgres: &model.AppPostgresSpec{Database: "app", User: "app", Password: "test", StorageSize: "1Gi", Resources: &bootstrap},
-			})
+			app, err := state.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Postgres: &model.AppPostgresSpec{Database: "app", User: "app", Password: "test", StorageSize: "1Gi", Resources: &bootstrap}})
 			mustNoErr(t, err)
 			service := app.BackingServices[0]
 			f := newManagedPostgresResizeExecutorFixture(t)
@@ -92,11 +87,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 			if name == "memory without fresh evidence" {
 				target.CPUMilliCores, target.MemoryMebibytes = bootstrap.CPUMilliCores, 768
 			}
-			resize, err := state.CreateOperation(model.Operation{
-				TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: model.OperationTypeDatabaseResize,
-				RequestedByType: model.ActorTypeSystem, RequestedByID: managedPostgresAutoCPUActor + "/cluster-uid/system-id",
-				DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: &target}},
-			})
+			resize, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: model.OperationTypeDatabaseResize, RequestedByType: model.ActorTypeSystem, RequestedByID: managedPostgresAutoCPUActor + "/cluster-uid/system-id", DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: &target}}})
 			mustNoErr(t, err)
 			testkit.NoErr(t, testkit.Err(state.CompleteManagedOperation(resize.ID, "", "verified")))
 			app, err = state.GetApp(app.ID)
@@ -104,12 +95,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 			targetKube, err := managedPostgresKubeResources(target)
 			mustNoErr(t, err)
 			if name != "unproven" {
-				testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{
-					TenantID: tenant.ID, AppID: app.ID, OperationID: resize.ID, Type: model.OperationEvidenceTypePostgresResizeVerified,
-					SubjectKind: "Pod", SubjectNamespace: ns, SubjectName: o.PodName, SubjectUID: "previous-pod",
-					PayloadVersion: managedPostgresResizeEvidencePayloadVersion,
-					Payload:        map[string]any{"cluster_name": cluster, "cluster_uid": "cluster-uid", "system_id": "system-id", "pod_uid": "previous-pod", "resources": targetKube},
-				})))
+				testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: tenant.ID, AppID: app.ID, OperationID: resize.ID, Type: model.OperationEvidenceTypePostgresResizeVerified, SubjectKind: "Pod", SubjectNamespace: ns, SubjectName: o.PodName, SubjectUID: "previous-pod", PayloadVersion: managedPostgresResizeEvidencePayloadVersion, Payload: map[string]any{"cluster_name": cluster, "cluster_uid": "cluster-uid", "system_id": "system-id", "pod_uid": "previous-pod", "resources": targetKube}})))
 			}
 			switch name {
 			case "foreign drift":
@@ -132,8 +118,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"metadata": map[string]any{"name": o.PodName, "namespace": ns, "uid": o.PodUID, "resourceVersion": o.ResourceVersion, "generation": o.Generation, "labels": o.Labels, "ownerReferences": o.OwnerReferences},
 						"spec":     map[string]any{"nodeName": o.NodeName, "containers": []kubeResizeContainerSpec{{Name: "postgres", Resources: o.DesiredResources}}},
-						"status": map[string]any{"phase": "Running", "observedGeneration": o.ObservedGeneration, "conditions": []map[string]string{{"type": "Ready", "status": "True"}},
-							"containerStatuses": []map[string]any{{"name": "postgres", "ready": true, "restartCount": o.RestartCount, "resources": o.ActualResources, "state": map[string]any{"running": map[string]string{"startedAt": o.ContainerStartedAt}}}}},
+						"status":   map[string]any{"phase": "Running", "observedGeneration": o.ObservedGeneration, "conditions": []map[string]string{{"type": "Ready", "status": "True"}}, "containerStatuses": []map[string]any{{"name": "postgres", "ready": true, "restartCount": o.RestartCount, "resources": o.ActualResources, "state": map[string]any{"running": map[string]string{"startedAt": o.ContainerStartedAt}}}}},
 					})
 				case "/api/v1/nodes/" + o.NodeName:
 					_ = json.NewEncoder(w).Encode(map[string]any{"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "MemoryPressure", "status": "False"}}}})
@@ -144,10 +129,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 			}))
 			defer server.Close()
 			c := &kubeClient{client: server.Client(), baseURL: server.URL}
-			s := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true, ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{
-				Enabled: true, RecoveryEnabled: true, CPURequestDownscaleEnabled: name != "downscale disabled",
-				CPULimitDownscaleEnabled: true, MemoryRequestDownscaleEnabled: true,
-			}}}
+			s := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true, ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{Enabled: true, RecoveryEnabled: true, CPURequestDownscaleEnabled: name != "downscale disabled", CPULimitDownscaleEnabled: true, MemoryRequestDownscaleEnabled: true}}}
 			probeCalls := 0
 			s.managedPostgresResizePreflightProbe = func(_ context.Context, _ *kubeClient, probeNS string, _ model.AppPostgresSpec, live managedPostgresResizeSnapshot) error {
 				probeCalls++
@@ -171,8 +153,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 					t.Fatal("duplicate restoration queued")
 				}
 				ops, err := state.ListActiveOperations()
-				testkit.Requiref(t, !(err != nil || probeCalls != 1 || len(ops) != 1 || ops[0].RequestedByID != postgresRuntimeRestoreActor(f.snapshot, resize.ID) ||
-					*ops[0].DesiredSpec.Postgres.RuntimeResources != target), "unexpected active restore: %+v, probe calls=%d, err=%v", ops, probeCalls, err)
+				testkit.Requiref(t, !(err != nil || probeCalls != 1 || len(ops) != 1 || ops[0].RequestedByID != postgresRuntimeRestoreActor(f.snapshot, resize.ID) || *ops[0].DesiredSpec.Postgres.RuntimeResources != target), "unexpected active restore: %+v, probe calls=%d, err=%v", ops, probeCalls, err)
 			}
 		})
 	}

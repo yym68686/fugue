@@ -17,9 +17,7 @@ func TestDomainCertificateValidityControlsDiagnosisRepairAndReports(t *testing.T
 			host := "certificate.customer.test"
 			resolver.cname[host] = server.primaryCustomDomainTarget(app) + "."
 			created := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", key, map[string]any{"hostname": host})
-			if created.Code != 200 {
-				t.Fatal(created.Body.String())
-			}
+			testkit.Require(t, created.Code == 200, created.Body.String())
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			from, to := now.Add(-time.Hour), now.Add(time.Hour)
 			certHost := host
@@ -47,9 +45,7 @@ func TestDomainCertificateValidityControlsDiagnosisRepairAndReports(t *testing.T
 			}
 			testkit.NoErr(t, testkit.Err(state.PutEdgeTLSCertificate(stored)))
 			diag := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/diagnosis?hostname="+host, key, nil)
-			if diag.Code != 200 {
-				t.Fatal(diag.Body.String())
-			}
+			testkit.Require(t, diag.Code == 200, diag.Body.String())
 			var body struct {
 				Diagnosis appDomainDiagnosis `json:"diagnosis"`
 			}
@@ -63,15 +59,11 @@ func TestDomainCertificateValidityControlsDiagnosisRepairAndReports(t *testing.T
 			after, err := state.GetAppDomain(host)
 			testkit.Require(t, !(err != nil || after.TLSStatus != "ready" || after.TLSReadyAt == nil || !after.TLSReadyAt.Equal(original)), "read diagnosis rewrote historical readiness")
 			repair := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains/repair", key, map[string]any{"hostname": host})
-			if repair.Code != 200 {
-				t.Fatal(repair.Body.String())
-			}
+			testkit.Require(t, repair.Code == 200, repair.Body.String())
 			after, _ = state.GetAppDomain(host)
 			testkit.Require(t, !(after.TLSStatus == "ready" || after.TLSReadyAt != nil), "repair promoted unusable material")
 			report := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{"hostname": host, "tls_status": "ready"})
-			if report.Code != 200 {
-				t.Fatal(report.Body.String())
-			}
+			testkit.Require(t, report.Code == 200, report.Body.String())
 			after, _ = state.GetAppDomain(host)
 			testkit.Require(t, !(after.TLSStatus == "ready" || after.TLSReadyAt != nil), "report promoted unusable material")
 			if mode != "wrong owner" {
@@ -80,9 +72,7 @@ func TestDomainCertificateValidityControlsDiagnosisRepairAndReports(t *testing.T
 			}
 			validCert, validKey, validMetadata := generateTestTLSCertificateBundle(t, host)
 			upload := performJSONRequest(t, server, http.MethodPut, "/v1/edge/domains/"+host+"/tls-bundle?token=edge-secret", "", map[string]any{"certificate_pem": validCert, "private_key_pem": validKey, "metadata_json": validMetadata, "issuer_storage": "issuer"})
-			if upload.Code != 200 {
-				t.Fatal(upload.Body.String())
-			}
+			testkit.Require(t, upload.Code == 200, upload.Body.String())
 			after, _ = state.GetAppDomain(host)
 			testkit.Require(t, !(after.TLSStatus != "ready" || after.TLSReadyAt == nil), "valid renewed certificate not accepted")
 		})

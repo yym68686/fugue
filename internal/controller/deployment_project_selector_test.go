@@ -16,23 +16,7 @@ import (
 
 func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *testing.T) {
 	t.Parallel()
-	liveDeployment := map[string]any{
-		"apiVersion": "apps/v1",
-		"kind":       "Deployment",
-		"metadata":   map[string]any{"name": "app-demo", "namespace": "fg-tenant-demo"},
-		"spec": map[string]any{
-			"selector": map[string]any{
-				"matchLabels": map[string]string{
-					runtime.FugueLabelManagedBy:  runtime.FugueLabelManagedByValue,
-					runtime.FugueLabelName:       "demo",
-					runtime.FugueLabelTenantID:   "tenant-demo",
-					runtime.FugueLabelProjectID:  "project-old",
-					runtime.FugueLabelAppID:      "app-demo",
-					runtime.FugueLabelOwnerAppID: "app-demo",
-				},
-			},
-		},
-	}
+	liveDeployment := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "app-demo", "namespace": "fg-tenant-demo"}, "spec": map[string]any{"selector": map[string]any{"matchLabels": map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelName: "demo", runtime.FugueLabelTenantID: "tenant-demo", runtime.FugueLabelProjectID: "project-old", runtime.FugueLabelAppID: "app-demo", runtime.FugueLabelOwnerAppID: "app-demo"}}}}
 	var requests []string
 	var patchedObjects []map[string]any
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -42,11 +26,7 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 			var body map[string]any
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			patchedObjects = append(patchedObjects, body)
-			return &http.Response{
-				StatusCode: http.StatusUnprocessableEntity,
-				Body:       io.NopCloser(strings.NewReader(`{"message":"Deployment.apps \"app-demo\" is invalid: spec.selector: field is immutable"}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusUnprocessableEntity, Body: io.NopCloser(strings.NewReader(`{"message":"Deployment.apps \"app-demo\" is invalid: spec.selector: field is immutable"}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodGet:
 			raw, _ := json.Marshal(liveDeployment)
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(raw))), Header: make(http.Header)}, nil
@@ -64,43 +44,10 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 	desired := map[string]any{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
-		"metadata": map[string]any{
-			"name":      "app-demo",
-			"namespace": "fg-tenant-demo",
-			"labels": map[string]string{
-				runtime.FugueLabelManagedBy:  runtime.FugueLabelManagedByValue,
-				runtime.FugueLabelName:       "demo",
-				runtime.FugueLabelTenantID:   "tenant-demo",
-				runtime.FugueLabelProjectID:  "project-new",
-				runtime.FugueLabelAppID:      "app-demo",
-				runtime.FugueLabelOwnerAppID: "app-demo",
-			},
-			"annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"},
-		},
+		"metadata":   map[string]any{"name": "app-demo", "namespace": "fg-tenant-demo", "labels": map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelName: "demo", runtime.FugueLabelTenantID: "tenant-demo", runtime.FugueLabelProjectID: "project-new", runtime.FugueLabelAppID: "app-demo", runtime.FugueLabelOwnerAppID: "app-demo"}, "annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}},
 		"spec": map[string]any{
-			"selector": map[string]any{
-				"matchLabels": map[string]string{
-					runtime.FugueLabelManagedBy:  runtime.FugueLabelManagedByValue,
-					runtime.FugueLabelName:       "demo",
-					runtime.FugueLabelTenantID:   "tenant-demo",
-					runtime.FugueLabelProjectID:  "project-new",
-					runtime.FugueLabelAppID:      "app-demo",
-					runtime.FugueLabelOwnerAppID: "app-demo",
-				},
-			},
-			"template": map[string]any{
-				"metadata": map[string]any{
-					"labels": map[string]string{
-						runtime.FugueLabelManagedBy:   runtime.FugueLabelManagedByValue,
-						runtime.FugueLabelName:        "demo",
-						runtime.FugueLabelTenantID:    "tenant-demo",
-						runtime.FugueLabelProjectID:   "project-new",
-						runtime.FugueLabelAppID:       "app-demo",
-						runtime.FugueLabelOwnerAppID:  "app-demo",
-						runtime.FugueLabelAppWorkload: "app-demo",
-					},
-				},
-			},
+			"selector": map[string]any{"matchLabels": map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelName: "demo", runtime.FugueLabelTenantID: "tenant-demo", runtime.FugueLabelProjectID: "project-new", runtime.FugueLabelAppID: "app-demo", runtime.FugueLabelOwnerAppID: "app-demo"}},
+			"template": map[string]any{"metadata": map[string]any{"labels": map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelName: "demo", runtime.FugueLabelTenantID: "tenant-demo", runtime.FugueLabelProjectID: "project-new", runtime.FugueLabelAppID: "app-demo", runtime.FugueLabelOwnerAppID: "app-demo", runtime.FugueLabelAppWorkload: "app-demo"}}},
 		},
 	}
 	mustNoErr(t, client.applyObject(context.Background(), desired, nil))
@@ -150,14 +97,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 	tenant := mustCreateTenant(t, state, "Moved project recovery tenant")
 	sourceProject := mustCreateProject(t, state, tenant.ID, "source-proj", "")
 	targetProject := mustCreateProject(t, state, tenant.ID, "target-proj", "")
-	app := testkit.Must(state.CreateImportedAppWithoutRoute(
-		tenant.ID,
-		sourceProject.ID,
-		"moved-recovery",
-		"",
-		managedAppLiveGuardTestApp(nil).Spec,
-		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"},
-	))(t)
+	app := testkit.Must(state.CreateImportedAppWithoutRoute(tenant.ID, sourceProject.ID, "moved-recovery", "", managedAppLiveGuardTestApp(nil).Spec, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"}))(t)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	// Live Deployment was deployed under sourceProject before move-project.
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
@@ -175,15 +115,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 	desired := movedApp
 	desired.Spec.Image = "registry.example/live-guard:v2"
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
-		context.Background(),
-		client,
-		managed.Metadata.Namespace,
-		managed,
-		desired,
-		model.OperationTypeDeploy,
-		managed.Spec.Scheduling,
-	))(t)
+	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling))(t)
 	testkit.Requiref(t, prepared.Spec.Image == desired.Spec.Image, "expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineImageUpdate, "expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
 }
@@ -194,14 +126,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 	projectA := mustCreateProject(t, state, tenant.ID, "proj-a", "")
 	projectB := mustCreateProject(t, state, tenant.ID, "proj-b", "")
 	projectC := mustCreateProject(t, state, tenant.ID, "proj-c", "")
-	app := testkit.Must(state.CreateImportedAppWithoutRoute(
-		tenant.ID,
-		projectB.ID,
-		"multi-move-recovery",
-		"",
-		managedAppLiveGuardTestApp(nil).Spec,
-		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"},
-	))(t)
+	app := testkit.Must(state.CreateImportedAppWithoutRoute(tenant.ID, projectB.ID, "multi-move-recovery", "", managedAppLiveGuardTestApp(nil).Spec, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"}))(t)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	// Simulate an app originally created in projectA, moved and deployed in projectB
 	// (so Deployment preserves projectA selector/template label while running projectB release),
@@ -219,15 +144,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 	desired := movedApp
 	desired.Spec.Image = "registry.example/live-guard:v2"
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
-		context.Background(),
-		client,
-		managed.Metadata.Namespace,
-		managed,
-		desired,
-		model.OperationTypeDeploy,
-		managed.Spec.Scheduling,
-	))(t)
+	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling))(t)
 	testkit.Requiref(t, prepared.Spec.Image == desired.Spec.Image, "expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineImageUpdate, "expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
 }

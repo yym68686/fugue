@@ -102,9 +102,7 @@ func TestPublicAppWaitRefreshesObservationAfterSlowPublicRecovery(t *testing.T) 
 		app.ObservedStatus.ObservedAt = time.Now().Add(-3 * time.Minute)
 		return nil
 	})
-	if err != nil || hits != 1 || publicServingState(app).Status != "ready" {
-		t.Fatalf("public recovery retained stale evidence: hits=%d state=%+v err=%v", hits, publicServingState(app), err)
-	}
+	testkit.Requiref(t, !(err != nil || hits != 1 || publicServingState(app).Status != "ready"), "public recovery retained stale evidence: hits=%d state=%+v err=%v", hits, publicServingState(app), err)
 }
 
 func TestPublicAppWaitMissingObservationHonorsCancellation(t *testing.T) {

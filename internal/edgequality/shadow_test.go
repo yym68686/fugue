@@ -17,11 +17,7 @@ func fixture() Snapshot {
 	lastSwitch := now.Add(-time.Hour)
 	policy := DefaultShadowPolicy()
 	policy.UncertaintyMS = 1
-	snapshot := Snapshot{Schema: Schema, CapturedAt: now, Hostname: "app.example.test", TrafficClass: "streaming", Scope: "asn:example", Policy: policy,
-		CurrentEdgeID: "edge-a", LastSwitchAt: &lastSwitch, Blockers: []string{}, Candidates: []Candidate{
-			{EdgeID: "edge-a", EdgeGroupID: "shared", RouteGeneration: "route-1", RouteProofVerified: true, ProofObservedAt: &now, HardGates: []string{}},
-			{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: "route-1", RouteProofVerified: true, ProofObservedAt: &now, HardGates: []string{}},
-		}}
+	snapshot := Snapshot{Schema: Schema, CapturedAt: now, Hostname: "app.example.test", TrafficClass: "streaming", Scope: "asn:example", Policy: policy, CurrentEdgeID: "edge-a", LastSwitchAt: &lastSwitch, Blockers: []string{}, Candidates: []Candidate{{EdgeID: "edge-a", EdgeGroupID: "shared", RouteGeneration: "route-1", RouteProofVerified: true, ProofObservedAt: &now, HardGates: []string{}}, {EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: "route-1", RouteProofVerified: true, ProofObservedAt: &now, HardGates: []string{}}}}
 	for _, edgeID := range []string{"edge-a", "edge-b"} {
 		for bucket := 1; bucket <= 3; bucket++ {
 			for record := 1; record <= 3; record++ {

@@ -122,8 +122,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 						if standby && round.Load() == 0 && host == first {
 							validFor = 80 * time.Second
 						}
-						return routeprobe.Proof{Version: "serving", Digest: req.RouteDigest, State: state, EdgeID: req.EdgeID, GroupID: req.EdgeGroupID, CheckedAt: now, ValidUntil: now.Add(validFor),
-							TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, RouteArtifactID: routeID, PolicyDigest: p.Lineage.PolicyDigest, IntentDigest: p.Lineage.IntentDigest, InputSnapshotDigest: p.Lineage.InputSnapshotDigest, ReleaseID: c.Release.ID, ReleaseChannel: c.Release.ReleaseChannel, FencingToken: c.Release.FencingToken, ScopeKey: "global"}}, nil
+						return routeprobe.Proof{Version: "serving", Digest: req.RouteDigest, State: state, EdgeID: req.EdgeID, GroupID: req.EdgeGroupID, CheckedAt: now, ValidUntil: now.Add(validFor), TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, RouteArtifactID: routeID, PolicyDigest: p.Lineage.PolicyDigest, IntentDigest: p.Lineage.IntentDigest, InputSnapshotDigest: p.Lineage.InputSnapshotDigest, ReleaseID: c.Release.ID, ReleaseChannel: c.Release.ReleaseChannel, FencingToken: c.Release.FencingToken, ScopeKey: "global"}}, nil
 					}
 				}
 				return routeprobe.Proof{}, errors.New("unexpected route probe")
@@ -148,8 +147,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 				t.Fatal("first incomplete observation passed", err)
 			}
 			loaded := s.platformServing.Load()
-			testkit.Require(t, !((standby && (loaded == nil || loaded.record.Candidate.Assignment.ArtifactReleaseID != baseline.ArtifactReleaseID)) ||
-				(!standby && loaded != nil) || reports.Load() != wantReports || s.pendingDNSProbeWindow == nil || len(s.pendingDNSProbeWindow.facts) != 1), "a private observation was lost, served or acknowledged")
+			testkit.Require(t, !((standby && (loaded == nil || loaded.record.Candidate.Assignment.ArtifactReleaseID != baseline.ArtifactReleaseID)) || (!standby && loaded != nil) || reports.Load() != wantReports || s.pendingDNSProbeWindow == nil || len(s.pendingDNSProbeWindow.facts) != 1), "a private observation was lost, served or acknowledged")
 			if _, err := os.Stat(cfg.CachePath + ".platform-serving.json"); !standby && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("incomplete observation created a checkpoint", err)
 			}
@@ -200,8 +198,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 			st := s.platformServing.Load()
 			testkit.Require(t, !(standby && (st.record.Candidate.Assignment.ArtifactReleaseID != next.Assignment.ArtifactReleaseID || !s.Status().PlatformServing.ReportedAt.IsZero())), "standby did not load the new fence locally, or claimed a trusted receipt")
 			got := validDNSReadinessFacts(p.Plan, p.Policy.DNSReadiness, st.facts, time.Now())[original.ProbeID]
-			testkit.Require(t, !(!got.Proof.CheckedAt.Equal(original.Proof.CheckedAt) || !got.Proof.ValidUntil.Equal(original.Proof.ValidUntil) ||
-				got.ObservationID != original.ObservationID || len(got.ProbeHistory) != len(original.ProbeHistory)), "deferral minted a new observation, deadline or recovery sample", got)
+			testkit.Require(t, !(!got.Proof.CheckedAt.Equal(original.Proof.CheckedAt) || !got.Proof.ValidUntil.Equal(original.Proof.ValidUntil) || got.ObservationID != original.ObservationID || len(got.ProbeHistory) != len(original.ProbeHistory)), "deferral minted a new observation, deadline or recovery sample", got)
 			if renewal {
 				aged := *st
 				aged.record.AppliedAt = time.Now().Add(-time.Duration(p.Policy.MaxStaleSeconds+10) * time.Second)

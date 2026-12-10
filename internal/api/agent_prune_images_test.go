@@ -47,12 +47,7 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 	testkit.Requiref(t, claimedCurrent.ID == currentDeployOp.ID, "expected claimed current deploy operation %s, got %s", currentDeployOp.ID, claimedCurrent.ID)
 	testkit.Requiref(t, !(claimedCurrent.Status != model.OperationStatusWaitingAgent || claimedCurrent.AssignedRuntimeID != externalRuntime.ID), "expected waiting agent deploy operation assigned to %s, got %+v", externalRuntime.ID, claimedCurrent)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{ControlPlaneNamespace: "fugue-system", ControlPlaneReleaseInstance: "fugue", RegistryPushBase: pushBase, RegistryPullBase: pullBase})
-	fakeRegistry := &fakeAppImageRegistry{
-		images: map[string]appImageRegistryInspectResult{
-			oldImageRef:     {ImageRef: oldImageRef, Digest: "sha256:manifest-old", Exists: true, BlobSizes: map[string]int64{"sha256:manifest-old": 10, "sha256:config-old": 20}},
-			currentImageRef: {ImageRef: currentImageRef, Digest: "sha256:manifest-current", Exists: true, BlobSizes: map[string]int64{"sha256:manifest-current": 10, "sha256:config-current": 20}},
-		},
-	}
+	fakeRegistry := &fakeAppImageRegistry{images: map[string]appImageRegistryInspectResult{oldImageRef: {ImageRef: oldImageRef, Digest: "sha256:manifest-old", Exists: true, BlobSizes: map[string]int64{"sha256:manifest-old": 10, "sha256:config-old": 20}}, currentImageRef: {ImageRef: currentImageRef, Digest: "sha256:manifest-current", Exists: true, BlobSizes: map[string]int64{"sha256:manifest-current": 10, "sha256:config-current": 20}}}}
 	server.appImageRegistry = fakeRegistry
 	gcRequests := 0
 	server.requestRegistryGC = func(context.Context, string) error {

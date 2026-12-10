@@ -64,15 +64,8 @@ func TestAuthorizeExactLiveContainerAndMount(t *testing.T) {
 }
 
 func TestRejectUnknownOpcodesAndInvalidPaths(t *testing.T) {
-	for _, request := range []Request{
-		{Operation: Read}, {Operation: Read, Path: "/absolute"}, {Operation: Read, Path: ".fugue/settings"},
-		{Operation: Read, Path: "file/../other"}, {Operation: Read, Path: "file/./other"}, {Operation: Read, Path: "dir//file"},
-		{Operation: Read, Path: "file\x00suffix"}, {Operation: Read, Path: `dir\file`},
-		{Operation: Read, Path: strings.Repeat("x", MaxPathBytes+1)}, {Operation: Remove, Path: "."},
-		{Operation: Operation("shell"), Path: "valid/file"},
-	} {
+	for _, request := range []Request{{Operation: Read}, {Operation: Read, Path: "/absolute"}, {Operation: Read, Path: ".fugue/settings"}, {Operation: Read, Path: "file/../other"}, {Operation: Read, Path: "file/./other"}, {Operation: Read, Path: "dir//file"}, {Operation: Read, Path: "file\x00suffix"}, {Operation: Read, Path: `dir\file`}, {Operation: Read, Path: strings.Repeat("x", MaxPathBytes+1)}, {Operation: Remove, Path: "."}, {Operation: Operation("shell"), Path: "valid/file"}} {
 		testkit.Checkf(t, !validRequest(request, []string{".fugue"}), "accepted unsafe file request %#v", request)
 	}
-	testkit.Require(t, !(!validRequest(Request{Operation: List, Path: "."}, []string{".fugue"}) ||
-		!validRequest(Request{Operation: Read, Path: "dir/文件"}, []string{".fugue"})), "rejected a valid scoped read")
+	testkit.Require(t, !(!validRequest(Request{Operation: List, Path: "."}, []string{".fugue"}) || !validRequest(Request{Operation: Read, Path: "dir/文件"}, []string{".fugue"})), "rejected a valid scoped read")
 }

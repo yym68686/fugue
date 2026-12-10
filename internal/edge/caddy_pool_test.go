@@ -64,10 +64,7 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 	var document map[string]any
 	mustNoErr(t, json.Unmarshal(raw, &document))
 	document["admin"] = map[string]any{"disabled": true, "config": map[string]any{"persist": false}}
-	document["logging"] = map[string]any{"logs": map[string]any{
-		"default":           map[string]any{"writer": map[string]string{"output": "discard"}},
-		"fugue_edge_access": map[string]any{"writer": map[string]string{"output": "discard"}, "include": []string{"http.log.access.fugue_edge_access"}},
-	}}
+	document["logging"] = map[string]any{"logs": map[string]any{"default": map[string]any{"writer": map[string]string{"output": "discard"}}, "fugue_edge_access": map[string]any{"writer": map[string]string{"output": "discard"}, "include": []string{"http.log.access.fugue_edge_access"}}}}
 	raw, _ = json.Marshal(document)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")

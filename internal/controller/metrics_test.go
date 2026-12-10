@@ -15,16 +15,7 @@ import (
 
 func TestMetricsHandlerReportsControllerConfiguration(t *testing.T) {
 	t.Parallel()
-	service := New(nil, config.ControllerConfig{
-		KubectlApply:                        true,
-		LeaderElectionEnabled:               true,
-		PollInterval:                        15 * time.Second,
-		FallbackPollInterval:                30 * time.Second,
-		ManagedAppReconcileFallbackInterval: 5 * time.Minute,
-		ForegroundActivateWorkers:           4,
-		GitHubSyncActivateWorkers:           2,
-		ManagedPostgresInPlaceResize:        config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestUpscaleEnabled: true, RecoveryEnabled: true},
-	}, nil)
+	service := New(nil, config.ControllerConfig{KubectlApply: true, LeaderElectionEnabled: true, PollInterval: 15 * time.Second, FallbackPollInterval: 30 * time.Second, ManagedAppReconcileFallbackInterval: 5 * time.Minute, ForegroundActivateWorkers: 4, GitHubSyncActivateWorkers: 2, ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestUpscaleEnabled: true, RecoveryEnabled: true}}, nil)
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -58,30 +49,8 @@ func TestMetricsHandlerDeduplicatesImageCachePrunePlanSamples(t *testing.T) {
 	older := time.Date(2026, 7, 2, 19, 30, 0, 0, time.UTC)
 	newer := older.Add(30 * time.Minute)
 	for _, plan := range []model.ImageCachePrunePlan{
-		{
-			ID:                     "imgcacheprune_old",
-			NodeID:                 "machine-1",
-			ClusterNodeName:        "worker-1",
-			RuntimeID:              "runtime-1",
-			Mode:                   model.ImageCachePruneModeObserve,
-			Status:                 model.ImageCachePrunePlanStatusPlanned,
-			CandidateManifestCount: 3,
-			ProtectedManifestCount: 1,
-			PlannedDeleteBytes:     300,
-			CreatedAt:              older,
-		},
-		{
-			ID:                     "imgcacheprune_new",
-			NodeID:                 "machine-1",
-			ClusterNodeName:        "worker-1",
-			RuntimeID:              "runtime-1",
-			Mode:                   model.ImageCachePruneModeObserve,
-			Status:                 model.ImageCachePrunePlanStatusPlanned,
-			CandidateManifestCount: 4,
-			ProtectedManifestCount: 2,
-			PlannedDeleteBytes:     400,
-			CreatedAt:              newer,
-		},
+		{ID: "imgcacheprune_old", NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1", Mode: model.ImageCachePruneModeObserve, Status: model.ImageCachePrunePlanStatusPlanned, CandidateManifestCount: 3, ProtectedManifestCount: 1, PlannedDeleteBytes: 300, CreatedAt: older},
+		{ID: "imgcacheprune_new", NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1", Mode: model.ImageCachePruneModeObserve, Status: model.ImageCachePrunePlanStatusPlanned, CandidateManifestCount: 4, ProtectedManifestCount: 2, PlannedDeleteBytes: 400, CreatedAt: newer},
 	} {
 		testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCachePrunePlan(plan)), "upsert prune plan")
 	}
@@ -96,9 +65,7 @@ func TestMetricsHandlerDeduplicatesImageCachePrunePlanSamples(t *testing.T) {
 		testkit.Equal(t, strings.Count(body, prefix), 1, "expected one sample for")
 		testkit.Requiref(t, strings.Contains(body, prefix+" "+want), "expected latest sample %s %s in:\n%s", prefix, want, body)
 	}
-	testkit.Requiref(t, !(strings.Contains(body, "fugue_image_cache_candidate_manifest_count"+labels+" 3.000000") ||
-		strings.Contains(body, "fugue_image_cache_prune_planned_bytes"+labels+" 300.000000") ||
-		strings.Contains(body, "fugue_image_cache_prune_skipped_count"+labels+" 1.000000")), "expected older duplicate prune plan samples to be suppressed:\n%s", body)
+	testkit.Requiref(t, !(strings.Contains(body, "fugue_image_cache_candidate_manifest_count"+labels+" 3.000000") || strings.Contains(body, "fugue_image_cache_prune_planned_bytes"+labels+" 300.000000") || strings.Contains(body, "fugue_image_cache_prune_skipped_count"+labels+" 1.000000")), "expected older duplicate prune plan samples to be suppressed:\n%s", body)
 }
 
 func TestMetricsHandlerReportsRegistryMaintenanceStatus(t *testing.T) {
@@ -106,32 +73,13 @@ func TestMetricsHandlerReportsRegistryMaintenanceStatus(t *testing.T) {
 	lastGC := time.Date(2026, 6, 9, 21, 0, 0, 0, time.UTC)
 	service := New(nil, config.ControllerConfig{}, nil)
 	service.readRegistryMaintenance = func(context.Context) registryMaintenanceStatus {
-		return registryMaintenanceStatus{
-			Applicable: true, Available: true,
-			JanitorPresent:        true,
-			GCCronJobPresent:      true,
-			GCRequested:           true,
-			LastGCTimestamp:       lastGC,
-			StorageUsedBytes:      100,
-			StorageCapacityBytes:  200,
-			UnreferencedBlobBytes: 30,
-			UnreferencedBlobCount: 4,
-			ProtectedDigestCount:  5,
-		}
+		return registryMaintenanceStatus{Applicable: true, Available: true, JanitorPresent: true, GCCronJobPresent: true, GCRequested: true, LastGCTimestamp: lastGC, StorageUsedBytes: 100, StorageCapacityBytes: 200, UnreferencedBlobBytes: 30, UnreferencedBlobCount: 4, ProtectedDigestCount: 5}
 	}
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
-	for _, want := range []string{
-		`fugue_registry_janitor_present{job="retention"} 1.000000`,
-		`fugue_registry_janitor_present{job="gc"} 1.000000`,
-		`fugue_registry_gc_requested 1.000000`,
-		`fugue_registry_storage_used_bytes 100.000000`,
-		`fugue_registry_storage_capacity_bytes 200.000000`,
-		`fugue_registry_unreferenced_blob_bytes 30.000000`,
-		`fugue_registry_protected_workload_digests 5.000000`,
-	} {
+	for _, want := range []string{`fugue_registry_janitor_present{job="retention"} 1.000000`, `fugue_registry_janitor_present{job="gc"} 1.000000`, `fugue_registry_gc_requested 1.000000`, `fugue_registry_storage_used_bytes 100.000000`, `fugue_registry_storage_capacity_bytes 200.000000`, `fugue_registry_unreferenced_blob_bytes 30.000000`, `fugue_registry_protected_workload_digests 5.000000`} {
 		testkit.Requiref(t, strings.Contains(body, want), "metrics output missing %q:\n%s", want, body)
 	}
 }

@@ -40,9 +40,7 @@ func TestRunAppEdgeRouteDecisionsUsesDomainTimeQuery(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			writeObservabilityTestApp(w)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/edge-route-decisions":
-			if r.URL.Query().Get("domain") != "fugue.pro" || r.URL.Query().Get("since") != "30m" || r.URL.Query().Get("limit") != "25" {
-				t.Fatalf("unexpected evidence query: %s", r.URL.RawQuery)
-			}
+			testkit.Requiref(t, !(r.URL.Query().Get("domain") != "fugue.pro" || r.URL.Query().Get("since") != "30m" || r.URL.Query().Get("limit") != "25"), "unexpected evidence query: %s", r.URL.RawQuery)
 			_, _ = fmt.Fprint(w, `{"source":{"available":true,"status":"available","mode":"instrumented","retention":"720h0m0s","active_exporters":["analytics"],"reason":"ok"},"app_id":"app_123","domain":"fugue.pro","window":{"since":"2026-08-01T00:00:00Z","until":"2026-08-01T00:30:00Z"},"decisions":[{"decision_id":"decision_123"}],"missing_links":[]}`)
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -169,20 +167,7 @@ func TestRunAppRequestsFollowUsesObservabilityStream(t *testing.T) {
 			testkit.Equal(t, r.URL.Query().Get("follow"), "true", "expected follow=true, got")
 			testkit.Equal(t, r.URL.Query().Get("limit"), "200", "expected limit=200, got")
 			w.Header().Set("Content-Type", "text/event-stream")
-			events := []string{
-				`id: c0`,
-				`event: ready`,
-				`data: {"cursor":"c0","source":{"available":true,"status":"available","mode":"instrumented","retention":"24h0m0s","active_exporters":["analytics"],"reason":"request analytics stream is available"},"window":{"since":"2026-04-20T00:00:00Z","until":"2026-04-20T00:01:00Z"},"follow":true}`,
-				``,
-				`id: c1`,
-				`event: request`,
-				`data: {"cursor":"c1","request":{"timestamp":"2026-04-20T00:00:01Z","status_code":503,"duration_ms":1200,"summary":{"stage":"retry"},"route":"/v1/items"}}`,
-				``,
-				`id: c2`,
-				`event: end`,
-				`data: {"cursor":"c2","reason":"snapshot complete"}`,
-				``,
-			}
+			events := []string{`id: c0`, `event: ready`, `data: {"cursor":"c0","source":{"available":true,"status":"available","mode":"instrumented","retention":"24h0m0s","active_exporters":["analytics"],"reason":"request analytics stream is available"},"window":{"since":"2026-04-20T00:00:00Z","until":"2026-04-20T00:01:00Z"},"follow":true}`, ``, `id: c1`, `event: request`, `data: {"cursor":"c1","request":{"timestamp":"2026-04-20T00:00:01Z","status_code":503,"duration_ms":1200,"summary":{"stage":"retry"},"route":"/v1/items"}}`, ``, `id: c2`, `event: end`, `data: {"cursor":"c2","reason":"snapshot complete"}`, ``}
 			_, _ = w.Write([]byte(strings.Join(events, "\n")))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -274,15 +259,7 @@ func TestRunAppObservabilityExportBundlesExistingEndpoints(t *testing.T) {
 		testkit.Requiref(t, seen[key], "expected %s endpoint to be queried", key)
 	}
 	out := stdout.String()
-	for _, want := range []string{
-		`"schema": "fugue.app_observability_export.v1"`,
-		`"app_id": "app_123"`,
-		`"since": "10m"`,
-		`"message": "hello"`,
-		`"request_id": "req_123"`,
-		`"trace_id": "trace_123"`,
-		`"bottleneck": "none"`,
-	} {
+	for _, want := range []string{`"schema": "fugue.app_observability_export.v1"`, `"app_id": "app_123"`, `"since": "10m"`, `"message": "hello"`, `"request_id": "req_123"`, `"trace_id": "trace_123"`, `"bottleneck": "none"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected export output to contain %q, got %s", want, out)
 	}
 }

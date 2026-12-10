@@ -25,8 +25,7 @@ func TestAppDatabaseImportActivationPostgres(t *testing.T) {
 		t.Skip("set FUGUE_IMPORT_FENCE_TEST_DATABASE_URL to a fresh local PostgreSQL instance")
 	}
 	u, err := url.Parse(dsn)
-	testkit.Require(t, !(err != nil || u.Scheme != "postgresql" || u.Hostname() != "127.0.0.1" ||
-		u.Path != "/fugue_test_import_fence" || u.RawQuery != "sslmode=disable"), "requires a fresh loopback fugue_test_import_fence database")
+	testkit.Require(t, !(err != nil || u.Scheme != "postgresql" || u.Hostname() != "127.0.0.1" || u.Path != "/fugue_test_import_fence" || u.RawQuery != "sslmode=disable"), "requires a fresh loopback fugue_test_import_fence database")
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	db, err := sql.Open("pgx", dsn)
@@ -188,16 +187,7 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	}
 	checkWorker(pendingSQL, "ready")
 	checkWorker(claimSQL, "", "held-job", "held-lease")
-	for _, query := range []string{
-		"SELECT key FROM public.fugue_meta",
-		"SELECT id FROM public.fugue_app_database_import_jobs",
-		"SELECT archive_bytes FROM public.fugue_source_uploads",
-		"SELECT spec_json FROM public.fugue_backing_services",
-		"SELECT fugue_app_db_import_worker.can_execute_v1()",
-		"SELECT fugue_app_db_import_worker.fail_uncertain_v1('fixture-app','fresh',now())",
-		"SELECT fugue_app_db_import_worker.lock_attempt_v1('fresh','lease-1')",
-		"SET ROLE fugue_app_db_import_definer",
-	} {
+	for _, query := range []string{"SELECT key FROM public.fugue_meta", "SELECT id FROM public.fugue_app_database_import_jobs", "SELECT archive_bytes FROM public.fugue_source_uploads", "SELECT spec_json FROM public.fugue_backing_services", "SELECT fugue_app_db_import_worker.can_execute_v1()", "SELECT fugue_app_db_import_worker.fail_uncertain_v1('fixture-app','fresh',now())", "SELECT fugue_app_db_import_worker.lock_attempt_v1('fresh','lease-1')", "SET ROLE fugue_app_db_import_definer"} {
 		var denied *pgconn.PgError
 		if _, err := worker.ExecContext(ctx, query); !errors.As(err, &denied) || denied.Code != "42501" {
 			t.Fatalf("worker's direct access was not denied: %s: %v", query, err)
@@ -298,9 +288,7 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	wins := 0
 	for range 2 {
 		result := <-results
-		if result.err != nil {
-			t.Fatal(result.err)
-		}
+		testkit.Require(t, result.err == nil, result.err)
 		if result.claim != "" {
 			testkit.Requiref(t, result.claim == result.id+":sql:false", "wrong claim: %v", result)
 			wins++

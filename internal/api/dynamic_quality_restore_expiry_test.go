@@ -28,9 +28,7 @@ func TestDynamicQualityRestoreRetainsHistoricalProofLifetime(t *testing.T) {
 	digest := testkit.Must(newDynamicQualityContextReader(projection, []dynamicQualityJob{job})(job))(t)
 	compiled, _, why := s.dynamicQuality.UsableSelection(job.Key, digest, nil, route.Policy, at.Add(time.Minute))
 	testkit.Require(t, why == "", "historical route lease incorrectly limited restored quality evidence", why)
-	if compiled.Selection == nil || !compiled.ProofFreshUntil.Equal(at.Add(599*time.Second)) {
-		t.Fatal("restored receipt lost its quality proof-age bound", compiled.ProofFreshUntil)
-	}
+	testkit.Require(t, !(compiled.Selection == nil || !compiled.ProofFreshUntil.Equal(at.Add(599*time.Second))), "restored receipt lost its quality proof-age bound", compiled.ProofFreshUntil)
 	if _, _, why := s.dynamicQuality.UsableSelection(job.Key, digest, nil, route.Policy, at.Add(599*time.Second+time.Nanosecond)); why != "network_evidence_unavailable" {
 		t.Fatal("expired learning proof remained eligible", why)
 	}

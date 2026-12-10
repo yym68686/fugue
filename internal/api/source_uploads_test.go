@@ -26,16 +26,7 @@ func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {
 		RequestedByID:   "key_123",
 		AppID:           app.ID,
 		DesiredSpec:     &model.AppSpec{Image: app.Spec.Image, RuntimeID: app.Spec.RuntimeID, Replicas: app.Spec.Replicas},
-		DesiredSource: &model.AppSource{
-			Type:             model.AppSourceTypeUpload,
-			UploadID:         upload.ID,
-			UploadFilename:   upload.Filename,
-			ArchiveSHA256:    upload.SHA256,
-			ArchiveSizeBytes: upload.SizeBytes,
-			BuildStrategy:    "dockerfile",
-			SourceDir:        "services/runtime",
-			ResolvedImageRef: "registry.example.com/fugue-apps/demo:git-abc123",
-		},
+		DesiredSource:   &model.AppSource{Type: model.AppSourceTypeUpload, UploadID: upload.ID, UploadFilename: upload.Filename, ArchiveSHA256: upload.SHA256, ArchiveSizeBytes: upload.SizeBytes, BuildStrategy: "dockerfile", SourceDir: "services/runtime", ResolvedImageRef: "registry.example.com/fugue-apps/demo:git-abc123"},
 	}))(t)
 	_, apiSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"app.read"})
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})

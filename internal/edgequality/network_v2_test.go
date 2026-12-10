@@ -75,8 +75,7 @@ func TestBoundedNetworkV3ComparesMissingClientWithoutInventingAPath(t *testing.T
 	}
 	receipt := testkit.Must(Capture(snapshot))(t)
 	result := receipt.Result
-	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != snapshot.Policy.RequiredBuckets ||
-		len(result.Comparisons) != 1 || result.Comparisons[0].Cohort != ""), "unknown client path permanently excluded a service-network winner", result)
+	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != snapshot.Policy.RequiredBuckets || len(result.Comparisons) != 1 || result.Comparisons[0].Cohort != ""), "unknown client path permanently excluded a service-network winner", result)
 	for _, candidate := range result.Candidates {
 		testkit.Require(t, !(candidate.Metrics["client_network_ms"].State != "unknown" || candidate.Metrics["client_network_ms"].Records != 0), "global comparison claimed a measured terminal path", candidate)
 	}
@@ -215,14 +214,11 @@ func TestNetworkV2PreservesUnknownHealthyEdgesOnlyAsFallback(t *testing.T) {
 	for index := range snapshot.Observations {
 		snapshot.Observations[index].Scope = snapshot.Scope
 	}
-	snapshot.Candidates = append(snapshot.Candidates,
-		Candidate{EdgeID: "edge-c", EdgeGroupID: "remote", RouteGeneration: "route-c", RouteProofVerified: true, ProofObservedAt: &snapshot.CapturedAt},
-		Candidate{EdgeID: "edge-d", EdgeGroupID: "remote", RouteGeneration: "route-d", RouteProofVerified: true, ProofObservedAt: &snapshot.CapturedAt, HardGates: []string{"tls_invalid"}})
+	snapshot.Candidates = append(snapshot.Candidates, Candidate{EdgeID: "edge-c", EdgeGroupID: "remote", RouteGeneration: "route-c", RouteProofVerified: true, ProofObservedAt: &snapshot.CapturedAt}, Candidate{EdgeID: "edge-d", EdgeGroupID: "remote", RouteGeneration: "route-d", RouteProofVerified: true, ProofObservedAt: &snapshot.CapturedAt, HardGates: []string{"tls_invalid"}})
 	receipt, err := Capture(snapshot)
 	testkit.NoErr(t, err)
 	digest := "sha256:" + strings.Repeat("a", 64)
-	binding := DNSBinding{ReceiptID: "actual-a", LoadedDigest: digest, PolicyDigest: digest, Hostname: snapshot.Hostname, Scope: snapshot.Scope,
-		CurrentEdgeID: snapshot.CurrentEdgeID, ObservedAt: snapshot.CapturedAt.Add(-time.Second), ReplayMatched: true, WriteSucceeded: true}
+	binding := DNSBinding{ReceiptID: "actual-a", LoadedDigest: digest, PolicyDigest: digest, Hostname: snapshot.Hostname, Scope: snapshot.Scope, CurrentEdgeID: snapshot.CurrentEdgeID, ObservedAt: snapshot.CapturedAt.Add(-time.Second), ReplayMatched: true, WriteSucceeded: true}
 	selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(selection.OrderedEdgeIDs, []string{"edge-b", "edge-a", "edge-c"})), "unknown fallback lost, invalid fallback admitted or normal winner overridden", selection, err)
 }

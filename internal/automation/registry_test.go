@@ -18,9 +18,7 @@ func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 	testkit.Requiref(t, len(policies) == len(contracts), "expected %d policies, got %d", len(contracts), len(policies))
 	byContract := make(map[string]model.AutomationPolicy, len(policies))
 	for index, policy := range policies {
-		if index > 0 && policies[index-1].ID >= policy.ID {
-			t.Fatalf("policies are not sorted: %q then %q", policies[index-1].ID, policy.ID)
-		}
+		testkit.Requiref(t, !(index > 0 && policies[index-1].ID >= policy.ID), "policies are not sorted: %q then %q", policies[index-1].ID, policy.ID)
 		testkit.Requiref(t, !(!policy.Managed || policy.OwnerType != model.AutomationOwnerSystem), "compiled policy must be system managed: %+v", policy)
 		testkit.Requiref(t, !(policy.Kind != model.AutomationPolicyKindManagedSystem || policy.Generation != 1), "compiled policy has invalid identity: %+v", policy)
 		testkit.Requiref(t, !(policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt)), "compiled policy has invalid timestamps: %+v", policy)
@@ -43,8 +41,7 @@ func TestBuildManagedPoliciesUsesIntroductionAsInitialUpdateTime(t *testing.T) {
 	policies, err := BuildManagedPolicies([]model.AutomaticActionContract{managedContractFixture()}, []model.GatePolicy{gate})
 	testkit.NoErrf(t, err, "build managed policies: %v", err)
 	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %d", len(policies))
-	testkit.Requiref(t, !(!policies[0].CreatedAt.Equal(gate.IntroducedAt) ||
-		!policies[0].UpdatedAt.Equal(gate.IntroducedAt)), "expected initial timestamps %v, got created=%v updated=%v", gate.IntroducedAt, policies[0].CreatedAt, policies[0].UpdatedAt)
+	testkit.Requiref(t, !(!policies[0].CreatedAt.Equal(gate.IntroducedAt) || !policies[0].UpdatedAt.Equal(gate.IntroducedAt)), "expected initial timestamps %v, got created=%v updated=%v", gate.IntroducedAt, policies[0].CreatedAt, policies[0].UpdatedAt)
 }
 
 func TestBuildManagedPoliciesReturnsDetachedCollections(t *testing.T) {
@@ -154,23 +151,7 @@ func gatePoliciesForContracts(contracts []model.AutomaticActionContract) []model
 }
 
 func managedContractFixture() model.AutomaticActionContract {
-	return model.AutomaticActionContract{
-		ID:                     "test.restart",
-		ActionType:             "restart_test",
-		Scope:                  model.GatePolicyScopeNode,
-		TriggerInvariant:       "test.safe",
-		EvidenceSource:         "test.probe",
-		RequiredEvidence:       []string{"test.safe"},
-		GatePolicyID:           "test.restart_gate",
-		TTL:                    "10m",
-		MinimumSamples:         3,
-		MinimumFailureDomains:  1,
-		RecoveryCondition:      "test probe passes",
-		RollbackAction:         "stop restart loop",
-		RequiresAudit:          true,
-		RequiresWAL:            true,
-		RequiresIdempotencyKey: true,
-	}
+	return model.AutomaticActionContract{ID: "test.restart", ActionType: "restart_test", Scope: model.GatePolicyScopeNode, TriggerInvariant: "test.safe", EvidenceSource: "test.probe", RequiredEvidence: []string{"test.safe"}, GatePolicyID: "test.restart_gate", TTL: "10m", MinimumSamples: 3, MinimumFailureDomains: 1, RecoveryCondition: "test probe passes", RollbackAction: "stop restart loop", RequiresAudit: true, RequiresWAL: true, RequiresIdempotencyKey: true}
 }
 
 func managedGateFixture() model.GatePolicy {

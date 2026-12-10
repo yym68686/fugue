@@ -167,13 +167,7 @@ func TestEdgeRouteActiveDecisionStillUsesChangeLogDedup(t *testing.T) {
 }
 
 func edgeRouteObservationTestApp(phase, operationID string) model.App {
-	return model.App{
-		ID:        "app_observation",
-		TenantID:  "tenant_observation",
-		ProjectID: "project_observation",
-		Spec:      model.AppSpec{Image: "registry/new", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
-		Status:    model.AppStatus{Phase: phase, CurrentRuntimeID: model.DefaultManagedRuntimeID, CurrentReplicas: 1, LastOperationID: operationID},
-	}
+	return model.App{ID: "app_observation", TenantID: "tenant_observation", ProjectID: "project_observation", Spec: model.AppSpec{Image: "registry/new", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: phase, CurrentRuntimeID: model.DefaultManagedRuntimeID, CurrentReplicas: 1, LastOperationID: operationID}}
 }
 
 func edgeRouteObservationTestRoute() model.EdgeRouteBinding {
@@ -210,24 +204,6 @@ func edgeRouteObservationTestProvenance() managedAppObservationProvenance {
 		managedFound:     true,
 		refreshedAt:      now,
 		expiresAt:        now.Add(15 * time.Second),
-		evidence: managedAppRuntimeEvidence{
-			AppObservationKey:            "observation-key",
-			ManagedGeneration:            2,
-			ManagedObservedGeneration:    2,
-			ManagedImageDigest:           edgeObservationDigest("registry/new"),
-			ManagedDesiredReplicas:       1,
-			ManagedReadyReplicas:         1,
-			DeploymentGeneration:         2,
-			DeploymentObservedGeneration: 2,
-			DeploymentImageDigest:        edgeObservationDigest("registry/new"),
-			DeploymentReplicas:           1,
-			DeploymentUpdatedReplicas:    1,
-			DeploymentReadyReplicas:      1,
-			DeploymentAvailableReplicas:  1,
-			NamespacePresent:             &present,
-			ServicePresent:               &present,
-			EndpointPresent:              &present,
-			EndpointReady:                &present,
-		},
+		evidence:         managedAppRuntimeEvidence{AppObservationKey: "observation-key", ManagedGeneration: 2, ManagedObservedGeneration: 2, ManagedImageDigest: edgeObservationDigest("registry/new"), ManagedDesiredReplicas: 1, ManagedReadyReplicas: 1, DeploymentGeneration: 2, DeploymentObservedGeneration: 2, DeploymentImageDigest: edgeObservationDigest("registry/new"), DeploymentReplicas: 1, DeploymentUpdatedReplicas: 1, DeploymentReadyReplicas: 1, DeploymentAvailableReplicas: 1, NamespacePresent: &present, ServicePresent: &present, EndpointPresent: &present, EndpointReady: &present},
 	}
 }

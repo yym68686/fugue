@@ -13,72 +13,29 @@ import (
 func TestEdgeDNSBundleInvariantRejectsMissingProtectedRecord(t *testing.T) {
 	t.Parallel()
 	protected := []model.EdgeDNSRecord{{Name: "fugue.pro", Type: model.EdgeDNSRecordTypeNS, Values: []string{"ns1.fugue.pro"}, RecordKind: model.EdgeDNSRecordKindProtected, Status: model.EdgeRouteStatusActive}}
-	bundle := model.EdgeDNSBundle{
-		Version:     "dnsgen_missing_protected",
-		Generation:  "dnsgen_missing_protected",
-		GeneratedAt: time.Now().UTC(),
-		Zone:        "fugue.pro",
-		Records:     []model.EdgeDNSRecord{{Name: "d-test.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}},
-	}
+	bundle := model.EdgeDNSBundle{Version: "dnsgen_missing_protected", Generation: "dnsgen_missing_protected", GeneratedAt: time.Now().UTC(), Zone: "fugue.pro", Records: []model.EdgeDNSRecord{{Name: "d-test.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}}}
 	err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{Options: edgeDNSBundleOptions{Zone: "fugue.pro"}, ProtectedRecords: protected})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "protected fugue.pro NS value is missing")), "expected protected record invariant failure, got %v", err)
 }
 
 func TestEdgeDNSBundleInvariantRejectsRouteReadyMismatch(t *testing.T) {
 	t.Parallel()
-	bundle := model.EdgeDNSBundle{
-		Version:     "dnsgen_route_ready_mismatch",
-		Generation:  "dnsgen_route_ready_mismatch",
-		GeneratedAt: time.Now().UTC(),
-		Zone:        "fugue.pro",
-		Records: []model.EdgeDNSRecord{
-			{Name: "d-test.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive},
-			{Name: "demo.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindPlatform, Status: model.EdgeRouteStatusActive},
-		},
-	}
-	err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{
-		Options:                       edgeDNSBundleOptions{Zone: "fugue.pro"},
-		AnswerEdgeGroupsByIP:          map[string][]string{"203.0.113.10": []string{"edge-group-country-us"}},
-		RouteReadyByHostnameEdgeGroup: map[string]map[string]bool{},
-		RecordRouteHostsByName:        map[string][]string{"demo.fugue.pro": {"demo.fugue.pro"}},
-	})
+	bundle := model.EdgeDNSBundle{Version: "dnsgen_route_ready_mismatch", Generation: "dnsgen_route_ready_mismatch", GeneratedAt: time.Now().UTC(), Zone: "fugue.pro", Records: []model.EdgeDNSRecord{{Name: "d-test.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}, {Name: "demo.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindPlatform, Status: model.EdgeRouteStatusActive}}}
+	err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{Options: edgeDNSBundleOptions{Zone: "fugue.pro"}, AnswerEdgeGroupsByIP: map[string][]string{"203.0.113.10": []string{"edge-group-country-us"}}, RouteReadyByHostnameEdgeGroup: map[string]map[string]bool{}, RecordRouteHostsByName: map[string][]string{"demo.fugue.pro": {"demo.fugue.pro"}}})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "without active route for demo.fugue.pro")), "expected route-ready mismatch failure, got %v", err)
 }
 
 func TestEdgeDNSBundleInvariantRejectsCustomDomainTargetRouteReadyMismatch(t *testing.T) {
 	t.Parallel()
-	bundle := model.EdgeDNSBundle{
-		Version:     "dnsgen_custom_target_route_ready_mismatch",
-		Generation:  "dnsgen_custom_target_route_ready_mismatch",
-		GeneratedAt: time.Now().UTC(),
-		Zone:        "fugue.pro",
-		Records: []model.EdgeDNSRecord{
-			{Name: "d-test.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive},
-			{Name: "d-shared.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindCustomDomainTarget, Status: model.EdgeRouteStatusActive},
-		},
-	}
-	err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{
-		Options:                       edgeDNSBundleOptions{Zone: "fugue.pro"},
-		AnswerEdgeGroupsByIP:          map[string][]string{"203.0.113.10": {"edge-group-country-de"}},
-		RouteReadyByHostnameEdgeGroup: map[string]map[string]bool{"shared.example.net": {"edge-group-country-us": true}},
-		RecordRouteHostsByName:        map[string][]string{"d-shared.dns.fugue.pro": {"shared.example.net"}},
-	})
+	bundle := model.EdgeDNSBundle{Version: "dnsgen_custom_target_route_ready_mismatch", Generation: "dnsgen_custom_target_route_ready_mismatch", GeneratedAt: time.Now().UTC(), Zone: "fugue.pro", Records: []model.EdgeDNSRecord{{Name: "d-test.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}, {Name: "d-shared.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindCustomDomainTarget, Status: model.EdgeRouteStatusActive}}}
+	err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{Options: edgeDNSBundleOptions{Zone: "fugue.pro"}, AnswerEdgeGroupsByIP: map[string][]string{"203.0.113.10": {"edge-group-country-de"}}, RouteReadyByHostnameEdgeGroup: map[string]map[string]bool{"shared.example.net": {"edge-group-country-us": true}}, RecordRouteHostsByName: map[string][]string{"d-shared.dns.fugue.pro": {"shared.example.net"}}})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "without active route for shared.example.net")), "expected custom-domain target route-ready mismatch failure, got %v", err)
 }
 
 func TestDNSInventoryHealthyAllowsHistoricalSyncErrors(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
-	testkit.Require(t, dnsInventoryHealthy([]model.DNSNode{{
-		ID:               "dns-us-1",
-		Status:           model.EdgeHealthHealthy,
-		Healthy:          true,
-		CacheStatus:      "ready",
-		DNSBundleVersion: "dnsgen_recovered",
-		CacheLoadErrors:  1,
-		BundleSyncErrors: 3,
-		LastHeartbeatAt:  &now,
-	}}), "historical sync/cache load errors should not block currently healthy DNS inventory after LKG recovery")
+	testkit.Require(t, dnsInventoryHealthy([]model.DNSNode{{ID: "dns-us-1", Status: model.EdgeHealthHealthy, Healthy: true, CacheStatus: "ready", DNSBundleVersion: "dnsgen_recovered", CacheLoadErrors: 1, BundleSyncErrors: 3, LastHeartbeatAt: &now}}), "historical sync/cache load errors should not block currently healthy DNS inventory after LKG recovery")
 	testkit.Require(t, !dnsInventoryHealthy([]model.DNSNode{{ID: "dns-us-1", Status: model.EdgeHealthHealthy, Healthy: true, CacheStatus: "ready", CacheWriteErrors: 1, LastHeartbeatAt: &now}}), "cache write errors must still block DNS inventory")
 	testkit.Require(t, !dnsInventoryHealthy([]model.DNSNode{{ID: "dns-us-1", Status: model.EdgeHealthHealthy, Healthy: true, CacheStatus: "error", DNSBundleVersion: "dnsgen_bad", CacheLoadErrors: 1, LastHeartbeatAt: &now}}), "unrecovered cache load errors must block DNS inventory")
 }
@@ -89,18 +46,7 @@ func TestEdgeRouteHealthyGroupsIgnoreStaleHeartbeat(t *testing.T) {
 	stale := now.Add(-(platformNodeHeartbeatStaleAfter + time.Second))
 	const storePath = "stale-edge-heartbeat"
 	storeState := newStoreTestDatabase(t, storePath)
-	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
-		ID:                 "edge-de-1",
-		EdgeGroupID:        "edge-group-country-de",
-		Status:             model.EdgeHealthHealthy,
-		Healthy:            true,
-		CaddyRouteCount:    3,
-		ServingGeneration:  "routegen_previous",
-		LKGGeneration:      "routegen_previous",
-		LastSeenAt:         &stale,
-		LastHeartbeatAt:    &stale,
-		RouteBundleVersion: "routegen_previous",
-	}), "record stale edge node")
+	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthHealthy, Healthy: true, CaddyRouteCount: 3, ServingGeneration: "routegen_previous", LKGGeneration: "routegen_previous", LastSeenAt: &stale, LastHeartbeatAt: &stale, RouteBundleVersion: "routegen_previous"}), "record stale edge node")
 	forceEdgeInstanceHeartbeatTimeForAPITest(t, storePath, stale)
 	healthy, _, expected, minimum, err := (&Server{store: storeState}).edgeRouteGroupInventory(context.Background())
 	mustNoErr(t, err)
@@ -127,26 +73,8 @@ SET last_heartbeat_at = $1, updated_at = $1, node_json = node_json || jsonb_buil
 func TestEdgeRouteHealthyGroupsIncludeDegradedServingCache(t *testing.T) {
 	t.Parallel()
 	storeState := newStoreTestDatabase(t, "")
-	testkit.NoErr(t, testkit.Err2(storeState.CreateEdgeNodeToken(model.EdgeNode{
-		ID:                 "edge-de-1",
-		EdgeGroupID:        "edge-group-country-de",
-		Status:             model.EdgeHealthDegraded,
-		Healthy:            true,
-		CaddyRouteCount:    39,
-		ServingGeneration:  "routegen_lkg",
-		LKGGeneration:      "routegen_lkg",
-		RouteBundleVersion: "routegen_lkg",
-	})), "create edge node")
-	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
-		ID:                 "edge-de-1",
-		EdgeGroupID:        "edge-group-country-de",
-		Status:             model.EdgeHealthDegraded,
-		Healthy:            true,
-		CaddyRouteCount:    39,
-		ServingGeneration:  "routegen_lkg",
-		LKGGeneration:      "routegen_lkg",
-		RouteBundleVersion: "routegen_lkg",
-	}), "record degraded serving heartbeat")
+	testkit.NoErr(t, testkit.Err2(storeState.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthDegraded, Healthy: true, CaddyRouteCount: 39, ServingGeneration: "routegen_lkg", LKGGeneration: "routegen_lkg", RouteBundleVersion: "routegen_lkg"})), "create edge node")
+	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthDegraded, Healthy: true, CaddyRouteCount: 39, ServingGeneration: "routegen_lkg", LKGGeneration: "routegen_lkg", RouteBundleVersion: "routegen_lkg"}), "record degraded serving heartbeat")
 	healthy, _, expected, minimum, err := (&Server{store: storeState}).edgeRouteGroupInventory(context.Background())
 	mustNoErr(t, err)
 	testkit.Requiref(t, healthy["edge-group-country-de"], "degraded edge serving LKG should remain route-capable: %v", healthy)

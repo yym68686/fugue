@@ -27,11 +27,7 @@ func TestCacheDetachesInputsAndReads(t *testing.T) {
 	const id = "app"
 	namespacePresent := true
 	observed := appobservation.Evidence{NamespacePresent: &namespacePresent, EvidenceSources: []string{"kubernetes"}}
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{Labels: map[string]string{"owner": "app"}},
-		Spec:     runtime.ManagedAppSpec{Source: &model.AppSource{ComposeDependsOn: []string{"db"}}},
-		Status:   runtime.ManagedAppStatus{Conditions: []runtime.ManagedAppCondition{{Type: "Ready"}}},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Labels: map[string]string{"owner": "app"}}, Spec: runtime.ManagedAppSpec{Source: &model.AppSource{ComposeDependsOn: []string{"db"}}}, Status: runtime.ManagedAppStatus{Conditions: []runtime.ManagedAppCondition{{Type: "Ready"}}}}
 	input := appobservation.ListEntry{Items: map[string]runtime.ManagedAppObject{id: managed}, Evidence: map[string]appobservation.Evidence{id: observed}, OK: true, ClusterID: "cluster", ExpiresAt: time.Now().Add(time.Minute)}
 	cache.SetApp(id, appobservation.AppEntry{Managed: managed, Evidence: observed, OK: true, ExpiresAt: input.ExpiresAt})
 	// Mutating results must leave both the original input and the cached state intact.
@@ -62,10 +58,7 @@ func TestCacheDetachesInputsAndReads(t *testing.T) {
 	testkit.Require(t, exists, "missing list evidence")
 	evidence.EvidenceSources[0] = "evidence caller"
 	for _, entry := range []appobservation.AppEntry{snapshot.App(id), getApp(t, &cache, id)} {
-		testkit.Requiref(t, !(entry.Managed.Metadata.Labels["owner"] != "app" ||
-			entry.Managed.Spec.Source.ComposeDependsOn[0] != "db" ||
-			entry.Managed.Status.Conditions[0].Type != "Ready" ||
-			entry.Evidence.EvidenceSources[0] != "kubernetes" || !*entry.Evidence.NamespacePresent), "caller wrote through the cache: %+v", entry)
+		testkit.Requiref(t, !(entry.Managed.Metadata.Labels["owner"] != "app" || entry.Managed.Spec.Source.ComposeDependsOn[0] != "db" || entry.Managed.Status.Conditions[0].Type != "Ready" || entry.Evidence.EvidenceSources[0] != "kubernetes" || !*entry.Evidence.NamespacePresent), "caller wrote through the cache: %+v", entry)
 	}
 	cache.SetList(appobservation.ListEntry{OK: true, ClusterID: "cluster", ExpiresAt: input.ExpiresAt})
 	if entry := getApp(t, &cache, id); entry.Found {

@@ -18,10 +18,9 @@ func TestDNSCanaryWeightTransitionUsesSuccessorProofWithoutRebindingLKG(t *testi
 	view.Records[0].AppID, view.Records[0].TenantID = "app-a", "tenant-a"
 	previous := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{
 		MaxStaleSeconds: 3600, DNSReadiness: &readiness,
-		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}},
-		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-		TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: model.AppTrafficModeCanary,
-			StableReleaseID: "stable-a", CandidateReleaseID: "candidate-a", StableWeight: 99, CandidateWeight: 1, UnavailableCandidate: "stable", StickyCookie: "release"}},
+		DNSClientPolicies:  []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}},
+		DNSAuthorities:     []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
+		TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: model.AppTrafficModeCanary, StableReleaseID: "stable-a", CandidateReleaseID: "candidate-a", StableWeight: 99, CandidateWeight: 1, UnavailableCandidate: "stable", StickyCookie: "release"}},
 	}}
 	raw := mustDNSJSON(t, previous)
 	for _, scenario := range []string{"weight", "start", "abort", "promote", "foreign stable", "candidate", "stable", "tenant", "app", "fallback", "cookie", "mode", "enable", "disable", "invalid weights", "address", "quorum"} {

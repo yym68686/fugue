@@ -13,28 +13,10 @@ import (
 
 func TestRecoveryAuthorityHeartbeatBuildsSignedDirectory(t *testing.T) {
 	now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
-	authority, err := NewRecoveryAuthority(RecoveryConfig{
-		StatePath:         filepath.Join(t.TempDir(), "state.json"),
-		Generation:        "meshgen-1",
-		Mode:              GenerationModeNormal,
-		LoginServer:       "https://mesh.example.test",
-		SigningKey:        "signing-key",
-		SigningKeyID:      "key-1",
-		Token:             "token",
-		DirectoryValidFor: time.Minute,
-		ManifestValidFor:  time.Minute,
-		NodeTTL:           time.Minute,
-	}, nil)
+	authority, err := NewRecoveryAuthority(RecoveryConfig{StatePath: filepath.Join(t.TempDir(), "state.json"), Generation: "meshgen-1", Mode: GenerationModeNormal, LoginServer: "https://mesh.example.test", SigningKey: "signing-key", SigningKeyID: "key-1", Token: "token", DirectoryValidFor: time.Minute, ManifestValidFor: time.Minute, NodeTTL: time.Minute}, nil)
 	testkit.NoErrf(t, err, "new recovery authority: %v", err)
 	authority.now = func() time.Time { return now }
-	body, _ := json.Marshal(HeartbeatRequest{Node: MeshNode{
-		NodeID:       "node-a",
-		Hostname:     "node-a",
-		Roles:        []string{"edge", "dns", "edge"},
-		MeshIP:       "100.64.0.10",
-		PublicIPv4:   "203.0.113.10",
-		APIEndpoints: []string{"https://api.example.test"},
-	}})
+	body, _ := json.Marshal(HeartbeatRequest{Node: MeshNode{NodeID: "node-a", Hostname: "node-a", Roles: []string{"edge", "dns", "edge"}, MeshIP: "100.64.0.10", PublicIPv4: "203.0.113.10", APIEndpoints: []string{"https://api.example.test"}}})
 	req := httptest.NewRequest(http.MethodPost, "/mesh/heartbeat", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()
@@ -60,16 +42,7 @@ func TestRecoveryAuthorityRequiresTokenWhenConfigured(t *testing.T) {
 
 func TestRecoveryAuthorityResetRejoinReturnsAuthKey(t *testing.T) {
 	now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
-	authority, err := NewRecoveryAuthority(RecoveryConfig{
-		Generation:       "meshgen-reset",
-		Mode:             GenerationModeReset,
-		LoginServer:      "https://mesh.example.test",
-		SigningKey:       "signing-key",
-		SigningKeyID:     "key-1",
-		Token:            "token",
-		RejoinAuthKey:    "tskey-auth-redacted",
-		ManifestValidFor: time.Minute,
-	}, nil)
+	authority, err := NewRecoveryAuthority(RecoveryConfig{Generation: "meshgen-reset", Mode: GenerationModeReset, LoginServer: "https://mesh.example.test", SigningKey: "signing-key", SigningKeyID: "key-1", Token: "token", RejoinAuthKey: "tskey-auth-redacted", ManifestValidFor: time.Minute}, nil)
 	testkit.NoErrf(t, err, "new recovery authority: %v", err)
 	authority.now = func() time.Time { return now }
 	req := httptest.NewRequest(http.MethodPost, "/mesh/rejoin", bytes.NewReader([]byte(`{}`)))

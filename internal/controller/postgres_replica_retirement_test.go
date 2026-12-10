@@ -69,17 +69,15 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			healthy := []any{map[string]any{"type": "Ready", "status": "True"}}
 			affinity := map[string]any{"enablePodAntiAffinity": true, "topologyKey": "kubernetes.io/hostname"}
 			cluster := map[string]any{
-				"metadata": map[string]any{"uid": "cluster-uid", "resourceVersion": "1", "name": name, "annotations": map[string]any{"example.invalid/keep": "unchanged"},
-					"labels": map[string]any{runtime.FugueLabelBackingServiceID: service.ID, runtime.FugueLabelOwnerAppID: app.ID, runtime.FugueLabelProjectID: project.ID, runtime.FugueLabelTenantID: tenant.ID}},
-				"spec":   map[string]any{"instances": 2, "minSyncReplicas": pg.SynchronousReplicas, "maxSyncReplicas": pg.SynchronousReplicas, "affinity": affinity, "imageName": "example.invalid/postgres:stable", "storage": map[string]any{"size": "1Gi"}},
-				"status": map[string]any{"instances": 2, "readyInstances": 2, "instanceNames": []any{p1, p2}, "phase": "Cluster in healthy state", "currentPrimary": p1, "targetPrimary": p1},
+				"metadata": map[string]any{"uid": "cluster-uid", "resourceVersion": "1", "name": name, "annotations": map[string]any{"example.invalid/keep": "unchanged"}, "labels": map[string]any{runtime.FugueLabelBackingServiceID: service.ID, runtime.FugueLabelOwnerAppID: app.ID, runtime.FugueLabelProjectID: project.ID, runtime.FugueLabelTenantID: tenant.ID}},
+				"spec":     map[string]any{"instances": 2, "minSyncReplicas": pg.SynchronousReplicas, "maxSyncReplicas": pg.SynchronousReplicas, "affinity": affinity, "imageName": "example.invalid/postgres:stable", "storage": map[string]any{"size": "1Gi"}},
+				"status":   map[string]any{"instances": 2, "readyInstances": 2, "instanceNames": []any{p1, p2}, "phase": "Cluster in healthy state", "currentPrimary": p1, "targetPrimary": p1},
 			}
 			pod := func(n, uid, node, role, ip, serial string) map[string]any {
 				return map[string]any{
 					"metadata": map[string]any{"uid": uid, "resourceVersion": "1", "name": n, "ownerReferences": owner, "annotations": map[string]any{"cnpg.io/nodeSerial": serial}, "labels": map[string]any{"cnpg.io/instanceRole": role}},
 					"spec":     map[string]any{"nodeName": node, "volumes": []any{map[string]any{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": n}}}},
-					"status": map[string]any{"phase": "Running", "podIP": ip, "conditions": healthy, "containerStatuses": []any{map[string]any{
-						"name": "postgres", "ready": true, "restartCount": 0, "state": map[string]any{"running": map[string]any{"startedAt": "2026-01-01T00:00:00Z"}}}}},
+					"status":   map[string]any{"phase": "Running", "podIP": ip, "conditions": healthy, "containerStatuses": []any{map[string]any{"name": "postgres", "ready": true, "restartCount": 0, "state": map[string]any{"running": map[string]any{"startedAt": "2026-01-01T00:00:00Z"}}}}},
 				}
 			}
 			primary := pod(p1, "pod-1", "node-main", "primary", "192.0.2.10", "1")
@@ -89,8 +87,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			}
 			pv := func(n, id, node, policy, phase string) any {
 				terms := []any{map[string]any{"matchExpressions": []any{map[string]any{"key": kubeHostnameLabelKey, "operator": "In", "values": []any{node}}}}}
-				return map[string]any{"metadata": map[string]any{"name": "pv-" + id, "resourceVersion": "1", "uid": "volume-" + id},
-					"spec": map[string]any{"nodeAffinity": map[string]any{"required": map[string]any{"nodeSelectorTerms": terms}}, "persistentVolumeReclaimPolicy": policy, "claimRef": map[string]any{"namespace": ns, "name": n, "uid": "claim-" + id}}, "status": map[string]any{"phase": phase}}
+				return map[string]any{"metadata": map[string]any{"name": "pv-" + id, "resourceVersion": "1", "uid": "volume-" + id}, "spec": map[string]any{"nodeAffinity": map[string]any{"required": map[string]any{"nodeSelectorTerms": terms}}, "persistentVolumeReclaimPolicy": policy, "claimRef": map[string]any{"namespace": ns, "name": n, "uid": "claim-" + id}}, "status": map[string]any{"phase": phase}}
 			}
 			clusterPath := cloudNativePGClusterAPIPath(ns, name)
 			var mutations, sqlProbes atomic.Int32
@@ -223,9 +220,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			case "primary-replaced", "postmaster-restarted":
 				testkit.Requiref(t, !(!errors.Is(err, errPostgresReplicaRetirementUnsettled) || after.Spec.Postgres.Instances != 2 || current.Status != model.OperationStatusRunning), "primary continuity failure was hidden: %v, %s", err, current.Status)
 			default:
-				if err != nil || after.Spec.Postgres.Instances != 1 || after.Spec.Postgres.SynchronousReplicas != 0 || current.Status != model.OperationStatusCompleted {
-					t.Fatalf("expected committed retirement: err=%v status=%s db=%+v", err, current.Status, after.Spec.Postgres)
-				}
+				testkit.Requiref(t, !(err != nil || after.Spec.Postgres.Instances != 1 || after.Spec.Postgres.SynchronousReplicas != 0 || current.Status != model.OperationStatusCompleted), "expected committed retirement: err=%v status=%s db=%+v", err, current.Status, after.Spec.Postgres)
 				want := int32(1)
 				if scenario == "sync-then-scale" {
 					want = 2

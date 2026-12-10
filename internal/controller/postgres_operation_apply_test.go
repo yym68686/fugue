@@ -145,8 +145,7 @@ func TestPostgresPlacementOperationWritesOnlyExactExistingCluster(t *testing.T) 
 			_, held := annotations[runtime.CloudNativePGReconcilePodSpecAnno]
 			testkit.Require(t, held == (scenario == "stage"), "hold did not follow operation phase")
 			witness, err := postgresStageWitnessFrom(live, op.ID)
-			testkit.Requiref(t, !(err != nil || (witness != nil) != (scenario == "stage") ||
-				(witness != nil && (witness.Instances != 1 || witness.Serial != 1 || witness.Primary != "sample-postgres-1"))), "unexpected original placement witness: %+v (%v)", witness, err)
+			testkit.Requiref(t, !(err != nil || (witness != nil) != (scenario == "stage") || (witness != nil && (witness.Instances != 1 || witness.Serial != 1 || witness.Primary != "sample-postgres-1"))), "unexpected original placement witness: %+v (%v)", witness, err)
 		})
 	}
 }

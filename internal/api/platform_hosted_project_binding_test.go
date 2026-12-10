@@ -24,11 +24,9 @@ func TestHostedProjectBindingUsesSavedIntentAndNotTenantUptime(t *testing.T) {
 	p.Prepared = p.Before
 	p.After = entries(map[string]string{"/": "site", "/api": "owner"})
 	in := store.ProjectHostRouteInputs{Project: model.Project{ID: "project", TenantID: "tenant"},
-		Domain: model.AppDomain{Hostname: h, AppID: "owner", TenantID: "tenant", CreatedAt: stamp, DNSMode: model.AppDomainDNSModeManaged, DNSZoneID: "zone", DNSRecordID: "record",
-			Status: model.AppDomainStatusVerified, DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusReady},
-		Zone: model.HostedZone{ID: "zone", TenantID: "tenant", ZoneName: "example.test", Status: model.HostedZoneStatusActive, CreatedAt: stamp},
-		DNS: model.DNSRecord{ID: "record", ZoneID: "zone", TenantID: "tenant", FQDN: h, Type: model.DNSRecordTypeFUGUEAPP, Values: []string{"owner"}, TTL: 60, Source: model.DNSRecordSourceAppDomain,
-			SourceRefType: model.DNSRecordSourceRefTypeAppDomain, SourceRefID: h, Status: model.DNSRecordStatusActive, CreatedAt: stamp}}
+		Domain: model.AppDomain{Hostname: h, AppID: "owner", TenantID: "tenant", CreatedAt: stamp, DNSMode: model.AppDomainDNSModeManaged, DNSZoneID: "zone", DNSRecordID: "record", Status: model.AppDomainStatusVerified, DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusReady},
+		Zone:   model.HostedZone{ID: "zone", TenantID: "tenant", ZoneName: "example.test", Status: model.HostedZoneStatusActive, CreatedAt: stamp},
+		DNS:    model.DNSRecord{ID: "record", ZoneID: "zone", TenantID: "tenant", FQDN: h, Type: model.DNSRecordTypeFUGUEAPP, Values: []string{"owner"}, TTL: 60, Source: model.DNSRecordSourceAppDomain, SourceRefType: model.DNSRecordSourceRefTypeAppDomain, SourceRefID: h, Status: model.DNSRecordStatusActive, CreatedAt: stamp}}
 	for _, id := range []string{"owner", "site"} {
 		// Zero replicas do not grant us permission to change the paths or
 		// increase capacity. This is not a creation/availability check.
@@ -37,8 +35,7 @@ func TestHostedProjectBindingUsesSavedIntentAndNotTenantUptime(t *testing.T) {
 	base, err := matchHostedProjectIntent(in, p)
 	testkit.Require(t, !(err != nil || base.Direction != "baseline"), "unapplied intent became forward", err)
 	in.Table.Domains = []model.ProjectRouteDomain{{Name: "primary", Hostname: h}, {Name: "another", Hostname: "other.example.test"}}
-	in.Table.Entrypoints = []model.ProjectRouteEntrypoint{{Name: "desired", Domain: "primary", Routes: []model.ProjectRouteEntrypointRoute{{PathPrefix: "/", AppID: "site"}, {PathPrefix: "/api", AppID: "owner"}}},
-		{Name: "not-in-scope", Domain: "another", Routes: []model.ProjectRouteEntrypointRoute{{PathPrefix: "/", AppID: "unavailable-foreign"}}}}
+	in.Table.Entrypoints = []model.ProjectRouteEntrypoint{{Name: "desired", Domain: "primary", Routes: []model.ProjectRouteEntrypointRoute{{PathPrefix: "/", AppID: "site"}, {PathPrefix: "/api", AppID: "owner"}}}, {Name: "not-in-scope", Domain: "another", Routes: []model.ProjectRouteEntrypointRoute{{PathPrefix: "/", AppID: "unavailable-foreign"}}}}
 	forward, err := matchHostedProjectIntent(in, p)
 	testkit.Require(t, !(err != nil || forward.Direction != "forward" || base.OwnerDigest != forward.OwnerDigest || base.PathDigest == forward.PathDigest), "wrong source or path scope", err)
 	in.Table.Entrypoints[1].Routes[0].AppID = "other-foreign"

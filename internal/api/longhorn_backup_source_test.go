@@ -58,8 +58,7 @@ func TestLonghornSourceSurvivesEveryCreateWindow(t *testing.T) {
 					if mode == "error-remote-gone-source" {
 						state, remoteVolume = "Error", ""
 					}
-					items = append(items, map[string]any{"metadata": map[string]any{"name": "remote", "uid": "remote-uid", "labels": map[string]any{"fugue.pro/backup-run": "run"}},
-						"spec": map[string]any{"snapshotName": "point"}, "status": map[string]any{"state": state, "snapshotName": "point", "volumeName": remoteVolume}})
+					items = append(items, map[string]any{"metadata": map[string]any{"name": "remote", "uid": "remote-uid", "labels": map[string]any{"fugue.pro/backup-run": "run"}}, "spec": map[string]any{"snapshotName": "point"}, "status": map[string]any{"state": state, "snapshotName": "point", "volumeName": remoteVolume}})
 				}
 				if strings.HasSuffix(r.URL.Path, "/snapshots") && (mode != "fresh" && mode != "lost-create-response" || created) {
 					items = append(items, snapshot)

@@ -29,8 +29,7 @@ func TestParseCandidateCanaryProbesIsExactAndLoadsIndependentKey(t *testing.T) {
 	testkit.NoErr(t, os.WriteFile(keyPath, []byte("independent-candidate-canary-signing-key-material"), 0o600))
 	value := strings.Join([]string{"edge-pool-a", "192.0.2.1:18443", "192.0.2.1:28443", "canary.fugue.pro", "/route-canary", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "10", "candidate-canary-v1", keyPath}, ",")
 	probes := testkit.Must(parseCandidateCanaryProbes(value))(t)
-	testkit.Requiref(t, !(len(probes) != 1 || probes[0].GroupID != "edge-pool-a" || probes[0].Interval != 10*time.Second ||
-		probes[0].SlotAddresses[releaseguardian.AuthoritySlotA] != "192.0.2.1:18443" || len(probes[0].SigningMaterial) < 32), "candidate canary config is not exact: %+v", probes)
+	testkit.Requiref(t, !(len(probes) != 1 || probes[0].GroupID != "edge-pool-a" || probes[0].Interval != 10*time.Second || probes[0].SlotAddresses[releaseguardian.AuthoritySlotA] != "192.0.2.1:18443" || len(probes[0].SigningMaterial) < 32), "candidate canary config is not exact: %+v", probes)
 }
 
 func TestParseCandidateCanaryProbesRejectsSelectorAndSharedAddress(t *testing.T) {
@@ -49,18 +48,12 @@ func TestCandidateCanaryConfigurationIsOptionalUntilAuthorityPublisherExists(t *
 }
 
 func TestCandidateWorkerCohortBindsExactReadySlotRelease(t *testing.T) {
-	candidate := releaseguardian.CandidateAuthority{
-		APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CandidateAuthorityKind,
-		GroupID: "edge-pool-a", RecordDigest: "sha256:" + strings.Repeat("a", 64), BundleGeneration: "candidate-generation-1",
-		WorkerSlot: releaseguardian.AuthoritySlotB, ReleaseRecordDigest: "sha256:" + strings.Repeat("b", 64),
-		State: releaseguardian.CandidateAuthorityLoaded, Generation: 1,
-	}
+	candidate := releaseguardian.CandidateAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CandidateAuthorityKind, GroupID: "edge-pool-a", RecordDigest: "sha256:" + strings.Repeat("a", 64), BundleGeneration: "candidate-generation-1", WorkerSlot: releaseguardian.AuthoritySlotB, ReleaseRecordDigest: "sha256:" + strings.Repeat("b", 64), State: releaseguardian.CandidateAuthorityLoaded, Generation: 1}
 	image := "ghcr.io/example/fugue-edge@sha256:" + strings.Repeat("c", 64)
 	pod := candidateWorkerPod("worker-b", "7edge.region.example", "pod-uid-worker-b", string(candidate.WorkerSlot), strings.Repeat("d", 40), image)
 	client := fake.NewSimpleClientset(pod)
 	cohort, err := observeCandidateWorkerCohort(context.Background(), client, "fugue-system", candidate)
-	testkit.Requiref(t, !(err != nil || cohort.Validate() != nil || cohort.GroupID != candidate.GroupID || cohort.WorkerSlot != candidate.WorkerSlot ||
-		cohort.WorkerSourceSHA != strings.Repeat("d", 40) || cohort.WorkerImageDigest != "sha256:"+strings.Repeat("c", 64) || len(cohort.Instances) != 1), "candidate cohort=%+v err=%v", cohort, err)
+	testkit.Requiref(t, !(err != nil || cohort.Validate() != nil || cohort.GroupID != candidate.GroupID || cohort.WorkerSlot != candidate.WorkerSlot || cohort.WorkerSourceSHA != strings.Repeat("d", 40) || cohort.WorkerImageDigest != "sha256:"+strings.Repeat("c", 64) || len(cohort.Instances) != 1), "candidate cohort=%+v err=%v", cohort, err)
 	mixed := candidateWorkerPod("worker-b-2", "edge-node-b", "pod-uid-worker-b-2", string(candidate.WorkerSlot), strings.Repeat("e", 40), image)
 	testkit.NoErr(t, testkit.Err(client.CoreV1().Pods("fugue-system").Create(context.Background(), mixed, metav1.CreateOptions{})))
 	if _, err := observeCandidateWorkerCohort(context.Background(), client, "fugue-system", candidate); err == nil || !strings.Contains(err.Error(), "mixed") {
@@ -69,12 +62,7 @@ func TestCandidateWorkerCohortBindsExactReadySlotRelease(t *testing.T) {
 }
 
 func TestCandidateWorkerCohortRejectsRuntimeDigestAndRestartDrift(t *testing.T) {
-	candidate := releaseguardian.CandidateAuthority{
-		APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CandidateAuthorityKind,
-		GroupID: "edge-pool-a", RecordDigest: "sha256:" + strings.Repeat("a", 64), BundleGeneration: "candidate-generation-1",
-		WorkerSlot: releaseguardian.AuthoritySlotB, ReleaseRecordDigest: "sha256:" + strings.Repeat("b", 64),
-		State: releaseguardian.CandidateAuthorityLoaded, Generation: 1,
-	}
+	candidate := releaseguardian.CandidateAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CandidateAuthorityKind, GroupID: "edge-pool-a", RecordDigest: "sha256:" + strings.Repeat("a", 64), BundleGeneration: "candidate-generation-1", WorkerSlot: releaseguardian.AuthoritySlotB, ReleaseRecordDigest: "sha256:" + strings.Repeat("b", 64), State: releaseguardian.CandidateAuthorityLoaded, Generation: 1}
 	image := "ghcr.io/example/fugue-edge@sha256:" + strings.Repeat("c", 64)
 	for _, test := range []struct {
 		name   string
@@ -117,17 +105,13 @@ func TestCandidateCanaryReissuesMissingVerifiedEvidence(t *testing.T) {
 	verified.State, verified.Generation = releaseguardian.CandidateAuthorityVerified, loaded.Generation+1
 	verified.CanaryResultDigest = "sha256:" + strings.Repeat("f", 64)
 	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, verified, uid, rv)))
-	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
-		GroupID: group, CurrentRecordDigest: "sha256:" + strings.Repeat("9", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA, AuthorityEpoch: 7}
+	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind, GroupID: group, CurrentRecordDigest: "sha256:" + strings.Repeat("9", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA, AuthorityEpoch: 7}
 	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(ctx, current, "", "")))
 	setMutableAuthorityFixture(t, client, "fugue-current-authority-"+group, "current-uid", "20")
 	previousObserver := observeCandidateRouteForCanary
 	defer func() { observeCandidateRouteForCanary = previousObserver }()
 	observeCandidateRouteForCanary = func(_ context.Context, probe candidateCanaryProbe, binding releaseguardian.CandidateAuthority, slot releaseguardian.AuthoritySlot) releaseguardian.CandidateRouteSample {
-		sample := releaseguardian.CandidateRouteSample{GroupID: group, AuthorityRecordDigest: binding.RecordDigest,
-			WorkerSlot: slot, ReleaseRecordDigest: binding.ReleaseRecordDigest, StatusCode: http.StatusOK,
-			BodyDigest: probe.ExpectedBodyDigest, ExpectedBodyDigest: probe.ExpectedBodyDigest,
-			OriginEvidenceDigest: "sha256:" + strings.Repeat("8", 64), ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		sample := releaseguardian.CandidateRouteSample{GroupID: group, AuthorityRecordDigest: binding.RecordDigest, WorkerSlot: slot, ReleaseRecordDigest: binding.ReleaseRecordDigest, StatusCode: http.StatusOK, BodyDigest: probe.ExpectedBodyDigest, ExpectedBodyDigest: probe.ExpectedBodyDigest, OriginEvidenceDigest: "sha256:" + strings.Repeat("8", 64), ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		if slot == verified.WorkerSlot {
 			sample.Attested, sample.ObservedRecordDigest, sample.ObservedReleaseDigest, sample.ObservedWorkerSlot = true, verified.RecordDigest, verified.ReleaseRecordDigest, verified.WorkerSlot
 		}
@@ -136,8 +120,7 @@ func TestCandidateCanaryReissuesMissingVerifiedEvidence(t *testing.T) {
 	probe := candidateCanaryProbe{GroupID: group, Interval: 10 * time.Second, ExpectedBodyDigest: "sha256:" + strings.Repeat("7", 64), KeyID: "candidate-canary-v1", SigningMaterial: []byte("candidate-canary-test-signing-material-32-bytes")}
 	testkit.NoErr(t, candidateCanaryOnce(ctx, store, client, "fugue-system", probe), "reissue missing verified canary")
 	refreshed, _, _, err := store.LoadCandidate(ctx, group)
-	testkit.Requiref(t, !(err != nil || refreshed.State != releaseguardian.CandidateAuthorityVerified || refreshed.Generation != verified.Generation+1 ||
-		refreshed.CanaryResultDigest == verified.CanaryResultDigest), "refreshed candidate=%+v err=%v", refreshed, err)
+	testkit.Requiref(t, !(err != nil || refreshed.State != releaseguardian.CandidateAuthorityVerified || refreshed.Generation != verified.Generation+1 || refreshed.CanaryResultDigest == verified.CanaryResultDigest), "refreshed candidate=%+v err=%v", refreshed, err)
 	result, err := store.LoadCandidateCanaryResult(ctx, refreshed, refreshed.CanaryResultDigest, time.Time{})
 	testkit.Requiref(t, !(err != nil || result.RouteState != releaseguardian.HealthHealthy || result.DependencyState != releaseguardian.HealthHealthy), "refreshed result=%+v err=%v", result, err)
 }

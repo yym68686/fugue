@@ -16,15 +16,7 @@ func TestSummarizeLatestPodStateIgnoresHistoricalFailuresAndInitImageMismatches(
 			{
 				OwnerKind: "ReplicaSet",
 				OwnerName: "demo-abc123",
-				Pods: []model.ClusterPod{
-					{
-						Name:       "demo-ready",
-						Phase:      "Running",
-						Ready:      true,
-						Containers: []model.ClusterPodContainer{{Name: "wait-postgres", Image: "docker.io/library/busybox:1.36", Ready: true, State: "running"}, {Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-newcommit", Ready: true, State: "running"}},
-					},
-					{Name: "demo-evicted", Phase: "Failed", Ready: false, Containers: []model.ClusterPodContainer{{Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-old", Ready: false, State: "terminated", Reason: "Evicted"}}},
-				},
+				Pods:      []model.ClusterPod{{Name: "demo-ready", Phase: "Running", Ready: true, Containers: []model.ClusterPodContainer{{Name: "wait-postgres", Image: "docker.io/library/busybox:1.36", Ready: true, State: "running"}, {Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-newcommit", Ready: true, State: "running"}}}, {Name: "demo-evicted", Phase: "Failed", Ready: false, Containers: []model.ClusterPodContainer{{Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-old", Ready: false, State: "terminated", Reason: "Evicted"}}}},
 			},
 		},
 	}
@@ -43,12 +35,7 @@ func TestDescribePodIssueReportsExpectedImageMismatchWhenNoContainerMatches(t *t
 
 func TestDescribePodIssueAttributesImageMismatchToAppContainerNotDrainAgent(t *testing.T) {
 	t.Parallel()
-	pod := model.ClusterPod{
-		Name:       "demo-ready",
-		Phase:      "Running",
-		Ready:      true,
-		Containers: []model.ClusterPodContainer{{Name: "fugue-drain-agent", Image: "ghcr.io/example/drain-agent:current", Ready: true, State: "running"}, {Name: "demo", Image: "registry.example/fugue-apps/demo:serving", Ready: true, State: "running"}},
-	}
+	pod := model.ClusterPod{Name: "demo-ready", Phase: "Running", Ready: true, Containers: []model.ClusterPodContainer{{Name: "fugue-drain-agent", Image: "ghcr.io/example/drain-agent:current", Ready: true, State: "running"}, {Name: "demo", Image: "registry.example/fugue-apps/demo:serving", Ready: true, State: "running"}}}
 	issue := describePodIssue(pod, "registry.example/fugue-apps/demo:desired")
 	testkit.Requiref(t, strings.Contains(issue, "container demo"), "expected mismatch to identify the app container, got %q", issue)
 	testkit.Requiref(t, !strings.Contains(issue, "fugue-drain-agent"), "expected drain agent to be excluded from app-image comparison, got %q", issue)
@@ -56,12 +43,7 @@ func TestDescribePodIssueAttributesImageMismatchToAppContainerNotDrainAgent(t *t
 
 func TestDescribePodIssueDoesNotCompareRuntimeImageIDToExpectedSpecImage(t *testing.T) {
 	t.Parallel()
-	pod := model.ClusterPod{
-		Name:       "demo-ready",
-		Phase:      "Running",
-		Ready:      true,
-		Containers: []model.ClusterPodContainer{{Name: "demo", Image: "registry.pull.example/fugue-apps/demo@sha256:expected", ImageID: "sha256:runtime-id", Ready: true, State: "running"}},
-	}
+	pod := model.ClusterPod{Name: "demo-ready", Phase: "Running", Ready: true, Containers: []model.ClusterPodContainer{{Name: "demo", Image: "registry.pull.example/fugue-apps/demo@sha256:expected", ImageID: "sha256:runtime-id", Ready: true, State: "running"}}}
 	issue := describePodIssue(pod, "registry.pull.example/fugue-apps/demo@sha256:expected")
 	testkit.Requiref(t, issue == "", "expected no issue when spec image matches and image_id differs, got %q", issue)
 }
@@ -77,12 +59,7 @@ func TestDescribePodIssueIgnoresNonComparableRuntimeImageIDs(t *testing.T) {
 
 func TestDescribePodIssueIgnoresCompletedInitLikeContainers(t *testing.T) {
 	t.Parallel()
-	pod := model.ClusterPod{
-		Name:       "demo-ready",
-		Phase:      "Running",
-		Ready:      true,
-		Containers: []model.ClusterPodContainer{{Name: "wait-postgres", Image: "busybox:1.36", State: "terminated", Reason: "Completed"}, {Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-abc123", Ready: true, State: "running"}},
-	}
+	pod := model.ClusterPod{Name: "demo-ready", Phase: "Running", Ready: true, Containers: []model.ClusterPodContainer{{Name: "wait-postgres", Image: "busybox:1.36", State: "terminated", Reason: "Completed"}, {Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-abc123", Ready: true, State: "running"}}}
 	issue := describePodIssue(pod, "")
 	testkit.Requiref(t, issue == "", "expected no issue for completed helper container in ready pod, got %q", issue)
 }
@@ -95,11 +72,7 @@ func TestSummarizeAppBuildArtifactFallsBackToCurrentAppImageRefs(t *testing.T) {
 	createdAt := time.Date(2026, 6, 12, 9, 45, 0, 0, time.UTC)
 	operations := []model.Operation{{ID: "op_deploy", AppID: app.ID, Type: model.OperationTypeDeploy, Status: model.OperationStatusCompleted, CreatedAt: createdAt}}
 	images := &appImageInventoryResponse{Versions: []appImageVersion{{ImageRef: managedRef, RuntimeImageRef: runtimeRef, Status: "available", Current: true}}}
-	pods := &model.AppRuntimePodInventory{
-		Groups: []model.AppRuntimePodGroup{
-			{OwnerKind: "ReplicaSet", OwnerName: "demo-abc123", Pods: []model.ClusterPod{{Name: "demo-ready", Phase: "Running", Ready: true, Containers: []model.ClusterPodContainer{{Name: "demo", Image: runtimeRef, Ready: true, State: "running"}}}}},
-		},
-	}
+	pods := &model.AppRuntimePodInventory{Groups: []model.AppRuntimePodGroup{{OwnerKind: "ReplicaSet", OwnerName: "demo-abc123", Pods: []model.ClusterPod{{Name: "demo-ready", Phase: "Running", Ready: true, Containers: []model.ClusterPodContainer{{Name: "demo", Image: runtimeRef, Ready: true, State: "running"}}}}}}}
 	report, _, latestDeploy := summarizeAppBuildArtifact(app, operations, images, pods)
 	testkit.Require(t, report != nil, "expected artifact report")
 	testkit.Requiref(t, report.ManagedImageRef == managedRef, "expected managed image ref fallback %q, got %q", managedRef, report.ManagedImageRef)
@@ -113,17 +86,7 @@ func TestSummarizeAppBuildArtifactFallsBackToCurrentAppImageRefs(t *testing.T) {
 func TestSummarizeAppOverviewDiagnosisIgnoresMissingInventoryWhenRuntimeReady(t *testing.T) {
 	t.Parallel()
 	latestDeploy := &model.Operation{ID: "op_deploy", Status: model.OperationStatusCompleted}
-	report := &appBuildArtifactReport{
-		BuildOperationID:        "op_import",
-		BuildOperationStatus:    model.OperationStatusCompleted,
-		LinkedDeployOperationID: latestDeploy.ID,
-		LinkedDeployStatus:      latestDeploy.Status,
-		ManagedImageRef:         "registry.example.com/fugue-apps/demo:upload-abc",
-		RuntimeImageRef:         "registry.fugue.internal:5000/fugue-apps/demo:upload-abc",
-		RegistryImageStatus:     "missing",
-		ReadyPods:               1,
-		LivePods:                1,
-	}
+	report := &appBuildArtifactReport{BuildOperationID: "op_import", BuildOperationStatus: model.OperationStatusCompleted, LinkedDeployOperationID: latestDeploy.ID, LinkedDeployStatus: latestDeploy.Status, ManagedImageRef: "registry.example.com/fugue-apps/demo:upload-abc", RuntimeImageRef: "registry.fugue.internal:5000/fugue-apps/demo:upload-abc", RegistryImageStatus: "missing", ReadyPods: 1, LivePods: 1}
 	diagnosis := summarizeAppOverviewDiagnosis(model.App{}, nil, latestDeploy, nil, report)
 	testkit.Requiref(t, diagnosis == nil, "expected ready runtime to suppress missing inventory diagnosis, got %+v", diagnosis)
 	testkit.Equal(t, statusCategoryFromReport(report), "", "expected project status category to be empty for ready runtime, got")
@@ -133,16 +96,7 @@ func TestSummarizeAppOverviewDiagnosisIgnoresMissingInventoryWhenRuntimeReady(t 
 func TestSummarizeAppOverviewDiagnosisWaitsForLinkedDeployBeforeImageMissing(t *testing.T) {
 	t.Parallel()
 	latestDeploy := &model.Operation{ID: "op_deploy", Status: model.OperationStatusPending}
-	report := &appBuildArtifactReport{
-		BuildOperationID:        "op_import",
-		BuildOperationStatus:    model.OperationStatusCompleted,
-		LinkedDeployOperationID: latestDeploy.ID,
-		LinkedDeployStatus:      latestDeploy.Status,
-		LinkedDeployMessage:     "waiting for deployment rollout",
-		ManagedImageRef:         "registry.example.com/fugue-apps/demo:upload-abc",
-		RuntimeImageRef:         "registry.fugue.internal:5000/fugue-apps/demo:upload-abc",
-		RegistryImageStatus:     "missing",
-	}
+	report := &appBuildArtifactReport{BuildOperationID: "op_import", BuildOperationStatus: model.OperationStatusCompleted, LinkedDeployOperationID: latestDeploy.ID, LinkedDeployStatus: latestDeploy.Status, LinkedDeployMessage: "waiting for deployment rollout", ManagedImageRef: "registry.example.com/fugue-apps/demo:upload-abc", RuntimeImageRef: "registry.fugue.internal:5000/fugue-apps/demo:upload-abc", RegistryImageStatus: "missing"}
 	diagnosis := summarizeAppOverviewDiagnosis(model.App{}, nil, latestDeploy, nil, report)
 	testkit.Require(t, diagnosis != nil, "expected deploy progress diagnosis")
 	testkit.Requiref(t, diagnosis.Category == "deploy-pending", "expected deploy-pending, got %+v", diagnosis)

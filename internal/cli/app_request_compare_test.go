@@ -17,40 +17,10 @@ func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {
 	t.Parallel()
 	result := appRequestCompareResult{
 		PublicRouteConfigured: true,
-		Public: appHTTPProbe{
-			Target: "public_route",
-			rawHTTPDiagnostic: rawHTTPDiagnostic{
-				Method:       http.MethodGet,
-				URL:          "https://demo.apps.example.com/admin",
-				Status:       "200 OK",
-				StatusCode:   http.StatusOK,
-				Headers:      map[string][]string{"Content-Type": {"text/html; charset=utf-8"}},
-				Body:         "<!doctype html><html><body>fallback</body></html>",
-				BodyEncoding: "utf-8",
-				BodySize:     50,
-			},
-		},
-		Internal: appHTTPProbe{
-			Target: "internal_service",
-			rawHTTPDiagnostic: rawHTTPDiagnostic{
-				Method:       http.MethodGet,
-				URL:          "http://demo.tenant-123.svc.cluster.local:3000/admin",
-				Status:       "404 Not Found",
-				StatusCode:   http.StatusNotFound,
-				Headers:      map[string][]string{"Content-Type": {"application/json"}},
-				Body:         `{"error":"route not found"}`,
-				BodyEncoding: "utf-8",
-				BodySize:     27,
-			},
-		},
+		Public:                appHTTPProbe{Target: "public_route", rawHTTPDiagnostic: rawHTTPDiagnostic{Method: http.MethodGet, URL: "https://demo.apps.example.com/admin", Status: "200 OK", StatusCode: http.StatusOK, Headers: map[string][]string{"Content-Type": {"text/html; charset=utf-8"}}, Body: "<!doctype html><html><body>fallback</body></html>", BodyEncoding: "utf-8", BodySize: 50}},
+		Internal:              appHTTPProbe{Target: "internal_service", rawHTTPDiagnostic: rawHTTPDiagnostic{Method: http.MethodGet, URL: "http://demo.tenant-123.svc.cluster.local:3000/admin", Status: "404 Not Found", StatusCode: http.StatusNotFound, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: `{"error":"route not found"}`, BodyEncoding: "utf-8", BodySize: 27}},
 	}
-	app := model.App{
-		ID:              "app_123",
-		Name:            "demo",
-		Source:          &model.AppSource{Type: "upload", BuildStrategy: model.AppBuildStrategyStaticSite},
-		Route:           &model.AppRoute{PublicURL: "https://demo.apps.example.com"},
-		InternalService: &model.AppInternalService{Name: "demo", Namespace: "tenant-123", Host: "demo.tenant-123.svc.cluster.local", Port: 3000},
-	}
+	app := model.App{ID: "app_123", Name: "demo", Source: &model.AppSource{Type: "upload", BuildStrategy: model.AppBuildStrategyStaticSite}, Route: &model.AppRoute{PublicURL: "https://demo.apps.example.com"}, InternalService: &model.AppInternalService{Name: "demo", Namespace: "tenant-123", Host: "demo.tenant-123.svc.cluster.local", Port: 3000}}
 	finalizeAppRequestCompareResult(&result, app, nil)
 	testkit.Requiref(t, result.Category == "static-fallback", "expected static-fallback category, got %q", result.Category)
 	testkit.Requiref(t, strings.Contains(result.Summary, "static-site rule likely consumed this path"), "expected static fallback summary, got %q", result.Summary)
@@ -100,18 +70,7 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", apiServer.URL, "--token", "token", "app", "request", "compare", "demo", "/admin"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/admin"), "unexpected internal compare request %+v", gotInternalBody)
 	out := stdout.String()
-	for _, want := range []string{
-		"category=public-route-not-forwarding",
-		"summary=the public route returned 404 while the internal service returned 200 OK; the public ingress is not forwarding this path to the app",
-		"evidence=public route " + publicServer.URL + "/admin -> 404 Not Found",
-		"evidence=internal service http://demo.tenant-123.svc.cluster.local:3000/admin -> 200 OK",
-		"related_object=route ref=" + publicServer.URL,
-		"next_action=fugue app domain primary verify demo",
-		"public_route",
-		"status=404 Not Found",
-		"internal_service",
-		"status=200 OK",
-	} {
+	for _, want := range []string{"category=public-route-not-forwarding", "summary=the public route returned 404 while the internal service returned 200 OK; the public ingress is not forwarding this path to the app", "evidence=public route " + publicServer.URL + "/admin -> 404 Not Found", "evidence=internal service http://demo.tenant-123.svc.cluster.local:3000/admin -> 200 OK", "related_object=route ref=" + publicServer.URL, "next_action=fugue app domain primary verify demo", "public_route", "status=404 Not Found", "internal_service", "status=200 OK"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
@@ -147,15 +106,7 @@ func TestRunAppRequestCompareBlocksOnMissingEnvPreflight(t *testing.T) {
 	testkit.Requiref(t, internalProbeCalls.Load() == 0, "expected no internal probe calls, got %d", internalProbeCalls.Load())
 	testkit.Requiref(t, publicProbeCalls.Load() == 0, "expected no public probe calls, got %d", publicProbeCalls.Load())
 	out := stdout.String()
-	for _, want := range []string{
-		"category=missing-env-prerequisite",
-		"request_header_injection=Authorization<-SERVICE_KEY (resolved)",
-		"env_requirement=PUBLIC_BASE_URL missing used_by=request prerequisite",
-		"env_requirement=SERVICE_KEY present source=binding ref=postgres used_by=header Authorization",
-		"next_action=fugue app env ls demo",
-		"next_action=fugue app env set demo PUBLIC_BASE_URL=<value>",
-		"error=probe skipped because required app env is missing",
-	} {
+	for _, want := range []string{"category=missing-env-prerequisite", "request_header_injection=Authorization<-SERVICE_KEY (resolved)", "env_requirement=PUBLIC_BASE_URL missing used_by=request prerequisite", "env_requirement=SERVICE_KEY present source=binding ref=postgres used_by=header Authorization", "next_action=fugue app env ls demo", "next_action=fugue app env set demo PUBLIC_BASE_URL=<value>", "error=probe skipped because required app env is missing"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }

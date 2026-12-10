@@ -17,14 +17,7 @@ func initialCanaryDNSFixture(t *testing.T) (*dnsServingState, *dnsReleaseBridge,
 	t.Helper()
 	view, plan, readiness, facts, now := queryExecutionFixture()
 	view.Records[0].AppID, view.Records[0].TenantID = "app-a", "tenant-a"
-	previous := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{
-		MaxStaleSeconds: 3600, DNSReadiness: &readiness,
-		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}},
-		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-		TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "policy-a", AppID: "app-a", TenantID: "tenant-a",
-			Mode: model.AppTrafficModeSingle, StableReleaseID: "stable-a", StableWeight: 100,
-			UnavailableCandidate: "stable", StickyCookie: "Fugue-Release-Stickiness"}},
-	}}
+	previous := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness, DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}}, DNSAuthorities: []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}}, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "policy-a", AppID: "app-a", TenantID: "tenant-a", Mode: model.AppTrafficModeSingle, StableReleaseID: "stable-a", StableWeight: 100, UnavailableCandidate: "stable", StickyCookie: "Fugue-Release-Stickiness"}}}}
 	var next dnsServingPayload
 	mustNoErr(t, json.Unmarshal(mustDNSJSON(t, previous), &next))
 	policy := &next.Policy.TrafficConstraints[0]
@@ -67,8 +60,7 @@ func TestDNSInitialCanaryUsesCompleteSuccessorWithoutReplacingPositiveCheckpoint
 	makeNext := func(observations []dnsReadinessFact) *dnsServingState {
 		t.Helper()
 		view := bridge.payload.Queries[0]
-		next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: checkpoint.AppliedAt, Candidate: bridge.candidate},
-			bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, observations, now))(t)
+		next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: checkpoint.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, observations, now))(t)
 		return next
 	}
 	old.transition = &dnsRecordTransition{state: makeNext(facts), hosts: hosts}
@@ -86,8 +78,7 @@ func TestDNSInitialCanaryUsesCompleteSuccessorWithoutReplacingPositiveCheckpoint
 	if got := old.answer(query, "", now); got.Rcode != dns.RcodeServerFailure {
 		t.Fatal("an incomplete successor quorum was accepted", got)
 	}
-	testkit.Require(t, !(!reflect.DeepEqual(checkpoint, old.record) || old.transition.state.record.Positive ||
-		string(before) != string(mustDNSJSON(t, old.payload)) || string(after) != string(mustDNSJSON(t, bridge.payload))), "volatile transition changed a signed policy or positive checkpoint")
+	testkit.Require(t, !(!reflect.DeepEqual(checkpoint, old.record) || old.transition.state.record.Positive || string(before) != string(mustDNSJSON(t, old.payload)) || string(after) != string(mustDNSJSON(t, bridge.payload))), "volatile transition changed a signed policy or positive checkpoint")
 }
 
 func TestDNSInitialCanaryPreservesIdentityAndExistingReleaseBoundaries(t *testing.T) {

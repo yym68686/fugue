@@ -24,15 +24,7 @@ func TestFencedCellWorkerNeverNeedsOrUsesLegacyCoreIdentity(t *testing.T) {
 	defer core.Close()
 	newService := func() *Service {
 		root := t.TempDir()
-		s := NewServiceWithEdgeSources(config.EdgeConfig{
-			APIURL: core.URL, EdgeID: "node-a", EdgeGroupID: "cell-a", EdgeSlot: model.EdgeSlotA,
-			EdgeInstanceUID: "pod-a", EdgeReleaseEpoch: "release-a", EdgeHeartbeatFenced: true,
-			FaultDomainID: "host-a", EdgePoolID: "pool-public", HTTPTimeout: time.Second,
-		}, RouteBundleSourceConfig{URL: "http://control-a.fugue-system.svc:8092/v1/edge/routes", TokenFile: filepath.Join(root, "reader"), VerifierKeyringFile: filepath.Join(root, "verifier")}, InventoryProducerConfig{
-			URL:              "http://control-a.fugue-system.svc:8092/v1/authority/group-inventory-heartbeats",
-			AuthorityService: "control-a", IdentityKeyringFile: filepath.Join(root, "inventory"),
-			ActivationStateFile: filepath.Join(root, "activation.json"), Interval: 30 * time.Second,
-		}, log.New(io.Discard, "", 0))
+		s := NewServiceWithEdgeSources(config.EdgeConfig{APIURL: core.URL, EdgeID: "node-a", EdgeGroupID: "cell-a", EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-a", EdgeReleaseEpoch: "release-a", EdgeHeartbeatFenced: true, FaultDomainID: "host-a", EdgePoolID: "pool-public", HTTPTimeout: time.Second}, RouteBundleSourceConfig{URL: "http://control-a.fugue-system.svc:8092/v1/edge/routes", TokenFile: filepath.Join(root, "reader"), VerifierKeyringFile: filepath.Join(root, "verifier")}, InventoryProducerConfig{URL: "http://control-a.fugue-system.svc:8092/v1/authority/group-inventory-heartbeats", AuthorityService: "control-a", IdentityKeyringFile: filepath.Join(root, "inventory"), ActivationStateFile: filepath.Join(root, "activation.json"), Interval: 30 * time.Second}, log.New(io.Discard, "", 0))
 		s.PlatformTokenFile = filepath.Join(root, "pod-token")
 		return s
 	}

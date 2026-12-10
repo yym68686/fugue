@@ -113,9 +113,7 @@ func nodeWorkerRehearsalStore(t *testing.T, ctx context.Context, fallbackNamespa
 		docker := func(args ...string) string {
 			t.Helper()
 			out, err := exec.CommandContext(ctx, "docker", args...).Output()
-			if err != nil {
-				t.Fatalf("unavailable disposable Kubernetes fixture (docker %s): %v", args[0], err)
-			}
+			testkit.Requiref(t, err == nil, "unavailable disposable Kubernetes fixture (docker %s): %v", args[0], err)
 			return strings.TrimSpace(string(out))
 		}
 		metadata := docker("inspect", "--format", `{{index .Config.Labels "fugue.test.node-worker"}} {{.Config.Image}}`, container)
@@ -163,11 +161,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	digest := func(s string) string { return "sha256:" + strings.Repeat(s, 64) }
 	uid := func(i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", i) }
 	path := filepath.Join(t.TempDir(), "activation.json")
-	prior, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{
-		Operation: edgegroupfront.ActivationOperationInit, GroupID: group, ExpectedSlot: "b", TargetSlot: "b",
-		InitialGeneration: 6, BundleGeneration: "prior", WorkerSourceCommit: strings.Repeat("b", 40),
-		WorkerImageDigest: digest("b"), Reason: "initialize disposable Front",
-	}, time.Now().UTC())
+	prior, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: group, ExpectedSlot: "b", TargetSlot: "b", InitialGeneration: 6, BundleGeneration: "prior", WorkerSourceCommit: strings.Repeat("b", 40), WorkerImageDigest: digest("b"), Reason: "initialize disposable Front"}, time.Now().UTC())
 	testkit.NoErr(t, err)
 	j, err := (edgegroupfront.NodeWorkerJournal{
 		Schema: edgegroupfront.NodeWorkerJournalSchema, Recipient: edgegroupfront.NativeRecipient{PodUID: uid(1), Group: group, Node: node, Incarnation: digest("1")},
@@ -187,11 +181,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		}
 		return edgegroupfront.SlotTargets{HTTPAddress: host + ":28080", HTTPSAddress: host + ":28443"}
 	}
-	cfg := edgegroupfront.Config{ActiveSlotFile: path, RequireActivationState: true, EdgeGroupID: group, EdgeID: node, NodeHost: host,
-		Slots: map[string]edgegroupfront.SlotTargets{"a": slot("a"), "b": slot("b")},
-		WorkerTransport: fmt.Sprintf(`{"schema":"fugue.worker-transport-fixed/v1","group":%q,"node":%q,"retained":[{"slot":"a","source":%q,"image":%q},{"slot":"b","source":%q,"image":%q}]}`,
-			group, node, j.Candidate.WorkerSourceCommit, j.Candidate.WorkerImageDigest, j.Expected.WorkerSourceCommit, j.Expected.WorkerImageDigest),
-	}
+	cfg := edgegroupfront.Config{ActiveSlotFile: path, RequireActivationState: true, EdgeGroupID: group, EdgeID: node, NodeHost: host, Slots: map[string]edgegroupfront.SlotTargets{"a": slot("a"), "b": slot("b")}, WorkerTransport: fmt.Sprintf(`{"schema":"fugue.worker-transport-fixed/v1","group":%q,"node":%q,"retained":[{"slot":"a","source":%q,"image":%q},{"slot":"b","source":%q,"image":%q}]}`, group, node, j.Candidate.WorkerSourceCommit, j.Candidate.WorkerImageDigest, j.Expected.WorkerSourceCommit, j.Expected.WorkerImageDigest)}
 	if realFront {
 		cfg.HTTPMode = edgegroupfront.HTTPModeDisabled
 		cfg.HTTPSListenAddr = freeRehearsalAddress(t)
@@ -215,16 +205,10 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 			return result, err
 		}
 		s, e := current()
-		return nodeWorkerFrontHealth{
-			observedFront: observedFront{Generation: s.Generation, ActiveSlot: s.ActiveSlot, BundleGeneration: s.BundleGeneration, WorkerSourceCommit: s.WorkerSourceCommit, WorkerImageDigest: s.WorkerImageDigest, Status: "ok", RouteAuthority: s.Authority},
-			Target:        slot(s.ActiveSlot).HTTPSAddress,
-		}, e
+		return nodeWorkerFrontHealth{observedFront: observedFront{Generation: s.Generation, ActiveSlot: s.ActiveSlot, BundleGeneration: s.BundleGeneration, WorkerSourceCommit: s.WorkerSourceCommit, WorkerImageDigest: s.WorkerImageDigest, Status: "ok", RouteAuthority: s.Authority}, Target: slot(s.ActiveSlot).HTTPSAddress}, e
 	}
 	store, openStore := nodeWorkerRehearsalStore(t, ctx, ns)
-	plan := releaseguardian.NodeWorkerPlan{Schema: releaseguardian.NodeWorkerPlanSchema, JournalDigest: j.Digest,
-		SourceCommit: strings.Repeat("1", 40), DeclarationDigest: digest("5"), TransportDigest: digest("6"),
-		Scope: releaseguardian.NodeWorkerScopeLocal, ProbeProtocol: releaseguardian.NodeWorkerProbeIndependent,
-	}
+	plan := releaseguardian.NodeWorkerPlan{Schema: releaseguardian.NodeWorkerPlanSchema, JournalDigest: j.Digest, SourceCommit: strings.Repeat("1", 40), DeclarationDigest: digest("5"), TransportDigest: digest("6"), Scope: releaseguardian.NodeWorkerScopeLocal, ProbeProtocol: releaseguardian.NodeWorkerProbeIndependent}
 	f, waiting := make(chan releaseguardian.NodeWorkerFence, 1), make(chan struct{})
 	runner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -273,12 +257,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	active := make(map[net.Conn]nodeWorkerConnectionEntry)
 	count := 0
 	d := digest("7")
-	binding := model.TrafficReleaseBinding{
-		Schema: trafficbinding.Schema, ReleaseSetID: "set", ReleaseSetGeneration: "set-g", ReleaseSetDigest: d,
-		RouteArtifactID: "route", RouteArtifactGeneration: "route-g", RouteArtifactDigest: d, RouteArtifactSequence: 1,
-		ReleaseID: "release", ReleaseChannel: "full", FencingToken: 1, ScopeKey: "global", IntentDigest: d,
-		PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "test", ProjectionDigest: d,
-	}
+	binding := model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: "set", ReleaseSetGeneration: "set-g", ReleaseSetDigest: d, RouteArtifactID: "route", RouteArtifactGeneration: "route-g", RouteArtifactDigest: d, RouteArtifactSequence: 1, ReleaseID: "release", ReleaseChannel: "full", FencingToken: 1, ScopeKey: "global", IntentDigest: d, PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "test", ProjectionDigest: d}
 	ingress := func(name, address string) *httptest.Server {
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			entry, ok := r.Context().Value(rehearsalIngressKey{}).(nodeWorkerConnectionEntry)
@@ -453,10 +432,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	testkit.NoErr(t, err)
 	write := func(op string) {
 		t.Helper()
-		if _, err := edgegroupfront.ExecuteNodeWorkerWrite(cfg, j.Recipient, raw, edgegroupfront.NodeWorkerWrite{
-			Schema: edgegroupfront.NodeWorkerWriteSchema, Recipient: j.Recipient, JournalDigest: j.Digest,
-			Operation: op, ExpiresAt: time.Now().Add(5 * time.Second).UTC(),
-		}); err != nil {
+		if _, err := edgegroupfront.ExecuteNodeWorkerWrite(cfg, j.Recipient, raw, edgegroupfront.NodeWorkerWrite{Schema: edgegroupfront.NodeWorkerWriteSchema, Recipient: j.Recipient, JournalDigest: j.Digest, Operation: op, ExpiresAt: time.Now().Add(5 * time.Second).UTC()}); err != nil {
 			t.Fatalf("%s after runner loss: %v", op, err)
 		}
 	}
@@ -493,16 +469,14 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	testkit.NoErr(t, err)
 	inv, err := json.Marshal(map[string]any{"count": len(all), "active": all})
 	testkit.NoErr(t, err)
-	testkit.Require(t, !(len(all) != 3 || !nodeWorkerConnectionInventoryMatches(inv, j.Recipient.PodUID, []releaseguardian.NodeWorkerConnection{w.Witness.Held, w.Witness.Fresh, *w.Witness.ProbeFresh}) ||
-		!realFront && (!strings.HasPrefix(w.Witness.Fresh.ID, "public-") || !strings.HasPrefix(w.Witness.ProbeFresh.ID, "probe-"))), "the original public TLS connection and both new ingress sockets were not live together")
+	testkit.Require(t, !(len(all) != 3 || !nodeWorkerConnectionInventoryMatches(inv, j.Recipient.PodUID, []releaseguardian.NodeWorkerConnection{w.Witness.Held, w.Witness.Fresh, *w.Witness.ProbeFresh}) || !realFront && (!strings.HasPrefix(w.Witness.Fresh.ID, "public-") || !strings.HasPrefix(w.Witness.ProbeFresh.ID, "probe-"))), "the original public TLS connection and both new ingress sockets were not live together")
 	testkit.NoErr(t, reader.RecordNodeWorkerDrainStart(ctx, fence, a, *w.Witness, time.Now().UTC()))
 	testkit.NoErr(t, <-finished)
 	if realFront {
 		rehearseNodeWorkerDrain(t, ctx, cfg, reader, fence)
 	}
 	receipt, err := reader.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
-	testkit.Requiref(t, !(err != nil || receipt.JournalDigest != j.Digest || receipt.Result == nil || receipt.Result.Outcome != "verified" ||
-		receipt.Result.DrainStart == nil || receipt.Result.Activation.Generation != j.Expected.Generation+1), "retry did not read the one acknowledged activation: %+v %v", receipt, err)
+	testkit.Requiref(t, !(err != nil || receipt.JournalDigest != j.Digest || receipt.Result == nil || receipt.Result.Outcome != "verified" || receipt.Result.DrainStart == nil || receipt.Result.Activation.Generation != j.Expected.Generation+1), "retry did not read the one acknowledged activation: %+v %v", receipt, err)
 	testkit.Require(t, reader.ReserveNodeWorkerSubmission(ctx, j, plan.SourceCommit, digest("9")) != nil, "changed declaration could reuse the original submission")
 }
 

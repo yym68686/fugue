@@ -22,9 +22,7 @@ func TestPinnedApplicationDomainsIgnoreAmbientConfiguration(t *testing.T) {
 	imported := testkit.Must(s.importPlatformEnvironment(map[string]string{}, "domains"))(t)
 	base := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: imported.Intent.Generation, Content: mustPlatformIntentContent(imported.Intent)}))(t)
 	response := performJSONRequest(t, s, http.MethodPost, "/v1/admin/artifacts/"+base.ID+"/validate", admin, model.PlatformArtifactValidateRequest{})
-	if response.Code != 200 {
-		t.Fatal(response.Body.String())
-	}
+	testkit.Require(t, response.Code == 200, response.Body.String())
 	p := platformproducer.Policy{TargetScope: "global", InputSource: "business-static-intent", StaticIntentArtifactID: base.ID, StaticIntentDigest: base.ContentHash, RequireApplicationDomains: true}
 	s.appBaseDomain, s.customDomainBaseDomain, s.dnsBundleTTL = "changed.test", "changed-dns.test", 1
 	s.reservedAppHosts = map[string]struct{}{"alias.customer.test": {}}
@@ -54,9 +52,7 @@ func TestPinnedApplicationDomainsIgnoreAmbientConfiguration(t *testing.T) {
 	// Both public importer paths must expose the identical effective source.
 	preview := performJSONRequest(t, s, http.MethodGet, "/v1/admin/platform-config/import-env/preview?generation=effective-domain-import", admin, nil)
 	created := performJSONRequest(t, s, http.MethodPost, "/v1/admin/platform-config/import-env", admin, map[string]any{"generation": "effective-domain-import"})
-	if preview.Code != 200 || created.Code != 201 {
-		t.Fatal(preview.Body.String(), created.Body.String())
-	}
+	testkit.Require(t, !(preview.Code != 200 || created.Code != 201), preview.Body.String(), created.Body.String())
 	var result platformconfig.EnvironmentImportResult
 	mustDecodeJSON(t, preview, &result)
 	var out model.PlatformArtifactResponse

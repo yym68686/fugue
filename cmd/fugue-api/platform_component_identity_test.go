@@ -80,29 +80,15 @@ func TestPlatformConsumerHeartbeatAuditKeyringIsDedicatedRotatableAndRevocable(t
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "")
 	identityKeyring := platformComponentIdentityKeyringFromEnv()
 	previousAudit := platformConsumerHeartbeatAuditKeyringFromEnv()
-	testkit.Requiref(t, !(previousAudit.PrimaryKeyID != "heartbeat-audit:component-key-v1" ||
-		previousAudit.PrimaryKey == "" ||
-		previousAudit.PrimaryKey == identityKeyring.Keys[identityKeyring.ActiveKeyID] ||
-		previousAudit.PrimaryKey == "widely-distributed-bundle-key"), "heartbeat audit key must be dedicated and domain-separated: identity=%+v audit=%+v", identityKeyring, previousAudit)
-	event, err := platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{
-		ID:            "audit-heartbeat-1",
-		ActorType:     "platform_component",
-		ActorID:       "credential-1",
-		Action:        "platform_consumer.heartbeat_accepted",
-		TargetType:    "platform_consumer",
-		TargetID:      "edge-worker:edge-node-1",
-		ChainID:       "platform-consumer-heartbeat",
-		ChainSequence: 1,
-		CreatedAt:     now,
-	}, previousAudit)
+	testkit.Requiref(t, !(previousAudit.PrimaryKeyID != "heartbeat-audit:component-key-v1" || previousAudit.PrimaryKey == "" || previousAudit.PrimaryKey == identityKeyring.Keys[identityKeyring.ActiveKeyID] || previousAudit.PrimaryKey == "widely-distributed-bundle-key"), "heartbeat audit key must be dedicated and domain-separated: identity=%+v audit=%+v", identityKeyring, previousAudit)
+	event, err := platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{ID: "audit-heartbeat-1", ActorType: "platform_component", ActorID: "credential-1", Action: "platform_consumer.heartbeat_accepted", TargetType: "platform_consumer", TargetID: "edge-worker:edge-node-1", ChainID: "platform-consumer-heartbeat", ChainSequence: 1, CreatedAt: now}, previousAudit)
 	testkit.NoErrf(t, err, "sign heartbeat audit event: %v", err)
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "component-secret-v2")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "component-key-v2")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY", "component-secret-v1")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID", "component-key-v1")
 	rotatedAudit := platformConsumerHeartbeatAuditKeyringFromEnv()
-	testkit.Requiref(t, !(rotatedAudit.PrimaryKeyID != "heartbeat-audit:component-key-v2" ||
-		rotatedAudit.PreviousKeyID != "heartbeat-audit:component-key-v1"), "rotated heartbeat audit keyring has wrong key ids: %+v", rotatedAudit)
+	testkit.Requiref(t, !(rotatedAudit.PrimaryKeyID != "heartbeat-audit:component-key-v2" || rotatedAudit.PreviousKeyID != "heartbeat-audit:component-key-v1"), "rotated heartbeat audit keyring has wrong key ids: %+v", rotatedAudit)
 	testkit.NoErr(t, platformsafety.VerifyTamperEvidentAuditEvent(event, rotatedAudit), "rotation overlap must verify an audit event signed by the previous key")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "component-key-v1")
 	revokedAudit := platformConsumerHeartbeatAuditKeyringFromEnv()
@@ -123,11 +109,5 @@ func TestPlatformConsumerHeartbeatAuditKeyringDoesNotFallBackToBundleKey(t *test
 }
 
 func platformComponentIdentityConfigTestClaims() platformcontrol.PlatformComponentIdentityClaims {
-	return platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID:  "credential-api-test",
-		Component:     model.PlatformConsumerComponentEdgeWorker,
-		NodeID:        "edge-api-test",
-		ScopeKey:      "global",
-		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
-	}
+	return platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential-api-test", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-api-test", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy}}
 }

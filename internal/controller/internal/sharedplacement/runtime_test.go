@@ -25,11 +25,7 @@ func (s *placementStore) ListRuntimes(tenant string, admin bool) ([]model.Runtim
 	if tenant != "" || !admin || len(s.ensured) != 1 {
 		s.t.Fatalf("expected to list global runtimes after ensuring one location, got %q %t %v", tenant, admin, s.ensured)
 	}
-	return []model.Runtime{
-		{ID: "base", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive},
-		{ID: "location-us", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive, Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"}},
-		{ID: "location-de", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive, Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "de"}},
-	}, nil
+	return []model.Runtime{{ID: "base", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive}, {ID: "location-us", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive, Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"}}, {ID: "location-de", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive, Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "de"}}}, nil
 }
 
 func TestRuntimeForNodeEnsuresOnlyTheObservedLocationAndUsesMostSpecificSelector(t *testing.T) {

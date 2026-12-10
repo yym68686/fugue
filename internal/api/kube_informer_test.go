@@ -23,40 +23,13 @@ func TestBuildManagedAppKubeSnapshotFromCore(t *testing.T) {
 	deployments := []*appsv1.Deployment{
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: "app-a", Namespace: "fg-tenant-a", UID: types.UID("dep-uid-1"), ResourceVersion: "11", Generation: 3, Labels: map[string]string{"app.kubernetes.io/name": "app-a"}},
-			Spec: appsv1.DeploymentSpec{
-				Replicas: &replicas,
-				Template: corev1.PodTemplateSpec{
-					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "a"}, Annotations: map[string]string{"fugue.pro/release-key": "rel-1"}},
-					Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "registry.invalid/app:v1"}}},
-				},
-			},
-			Status: appsv1.DeploymentStatus{Replicas: 2, UpdatedReplicas: 2, ReadyReplicas: 2, AvailableReplicas: 2, ObservedGeneration: 3},
+			Spec:       appsv1.DeploymentSpec{Replicas: &replicas, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "a"}, Annotations: map[string]string{"fugue.pro/release-key": "rel-1"}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "registry.invalid/app:v1"}}}}},
+			Status:     appsv1.DeploymentStatus{Replicas: 2, UpdatedReplicas: 2, ReadyReplicas: 2, AvailableReplicas: 2, ObservedGeneration: 3},
 		},
 	}
-	services := []*corev1.Service{
-		{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:            "app-a",
-				Namespace:       "fg-tenant-a",
-				UID:             types.UID("svc-uid-1"),
-				ResourceVersion: "12",
-				OwnerReferences: []metav1.OwnerReference{{APIVersion: "fugue.pro/v1", Kind: "ManagedApp", Name: "app-a", UID: types.UID("ma-uid-1"), Controller: &controllerTrue}},
-			},
-			Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "a"}, ClusterIP: "10.43.0.10", InternalTrafficPolicy: &internalLocal, Ports: []corev1.ServicePort{{Port: 8080}}},
-		},
-	}
-	endpoints := []*corev1.Endpoints{
-		{ObjectMeta: metav1.ObjectMeta{Name: "app-a", Namespace: "fg-tenant-a"}, Subsets: []corev1.EndpointSubset{{Addresses: []corev1.EndpointAddress{{IP: "10.42.0.10"}, {IP: "10.42.0.11"}}, NotReadyAddresses: []corev1.EndpointAddress{{IP: "10.42.0.12"}}}}},
-	}
-	slices := []*discoveryv1.EndpointSlice{
-		{
-			ObjectMeta: metav1.ObjectMeta{Name: "app-a-abcde", Namespace: "fg-tenant-a", Labels: map[string]string{"kubernetes.io/service-name": "app-a"}},
-			Endpoints: []discoveryv1.Endpoint{
-				{Addresses: []string{"10.42.0.10"}, Conditions: discoveryv1.EndpointConditions{Ready: &readyTrue}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: "fg-tenant-a", Name: "app-a-1", UID: types.UID("pod-1")}},
-				{Addresses: []string{"10.42.0.12"}, Conditions: discoveryv1.EndpointConditions{Ready: &readyFalse}},
-			},
-		},
-	}
+	services := []*corev1.Service{{ObjectMeta: metav1.ObjectMeta{Name: "app-a", Namespace: "fg-tenant-a", UID: types.UID("svc-uid-1"), ResourceVersion: "12", OwnerReferences: []metav1.OwnerReference{{APIVersion: "fugue.pro/v1", Kind: "ManagedApp", Name: "app-a", UID: types.UID("ma-uid-1"), Controller: &controllerTrue}}}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "a"}, ClusterIP: "10.43.0.10", InternalTrafficPolicy: &internalLocal, Ports: []corev1.ServicePort{{Port: 8080}}}}}
+	endpoints := []*corev1.Endpoints{{ObjectMeta: metav1.ObjectMeta{Name: "app-a", Namespace: "fg-tenant-a"}, Subsets: []corev1.EndpointSubset{{Addresses: []corev1.EndpointAddress{{IP: "10.42.0.10"}, {IP: "10.42.0.11"}}, NotReadyAddresses: []corev1.EndpointAddress{{IP: "10.42.0.12"}}}}}}
+	slices := []*discoveryv1.EndpointSlice{{ObjectMeta: metav1.ObjectMeta{Name: "app-a-abcde", Namespace: "fg-tenant-a", Labels: map[string]string{"kubernetes.io/service-name": "app-a"}}, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"10.42.0.10"}, Conditions: discoveryv1.EndpointConditions{Ready: &readyTrue}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: "fg-tenant-a", Name: "app-a-1", UID: types.UID("pod-1")}}, {Addresses: []string{"10.42.0.12"}, Conditions: discoveryv1.EndpointConditions{Ready: &readyFalse}}}}}
 	snap := buildManagedAppKubeSnapshotFromCore(namespaces, deployments, services, endpoints, slices)
 	if _, ok := snap.namespaces["fg-tenant-a"]; !ok {
 		t.Fatal("expected namespace fg-tenant-a in snapshot")
@@ -78,20 +51,11 @@ func TestBuildClusterInventoryFromCore(t *testing.T) {
 		{
 			ObjectMeta: metav1.ObjectMeta{Name: "worker-1", CreationTimestamp: created, Labels: map[string]string{"fugue.io/location-country-code": "US"}},
 			Spec:       corev1.NodeSpec{Taints: []corev1.Taint{{Key: "fugue.io/tenant", Value: "true", Effect: corev1.TaintEffectNoSchedule}}},
-			Status: corev1.NodeStatus{
-				Addresses:   []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "10.0.0.2"}},
-				Conditions:  []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
-				Capacity:    corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi")},
-				Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("3800m"), corev1.ResourceMemory: resource.MustParse("7Gi")},
-			},
+			Status:     corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "10.0.0.2"}}, Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}, Capacity: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi")}, Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("3800m"), corev1.ResourceMemory: resource.MustParse("7Gi")}},
 		},
 	}
 	pods := []*corev1.Pod{
-		{
-			ObjectMeta: metav1.ObjectMeta{Name: "running-1", Namespace: "fg-a", UID: types.UID("p1"), Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/name": "web"}},
-			Spec:       corev1.PodSpec{NodeName: "worker-1", Containers: []corev1.Container{{Name: "web", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m")}}}}},
-			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
-		},
+		{ObjectMeta: metav1.ObjectMeta{Name: "running-1", Namespace: "fg-a", UID: types.UID("p1"), Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/name": "web"}}, Spec: corev1.PodSpec{NodeName: "worker-1", Containers: []corev1.Container{{Name: "web", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m")}}}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "done-1", Namespace: "fg-a", UID: types.UID("p2")}, Spec: corev1.PodSpec{NodeName: "worker-1"}, Status: corev1.PodStatus{Phase: corev1.PodSucceeded}},
 		{ObjectMeta: metav1.ObjectMeta{Name: "unscheduled-1", Namespace: "fg-a", UID: types.UID("p3")}, Status: corev1.PodStatus{Phase: corev1.PodPending}},
 	}
@@ -117,31 +81,13 @@ func TestUsesDefaultInClusterKubeClients(t *testing.T) {
 func TestConvertCorePodAndReplicaSetToReleaseEvidence(t *testing.T) {
 	controllerTrue := true
 	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-abc-123",
-			Namespace:       "fg-tenant-a",
-			UID:             types.UID("pod-uid-1"),
-			ResourceVersion: "42",
-			Labels:          map[string]string{"app": "web"},
-			Annotations:     map[string]string{"fugue.pro/release-key": "rk-1"},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-abc", UID: types.UID("rs-uid-1"), Controller: &controllerTrue}},
-		},
-		Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "registry.invalid/web:v1"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.42.0.9", PodIPs: []corev1.PodIP{{IP: "10.42.0.9"}}, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+		ObjectMeta: metav1.ObjectMeta{Name: "web-abc-123", Namespace: "fg-tenant-a", UID: types.UID("pod-uid-1"), ResourceVersion: "42", Labels: map[string]string{"app": "web"}, Annotations: map[string]string{"fugue.pro/release-key": "rk-1"}, OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-abc", UID: types.UID("rs-uid-1"), Controller: &controllerTrue}}},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "registry.invalid/web:v1"}}},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.42.0.9", PodIPs: []corev1.PodIP{{IP: "10.42.0.9"}}, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	}
 	evPod := convertCorePodToReleaseEvidence(pod)
 	testkit.Requiref(t, !(evPod.Metadata.UID != "pod-uid-1" || evPod.Metadata.Annotations.ReleaseKey != "rk-1" || evPod.Status.PodIP != "10.42.0.9" || len(evPod.Metadata.OwnerReferences) != 1 || evPod.Metadata.OwnerReferences[0].Name != "web-abc"), "unexpected release pod conversion: %+v", evPod)
-	rs := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-abc",
-			Namespace:       "fg-tenant-a",
-			UID:             types.UID("rs-uid-1"),
-			ResourceVersion: "43",
-			Labels:          map[string]string{"app": "web"},
-			Annotations:     map[string]string{"fugue.pro/release-key": "rk-1"},
-		},
-		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "web"}, Annotations: map[string]string{"fugue.pro/release-key": "rk-1"}}}},
-	}
+	rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "web-abc", Namespace: "fg-tenant-a", UID: types.UID("rs-uid-1"), ResourceVersion: "43", Labels: map[string]string{"app": "web"}, Annotations: map[string]string{"fugue.pro/release-key": "rk-1"}}, Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "web"}, Annotations: map[string]string{"fugue.pro/release-key": "rk-1"}}}}}
 	evRS := convertCoreReplicaSetToReleaseEvidence(rs)
 	testkit.Requiref(t, !(evRS.Metadata.UID != "rs-uid-1" || evRS.Spec.Template.Metadata.Annotations.ReleaseKey != "rk-1"), "unexpected release replicaset conversion: %+v", evRS)
 }
@@ -152,17 +98,7 @@ func TestConvertCorePodToKubePodInfoPreservesOOMTermination(t *testing.T) {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "app-oom-1", Namespace: "fg-tenant-a", UID: types.UID("pod-oom-uid"), CreationTimestamp: startedAt, Labels: map[string]string{"app.kubernetes.io/name": "app-oom"}},
 		Spec:       corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{Name: "app", Image: "registry.invalid/app:v1"}}},
-		Status: corev1.PodStatus{
-			Phase: corev1.PodRunning,
-			PodIP: "10.42.0.55",
-			ContainerStatuses: []corev1.ContainerStatus{{
-				Name:                 "app",
-				Ready:                true,
-				RestartCount:         2,
-				State:                corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
-				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137, StartedAt: startedAt, FinishedAt: finishedAt}},
-			}},
-		},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.42.0.55", ContainerStatuses: []corev1.ContainerStatus{{Name: "app", Ready: true, RestartCount: 2, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}, LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137, StartedAt: startedAt, FinishedAt: finishedAt}}}}},
 	}
 	info := convertCorePodToKubePodInfo(pod)
 	testkit.Requiref(t, !(info.Metadata.UID != "pod-oom-uid" || info.Spec.NodeName != "node-a" || len(info.Status.ContainerStatuses) != 1), "unexpected kubePodInfo conversion: %+v", info)
@@ -174,19 +110,8 @@ func TestConvertEndpointSliceToRuntimeEvidencePreservesServiceControllerOwner(t 
 	ctrl := true
 	ready := true
 	slice := &discoveryv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-svc-abcde",
-			Namespace:       "fg-tenant-demo",
-			UID:             types.UID("slice-uid-1"),
-			ResourceVersion: "42",
-			Labels:          map[string]string{"kubernetes.io/service-name": "web-svc"},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: "web-svc", UID: types.UID("svc-uid-1"), Controller: &ctrl}},
-		},
-		Endpoints: []discoveryv1.Endpoint{{
-			Addresses:  []string{"10.42.0.10"},
-			Conditions: discoveryv1.EndpointConditions{Ready: &ready},
-			TargetRef:  &corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Name: "web-0", Namespace: "fg-tenant-demo", UID: types.UID("pod-uid-1")},
-		}},
+		ObjectMeta: metav1.ObjectMeta{Name: "web-svc-abcde", Namespace: "fg-tenant-demo", UID: types.UID("slice-uid-1"), ResourceVersion: "42", Labels: map[string]string{"kubernetes.io/service-name": "web-svc"}, OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: "web-svc", UID: types.UID("svc-uid-1"), Controller: &ctrl}}},
+		Endpoints:  []discoveryv1.Endpoint{{Addresses: []string{"10.42.0.10"}, Conditions: discoveryv1.EndpointConditions{Ready: &ready}, TargetRef: &corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Name: "web-0", Namespace: "fg-tenant-demo", UID: types.UID("pod-uid-1")}}},
 	}
 	got := convertEndpointSliceToRuntimeEvidence(slice)
 	testkit.Requiref(t, len(got.Metadata.OwnerReferences) == 1, "expected 1 owner reference on converted EndpointSlice, got %+v", got.Metadata.OwnerReferences)

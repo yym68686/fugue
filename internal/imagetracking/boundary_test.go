@@ -62,9 +62,7 @@ func TestTrackingWriteCapabilityIsWiredOnlyAtComposition(t *testing.T) {
 						t.Errorf("%s: acquire image tracking write capability only in its composition adapter", set.Position(n.Pos()))
 					}
 				case *ast.SelectorExpr:
-					if n.Sel.Name == "AppImageTrackings" || n.Sel.Name == "AppImageTrackingChecks" {
-						t.Errorf("%s: use the image tracking repository, not raw serialized rows", set.Position(n.Pos()))
-					}
+					testkit.Checkf(t, !(n.Sel.Name == "AppImageTrackings" || n.Sel.Name == "AppImageTrackingChecks"), "%s: use the image tracking repository, not raw serialized rows", set.Position(n.Pos()))
 				}
 				return true
 			})

@@ -14,14 +14,7 @@ func TestLegacyDistributedImageManifestForRefsMatchesTaggedDigestReference(t *te
 	t.Parallel()
 	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	ref := "registry.push.example/fugue-apps/demo:build-a@" + digest
-	manifest := model.ImageCacheManifest{
-		Repo:            "fugue-apps/demo",
-		Target:          "build-a",
-		Digest:          digest,
-		ReferencedBlobs: []string{"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
-		TotalBlobBytes:  100,
-		Present:         true,
-	}
+	manifest := model.ImageCacheManifest{Repo: "fugue-apps/demo", Target: "build-a", Digest: digest, ReferencedBlobs: []string{"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, TotalBlobBytes: 100, Present: true}
 	group, ok := legacyDistributedImageManifestForRefs([]string{ref}, []model.ImageCacheManifest{manifest})
 	testkit.Requiref(t, !(!ok || group.repo != manifest.Repo || group.digest != digest || len(group.manifests) != 1), "expected tagged digest ref to select its physical manifest, got group=%#v ok=%t", group, ok)
 }
@@ -36,24 +29,7 @@ func TestReconcileLegacyDistributedImageMetadataBackfillsCurrentPhysicalImage(t 
 	runtimeRef := "registry.pull.example/fugue-apps/demo@" + digest
 	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "legacy-app", "", model.AppSpec{Image: runtimeRef, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo@" + digest, ResolvedImageRef: managedRef}))(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
-		NodeID:          "machine-1",
-		RuntimeID:       "runtime_managed_shared",
-		ClusterNodeName: "worker-1",
-		CacheEndpoint:   "http://worker-1:5000",
-		ObservedAt:      now,
-		Status:          "reported",
-	}, []model.ImageCacheManifest{{
-		Repo:              "fugue-apps/demo",
-		Target:            digest,
-		Digest:            digest,
-		MediaType:         "application/vnd.oci.image.manifest.v1+json",
-		ManifestSizeBytes: 100,
-		TotalBlobBytes:    500,
-		ReferencedBlobs:   []string{"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
-		LastSeenAt:        now,
-		Present:           true,
-	}})), "upsert cache inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "machine-1", RuntimeID: "runtime_managed_shared", ClusterNodeName: "worker-1", CacheEndpoint: "http://worker-1:5000", ObservedAt: now, Status: "reported"}, []model.ImageCacheManifest{{Repo: "fugue-apps/demo", Target: digest, Digest: digest, MediaType: "application/vnd.oci.image.manifest.v1+json", ManifestSizeBytes: 100, TotalBlobBytes: 500, ReferencedBlobs: []string{"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, LastSeenAt: now, Present: true}})), "upsert cache inventory")
 	svc := &Service{
 		Store:            stateStore,
 		Config:           config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 1, ImageStoreTargetReplicas: 2, ImageCacheInventoryTTL: 2 * time.Hour},
@@ -87,52 +63,13 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 	managedRef := "registry.push.example/fugue-apps/repair:git-current"
 	runtimeRef := "registry.pull.example/fugue-apps/repair:git-current"
 	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "repair-app", "", model.AppSpec{Image: runtimeRef, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/repair:git-current", ResolvedImageRef: managedRef}))(t)
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:                 tenant.ID,
-		AppID:                    app.ID,
-		ImageRef:                 "registry.push.example/fugue-apps/repair:historical-alias",
-		CanonicalDigest:          digest,
-		SourceOperationID:        "op_original",
-		LifecycleState:           model.ImageLifecycleLost,
-		RequiredReplicaCount:     2,
-		MinAvailableReplicaCount: 1,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: app.ID, ImageRef: "registry.push.example/fugue-apps/repair:historical-alias", CanonicalDigest: digest, SourceOperationID: "op_original", LifecycleState: model.ImageLifecycleLost, RequiredReplicaCount: 2, MinAvailableReplicaCount: 1}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageAlias(model.ImageAlias{ImageID: image.ID, TenantID: tenant.ID, AliasRef: managedRef, Digest: digest})), "create current image alias")
 	staleAt := time.Now().UTC().Add(-3 * time.Hour)
 	expiredAt := staleAt.Add(time.Hour)
-	staleReplica := testkit.Must(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		Digest:          digest,
-		NodeID:          "machine-1",
-		RuntimeID:       "runtime_managed_shared",
-		ClusterNodeName: "worker-1",
-		CacheEndpoint:   "http://worker-1:5000",
-		Status:          model.ImageReplicaStatusStale,
-		LastVerifiedAt:  &staleAt,
-		LeaseExpiresAt:  &expiredAt,
-		LastError:       "verification expired",
-	}))(t)
+	staleReplica := testkit.Must(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: tenant.ID, AppID: app.ID, Digest: digest, NodeID: "machine-1", RuntimeID: "runtime_managed_shared", ClusterNodeName: "worker-1", CacheEndpoint: "http://worker-1:5000", Status: model.ImageReplicaStatusStale, LastVerifiedAt: &staleAt, LeaseExpiresAt: &expiredAt, LastError: "verification expired"}))(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
-		NodeID:          "machine-1",
-		RuntimeID:       "runtime_managed_shared",
-		ClusterNodeName: "worker-1",
-		CacheEndpoint:   "http://worker-1:5000",
-		ObservedAt:      now,
-		Status:          "reported",
-	}, []model.ImageCacheManifest{{
-		ImageRef:        managedRef,
-		Repo:            "fugue-apps/repair",
-		Target:          "git-current",
-		Digest:          digest,
-		MediaType:       "application/vnd.oci.image.manifest.v1+json",
-		TotalBlobBytes:  700,
-		ReferencedBlobs: []string{"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
-		LastSeenAt:      now,
-		Present:         true,
-	}})), "upsert fresh cache inventory")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "machine-1", RuntimeID: "runtime_managed_shared", ClusterNodeName: "worker-1", CacheEndpoint: "http://worker-1:5000", ObservedAt: now, Status: "reported"}, []model.ImageCacheManifest{{ImageRef: managedRef, Repo: "fugue-apps/repair", Target: "git-current", Digest: digest, MediaType: "application/vnd.oci.image.manifest.v1+json", TotalBlobBytes: 700, ReferencedBlobs: []string{"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}, LastSeenAt: now, Present: true}})), "upsert fresh cache inventory")
 	svc := &Service{
 		Store:            stateStore,
 		Config:           config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 1, ImageStoreTargetReplicas: 1, ImageCacheInventoryTTL: 2 * time.Hour},
@@ -156,8 +93,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 	pins := testkit.Must(stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, TenantID: tenant.ID, AppID: app.ID, Reason: model.ImagePinReasonCurrentDeploy}))(t)
 	testkit.Requiref(t, !(len(pins) != 1 || pins[0].MinReplicas != 1), "repair must restore the current-deploy pin: %+v", pins)
 	locations := testkit.Must(stateStore.ListImageLocations(model.ImageLocationFilter{TenantID: tenant.ID, ImageRef: images[0].ImageRef, Digest: digest, Status: model.ImageLocationStatusPresent}))(t)
-	testkit.Requiref(t, !(len(locations) != 1 || locations[0].ClusterNodeName != "worker-1" ||
-		locations[0].LastSeenAt == nil || !locations[0].LastSeenAt.Equal(now)), "repair must materialize fresh digest-bound location evidence: %+v", locations)
+	testkit.Requiref(t, !(len(locations) != 1 || locations[0].ClusterNodeName != "worker-1" || locations[0].LastSeenAt == nil || !locations[0].LastSeenAt.Equal(now)), "repair must materialize fresh digest-bound location evidence: %+v", locations)
 }
 
 func TestLegacyDistributedImageManifestForRefsRejectsDigestOnlyEvidence(t *testing.T) {

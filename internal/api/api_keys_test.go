@@ -79,9 +79,7 @@ func TestDisableAndEnableAPIKeyTogglesAuthentication(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &enableResponse)
 	testkit.Requiref(t, enableResponse.APIKey.Status == model.APIKeyStatusActive, "expected active status after enable, got %q", enableResponse.APIKey.Status)
-	if enableResponse.APIKey.DisabledAt != nil {
-		t.Fatalf("expected disabled_at to be cleared, got %v", enableResponse.APIKey.DisabledAt)
-	}
+	testkit.Requiref(t, enableResponse.APIKey.DisabledAt == nil, "expected disabled_at to be cleared, got %v", enableResponse.APIKey.DisabledAt)
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", targetSecret, nil, http.StatusOK)
 }
 

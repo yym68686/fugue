@@ -29,15 +29,11 @@ func TestDeclaredCellPreparationIgnoresLegacyInventoryAndRequiresEveryMember(t *
 	now := time.Now().UTC()
 	req := platformConfigCompileRequest{Intent: intent, Policy: platformconfig.PolicySnapshot{AuthorityCellID: "cell-a", ConsumerTopologyDigest: digest, Scope: intent.Scope, Generation: "cell-policy", TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "complete", EdgeGroupIDs: []string{"cell-a"}}}}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, DNSConsumers: []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "cell-a", ObservedAt: now, A: []string{"8.8.8.8"}}}}}
 	r := performJSONRequest(t, s, "POST", "/v1/admin/platform-config/compile", admin, req)
-	if r.Code != 201 {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	testkit.Require(t, r.Code == 201, r.Code, r.Body.String())
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, r, &compiled)
 	r = performJSONRequest(t, s, "POST", "/v1/admin/artifacts/"+compiled.ReleaseArtifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=complete", Reason: "isolated cell fixture"})
-	if r.Code != 200 {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	testkit.Require(t, r.Code == 200, r.Code, r.Body.String())
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, r, &released)
 	sets, err := s.preparePlatformReleaseSetConsumers(context.Background(), model.Principal{}, compiled.ReleaseArtifact, released.Release)
@@ -65,9 +61,7 @@ func TestDeclaredCellPreparationIgnoresLegacyInventoryAndRequiresEveryMember(t *
 	newDNS, _ := state.ListDNSNodes("")
 	testkit.Require(t, !(!reflect.DeepEqual(oldEdges, newEdges) || !reflect.DeepEqual(oldDNS, newDNS)), "preparation rewrote retained inventory")
 	response := performJSONRequest(t, s, "GET", "/v1/admin/platform-state/convergence?release_set_id="+compiled.ReleaseArtifact.ID, admin, nil)
-	if response.Code != 200 {
-		t.Fatal(response.Code, response.Body.String())
-	}
+	testkit.Require(t, response.Code == 200, response.Code, response.Body.String())
 	var statuses struct {
 		Convergence []model.PlatformConsumerConvergenceStatus `json:"convergence"`
 	}
@@ -77,9 +71,7 @@ func TestDeclaredCellPreparationIgnoresLegacyInventoryAndRequiresEveryMember(t *
 		testkit.Require(t, !(status.Pass || status.RequiredExpected == 0), "legacy projection removed required cell members", status)
 	}
 	full := performJSONRequest(t, s, "POST", "/v1/admin/artifacts/"+compiled.ReleaseArtifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full", Reason: "missing consumers must reject"})
-	if full.Code != 409 {
-		t.Fatal("unobserved cell published", full.Code, full.Body.String())
-	}
+	testkit.Require(t, full.Code == 409, "unobserved cell published", full.Code, full.Body.String())
 	// An apparently new immutable revision cannot omit a required silent Edge.
 	bad := sets[0]
 	bad.Consumers = append([]model.PlatformExpectedConsumer(nil), bad.Consumers...)

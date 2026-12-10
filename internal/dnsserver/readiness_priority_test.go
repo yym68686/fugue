@@ -120,9 +120,7 @@ func TestDNSSoleChoiceServesConstrainedRecordsWithoutStarvingAlternatives(t *tes
 	}
 	balanceDNSCoverageQueue(indices, map[int]int{0: 1, 1: 2}, plan, sole, nil)
 	want := []int{0, 1, 40, 41, 42, 2, 43, 44, 45, 3}
-	if !reflect.DeepEqual(indices[:len(want)], want) {
-		t.Fatal("critical or non-critical work starved", indices[:len(want)])
-	}
+	testkit.Require(t, reflect.DeepEqual(indices[:len(want)], want), "critical or non-critical work starved", indices[:len(want)])
 	alternate := map[string]bool{}
 	for i := 20; i < 40; i++ {
 		alternate[dnsroutesource.ProbeKey(plan.Probes[i])] = true
@@ -132,9 +130,7 @@ func TestDNSSoleChoiceServesConstrainedRecordsWithoutStarvingAlternatives(t *tes
 	}
 	balanceDNSCoverageQueue(indices, map[int]int{0: 1, 1: 2}, plan, sole, alternate)
 	want = []int{0, 1, 40, 41, 42, 20, 43, 44, 45, 21, 46, 47, 48, 22, 49, 50, 51, 2}
-	if !reflect.DeepEqual(indices[:len(want)], want) {
-		t.Fatal("complementary work displaced singleton, reserved prefix or background", indices[:len(want)])
-	}
+	testkit.Require(t, reflect.DeepEqual(indices[:len(want)], want), "complementary work displaced singleton, reserved prefix or background", indices[:len(want)])
 	seen := map[int]bool{}
 	for _, i := range indices {
 		testkit.Require(t, !(i < 0 || i >= 80 || seen[i]), "lost exact plan membership", i)
@@ -167,8 +163,7 @@ func TestDNSProbePreferencesFollowLocalDeclaredCandidates(t *testing.T) {
 			priority := dnsProbePriorities(payload, view.NodeID, nil)
 			for _, probe := range plan.Probes {
 				key := dnsroutesource.ProbeKey(probe)
-				testkit.Require(t, !(priority.preferred[key] != wantPreferred[probe.EdgeID] || priority.candidates[key] != wantCandidates[probe.EdgeID] ||
-					priority.availability[key] != (kind == "availability" && wantCandidates[probe.EdgeID])), "priority differs from local declared DNS policy", probe, priority)
+				testkit.Require(t, !(priority.preferred[key] != wantPreferred[probe.EdgeID] || priority.candidates[key] != wantCandidates[probe.EdgeID] || priority.availability[key] != (kind == "availability" && wantCandidates[probe.EdgeID])), "priority differs from local declared DNS policy", probe, priority)
 			}
 			if other := dnsProbePriorities(payload, "absent-node", nil); len(other.preferred)+len(other.candidates)+len(other.availability) != 0 || !reflect.DeepEqual(before, mustDNSJSON(t, payload)) {
 				t.Fatal("priority changed signed inputs or crossed DNS identity")
@@ -184,11 +179,7 @@ func TestDNSReadinessProbesRankedFallbackDuringPartialSweep(t *testing.T) {
 	record.AnswerPolicy.PolicyKind = model.DNSAnswerPolicyKindPhysicalQuality
 	record.AnswerPolicy.PhysicalOrder = nil
 	digest := "sha256:" + strings.Repeat("a", 64)
-	record.AnswerPolicy.PhysicalSelection = &model.DNSPhysicalSelection{
-		Version: model.DNSPhysicalSelectionVersion, Scope: "global", PrimaryEdgeID: "edge-a",
-		OrderedEdgeIDs: []string{"edge-a", "edge-b"}, CapturedAt: time.Now().UTC(),
-		DNSReceiptID: "receipt", EvidenceDigest: digest, LoadedDigest: digest, PolicyDigest: digest,
-	}
+	record.AnswerPolicy.PhysicalSelection = &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion, Scope: "global", PrimaryEdgeID: "edge-a", OrderedEdgeIDs: []string{"edge-a", "edge-b"}, CapturedAt: time.Now().UTC(), DNSReceiptID: "receipt", EvidenceDigest: digest, LoadedDigest: digest, PolicyDigest: digest}
 	plan.Records[0].MinimumHealthyEdges = 1
 	background := platformconfig.DNSReadinessProbe{ID: "background", EdgeID: "edge-b", EdgeGroupID: "edge-group-b", Address: "9.9.9.9", Hostname: "other.example.test", Path: "/", RouteDigest: digest}
 	plan.Probes = append([]platformconfig.DNSReadinessProbe{background}, plan.Probes...)
@@ -343,10 +334,7 @@ func TestDNSReadinessReservesPriorityForAvailabilityAndRankedCandidates(t *testi
 		add("availability", i)
 	}
 	scheduler := (&dnsReadinessScheduler{}).prioritize(priority)
-	for _, want := range [][]string{
-		{"availability-0", "availability-1", "availability-2", "availability-3", "ranked-0", "ranked-1", "ranked-2", "ranked-3", "background-0"},
-		{"availability-4", "availability-5", "availability-0", "availability-1", "ranked-4", "ranked-5", "ranked-6", "ranked-7", "background-0"},
-	} {
+	for _, want := range [][]string{{"availability-0", "availability-1", "availability-2", "availability-3", "ranked-0", "ranked-1", "ranked-2", "ranked-3", "background-0"}, {"availability-4", "availability-5", "availability-0", "availability-1", "ranked-4", "ranked-5", "ranked-6", "ranked-7", "background-0"}} {
 		ctx, cancel := context.WithCancel(context.Background())
 		var observed []string
 		scheduler.collect(ctx, &plan, &policy, func(_ context.Context, host, _, _, _ string, _ time.Duration) (routeprobe.Proof, error) {
@@ -418,10 +406,7 @@ func TestDNSReadinessPublicationBlockerIsBoundedAndAssignmentScoped(t *testing.T
 	add("blocked-fallback", "blocked", "/alternate", true, false, false)
 	add("blocked-primary", "blocked", "/primary", true, false, true)
 	add("blocked-extra", "blocked", "/extra", true, false, false)
-	plan.Records = []platformconfig.DNSReadinessRecord{{
-		Hostname: "alias.example.test", RequireDualStack: true,
-		Targets: []platformconfig.DNSReadinessTarget{{Family: "A", ProbeIDs: []string{"blocked-primary", "blocked-extra"}}, {Family: "AAAA", ProbeIDs: []string{"blocked-fallback"}}},
-	}}
+	plan.Records = []platformconfig.DNSReadinessRecord{{Hostname: "alias.example.test", RequireDualStack: true, Targets: []platformconfig.DNSReadinessTarget{{Family: "A", ProbeIDs: []string{"blocked-primary", "blocked-extra"}}, {Family: "AAAA", ProbeIDs: []string{"blocked-fallback"}}}}}
 	for _, scenario := range []string{"exact", "changed-fence", "expired", "cleared"} {
 		t.Run(scenario, func(t *testing.T) {
 			a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", ArtifactID: "dns", ReleaseChannel: "gray", FencingToken: 3}
@@ -476,15 +461,8 @@ func TestDNSReadinessPublicationBlockerIsBoundedAndAssignmentScoped(t *testing.T
 func TestDNSReadinessAliasBlockerPrioritizesOnlyItsDeclaredTargets(t *testing.T) {
 	now := time.Now().UTC()
 	plan := &platformconfig.DNSReadinessPlan{
-		Probes: []platformconfig.DNSReadinessProbe{
-			{ID: "v4", Hostname: "route.example.test", Address: "192.0.2.1", Path: "/api"},
-			{ID: "v6", Hostname: "route.example.test", Address: "2001:db8::1", Path: "/api"},
-			{ID: "other", Hostname: "route.example.test", Address: "192.0.2.1", Path: "/other"},
-		},
-		Records: []platformconfig.DNSReadinessRecord{{
-			Hostname: "alias.example.test", RequireDualStack: true,
-			Targets: []platformconfig.DNSReadinessTarget{{Family: "A", Address: "192.0.2.1", ProbeIDs: []string{"v4"}}, {Family: "AAAA", Address: "2001:db8::1", ProbeIDs: []string{"v6"}}},
-		}},
+		Probes:  []platformconfig.DNSReadinessProbe{{ID: "v4", Hostname: "route.example.test", Address: "192.0.2.1", Path: "/api"}, {ID: "v6", Hostname: "route.example.test", Address: "2001:db8::1", Path: "/api"}, {ID: "other", Hostname: "route.example.test", Address: "192.0.2.1", Path: "/other"}},
+		Records: []platformconfig.DNSReadinessRecord{{Hostname: "alias.example.test", RequireDualStack: true, Targets: []platformconfig.DNSReadinessTarget{{Family: "A", Address: "192.0.2.1", ProbeIDs: []string{"v4"}}, {Family: "AAAA", Address: "2001:db8::1", ProbeIDs: []string{"v6"}}}}},
 	}
 	a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", ArtifactID: "dns", FencingToken: 4}
 	s := (&dnsReadinessScheduler{}).bind(a, nil)
@@ -499,11 +477,7 @@ func TestDNSReadinessAliasBlockerPrioritizesOnlyItsDeclaredTargets(t *testing.T)
 }
 
 func TestDNSProbePreferencesStartNewAssignmentsWithoutStarvingOtherWork(t *testing.T) {
-	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{
-		{ID: "first", Hostname: "first.example.test", Address: "192.0.2.1", Path: "/"},
-		{ID: "second", Hostname: "second.example.test", Address: "192.0.2.1", Path: "/"},
-		{ID: "primary", Hostname: "primary.example.test", Address: "192.0.2.1", Path: "/"},
-	}}
+	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{{ID: "first", Hostname: "first.example.test", Address: "192.0.2.1", Path: "/"}, {ID: "second", Hostname: "second.example.test", Address: "192.0.2.1", Path: "/"}, {ID: "primary", Hostname: "primary.example.test", Address: "192.0.2.1", Path: "/"}}}
 	policy := &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, MaxConcurrency: 1}
 	preferences := map[string]bool{dnsroutesource.ProbeKey(plan.Probes[2]): true}
 	assignment := model.PlatformConsumerAssignment{FencingToken: 1}

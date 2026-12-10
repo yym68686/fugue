@@ -18,35 +18,8 @@ import (
 func TestAdminPlatformControlCommands(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC)
-	invariant := model.InvariantDefinition{
-		ID:                      "test.invariant",
-		Category:                "test",
-		Scope:                   model.GatePolicyScopeCluster,
-		Owner:                   "platform",
-		Description:             "test invariant",
-		Severity:                model.RobustnessSeverityBlockPublish,
-		DefaultMode:             model.GatePolicyModeShadow,
-		HardGate:                true,
-		EvidenceSources:         []string{"test-probe"},
-		EvidenceFreshnessPolicy: model.InvariantEvidencePolicy{MaxAge: "1m", MinimumSources: 1},
-		UnknownBehavior:         model.InvariantEvidenceBehaviorHold,
-		StaleBehavior:           model.InvariantEvidenceBehaviorHold,
-		RunbookRef:              "docs/runbooks/invariant-registry.md",
-	}
-	contract := model.AutomaticActionContract{
-		ID:                "test.action",
-		ActionType:        "test_action",
-		Scope:             model.GatePolicyScopeCluster,
-		TriggerInvariant:  invariant.ID,
-		EvidenceSource:    "test-probe",
-		GatePolicyID:      "test.gate",
-		TTL:               "1m",
-		RecoveryCondition: "probe passes",
-		RollbackAction:    "restore",
-		EnableEnv:         "FUGUE_TEST_ACTION_ENABLED",
-		KillSwitchEnv:     "FUGUE_TEST_ACTION_KILL_SWITCH",
-		RunbookRef:        "docs/runbooks/action-safety-evaluator.md",
-	}
+	invariant := model.InvariantDefinition{ID: "test.invariant", Category: "test", Scope: model.GatePolicyScopeCluster, Owner: "platform", Description: "test invariant", Severity: model.RobustnessSeverityBlockPublish, DefaultMode: model.GatePolicyModeShadow, HardGate: true, EvidenceSources: []string{"test-probe"}, EvidenceFreshnessPolicy: model.InvariantEvidencePolicy{MaxAge: "1m", MinimumSources: 1}, UnknownBehavior: model.InvariantEvidenceBehaviorHold, StaleBehavior: model.InvariantEvidenceBehaviorHold, RunbookRef: "docs/runbooks/invariant-registry.md"}
+	contract := model.AutomaticActionContract{ID: "test.action", ActionType: "test_action", Scope: model.GatePolicyScopeCluster, TriggerInvariant: invariant.ID, EvidenceSource: "test-probe", GatePolicyID: "test.gate", TTL: "1m", RecoveryCondition: "probe passes", RollbackAction: "restore", EnableEnv: "FUGUE_TEST_ACTION_ENABLED", KillSwitchEnv: "FUGUE_TEST_ACTION_KILL_SWITCH", RunbookRef: "docs/runbooks/action-safety-evaluator.md"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer token", "unexpected auth header")
 		w.Header().Set("Content-Type", "application/json")
@@ -77,17 +50,7 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 			var request model.ActionSafetyRequest
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 			testkit.Requiref(t, request.ContractID == contract.ID, "unexpected action safety request: %+v", request)
-			_ = json.NewEncoder(w).Encode(model.ActionSafetyDecisionResponse{
-				Decision: model.ActionSafetyDecision{
-					Pass:          true,
-					WouldAction:   true,
-					EffectiveMode: model.GatePolicyModeShadow,
-					ContractID:    contract.ID,
-					Subject:       request.Subject,
-					BlastRadius:   model.BlastRadiusEvaluation{Pass: true, Scope: request.Scope},
-					GeneratedAt:   now,
-				},
-			})
+			_ = json.NewEncoder(w).Encode(model.ActionSafetyDecisionResponse{Decision: model.ActionSafetyDecision{Pass: true, WouldAction: true, EffectiveMode: model.GatePolicyModeShadow, ContractID: contract.ID, Subject: request.Subject, BlastRadius: model.BlastRadiusEvaluation{Pass: true, Scope: request.Scope}, GeneratedAt: now}})
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
 		}

@@ -52,14 +52,7 @@ func TestAdminCompilerInputUnavailableProofHasErrorOnlyResponse(t *testing.T) {
 }
 
 func TestGeneratedArtifactsAreUpToDate(t *testing.T) {
-	cmd := exec.Command(
-		"go", "run", "../../cmd/fugue-openapi-gen",
-		"-spec", "../../openapi/openapi.yaml",
-		"-routes-out", "../api/routes_gen.go",
-		"-spec-out", "./spec_gen.go",
-		"-cli-client-out", "../cli/client_openapi_gen.go",
-		"-check",
-	)
+	cmd := exec.Command("go", "run", "../../cmd/fugue-openapi-gen", "-spec", "../../openapi/openapi.yaml", "-routes-out", "../api/routes_gen.go", "-spec-out", "./spec_gen.go", "-cli-client-out", "../cli/client_openapi_gen.go", "-check")
 	output, err := cmd.CombinedOutput()
 	testkit.NoErrf(t, err, "generated OpenAPI artifacts are stale: %v\n%s", err, output)
 }
@@ -104,11 +97,7 @@ func TestStreamingOperationsDeclareEveryHandlerParameter(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromData(YAML())
 	testkit.NoErrf(t, err, "load embedded OpenAPI YAML: %v", err)
-	tests := map[string][]string{
-		"/v1/apps/{id}/build-logs/stream":             {"path:id", "query:operation_id", "query:tail_lines", "query:follow", "query:cursor", "header:Last-Event-ID"},
-		"/v1/apps/{id}/runtime-logs/stream":           {"path:id", "query:component", "query:pod", "query:tail_lines", "query:previous", "query:follow", "query:cursor", "header:Last-Event-ID"},
-		"/v1/apps/{id}/observability/requests/stream": {"path:id", "query:since", "query:until", "query:limit", "query:trace_id", "query:request_id", "query:status_class", "query:status_code", "query:slow", "query:errors", "query:follow", "header:Last-Event-ID"},
-	}
+	tests := map[string][]string{"/v1/apps/{id}/build-logs/stream": {"path:id", "query:operation_id", "query:tail_lines", "query:follow", "query:cursor", "header:Last-Event-ID"}, "/v1/apps/{id}/runtime-logs/stream": {"path:id", "query:component", "query:pod", "query:tail_lines", "query:previous", "query:follow", "query:cursor", "header:Last-Event-ID"}, "/v1/apps/{id}/observability/requests/stream": {"path:id", "query:since", "query:until", "query:limit", "query:trace_id", "query:request_id", "query:status_class", "query:status_code", "query:slow", "query:errors", "query:follow", "header:Last-Event-ID"}}
 	for path, expected := range tests {
 		pathItem := doc.Paths.Find(path)
 		testkit.Requiref(t, !(pathItem == nil || pathItem.Get == nil), "missing GET operation for %s", path)
@@ -163,32 +152,21 @@ func TestAutomationPolicyContracts(t *testing.T) {
 		t.Fatal("automation list must require BearerAuth")
 	}
 	listResponse := list.Get.Responses.Value("200")
-	testkit.Require(t, !(listResponse == nil || listResponse.Value == nil ||
-		listResponse.Value.Content.Get("application/json") == nil ||
-		listResponse.Value.Content.Get("application/json").Schema == nil ||
-		listResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationPolicyListResponse"), "automation list must return AutomationPolicyListResponse")
+	testkit.Require(t, !(listResponse == nil || listResponse.Value == nil || listResponse.Value.Content.Get("application/json") == nil || listResponse.Value.Content.Get("application/json").Schema == nil || listResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationPolicyListResponse"), "automation list must return AutomationPolicyListResponse")
 	show := doc.Paths.Find("/v1/admin/automations/{policy_id}")
 	testkit.Require(t, !(show == nil || show.Get == nil), "missing GET /v1/admin/automations/{policy_id} operation")
-	testkit.Requiref(t, !(show.Get.OperationID != "getAutomationPolicy" ||
-		show.Get.Extensions["x-fugue-handler"] != "handleGetAutomationPolicy"), "unexpected automation show operation: id=%q handler=%v", show.Get.OperationID, show.Get.Extensions["x-fugue-handler"])
+	testkit.Requiref(t, !(show.Get.OperationID != "getAutomationPolicy" || show.Get.Extensions["x-fugue-handler"] != "handleGetAutomationPolicy"), "unexpected automation show operation: id=%q handler=%v", show.Get.OperationID, show.Get.Extensions["x-fugue-handler"])
 	policyID := show.Get.Parameters.GetByInAndName("path", "policy_id")
 	testkit.Require(t, !(policyID == nil || !policyID.Required), "automation policy_id path parameter must be required")
 	showResponse := show.Get.Responses.Value("200")
-	testkit.Require(t, !(showResponse == nil || showResponse.Value == nil ||
-		showResponse.Value.Content.Get("application/json") == nil ||
-		showResponse.Value.Content.Get("application/json").Schema == nil ||
-		showResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationPolicyResponse"), "automation show must return AutomationPolicyResponse")
+	testkit.Require(t, !(showResponse == nil || showResponse.Value == nil || showResponse.Value.Content.Get("application/json") == nil || showResponse.Value.Content.Get("application/json").Schema == nil || showResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationPolicyResponse"), "automation show must return AutomationPolicyResponse")
 	userList := doc.Paths.Find("/v1/automations")
 	testkit.Require(t, !(userList == nil || userList.Get == nil || userList.Post == nil), "missing tenant automation list/create operations")
-	testkit.Requiref(t, !(userList.Get.OperationID != "listUserAutomationPolicies" ||
-		userList.Post.OperationID != "createUserAutomationPolicy"), "unexpected tenant automation operations: get=%q post=%q", userList.Get.OperationID, userList.Post.OperationID)
-	testkit.Require(t, !(userList.Post.RequestBody == nil || userList.Post.RequestBody.Value == nil ||
-		userList.Post.RequestBody.Value.Required != true ||
-		userList.Post.RequestBody.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/CreateAutomationPolicyRequest"), "automation create must require CreateAutomationPolicyRequest")
+	testkit.Requiref(t, !(userList.Get.OperationID != "listUserAutomationPolicies" || userList.Post.OperationID != "createUserAutomationPolicy"), "unexpected tenant automation operations: get=%q post=%q", userList.Get.OperationID, userList.Post.OperationID)
+	testkit.Require(t, !(userList.Post.RequestBody == nil || userList.Post.RequestBody.Value == nil || userList.Post.RequestBody.Value.Required != true || userList.Post.RequestBody.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/CreateAutomationPolicyRequest"), "automation create must require CreateAutomationPolicyRequest")
 	userItem := doc.Paths.Find("/v1/automations/{policy_id}")
 	testkit.Require(t, !(userItem == nil || userItem.Get == nil || userItem.Put == nil || userItem.Delete == nil), "missing tenant automation lifecycle operations")
-	testkit.Requiref(t, !(userItem.Put.OperationID != "updateUserAutomationPolicy" ||
-		userItem.Delete.OperationID != "deleteUserAutomationPolicy"), "unexpected tenant automation lifecycle operation IDs: put=%q delete=%q", userItem.Put.OperationID, userItem.Delete.OperationID)
+	testkit.Requiref(t, !(userItem.Put.OperationID != "updateUserAutomationPolicy" || userItem.Delete.OperationID != "deleteUserAutomationPolicy"), "unexpected tenant automation lifecycle operation IDs: put=%q delete=%q", userItem.Put.OperationID, userItem.Delete.OperationID)
 	expectedGeneration := userItem.Delete.Parameters.GetByInAndName("query", "expected_generation")
 	testkit.Require(t, !(expectedGeneration == nil || !expectedGeneration.Required), "automation delete must require expected_generation")
 	if _, ok := doc.Components.Schemas["AutomationRequestMetricSelector"]; !ok {
@@ -196,36 +174,24 @@ func TestAutomationPolicyContracts(t *testing.T) {
 	}
 	replay := doc.Paths.Find("/v1/admin/automation-evaluations")
 	testkit.Require(t, !(replay == nil || replay.Post == nil), "missing POST /v1/admin/automation-evaluations operation")
-	testkit.Requiref(t, !(replay.Post.OperationID != "evaluateAutomationPolicyReplay" ||
-		replay.Post.Extensions["x-fugue-handler"] != "handleEvaluateAutomationPolicyReplay"), "unexpected automation replay operation: id=%q handler=%v", replay.Post.OperationID, replay.Post.Extensions["x-fugue-handler"])
-	testkit.Require(t, !(replay.Post.RequestBody == nil || replay.Post.RequestBody.Value == nil ||
-		!replay.Post.RequestBody.Value.Required ||
-		replay.Post.RequestBody.Value.Content.Get("application/json") == nil ||
-		replay.Post.RequestBody.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/EvaluateAutomationPolicyRequest"), "automation replay must require EvaluateAutomationPolicyRequest")
+	testkit.Requiref(t, !(replay.Post.OperationID != "evaluateAutomationPolicyReplay" || replay.Post.Extensions["x-fugue-handler"] != "handleEvaluateAutomationPolicyReplay"), "unexpected automation replay operation: id=%q handler=%v", replay.Post.OperationID, replay.Post.Extensions["x-fugue-handler"])
+	testkit.Require(t, !(replay.Post.RequestBody == nil || replay.Post.RequestBody.Value == nil || !replay.Post.RequestBody.Value.Required || replay.Post.RequestBody.Value.Content.Get("application/json") == nil || replay.Post.RequestBody.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/EvaluateAutomationPolicyRequest"), "automation replay must require EvaluateAutomationPolicyRequest")
 	replayResponse := replay.Post.Responses.Value("200")
-	testkit.Require(t, !(replayResponse == nil || replayResponse.Value == nil ||
-		replayResponse.Value.Content.Get("application/json") == nil ||
-		replayResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationEvaluationResponse"), "automation replay must return AutomationEvaluationResponse")
+	testkit.Require(t, !(replayResponse == nil || replayResponse.Value == nil || replayResponse.Value.Content.Get("application/json") == nil || replayResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationEvaluationResponse"), "automation replay must return AutomationEvaluationResponse")
 	intentList := doc.Paths.Find("/v1/automation-intents")
 	testkit.Require(t, !(intentList == nil || intentList.Get == nil), "missing GET /v1/automation-intents operation")
 	testkit.Require(t, !(intentList.Post != nil || intentList.Put != nil || intentList.Patch != nil || intentList.Delete != nil), "automation intent collection must be read-only")
-	testkit.Requiref(t, !(intentList.Get.OperationID != "listAutomationActionIntents" ||
-		intentList.Get.Extensions["x-fugue-handler"] != "handleListAutomationActionIntents"), "unexpected automation intent list operation: id=%q handler=%v", intentList.Get.OperationID, intentList.Get.Extensions["x-fugue-handler"])
+	testkit.Requiref(t, !(intentList.Get.OperationID != "listAutomationActionIntents" || intentList.Get.Extensions["x-fugue-handler"] != "handleListAutomationActionIntents"), "unexpected automation intent list operation: id=%q handler=%v", intentList.Get.OperationID, intentList.Get.Extensions["x-fugue-handler"])
 	intentListResponse := intentList.Get.Responses.Value("200")
-	testkit.Require(t, !(intentListResponse == nil || intentListResponse.Value == nil ||
-		intentListResponse.Value.Content.Get("application/json") == nil ||
-		intentListResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationActionIntentListResponse"), "automation intent list must return AutomationActionIntentListResponse")
+	testkit.Require(t, !(intentListResponse == nil || intentListResponse.Value == nil || intentListResponse.Value.Content.Get("application/json") == nil || intentListResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationActionIntentListResponse"), "automation intent list must return AutomationActionIntentListResponse")
 	intentItem := doc.Paths.Find("/v1/automation-intents/{intent_id}")
 	testkit.Require(t, !(intentItem == nil || intentItem.Get == nil), "missing GET /v1/automation-intents/{intent_id} operation")
 	testkit.Require(t, !(intentItem.Post != nil || intentItem.Put != nil || intentItem.Patch != nil || intentItem.Delete != nil), "automation intent item must be append-only and read-only")
-	testkit.Requiref(t, !(intentItem.Get.OperationID != "getAutomationActionIntent" ||
-		intentItem.Get.Extensions["x-fugue-handler"] != "handleGetAutomationActionIntent"), "unexpected automation intent show operation: id=%q handler=%v", intentItem.Get.OperationID, intentItem.Get.Extensions["x-fugue-handler"])
+	testkit.Requiref(t, !(intentItem.Get.OperationID != "getAutomationActionIntent" || intentItem.Get.Extensions["x-fugue-handler"] != "handleGetAutomationActionIntent"), "unexpected automation intent show operation: id=%q handler=%v", intentItem.Get.OperationID, intentItem.Get.Extensions["x-fugue-handler"])
 	intentID := intentItem.Get.Parameters.GetByInAndName("path", "intent_id")
 	testkit.Require(t, !(intentID == nil || !intentID.Required), "automation intent_id path parameter must be required")
 	intentResponse := intentItem.Get.Responses.Value("200")
-	testkit.Require(t, !(intentResponse == nil || intentResponse.Value == nil ||
-		intentResponse.Value.Content.Get("application/json") == nil ||
-		intentResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationActionIntentResponse"), "automation intent show must return AutomationActionIntentResponse")
+	testkit.Require(t, !(intentResponse == nil || intentResponse.Value == nil || intentResponse.Value.Content.Get("application/json") == nil || intentResponse.Value.Content.Get("application/json").Schema.Ref != "#/components/schemas/AutomationActionIntentResponse"), "automation intent show must return AutomationActionIntentResponse")
 	intentSchema := doc.Components.Schemas["AutomationActionIntent"]
 	testkit.Require(t, !(intentSchema == nil || intentSchema.Value == nil), "missing AutomationActionIntent schema")
 	for _, property := range []string{"mode", "status", "production_mutation_allowed"} {

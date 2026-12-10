@@ -11,11 +11,7 @@ func TestControlTransitionRequiresFreshExactServingEvidence(t *testing.T) {
 	config, _, _ := testConfiguration(t)
 	config.ValidUntil = now.Add(5 * time.Minute)
 	artifact := Artifact{Digest: "candidate-digest", Configuration: config}
-	evidence := CandidateEvidence{
-		ArtifactDigest: artifact.Digest, IdentityID: config.Identity.ID, Fingerprint: config.Identity.Fingerprint,
-		ServerPodUID: "serving-pod", TargetPodUID: config.Target.PodUID, TargetContainerID: config.Target.ContainerID,
-		KeyExchangeVerified: true, RuntimeVerified: true, ObservedAt: now, ExpiresAt: now.Add(time.Minute),
-	}
+	evidence := CandidateEvidence{ArtifactDigest: artifact.Digest, IdentityID: config.Identity.ID, Fingerprint: config.Identity.Fingerprint, ServerPodUID: "serving-pod", TargetPodUID: config.Target.PodUID, TargetContainerID: config.Target.ContainerID, KeyExchangeVerified: true, RuntimeVerified: true, ObservedAt: now, ExpiresAt: now.Add(time.Minute)}
 	candidate := ServingSlot{ID: "candidate", Artifact: artifact, Evidence: &evidence, CreatedAt: now}
 	previous := ControlState{TenantID: "tenant", AppID: "app", IdentityID: config.Identity.ID, Revision: 4, RouteGeneration: 2, Candidate: &candidate}
 	next := previous

@@ -12,15 +12,7 @@ import (
 
 func TestBuildCaddyConfigOverwritesForwardedForAtLoopbackTrustBoundary(t *testing.T) {
 	t.Parallel()
-	service := NewService(config.EdgeConfig{
-		APIURL:               "https://api.example.invalid",
-		EdgeToken:            "edge-secret",
-		EdgeGroupID:          "edge-group-default",
-		CaddyEnabled:         true,
-		CaddyAdminURL:        "http://127.0.0.1:2019",
-		CaddyListenAddr:      ":18443",
-		CaddyProxyListenAddr: "127.0.0.1:7833",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: "http://127.0.0.1:2019", CaddyListenAddr: ":18443", CaddyProxyListenAddr: "127.0.0.1:7833"}, log.New(ioDiscard{}, "", 0))
 	configBody, _ := testkit.Must2(service.buildCaddyConfig(testBundle("routegen_caddy_xff_clean")))(t)
 	var document map[string]any
 	mustNoErr(t, json.Unmarshal(configBody, &document))

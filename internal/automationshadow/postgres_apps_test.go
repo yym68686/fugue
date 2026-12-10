@@ -54,15 +54,8 @@ func TestPostgresShadowAppSummaryMatchesAPIAndInvalidatesOnWrite(t *testing.T) {
 	worker, err := sql.Open("pgx", dsn+"&role="+roleName)
 	testkit.NoErr(t, err)
 	defer worker.Close()
-	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
-		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_app_v1(text) TO " + role)
-	for _, query := range []string{
-		"SELECT spec_json FROM public.fugue_apps",
-		"SELECT * FROM fugue_automation_shadow.app_observations_v1",
-		"SELECT * FROM fugue_automation_shadow.app_observation_scan_v1",
-		"DELETE FROM fugue_automation_shadow.app_observations_v1",
-		"SELECT fugue_automation_shadow.invalidate_app_observation_v1()",
-	} {
+	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role + "; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_app_v1(text) TO " + role)
+	for _, query := range []string{"SELECT spec_json FROM public.fugue_apps", "SELECT * FROM fugue_automation_shadow.app_observations_v1", "SELECT * FROM fugue_automation_shadow.app_observation_scan_v1", "DELETE FROM fugue_automation_shadow.app_observations_v1", "SELECT fugue_automation_shadow.invalidate_app_observation_v1()"} {
 		testkit.WantErrf(t, testkit.Err(worker.ExecContext(ctx, query)), "worker can bypass the read projection: %s", query)
 	}
 	reader := PostgresApps{DB: worker}

@@ -12,28 +12,14 @@ import (
 func TestReleaseGuardStatusDetectsPlatformConsumerDrift(t *testing.T) {
 	t.Parallel()
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	create := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{
-		ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
-		Generation:   "traffic_safety_gen_1",
-		Content:      map[string]any{"min_healthy_edges": 1},
-	})
+	create := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Generation: "traffic_safety_gen_1", Content: map[string]any{"min_healthy_edges": 1}})
 	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, model.PlatformArtifactValidateRequest{DryRun: false}, http.StatusOK)
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	releaseAndVerifyFullPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
-	heartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/heartbeat", platformAdminKey, model.PlatformConsumerHeartbeatRequest{
-		ConsumerID:        "edge-worker-drift-test",
-		Component:         "edge-worker",
-		ArtifactKind:      model.PlatformArtifactKindTrafficSafetyPolicy,
-		ScopeKey:          "global",
-		DesiredGeneration: created.Artifact.Generation,
-		ActualGeneration:  "traffic_safety_old",
-		ApplyStatus:       "applied",
-		ProbeStatus:       "passed",
-	})
+	heartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/heartbeat", platformAdminKey, model.PlatformConsumerHeartbeatRequest{ConsumerID: "edge-worker-drift-test", Component: "edge-worker", ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy, ScopeKey: "global", DesiredGeneration: created.Artifact.Generation, ActualGeneration: "traffic_safety_old", ApplyStatus: "applied", ProbeStatus: "passed"})
 	mustStatus(t, heartbeat, http.StatusOK)
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil, http.StatusOK)
 	var response model.ReleaseGuardStatusResponse
@@ -44,10 +30,7 @@ func TestReleaseGuardStatusDetectsPlatformConsumerDrift(t *testing.T) {
 
 func TestReleaseGuardAutonomyBlockedReasonsExposeHardFailures(t *testing.T) {
 	t.Parallel()
-	autonomy := &model.PlatformAutonomyStatus{
-		BlockRollout: true,
-		Checks:       []model.StoreInvariantCheck{{Name: "node_policy", Pass: false, Message: "soft degradation"}, {Name: "registry", Pass: false, Message: "connection refused"}, {Name: "headscale", Pass: false, Message: "context deadline exceeded"}},
-	}
+	autonomy := &model.PlatformAutonomyStatus{BlockRollout: true, Checks: []model.StoreInvariantCheck{{Name: "node_policy", Pass: false, Message: "soft degradation"}, {Name: "registry", Pass: false, Message: "connection refused"}, {Name: "headscale", Pass: false, Message: "context deadline exceeded"}}}
 	reasons := releaseGuardAutonomyBlockedReasons(autonomy)
 	testkit.Requiref(t, stringSliceContains(reasons, "platform autonomy registry failed: error_class=connection_refused"), "expected registry blocker, got %+v", reasons)
 	testkit.Requiref(t, stringSliceContains(reasons, "platform autonomy headscale failed: error_class=timeout"), "expected headscale blocker, got %+v", reasons)
@@ -62,14 +45,7 @@ func TestReleaseGuardAutonomyBlockedReasonsExposeHardFailures(t *testing.T) {
 
 func TestReleaseGuardAutonomyBlockedReasonsClassifyStoreInvariants(t *testing.T) {
 	t.Parallel()
-	autonomy := &model.PlatformAutonomyStatus{
-		BlockRollout: true,
-		ControlPlaneStore: model.ControlPlaneStoreStatus{
-			BlockRollout: true,
-			GateReason:   "do not copy raw store detail secret-value",
-			Invariants:   []model.StoreInvariantCheck{{Name: "permission_verification", Pass: false, Message: "secret-value"}, {Name: "schema", Pass: true}},
-		},
-	}
+	autonomy := &model.PlatformAutonomyStatus{BlockRollout: true, ControlPlaneStore: model.ControlPlaneStoreStatus{BlockRollout: true, GateReason: "do not copy raw store detail secret-value", Invariants: []model.StoreInvariantCheck{{Name: "permission_verification", Pass: false, Message: "secret-value"}, {Name: "schema", Pass: true}}}}
 	reasons := releaseGuardAutonomyBlockedReasons(autonomy)
 	testkit.Requiref(t, stringSliceContains(reasons, "control plane store blocked rollout: failed_invariants=permission_verification"), "expected exact failed store invariant, got %+v", reasons)
 	testkit.Requiref(t, !strings.Contains(strings.Join(reasons, " "), "secret-value"), "blocked reasons must not copy raw store messages: %+v", reasons)
@@ -86,56 +62,23 @@ func TestReleaseGuardAutonomyBlockedReasonsFailClosedOnInconsistentStatus(t *tes
 func TestPlatformSafetyKernelTreatsForcePublishAsBoundedSoftOverride(t *testing.T) {
 	t.Parallel()
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	create := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{
-		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
-		Generation:   "route_bundle_invalid",
-		Content:      map[string]any{"metadata": "missing routes"},
-	})
+	create := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Generation: "route_bundle_invalid", Content: map[string]any{"metadata": "missing routes"}})
 	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
-	release := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", platformAdminKey, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
-		ForcePublish:   true,
-		Reason:         "test legacy force publish is bounded soft override",
-	})
+	release := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", platformAdminKey, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, ForcePublish: true, Reason: "test legacy force publish is bounded soft override"})
 	mustStatus(t, release, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)
-	testkit.Requiref(t, !(released.Release.OverrideMode != model.PlatformArtifactOverrideModeSoft ||
-		len(released.Release.BypassedInvariants) != 1 ||
-		released.Release.BypassedInvariants[0] != "artifact.validated"), "unexpected bounded soft override ledger: %+v", released.Release)
-	hardInvariant := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", platformAdminKey, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelGray,
-		CanaryRuleRef:  "*",
-		ForcePublish:   true,
-		Reason:         "test legacy force publish cannot bypass canary isolation",
-	})
+	testkit.Requiref(t, !(released.Release.OverrideMode != model.PlatformArtifactOverrideModeSoft || len(released.Release.BypassedInvariants) != 1 || released.Release.BypassedInvariants[0] != "artifact.validated"), "unexpected bounded soft override ledger: %+v", released.Release)
+	hardInvariant := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", platformAdminKey, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelGray, CanaryRuleRef: "*", ForcePublish: true, Reason: "test legacy force publish cannot bypass canary isolation"})
 	mustStatus(t, hardInvariant, http.StatusConflict)
 }
 
 func TestReleaseGuardStatusIncludesExplicitReleaseSignals(t *testing.T) {
 	t.Parallel()
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	create := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{
-		ArtifactKind: model.PlatformArtifactKindReleaseGuardPolicy,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
-		Generation:   "release_guard_policy_signal_test",
-		Content: map[string]any{
-			"version": "v1",
-			"signals": []any{map[string]any{
-				"id":          "sig_missing_app",
-				"enabled":     true,
-				"owner_scope": "tenant_workload",
-				"gate_scope":  "control_plane",
-				"mode":        "hard_gate",
-				"subject":     "app:missing-app",
-				"check_name":  "app_continuity_invariant",
-				"reason":      "test signal blocks if not observable",
-			}},
-		},
-	})
+	create := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{ArtifactKind: model.PlatformArtifactKindReleaseGuardPolicy, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Generation: "release_guard_policy_signal_test", Content: map[string]any{"version": "v1", "signals": []any{map[string]any{"id": "sig_missing_app", "enabled": true, "owner_scope": "tenant_workload", "gate_scope": "control_plane", "mode": "hard_gate", "subject": "app:missing-app", "check_name": "app_continuity_invariant", "reason": "test signal blocks if not observable"}}}})
 	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)

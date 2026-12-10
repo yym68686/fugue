@@ -326,10 +326,7 @@ func TestStoragePlacementErrorsNameTheClaimAndNode(t *testing.T) {
 
 func TestStoragePlacementRejectsInsufficientCSIStorageCapacity(t *testing.T) {
 	selector := &metav1.LabelSelector{MatchLabels: map[string]string{kubeHostnameLabelKey: "storage-ready"}}
-	p := &storagePlacement{
-		claims:     []storagePlacementClaim{{name: "data", requestedBytes: 10 * 1024 * 1024 * 1024, class: storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "network-storage"}}, singleNode: true, attachedNodes: map[string]bool{}}},
-		capacities: []storagev1.CSIStorageCapacity{{StorageClassName: "network-storage", Capacity: resource.NewQuantity(5*1024*1024*1024, resource.BinarySI), NodeTopology: selector}},
-	}
+	p := &storagePlacement{claims: []storagePlacementClaim{{name: "data", requestedBytes: 10 * 1024 * 1024 * 1024, class: storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "network-storage"}}, singleNode: true, attachedNodes: map[string]bool{}}}, capacities: []storagev1.CSIStorageCapacity{{StorageClassName: "network-storage", Capacity: resource.NewQuantity(5*1024*1024*1024, resource.BinarySI), NodeTopology: selector}}}
 	n := storageFixtureNode("storage-ready")
 	if reason := p.rejection(n); !strings.Contains(reason, "CSIStorageCapacity") {
 		t.Fatalf("expected capacity rejection, got %q", reason)

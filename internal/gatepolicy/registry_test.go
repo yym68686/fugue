@@ -12,30 +12,8 @@ import (
 )
 
 func TestGatePolicyOverrideCannotLoosenCompiledSafetyFloor(t *testing.T) {
-	base := model.GatePolicy{
-		ID:                    "release_guard.block_rollout",
-		Mode:                  model.GatePolicyModeEnforced,
-		DefaultMode:           model.GatePolicyModeEnforced,
-		Scope:                 model.GatePolicyScopeCluster,
-		SoakMinDuration:       "24h",
-		MinimumSamples:        3,
-		MinimumFailureDomains: 2,
-		BlastRadius:           model.GateBlastRadiusPolicy{MaxNodes: 1, PreserveMinHealthyEdgeGroups: 2},
-		RollbackOn:            []string{"release_guard_block_rollout"},
-		KillSwitchEnv:         "FUGUE_GATE_RELEASE_GUARD_MODE",
-		RunbookRef:            "docs/runbooks/release-guard-blocked.md",
-	}
-	merged := mergePolicy(base, model.GatePolicy{
-		Mode:                  model.GatePolicyModeDisabled,
-		Scope:                 model.GatePolicyScopeNode,
-		SoakMinDuration:       "1m",
-		MinimumSamples:        1,
-		MinimumFailureDomains: 1,
-		BlastRadius:           model.GateBlastRadiusPolicy{MaxNodes: 100, PreserveMinHealthyEdgeGroups: 1},
-		RollbackOn:            []string{"new_signal"},
-		KillSwitchEnv:         "ATTACKER_CONTROLLED_ENV",
-		RunbookRef:            "unsafe.md",
-	})
+	base := model.GatePolicy{ID: "release_guard.block_rollout", Mode: model.GatePolicyModeEnforced, DefaultMode: model.GatePolicyModeEnforced, Scope: model.GatePolicyScopeCluster, SoakMinDuration: "24h", MinimumSamples: 3, MinimumFailureDomains: 2, BlastRadius: model.GateBlastRadiusPolicy{MaxNodes: 1, PreserveMinHealthyEdgeGroups: 2}, RollbackOn: []string{"release_guard_block_rollout"}, KillSwitchEnv: "FUGUE_GATE_RELEASE_GUARD_MODE", RunbookRef: "docs/runbooks/release-guard-blocked.md"}
+	merged := mergePolicy(base, model.GatePolicy{Mode: model.GatePolicyModeDisabled, Scope: model.GatePolicyScopeNode, SoakMinDuration: "1m", MinimumSamples: 1, MinimumFailureDomains: 1, BlastRadius: model.GateBlastRadiusPolicy{MaxNodes: 100, PreserveMinHealthyEdgeGroups: 1}, RollbackOn: []string{"new_signal"}, KillSwitchEnv: "ATTACKER_CONTROLLED_ENV", RunbookRef: "unsafe.md"})
 	testkit.Requiref(t, merged.Mode == model.GatePolicyModeEnforced, "override loosened enforced mode: %+v", merged)
 	testkit.Requiref(t, !(merged.Scope != base.Scope || merged.KillSwitchEnv != base.KillSwitchEnv || merged.RunbookRef != base.RunbookRef), "override changed immutable safety binding: %+v", merged)
 	testkit.Requiref(t, !(merged.SoakMinDuration != "10m" || merged.MinimumSamples != 3 || merged.MinimumFailureDomains != 2), "override lowered evidence floor: %+v", merged)
@@ -44,21 +22,9 @@ func TestGatePolicyOverrideCannotLoosenCompiledSafetyFloor(t *testing.T) {
 }
 
 func TestGatePolicyOverrideCanTightenCompiledSafetyFloor(t *testing.T) {
-	base := model.GatePolicy{
-		ID:                    "node.health",
-		Mode:                  model.GatePolicyModeShadow,
-		DefaultMode:           model.GatePolicyModeShadow,
-		Scope:                 model.GatePolicyScopeNode,
-		SoakMinDuration:       "1h",
-		MinimumSamples:        1,
-		MinimumFailureDomains: 1,
-		BlastRadius:           model.GateBlastRadiusPolicy{MaxNodes: 1},
-	}
+	base := model.GatePolicy{ID: "node.health", Mode: model.GatePolicyModeShadow, DefaultMode: model.GatePolicyModeShadow, Scope: model.GatePolicyScopeNode, SoakMinDuration: "1h", MinimumSamples: 1, MinimumFailureDomains: 1, BlastRadius: model.GateBlastRadiusPolicy{MaxNodes: 1}}
 	merged := mergePolicy(base, model.GatePolicy{Mode: model.GatePolicyModeCanary, SoakMinDuration: "24h", MinimumSamples: 10, MinimumFailureDomains: 3, CanaryFailureDomains: []string{"node:c", "node:a", "node:b"}})
-	testkit.Requiref(t, !(merged.Mode != model.GatePolicyModeCanary ||
-		merged.SoakMinDuration != "10m" ||
-		merged.MinimumSamples != 10 ||
-		merged.MinimumFailureDomains != 3), "expected stricter policy to be retained: %+v", merged)
+	testkit.Requiref(t, !(merged.Mode != model.GatePolicyModeCanary || merged.SoakMinDuration != "10m" || merged.MinimumSamples != 10 || merged.MinimumFailureDomains != 3), "expected stricter policy to be retained: %+v", merged)
 	testkit.Requiref(t, !(len(merged.CanaryFailureDomains) != 1 || merged.CanaryFailureDomains[0] != "node:a"), "compiled one-node blast cap must bound canary cohort: %+v", merged.CanaryFailureDomains)
 }
 
@@ -80,9 +46,7 @@ func TestUnknownGatePolicyIsForcedToShadow(t *testing.T) {
 func TestAppGatePolicyReceivesOneAppCompiledBlastCap(t *testing.T) {
 	policies := merge(nil, []model.GatePolicy{{ID: "extension.app-restart", Mode: model.GatePolicyModeEnforced, Scope: model.GatePolicyScopeApp, RunbookRef: "docs/runbooks/app-automation-restart.md"}})
 	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %+v", policies)
-	testkit.Requiref(t, !(policies[0].Mode != model.GatePolicyModeShadow ||
-		policies[0].Scope != model.GatePolicyScopeApp ||
-		policies[0].BlastRadius.MaxApps != 1), "app gate did not receive the compiled one-app shadow boundary: %+v", policies[0])
+	testkit.Requiref(t, !(policies[0].Mode != model.GatePolicyModeShadow || policies[0].Scope != model.GatePolicyScopeApp || policies[0].BlastRadius.MaxApps != 1), "app gate did not receive the compiled one-app shadow boundary: %+v", policies[0])
 }
 
 func TestGateKillSwitchOnlyDowngradesMode(t *testing.T) {

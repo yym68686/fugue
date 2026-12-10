@@ -39,9 +39,7 @@ func TestHistoricalQualityReplaysOriginalPolicyWithoutNewProbeRounds(t *testing.
 	for i := 0; i < 3; i++ {
 		receipt, err := Capture(snapshot)
 		testkit.NoErr(t, err)
-		if receipt.Result.QualityState != "retained" || receipt.Result.History == nil || receipt.Result.ProposedEdgeID != "edge-b" || len(receipt.Result.Comparisons) != 0 {
-			t.Fatal("old comparison lost or converted to new measurements", receipt.Result)
-		}
+		testkit.Require(t, !(receipt.Result.QualityState != "retained" || receipt.Result.History == nil || receipt.Result.ProposedEdgeID != "edge-b" || len(receipt.Result.Comparisons) != 0), "old comparison lost or converted to new measurements", receipt.Result)
 		selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
 		testkit.Require(t, !(err != nil || selection.History.PolicyVersion != ComparableDeliveryPolicyVersion || !selection.QualityObservedAt.Equal(snapshot.HistoricalEvidence.Selection.CapturedAt)), "history renewed, reinterpreted or publication blocked", selection, err)
 		raw, _ := json.Marshal(receipt)
@@ -121,9 +119,7 @@ func TestHistoricalQualityCannotBypassCurrentGatesOrChangeContext(t *testing.T) 
 				snapshot.HistoricalEvidence.Receipt.Snapshot.HistoricalEvidence = &HistoricalEvidence{}
 			}
 			receipt, err := Capture(snapshot)
-			if err == nil && receipt.Result.History != nil && receipt.Result.ProposedEdgeID == "edge-b" {
-				t.Fatal("history bypassed guard", receipt.Result)
-			}
+			testkit.Require(t, !(err == nil && receipt.Result.History != nil && receipt.Result.ProposedEdgeID == "edge-b"), "history bypassed guard", receipt.Result)
 		})
 	}
 }

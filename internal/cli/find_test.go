@@ -19,28 +19,7 @@ func TestRunFindRendersResultsAndFollowupCommands(t *testing.T) {
 		testkit.Equal(t, r.URL.Query().Get("q"), "sample-api-web", "expected query sample-api-web, got")
 		testkit.Equal(t, r.URL.Query().Get("types"), "app,project", "expected app,project types, got")
 		testkit.Equal(t, r.URL.Query().Get("limit"), "10", "expected limit 10, got")
-		_ = json.NewEncoder(w).Encode(model.SearchResponse{
-			Query: "sample-api-web",
-			Limit: 10,
-			Results: []model.SearchResult{
-				{
-					Kind:          "app",
-					ID:            "app_123",
-					Name:          "sample-api-web-api",
-					TenantID:      "tenant_123",
-					TenantName:    "Ming Workspace",
-					ProjectID:     "project_123",
-					ProjectName:   "sample-api-web",
-					AppID:         "app_123",
-					AppName:       "sample-api-web-api",
-					Status:        "ready",
-					PublicURL:     "https://sample-api.example.com",
-					InternalURL:   "http://app-123.tenant-123.svc.cluster.local:8000",
-					MatchedFields: []string{"name"},
-					Score:         100,
-				},
-			},
-		})
+		_ = json.NewEncoder(w).Encode(model.SearchResponse{Query: "sample-api-web", Limit: 10, Results: []model.SearchResult{{Kind: "app", ID: "app_123", Name: "sample-api-web-api", TenantID: "tenant_123", TenantName: "Ming Workspace", ProjectID: "project_123", ProjectName: "sample-api-web", AppID: "app_123", AppName: "sample-api-web-api", Status: "ready", PublicURL: "https://sample-api.example.com", InternalURL: "http://app-123.tenant-123.svc.cluster.local:8000", MatchedFields: []string{"name"}, Score: 100}}})
 	}))
 	defer server.Close()
 	var stdout bytes.Buffer

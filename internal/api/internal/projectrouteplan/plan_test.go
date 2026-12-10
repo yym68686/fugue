@@ -14,12 +14,8 @@ func TestHostPlanPreservesDomainOwnerAndUnrelatedRoutes(t *testing.T) {
 	base := contract.ProjectHostRouteInputs{
 		Project: model.Project{ID: "project-a", TenantID: "tenant-a"},
 		Domain:  model.AppDomain{Hostname: host, TenantID: "tenant-a", AppID: "owner", Status: model.AppDomainStatusVerified, DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusReady},
-		Apps: []model.App{
-			{ID: "owner", TenantID: "tenant-a", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8080}, Replicas: 1}},
-			{ID: "api", TenantID: "tenant-a", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8080}, Replicas: 1}},
-			{ID: "foreign", TenantID: "tenant-b", ProjectID: "project-b", Spec: model.AppSpec{Ports: []int{8080}, Replicas: 1}},
-		},
-		Table: model.ProjectRouteTable{Entrypoints: []model.ProjectRouteEntrypoint{{Domain: "other.example.test", Routes: []model.ProjectRouteEntrypointRoute{{AppID: "owner", PathPrefix: "/other"}}}}},
+		Apps:    []model.App{{ID: "owner", TenantID: "tenant-a", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8080}, Replicas: 1}}, {ID: "api", TenantID: "tenant-a", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8080}, Replicas: 1}}, {ID: "foreign", TenantID: "tenant-b", ProjectID: "project-b", Spec: model.AppSpec{Ports: []int{8080}, Replicas: 1}}},
+		Table:   model.ProjectRouteTable{Entrypoints: []model.ProjectRouteEntrypoint{{Domain: "other.example.test", Routes: []model.ProjectRouteEntrypointRoute{{AppID: "owner", PathPrefix: "/other"}}}}},
 	}
 	edit := model.ProjectHostRouteEdit{Hostname: host, Paths: map[string]string{"/api": "api"}}
 	plan, next, changed, err := Build(base, edit)

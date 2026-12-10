@@ -31,9 +31,7 @@ func runtimeFactsFixture(t *testing.T) (*Service, *dnsServingState, time.Time) {
 	for _, requirement := range payload.Plan.Probes {
 		proof := routeprobe.Proof{Digest: requirement.RouteDigest, EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID, State: requirement.State,
 			Version: "observed-serving", CheckedAt: now, ValidUntil: now.Add(30 * time.Second),
-			TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, RouteArtifactID: routeID,
-				PolicyDigest: payload.Lineage.PolicyDigest, IntentDigest: payload.Lineage.IntentDigest, InputSnapshotDigest: payload.Lineage.InputSnapshotDigest,
-				ReleaseID: candidate.Release.ID, ReleaseChannel: candidate.Release.ReleaseChannel, FencingToken: candidate.Release.FencingToken, ScopeKey: "global"}}
+			TrafficRelease: &model.TrafficReleaseBinding{ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, RouteArtifactID: routeID, PolicyDigest: payload.Lineage.PolicyDigest, IntentDigest: payload.Lineage.IntentDigest, InputSnapshotDigest: payload.Lineage.InputSnapshotDigest, ReleaseID: candidate.Release.ID, ReleaseChannel: candidate.Release.ReleaseChannel, FencingToken: candidate.Release.FencingToken, ScopeKey: "global"}}
 		facts = append(facts, dnsReadinessFact{ProbeID: requirement.ID, Ready: true, Proof: proof, Reason: "probe error with https://private.example.test and private-token"})
 	}
 	checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "edge-group-a", Parent: parent, Candidate: candidate, AppliedAt: now, Positive: true}
@@ -98,9 +96,7 @@ func TestDNSRuntimeFactsHTTPReadsOnlyTheCurrentVerifiedSnapshot(t *testing.T) {
 	s.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/runtime-facts", nil))
 	var facts dnsfacts.Snapshot
 	mustNoErr(t, json.Unmarshal(r.Body.Bytes(), &facts))
-	if r.Code != 200 || facts.Schema != dnsfacts.Schema || !facts.Ready || !reflect.DeepEqual(facts.Assignment, st.record.Candidate.Assignment) || facts.ParentDigest != st.record.Parent.ContentHash || r.Header().Get("Cache-Control") != "private, no-store" {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	testkit.Require(t, !(r.Code != 200 || facts.Schema != dnsfacts.Schema || !facts.Ready || !reflect.DeepEqual(facts.Assignment, st.record.Candidate.Assignment) || facts.ParentDigest != st.record.Parent.ContentHash || r.Header().Get("Cache-Control") != "private, no-store"), r.Code, r.Body.String())
 	for _, secret := range []string{"private.example.test", "private-token", "origin:8080", "app.example.test", "unpublished-candidate"} {
 		testkit.Require(t, !strings.Contains(r.Body.String(), secret), "runtime facts leaked configuration or raw errors", secret)
 	}
@@ -110,9 +106,7 @@ func TestDNSRuntimeFactsHTTPReadsOnlyTheCurrentVerifiedSnapshot(t *testing.T) {
 	r = httptest.NewRecorder()
 	s.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/runtime-facts", nil))
 	mustNoErr(t, json.Unmarshal(r.Body.Bytes(), &facts))
-	if r.Code != 200 || facts.Ready {
-		t.Fatal("failed listener reported serving", r.Code, r.Body.String())
-	}
+	testkit.Require(t, !(r.Code != 200 || facts.Ready), "failed listener reported serving", r.Code, r.Body.String())
 	s.listenerFailed.Store(false)
 	s.Config.BundleRevokedKeyIDs = []string{"key"}
 	r = httptest.NewRecorder()

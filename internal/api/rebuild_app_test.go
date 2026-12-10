@@ -14,16 +14,7 @@ import (
 func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
-	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-github", model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		RepoBranch:       "main",
-		SourceDir:        "public",
-		BuildStrategy:    model.AppBuildStrategyStaticSite,
-		ImageNameSuffix:  "web",
-		ComposeService:   "app",
-		ComposeDependsOn: []string{"redis"},
-	})
+	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-github", model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", SourceDir: "public", BuildStrategy: model.AppBuildStrategyStaticSite, ImageNameSuffix: "web", ComposeService: "app", ComposeDependsOn: []string{"redis"}})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{"branch": "release", "source_dir": "dist"})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
@@ -56,13 +47,7 @@ func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
 func TestRebuildAppCanClearConfiguredFiles(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
-	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo-files", "", model.AppSpec{
-		Image:     "registry.example.com/demo-files:current",
-		Ports:     []int{80},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Files:     []model.AppFile{{Path: "/app/old.js", Content: "console.log('old')", Mode: 0o644}, {Path: "/app/config.yaml", Content: "debug: true\n", Secret: true, Mode: 0o600}},
-	}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile}, model.AppRoute{Hostname: "demo-files.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo-files.apps.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo-files", "", model.AppSpec{Image: "registry.example.com/demo-files:current", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared", Files: []model.AppFile{{Path: "/app/old.js", Content: "console.log('old')", Mode: 0o644}, {Path: "/app/config.yaml", Content: "debug: true\n", Secret: true, Mode: 0o600}}}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile}, model.AppRoute{Hostname: "demo-files.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo-files.apps.example.com", ServicePort: 80}))(t)
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{"clear_files": true})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
@@ -115,15 +100,11 @@ func TestRebuildAppRejectsImageOverrideForSourceBackedApps(t *testing.T) {
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
 	upload, err := s.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", mustTarGz(t, map[string]string{"Dockerfile": "FROM scratch"}))
 	mustNoErr(t, err)
-	for _, source := range []model.AppSource{
-		{Type: model.AppSourceTypeUpload, UploadID: upload.ID, BuildStrategy: model.AppBuildStrategyDockerfile},
-		{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", BuildStrategy: model.AppBuildStrategyDockerfile},
-	} {
+	for _, source := range []model.AppSource{{Type: model.AppSourceTypeUpload, UploadID: upload.ID, BuildStrategy: model.AppBuildStrategyDockerfile}, {Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", BuildStrategy: model.AppBuildStrategyDockerfile}} {
 		t.Run(source.Type, func(t *testing.T) {
 			app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-"+source.Type, source)
 			recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]string{"image_ref": "ghcr.io/example/demo:new"})
-			testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest ||
-				!strings.Contains(recorder.Body.String(), "image_ref is supported only for a docker-image origin")), "expected an actionable 400, got %d %s", recorder.Code, recorder.Body.String())
+			testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "image_ref is supported only for a docker-image origin")), "expected an actionable 400, got %d %s", recorder.Code, recorder.Body.String())
 			ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
 			testkit.Requiref(t, !(err != nil || len(ops) != 0), "image override queued operations or failed listing: count=%d err=%v", len(ops), err)
 		})
@@ -133,11 +114,7 @@ func TestRebuildAppRejectsImageOverrideForSourceBackedApps(t *testing.T) {
 func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
-	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-image", model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         "ghcr.io/example/demo:1.2.3",
-		ResolvedImageRef: "registry.example.com/fugue-apps/demo-image:image-abc123",
-	})
+	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-image", model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:1.2.3", ResolvedImageRef: "registry.example.com/fugue-apps/demo-image:image-abc123"})
 	const replacement = "ghcr.io/example/demo:new"
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]string{"image_ref": replacement}, http.StatusAccepted)
 	var response struct {
@@ -162,22 +139,9 @@ func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 func TestRebuildAppRejectsActiveAutomaticImageOperation(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
-	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-active-op", model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         "ghcr.io/acme/api:main",
-		ImageNameSuffix:  "api",
-		ComposeService:   "api",
-		DetectedProvider: "docker-image",
-	})
+	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-active-op", model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/acme/api:main", ImageNameSuffix: "api", ComposeService: "api", DetectedProvider: "docker-image"})
 	spec := app.Spec
-	activeOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeSystem,
-		RequestedByID:   model.OperationRequestedByImageTracking,
-		AppID:           app.ID,
-		DesiredSpec:     &spec,
-	}))(t)
+	activeOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByImageTracking, AppID: app.ID, DesiredSpec: &spec}))(t)
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{"image_ref": "ghcr.io/acme/api:main"})
 	mustStatus(t, recorder, http.StatusConflict)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "active automatic image update"), "expected automatic image update error body, got %s", recorder.Body.String())
@@ -188,14 +152,7 @@ func TestRebuildAppRejectsActiveAutomaticImageOperation(t *testing.T) {
 func TestRebuildAppReturnsNotFoundWhenUploadArchiveMetadataIsMissing(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
-	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-missing-upload", model.AppSource{
-		Type:            model.AppSourceTypeUpload,
-		UploadID:        "upload_missing",
-		UploadFilename:  "missing.tgz",
-		ArchiveSHA256:   strings.Repeat("a", 64),
-		BuildStrategy:   model.AppBuildStrategyStaticSite,
-		ImageNameSuffix: "site",
-	})
+	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-missing-upload", model.AppSource{Type: model.AppSourceTypeUpload, UploadID: "upload_missing", UploadFilename: "missing.tgz", ArchiveSHA256: strings.Repeat("a", 64), BuildStrategy: model.AppBuildStrategyStaticSite, ImageNameSuffix: "site"})
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil, http.StatusNotFound)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "resource not found"), "expected not found error body, got %s", recorder.Body.String())
 	ops := testkit.Must(s.ListOperations("", true))(t)
@@ -206,13 +163,7 @@ func TestRebuildAppRefreshesWorkspaceResetToken(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
 	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil))(t)
-	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo-workspace", "", model.AppSpec{
-		Image:     "registry.example.com/demo-workspace:current",
-		Ports:     []int{80},
-		Replicas:  1,
-		RuntimeID: runtimeObj.ID,
-		Workspace: &model.AppWorkspaceSpec{ResetToken: "workspace-reset-old"},
-	}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite}, model.AppRoute{Hostname: "demo-workspace.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo-workspace.apps.example.com", ServicePort: 80}))(t)
+	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo-workspace", "", model.AppSpec{Image: "registry.example.com/demo-workspace:current", Ports: []int{80}, Replicas: 1, RuntimeID: runtimeObj.ID, Workspace: &model.AppWorkspaceSpec{ResetToken: "workspace-reset-old"}}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite}, model.AppRoute{Hostname: "demo-workspace.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo-workspace.apps.example.com", ServicePort: 80}))(t)
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil, http.StatusAccepted)
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -265,11 +216,6 @@ func setupRebuildAppTestServer(t *testing.T) (*store.Store, *Server, string, mod
 
 func createImportedAppForRebuildTest(t *testing.T, s *store.Store, tenantID, projectID, name string, source model.AppSource) model.App {
 	t.Helper()
-	app := testkit.Must(s.CreateImportedApp(tenantID, projectID, name, "", model.AppSpec{Image: "registry.example.com/" + name + ":current", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, source, model.AppRoute{
-		Hostname:    name + ".apps.example.com",
-		BaseDomain:  "apps.example.com",
-		PublicURL:   "https://" + name + ".apps.example.com",
-		ServicePort: 80,
-	}))(t)
+	app := testkit.Must(s.CreateImportedApp(tenantID, projectID, name, "", model.AppSpec{Image: "registry.example.com/" + name + ":current", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, source, model.AppRoute{Hostname: name + ".apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://" + name + ".apps.example.com", ServicePort: 80}))(t)
 	return app
 }

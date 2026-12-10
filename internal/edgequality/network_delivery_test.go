@@ -35,9 +35,7 @@ func TestDeliveryV4ChoosesSustainedFasterDownlinkInSameClientCohort(t *testing.T
 func TestDeliveryV4RejectsInventedRatesAndPreservesHistoricalSemantics(t *testing.T) {
 	now := time.Now().UTC()
 	rtt := 180.0
-	client := &model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now, TCPInfoAvailable: true, RTTMS: &rtt,
-		DeliveryBaseline: &model.EdgeClientDeliveryCounters{ObservedAt: now.Add(-time.Second), BytesAcked: 1000, BusyMicroseconds: 100000, DataSegmentsOut: 10},
-		Delivery:         &model.EdgeClientDeliveryCounters{ObservedAt: now, BytesAcked: 101000, BusyMicroseconds: 600000, DataSegmentsOut: 110, RetransmittedSegments: 5, DeliveryRateBytesPerSecond: 250000}}
+	client := &model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now, TCPInfoAvailable: true, RTTMS: &rtt, DeliveryBaseline: &model.EdgeClientDeliveryCounters{ObservedAt: now.Add(-time.Second), BytesAcked: 1000, BusyMicroseconds: 100000, DataSegmentsOut: 10}, Delivery: &model.EdgeClientDeliveryCounters{ObservedAt: now, BytesAcked: 101000, BusyMicroseconds: 600000, DataSegmentsOut: 110, RetransmittedSegments: 5, DeliveryRateBytesPerSecond: 250000}}
 	sample := model.EdgeNetworkSample{Source: "public_front_tcp_info_v1", ClientNetwork: client}
 	observation := Observation{ClientSource: "public_tcp_info", ClientNetworkMS: &rtt, ClientCohort: client.Scope, Scope: "global"}
 	observation.DownloadBPS, observation.ClientRetransmissionRate = model.EdgeClientDeliveryMetrics(client)

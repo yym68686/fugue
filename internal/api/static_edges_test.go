@@ -15,17 +15,7 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 	stateStore, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "example.com")
 	digest := "sha256:" + strings.Repeat("a", 64)
 	certificate := strings.Repeat("b", 64)
-	created := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges", platformAdminKey, map[string]any{
-		"tenant_id":               app.TenantID,
-		"project_id":              app.ProjectID,
-		"name":                    "west-static",
-		"edge_id":                 "zerozero-uswest",
-		"transport":               "mtls",
-		"manager_url":             "https://192.0.2.10:9444",
-		"certificate_fingerprint": certificate,
-		"signing_key_id":          "edge-signing-v1",
-		"possession_proof_digest": digest,
-	})
+	created := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges", platformAdminKey, map[string]any{"tenant_id": app.TenantID, "project_id": app.ProjectID, "name": "west-static", "edge_id": "zerozero-uswest", "transport": "mtls", "manager_url": "https://192.0.2.10:9444", "certificate_fingerprint": certificate, "signing_key_id": "edge-signing-v1", "possession_proof_digest": digest})
 	mustStatus(t, created, http.StatusCreated)
 	var createdResponse model.StaticEdgeRegistrationResponse
 	mustDecodeJSON(t, created, &createdResponse)
@@ -35,24 +25,14 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 	var listResponse model.StaticEdgeRegistrationListResponse
 	mustDecodeJSON(t, listed, &listResponse)
 	testkit.Requiref(t, !(len(listResponse.Registrations) != 1 || listResponse.Registrations[0].ID != registration.ID), "unexpected list response: %+v", listResponse)
-	proof := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges/"+registration.ID+"/proof", platformAdminKey, map[string]any{
-		"possession_proof_digest": "sha256:" + strings.Repeat("c", 64),
-		"signing_key_id":          "edge-signing-v2",
-		"ready":                   true,
-	})
+	proof := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges/"+registration.ID+"/proof", platformAdminKey, map[string]any{"possession_proof_digest": "sha256:" + strings.Repeat("c", 64), "signing_key_id": "edge-signing-v2", "ready": true})
 	mustStatus(t, proof, http.StatusOK)
 	mustDecodeJSON(t, proof, &createdResponse)
-	if createdResponse.Registration.Status != model.StaticEdgeStatusReady || createdResponse.Registration.LastProofAt == nil {
-		t.Fatalf("expected ready proof: %+v", createdResponse.Registration)
-	}
+	testkit.Requiref(t, !(createdResponse.Registration.Status != model.StaticEdgeStatusReady || createdResponse.Registration.LastProofAt == nil), "expected ready proof: %+v", createdResponse.Registration)
 	revoked := mustJSONRequest(t, server, http.MethodDelete, "/v1/static-edges/"+registration.ID, platformAdminKey, nil, http.StatusOK)
 	mustDecodeJSON(t, revoked, &createdResponse)
 	testkit.Requiref(t, createdResponse.Registration.Status == model.StaticEdgeStatusRevoked, "expected revoked registration: %+v", createdResponse.Registration)
-	proofAfterRevoke := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges/"+registration.ID+"/proof", platformAdminKey, map[string]any{
-		"possession_proof_digest": "sha256:" + strings.Repeat("d", 64),
-		"signing_key_id":          "edge-signing-v3",
-		"ready":                   true,
-	})
+	proofAfterRevoke := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges/"+registration.ID+"/proof", platformAdminKey, map[string]any{"possession_proof_digest": "sha256:" + strings.Repeat("d", 64), "signing_key_id": "edge-signing-v3", "ready": true})
 	mustStatus(t, proofAfterRevoke, http.StatusConflict)
 	persisted, err := stateStore.GetStaticEdgeRegistration(registration.ID, app.TenantID, false)
 	testkit.Requiref(t, !(err != nil || persisted.Status != model.StaticEdgeStatusRevoked), "expected revoked state to persist, registration=%+v err=%v", persisted, err)
@@ -98,13 +78,9 @@ func TestStaticEdgeRegistrationTenantCredentialCannotCrossProjects(t *testing.T)
 	listed := performJSONRequest(t, server, http.MethodGet, "/v1/static-edges?tenant_id="+otherTenant.ID, ownerKey, nil)
 	var ownerList model.StaticEdgeRegistrationListResponse
 	mustDecodeJSON(t, listed, &ownerList)
-	if listed.Code != http.StatusOK || len(ownerList.Registrations) != 1 || ownerList.Registrations[0].TenantID != app.TenantID {
-		t.Fatalf("tenant filter crossed credential boundary: status=%d body=%s", listed.Code, listed.Body.String())
-	}
+	testkit.Requiref(t, !(listed.Code != http.StatusOK || len(ownerList.Registrations) != 1 || ownerList.Registrations[0].TenantID != app.TenantID), "tenant filter crossed credential boundary: status=%d body=%s", listed.Code, listed.Body.String())
 	adminList := performJSONRequest(t, server, http.MethodGet, "/v1/static-edges?tenant_id="+otherTenant.ID, platformAdminKey, nil)
 	var filtered model.StaticEdgeRegistrationListResponse
 	mustDecodeJSON(t, adminList, &filtered)
-	if adminList.Code != http.StatusOK || filtered.Registrations == nil || len(filtered.Registrations) != 0 {
-		t.Fatalf("admin tenant filter returned other tenant: status=%d body=%s", adminList.Code, adminList.Body.String())
-	}
+	testkit.Requiref(t, !(adminList.Code != http.StatusOK || filtered.Registrations == nil || len(filtered.Registrations) != 0), "admin tenant filter returned other tenant: status=%d body=%s", adminList.Code, adminList.Body.String())
 }

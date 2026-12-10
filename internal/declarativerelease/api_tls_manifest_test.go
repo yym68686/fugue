@@ -27,11 +27,7 @@ func TestDeclarativeAPIManifestOwnsTrustedRouteIntentTLS(t *testing.T) {
 	podSpec := apiTLSObject(t, template, "spec")
 	api := apiTLSNamedObject(t, apiTLSArray(t, podSpec, "containers"), "name", "api")
 	env := apiTLSArray(t, api, "env")
-	for name, value := range map[string]string{
-		"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_BIND_ADDR":      ":8443",
-		"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_PROJECTION_DIR": "/var/run/secrets/fugue-api-tls",
-		"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_SERVER_NAME":    "fugue-api-tls.fugue-system.svc",
-	} {
+	for name, value := range map[string]string{"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_BIND_ADDR": ":8443", "FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_PROJECTION_DIR": "/var/run/secrets/fugue-api-tls", "FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_SERVER_NAME": "fugue-api-tls.fugue-system.svc"} {
 		entry := apiTLSNamedObject(t, env, "name", name)
 		testkit.Requiref(t, !(stringField(entry, "value") != value || len(entry) != 2), "route-intent TLS env %s drifted: %#v", name, entry)
 	}
@@ -62,18 +58,14 @@ func TestDeclarativeAPIManifestOwnsTrustedRouteIntentTLS(t *testing.T) {
 func apiTLSObject(t *testing.T, value map[string]any, key string) map[string]any {
 	t.Helper()
 	result, ok := value[key].(map[string]any)
-	if !ok {
-		t.Fatalf("%s is not an object: %#v", key, value[key])
-	}
+	testkit.Requiref(t, ok, "%s is not an object: %#v", key, value[key])
 	return result
 }
 
 func apiTLSArray(t *testing.T, value map[string]any, key string) []any {
 	t.Helper()
 	result, ok := value[key].([]any)
-	if !ok {
-		t.Fatalf("%s is not an array: %#v", key, value[key])
-	}
+	testkit.Requiref(t, ok, "%s is not an array: %#v", key, value[key])
 	return result
 }
 

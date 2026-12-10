@@ -7,12 +7,7 @@ import (
 )
 
 func TestStorageUnmountOnlyRemovesExactMount(t *testing.T) {
-	spec := AppSpec{Image: "example.invalid/app:v1", Replicas: 1, Ports: []int{8080}, RuntimeID: "managed",
-		PersistentStorage: &AppPersistentStorageSpec{
-			Mode: AppPersistentStorageModeMovableRWO, StorageClassName: AppStorageClassFugueLocalRWO, ClaimName: "stable-claim", StorageSize: "4Gi",
-			Mounts: []AppPersistentStorageMount{{Kind: "file", Path: "/config", SeedContent: "fixed"}, {Kind: "directory", Path: "/data", Mode: 0o750}, {Kind: "file", Path: "/other", Secret: true, Mode: 0o440, SeedContent: "secret"}},
-		},
-	}
+	spec := AppSpec{Image: "example.invalid/app:v1", Replicas: 1, Ports: []int{8080}, RuntimeID: "managed", PersistentStorage: &AppPersistentStorageSpec{Mode: AppPersistentStorageModeMovableRWO, StorageClassName: AppStorageClassFugueLocalRWO, ClaimName: "stable-claim", StorageSize: "4Gi", Mounts: []AppPersistentStorageMount{{Kind: "file", Path: "/config", SeedContent: "fixed"}, {Kind: "directory", Path: "/data", Mode: 0o750}, {Kind: "file", Path: "/other", Secret: true, Mode: 0o440, SeedContent: "secret"}}}}
 	want := spec.DeepCopy()
 	want.PersistentStorage.Mounts = want.PersistentStorage.Mounts[1:]
 	actual, paths, err := AppSpecWithoutPersistentMount(spec, "/config")

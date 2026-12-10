@@ -97,8 +97,7 @@ func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod str
 		}
 		w := probe(true)
 		proof, err := routeprobe.ParseResponse(w.Result(), nonce, time.Now())
-		testkit.Requiref(t, !(err != nil || proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(time.Now(), policyAt) ||
-			proof.OriginDispatch.Identity != routeproof.OriginDispatchIdentity(route, route.Upstreams[0])), "successful request did not yield exact VIP evidence: proof=%+v err=%v", proof, err)
+		testkit.Requiref(t, !(err != nil || proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(time.Now(), policyAt) || proof.OriginDispatch.Identity != routeproof.OriginDispatchIdentity(route, route.Upstreams[0])), "successful request did not yield exact VIP evidence: proof=%+v err=%v", proof, err)
 		if os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_SERVICE") != "" {
 			t.Logf("isolated dispatch: pod=%s bundle=%s identity=%s", wantPod, proof.Version, proof.OriginDispatch.Identity)
 		}

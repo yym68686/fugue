@@ -89,9 +89,7 @@ func TestDNSReadTimingsAggregateExactWallIntervalsWithoutChangingContext(t *test
 	s.finishCaptureTrace(trace, "authority_recheck", errDNSRuntimeFacts, 0, 0)
 	rows := captureReceipts(t, s)
 	testkit.Require(t, !(len(rows) != 1 || len(rows[0].DNSRead) != 4 || len(rows[0].Events) != 0 || rows[0].Dropped != 0), "timings interfered with rejection events or fixed retention", rows)
-	want := dnsReadStageObservation{Phase: "initial_source", Stage: "assignment_resolution", Calls: 3,
-		ElapsedMillis: 9500, MaxMillis: 7000, HasDeadline: true, FirstStartOffset: 1000,
-		LastFinishOffset: 11000, FirstRemainingMillis: 9000, LastRemainingMillis: -1000}
+	want := dnsReadStageObservation{Phase: "initial_source", Stage: "assignment_resolution", Calls: 3, ElapsedMillis: 9500, MaxMillis: 7000, HasDeadline: true, FirstStartOffset: 1000, LastFinishOffset: 11000, FirstRemainingMillis: 9000, LastRemainingMillis: -1000}
 	testkit.Require(t, rows[0].DNSRead[0] == want, "lost exact aggregate timing", rows[0].DNSRead[0], want)
 	recheck := rows[0].DNSRead[2]
 	testkit.Require(t, !(recheck.FirstRemainingMillis != -2000 || recheck.LastRemainingMillis != -3000 || recheck.Calls != 1 || !recheck.HasDeadline), "expired budget clamped to zero or confused with no deadline", recheck)

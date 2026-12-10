@@ -11,9 +11,7 @@ import (
 
 func nodeCapacityFixture(now time.Time) NodeCapacitySample {
 	observed := now.Add(-time.Second)
-	return NodeCapacitySample{ID: "capacity-a", EdgeID: "edge-a", EdgeGroupID: "shared", Address: "203.0.113.5",
-		Capacity: model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-a", ObservedAt: observed, ValidUntil: observed.Add(2 * time.Minute),
-			CPUObservedAt: observed, MemoryObservedAt: observed, CPUUsageNanoCores: 10_000_000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 100, MemoryAllocatableBytes: 1000, Pressure: []string{}}}
+	return NodeCapacitySample{ID: "capacity-a", EdgeID: "edge-a", EdgeGroupID: "shared", Address: "203.0.113.5", Capacity: model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-a", ObservedAt: observed, ValidUntil: observed.Add(2 * time.Minute), CPUObservedAt: observed, MemoryObservedAt: observed, CPUUsageNanoCores: 10_000_000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 100, MemoryAllocatableBytes: 1000, Pressure: []string{}}}
 }
 
 func TestIndependentNodeCapacityCannotInventNetworkEvidence(t *testing.T) {

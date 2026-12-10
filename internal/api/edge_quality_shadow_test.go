@@ -28,19 +28,14 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	testkit.NoErr(t, state.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
-		{ID: "observation-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", TrafficClass: "streaming", SampleCount: 100, TTFBMS: 90000, OriginConnectMS: 1, ClientTCPRTTMS: 2, ActiveRequests: 12, SampledAt: now},
-		{ID: "other-class", EdgeID: "edge-b", EdgeGroupID: "shared", Hostname: "app.example.test", TrafficClass: "static_cacheable", SampleCount: 100, SampledAt: now},
-	}, now.Add(-time.Hour)))
+	testkit.NoErr(t, state.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{ID: "observation-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", TrafficClass: "streaming", SampleCount: 100, TTFBMS: 90000, OriginConnectMS: 1, ClientTCPRTTMS: 2, ActiveRequests: 12, SampledAt: now}, {ID: "other-class", EdgeID: "edge-b", EdgeGroupID: "shared", Hostname: "app.example.test", TrafficClass: "static_cacheable", SampleCount: 100, SampledAt: now}}, now.Add(-time.Hour)))
 	rtt := 2.5
 	mustNoErr(t, state.RecordEdgeNetworkSamples(context.Background(), []model.EdgeNetworkSample{{ID: "network-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-1", ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_info_v1", ServiceRTTMS: &rtt, ObservedAt: now}}, now.Add(-time.Hour)))
 	db := openStoreTestSQL(t, fixture)
 	var before int64
 	mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_edge_quality_rollups`).Scan(&before))
 	response := performJSONRequest(t, server, http.MethodGet, "/v1/edge/quality-shadow/app.example.test?traffic_class=streaming", "shadow-admin", nil)
-	if response.Code != 200 {
-		t.Fatal(response.Code, response.Body.String())
-	}
+	testkit.Require(t, response.Code == 200, response.Code, response.Body.String())
 	var receipt edgequality.Receipt
 	mustNoErr(t, json.Unmarshal(response.Body.Bytes(), &receipt))
 	testkit.Require(t, !(len(receipt.Snapshot.Observations) != 0 || len(receipt.Result.Candidates) != 2 || receipt.Result.PromotionReady || !receipt.Result.DNSUnchanged), receipt)
@@ -72,10 +67,8 @@ func TestQualityNetworkSampleBindingRequiresExactPhysicalRouteProof(t *testing.T
 	now := time.Now().UTC()
 	rtt := 150.0
 	digest := "sha256:" + strings.Repeat("a", 64)
-	sample := model.EdgeNetworkSample{ID: "sample-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming",
-		RouteDigest: digest, BundleVersion: "serving-bundle", ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_info_v1", ServiceRTTMS: &rtt, ObservedAt: now.Add(-time.Second)}
-	evidence := dnsserver.QualityAnswerEvidence{EdgeID: "edge-a", Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: sample.Hostname, Path: "/",
-		Proof: routeprobe.Proof{Digest: digest, Version: "serving-bundle", CheckedAt: now}}}}
+	sample := model.EdgeNetworkSample{ID: "sample-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: digest, BundleVersion: "serving-bundle", ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_info_v1", ServiceRTTMS: &rtt, ObservedAt: now.Add(-time.Second)}
+	evidence := dnsserver.QualityAnswerEvidence{EdgeID: "edge-a", Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: sample.Hostname, Path: "/", Proof: routeprobe.Proof{Digest: digest, Version: "serving-bundle", CheckedAt: now}}}}
 	for _, test := range []struct {
 		name string
 		edit func(*model.EdgeNetworkSample)
@@ -100,8 +93,7 @@ func TestQualityNetworkSampleBindingRequiresExactPhysicalRouteProof(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			modified := sample
 			test.edit(&modified)
-			snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultShadowPolicy(),
-				Candidates: []edgequality.Candidate{{EdgeID: "edge-a", EdgeGroupID: "shared"}}, NetworkSamples: []model.EdgeNetworkSample{modified}, Blockers: []string{"actual_dns_receipt_not_bound", "capacity_limit_unknown"}}
+			snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultShadowPolicy(), Candidates: []edgequality.Candidate{{EdgeID: "edge-a", EdgeGroupID: "shared"}}, NetworkSamples: []model.EdgeNetworkSample{modified}, Blockers: []string{"actual_dns_receipt_not_bound", "capacity_limit_unknown"}}
 			bindPhysicalQualityEvidence(&snapshot, evidence)
 			testkit.Require(t, !(snapshot.CurrentEdgeID != "edge-a" || len(snapshot.Observations) != test.want || !snapshot.Candidates[0].RouteProofVerified || len(snapshot.Blockers) != 1 || snapshot.Blockers[0] != "capacity_limit_unknown"), snapshot)
 			testkit.Require(t, !(test.want > 0 && (snapshot.Observations[0].ClientNetworkMS != nil || snapshot.Observations[0].ServiceFailureRate != nil || snapshot.Observations[0].CapacityUtilization != nil)), "origin socket invented missing metrics")
@@ -113,12 +105,9 @@ func TestBoundedQualityBindingRetainsProbeFailureWithoutFabricatedRTT(t *testing
 	now := time.Now().UTC()
 	digest := "sha256:" + strings.Repeat("a", 64)
 	failed := true
-	sample := model.EdgeNetworkSample{ID: "probe-failed", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming",
-		RouteDigest: digest, BundleVersion: "serving-bundle", ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_probe_v1", ServiceConnectFailed: &failed, ObservedAt: now.Add(-time.Second)}
-	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix,
-		Proof: routeprobe.Proof{Digest: digest, Version: sample.BundleVersion, CheckedAt: now}}}}
-	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultNetworkPolicy(),
-		Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
+	sample := model.EdgeNetworkSample{ID: "probe-failed", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: digest, BundleVersion: "serving-bundle", ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_probe_v1", ServiceConnectFailed: &failed, ObservedAt: now.Add(-time.Second)}
+	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: routeprobe.Proof{Digest: digest, Version: sample.BundleVersion, CheckedAt: now}}}}
+	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
 	testkit.Require(t, !(len(snapshot.Observations) != 1 || snapshot.Observations[0].ServiceNetworkMS != nil || snapshot.Observations[0].ServiceFailureRate == nil || *snapshot.Observations[0].ServiceFailureRate != 1), "failed connection lost its outcome or fabricated RTT", snapshot.Observations)
 	if receipt, err := edgequality.Capture(snapshot); err != nil {
@@ -146,11 +135,8 @@ func TestQualityClientNetworkBindingPreservesMissingMetricsAndScope(t *testing.T
 	now := time.Now().UTC()
 	rtt := 180.5
 	digest := "sha256:" + strings.Repeat("a", 64)
-	sample := model.EdgeNetworkSample{ID: "client-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming",
-		RouteDigest: digest, BundleVersion: "serving-bundle", Source: "public_front_tcp_info_v1", ObservedAt: now.Add(-time.Second),
-		ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "b", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now.Add(-time.Second), TCPInfoAvailable: true, RTTMS: &rtt}}
-	evidence := dnsserver.QualityAnswerEvidence{EdgeID: "edge-a", Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: sample.Hostname, Path: "/",
-		Proof: routeprobe.Proof{Digest: digest, Version: "serving-bundle", CheckedAt: now}}}}
+	sample := model.EdgeNetworkSample{ID: "client-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: digest, BundleVersion: "serving-bundle", Source: "public_front_tcp_info_v1", ObservedAt: now.Add(-time.Second), ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "b", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now.Add(-time.Second), TCPInfoAvailable: true, RTTMS: &rtt}}
+	evidence := dnsserver.QualityAnswerEvidence{EdgeID: "edge-a", Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: sample.Hostname, Path: "/", Proof: routeprobe.Proof{Digest: digest, Version: "serving-bundle", CheckedAt: now}}}}
 	for _, scope := range []string{"global", "tcp_peer:203.0.113.0/24", "tcp_peer:198.51.100.0/24", "asn:64500"} {
 		for _, available := range []bool{true, false} {
 			modified := sample
@@ -159,8 +145,7 @@ func TestQualityClientNetworkBindingPreservesMissingMetricsAndScope(t *testing.T
 			if !available {
 				client.TCPInfoAvailable, client.RTTMS = false, nil
 			}
-			snapshot := edgequality.Snapshot{CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: scope,
-				Candidates: []edgequality.Candidate{{EdgeID: "edge-a", EdgeGroupID: "shared"}}, NetworkSamples: []model.EdgeNetworkSample{modified}}
+			snapshot := edgequality.Snapshot{CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: scope, Candidates: []edgequality.Candidate{{EdgeID: "edge-a", EdgeGroupID: "shared"}}, NetworkSamples: []model.EdgeNetworkSample{modified}}
 			bindPhysicalQualityEvidence(&snapshot, evidence)
 			if scope != "global" && scope != client.Scope {
 				testkit.Require(t, len(snapshot.Observations) == 0, "TCP peer scope attributed to unrelated cohort", scope)
@@ -177,16 +162,11 @@ func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)
 	witness := testkit.Must(networkwitness.FromProof(sample, "203.0.113.5", proof, now))(t)
-	witness.RouteWitness.NodeCapacity = &model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-uid-a", ObservedAt: now.Add(-5 * time.Second),
-		ValidUntil: now.Add(115 * time.Second), CPUObservedAt: now.Add(-2 * time.Second), MemoryObservedAt: now.Add(-5 * time.Second),
-		CPUUsageNanoCores: 250_000_000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 128 << 20, MemoryAllocatableBytes: 1 << 30, Pressure: []string{}}
-	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global",
-		Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: proof}}}
-	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global",
-		Policy: edgequality.DefaultNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{witness}}
+	witness.RouteWitness.NodeCapacity = &model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-uid-a", ObservedAt: now.Add(-5 * time.Second), ValidUntil: now.Add(115 * time.Second), CPUObservedAt: now.Add(-2 * time.Second), MemoryObservedAt: now.Add(-5 * time.Second), CPUUsageNanoCores: 250_000_000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 128 << 20, MemoryAllocatableBytes: 1 << 30, Pressure: []string{}}
+	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: proof}}}
+	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: sample.Hostname, TrafficClass: sample.TrafficClass, Scope: "global", Policy: edgequality.DefaultNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{witness}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
-	testkit.Require(t, !(len(snapshot.Observations) != 1 || snapshot.Observations[0].CapacityUtilization == nil || *snapshot.Observations[0].CapacityUtilization != 0.25 ||
-		!snapshot.Observations[0].ObservedAt.Equal(witness.RouteWitness.NodeCapacity.ObservedAt)), "capacity denominator or metric time lost", snapshot.Observations)
+	testkit.Require(t, !(len(snapshot.Observations) != 1 || snapshot.Observations[0].CapacityUtilization == nil || *snapshot.Observations[0].CapacityUtilization != 0.25 || !snapshot.Observations[0].ObservedAt.Equal(witness.RouteWitness.NodeCapacity.ObservedAt)), "capacity denominator or metric time lost", snapshot.Observations)
 	receipt := testkit.Must(edgequality.Capture(snapshot))(t)
 	if _, err := edgequality.Replay(receipt); err != nil {
 		t.Fatal(err)
@@ -212,12 +192,7 @@ func TestPhysicalQualityBatchSnapshotContextAttachment(t *testing.T) {
 	if snap, _ := base.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot); snap != nil {
 		t.Fatalf("expected nil snapshot on plain context, got %+v", snap)
 	}
-	want := &physicalQualityBatchSnapshot{
-		nodes:        []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "shared", Healthy: true}},
-		quarantine:   map[string]model.NodeDeepHealthResult{},
-		hasAdmission: true,
-		admission:    model.EdgeDNSAdmissionIntent{State: "allowed"},
-	}
+	want := &physicalQualityBatchSnapshot{nodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "shared", Healthy: true}}, quarantine: map[string]model.NodeDeepHealthResult{}, hasAdmission: true, admission: model.EdgeDNSAdmissionIntent{State: "allowed"}}
 	withSnap := context.WithValue(base, physicalQualityBatchSnapshotKey{}, want)
 	got, _ := withSnap.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
 	testkit.Requiref(t, !(got != want || len(got.nodes) != 1 || got.nodes[0].ID != "edge-a" || !got.hasAdmission), "expected attached batch snapshot, got %+v", got)

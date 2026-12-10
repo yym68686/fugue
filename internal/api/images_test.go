@@ -17,25 +17,8 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Image Replica Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
-	updater, updaterToken := testkit.Must2(s.EnrollNodeUpdater(
-		nodeSecret,
-		"worker-image",
-		"https://worker-image.example.com",
-		nil,
-		"worker-image",
-		"machine-image",
-		"v2",
-		"join-v2",
-		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage},
-	))(t)
-	image := testkit.Must(s.UpsertImage(model.Image{
-		TenantID:             tenant.ID,
-		AppID:                "app_1",
-		ImageRef:             "registry.fugue.internal:5000/fugue-apps/demo:git-abc",
-		CanonicalDigest:      "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		LifecycleState:       model.ImageLifecycleAvailable,
-		RequiredReplicaCount: 2,
-	}))(t)
+	updater, updaterToken := testkit.Must2(s.EnrollNodeUpdater(nodeSecret, "worker-image", "https://worker-image.example.com", nil, "worker-image", "machine-image", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage}))(t)
+	image := testkit.Must(s.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:git-abc", CanonicalDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", LifecycleState: model.ImageLifecycleAvailable, RequiredReplicaCount: 2}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{RegistryPullBase: "registry.fugue.internal:5000"})
 	form := url.Values{}
 	form.Set("image_id", image.ID)
@@ -80,12 +63,7 @@ func TestCreateImageReplicationTaskDispatchesExecutableNodeTask(t *testing.T) {
 	if response := performJSONRequest(t, server, http.MethodPost, "/v1/image-replication-tasks", readKey, request); response.Code != http.StatusForbidden {
 		t.Fatalf("read-only key can dispatch node work: %d", response.Code)
 	}
-	for _, invalid := range []map[string]string{
-		{"image_id": image.ID},
-		{"image_id": image.ID, "target_cluster_node_name": updater.ClusterNodeName, "target_runtime_id": "different-runtime"},
-		{"image_id": image.ID, "target_cluster_node_name": updater.ClusterNodeName, "app_id": "different-app"},
-		{"image_id": image.ID, "target_cluster_node_name": updater.ClusterNodeName, "source_cache_endpoint": "http://unreported-source.example:5000"},
-	} {
+	for _, invalid := range []map[string]string{{"image_id": image.ID}, {"image_id": image.ID, "target_cluster_node_name": updater.ClusterNodeName, "target_runtime_id": "different-runtime"}, {"image_id": image.ID, "target_cluster_node_name": updater.ClusterNodeName, "app_id": "different-app"}, {"image_id": image.ID, "target_cluster_node_name": updater.ClusterNodeName, "source_cache_endpoint": "http://unreported-source.example:5000"}} {
 		if response := performJSONRequest(t, server, http.MethodPost, "/v1/image-replication-tasks", deployKey, invalid); response.Code < 400 {
 			t.Fatalf("invalid transfer accepted: %+v", invalid)
 		}

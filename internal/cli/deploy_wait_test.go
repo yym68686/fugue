@@ -19,9 +19,7 @@ func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {
 	}()
 	attempts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/operations/op_123" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/operations/op_123"), "unexpected request %s %s", r.Method, r.URL.String())
 		attempts++
 		if attempts == 1 {
 			http.Error(w, "error code: 502", http.StatusBadGateway)

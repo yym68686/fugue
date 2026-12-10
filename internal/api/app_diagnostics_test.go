@@ -65,14 +65,7 @@ func TestQueryAppDatabaseRequiresBindingBeforeOpen(t *testing.T) {
 
 func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 	t.Parallel()
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{ServiceName: "demo-db", Database: "demo", User: "demo", Password: "secret"},
-		Env:       map[string]string{"DATABASE_URL": "postgresql://demo:secret@db.internal:5432/demo"},
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{ServiceName: "demo-db", Database: "demo", User: "demo", Password: "secret"}, Env: map[string]string{"DATABASE_URL": "postgresql://demo:secret@db.internal:5432/demo"}})
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	server.openAppDatabase = func(driverName, dsn string) (*sql.DB, error) {
@@ -80,12 +73,9 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 		testkit.Requiref(t, dsn == "postgresql://demo:secret@demo-db."+runtime.NamespaceForTenant(app.TenantID)+".svc.cluster.local:5432/demo", "unexpected dsn %q", dsn)
 		return db, nil
 	}
-	rows := sqlmock.NewRows([]string{"id", "status"}).
-		AddRow(1, "ok").
-		AddRow(2, "error")
+	rows := sqlmock.NewRows([]string{"id", "status"}).AddRow(1, "ok").AddRow(2, "error")
 	mock.ExpectBegin()
-	mock.ExpectQuery("select id, status from gateway_request_logs order by id").
-		WillReturnRows(rows)
+	mock.ExpectQuery("select id, status from gateway_request_logs order by id").WillReturnRows(rows)
 	mock.ExpectCommit()
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": "select id, status from gateway_request_logs order by id", "max_rows": 10})
 	mustStatus(t, recorder, http.StatusOK)
@@ -128,13 +118,7 @@ func TestQueryAppDatabaseMapsExecutionErrors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-				Image:     "ghcr.io/example/demo:latest",
-				Ports:     []int{8080},
-				Replicas:  1,
-				RuntimeID: "runtime_managed_shared",
-				Postgres:  &model.AppPostgresSpec{ServiceName: "demo-db", Database: "demo", User: "demo", Password: "secret"},
-			})
+			_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{ServiceName: "demo-db", Database: "demo", User: "demo", Password: "secret"}})
 			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			server.openAppDatabase = func(string, string) (*sql.DB, error) { return db, nil }
@@ -155,13 +139,7 @@ func TestQueryAppDatabaseMapsExecutionErrors(t *testing.T) {
 
 func TestQueryAppDatabaseQualifiesManagedPostgresHost(t *testing.T) {
 	t.Parallel()
-	stateStore, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	})
+	stateStore, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}})
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	storedApp := testkit.Must(stateStore.GetApp(app.ID))(t)
@@ -189,14 +167,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresHost(t *testing.T) {
 
 func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
 	t.Parallel()
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres"},
-		Env:       map[string]string{"DATABASE_URL": "postgresql+asyncpg://demo:secret@demo-postgres-rw:5432/demo"},
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres"}, Env: map[string]string{"DATABASE_URL": "postgresql+asyncpg://demo:secret@demo-postgres-rw:5432/demo"}})
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	expectedHost := "demo-postgres." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
@@ -221,14 +192,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
 
 func TestQueryAppDatabaseQualifiesManagedPostgresBaseServiceDatabaseURL(t *testing.T) {
 	t.Parallel()
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres"},
-		Env:       map[string]string{"DATABASE_URL": "postgresql://demo:secret@demo-postgres:5432/demo"},
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres"}, Env: map[string]string{"DATABASE_URL": "postgresql://demo:secret@demo-postgres:5432/demo"}})
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	expectedHost := "demo-postgres." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
@@ -275,12 +239,7 @@ func TestRequestAppInternalHTTPUsesEnvBackedHeader(t *testing.T) {
 			return backendTransport.RoundTrip(cloned)
 		}),
 	}
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/request", apiKey, map[string]any{
-		"method":           "GET",
-		"path":             "/admin/requests",
-		"query":            map[string][]string{"page": []string{"2"}, "status": []string{"500"}},
-		"headers_from_env": map[string]string{"X-Service-Key": "SERVICE_KEY"},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/request", apiKey, map[string]any{"method": "GET", "path": "/admin/requests", "query": map[string][]string{"page": []string{"2"}, "status": []string{"500"}}, "headers_from_env": map[string]string{"X-Service-Key": "SERVICE_KEY"}})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		StatusCode   int    `json:"status_code"`

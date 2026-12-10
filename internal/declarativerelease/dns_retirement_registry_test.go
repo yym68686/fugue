@@ -37,8 +37,7 @@ func TestRetiredDNSExecutorsCannotBeSelectedByActiveCodeReleases(t *testing.T) {
 			} `json:"workloads"`
 		}
 		mustNoErr(t, json.Unmarshal(read(path), &declaration))
-		testkit.Require(t, !(declaration.Schema != "fugue.dns-slot-retirement/v1" || declaration.Generation <= 0 ||
-			generations[declaration.Generation] || len(declaration.Workloads) == 0), "invalid or repeated DNS retirement declaration", path)
+		testkit.Require(t, !(declaration.Schema != "fugue.dns-slot-retirement/v1" || declaration.Generation <= 0 || generations[declaration.Generation] || len(declaration.Workloads) == 0), "invalid or repeated DNS retirement declaration", path)
 		generations[declaration.Generation] = true
 		for _, workload := range declaration.Workloads {
 			testkit.Require(t, workload.Name != "", "unnamed retired DNS workload", path)
@@ -51,8 +50,6 @@ func TestRetiredDNSExecutorsCannotBeSelectedByActiveCodeReleases(t *testing.T) {
 	for _, component := range retired.Components {
 		testkit.Require(t, stopped[component.Workload.Name], "retired catalog has no explicit retirement declaration", component.ID)
 		plan, err := BuildPlan(active, testSHA1, testSHA2, []string{component.IntentPath, component.ManifestPath})
-		if err != nil || len(plan.Releases) != 0 {
-			t.Fatal("historical template can reactivate a retired executor", component.ID, err)
-		}
+		testkit.Require(t, !(err != nil || len(plan.Releases) != 0), "historical template can reactivate a retired executor", component.ID, err)
 	}
 }

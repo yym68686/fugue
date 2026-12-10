@@ -13,9 +13,7 @@ import (
 func TestEdgeInventoryObservationSeparatesAdmissionFromFreshness(t *testing.T) {
 	now := time.Now().UTC()
 	observed := now.Add(-time.Minute)
-	node := model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a", WorkloadMode: model.EdgeWorkloadModeStatic,
-		Healthy: true, Status: model.EdgeHealthHealthy, LastHeartbeatAt: &observed, RouteBundleVersion: "routes",
-		CaddyRouteCount: 1, TLSStatus: model.EdgeTLSStatusReady}
+	node := model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a", WorkloadMode: model.EdgeWorkloadModeStatic, Healthy: true, Status: model.EdgeHealthHealthy, LastHeartbeatAt: &observed, RouteBundleVersion: "routes", CaddyRouteCount: 1, TLSStatus: model.EdgeTLSStatusReady}
 	for _, scenario := range []string{"healthy", "stale", "future", "missing", "draining", "unhealthy", "routes", "tls"} {
 		t.Run(scenario, func(t *testing.T) {
 			candidate := node

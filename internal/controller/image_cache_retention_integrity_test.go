@@ -21,33 +21,12 @@ func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	image, err := stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: app.ID, ImageRef: "registry.push.example/fugue-apps/demo:current", CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable})
 	mustNoErr(t, err)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
-		ImageID:         image.ID,
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		Digest:          digest,
-		NodeID:          "node-1",
-		RuntimeID:       "runtime_managed_shared",
-		ClusterNodeName: "worker-1",
-		Status:          model.ImageReplicaStatusPresent,
-		LastVerifiedAt:  timePointer(time.Now().UTC()),
-	})), "create active replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: tenant.ID, AppID: app.ID, Digest: digest, NodeID: "node-1", RuntimeID: "runtime_managed_shared", ClusterNodeName: "worker-1", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: timePointer(time.Now().UTC())})), "create active replica")
 	now := time.Now().UTC()
-	cacheNode, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
-		NodeID:            "node-1",
-		RuntimeID:         "runtime_managed_shared",
-		ClusterNodeName:   "worker-1",
-		ObservedAt:        now,
-		UnreferencedBlobs: []model.ImageCachePruneBlobCandidate{{Digest: digest, SizeBytes: 1024}},
-	}, nil)
+	cacheNode, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-1", RuntimeID: "runtime_managed_shared", ClusterNodeName: "worker-1", ObservedAt: now, UnreferencedBlobs: []model.ImageCachePruneBlobCandidate{{Digest: digest, SizeBytes: 1024}}}, nil)
 	mustNoErr(t, err)
 	_ = cacheNode
-	svc := &Service{
-		Store:            stateStore,
-		Config:           config.ControllerConfig{ImageCacheInventoryTTL: 2 * time.Hour, ImageStoreOrphanPruneGracePeriod: time.Nanosecond},
-		registryPushBase: "registry.push.example",
-		registryPullBase: "registry.pull.example",
-	}
+	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageCacheInventoryTTL: 2 * time.Hour, ImageStoreOrphanPruneGracePeriod: time.Nanosecond}, registryPushBase: "registry.push.example", registryPullBase: "registry.pull.example"}
 	_, err = svc.controllerImageCacheProtectedSet(context.Background())
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "live image reference scan incomplete")), "expected incomplete live scan to block protection snapshot, got %v", err)
 }

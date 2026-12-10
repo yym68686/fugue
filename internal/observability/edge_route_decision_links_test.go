@@ -15,18 +15,7 @@ func TestEdgeRouteDecisionMissingLinkQueryIsBoundedAndOrderIndependent(t *testin
 	t.Parallel()
 	testkit.Requiref(t, !(EdgeRouteDecisionRetention < 7*24*time.Hour || EdgeRouteDecisionRetention > 30*24*time.Hour), "decision evidence retention is outside the required bound: %s", EdgeRouteDecisionRetention)
 	query := edgeRouteDecisionMissingLinkQuery("fugue_observability")
-	for _, want := range []string{
-		"LEFT ANTI JOIN (SELECT tenant_id, app_id, decision_id, bundle_version, route_generation FROM fugue_observability.edge_route_decisions FINAL)",
-		"LEFT ANTI JOIN (SELECT tenant_id, app_id, correlation_key, request_id FROM fugue_observability.edge_route_decision_missing_links FINAL)",
-		"decision.tenant_id = rf.tenant_id",
-		"decision.app_id = rf.app_id",
-		"rf.ts <= now64(3) - INTERVAL 2 MINUTE",
-		"rf.ts >= now64(3) - INTERVAL 30 DAY",
-		"rf.status_code >= 500",
-		"rf.platform_error_class IN ('route_unavailable', 'no_healthy', 'bundle_signature', 'invariant')",
-		"rf.request_id != ''",
-		"LIMIT 100",
-	} {
+	for _, want := range []string{"LEFT ANTI JOIN (SELECT tenant_id, app_id, decision_id, bundle_version, route_generation FROM fugue_observability.edge_route_decisions FINAL)", "LEFT ANTI JOIN (SELECT tenant_id, app_id, correlation_key, request_id FROM fugue_observability.edge_route_decision_missing_links FINAL)", "decision.tenant_id = rf.tenant_id", "decision.app_id = rf.app_id", "rf.ts <= now64(3) - INTERVAL 2 MINUTE", "rf.ts >= now64(3) - INTERVAL 30 DAY", "rf.status_code >= 500", "rf.platform_error_class IN ('route_unavailable', 'no_healthy', 'bundle_signature', 'invariant')", "rf.request_id != ''", "LIMIT 100"} {
 		testkit.Requiref(t, strings.Contains(query, want), "missing bounded/out-of-order-safe query clause %q:\n%s", want, query)
 	}
 	for _, forbidden := range []string{"origin_dns", "origin_connect", "origin_unavailable", "evidence_unknown", "latency_regression", "origin_connected_application_5xx"} {

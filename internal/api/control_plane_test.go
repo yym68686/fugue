@@ -20,54 +20,18 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/fugue-system/deployments":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": "fugue-fugue-api", "labels": map[string]any{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue"}},
-						"spec":     map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}}}},
-						"status":   map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
-					},
-					{
-						"metadata": map[string]any{"name": "fugue-fugue-controller", "labels": map[string]any{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue"}},
-						"spec":     map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}}}},
-						"status":   map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
-					},
+					{"metadata": map[string]any{"name": "fugue-fugue-api", "labels": map[string]any{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue"}}, "spec": map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}}}}, "status": map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2}},
+					{"metadata": map[string]any{"name": "fugue-fugue-controller", "labels": map[string]any{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue"}}, "spec": map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}}}}, "status": map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2}},
 				},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/fugue-system/pods":
 			switch r.URL.Query().Get("labelSelector") {
 			case "":
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"items": []map[string]any{
-						{
-							"metadata": map[string]any{
-								"namespace":       "fugue-system",
-								"name":            "fugue-shared-workspace-provisioner-abc",
-								"labels":          map[string]any{"app.kubernetes.io/component": "shared-workspace-provisioner", "app.kubernetes.io/instance": "fugue"},
-								"ownerReferences": []map[string]any{{"kind": "ReplicaSet", "name": "fugue-shared-workspace-provisioner"}},
-							},
-							"status": map[string]any{"phase": "Pending", "reason": "Unschedulable", "message": "0/3 nodes are available"},
-						},
-					},
-				})
+				_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-shared-workspace-provisioner-abc", "labels": map[string]any{"app.kubernetes.io/component": "shared-workspace-provisioner", "app.kubernetes.io/instance": "fugue"}, "ownerReferences": []map[string]any{{"kind": "ReplicaSet", "name": "fugue-shared-workspace-provisioner"}}}, "status": map[string]any{"phase": "Pending", "reason": "Unschedulable", "message": "0/3 nodes are available"}}}})
 			case "app.kubernetes.io/component=api,app.kubernetes.io/instance=fugue":
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"items": []map[string]any{
-						{
-							"metadata": map[string]any{"name": "fugue-fugue-api-abc", "creationTimestamp": "2026-04-14T00:00:00Z"},
-							"spec":     map[string]any{"nodeName": "gcp2", "containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}},
-							"status":   map[string]any{"phase": "Running", "startTime": "2026-04-14T00:00:05Z", "containerStatuses": []map[string]any{{"name": "api", "ready": true}}},
-						},
-					},
-				})
+				_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "fugue-fugue-api-abc", "creationTimestamp": "2026-04-14T00:00:00Z"}, "spec": map[string]any{"nodeName": "gcp2", "containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}}, "status": map[string]any{"phase": "Running", "startTime": "2026-04-14T00:00:05Z", "containerStatuses": []map[string]any{{"name": "api", "ready": true}}}}}})
 			case "app.kubernetes.io/component=controller,app.kubernetes.io/instance=fugue":
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"items": []map[string]any{
-						{
-							"metadata": map[string]any{"name": "fugue-fugue-controller-xyz", "creationTimestamp": "2026-04-14T00:00:00Z"},
-							"spec":     map[string]any{"nodeName": "gcp3", "containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}},
-							"status":   map[string]any{"phase": "Running", "startTime": "2026-04-14T00:00:06Z", "containerStatuses": []map[string]any{{"name": "controller", "ready": true}}},
-						},
-					},
-				})
+				_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "fugue-fugue-controller-xyz", "creationTimestamp": "2026-04-14T00:00:00Z"}, "spec": map[string]any{"nodeName": "gcp3", "containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}}, "status": map[string]any{"phase": "Running", "startTime": "2026-04-14T00:00:06Z", "containerStatuses": []map[string]any{{"name": "controller", "ready": true}}}}}})
 			default:
 				t.Fatalf("unexpected pod selector %q", r.URL.Query().Get("labelSelector"))
 			}
@@ -95,12 +59,8 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 	testkit.Requiref(t, response.ControlPlane.LiveVersion == "6518ea4fd994ef90cb29c12f2e7a09b69751b158", "expected live control plane version tag, got %q", response.ControlPlane.LiveVersion)
 	testkit.Requiref(t, response.ControlPlane.Status == controlPlaneStatusReady, "expected control plane status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Status)
 	testkit.Requiref(t, len(response.ControlPlane.Components) == 2, "expected 2 components, got %d", len(response.ControlPlane.Components))
-	if len(response.ControlPlane.Components[0].ObservedImageTags) != 1 {
-		t.Fatalf("expected api observed image tags, got %+v", response.ControlPlane.Components[0].ObservedImageTags)
-	}
-	if len(response.ControlPlane.Components[1].ObservedPods) != 1 {
-		t.Fatalf("expected controller observed pods, got %+v", response.ControlPlane.Components[1].ObservedPods)
-	}
+	testkit.Requiref(t, len(response.ControlPlane.Components[0].ObservedImageTags) == 1, "expected api observed image tags, got %+v", response.ControlPlane.Components[0].ObservedImageTags)
+	testkit.Requiref(t, len(response.ControlPlane.Components[1].ObservedPods) == 1, "expected controller observed pods, got %+v", response.ControlPlane.Components[1].ObservedPods)
 	testkit.Requiref(t, response.ControlPlane.Components[0].Status == controlPlaneStatusReady, "expected api status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Components[0].Status)
 	testkit.Requiref(t, response.ControlPlane.Components[1].Status == controlPlaneStatusReady, "expected controller status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Components[1].Status)
 	testkit.Requiref(t, !(len(response.ControlPlane.Warnings) != 1 || response.ControlPlane.Warnings[0].Name != "fugue-shared-workspace-provisioner"), "expected non-core pending pod warning, got %+v", response.ControlPlane.Warnings)

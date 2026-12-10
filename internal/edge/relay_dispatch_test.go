@@ -84,12 +84,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		route.RuntimeID = "fixture-runtime"
 		route.Upstreams[0].RuntimeID = route.RuntimeID
 		route.Upstreams[0].ServicePort = port
-		route.Upstreams[0].OriginBinding = &model.EdgeOriginServiceBinding{
-			ClusterID: "fixture-cluster", TenantID: route.TenantID, AppID: route.AppID,
-			ReleaseID: route.Upstreams[0].ReleaseID, RuntimeID: route.RuntimeID,
-			ServiceUID: "fixture-service", ClusterIP: originIP.String(), Port: port,
-			IssuedAt: now.Add(-time.Minute), ValidUntil: now.Add(5 * time.Minute),
-		}
+		route.Upstreams[0].OriginBinding = &model.EdgeOriginServiceBinding{ClusterID: "fixture-cluster", TenantID: route.TenantID, AppID: route.AppID, ReleaseID: route.Upstreams[0].ReleaseID, RuntimeID: route.RuntimeID, ServiceUID: "fixture-service", ClusterIP: originIP.String(), Port: port, IssuedAt: now.Add(-time.Minute), ValidUntil: now.Add(5 * time.Minute)}
 	}
 	bundle := model.EdgeRouteBundle{Version: "live", ValidUntil: now.Add(time.Hour), Routes: []model.EdgeRouteBinding{route}}
 	makeEdge := func(id, tlsName string, serial int64) *edgeOriginRelay {
@@ -100,9 +95,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		}
 		s.bundle, s.snapshot = &bundle, Status{Healthy: true, CaddyAppliedVersion: "live"}
 		s.routeIndex.Store(buildEdgeRouteIndex(bundle, group, routePublicationMetadata{}))
-		return &edgeOriginRelay{s: s, certificate: cert(tlsName, serial), roots: roots, process: relayRandomID(),
-			probes: map[relayProbeKey]relayroute.Window{}, remote: map[string]relayRemote{}, clients: map[relayroute.Endpoint]*http.Client{},
-			permits: map[string]relayPermit{}, dispatches: map[relayDispatchKey]time.Time{}}
+		return &edgeOriginRelay{s: s, certificate: cert(tlsName, serial), roots: roots, process: relayRandomID(), probes: map[relayProbeKey]relayroute.Window{}, remote: map[string]relayRemote{}, clients: map[relayroute.Endpoint]*http.Client{}, permits: map[string]relayPermit{}, dispatches: map[relayDispatchKey]time.Time{}}
 	}
 	aTLS, bTLS := "worker-a.example.test", "worker-b.example.test"
 	a, b := makeEdge(aID, aTLS, 2), makeEdge(bID, bTLS, 3)
@@ -113,9 +106,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	source := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := count.Add(1)
 		raw, err := io.ReadAll(r.Body)
-		testkit.Checkf(t, !(err != nil || string(raw) != "payload" || r.URL.Path != path || r.URL.RawQuery != "z=1&a=x%20y" ||
-			r.Header.Get("Authorization") != "Bearer test" || r.Header.Get("X-Forwarded-For") != "203.0.113.11" ||
-			r.Header.Get(relayPermitHeader) != "" || r.Header.Get("X-Fugue-Release-Id") != "release-test"), "dispatch %d changed request: %v path=%q query=%q", n, err, r.URL.Path, r.URL.RawQuery)
+		testkit.Checkf(t, !(err != nil || string(raw) != "payload" || r.URL.Path != path || r.URL.RawQuery != "z=1&a=x%20y" || r.Header.Get("Authorization") != "Bearer test" || r.Header.Get("X-Forwarded-For") != "203.0.113.11" || r.Header.Get(relayPermitHeader) != "" || r.Header.Get("X-Fugue-Release-Id") != "release-test"), "dispatch %d changed request: %v path=%q query=%q", n, err, r.URL.Path, r.URL.RawQuery)
 		if drop.Load() {
 			panic(http.ErrAbortHandler)
 		}
@@ -331,9 +322,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	mustNoErr(t, err)
 	defer resp.Body.Close()
 	line, err := bufio.NewReader(resp.Body).ReadString('\n')
-	if err != nil || resp.StatusCode != http.StatusOK || line != "data: observed\n" || count.Load() != 4 {
-		t.Fatalf("public streaming failed: status %d, line %q, executions %d, error %v", resp.StatusCode, line, count.Load(), err)
-	}
+	testkit.Requiref(t, !(err != nil || resp.StatusCode != http.StatusOK || line != "data: observed\n" || count.Load() != 4), "public streaming failed: status %d, line %q, executions %d, error %v", resp.StatusCode, line, count.Load(), err)
 	cancel()
 	select {
 	case <-canceled:

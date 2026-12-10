@@ -207,12 +207,8 @@ func TestEnvironmentRetirementStatusUpdateBeforeScalarTransferKeepsCASBound(t *t
 			mapField(beforeTransfer, "metadata")["resourceVersion"] = "43"
 			conflict := errors.New(`Apply failed with 1 conflict: conflict with "helm" using apps/v1: .spec.template.spec.containers[name="dns"].env[name="KEEP"].value`)
 			expected, expectedErr := expectedStateAfterOwnershipTransfer(beforeTransfer, statusUpdate, transferred, ownershipConvergencePointers(release, declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "system", Name: "dns-agent"}, desired), release.Workload.FieldManager, conflict)
-			if !drift && (expectedErr != nil || digestJSON(sanitizeObservedResource(expected)) != digestJSON(sanitizeObservedResource(transferred))) {
-				t.Fatalf("fixture transfer mismatch: %v expected=%s actual=%s", expectedErr, mustJSON(t, expected), mustJSON(t, transferred))
-			}
-			if !drift && digestJSON(sanitizeObservedResource(retired)) != digestJSON(sanitizeObservedResource(statusUpdate)) {
-				t.Fatalf("fixture status mismatch: before=%s after=%s", mustJSON(t, retired), mustJSON(t, statusUpdate))
-			}
+			testkit.Requiref(t, !(!drift && (expectedErr != nil || digestJSON(sanitizeObservedResource(expected)) != digestJSON(sanitizeObservedResource(transferred)))), "fixture transfer mismatch: %v expected=%s actual=%s", expectedErr, mustJSON(t, expected), mustJSON(t, transferred))
+			testkit.Requiref(t, !(!drift && digestJSON(sanitizeObservedResource(retired)) != digestJSON(sanitizeObservedResource(statusUpdate))), "fixture status mismatch: before=%s after=%s", mustJSON(t, retired), mustJSON(t, statusUpdate))
 			directory := t.TempDir()
 			t.Setenv("RETIRE_SEQUENCE_DIR", directory)
 			for filename, value := range map[string]map[string]any{"live": live, "retired": retired, "status": statusUpdate, "transferred": transferred} {

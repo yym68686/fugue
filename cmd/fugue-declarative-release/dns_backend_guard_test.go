@@ -19,10 +19,7 @@ func TestDNSCodeReplacementRequiresTransportHandoff(t *testing.T) {
 	for _, scenario := range []string{"selected", "unselected", "same template", "bootstrap", "transport unavailable", "truncated services", "internal service"} {
 		t.Run(scenario, func(t *testing.T) {
 			identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "test", Name: "dns-a"}
-			workload := map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"namespace": "test", "name": "dns-a"}, "spec": map[string]any{"template": map[string]any{
-				"metadata": map[string]any{"labels": map[string]any{"slot": "a"}, "annotations": map[string]any{"fugue.pro/consumer-identity": `{"component":"dns-server"}`}},
-				"spec":     map[string]any{"containers": []any{map[string]any{"name": "dns", "image": "registry.example/dns@sha256:old"}}},
-			}}}
+			workload := map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"namespace": "test", "name": "dns-a"}, "spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"labels": map[string]any{"slot": "a"}, "annotations": map[string]any{"fugue.pro/consumer-identity": `{"component":"dns-server"}`}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "dns", "image": "registry.example/dns@sha256:old"}}}}}}
 			current := &unstructured.Unstructured{Object: workload}
 			objects := []runtime.Object{current.DeepCopy()}
 			if scenario == "bootstrap" {
@@ -59,10 +56,7 @@ func TestIndependentFrontReplacementRequiresPublicTransportHandoff(t *testing.T)
 	for _, scenario := range []string{"selected", "unselected", "same template", "bootstrap", "transport unavailable", "truncated services", "internal service"} {
 		t.Run(scenario, func(t *testing.T) {
 			identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "test", Name: "dns-a"}
-			workload := map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"namespace": "test", "name": "dns-a"}, "spec": map[string]any{"template": map[string]any{
-				"metadata": map[string]any{"labels": map[string]any{"slot": "a"}, "annotations": map[string]any{"fugue.pro/edge-front-transport": "independent/v1"}},
-				"spec":     map[string]any{"containers": []any{map[string]any{"name": "dns", "image": "registry.example/dns@sha256:old"}}},
-			}}}
+			workload := map[string]any{"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": map[string]any{"namespace": "test", "name": "dns-a"}, "spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"labels": map[string]any{"slot": "a"}, "annotations": map[string]any{"fugue.pro/edge-front-transport": "independent/v1"}}, "spec": map[string]any{"containers": []any{map[string]any{"name": "dns", "image": "registry.example/dns@sha256:old"}}}}}}
 			current := &unstructured.Unstructured{Object: workload}
 			objects := []runtime.Object{current.DeepCopy()}
 			if scenario == "bootstrap" {

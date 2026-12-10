@@ -55,10 +55,7 @@ func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T
 			ns := runtimepkg.NamespaceForTenant(tenant.ID)
 			clusterName := desired.Postgres.ServiceName
 			podName := clusterName + "-1"
-			affinity := map[string]any{"nodeAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{"nodeSelectorTerms": []any{map[string]any{"matchExpressions": []any{
-				map[string]any{"key": "fugue.io/runtime-id", "operator": "In", "values": []string{model.DefaultManagedRuntimeID}},
-				map[string]any{"key": "fugue.io/tenant-id", "operator": "In", "values": []string{tenant.ID}},
-			}}}}}}
+			affinity := map[string]any{"nodeAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{"nodeSelectorTerms": []any{map[string]any{"matchExpressions": []any{map[string]any{"key": "fugue.io/runtime-id", "operator": "In", "values": []string{model.DefaultManagedRuntimeID}}, map[string]any{"key": "fugue.io/tenant-id", "operator": "In", "values": []string{tenant.ID}}}}}}}}
 			cluster := map[string]any{"metadata": map[string]any{"name": clusterName, "uid": "cluster-uid", "resourceVersion": "1"}, "spec": map[string]any{"instances": 1, "affinity": affinity, "storage": map[string]any{"size": "5Gi", "storageClass": "expandable", "resizeInUseVolumes": true}}, "status": map[string]any{"currentPrimary": podName, "targetPrimary": podName, "readyInstances": 1}}
 			pod := map[string]any{"metadata": map[string]any{"name": podName, "namespace": ns, "uid": "pod-original", "resourceVersion": "1"}, "spec": map[string]any{"nodeName": "worker", "affinity": affinity, "containers": []any{map[string]any{"name": "postgres"}}, "volumes": []any{map[string]any{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": podName}}}}, "status": map[string]any{"phase": "Running", "podIP": "192.0.2.10", "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}, "containerStatuses": []any{map[string]any{"name": "postgres", "ready": true, "restartCount": 2, "state": map[string]any{"running": map[string]any{"startedAt": "2026-01-01T00:00:00Z"}}}}}}
 			pvcSize, clusterPatches, pvcPatches := "5Gi", 0, 0

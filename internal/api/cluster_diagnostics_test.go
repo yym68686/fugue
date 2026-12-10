@@ -27,16 +27,8 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 		case "/apis/apps/v1/namespaces/fugue-system/deployments":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": "fugue-fugue-api", "labels": map[string]any{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue"}},
-						"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "api", "image": "ghcr.io/acme/fugue-api:deadbeef"}}}}},
-						"status":   map[string]any{"readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1},
-					},
-					{
-						"metadata": map[string]any{"name": "fugue-fugue-controller", "labels": map[string]any{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue"}},
-						"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/acme/fugue-controller:deadbeef"}}}}},
-						"status":   map[string]any{"readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1},
-					},
+					{"metadata": map[string]any{"name": "fugue-fugue-api", "labels": map[string]any{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue"}}, "spec": map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "api", "image": "ghcr.io/acme/fugue-api:deadbeef"}}}}}, "status": map[string]any{"readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}},
+					{"metadata": map[string]any{"name": "fugue-fugue-controller", "labels": map[string]any{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue"}}, "spec": map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/acme/fugue-controller:deadbeef"}}}}}, "status": map[string]any{"readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1}},
 				},
 			})
 		default:
@@ -49,30 +41,10 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 		if want := "/repos/acme/fugue/actions/workflows/deploy-control-plane.yml/runs"; r.URL.Path != want {
 			t.Fatalf("unexpected github api path %q", r.URL.Path)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"workflow_runs": []map[string]any{
-				{
-					"status":      "completed",
-					"conclusion":  "success",
-					"run_number":  42,
-					"event":       "push",
-					"head_branch": "main",
-					"head_sha":    "deadbeef",
-					"html_url":    "https://github.com/acme/fugue/actions/runs/42",
-					"created_at":  "2026-04-14T00:00:00Z",
-					"updated_at":  "2026-04-14T00:10:00Z",
-				},
-			},
-		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": []map[string]any{{"status": "completed", "conclusion": "success", "run_number": 42, "event": "push", "head_branch": "main", "head_sha": "deadbeef", "html_url": "https://github.com/acme/fugue/actions/runs/42", "created_at": "2026-04-14T00:00:00Z", "updated_at": "2026-04-14T00:10:00Z"}}})
 	}))
 	defer githubServer.Close()
-	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{
-		ControlPlaneNamespace:        "fugue-system",
-		ControlPlaneReleaseInstance:  "fugue",
-		ControlPlaneGitHubRepository: "acme/fugue",
-		ControlPlaneGitHubWorkflow:   "deploy-control-plane.yml",
-		ControlPlaneGitHubAPIURL:     githubServer.URL,
-	})
+	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{ControlPlaneNamespace: "fugue-system", ControlPlaneReleaseInstance: "fugue", ControlPlaneGitHubRepository: "acme/fugue", ControlPlaneGitHubWorkflow: "deploy-control-plane.yml", ControlPlaneGitHubAPIURL: githubServer.URL})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
@@ -82,9 +54,7 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 		ControlPlane model.ControlPlaneStatus `json:"control_plane"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.ControlPlane.DeployWorkflow == nil {
-		t.Fatalf("expected deploy workflow to be populated, got %+v", response.ControlPlane)
-	}
+	testkit.Requiref(t, response.ControlPlane.DeployWorkflow != nil, "expected deploy workflow to be populated, got %+v", response.ControlPlane)
 	testkit.Requiref(t, !(response.ControlPlane.DeployWorkflow.RunNumber != 42 || response.ControlPlane.DeployWorkflow.HeadSHA != "deadbeef"), "unexpected deploy workflow: %+v", response.ControlPlane.DeployWorkflow)
 }
 
@@ -97,15 +67,7 @@ func TestListClusterPodsReturnsSystemPods(t *testing.T) {
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"namespace": "kube-system", "name": "coredns-abc", "ownerReferences": []map[string]any{{"kind": "ReplicaSet", "name": "coredns-85f7d9b4"}}},
-						"spec":     map[string]any{"nodeName": "gcp1", "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}},
-						"status": map[string]any{
-							"phase":             "Running",
-							"qosClass":          "Burstable",
-							"containerStatuses": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1", "ready": true, "restartCount": 1, "state": map[string]any{"running": map[string]any{}}}},
-						},
-					},
+					{"metadata": map[string]any{"namespace": "kube-system", "name": "coredns-abc", "ownerReferences": []map[string]any{{"kind": "ReplicaSet", "name": "coredns-85f7d9b4"}}}, "spec": map[string]any{"nodeName": "gcp1", "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}}, "status": map[string]any{"phase": "Running", "qosClass": "Burstable", "containerStatuses": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1", "ready": true, "restartCount": 1, "state": map[string]any{"running": map[string]any{}}}}}},
 					{"metadata": map[string]any{"namespace": "kube-system", "name": "coredns-failed"}, "spec": map[string]any{"nodeName": "gcp2"}, "status": map[string]any{"phase": "Failed"}},
 				},
 			})
@@ -125,9 +87,7 @@ func TestListClusterPodsReturnsSystemPods(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, len(response.ClusterPods) == 1, "expected one non-terminated pod, got %+v", response.ClusterPods)
 	testkit.Requiref(t, !(response.ClusterPods[0].Namespace != "kube-system" || response.ClusterPods[0].NodeName != "gcp1"), "unexpected cluster pod: %+v", response.ClusterPods[0])
-	if response.ClusterPods[0].Owner == nil || response.ClusterPods[0].Owner.Name != "coredns-85f7d9b4" {
-		t.Fatalf("expected owner reference, got %+v", response.ClusterPods[0].Owner)
-	}
+	testkit.Requiref(t, !(response.ClusterPods[0].Owner == nil || response.ClusterPods[0].Owner.Name != "coredns-85f7d9b4"), "expected owner reference, got %+v", response.ClusterPods[0].Owner)
 }
 
 func TestGetClusterLogsPreservesKubernetesClientErrorStatus(t *testing.T) {
@@ -175,19 +135,7 @@ func TestListClusterEventsFallsBackToEventsV1WhenCoreEventsForbidden(t *testing.
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"events is forbidden","reason":"Forbidden","code":403}`))
 		case "/apis/events.k8s.io/v1/namespaces/kube-system/events":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata":        map[string]any{"namespace": "kube-system", "name": "coredns.182739"},
-						"regarding":       map[string]any{"kind": "Pod", "namespace": "kube-system", "name": "coredns-abc"},
-						"type":            "Warning",
-						"reason":          "BackOff",
-						"note":            "Back-off restarting failed container",
-						"eventTime":       "2026-04-15T01:10:00.000000Z",
-						"deprecatedCount": 3,
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"namespace": "kube-system", "name": "coredns.182739"}, "regarding": map[string]any{"kind": "Pod", "namespace": "kube-system", "name": "coredns-abc"}, "type": "Warning", "reason": "BackOff", "note": "Back-off restarting failed container", "eventTime": "2026-04-15T01:10:00.000000Z", "deprecatedCount": 3}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -217,30 +165,14 @@ func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 				"apiVersion": "apps/v1",
 				"kind":       "Deployment",
 				"metadata":   map[string]any{"namespace": "kube-system", "name": "coredns", "labels": map[string]any{"k8s-app": "kube-dns"}},
-				"spec": map[string]any{
-					"replicas": 2,
-					"selector": map[string]any{"matchLabels": map[string]any{"k8s-app": "kube-dns"}},
-					"template": map[string]any{"spec": map[string]any{"nodeSelector": map[string]any{"kubernetes.io/os": "linux"}, "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}}},
-				},
-				"status": map[string]any{"replicas": 2, "readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
+				"spec":       map[string]any{"replicas": 2, "selector": map[string]any{"matchLabels": map[string]any{"k8s-app": "kube-dns"}}, "template": map[string]any{"spec": map[string]any{"nodeSelector": map[string]any{"kubernetes.io/os": "linux"}, "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}}}},
+				"status":     map[string]any{"replicas": 2, "readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
 			})
 		case r.URL.Path == "/api/v1/namespaces/kube-system/pods":
 			if got := r.URL.Query().Get("labelSelector"); !strings.Contains(got, "k8s-app=kube-dns") {
 				t.Fatalf("expected coredns label selector, got %q", got)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"namespace": "kube-system", "name": "coredns-abc"},
-						"spec":     map[string]any{"nodeName": "gcp1", "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}},
-						"status": map[string]any{
-							"phase":             "Running",
-							"conditions":        []map[string]any{{"type": "Ready", "status": "True"}},
-							"containerStatuses": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1", "ready": true, "restartCount": 0, "state": map[string]any{"running": map[string]any{}}}},
-						},
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"namespace": "kube-system", "name": "coredns-abc"}, "spec": map[string]any{"nodeName": "gcp1", "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}}, "status": map[string]any{"phase": "Running", "conditions": []map[string]any{{"type": "Ready", "status": "True"}}, "containerStatuses": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1", "ready": true, "restartCount": 0, "state": map[string]any{"running": map[string]any{}}}}}}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -281,13 +213,7 @@ func TestExecClusterPodRetriesTransientEOF(t *testing.T) {
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	runner := &fakeFilesystemExecRunner{errs: []error{io.EOF}, outputs: [][]byte{[]byte("ok\n")}}
 	server.filesystemExecRunner = runner
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/cluster/exec", "bootstrap-secret", map[string]any{
-		"namespace":      "kube-system",
-		"pod":            "coredns-abc",
-		"command":        []string{"cat", "/etc/resolv.conf"},
-		"retries":        2,
-		"retry_delay_ms": 1,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/cluster/exec", "bootstrap-secret", map[string]any{"namespace": "kube-system", "pod": "coredns-abc", "command": []string{"cat", "/etc/resolv.conf"}, "retries": 2, "retry_delay_ms": 1})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		Output       string `json:"output"`
@@ -319,17 +245,7 @@ func (r *freshAttemptTimeoutExecRunner) Run(ctx context.Context, namespace, podN
 
 func TestRunClusterExecRetriesUseFreshAttemptTimeout(t *testing.T) {
 	runner := &freshAttemptTimeoutExecRunner{}
-	output, attempts := testkit.Must2(runClusterExecWithRetries(
-		context.Background(),
-		runner,
-		"kube-system",
-		"coredns-abc",
-		"coredns",
-		[]string{"sh", "-lc", "echo ok"},
-		1,
-		time.Millisecond,
-		200*time.Millisecond,
-	))(t)
+	output, attempts := testkit.Must2(runClusterExecWithRetries(context.Background(), runner, "kube-system", "coredns-abc", "coredns", []string{"sh", "-lc", "echo ok"}, 1, time.Millisecond, 200*time.Millisecond))(t)
 	testkit.Requiref(t, !(string(output) != "ok\n" || attempts != 2), "unexpected output=%q attempts=%d", output, attempts)
 	testkit.Requiref(t, len(runner.remaining) == 2, "expected two attempts, got %d", len(runner.remaining))
 	testkit.Requiref(t, runner.remaining[1] >= 150*time.Millisecond, "expected retry attempt to receive a fresh timeout, got remaining=%s", runner.remaining[1])
@@ -340,15 +256,7 @@ func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T)
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "WebSocket Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
-	app := testkit.Must(stateStore.CreateImportedApp(
-		tenant.ID,
-		project.ID,
-		"demo",
-		"",
-		model.AppSpec{RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{3000}},
-		model.AppSource{Type: model.AppSourceTypeUpload},
-		model.AppRoute{Hostname: "demo.apps.example.com", PublicURL: "http://public.example.test", ServicePort: 3000},
-	))(t)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{3000}}, model.AppSource{Type: model.AppSourceTypeUpload}, model.AppRoute{Hostname: "demo.apps.example.com", PublicURL: "http://public.example.test", ServicePort: 3000}))(t)
 	serviceHost := appproxy.ServiceHost(runtime.NamespaceForTenant(tenant.ID), runtime.RuntimeAppResourceName(app))
 	probeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.URL.Path == "/ws", "unexpected probe path %q", r.URL.Path)

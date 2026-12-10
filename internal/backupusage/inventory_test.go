@@ -9,13 +9,7 @@ import (
 )
 
 func TestBackupUsageTenantObjectOwnershipIsCanonical(t *testing.T) {
-	tests := map[string]bool{
-		"apps/tenant_a/project/app/run/database.dump":                  true,
-		"data-workspaces/tenant_a/project/workspace/run/manifest.json": true,
-		"apps/tenant_b/project/app/run/database.dump":                  false,
-		"control-plane/2026/07/30/12/run/control-plane.dump":           false,
-		"tenant_a/arbitrary": false,
-	}
+	tests := map[string]bool{"apps/tenant_a/project/app/run/database.dump": true, "data-workspaces/tenant_a/project/workspace/run/manifest.json": true, "apps/tenant_b/project/app/run/database.dump": false, "control-plane/2026/07/30/12/run/control-plane.dump": false, "tenant_a/arbitrary": false}
 	for key, want := range tests {
 		t.Run(fmt.Sprintf("%t-%s", want, strings.ReplaceAll(key, "/", "-")), func(t *testing.T) {
 			if got := backupUsageTenantOwnsLogicalObject("tenant_a", key); got != want {

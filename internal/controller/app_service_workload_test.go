@@ -111,8 +111,7 @@ func TestAppServiceWorkloadMigrationOrdersAndRecoversWrites(t *testing.T) {
 					for _, old := range []map[string]any{deployment, rs} {
 						testkit.Require(t, objectStringMapValue(nestedObjectValue(old, "spec", "template", "metadata", "labels"))[runtime.FugueLabelFenceEpoch] == oldEpoch, "identity migration reactivated a fenced workload template")
 					}
-					testkit.Require(t, !(objectStringMapValue(objectMapField(pod, "metadata")["labels"])[runtime.FugueLabelFenceEpoch] != oldEpoch ||
-						objectStringMapValue(nestedObjectValue(service, "spec", "selector"))[runtime.FugueLabelFenceEpoch] != "7"), "identity migration weakened the Service fence")
+					testkit.Require(t, !(objectStringMapValue(objectMapField(pod, "metadata")["labels"])[runtime.FugueLabelFenceEpoch] != oldEpoch || objectStringMapValue(nestedObjectValue(service, "spec", "selector"))[runtime.FugueLabelFenceEpoch] != "7"), "identity migration weakened the Service fence")
 					beforeWrites := writes
 					if err := client.prepareAppServiceWorkloads(context.Background(), []map[string]any{service}); err != nil || writes != beforeWrites {
 						t.Fatal("completed migration was not idempotent", err)

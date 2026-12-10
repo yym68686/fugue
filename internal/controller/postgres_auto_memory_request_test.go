@@ -211,13 +211,7 @@ func TestManagedPostgresAutoMemoryRecoveryFencesAcceptedIdentity(t *testing.T) {
 func TestManagedPostgresResizeAcceptedBaseline(t *testing.T) {
 	f := newManagedPostgresResizeExecutorFixture(t)
 	o := f.snapshot.Observation
-	evidence := model.OperationEvidence{
-		Type: model.OperationEvidenceTypePostgresResizeAccepted, PayloadVersion: managedPostgresResizeEvidencePayloadVersion,
-		SubjectNamespace: o.Namespace, SubjectUID: o.PodUID, PodName: o.PodName, NodeName: o.NodeName, ContainerName: o.ContainerName,
-		Payload: map[string]any{"cluster_name": f.snapshot.Cluster.Metadata.Name, "cluster_uid": f.snapshot.Cluster.Metadata.UID,
-			"cluster_generation": f.snapshot.Cluster.Metadata.Generation, "pod_uid": o.PodUID, "pod_generation": o.Generation,
-			"restart_count": o.RestartCount, "container_started_at": o.ContainerStartedAt},
-	}
+	evidence := model.OperationEvidence{Type: model.OperationEvidenceTypePostgresResizeAccepted, PayloadVersion: managedPostgresResizeEvidencePayloadVersion, SubjectNamespace: o.Namespace, SubjectUID: o.PodUID, PodName: o.PodName, NodeName: o.NodeName, ContainerName: o.ContainerName, Payload: map[string]any{"cluster_name": f.snapshot.Cluster.Metadata.Name, "cluster_uid": f.snapshot.Cluster.Metadata.UID, "cluster_generation": f.snapshot.Cluster.Metadata.Generation, "pod_uid": o.PodUID, "pod_generation": o.Generation, "restart_count": o.RestartCount, "container_started_at": o.ContainerStartedAt}}
 	// Round-trip through generic JSON exactly as the evidence store does.
 	encoded := testkit.Must(json.Marshal(evidence))(t)
 	mustNoErr(t, json.Unmarshal(encoded, &evidence))
@@ -229,11 +223,7 @@ func TestManagedPostgresResizeAcceptedBaseline(t *testing.T) {
 
 func TestManagedPostgresAutoMemoryWithoutEligibleServicesSkipsStore(t *testing.T) {
 	s := &Service{Config: config.ControllerConfig{KubectlApply: true, ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{Enabled: true, AutoMemoryRequestResizeEnabled: true, MemoryRequestUpscaleEnabled: true}}}
-	app := model.App{ID: "app-a", TenantID: "tenant-a", BackingServices: []model.BackingService{
-		{Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged},
-		{Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Suspended: true}}},
-		{Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, OwnerAppID: "app-b", Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{}}},
-	}}
+	app := model.App{ID: "app-a", TenantID: "tenant-a", BackingServices: []model.BackingService{{Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged}, {Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Suspended: true}}}, {Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, OwnerAppID: "app-b", Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{}}}}}
 	// A nil store makes any unintended history or active operation read fail.
 	if changed, err := s.reconcileManagedPostgresAutoMemoryRequest(context.Background(), nil, app); err != nil || changed {
 		t.Fatalf("no candidates should be a no-op: changed=%t err=%v", changed, err)
@@ -257,9 +247,7 @@ func TestManagedPostgresAutoMemoryInitFloorNeverMutates(t *testing.T) {
 	target := cloneKubeResourceRequirements(f.snapshot.Observation.DesiredResources)
 	target.Requests["memory"] = "768Mi"
 	_, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}, time.Second, time.Millisecond, f.hooks())
-	if err == nil || f.patchCalls != 0 || f.lastEvent().Reason != "resize_policy_blocked" || !strings.Contains(f.lastEvent().Message, "ineffective_request_downscale") {
-		t.Fatalf("init floor must remain a visible blocked operation without a mutation: err=%v patches=%d event=%+v", err, f.patchCalls, f.lastEvent())
-	}
+	testkit.Requiref(t, !(err == nil || f.patchCalls != 0 || f.lastEvent().Reason != "resize_policy_blocked" || !strings.Contains(f.lastEvent().Message, "ineffective_request_downscale")), "init floor must remain a visible blocked operation without a mutation: err=%v patches=%d event=%+v", err, f.patchCalls, f.lastEvent())
 }
 
 func TestReconcileManagedPostgresAutoMemoryQueuesIndependentlyOfAppMode(t *testing.T) {

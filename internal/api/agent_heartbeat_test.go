@@ -21,19 +21,7 @@ func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
 		return runtimeObj, runtimeKey, err
 	}())(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/agent/heartbeat", runtimeKey, map[string]any{
-		"cell_snapshot": runtime.CellSnapshot{
-			RuntimeID:         runtimeObj.ID,
-			RuntimeName:       "worker-1",
-			MachineName:       "worker-1",
-			Endpoint:          "100.64.0.10",
-			ObservedPeerCount: 1,
-			OutboxPending:     2,
-			ObservedAt:        time.Date(2026, 4, 28, 1, 2, 3, 0, time.UTC),
-			Mesh:              runtime.CellMesh{Provider: "tailscale", IP: "100.64.0.10", Hostname: "fugue-worker-1", DiscoverySource: "tailscale"},
-			Peers:             []runtime.CellPeer{{Hostname: "fugue-worker-2", IP: "100.64.0.11", Online: true}},
-		},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/agent/heartbeat", runtimeKey, map[string]any{"cell_snapshot": runtime.CellSnapshot{RuntimeID: runtimeObj.ID, RuntimeName: "worker-1", MachineName: "worker-1", Endpoint: "100.64.0.10", ObservedPeerCount: 1, OutboxPending: 2, ObservedAt: time.Date(2026, 4, 28, 1, 2, 3, 0, time.UTC), Mesh: runtime.CellMesh{Provider: "tailscale", IP: "100.64.0.10", Hostname: "fugue-worker-1", DiscoverySource: "tailscale"}, Peers: []runtime.CellPeer{{Hostname: "fugue-worker-2", IP: "100.64.0.11", Online: true}}}})
 	mustStatus(t, recorder, http.StatusOK)
 	updated := testkit.Must(stateStore.GetRuntime(runtimeObj.ID))(t)
 	testkit.Requiref(t, updated.Endpoint == "100.64.0.10", "expected endpoint to follow cell snapshot, got %q", updated.Endpoint)

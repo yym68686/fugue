@@ -18,9 +18,7 @@ func TestLonghornCleanupWaitsForEngineAndRejectsForeignBackups(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			targetURL := "s3://test-bucket@auto/backups/engine"
 			backupURL := targetURL + "?backup=backup-one&volume=volume-one"
-			a := model.BackupArtifact{RunID: "run-one", Kind: model.BackupArtifactKindLonghornSnapshot, Status: model.BackupArtifactStatusDeleted, Manifest: model.BackupManifest{Metadata: map[string]string{
-				"longhorn_backup_name": "backup-one", "volume_name": "volume-one", "backup_target_name": "target-one", "backup_target_url": targetURL, "longhorn_backup_url": backupURL,
-			}}}
+			a := model.BackupArtifact{RunID: "run-one", Kind: model.BackupArtifactKindLonghornSnapshot, Status: model.BackupArtifactStatusDeleted, Manifest: model.BackupManifest{Metadata: map[string]string{"longhorn_backup_name": "backup-one", "volume_name": "volume-one", "backup_target_name": "target-one", "backup_target_url": targetURL, "longhorn_backup_url": backupURL}}}
 			if scenario == "protected" {
 				a.Protected = true
 			}

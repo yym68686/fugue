@@ -157,9 +157,7 @@ func TestCopyBudgetPacesActualReadPayload(t *testing.T) {
 	buffer := make([]byte, 64<<10)
 	// Removing all read pacing would incorrectly finish before the deadline.
 	n, err := b.Source(ctx, bytes.NewReader(o.data)).Read(buffer)
-	if n != len(buffer) || !errors.Is(err, context.DeadlineExceeded) || b.Usage().SourceBytes != int64(n) {
-		t.Fatal(n, err, b.Usage())
-	}
+	testkit.Require(t, !(n != len(buffer) || !errors.Is(err, context.DeadlineExceeded) || b.Usage().SourceBytes != int64(n)), n, err, b.Usage())
 }
 
 type copyBudgetCancelReader struct {

@@ -46,8 +46,7 @@ func TestPublicFrontObservationSelectsRuntimeTransportNotLegacyName(t *testing.T
 				// matching an empty value. The server-side filter must not
 				// discard that potentially matching Pod.
 				service.Spec.Selector["optional-label"] = ""
-				raw, _ := json.Marshal(map[string]any{"type": service.Spec.Type, "selector": service.Spec.Selector, "ports": service.Spec.Ports,
-					"externalIPs": service.Spec.ExternalIPs, "externalTrafficPolicy": service.Spec.ExternalTrafficPolicy, "publishNotReadyAddresses": false})
+				raw, _ := json.Marshal(map[string]any{"type": service.Spec.Type, "selector": service.Spec.Selector, "ports": service.Spec.Ports, "externalIPs": service.Spec.ExternalIPs, "externalTrafficPolicy": service.Spec.ExternalTrafficPolicy, "publishNotReadyAddresses": false})
 				var canonical map[string]any
 				_ = json.Unmarshal(raw, &canonical)
 				service.Annotations["transport.fugue.dev/digest"], _ = platformconfig.Digest(canonical)
@@ -70,8 +69,7 @@ func TestPublicFrontObservationSelectsRuntimeTransportNotLegacyName(t *testing.T
 					}
 					response = corev1.ServiceList{Items: items}
 				case "/api/v1/namespaces/system/pods":
-					testkit.Check(t, !(request.URL.Query().Get("fieldSelector") != "spec.nodeName="+node.ID ||
-						request.URL.Query().Get("labelSelector") != "app=public-front"), "Pod LIST did not use the exact service selector and node")
+					testkit.Check(t, !(request.URL.Query().Get("fieldSelector") != "spec.nodeName="+node.ID || request.URL.Query().Get("labelSelector") != "app=public-front"), "Pod LIST did not use the exact service selector and node")
 					value := *pod.DeepCopy()
 					if scenario == "unready" {
 						value.Status.Conditions = nil

@@ -38,10 +38,7 @@ func TestCleanupZombieBuildJobsRecoversReservationsAfterPodsStop(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/leases"):
 			leases := []any{}
 			if leasePresent {
-				leases = append(leases, map[string]any{
-					"metadata": map[string]any{"name": "build-example", "uid": "lease-uid", "resourceVersion": "7", "annotations": map[string]string{"fugue.pro/builder-node-name": "worker-a"}},
-					"spec":     map[string]any{"holderIdentity": "build-example", "renewTime": time.Now().Add(-5 * time.Minute).Format(time.RFC3339Nano), "leaseDurationSeconds": 2100},
-				})
+				leases = append(leases, map[string]any{"metadata": map[string]any{"name": "build-example", "uid": "lease-uid", "resourceVersion": "7", "annotations": map[string]string{"fugue.pro/builder-node-name": "worker-a"}}, "spec": map[string]any{"holderIdentity": "build-example", "renewTime": time.Now().Add(-5 * time.Minute).Format(time.RFC3339Nano), "leaseDurationSeconds": 2100}})
 			}
 			write(map[string]any{"items": leases})
 		case strings.HasSuffix(r.URL.Path, "/pods"):

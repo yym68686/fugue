@@ -29,9 +29,7 @@ func TestSourceUploadSessionResumeAndExactOnceSubmission(t *testing.T) {
 	}
 	decode := func(w *httptest.ResponseRecorder) model.SourceUploadSession {
 		t.Helper()
-		if w.Code != 200 {
-			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
-		}
+		testkit.Requiref(t, w.Code == 200, "status=%d body=%s", w.Code, w.Body.String())
 		var out struct {
 			Session model.SourceUploadSession `json:"session"`
 		}
@@ -64,9 +62,7 @@ func TestSourceUploadSessionResumeAndExactOnceSubmission(t *testing.T) {
 	req := map[string]any{"name": "session-demo", "build_strategy": model.AppBuildStrategyStaticSite}
 	first := call("POST", base+"/submit", key, req)
 	v = decode(first)
-	if v.State != "submitted" || len(v.OperationIDs) != 1 || len(v.AppIDs) != 1 {
-		t.Fatalf("first result: %s", first.Body.String())
-	}
+	testkit.Requiref(t, !(v.State != "submitted" || len(v.OperationIDs) != 1 || len(v.AppIDs) != 1), "first result: %s", first.Body.String())
 	opID := v.OperationIDs[0]
 	second := call("POST", base+"/submit", key, req)
 	v = decode(second)

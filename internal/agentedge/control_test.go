@@ -423,9 +423,7 @@ func TestControlNegativeProofCompletesOneBoundedAcquisition(t *testing.T) {
 			fetches := 0
 			m.fetch = func(context.Context, string) ([]byte, error) {
 				fetches++
-				if m.Status().Primary != "" || m.pendingRefresh() == nil || m.Status().GrantDigest != original.GrantDigest || m.Status().ValidUntil != original.ValidUntil {
-					t.Fatal("negative proof did not revoke before a joinable refresh", m.Status())
-				}
+				testkit.Require(t, !(m.Status().Primary != "" || m.pendingRefresh() == nil || m.Status().GrantDigest != original.GrantDigest || m.Status().ValidUntil != original.ValidUntil), "negative proof did not revoke before a joinable refresh", m.Status())
 				*now = now.Add(time.Millisecond)
 				if !replacementAvailable {
 					return nil, errors.New("authority temporarily unavailable")
@@ -439,13 +437,9 @@ func TestControlNegativeProofCompletesOneBoundedAcquisition(t *testing.T) {
 			err := m.Step(context.Background())
 			testkit.Require(t, !(fetches != 1 || m.pendingRefresh() != nil), "prompt recovery exceeded one acquisition", fetches)
 			if replacementAvailable {
-				if err != nil || m.Status().Primary == "" || m.Status().GrantDigest == original.GrantDigest {
-					t.Fatal("fresh signed and measured publication did not recover promptly", err, m.Status())
-				}
+				testkit.Require(t, !(err != nil || m.Status().Primary == "" || m.Status().GrantDigest == original.GrantDigest), "fresh signed and measured publication did not recover promptly", err, m.Status())
 			} else {
-				if err == nil || m.Status().Primary != "" || m.Status().ValidUntil != original.ValidUntil {
-					t.Fatal("failed acquisition regained or extended authority", err, m.Status())
-				}
+				testkit.Require(t, !(err == nil || m.Status().Primary != "" || m.Status().ValidUntil != original.ValidUntil), "failed acquisition regained or extended authority", err, m.Status())
 				if got := m.NextStepDelay(); got != 5*time.Second {
 					t.Fatal("failed acquisition created a busy retry loop", got)
 				}

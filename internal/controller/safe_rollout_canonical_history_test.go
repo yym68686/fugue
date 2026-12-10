@@ -23,8 +23,7 @@ func TestRecordedCanonicalSnapshotRequiresExactReadyHistory(t *testing.T) {
 			managed.Status.CurrentReleaseStartedAt = time.Now().Add(-time.Hour).Format(time.RFC3339)
 			managed.Status.CurrentReleaseReadyAt = time.Now().Add(-time.Minute).Format(time.RFC3339)
 			managed.Status.ObservedGeneration = managed.Metadata.Generation
-			historical := model.AppRelease{ID: "historical-canonical", TenantID: source.TenantID, AppID: source.ID,
-				Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusServing, ResolvedImageRef: source.Spec.Image, SpecSnapshot: cloneControllerAppSpec(&source.Spec)}
+			historical := model.AppRelease{ID: "historical-canonical", TenantID: source.TenantID, AppID: source.ID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusServing, ResolvedImageRef: source.Spec.Image, SpecSnapshot: cloneControllerAppSpec(&source.Spec)}
 			if scenario == "retired" || scenario == "retired_unpromoted" || scenario == "retired_not_ready" || scenario == "retired_bad_order" {
 				historical.Role, historical.Status = model.AppReleaseRoleRetired, model.AppReleaseStatusRetired
 				historical.CreatedAt = time.Now().Add(-2 * time.Hour)

@@ -59,9 +59,7 @@ func TestServiceManagementGrantsAndSecretRedaction(t *testing.T) {
 	signed := testkit.Must(Sign(next, "signer", priv))(t)
 	raw, _ := json.Marshal(signed)
 	got = callService(admin, "POST", "/v1/entry-failover/policy", string(raw))
-	if got.Code != 200 || service.signed.Policy.Mode != "off" {
-		t.Fatalf("signed policy update failed: %d %s", got.Code, got.Body.String())
-	}
+	testkit.Requiref(t, !(got.Code != 200 || service.signed.Policy.Mode != "off"), "signed policy update failed: %d %s", got.Code, got.Body.String())
 	next.Generation = 3
 	next.Hostnames[1] = "another.example.test"
 	raw, _ = json.Marshal(next)
@@ -87,9 +85,7 @@ func TestPreflightIsReadOnlyAndDoesNotHoldTheDecisionLock(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/v1/entry-failover/preflight", nil).WithContext(ctx)
 	w := httptest.NewRecorder()
 	service.Handler(func(*http.Request) (string, string, error) { return "reader", "read", nil }).ServeHTTP(w, request)
-	if w.Code != http.StatusOK {
-		t.Fatalf("preflight status=%d: %s", w.Code, w.Body.String())
-	}
+	testkit.Requiref(t, w.Code == http.StatusOK, "preflight status=%d: %s", w.Code, w.Body.String())
 	var result Preflight
 	testkit.NoErr(t, json.Unmarshal(w.Body.Bytes(), &result))
 	testkit.Requiref(t, !(result.CredentialReady || result.Current != "" || len(result.Targets) != 2 || len(result.Errors) == 0), "preflight reported unverified readiness: %+v", result)

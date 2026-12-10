@@ -37,10 +37,7 @@ func TestSafeRolloutLatencyHistoryPreservesRecentGuards(t *testing.T) {
 	for _, scenario := range []string{"sticky_history", "default_unchanged", "absolute_error", "absolute_latency", "recent_regression", "history_regression", "history_deficit", "history_query_error", "fresh_candidate_deficit", "invalid_window"} {
 		t.Run(scenario, func(t *testing.T) {
 			policy := model.AppReleaseGatePolicy{WindowSeconds: 600, LatencyComparisonWindowSeconds: 1800, MinCandidateRequests: 20, Max5xxRate: .01, MaxP95TTFBMilliseconds: 60000, MaxP99DurationMilliseconds: 30000}
-			q := &latencyWindowTestQuerier{rawPreferredReleaseMetricsQuerier: rawPreferredReleaseMetricsQuerier{raw: map[string]map[string]any{
-				"new": {"request_count": 42., "p95_ttfb_ms": 14000., "p99_duration_ms": 400., "error_5xx_rate": 0.},
-				"old": {"request_count": 6., "p95_ttfb_ms": 160., "p99_duration_ms": 160., "error_5xx_rate": 0.},
-			}}}
+			q := &latencyWindowTestQuerier{rawPreferredReleaseMetricsQuerier: rawPreferredReleaseMetricsQuerier{raw: map[string]map[string]any{"new": {"request_count": 42., "p95_ttfb_ms": 14000., "p99_duration_ms": 400., "error_5xx_rate": 0.}, "old": {"request_count": 6., "p95_ttfb_ms": 160., "p99_duration_ms": 160., "error_5xx_rate": 0.}}}}
 			q.recent = []releaseflow.ReleaseGateLatencyCohort{{ReleaseID: "new", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, Requests: 36, P95TTFB: 14000}, {ReleaseID: "old", Hostname: "app.example.test", Path: "/ready", Method: "GET", Requests: 6, P95TTFB: 160}}
 			q.history = []releaseflow.ReleaseGateLatencyCohort{{ReleaseID: "new", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, Requests: 63, P95TTFB: 15000}, {ReleaseID: "old", Hostname: "app.example.test", Path: "/events", Method: "POST", Streaming: true, Requests: 50, P95TTFB: 18000}}
 			wantFailure := ""

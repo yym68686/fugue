@@ -18,14 +18,10 @@ func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
 	wantChanges := []string{"limits.cpu", "requests.cpu", "requests.memory", "limits.memory"}
 	for index, wantName := range wantNames {
 		testkit.Requiref(t, stages[index].Name == wantName, "stage %d name: got %q want %q", index, stages[index].Name, wantName)
-		if len(stages[index].ChangedResources) != 1 || stages[index].ChangedResources[0] != wantChanges[index] {
-			t.Fatalf("stage %d changes: got %+v want %q", index, stages[index].ChangedResources, wantChanges[index])
-		}
+		testkit.Requiref(t, !(len(stages[index].ChangedResources) != 1 || stages[index].ChangedResources[0] != wantChanges[index]), "stage %d changes: got %+v want %q", index, stages[index].ChangedResources, wantChanges[index])
 		mustNoErr(t, validateCompleteManagedPostgresResizeEnvelope(stages[index].Resources))
 	}
-	if !managedPostgresResizeResourcesEqual(stages[len(stages)-1].Resources, target) {
-		t.Fatalf("final stage did not reach target: %+v", stages[len(stages)-1])
-	}
+	testkit.Requiref(t, managedPostgresResizeResourcesEqual(stages[len(stages)-1].Resources, target), "final stage did not reach target: %+v", stages[len(stages)-1])
 }
 
 func TestPlanManagedPostgresResizeStagesRejectsMissingMemoryLimit(t *testing.T) {

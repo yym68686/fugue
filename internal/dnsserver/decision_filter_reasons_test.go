@@ -39,9 +39,7 @@ func TestDecisionDistinguishesPhysicalMembershipFromAnswerLimit(t *testing.T) {
 						testkit.Checkf(t, filtered.Reason == want, "outside member misclassified: %+v", filtered)
 					}
 				}
-				if outside != 2 || primaryReady && len(audit.Answered) != 1 || !primaryReady && len(audit.Answered) != 0 {
-					t.Fatal("fixture did not retain both excluded members and the original answer", capture.records)
-				}
+				testkit.Require(t, !(outside != 2 || primaryReady && len(audit.Answered) != 1 || !primaryReady && len(audit.Answered) != 0), "fixture did not retain both excluded members and the original answer", capture.records)
 				after, _ := json.Marshal(input)
 				testkit.Require(t, !(string(before) != string(after) || !reflect.DeepEqual(capture.records[0].Answered, append([]model.EdgeDNSAnswerCandidate{}, audit.Answered...))), "diagnostic changed policy or selection")
 			})

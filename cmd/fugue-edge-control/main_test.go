@@ -95,24 +95,16 @@ func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 	testkit.Requiref(t, !(!strings.Contains(statusRecorder.Body.String(), `"authority":"edge-control"`) || !strings.Contains(statusRecorder.Body.String(), `"publication_enabled":true`)), "authority boundary status=%s", statusRecorder.Body.String())
 	legacyInventoryRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(legacyInventoryRecorder, httptest.NewRequest(http.MethodPost, "/v1/shadow/group-inventory-heartbeats", strings.NewReader("{}")))
-	if legacyInventoryRecorder.Code != http.StatusNotFound {
-		t.Fatalf("authority process retained shadow inventory path: status=%d body=%s", legacyInventoryRecorder.Code, legacyInventoryRecorder.Body.String())
-	}
+	testkit.Requiref(t, legacyInventoryRecorder.Code == http.StatusNotFound, "authority process retained shadow inventory path: status=%d body=%s", legacyInventoryRecorder.Code, legacyInventoryRecorder.Body.String())
 	authorityInventoryRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(authorityInventoryRecorder, httptest.NewRequest(http.MethodPost, "/v1/authority/group-inventory-heartbeats", strings.NewReader("{}")))
-	if authorityInventoryRecorder.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("authority inventory path status=%d body=%s", authorityInventoryRecorder.Code, authorityInventoryRecorder.Body.String())
-	}
+	testkit.Requiref(t, authorityInventoryRecorder.Code == http.StatusUnsupportedMediaType, "authority inventory path status=%d body=%s", authorityInventoryRecorder.Code, authorityInventoryRecorder.Body.String())
 	recoveryRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(recoveryRecorder, httptest.NewRequest(http.MethodPost, "/v1/recovery/group-publications", strings.NewReader("{}")))
-	if recoveryRecorder.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("unauthenticated recovery status=%d body=%s", recoveryRecorder.Code, recoveryRecorder.Body.String())
-	}
+	testkit.Requiref(t, recoveryRecorder.Code == http.StatusUnsupportedMediaType, "unauthenticated recovery status=%d body=%s", recoveryRecorder.Code, recoveryRecorder.Body.String())
 	candidateRecoveryRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(candidateRecoveryRecorder, httptest.NewRequest(http.MethodPost, "/v1/recovery/group-worker-candidates", strings.NewReader("{}")))
-	if candidateRecoveryRecorder.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("unauthenticated candidate recovery status=%d body=%s", candidateRecoveryRecorder.Code, candidateRecoveryRecorder.Body.String())
-	}
+	testkit.Requiref(t, candidateRecoveryRecorder.Code == http.StatusUnsupportedMediaType, "unauthenticated candidate recovery status=%d body=%s", candidateRecoveryRecorder.Code, candidateRecoveryRecorder.Body.String())
 	metricsRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(metricsRecorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	testkit.Requiref(t, !(metricsRecorder.Code != http.StatusOK ||
@@ -124,9 +116,7 @@ func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 		!strings.Contains(metricsRecorder.Body.String(), `fugue_edge_control_group_candidate_recovery_requests_total{result="unavailable"} 0`)), "recovery metrics status=%d body=%s", metricsRecorder.Code, metricsRecorder.Body.String())
 	stageRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(stageRecorder, httptest.NewRequest(http.MethodPost, "/v1/authority/group-worker-candidates", strings.NewReader("{}")))
-	if stageRecorder.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("unauthenticated Worker candidate stage status=%d body=%s", stageRecorder.Code, stageRecorder.Body.String())
-	}
+	testkit.Requiref(t, stageRecorder.Code == http.StatusUnsupportedMediaType, "unauthenticated Worker candidate stage status=%d body=%s", stageRecorder.Code, stageRecorder.Body.String())
 }
 
 func TestConfigRejectsAmbiguousOrUnsafeAuthorityRuntime(t *testing.T) {
@@ -182,13 +172,7 @@ func TestConfigAcceptsExplicitProcessSettings(t *testing.T) {
 
 func TestConfigRejectsAmbiguousOrUnsafeValues(t *testing.T) {
 	t.Parallel()
-	for name, values := range map[string]map[string]string{
-		"ambiguous bool": {"FUGUE_EDGE_CONTROL_ENABLED": "1"},
-		"missing host":   {"FUGUE_EDGE_CONTROL_BIND_ADDR": ":8092"},
-		"missing port":   {"FUGUE_EDGE_CONTROL_BIND_ADDR": "127.0.0.1"},
-		"zero port":      {"FUGUE_EDGE_CONTROL_BIND_ADDR": "127.0.0.1:0"},
-		"long shutdown":  {"FUGUE_EDGE_CONTROL_SHUTDOWN_TIMEOUT": "121s"},
-	} {
+	for name, values := range map[string]map[string]string{"ambiguous bool": {"FUGUE_EDGE_CONTROL_ENABLED": "1"}, "missing host": {"FUGUE_EDGE_CONTROL_BIND_ADDR": ":8092"}, "missing port": {"FUGUE_EDGE_CONTROL_BIND_ADDR": "127.0.0.1"}, "zero port": {"FUGUE_EDGE_CONTROL_BIND_ADDR": "127.0.0.1:0"}, "long shutdown": {"FUGUE_EDGE_CONTROL_SHUTDOWN_TIMEOUT": "121s"}} {
 		t.Run(name, func(t *testing.T) {
 			testkit.WantErr(t, testkit.Err(configFromEnv(func(key string) string { return values[key] })), "config unexpectedly accepted unsafe value")
 		})
@@ -207,11 +191,7 @@ func writeRouteIntentCAFixture(t *testing.T) string {
 	t.Helper()
 	key := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	now := time.Now().UTC()
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Edge Control RouteIntent Test CA"},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), BasicConstraintsValid: true, IsCA: true,
-		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
-	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Edge Control RouteIntent Test CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key))(t)
 	path := filepath.Join(t.TempDir(), "ca.crt")
 	testkit.NoErr(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))

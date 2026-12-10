@@ -69,20 +69,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer caddy.Close()
-	service := NewServiceWithRouteBundleSource(config.EdgeConfig{
-		APIURL:               "http://127.0.0.1:1",
-		EdgeDesiredStateURL:  "http://127.0.0.1:1/v1/edge/nodes/edge-us-1/desired-state",
-		EdgeToken:            "heartbeat-token",
-		EdgeID:               edgeID,
-		EdgeGroupID:          groupID,
-		CachePath:            cachePath,
-		HTTPTimeout:          100 * time.Millisecond,
-		CaddyEnabled:         true,
-		CaddyAdminURL:        caddy.URL,
-		CaddyListenAddr:      "127.0.0.1:18080",
-		CaddyProxyListenAddr: "127.0.0.1:18081",
-		CaddyTLSMode:         caddyTLSModeOff,
-	}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile}, log.New(io.Discard, "", 0))
+	service := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://127.0.0.1:1", EdgeDesiredStateURL: "http://127.0.0.1:1/v1/edge/nodes/edge-us-1/desired-state", EdgeToken: "heartbeat-token", EdgeID: edgeID, EdgeGroupID: groupID, CachePath: cachePath, HTTPTimeout: 100 * time.Millisecond, CaddyEnabled: true, CaddyAdminURL: caddy.URL, CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:18081", CaddyTLSMode: caddyTLSModeOff}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile}, log.New(io.Discard, "", 0))
 	defer service.cancelCurrentCaddyWarmup()
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
@@ -130,9 +117,7 @@ func TestEdgeControlRouteSourceRejectsMismatchedGroupVerifier(t *testing.T) {
 func TestEdgeControlRouteHTTPClientIgnoresEnvironmentProxyAndRedirects(t *testing.T) {
 	client := newEdgeRouteBundleHTTPClient(time.Second)
 	transport, ok := client.Transport.(*http.Transport)
-	if !ok || transport.Proxy != nil || transport.ForceAttemptHTTP2 {
-		t.Fatalf("route client can leak group credentials through proxy or HTTP/2: %#v", client.Transport)
-	}
+	testkit.Requiref(t, !(!ok || transport.Proxy != nil || transport.ForceAttemptHTTP2), "route client can leak group credentials through proxy or HTTP/2: %#v", client.Transport)
 	testkit.Require(t, client.CheckRedirect(nil, nil) != nil, "route client unexpectedly follows redirects")
 }
 
@@ -141,10 +126,7 @@ func TestEdgeControlReaderCredentialNeverEntersRequestURLOrURLError(t *testing.T
 	root := t.TempDir()
 	tokenFile := filepath.Join(root, "token")
 	mustNoErr(t, os.WriteFile(tokenFile, []byte(readerToken), 0o600))
-	service := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://core.invalid", EdgeToken: "heartbeat-token", EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us"}, RouteBundleSourceConfig{
-		URL: "http://edge-control-us.fugue-system.svc:8092/v1/edge/routes", TokenFile: tokenFile,
-		VerifierKeyringFile: filepath.Join(root, "verifier.json"),
-	}, log.New(io.Discard, "", 0))
+	service := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://core.invalid", EdgeToken: "heartbeat-token", EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us"}, RouteBundleSourceConfig{URL: "http://edge-control-us.fugue-system.svc:8092/v1/edge/routes", TokenFile: tokenFile, VerifierKeyringFile: filepath.Join(root, "verifier.json")}, log.New(io.Discard, "", 0))
 	request, _ := testkit.Must2(service.newRoutesRequestWithSelection(context.Background()))(t)
 	urlError := fmt.Errorf("request failed: %s", request.URL.String())
 	if request.URL.Query().Get("token") != "" || strings.Contains(request.URL.String(), readerToken) || strings.Contains(urlError.Error(), readerToken) ||
@@ -160,10 +142,7 @@ func TestRouteBundleSourceFromEnvIsIndependentFromHeartbeatAPI(t *testing.T) {
 	t.Setenv("FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE", "/var/run/secrets/fugue-edge/bundle-verifier/keyring.json")
 	heartbeat := config.EdgeFromEnv()
 	routes := RouteBundleSourceFromEnv()
-	testkit.Requiref(t, !(heartbeat.APIURL != "https://api.example.test" ||
-		routes.URL != "http://edge-control-us.fugue-system.svc:8092/v1/edge/routes" ||
-		routes.TokenFile != "/var/run/secrets/fugue-edge/route-reader/token" ||
-		routes.VerifierKeyringFile != "/var/run/secrets/fugue-edge/bundle-verifier/keyring.json"), "edge route source was not independently configured: heartbeat=%+v routes=%+v", heartbeat, routes)
+	testkit.Requiref(t, !(heartbeat.APIURL != "https://api.example.test" || routes.URL != "http://edge-control-us.fugue-system.svc:8092/v1/edge/routes" || routes.TokenFile != "/var/run/secrets/fugue-edge/route-reader/token" || routes.VerifierKeyringFile != "/var/run/secrets/fugue-edge/bundle-verifier/keyring.json"), "edge route source was not independently configured: heartbeat=%+v routes=%+v", heartbeat, routes)
 }
 
 func TestProductionEdgeServiceRequiresEdgeControlRouteSource(t *testing.T) {
@@ -240,9 +219,7 @@ func TestInactiveWorkerLoadsCandidateWithoutChangingActiveWorkerOrAuthority(t *t
 	mustNoErr(t, inactive.SyncOnce(context.Background()))
 	activeStatus, inactiveStatus := active.Status(), inactive.Status()
 	testkit.Requiref(t, !(activeStatus.CandidateBundleLoaded || activeStatus.ServingGeneration != "generation-current" || activeStatus.RouteCount != 2), "active worker was changed by candidate loading: %+v", activeStatus)
-	testkit.Requiref(t, !(!inactiveStatus.CandidateBundleLoaded || inactiveStatus.CandidateRecordDigest != candidateRecord ||
-		inactiveStatus.CandidateReleaseRecordDigest != releaseRecord || inactiveStatus.CandidateWorkerSlot != model.EdgeSlotB ||
-		inactiveStatus.ServingGeneration != "generation-candidate" || inactiveStatus.RouteCount != 1), "inactive worker did not bind the candidate: %+v", inactiveStatus)
+	testkit.Requiref(t, !(!inactiveStatus.CandidateBundleLoaded || inactiveStatus.CandidateRecordDigest != candidateRecord || inactiveStatus.CandidateReleaseRecordDigest != releaseRecord || inactiveStatus.CandidateWorkerSlot != model.EdgeSlotB || inactiveStatus.ServingGeneration != "generation-candidate" || inactiveStatus.RouteCount != 1), "inactive worker did not bind the candidate: %+v", inactiveStatus)
 	activeBundle, ok := active.Bundle()
 	testkit.Requiref(t, !(!ok || len(activeBundle.Routes) != 2 || activeBundle.Routes[0].Hostname != "candidate-canary.example.test"), "ordinary current bundle changed: %+v", activeBundle)
 	activation, exists, err := edgegroupfront.ReadActivationState(activationFile)
@@ -266,10 +243,7 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer routeServer.Close()
-	service := NewServiceWithRouteBundleSource(config.EdgeConfig{
-		APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-us-b", EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB,
-		CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second, MaxStale: time.Hour,
-	}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
+	service := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-us-b", EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second, MaxStale: time.Hour}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
 	service.recordSyncSuccess(current, strconv.Quote(current.Version), time.Now().UTC(), false)
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
@@ -279,8 +253,7 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 	// make the standby DaemonSet unready or block the next safe transition.
 	service.recordNoCandidate(current.ValidUntil.Add(service.Config.MaxStale + time.Minute))
 	status = service.Status()
-	testkit.Requiref(t, !(!status.Healthy || !status.StaleCache || !status.MaxStaleExceeded || status.Status != "degraded" ||
-		status.DegradedReason != "inactive candidate is empty; retaining standby LKG beyond max_stale"), "expired inactive standby was not ready and degraded: %+v", status)
+	testkit.Requiref(t, !(!status.Healthy || !status.StaleCache || !status.MaxStaleExceeded || status.Status != "degraded" || status.DegradedReason != "inactive candidate is empty; retaining standby LKG beyond max_stale"), "expired inactive standby was not ready and degraded: %+v", status)
 	recorder := httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "expired inactive standby readiness=%d body=%s", recorder.Code, recorder.Body.String())
@@ -365,19 +338,11 @@ func TestInactiveWorkerRejectsEmptyCandidateAfterActivationChanges(t *testing.T)
 	now := time.Now().UTC()
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, strings.Repeat("1", 40))
 	routeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activationFile, edgegroupfront.ActivationCASRequest{
-			GroupID: groupID, ExpectedGeneration: 1, ExpectedSlot: model.EdgeSlotA, TargetSlot: model.EdgeSlotB,
-			BundleGeneration: "bundle-generation-2", WorkerSourceCommit: strings.Repeat("2", 40),
-			WorkerImageDigest: "sha256:" + strings.Repeat("3", 64), Operation: edgegroupfront.ActivationOperationPromote,
-			Reason: "activate worker while candidate request is running",
-		}, now.Add(time.Second))))
+		testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activationFile, edgegroupfront.ActivationCASRequest{GroupID: groupID, ExpectedGeneration: 1, ExpectedSlot: model.EdgeSlotA, TargetSlot: model.EdgeSlotB, BundleGeneration: "bundle-generation-2", WorkerSourceCommit: strings.Repeat("2", 40), WorkerImageDigest: "sha256:" + strings.Repeat("3", 64), Operation: edgegroupfront.ActivationOperationPromote, Reason: "activate worker while candidate request is running"}, now.Add(time.Second))))
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer routeServer.Close()
-	service := NewServiceWithRouteBundleSource(config.EdgeConfig{
-		APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-us-b", EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB,
-		CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second,
-	}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
+	service := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-us-b", EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
 	current := signedEdgeControlTestBundle(groupID, "generation-current", 1, 0, keyID, key)
 	service.recordSyncSuccess(current, strconv.Quote(current.Version), now, false)
 	if err := service.SyncOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "authority changed") {
@@ -392,21 +357,11 @@ func TestCandidateRouteSourceRejectsActivationChangeAndCrossSlotRecord(t *testin
 	root := t.TempDir()
 	now := time.Now().UTC()
 	activationFile := writeInventoryActivationFixture(t, now, "edge-group-country-us", model.EdgeSlotA, strings.Repeat("1", 40))
-	service := NewServiceWithRouteBundleSource(config.EdgeConfig{EdgeGroupID: "edge-group-country-us", EdgeSlot: model.EdgeSlotB}, RouteBundleSourceConfig{
-		URL:          "http://edge-control-us.fugue-system.svc:8092" + edgeControlBundlePath,
-		CandidateURL: "http://edge-control-us.fugue-system.svc:8092" + edgeControlCandidateBundlePath,
-		TokenFile:    filepath.Join(root, "token"), VerifierKeyringFile: filepath.Join(root, "keyring"),
-		ActivationStateFile: activationFile,
-	}, log.New(io.Discard, "", 0))
+	service := NewServiceWithRouteBundleSource(config.EdgeConfig{EdgeGroupID: "edge-group-country-us", EdgeSlot: model.EdgeSlotB}, RouteBundleSourceConfig{URL: "http://edge-control-us.fugue-system.svc:8092" + edgeControlBundlePath, CandidateURL: "http://edge-control-us.fugue-system.svc:8092" + edgeControlCandidateBundlePath, TokenFile: filepath.Join(root, "token"), VerifierKeyringFile: filepath.Join(root, "keyring"), ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
 	mustNoErr(t, validateEdgeControlRouteSourceConfig(service.edgeRouteSourceConfig()))
 	selection, err := service.selectRouteBundleSource()
 	testkit.Requiref(t, !(err != nil || !selection.candidate), "inactive candidate selection failed: selection=%+v err=%v", selection, err)
-	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activationFile, edgegroupfront.ActivationCASRequest{
-		GroupID: "edge-group-country-us", ExpectedGeneration: 1, ExpectedSlot: model.EdgeSlotA, TargetSlot: model.EdgeSlotB,
-		BundleGeneration: "bundle-generation-2", WorkerSourceCommit: strings.Repeat("2", 40),
-		WorkerImageDigest: "sha256:" + strings.Repeat("c", 64), Operation: edgegroupfront.ActivationOperationPromote,
-		Reason: "candidate source selection race test",
-	}, now.Add(time.Second))))
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activationFile, edgegroupfront.ActivationCASRequest{GroupID: "edge-group-country-us", ExpectedGeneration: 1, ExpectedSlot: model.EdgeSlotA, TargetSlot: model.EdgeSlotB, BundleGeneration: "bundle-generation-2", WorkerSourceCommit: strings.Repeat("2", 40), WorkerImageDigest: "sha256:" + strings.Repeat("c", 64), Operation: edgegroupfront.ActivationOperationPromote, Reason: "candidate source selection race test"}, now.Add(time.Second))))
 	testkit.Require(t, service.validateRouteBundleSourceSelection(selection) != nil, "candidate bundle selection survived an authority CAS change")
 	publication := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-us", Generation: "generation", PublicationSequence: 1}
 	headers := http.Header{}
@@ -421,13 +376,7 @@ func TestHeartbeatServingAuthorityFollowsFrontActiveSlot(t *testing.T) {
 	activationFile := writeInventoryActivationFixture(t, now, "edge-group-country-us", model.EdgeSlotB, strings.Repeat("1", 40))
 	newWorker := func(slot string) *Service {
 		root := t.TempDir()
-		return NewServiceWithRouteBundleSource(config.EdgeConfig{EdgeGroupID: "edge-group-country-us", EdgeSlot: slot}, RouteBundleSourceConfig{
-			URL:                 "http://edge-control-us.fugue-system.svc:8092" + edgeControlBundlePath,
-			CandidateURL:        "http://edge-control-us.fugue-system.svc:8092" + edgeControlCandidateBundlePath,
-			TokenFile:           filepath.Join(root, "token"),
-			VerifierKeyringFile: filepath.Join(root, "keyring"),
-			ActivationStateFile: activationFile,
-		}, log.New(io.Discard, "", 0))
+		return NewServiceWithRouteBundleSource(config.EdgeConfig{EdgeGroupID: "edge-group-country-us", EdgeSlot: slot}, RouteBundleSourceConfig{URL: "http://edge-control-us.fugue-system.svc:8092" + edgeControlBundlePath, CandidateURL: "http://edge-control-us.fugue-system.svc:8092" + edgeControlCandidateBundlePath, TokenFile: filepath.Join(root, "token"), VerifierKeyringFile: filepath.Join(root, "keyring"), ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
 	}
 	active, known := newWorker(model.EdgeSlotB).servingActiveForHeartbeat()
 	testkit.Requiref(t, !(!known || !active), "front-selected B slot was not reported active: known=%t active=%t", known, active)
@@ -473,15 +422,10 @@ func TestActiveWorkerAcceptsOnlyActivationBoundCurrentRefresh(t *testing.T) {
 
 func TestActivatedCandidateAttestationFollowsPromotedCurrentPublications(t *testing.T) {
 	selection := routeSourceSelection{activeSlot: model.EdgeSlotB, expectedGeneration: "candidate-generation", expectedPublicationSequence: 11502}
-	loadedCandidate := routePublicationMetadata{
-		Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-us", Generation: "candidate-generation",
-		PublicationSequence: 11502, Candidate: true, CandidatePublicationSequence: 11502, CandidateRecord: "sha256:" + strings.Repeat("a", 64),
-		ReleaseRecord: "sha256:" + strings.Repeat("b", 64), WorkerSlot: model.EdgeSlotB,
-	}
+	loadedCandidate := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-us", Generation: "candidate-generation", PublicationSequence: 11502, Candidate: true, CandidatePublicationSequence: 11502, CandidateRecord: "sha256:" + strings.Repeat("a", 64), ReleaseRecord: "sha256:" + strings.Repeat("b", 64), WorkerSlot: model.EdgeSlotB}
 	promoted := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: loadedCandidate.GroupID, Generation: loadedCandidate.Generation, PublicationSequence: 11502, RecoveryEpoch: 41}
 	promoted = retainActivatedCandidateAttestation(selection, model.EdgeSlotB, loadedCandidate, promoted)
-	testkit.Requiref(t, !(promoted.Candidate || promoted.CandidateRecord != loadedCandidate.CandidateRecord ||
-		promoted.ReleaseRecord != loadedCandidate.ReleaseRecord || promoted.WorkerSlot != loadedCandidate.WorkerSlot || promoted.CandidatePublicationSequence != loadedCandidate.PublicationSequence), "promoted current lost candidate attestation: %+v", promoted)
+	testkit.Requiref(t, !(promoted.Candidate || promoted.CandidateRecord != loadedCandidate.CandidateRecord || promoted.ReleaseRecord != loadedCandidate.ReleaseRecord || promoted.WorkerSlot != loadedCandidate.WorkerSlot || promoted.CandidatePublicationSequence != loadedCandidate.PublicationSequence), "promoted current lost candidate attestation: %+v", promoted)
 	refreshed := promoted
 	refreshed.Generation = "current-refresh"
 	refreshed.PublicationSequence++
@@ -517,11 +461,7 @@ func TestCandidatePublicationMayStartAtIndependentRecoveryEpoch(t *testing.T) {
 }
 
 func TestLegacyCacheDropsUnboundPromotedAttestation(t *testing.T) {
-	cached := cacheFile{
-		RouteBundleSource: edgeControlRouteSourceV1, PublicationSequence: 11503, RecoveryEpoch: 41,
-		CandidateRecordDigest: "sha256:" + strings.Repeat("a", 64), ReleaseRecordDigest: "sha256:" + strings.Repeat("b", 64),
-		CandidateWorkerSlot: model.EdgeSlotB, Bundle: model.EdgeRouteBundle{EdgeGroupID: "edge-group-country-us", Generation: "routes"},
-	}
+	cached := cacheFile{RouteBundleSource: edgeControlRouteSourceV1, PublicationSequence: 11503, RecoveryEpoch: 41, CandidateRecordDigest: "sha256:" + strings.Repeat("a", 64), ReleaseRecordDigest: "sha256:" + strings.Repeat("b", 64), CandidateWorkerSlot: model.EdgeSlotB, Bundle: model.EdgeRouteBundle{EdgeGroupID: "edge-group-country-us", Generation: "routes"}}
 	metadata := routePublicationFromCache(cached)
 	testkit.Requiref(t, !(metadata.CandidateRecord != "" || metadata.ReleaseRecord != "" || metadata.WorkerSlot != "" || metadata.CandidatePublicationSequence != 0), "legacy promoted cache retained unbound attestation: %+v", metadata)
 	cached.Candidate = true
@@ -530,17 +470,7 @@ func TestLegacyCacheDropsUnboundPromotedAttestation(t *testing.T) {
 }
 
 func TestCandidatePublicationCanPromoteToCurrentOnRecoveryAdvance(t *testing.T) {
-	previousCandidate := routePublicationMetadata{
-		Source:              edgeControlRouteSourceV1,
-		GroupID:             "edge-group-country-de",
-		Generation:          "candidate-generation",
-		PublicationSequence: 11502,
-		RecoveryEpoch:       0,
-		Candidate:           true,
-		CandidateRecord:     "sha256:" + strings.Repeat("a", 64),
-		ReleaseRecord:       "sha256:" + strings.Repeat("b", 64),
-		WorkerSlot:          model.EdgeSlotB,
-	}
+	previousCandidate := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-de", Generation: "candidate-generation", PublicationSequence: 11502, RecoveryEpoch: 0, Candidate: true, CandidateRecord: "sha256:" + strings.Repeat("a", 64), ReleaseRecord: "sha256:" + strings.Repeat("b", 64), WorkerSlot: model.EdgeSlotB}
 	current := previousCandidate
 	current.Generation = "current-generation"
 	current.PublicationSequence = 11271

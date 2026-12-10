@@ -15,10 +15,7 @@ import (
 func TestOrderedProjectionPreservesStaticAndOwnedAliasConstraints(t *testing.T) {
 	projection, nodes, strategy, now := directQueryFixture()
 	strategy.ECSEnabled, strategy.ExplorationPercent = false, 0
-	strategy.OrderedProjection = &platformconfig.DNSOrderedProjection{
-		DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}},
-		Overrides:    []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: "alias.example.test", Type: "A", Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-b", "edge-a"}}}},
-	}
+	strategy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, Overrides: []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: "alias.example.test", Type: "A", Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-b", "edge-a"}}}}}
 	alias := projection.Intent.DNS[0]
 	alias.Hostname, alias.RecordKind = "alias.example.test", model.EdgeDNSRecordKindCustomDomainTarget
 	static := platformconfig.DNSIntent{Hostname: "static.example.test", Type: "A", Values: []string{"1.1.1.1"}, TTL: 300}
@@ -47,18 +44,12 @@ func TestPassiveOrderedProjectionAdmitsReadyCandidatesWithoutChangingFixedOrder(
 	projection, nodes, strategy, now := directQueryFixture()
 	strategy.ECSEnabled, strategy.ExplorationPercent = false, 0
 	strategy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultDeliveryNetworkPolicy(), RefreshQueriesPerCycle: 4, RefreshConcurrency: 2}
-	strategy.OrderedProjection = &platformconfig.DNSOrderedProjection{
-		DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}},
-		Overrides:    []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: "alias.example.test", Type: "A", Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}}},
-	}
+	strategy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Overrides: []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: "alias.example.test", Type: "A", Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}}}}
 	alias := projection.Intent.DNS[0]
 	alias.Hostname, alias.RecordKind = "alias.example.test", model.EdgeDNSRecordKindCustomDomainTarget
 	seeded := alias
 	seeded.Hostname = "seeded.example.test"
-	strategy.OrderedProjection.Overrides = append(strategy.OrderedProjection.Overrides, platformconfig.DNSOrderOverride{
-		NodeID: "dns-a", Hostname: seeded.Hostname, Type: "A", BootstrapOnly: true,
-		Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-b"}},
-	})
+	strategy.OrderedProjection.Overrides = append(strategy.OrderedProjection.Overrides, platformconfig.DNSOrderOverride{NodeID: "dns-a", Hostname: seeded.Hostname, Type: "A", BootstrapOnly: true, Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-b"}}})
 	projection.Intent.DNS = append(projection.Intent.DNS, alias, seeded)
 	mustNoErr(t, projectOrderedDNSQueries(&projection, strategy, nodes, now))
 	for _, rule := range projection.Policy.DNSAnswerRules {
@@ -79,8 +70,7 @@ func TestOfflineProjectionRemovesCandidateWithoutReorderingAlternatives(t *testi
 	projection, nodes, strategy, now := directQueryFixture()
 	strategy.ECSEnabled, strategy.ExplorationPercent = false, 0
 	strategy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
-	input := &platformproducer.ProjectionPolicyInput{DNSReadiness: &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 8, MaxProbes: 4096}, DNSQueryPolicy: &strategy,
-		OfflineEdges: []platformproducer.OfflineEdge{{EdgeID: nodes[0].ID, EdgeGroupID: nodes[0].EdgeGroupID, PublicIPv4: nodes[0].PublicIPv4, Reason: "maintenance"}}}
+	input := &platformproducer.ProjectionPolicyInput{DNSReadiness: &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 8, MaxProbes: 4096}, DNSQueryPolicy: &strategy, OfflineEdges: []platformproducer.OfflineEdge{{EdgeID: nodes[0].ID, EdgeGroupID: nodes[0].EdgeGroupID, PublicIPv4: nodes[0].PublicIPv4, Reason: "maintenance"}}}
 	mustNoErr(t, projectDNSReadinessWithPolicy(&projection, nodes, now, input))
 	mustNoErr(t, projectDirectDNSQueries(&projection, strategy, nodes, now))
 	for _, rule := range projection.Policy.DNSAnswerRules {

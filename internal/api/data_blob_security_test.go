@@ -78,10 +78,7 @@ func TestDataTransferCheckpointCannotExpandBlobAuthorization(t *testing.T) {
 	transfer := createDataBlobSecurityTransfer(t, stateStore, workspace, model.DataTransferDirectionUpload, digest, int64(len(content)))
 	injectedContent := "checkpoint-injected"
 	injectedDigest := testDataDigestString(injectedContent)
-	injected := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
-		"bytes_done": int64(len(injectedContent)),
-		"blobs":      []map[string]any{{"sha256": injectedDigest, "size": len(injectedContent), "object_key": model.DataObjectKey(injectedDigest), "exists": true}},
-	})
+	injected := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{"bytes_done": int64(len(injectedContent)), "blobs": []map[string]any{{"sha256": injectedDigest, "size": len(injectedContent), "object_key": model.DataObjectKey(injectedDigest), "exists": true}}})
 	mustStatus(t, injected, http.StatusBadRequest)
 	resized := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{"blobs": []map[string]any{{"sha256": digest, "size": len(content) + 1, "object_key": model.DataObjectKey(digest)}}})
 	mustStatus(t, resized, http.StatusBadRequest)
@@ -98,24 +95,12 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 	content := "compact-plan-content"
 	digest := testDataDigestString(content)
 	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "blob.bin", Kind: model.DataManifestEntryKindFile, Size: int64(len(content)), SHA256: digest}}})
-	transfer := testkit.Must(stateStore.CreateDataTransfer(model.DataTransfer{
-		TenantID:    workspace.TenantID,
-		WorkspaceID: workspace.ID,
-		Direction:   model.DataTransferDirectionUpload,
-		Status:      model.DataTransferStatusPlanned,
-		BytesTotal:  int64(len(content)),
-		FilesTotal:  1,
-		Manifest:    manifest,
-	}))(t)
-	resized := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
-		"blobs": []map[string]any{{"sha256": digest, "size": len(content) + 1, "object_key": model.DataObjectKey(digest), "upload_mode": model.DataBlobUploadModeSingle, "exists": true}},
-	})
+	transfer := testkit.Must(stateStore.CreateDataTransfer(model.DataTransfer{TenantID: workspace.TenantID, WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionUpload, Status: model.DataTransferStatusPlanned, BytesTotal: int64(len(content)), FilesTotal: 1, Manifest: manifest}))(t)
+	resized := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{"blobs": []map[string]any{{"sha256": digest, "size": len(content) + 1, "object_key": model.DataObjectKey(digest), "upload_mode": model.DataBlobUploadModeSingle, "exists": true}}})
 	mustStatus(t, resized, http.StatusBadRequest)
 	unchanged := testkit.Must(stateStore.GetDataTransfer(transfer.ID))(t)
 	testkit.Requiref(t, !(unchanged.Status != model.DataTransferStatusPlanned || len(unchanged.PlanBlobs) != 0), "rejected compact checkpoint changed transfer: %+v", unchanged)
-	accepted := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
-		"blobs": []map[string]any{{"sha256": digest, "size": len(content), "object_key": model.DataObjectKey(digest), "upload_mode": model.DataBlobUploadModeSingle, "upload_url": "https://example.invalid/must-not-persist", "exists": true}},
-	})
+	accepted := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{"blobs": []map[string]any{{"sha256": digest, "size": len(content), "object_key": model.DataObjectKey(digest), "upload_mode": model.DataBlobUploadModeSingle, "upload_url": "https://example.invalid/must-not-persist", "exists": true}}})
 	mustStatus(t, accepted, http.StatusOK)
 	storedTransfer := testkit.Must(stateStore.GetDataTransfer(transfer.ID))(t)
 	testkit.Requiref(t, len(storedTransfer.PlanBlobs) == 1, "canonical compact checkpoint blobs = %+v", storedTransfer.PlanBlobs)
@@ -141,9 +126,7 @@ func TestGetDataBlobImplementsConditionalAndSingleRangeContract(t *testing.T) {
 	notModified := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
 		request.Header.Set("If-None-Match", `"`+digest+`"`)
 	})
-	if notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0 {
-		t.Fatalf("ETag conditional response status=%d body=%q", notModified.Code, notModified.Body.String())
-	}
+	testkit.Requiref(t, !(notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0), "ETag conditional response status=%d body=%q", notModified.Code, notModified.Body.String())
 	modifiedSince := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
 		request.Header.Set("If-Modified-Since", full.Header().Get("Last-Modified"))
 	})
@@ -179,15 +162,7 @@ func setupDataBlobSecurityServer(t *testing.T) (*store.Store, *Server, string, s
 
 func createDataBlobSecurityTransfer(t *testing.T, stateStore *store.Store, workspace model.DataWorkspace, direction, digest string, size int64) model.DataTransfer {
 	t.Helper()
-	transfer := testkit.Must(stateStore.CreateDataTransfer(model.DataTransfer{
-		TenantID:    workspace.TenantID,
-		WorkspaceID: workspace.ID,
-		Direction:   direction,
-		Status:      model.DataTransferStatusPlanned,
-		BytesTotal:  size,
-		FilesTotal:  1,
-		PlanBlobs:   []model.DataTransferPlanBlob{{SHA256: digest, Size: size, ObjectKey: model.DataObjectKey(digest)}},
-	}))(t)
+	transfer := testkit.Must(stateStore.CreateDataTransfer(model.DataTransfer{TenantID: workspace.TenantID, WorkspaceID: workspace.ID, Direction: direction, Status: model.DataTransferStatusPlanned, BytesTotal: size, FilesTotal: 1, PlanBlobs: []model.DataTransferPlanBlob{{SHA256: digest, Size: size, ObjectKey: model.DataObjectKey(digest)}}}))(t)
 	return transfer
 }
 

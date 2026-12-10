@@ -23,12 +23,9 @@ func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
 	mustNoErr(t, err)
 	op, ok, err := st.TryClaimPendingOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || !ok), "claim release operation: %v", err)
-	r, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate,
-		Status: model.AppReleaseStatusCreating, RuntimeID: model.DefaultManagedRuntimeID, DeploymentName: "candidate", ServiceName: "candidate", ResolvedImageRef: app.Spec.Image})
+	r, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: model.DefaultManagedRuntimeID, DeploymentName: "candidate", ServiceName: "candidate", ResolvedImageRef: app.Spec.Image})
 	mustNoErr(t, err)
-	r, err = st.BindAppReleaseWorkload(ctx, r, model.AppReleaseWorkload{OperationID: op.ID, Namespace: "test",
-		DeploymentName: r.DeploymentName, DeploymentUID: "deployment-uid", DeploymentGeneration: 1, ServiceName: r.ServiceName,
-		ServiceUID: "service-uid", ReleaseKey: "test-release-key", RuntimeID: r.RuntimeID, ImageRef: r.ResolvedImageRef})
+	r, err = st.BindAppReleaseWorkload(ctx, r, model.AppReleaseWorkload{OperationID: op.ID, Namespace: "test", DeploymentName: r.DeploymentName, DeploymentUID: "deployment-uid", DeploymentGeneration: 1, ServiceName: r.ServiceName, ServiceUID: "service-uid", ReleaseKey: "test-release-key", RuntimeID: r.RuntimeID, ImageRef: r.ResolvedImageRef})
 	mustNoErr(t, err)
 	r.Status = model.AppReleaseStatusReady
 	testkit.NoErr(t, testkit.Err(st.UpdateAppRelease(r)))
@@ -63,9 +60,7 @@ func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
 	attempt := testkit.Must(st.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID, TriggerType: "manual", SourceOperationID: op.ID}))(t)
 	record := func(releaseID string, revision time.Time) {
 		t.Helper()
-		testkit.NoErr(t, testkit.Err(st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID,
-			OperationID: op.ID, Type: model.ReleaseStepTypeHealthCheck, Status: model.ReleaseStepStatusCompleted,
-			Payload: map[string]any{"phase": "edge_bundle_wait", "app_release_id": releaseID, "verified_traffic_policy_updated_at": revision.UTC().Format(time.RFC3339Nano)}})))
+		testkit.NoErr(t, testkit.Err(st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID, OperationID: op.ID, Type: model.ReleaseStepTypeHealthCheck, Status: model.ReleaseStepStatusCompleted, Payload: map[string]any{"phase": "edge_bundle_wait", "app_release_id": releaseID, "verified_traffic_policy_updated_at": revision.UTC().Format(time.RFC3339Nano)}})))
 	}
 	record("unrelated-release", policy.UpdatedAt)
 	record(r.ID, policy.UpdatedAt.Add(-time.Second))
@@ -112,12 +107,7 @@ func TestAppReleaseTrafficAPI(t *testing.T) {
 	mustDecodeJSON(t, createCandidate, &releaseResponse)
 	stableWeight := 90
 	candidateWeight := 10
-	patchTraffic := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", apiKey, appTrafficPatchRequest{
-		Mode:               model.AppTrafficModeCanary,
-		CandidateReleaseID: releaseResponse.Release.ID,
-		StableWeight:       &stableWeight,
-		CandidateWeight:    &candidateWeight,
-	})
+	patchTraffic := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", apiKey, appTrafficPatchRequest{Mode: model.AppTrafficModeCanary, CandidateReleaseID: releaseResponse.Release.ID, StableWeight: &stableWeight, CandidateWeight: &candidateWeight})
 	mustStatus(t, patchTraffic, http.StatusOK)
 	mustDecodeJSON(t, patchTraffic, &trafficResponse)
 	testkit.Requiref(t, !(trafficResponse.Traffic.StableWeight != 90 || trafficResponse.Traffic.CandidateWeight != 10), "unexpected patched traffic: %+v", trafficResponse.Traffic)
@@ -163,13 +153,7 @@ func TestAppReleaseGateMetricsUseReleaseID(t *testing.T) {
 	var gateResponse appReleaseGateResponse
 	mustDecodeJSON(t, gateRecorder, &gateResponse)
 	testkit.Requiref(t, gateResponse.Gate.Status == model.AppReleaseGateStatusPass, "expected gate pass, got %+v", gateResponse.Gate)
-	for _, want := range []string{
-		"FROM request_facts",
-		"app_id = '" + app.ID + "'",
-		"JSONExtractString(summary_json, 'release_id') = '" + releaseResponse.Release.ID + "'",
-		"quantileTDigestIf(0.99)(toFloat64(duration_ms), NOT (JSONExtractBool(summary_json, 'sse') OR JSONExtractBool(summary_json, 'stream') OR JSONExtractBool(summary_json, 'streaming'))) AS p99_duration_ms",
-		"FORMAT JSONEachRow",
-	} {
+	for _, want := range []string{"FROM request_facts", "app_id = '" + app.ID + "'", "JSONExtractString(summary_json, 'release_id') = '" + releaseResponse.Release.ID + "'", "quantileTDigestIf(0.99)(toFloat64(duration_ms), NOT (JSONExtractBool(summary_json, 'sse') OR JSONExtractBool(summary_json, 'stream') OR JSONExtractBool(summary_json, 'streaming'))) AS p99_duration_ms", "FORMAT JSONEachRow"} {
 		testkit.Requiref(t, strings.Contains(clickHouseQuery, want), "expected ClickHouse query to contain %q, got %q", want, clickHouseQuery)
 	}
 	testkit.Requiref(t, !strings.Contains(clickHouseQuery, "JSONExtractString(summary_json, 'release_role')"), "expected release gate query to avoid role-only filtering, got %q", clickHouseQuery)

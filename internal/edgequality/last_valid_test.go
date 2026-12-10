@@ -135,16 +135,14 @@ func TestLastValidOlderCompleteComparisonCannotReplaceNewerHistory(t *testing.T)
 				testkit.Require(t, !(result.QualityState != "measured" || result.ProposedEdgeID != "edge-a"), "legacy replay semantics changed", result)
 				return
 			}
-			testkit.Require(t, !(result.QualityState != "retained" || result.ProposedEdgeID != "edge-b" || result.History == nil ||
-				!result.QualityObservedAt.Equal(history.HistoricalEvidence.Selection.CapturedAt)), "a new read of older samples displaced the latest valid comparison", result)
+			testkit.Require(t, !(result.QualityState != "retained" || result.ProposedEdgeID != "edge-b" || result.History == nil || !result.QualityObservedAt.Equal(history.HistoricalEvidence.Selection.CapturedAt)), "a new read of older samples displaced the latest valid comparison", result)
 			// The exact previously published order also has an original clock;
 			// it remains useful even when raw comparison history is unavailable.
 			fresh.PreviousSelection = model.CloneDNSPhysicalSelection(history.HistoricalEvidence.Selection)
 			fresh.HistoricalOrder = &PublishedOrderEvidence{SourceArtifactID: "verified-parent", InputDigest: history.HistoricalEvidence.InputDigest, EvidenceDigest: history.HistoricalEvidence.Receipt.Digest, Selection: fresh.PreviousSelection}
 			fresh.HistoricalEvidence = nil
 			result = evaluateNetwork(fresh)
-			testkit.Require(t, !(result.QualityState != "retained" || result.ProposedEdgeID != "edge-b" || result.History == nil || result.History.EvidenceKind != "published_order" ||
-				!result.QualityObservedAt.Equal(history.HistoricalEvidence.Selection.CapturedAt)), "older samples displaced a newer verified published order", result)
+			testkit.Require(t, !(result.QualityState != "retained" || result.ProposedEdgeID != "edge-b" || result.History == nil || result.History.EvidenceKind != "published_order" || !result.QualityObservedAt.Equal(history.HistoricalEvidence.Selection.CapturedAt)), "older samples displaced a newer verified published order", result)
 			fresh.HistoricalEvidence = history.HistoricalEvidence
 			newest := at.Add(-time.Second)
 			fresh.PreviousSelection.CapturedAt = at

@@ -23,11 +23,7 @@ func TestLonghornErrorGCPaginatesAndPreservesArtifactsAndActiveRuns(t *testing.T
 	mustNoErr(t, err)
 	run, err := db.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusFailed, ErrorMessage: message, FinishedAt: &finished})
 	mustNoErr(t, err)
-	object := map[string]any{
-		"metadata": map[string]any{"name": "empty-error", "uid": "error-uid", "resourceVersion": "12", "finalizers": []any{"longhorn.io"}, "creationTimestamp": finished.Format(time.RFC3339Nano), "labels": map[string]any{"fugue.pro/backup-run": run.ID}},
-		"spec":     map[string]any{"snapshotName": "source-snapshot"},
-		"status":   map[string]any{"state": "Error", "error": message},
-	}
+	object := map[string]any{"metadata": map[string]any{"name": "empty-error", "uid": "error-uid", "resourceVersion": "12", "finalizers": []any{"longhorn.io"}, "creationTimestamp": finished.Format(time.RFC3339Nano), "labels": map[string]any{"fugue.pro/backup-run": run.ID}}, "spec": map[string]any{"snapshotName": "source-snapshot"}, "status": map[string]any{"state": "Error", "error": message}}
 	deletes, pages := 0, 0
 	snapshotPresent := false
 	deleted := false

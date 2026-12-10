@@ -117,10 +117,7 @@ func TestRuntimeOwnerCanSetPublicAccessAndOffer(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &accessModeResponse)
 	testkit.Requiref(t, accessModeResponse.Runtime.AccessMode == model.RuntimeAccessModePublic, "expected public access mode, got %q", accessModeResponse.Runtime.AccessMode)
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/public-offer", ownerKey, map[string]any{
-		"reference_bundle":                   map[string]any{"cpu_millicores": 2000, "memory_mebibytes": 4096, "storage_gibibytes": 30},
-		"reference_monthly_price_microcents": 400 * int64(1_000_000),
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/public-offer", ownerKey, map[string]any{"reference_bundle": map[string]any{"cpu_millicores": 2000, "memory_mebibytes": 4096, "storage_gibibytes": 30}, "reference_monthly_price_microcents": 400 * int64(1_000_000)})
 	mustStatus(t, recorder, http.StatusOK)
 	var offerResponse struct {
 		Runtime model.Runtime `json:"runtime"`

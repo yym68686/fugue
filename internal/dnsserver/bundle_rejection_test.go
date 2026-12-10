@@ -59,9 +59,7 @@ func TestRejectedDNSCandidatePreservesServingLKG(t *testing.T) {
 				t.Fatalf("want candidate verification rejection, got %v", err)
 			}
 			answer := dnsQuery(t, s, "app.example.test.", miekgdns.TypeA)
-			if s.Status().ServingGeneration != "current" || s.Status().LastError == "" || len(answer.Answer) != 1 || answer.Answer[0].(*miekgdns.A).A.String() != "192.0.2.2" {
-				t.Fatalf("rejection changed serving LKG: status=%+v answer=%+v", s.Status(), answer)
-			}
+			testkit.Requiref(t, !(s.Status().ServingGeneration != "current" || s.Status().LastError == "" || len(answer.Answer) != 1 || answer.Answer[0].(*miekgdns.A).A.String() != "192.0.2.2"), "rejection changed serving LKG: status=%+v answer=%+v", s.Status(), answer)
 			after, err := os.ReadFile(cfg.CachePath)
 			testkit.Requiref(t, !(err != nil || !bytes.Equal(before, after)), "rejection changed durable LKG: %v", err)
 			restarted := newService()

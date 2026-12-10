@@ -19,8 +19,7 @@ func TestPassiveASNServingRequiresEveryCurrentAuthority(t *testing.T) {
 	a := model.PlatformConsumerAssignment{ArtifactID: "dns-1", ContentHash: "digest-1", ReleaseSetID: "release-1", FencingToken: 3}
 	release := dnsserver.DNSDecisionPublication{ArtifactID: a.ArtifactID, Digest: a.ContentHash, ReleaseSetID: a.ReleaseSetID, FencingToken: a.FencingToken, ReleaseChannel: model.PlatformArtifactReleaseChannelFull}
 	policies := []platformconfig.DNSClientPolicy{{NodeID: "node-a"}, {NodeID: "node-b"}}
-	claims := platformcontrol.PlatformComponentIdentityClaims{NodeID: "node-a", Component: model.PlatformConsumerComponentDNSServer, ScopeKey: "global",
-		CredentialID: "kubernetes:system:dns-a:pod", ArtifactKinds: []string{model.PlatformArtifactKindDNSAnswerBundle}}
+	claims := platformcontrol.PlatformComponentIdentityClaims{NodeID: "node-a", Component: model.PlatformConsumerComponentDNSServer, ScopeKey: "global", CredentialID: "kubernetes:system:dns-a:pod", ArtifactKinds: []string{model.PlatformArtifactKindDNSAnswerBundle}}
 	proof := passiveASNDNSProof{Process: "process", PodUID: "pod", ScopeKey: claims.ScopeKey, Publication: release, WireVerified: true}
 	proofs := map[string]passiveASNDNSProof{"node-a": proof}
 	testkit.Require(t, !passiveASNServingReady(proofs, policies, a, claims), "one authority activated ranking")
@@ -127,16 +126,7 @@ func TestPassiveASNRetainsLatestOriginalComparisonThroughRestart(t *testing.T) {
 }
 
 func TestPassiveASNAuthorizedCacheBehavior(t *testing.T) {
-	validPolicy := platformconfig.PolicySnapshot{
-		DNSQueryPolicy: &platformconfig.DNSQueryPolicy{
-			RankingMode:       "active",
-			PreferenceMode:    "runtime_locality",
-			MinimumTTLSeconds: 5,
-			MaximumTTLSeconds: 60,
-			OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, Overrides: []platformconfig.DNSOrderOverride{}},
-			DynamicQuality:    &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultDeliveryNetworkPolicy(), RefreshQueriesPerCycle: 8, RefreshConcurrency: 2},
-		},
-	}
+	validPolicy := platformconfig.PolicySnapshot{DNSQueryPolicy: &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 5, MaximumTTLSeconds: 60, OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}, Overrides: []platformconfig.DNSOrderOverride{}}, DynamicQuality: &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultDeliveryNetworkPolicy(), RefreshQueriesPerCycle: 8, RefreshConcurrency: 2}}}
 	validRaw := testkit.Must(json.Marshal(validPolicy))(t)
 	var validPolicyMap any
 	mustNoErr(t, json.Unmarshal(validRaw, &validPolicyMap))

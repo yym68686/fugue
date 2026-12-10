@@ -8,10 +8,7 @@ import (
 )
 
 func TestCandidateProbeRejectsWrongPathOwnerOrBehavior(t *testing.T) {
-	bundle := model.EdgeRouteBundle{Version: "candidate", EdgeGroupID: "edge-group-test", Routes: []model.EdgeRouteBinding{
-		{Hostname: "shared.example.test", PathPrefix: "/", AppID: "root-owner", EdgeGroupID: "edge-group-test", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://root"},
-		{Hostname: "shared.example.test", PathPrefix: "/api", AppID: "child-owner", EdgeGroupID: "edge-group-test", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://child", CachePolicyID: "assets", CacheNamespace: "child-v1"},
-	}}
+	bundle := model.EdgeRouteBundle{Version: "candidate", EdgeGroupID: "edge-group-test", Routes: []model.EdgeRouteBinding{{Hostname: "shared.example.test", PathPrefix: "/", AppID: "root-owner", EdgeGroupID: "edge-group-test", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://root"}, {Hostname: "shared.example.test", PathPrefix: "/api", AppID: "child-owner", EdgeGroupID: "edge-group-test", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://child", CachePolicyID: "assets", CacheNamespace: "child-v1"}}}
 	for name, mutate := range map[string]func(*model.EdgeRouteBundle){
 		"missing child falls back to root": func(b *model.EdgeRouteBundle) { b.Routes = b.Routes[:1] },
 		"wrong path":                       func(b *model.EdgeRouteBundle) { b.Routes[1].PathPrefix = "/other" },

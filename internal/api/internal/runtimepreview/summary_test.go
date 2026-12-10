@@ -17,10 +17,7 @@ func TestSummarizePreservesEvidenceAndConfigurationWhileBoundingExport(t *testin
 	raw := json.RawMessage(`{"captured":"` + strings.Repeat("x", 4<<20) + `"}`)
 	original := platformconfig.RuntimeSnapshot{CapturedAt: &now, Facts: map[string]any{"offline_recovery": map[string]any{"captured_at": now, "admitted": false}, "release_readiness": "unavailable"}}
 	for i := 0; i < 36; i++ {
-		original.DNSSelections = append(original.DNSSelections, platformconfig.DNSSelectionObservation{
-			NodeID: "dns-a", Hostname: "app.example.test", Type: "A", ObservedAt: now, PhysicalEvidence: raw,
-			PhysicalSelection: &model.DNSPhysicalSelection{}, Candidates: []platformconfig.DNSSelectionCandidate{{EdgeGroupID: "group-a"}},
-		})
+		original.DNSSelections = append(original.DNSSelections, platformconfig.DNSSelectionObservation{NodeID: "dns-a", Hostname: "app.example.test", Type: "A", ObservedAt: now, PhysicalEvidence: raw, PhysicalSelection: &model.DNSPhysicalSelection{}, Candidates: []platformconfig.DNSSelectionCandidate{{EdgeGroupID: "group-a"}}})
 	}
 	wantDigest, err := platformconfig.RuntimeSnapshotDigest(original)
 	testkit.NoErr(t, err)

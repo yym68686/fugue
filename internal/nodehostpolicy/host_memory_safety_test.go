@@ -96,27 +96,8 @@ func TestHostZRAMPlanCompatibilityAndSizing(t *testing.T) {
 		{name: "large node is capped at four GiB", memTotalKiB: 64 * 1024 * 1024, k3sVersion: "k3s version v1.35.4+k3s1", wantEligible: "true", wantState: "planned", wantSize: "4294967296"},
 		{name: "small node is skipped", memTotalKiB: 2 * 1024 * 1024, k3sVersion: "v1.35.4+k3s1", wantEligible: "false", wantState: "skipped", wantSize: "0", wantReason: "below the automatic zram threshold"},
 		{name: "old kubelet is skipped", memTotalKiB: 8 * 1024 * 1024, k3sVersion: "v1.33.9+k3s1", wantEligible: "false", wantState: "skipped", wantSize: "0", wantReason: "1.34 or newer"},
-		{
-			name:        "foreign swap is not modified",
-			memTotalKiB: 8 * 1024 * 1024,
-			k3sVersion:  "v1.35.4+k3s1",
-			swaps: "Filename\tType\tSize\tUsed\tPriority\n" +
-				"/swapfile file 1048572 0 -2\n",
-			wantEligible: "false",
-			wantState:    "skipped",
-			wantSize:     "0",
-			wantReason:   "non-Fugue swap",
-		},
-		{
-			name:         "operator can disable automation",
-			memTotalKiB:  8 * 1024 * 1024,
-			k3sVersion:   "v1.35.4+k3s1",
-			extraEnv:     map[string]string{"FUGUE_HOST_ZRAM_MODE": "off"},
-			wantEligible: "false",
-			wantState:    "disabled",
-			wantSize:     "0",
-			wantReason:   "disabled by",
-		},
+		{name: "foreign swap is not modified", memTotalKiB: 8 * 1024 * 1024, k3sVersion: "v1.35.4+k3s1", swaps: "Filename\tType\tSize\tUsed\tPriority\n" + "/swapfile file 1048572 0 -2\n", wantEligible: "false", wantState: "skipped", wantSize: "0", wantReason: "non-Fugue swap"},
+		{name: "operator can disable automation", memTotalKiB: 8 * 1024 * 1024, k3sVersion: "v1.35.4+k3s1", extraEnv: map[string]string{"FUGUE_HOST_ZRAM_MODE": "off"}, wantEligible: "false", wantState: "disabled", wantSize: "0", wantReason: "disabled by"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,9 +114,7 @@ printf '%s|%s|%s|%s|%s\n' "${rc}" "${FUGUE_HOST_ZRAM_ELIGIBLE}" "${FUGUE_HOST_ZR
 			parts := strings.SplitN(output, "|", 5)
 			testkit.Requiref(t, len(parts) == 5, "unexpected plan output %q", output)
 			testkit.Requiref(t, !(parts[1] != tc.wantEligible || parts[2] != tc.wantState || parts[3] != tc.wantSize), "unexpected plan output %q", output)
-			if tc.wantReason != "" && !strings.Contains(parts[4], tc.wantReason) {
-				t.Fatalf("expected reason containing %q, got %q", tc.wantReason, parts[4])
-			}
+			testkit.Requiref(t, !(tc.wantReason != "" && !strings.Contains(parts[4], tc.wantReason)), "expected reason containing %q, got %q", tc.wantReason, parts[4])
 		})
 	}
 }

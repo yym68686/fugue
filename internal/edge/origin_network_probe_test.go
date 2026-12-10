@@ -157,9 +157,7 @@ func TestOriginProbeUniversalBatchBoundsConcurrentSockets(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("probe batch did not finish")
 	}
-	if attempts.Load() != 16 || maximum.Load() > 4 || len(service.originNetworkSamples()) != 16 {
-		t.Fatal("batch lost attempts or exceeded concurrency", attempts.Load(), maximum.Load(), len(service.originNetworkSamples()))
-	}
+	testkit.Require(t, !(attempts.Load() != 16 || maximum.Load() > 4 || len(service.originNetworkSamples()) != 16), "batch lost attempts or exceeded concurrency", attempts.Load(), maximum.Load(), len(service.originNetworkSamples()))
 }
 
 func originProbeService(t *testing.T) *Service {
@@ -210,9 +208,7 @@ func TestOriginProbeConnectsWithoutApplicationBytes(t *testing.T) {
 	service.probeOriginNetworkOnce(context.Background(), now, dial, inspect)
 	service.probeOriginNetworkOnce(context.Background(), now.Add(time.Second), dial, inspect)
 	samples := service.originNetworkSamples()
-	testkit.Require(t, !(attempts != 1 || len(samples) != 1 || samples[0].Source != "service_endpoint_tcp_probe_v1" ||
-		samples[0].ServiceConnectFailed == nil || *samples[0].ServiceConnectFailed || samples[0].ServiceRTTMS == nil || *samples[0].ServiceRTTMS != 22 ||
-		connection.writes.Load() != 0 || !connection.closed.Load()), "probe sent business bytes, exceeded budget or lost raw outcome", attempts, samples)
+	testkit.Require(t, !(attempts != 1 || len(samples) != 1 || samples[0].Source != "service_endpoint_tcp_probe_v1" || samples[0].ServiceConnectFailed == nil || *samples[0].ServiceConnectFailed || samples[0].ServiceRTTMS == nil || *samples[0].ServiceRTTMS != 22 || connection.writes.Load() != 0 || !connection.closed.Load()), "probe sent business bytes, exceeded budget or lost raw outcome", attempts, samples)
 	testkit.Require(t, !(samples[0].BundleVersion != "bundle-one" || samples[0].TrafficClass != "streaming" || model.ValidateEdgeNetworkSample(samples[0]) != nil), "immutable route identity lost", samples)
 }
 

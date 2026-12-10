@@ -28,9 +28,7 @@ func TestPhysicalQualityReplayIsOffline(t *testing.T) {
 	mustNoErr(t, os.WriteFile(filename, raw, 0600))
 	var stdout, stderr bytes.Buffer
 	err = runWithStreams([]string{"--base-url", server.URL, "--token", "invalid", "admin", "edge", "quality-shadow", "replay", filename}, &stdout, &stderr)
-	if err != nil || calls.Load() != 0 || !bytes.Contains(stdout.Bytes(), []byte(`"matched": true`)) {
-		t.Fatal(err, calls.Load(), stdout.String())
-	}
+	testkit.Require(t, !(err != nil || calls.Load() != 0 || !bytes.Contains(stdout.Bytes(), []byte(`"matched": true`))), err, calls.Load(), stdout.String())
 }
 
 func TestPhysicalQualityCaptureOutputPreservesEmbeddedReceiptIntegrity(t *testing.T) {

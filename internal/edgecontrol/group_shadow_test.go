@@ -38,14 +38,7 @@ func TestNeutralCellsCompileIndependentInventoriesWithoutGrantingAuthority(t *te
 func TestGroupShadowCompilerIsolatesMixedGroupFailures(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 8, 4, 9, 30, 0, 0, time.UTC)
-	reader := &shadowInventoryReader{
-		snapshots: map[string]GroupInventorySnapshot{
-			"edge-group-country-us": groupInventoryFixture("edge-group-country-us", "b", "epoch-us-b", "inventory-us-7", true),
-			"edge-group-country-de": groupInventoryFixture("edge-group-country-de", "b", "epoch-de-b", "inventory-de-9", false),
-			"edge-group-country-hk": {Schema: GroupInventorySchemaV1, GroupID: "edge-group-country-hk", Sequence: 1, Generation: "inventory-hk-legacy"},
-		},
-		errors: map[string]error{"edge-group-country-jp": errors.New("simulated isolated inventory store failure")},
-	}
+	reader := &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{"edge-group-country-us": groupInventoryFixture("edge-group-country-us", "b", "epoch-us-b", "inventory-us-7", true), "edge-group-country-de": groupInventoryFixture("edge-group-country-de", "b", "epoch-de-b", "inventory-de-9", false), "edge-group-country-hk": {Schema: GroupInventorySchemaV1, GroupID: "edge-group-country-hk", Sequence: 1, Generation: "inventory-hk-legacy"}}, errors: map[string]error{"edge-group-country-jp": errors.New("simulated isolated inventory store failure")}}
 	ledger := NewMemoryGroupShadowLedger()
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger, Now: func() time.Time { return now }}
 	batch := testkit.Must(compiler.Reconcile(context.Background(), routeIntentFixture(), []string{"edge-group-country-jp", "edge-group-country-us", "edge-group-country-hk", "edge-group-country-de", "edge-group-country-us"}))(t)
@@ -61,9 +54,7 @@ func TestGroupShadowCompilerIsolatesMixedGroupFailures(t *testing.T) {
 		testkit.Requiref(t, !(len(history) != 1 || history[0].Bundle == nil || history[0].Status != GroupShadowStatusCompiled), "group %s ledger = %+v", groupID, history)
 		bundle := *history[0].Bundle
 		testkit.Requiref(t, !(bundle.EdgeGroupID != groupID || bundle.Version != result.BundleGeneration || bundle.Generation != result.BundleGeneration), "group %s bundle identity = %+v", groupID, bundle)
-		if history[0].Authority != "none" || history[0].PublicationEnabled || bundle.Signature != "" || len(bundle.Signatures) != 0 {
-			t.Fatalf("group %s shadow candidate gained authority: entry=%+v bundle=%+v", groupID, history[0], bundle)
-		}
+		testkit.Requiref(t, !(history[0].Authority != "none" || history[0].PublicationEnabled || bundle.Signature != "" || len(bundle.Signatures) != 0), "group %s shadow candidate gained authority: entry=%+v bundle=%+v", groupID, history[0], bundle)
 		wantRoutes := 1
 		if groupID == "edge-group-country-de" {
 			wantRoutes = 2
@@ -108,21 +99,14 @@ func TestGroupShadowCompilerKeepsLastSuccessAfterGroupFailure(t *testing.T) {
 
 func TestGroupShadowCompilerLedgerCASFailureIsGroupScoped(t *testing.T) {
 	t.Parallel()
-	reader := &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{
-		"edge-group-country-us": groupInventoryFixture("edge-group-country-us", "b", "epoch-us-b", "inventory-us-1", false),
-		"edge-group-country-de": groupInventoryFixture("edge-group-country-de", "b", "epoch-de-b", "inventory-de-1", false),
-	}}
+	reader := &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{"edge-group-country-us": groupInventoryFixture("edge-group-country-us", "b", "epoch-us-b", "inventory-us-1", false), "edge-group-country-de": groupInventoryFixture("edge-group-country-de", "b", "epoch-de-b", "inventory-de-1", false)}}
 	inner := NewMemoryGroupShadowLedger()
 	ledger := &rejectingShadowLedger{GroupShadowLedger: inner, rejectGroup: "edge-group-country-de"}
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger}
 	batch := testkit.Must(compiler.Reconcile(context.Background(), routeIntentFixture(), []string{"edge-group-country-us", "edge-group-country-de"}))(t)
 	byGroup := shadowResultsByGroup(batch.Results)
-	if byGroup["edge-group-country-us"].Status != GroupShadowStatusCompiled || len(inner.History("edge-group-country-us")) != 1 {
-		t.Fatalf("US was contaminated by DE CAS failure: result=%+v history=%+v", byGroup["edge-group-country-us"], inner.History("edge-group-country-us"))
-	}
-	if byGroup["edge-group-country-de"].FailureCode != GroupShadowFailureLedgerCAS || len(inner.History("edge-group-country-de")) != 0 {
-		t.Fatalf("DE CAS failure was not isolated: result=%+v history=%+v", byGroup["edge-group-country-de"], inner.History("edge-group-country-de"))
-	}
+	testkit.Requiref(t, !(byGroup["edge-group-country-us"].Status != GroupShadowStatusCompiled || len(inner.History("edge-group-country-us")) != 1), "US was contaminated by DE CAS failure: result=%+v history=%+v", byGroup["edge-group-country-us"], inner.History("edge-group-country-us"))
+	testkit.Requiref(t, !(byGroup["edge-group-country-de"].FailureCode != GroupShadowFailureLedgerCAS || len(inner.History("edge-group-country-de")) != 0), "DE CAS failure was not isolated: result=%+v history=%+v", byGroup["edge-group-country-de"], inner.History("edge-group-country-de"))
 }
 
 func TestGroupShadowCompilerRefreshesOnlyConflictedGroupAfterInputCAS(t *testing.T) {
@@ -135,11 +119,7 @@ func TestGroupShadowCompilerRefreshesOnlyConflictedGroupAfterInputCAS(t *testing
 	usInitial := groupInventoryFixture(usGroup, "b", "epoch-us-b", "inventory-us-1", false)
 	usFresh := groupInventoryFixture(usGroup, "b", "epoch-us-b", "inventory-us-2", false)
 	usFresh.Sequence = 2
-	reader := &sequencedShadowInventoryReader{snapshots: map[string][]GroupInventorySnapshot{
-		usGroup:    {usInitial, usFresh},
-		deGroup:    {groupInventoryFixture(deGroup, "b", "epoch-de-b", "inventory-de-1", false)},
-		thirdGroup: {groupInventoryFixture(thirdGroup, "b", "epoch-third-b", "inventory-third-1", false)},
-	}}
+	reader := &sequencedShadowInventoryReader{snapshots: map[string][]GroupInventorySnapshot{usGroup: {usInitial, usFresh}, deGroup: {groupInventoryFixture(deGroup, "b", "epoch-de-b", "inventory-de-1", false)}, thirdGroup: {groupInventoryFixture(thirdGroup, "b", "epoch-third-b", "inventory-third-1", false)}}}
 	inner := NewMemoryGroupShadowLedger()
 	ledger := &scriptedShadowLedger{GroupShadowLedger: inner, errors: map[string][]error{usGroup: {ErrGroupShadowInputCAS}}}
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger}
@@ -164,9 +144,7 @@ func TestGroupShadowCompilerCASRefreshIsBoundedAndExact(t *testing.T) {
 	t.Parallel()
 	const groupID = "edge-group-region-test"
 	newCompiler := func(script []error) (GroupShadowCompiler, *sequencedShadowInventoryReader, *scriptedShadowLedger) {
-		reader := &sequencedShadowInventoryReader{snapshots: map[string][]GroupInventorySnapshot{
-			groupID: {groupInventoryFixture(groupID, "b", "epoch-test-b", "inventory-test-1", false), groupInventoryFixture(groupID, "b", "epoch-test-b", "inventory-test-2", false)},
-		}}
+		reader := &sequencedShadowInventoryReader{snapshots: map[string][]GroupInventorySnapshot{groupID: {groupInventoryFixture(groupID, "b", "epoch-test-b", "inventory-test-1", false), groupInventoryFixture(groupID, "b", "epoch-test-b", "inventory-test-2", false)}}}
 		ledger := &scriptedShadowLedger{GroupShadowLedger: NewMemoryGroupShadowLedger(), errors: map[string][]error{groupID: script}}
 		return GroupShadowCompiler{Inventory: reader, Ledger: ledger}, reader, ledger
 	}
@@ -293,12 +271,7 @@ func TestMemoryGroupShadowLedgerRejectsCASAndLKGForgery(t *testing.T) {
 	head, exists, err := ledger.Head(context.Background(), groupID)
 	testkit.Requiref(t, !(err != nil || !exists || head.Sequence != 1 || head.Bundle == nil), "initial ledger head = %+v, exists=%v, err=%v", head, exists, err)
 	lastSuccess := head.BundleGeneration
-	stale := GroupShadowLedgerEntry{
-		Schema: GroupShadowLedgerSchemaV1, GroupID: groupID, Status: GroupShadowStatusFailed,
-		RouteIntentGeneration: head.RouteIntentGeneration, InputDigest: head.InputDigest,
-		LastSuccessfulBundleGeneration: lastSuccess, FailureCode: GroupShadowFailureCompile,
-		Authority: "none", RecordedAt: head.RecordedAt.Add(time.Minute),
-	}
+	stale := GroupShadowLedgerEntry{Schema: GroupShadowLedgerSchemaV1, GroupID: groupID, Status: GroupShadowStatusFailed, RouteIntentGeneration: head.RouteIntentGeneration, InputDigest: head.InputDigest, LastSuccessfulBundleGeneration: lastSuccess, FailureCode: GroupShadowFailureCompile, Authority: "none", RecordedAt: head.RecordedAt.Add(time.Minute)}
 	if _, err := ledger.AppendCAS(context.Background(), groupID, 0, stale); !errors.Is(err, ErrGroupShadowLedgerConflict) {
 		t.Fatalf("stale group CAS error = %v, want %v", err, ErrGroupShadowLedgerConflict)
 	}
@@ -415,18 +388,7 @@ func groupInventoryFixture(groupID, slot, releaseEpoch, generation string, inclu
 	now := time.Date(2026, 8, 4, 9, 0, 0, 0, time.UTC)
 	faultDomainID := "fault-domain-primary"
 	edgePoolID := "edge-pool-public"
-	active := GroupInstance{
-		EdgeID:           "edge-" + groupID,
-		GroupID:          groupID,
-		FaultDomainID:    faultDomainID,
-		EdgePoolID:       edgePoolID,
-		Slot:             slot,
-		InstanceUID:      "uid-" + groupID + "-" + slot,
-		ReleaseEpoch:     releaseEpoch,
-		EffectiveHealthy: true,
-		NodeHealthy:      true,
-		NodeStatus:       model.EdgeHealthHealthy,
-	}
+	active := GroupInstance{EdgeID: "edge-" + groupID, GroupID: groupID, FaultDomainID: faultDomainID, EdgePoolID: edgePoolID, Slot: slot, InstanceUID: "uid-" + groupID + "-" + slot, ReleaseEpoch: releaseEpoch, EffectiveHealthy: true, NodeHealthy: true, NodeStatus: model.EdgeHealthHealthy}
 	instances := []GroupInstance{active}
 	if includeInactiveSameEdgeID {
 		inactive := active
@@ -436,17 +398,7 @@ func groupInventoryFixture(groupID, slot, releaseEpoch, generation string, inclu
 		inactive.FailureClass = model.EdgeInstanceFailureSignatureInvalid
 		instances = append([]GroupInstance{inactive}, instances...)
 	}
-	return GroupInventorySnapshot{
-		Schema:        GroupInventorySchemaV1,
-		GroupID:       groupID,
-		FaultDomainID: faultDomainID,
-		EdgePoolID:    edgePoolID,
-		Sequence:      1,
-		Generation:    generation,
-		ActiveEpoch:   GroupActiveEpoch{GroupID: groupID, FaultDomainID: faultDomainID, EdgePoolID: edgePoolID, Slot: slot, ReleaseEpoch: releaseEpoch, FenceSequence: 7, MinHealthyInstances: 1},
-		Instances:     instances,
-		ObservedAt:    now,
-	}
+	return GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: groupID, FaultDomainID: faultDomainID, EdgePoolID: edgePoolID, Sequence: 1, Generation: generation, ActiveEpoch: GroupActiveEpoch{GroupID: groupID, FaultDomainID: faultDomainID, EdgePoolID: edgePoolID, Slot: slot, ReleaseEpoch: releaseEpoch, FenceSequence: 7, MinHealthyInstances: 1}, Instances: instances, ObservedAt: now}
 }
 
 func routeIntentFixture() model.EdgeRouteIntentSnapshot {
@@ -456,21 +408,8 @@ func routeIntentFixture() model.EdgeRouteIntentSnapshot {
 		Generation:    "route-intents-42",
 		GeneratedAt:   now,
 		Routes: []model.EdgeRouteIntent{
-			{
-				Generation: "route-all-1", Hostname: "all.example.test", PathPrefix: "/", RouteKind: model.EdgeRouteKindPlatform,
-				TargetGroupMode: model.EdgeRouteIntentGroupModeAllGroups, MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled,
-				UpstreamKind: model.EdgeRouteUpstreamKindMesh, UpstreamScope: model.EdgeRouteUpstreamScopeMesh,
-				UpstreamURL: "http://runtime.mesh:8080", ServicePort: 8080, TLSPolicy: model.EdgeRouteTLSPolicyPlatform,
-				Streaming: true, OriginStatus: model.EdgeRouteStatusActive, CreatedAt: now, UpdatedAt: now,
-			},
-			{
-				Generation: "route-de-1", Hostname: "de.example.test", PathPrefix: "/v1", RouteKind: model.EdgeRouteKindPlatformRoute,
-				TargetGroupMode: model.EdgeRouteIntentGroupModePinnedGroup, PinnedEdgeGroupID: "edge-group-country-de",
-				MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled,
-				UpstreamKind: model.EdgeRouteUpstreamKindMesh, UpstreamScope: model.EdgeRouteUpstreamScopeMesh,
-				UpstreamURL: "http://runtime-de.mesh:8080", ServicePort: 8080, TLSPolicy: model.EdgeRouteTLSPolicyPlatform,
-				Streaming: true, OriginStatus: model.EdgeRouteStatusActive, CreatedAt: now, UpdatedAt: now,
-			},
+			{Generation: "route-all-1", Hostname: "all.example.test", PathPrefix: "/", RouteKind: model.EdgeRouteKindPlatform, TargetGroupMode: model.EdgeRouteIntentGroupModeAllGroups, MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: model.EdgeRouteUpstreamKindMesh, UpstreamScope: model.EdgeRouteUpstreamScopeMesh, UpstreamURL: "http://runtime.mesh:8080", ServicePort: 8080, TLSPolicy: model.EdgeRouteTLSPolicyPlatform, Streaming: true, OriginStatus: model.EdgeRouteStatusActive, CreatedAt: now, UpdatedAt: now},
+			{Generation: "route-de-1", Hostname: "de.example.test", PathPrefix: "/v1", RouteKind: model.EdgeRouteKindPlatformRoute, TargetGroupMode: model.EdgeRouteIntentGroupModePinnedGroup, PinnedEdgeGroupID: "edge-group-country-de", MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: model.EdgeRouteUpstreamKindMesh, UpstreamScope: model.EdgeRouteUpstreamScopeMesh, UpstreamURL: "http://runtime-de.mesh:8080", ServicePort: 8080, TLSPolicy: model.EdgeRouteTLSPolicyPlatform, Streaming: true, OriginStatus: model.EdgeRouteStatusActive, CreatedAt: now, UpdatedAt: now},
 		},
 		TLSAllowlist: []model.EdgeTLSAllowlistEntry{{Hostname: "de.example.test", Status: model.EdgeRouteStatusActive, TLSStatus: model.EdgeTLSStatusReady}, {Hostname: "all.example.test", Status: model.EdgeRouteStatusActive, TLSStatus: model.EdgeTLSStatusReady}},
 	}

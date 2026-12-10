@@ -179,18 +179,7 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 	records := make([]model.EdgeDNSRecord, 0, len(staticRecords)+len(acmeRecords)+len(hostedRecords)+len(apps)+len(domains)+len(s.platformRoutes)+1)
 	records = append(records, staticRecords...)
 	records = append(records, acmeRecords...)
-	records = append(records, edgeDNSRecordsForTarget(
-		normalizeExternalAppDomain(defaultEdgeDNSProbeLabel+"."+options.Zone),
-		options.AnswerIPs,
-		options.TTL,
-		model.EdgeDNSRecordKindProbe,
-		model.EdgeRouteStatusActive,
-		"",
-		"",
-		"",
-		options.EdgeGroupID,
-		"",
-	)...)
+	records = append(records, edgeDNSRecordsForTarget(normalizeExternalAppDomain(defaultEdgeDNSProbeLabel+"."+options.Zone), options.AnswerIPs, options.TTL, model.EdgeDNSRecordKindProbe, model.EdgeRouteStatusActive, "", "", "", options.EdgeGroupID, "")...)
 	for _, platformRoute := range s.platformRoutes {
 		hostname := normalizeExternalAppDomain(platformRoute.Hostname)
 		if !edgeDNSTargetWithinZone(hostname, options.Zone) {
@@ -427,13 +416,7 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 	bundle.Version = edgeDNSBundleVersion(bundle)
 	bundle.Generation = bundle.Version
 	answerEdgeGroupsByIP := edgeDNSAnswerGroupsByIP(edgeAnswerIPsByGroup)
-	if err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{
-		Options:                       options,
-		ProtectedRecords:              staticRecords,
-		AnswerEdgeGroupsByIP:          answerEdgeGroupsByIP,
-		RouteReadyByHostnameEdgeGroup: routeReadyByHostnameEdgeGroup,
-		RecordRouteHostsByName:        recordRouteHostsByName,
-	}); err != nil {
+	if err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{Options: options, ProtectedRecords: staticRecords, AnswerEdgeGroupsByIP: answerEdgeGroupsByIP, RouteReadyByHostnameEdgeGroup: routeReadyByHostnameEdgeGroup, RecordRouteHostsByName: recordRouteHostsByName}); err != nil {
 		return model.EdgeDNSBundle{}, err
 	}
 	bundle = signEdgeDNSBundle(bundle, s.bundleKeyring(), s.discoveryBundleTTL())

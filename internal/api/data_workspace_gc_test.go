@@ -30,11 +30,7 @@ func TestSweepDataWorkspaceGCPreservesLiveBlobsAndDeletesOrphans(t *testing.T) {
 	old := time.Now().Add(-10 * 24 * time.Hour)
 	mustNoErr(t, touchDataBlob(blobDir, liveDigest, old))
 	mustNoErr(t, touchDataBlob(blobDir, orphanDigest, old))
-	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{
-		WorkspaceID: workspace.ID,
-		Version:     "v1",
-		Manifest:    model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "live.txt", Kind: model.DataManifestEntryKindFile, Size: 4, SHA256: liveDigest}}}),
-	})))
+	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "v1", Manifest: model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "live.txt", Kind: model.DataManifestEntryKindFile, Size: 4, SHA256: liveDigest}}})})))
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	dryRun := testkit.Must(server.sweepDataWorkspaceGC(nil, workspace, 7, true))(t)
 	testkit.Requiref(t, !(dryRun.Deleted != 0 || len(dryRun.Candidates) != 1 || dryRun.Candidates[0].Key != orphanDigest), "unexpected dry-run result: %+v", dryRun)
@@ -59,10 +55,7 @@ func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
 			w.Header().Set("Last-Modified", stamp.Format(http.TimeFormat))
 		case r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2":
 			w.Header().Set("Content-Type", "application/xml")
-			_, _ = w.Write([]byte(`<ListBucketResult><IsTruncated>false</IsTruncated>` +
-				`<Contents><Key>` + liveKey + `</Key><LastModified>` + old + `</LastModified><Size>4</Size></Contents>` +
-				`<Contents><Key>` + orphanKey + `</Key><LastModified>` + old + `</LastModified><Size>6</Size></Contents>` +
-				`</ListBucketResult>`))
+			_, _ = w.Write([]byte(`<ListBucketResult><IsTruncated>false</IsTruncated>` + `<Contents><Key>` + liveKey + `</Key><LastModified>` + old + `</LastModified><Size>4</Size></Contents>` + `<Contents><Key>` + orphanKey + `</Key><LastModified>` + old + `</LastModified><Size>6</Size></Contents>` + `</ListBucketResult>`))
 		case r.Method == http.MethodPost && hasQueryKey(r, "delete"):
 			deletedOldBackend = true
 			w.Header().Set("Content-Type", "application/xml")
@@ -86,21 +79,11 @@ func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
 	sourceBackend := testkit.Must(stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "old-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: sourceServer.URL, Region: "auto", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}}))(t)
 	targetBackend := testkit.Must(stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "new-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: targetServer.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}}))(t)
 	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: sourceBackend.ID}))(t)
-	transfer := testkit.Must(stateStore.StartDataBackendMigration(model.DataTransfer{
-		WorkspaceID: workspace.ID,
-		Direction:   model.DataTransferDirectionMigrate,
-		Status:      model.DataTransferStatusRunning,
-		Source:      sourceBackend.ID,
-		Target:      targetBackend.ID,
-	}))(t)
+	transfer := testkit.Must(stateStore.StartDataBackendMigration(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning, Source: sourceBackend.ID, Target: targetBackend.ID}))(t)
 	transfer.Status = model.DataTransferStatusCompleted
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteDataBackendMigration(workspace, transfer, true, nil)), "complete migration transfer")
 	workspace = testkit.Must(stateStore.GetDataWorkspace(workspace.ID, tenant.ID, false))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{
-		WorkspaceID: workspace.ID,
-		Version:     "v1",
-		Manifest:    model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "live.txt", Kind: model.DataManifestEntryKindFile, Size: 4, SHA256: liveDigest}}}),
-	})))
+	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "v1", Manifest: model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "live.txt", Kind: model.DataManifestEntryKindFile, Size: 4, SHA256: liveDigest}}})})))
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	result := testkit.Must(server.sweepDataWorkspaceGC(nil, workspace, 7, false))(t)
 	testkit.Requiref(t, !(!deletedOldBackend || result.Deleted != 1 || len(result.Candidates) != 1 || result.Candidates[0].Reason != "old-backend-unreferenced"), "expected old backend orphan deletion, deleted=%t result=%+v", deletedOldBackend, result)
@@ -114,18 +97,7 @@ func testDataDigest(value string) string {
 
 func clearDefaultDataBackendEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{
-		"FUGUE_DATA_BACKEND_PROVIDER",
-		"FUGUE_DATA_BACKEND_BUCKET",
-		"FUGUE_DATA_BACKEND_ACCESS_KEY_ID",
-		"FUGUE_DATA_BACKEND_SECRET_ACCESS_KEY",
-		"FUGUE_DATA_BACKEND_SESSION_TOKEN",
-		"FUGUE_DATA_BACKEND_ENDPOINT",
-		"FUGUE_DATA_R2_ACCOUNT_ID",
-		"FUGUE_DATA_BACKEND_REGION",
-		"FUGUE_DATA_BACKEND_PREFIX",
-		"FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY",
-	} {
+	for _, key := range []string{"FUGUE_DATA_BACKEND_PROVIDER", "FUGUE_DATA_BACKEND_BUCKET", "FUGUE_DATA_BACKEND_ACCESS_KEY_ID", "FUGUE_DATA_BACKEND_SECRET_ACCESS_KEY", "FUGUE_DATA_BACKEND_SESSION_TOKEN", "FUGUE_DATA_BACKEND_ENDPOINT", "FUGUE_DATA_R2_ACCOUNT_ID", "FUGUE_DATA_BACKEND_REGION", "FUGUE_DATA_BACKEND_PREFIX", "FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY"} {
 		t.Setenv(key, "")
 	}
 }

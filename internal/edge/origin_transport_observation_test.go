@@ -66,8 +66,7 @@ func TestOriginTransportErrorsRetainBoundedDiagnostics(t *testing.T) {
 			for _, secret := range []string{"private-value", "sensitive-detail", "unrelated diagnostic"} {
 				testkit.Requiref(t, !strings.Contains(logs.String(), secret), "transport diagnostic leaked %q", secret)
 			}
-			testkit.Requiref(t, !(tc.want != "" && (!strings.Contains(logs.String(), "origin_transport_error_kind="+tc.want) ||
-				!strings.Contains(logs.String(), `\"origin_transport_error_kind\":\"`+tc.want+`\"`))), "missing diagnostic in text or durable request fact: %s", logs.String())
+			testkit.Requiref(t, !(tc.want != "" && (!strings.Contains(logs.String(), "origin_transport_error_kind="+tc.want) || !strings.Contains(logs.String(), `\"origin_transport_error_kind\":\"`+tc.want+`\"`))), "missing diagnostic in text or durable request fact: %s", logs.String())
 		})
 	}
 }
@@ -126,14 +125,10 @@ func testProxyHandlerOriginEOFWithoutReplay(t *testing.T, routeKind string) {
 		mustNoErr(t, json.Unmarshal([]byte(fact["summary_json"].(string)), &summary))
 		summaries = append(summaries, summary)
 	}
-	if len(summaries) != 2 {
-		t.Fatalf("got %d request facts, want 2: %s", len(summaries), logs.String())
-	}
+	testkit.Requiref(t, len(summaries) == 2, "got %d request facts, want 2: %s", len(summaries), logs.String())
 	first, failed := summaries[0], summaries[1]
 	testkit.Requiref(t, !(first["origin_conn_reused"] != false || first["origin_conn_was_idle"] != false || first["origin_conn_idle_ms"] != float64(0)), "incorrect fresh connection diagnostic: %+v", first)
 	expectReuse := routeKind == model.EdgeRouteKindControlPlaneAPI
 	idleMS := failed["origin_conn_idle_ms"].(float64)
-	testkit.Requiref(t, !(failed["origin_transport_error_kind"] != "eof" || failed["origin_conn_reused"] != expectReuse ||
-		failed["origin_conn_was_idle"] != expectReuse || (expectReuse && idleMS < 1) || (!expectReuse && idleMS != 0) ||
-		failed["origin_wrote_request"] != true || failed["origin_first_byte"] != false), "incorrect origin connection failure diagnostic: %+v", failed)
+	testkit.Requiref(t, !(failed["origin_transport_error_kind"] != "eof" || failed["origin_conn_reused"] != expectReuse || failed["origin_conn_was_idle"] != expectReuse || (expectReuse && idleMS < 1) || (!expectReuse && idleMS != 0) || failed["origin_wrote_request"] != true || failed["origin_first_byte"] != false), "incorrect origin connection failure diagnostic: %+v", failed)
 }

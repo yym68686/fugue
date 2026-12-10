@@ -8,13 +8,7 @@ import (
 )
 
 func TestNewServerCopiesPlatformConsumerHeartbeatAuditKeyring(t *testing.T) {
-	configured := bundleauth.NewKeyring(
-		"audit-current-key",
-		"heartbeat-audit:current",
-		"audit-previous-key",
-		"heartbeat-audit:previous",
-		[]string{"heartbeat-audit:revoked"},
-	)
+	configured := bundleauth.NewKeyring("audit-current-key", "heartbeat-audit:current", "audit-previous-key", "heartbeat-audit:previous", []string{"heartbeat-audit:revoked"})
 	server := NewServer(nil, nil, nil, ServerConfig{HeartbeatAuditKeyring: configured})
 	configured.PrimaryKey = "mutated-current-key"
 	configured.RevokedKeyIDs["heartbeat-audit:mutated"] = struct{}{}

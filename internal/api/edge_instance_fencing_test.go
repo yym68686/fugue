@@ -12,11 +12,7 @@ func TestRouteInventoryConsumesOnlyCentrallyFencedActiveEpoch(t *testing.T) {
 	t.Parallel()
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-shared", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthUnknown})), "create control identity")
-	a := model.EdgeNodeInstance{
-		EdgeID: "edge-shared", EdgeGroupID: "edge-group-country-de", Slot: model.EdgeSlotA,
-		InstanceUID: "pod-a", ReleaseEpoch: "release-a",
-		Node: model.EdgeNode{ID: "edge-shared", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "route-a", CaddyRouteCount: 2, TLSStatus: model.EdgeTLSStatusReady},
-	}
+	a := model.EdgeNodeInstance{EdgeID: "edge-shared", EdgeGroupID: "edge-group-country-de", Slot: model.EdgeSlotA, InstanceUID: "pod-a", ReleaseEpoch: "release-a", Node: model.EdgeNode{ID: "edge-shared", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "route-a", CaddyRouteCount: 2, TLSStatus: model.EdgeTLSStatusReady}}
 	b := a
 	b.Slot, b.InstanceUID, b.ReleaseEpoch = model.EdgeSlotB, "pod-b", "release-b"
 	b.Node.RouteBundleVersion = "route-b"
@@ -42,11 +38,7 @@ func TestRouteInventoryPreservesLegacyAuthorityBeforeActiveEpochCutover(t *testi
 	t.Parallel()
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-shared", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthUnknown})), "create control identity")
-	instance := model.EdgeNodeInstance{
-		EdgeID: "edge-shared", EdgeGroupID: "edge-group-country-de", Slot: model.EdgeSlotB,
-		InstanceUID: "pod-b", ReleaseEpoch: "release-b",
-		Node: model.EdgeNode{ID: "edge-shared", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "route-b", CaddyRouteCount: 2},
-	}
+	instance := model.EdgeNodeInstance{EdgeID: "edge-shared", EdgeGroupID: "edge-group-country-de", Slot: model.EdgeSlotB, InstanceUID: "pod-b", ReleaseEpoch: "release-b", Node: model.EdgeNode{ID: "edge-shared", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "route-b", CaddyRouteCount: 2}}
 	for index := 0; index < 2; index++ {
 		testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(instance)), "seed instance heartbeat")
 	}

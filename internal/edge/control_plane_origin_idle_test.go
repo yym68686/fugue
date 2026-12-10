@@ -167,8 +167,7 @@ func TestControlPlaneOriginReusesUnusedDialBeyondHeaderBudget(t *testing.T) {
 	observed, err := doRequest(http.MethodPost, "/mutation", strings.NewReader("payload"))
 	if err != nil {
 		snapshot := observed.originTraceSnapshot()
-		t.Fatalf("POST after unused origin dial: %v; reused=%t idle=%s wrote=%t kind=%s", err,
-			snapshot.OriginConnectionReused, snapshot.OriginConnectionIdle, snapshot.OriginWroteRequest, snapshot.OriginTransportErrorKind)
+		t.Fatalf("POST after unused origin dial: %v; reused=%t idle=%s wrote=%t kind=%s", err, snapshot.OriginConnectionReused, snapshot.OriginConnectionIdle, snapshot.OriginWroteRequest, snapshot.OriginTransportErrorKind)
 	}
 	if count, ok := uses.Load(unused.LocalAddr().String()); !ok || count.(*atomic.Int32).Load() != 1 {
 		t.Fatal("POST did not reuse the previously unused connection exactly once")

@@ -24,11 +24,7 @@ func TestManagedSSHIntentAPIContractAndIsolation(test *testing.T) {
 	path := "/v1/apps/" + app.ID + "/ssh/managed"
 	spec := model.ManagedSSHIntentSpec{Enabled: true, IdentityID: identity.ID, Container: "workspace", User: "app", WorkingDirectory: "/", AuthorizedKeyIDs: []string{}, AllowPTY: true, AllowSFTP: true, MaxConnections: 8, MaxConnectionsPerIP: 4, MaxChannels: 4}
 	payload := map[string]any{"expected_generation": 0, "spec": spec}
-	for _, invalid := range []map[string]any{
-		{"spec": spec}, {"expected_generation": 0}, {"expected_generation": nil, "spec": spec},
-		{"expected_generation": 0, "spec": map[string]any{"identity_id": identity.ID}},
-		{"expected_generation": 0, "spec": spec, "activate": true},
-	} {
+	for _, invalid := range []map[string]any{{"spec": spec}, {"expected_generation": 0}, {"expected_generation": nil, "spec": spec}, {"expected_generation": 0, "spec": map[string]any{"identity_id": identity.ID}}, {"expected_generation": 0, "spec": spec, "activate": true}} {
 		response := performJSONRequest(test, server, http.MethodPut, path, apiKey, invalid)
 		if response.Code != http.StatusBadRequest {
 			test.Fatalf("invalid intent accepted: %d %s", response.Code, response.Body.String())

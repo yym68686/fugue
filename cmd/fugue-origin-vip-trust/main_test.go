@@ -21,8 +21,7 @@ func TestDedicatedAuthorityTrust(t *testing.T) {
 	now := time.Now()
 	data, err := createTLS(host, now)
 	testkit.Require(t, !(err != nil || !verifyTLS(data, host, now)), "generated material not accepted", err)
-	testkit.Require(t, !(verifyTLS(data, "edge-control-other.fugue-system.svc", now) ||
-		verifyTLS(data, host, now.Add(trustValidity))), "wrong identity or expired trust accepted")
+	testkit.Require(t, !(verifyTLS(data, "edge-control-other.fugue-system.svc", now) || verifyTLS(data, host, now.Add(trustValidity))), "wrong identity or expired trust accepted")
 	other := testkit.Must(createTLS(host, now))(t)
 	data["tls.key"] = other["tls.key"]
 	testkit.Require(t, !verifyTLS(data, host, now), "wrong key accepted")
@@ -37,12 +36,8 @@ func TestDeclarationAcceptsExactCellAuthorityScopes(t *testing.T) {
 
 func TestProvisionPreservesImmutableTrust(t *testing.T) {
 	d := declaration{"fugue.origin-vip-trust/v1", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "r1", []authority{{"edge-control-test", "33333333-3333-3333-3333-333333333333", "10.43.1.1", "edge-group-test"}}}
-	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: d.Authorities[0].Name, Namespace: namespace, UID: types.UID(d.Authorities[0].UID)},
-		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: d.Authorities[0].ClusterIP,
-			Selector: map[string]string{"app.kubernetes.io/component": "edge-control", "app.kubernetes.io/name": "fugue-edge-control", "app.kubernetes.io/instance": d.Authorities[0].Name, "fugue.io/edge-group-id": d.Authorities[0].GroupID}}}
-	f := fake.NewSimpleClientset(svc,
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: types.UID(d.ClusterUID)}, Status: corev1.NamespaceStatus{Phase: corev1.NamespaceActive}},
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, UID: types.UID(d.NamespaceUID)}, Status: corev1.NamespaceStatus{Phase: corev1.NamespaceActive}})
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: d.Authorities[0].Name, Namespace: namespace, UID: types.UID(d.Authorities[0].UID)}, Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: d.Authorities[0].ClusterIP, Selector: map[string]string{"app.kubernetes.io/component": "edge-control", "app.kubernetes.io/name": "fugue-edge-control", "app.kubernetes.io/instance": d.Authorities[0].Name, "fugue.io/edge-group-id": d.Authorities[0].GroupID}}}
+	f := fake.NewSimpleClientset(svc, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: types.UID(d.ClusterUID)}, Status: corev1.NamespaceStatus{Phase: corev1.NamespaceActive}}, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, UID: types.UID(d.NamespaceUID)}, Status: corev1.NamespaceStatus{Phase: corev1.NamespaceActive}})
 	f.PrependReactor("create", "*", func(action k8stest.Action) (bool, runtime.Object, error) {
 		obj, err := meta.Accessor(action.(k8stest.CreateAction).GetObject())
 		if err != nil {

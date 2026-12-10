@@ -28,32 +28,13 @@ func (e *recordingExecutor) Run(_ context.Context, name string, args ...string) 
 
 func TestMeshAgentSyncPersistsSignedBundles(t *testing.T) {
 	now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
-	authority, err := NewRecoveryAuthority(RecoveryConfig{
-		StatePath:         filepath.Join(t.TempDir(), "authority-state.json"),
-		Generation:        "meshgen-1",
-		LoginServer:       "https://mesh.example.test",
-		SigningKey:        "signing-key",
-		SigningKeyID:      "key-1",
-		Token:             "token",
-		DirectoryValidFor: time.Minute,
-		ManifestValidFor:  time.Minute,
-		NodeTTL:           time.Minute,
-	}, nil)
+	authority, err := NewRecoveryAuthority(RecoveryConfig{StatePath: filepath.Join(t.TempDir(), "authority-state.json"), Generation: "meshgen-1", LoginServer: "https://mesh.example.test", SigningKey: "signing-key", SigningKeyID: "key-1", Token: "token", DirectoryValidFor: time.Minute, ManifestValidFor: time.Minute, NodeTTL: time.Minute}, nil)
 	testkit.NoErrf(t, err, "new recovery authority: %v", err)
 	authority.now = func() time.Time { return now }
 	server := httptest.NewServer(authority.Handler())
 	defer server.Close()
 	dir := t.TempDir()
-	agent, err := NewMeshAgent(MeshAgentConfig{
-		Endpoints:      []string{server.URL},
-		Token:          "token",
-		SigningKey:     "signing-key",
-		SigningKeyID:   "key-1",
-		StatePath:      filepath.Join(dir, "state.json"),
-		DirectoryPath:  filepath.Join(dir, "directory.json"),
-		GenerationPath: filepath.Join(dir, "generation.json"),
-		Node:           MeshNode{NodeID: "node-a", Hostname: "node-a", Roles: []string{"agent"}, MeshIP: "100.64.0.10"},
-	}, nil)
+	agent, err := NewMeshAgent(MeshAgentConfig{Endpoints: []string{server.URL}, Token: "token", SigningKey: "signing-key", SigningKeyID: "key-1", StatePath: filepath.Join(dir, "state.json"), DirectoryPath: filepath.Join(dir, "directory.json"), GenerationPath: filepath.Join(dir, "generation.json"), Node: MeshNode{NodeID: "node-a", Hostname: "node-a", Roles: []string{"agent"}, MeshIP: "100.64.0.10"}}, nil)
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
 	testkit.NoErr(t, agent.SyncOnce(context.Background()), "sync once")
@@ -69,17 +50,7 @@ func TestMeshAgentHeartbeatsAllRecoveryEndpoints(t *testing.T) {
 	now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
 	newAuthority := func(t *testing.T) (*RecoveryAuthority, *httptest.Server) {
 		t.Helper()
-		authority, err := NewRecoveryAuthority(RecoveryConfig{
-			StatePath:         filepath.Join(t.TempDir(), "authority-state.json"),
-			Generation:        "meshgen-1",
-			LoginServer:       "https://mesh.example.test",
-			SigningKey:        "signing-key",
-			SigningKeyID:      "key-1",
-			Token:             "token",
-			DirectoryValidFor: time.Minute,
-			ManifestValidFor:  time.Minute,
-			NodeTTL:           time.Minute,
-		}, nil)
+		authority, err := NewRecoveryAuthority(RecoveryConfig{StatePath: filepath.Join(t.TempDir(), "authority-state.json"), Generation: "meshgen-1", LoginServer: "https://mesh.example.test", SigningKey: "signing-key", SigningKeyID: "key-1", Token: "token", DirectoryValidFor: time.Minute, ManifestValidFor: time.Minute, NodeTTL: time.Minute}, nil)
 		testkit.NoErrf(t, err, "new recovery authority: %v", err)
 		authority.now = func() time.Time { return now }
 		return authority, httptest.NewServer(authority.Handler())
@@ -88,14 +59,7 @@ func TestMeshAgentHeartbeatsAllRecoveryEndpoints(t *testing.T) {
 	defer serverA.Close()
 	authorityB, serverB := newAuthority(t)
 	defer serverB.Close()
-	agent, err := NewMeshAgent(MeshAgentConfig{
-		Endpoints:    []string{serverA.URL, serverB.URL},
-		Token:        "token",
-		SigningKey:   "signing-key",
-		SigningKeyID: "key-1",
-		StatePath:    filepath.Join(t.TempDir(), "state.json"),
-		Node:         MeshNode{NodeID: "node-a", Hostname: "node-a", Roles: []string{"agent"}, MeshIP: "100.64.0.10"},
-	}, nil)
+	agent, err := NewMeshAgent(MeshAgentConfig{Endpoints: []string{serverA.URL, serverB.URL}, Token: "token", SigningKey: "signing-key", SigningKeyID: "key-1", StatePath: filepath.Join(t.TempDir(), "state.json"), Node: MeshNode{NodeID: "node-a", Hostname: "node-a", Roles: []string{"agent"}, MeshIP: "100.64.0.10"}}, nil)
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
 	testkit.NoErr(t, agent.SyncOnce(context.Background()), "sync once")
@@ -124,27 +88,14 @@ func TestMeshAgentResetGenerationRunsTailscaleRejoin(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	dir := t.TempDir()
-	agent, err := NewMeshAgent(MeshAgentConfig{
-		Endpoints:      []string{server.URL},
-		Token:          "token",
-		SigningKey:     "signing-key",
-		SigningKeyID:   "key-1",
-		StatePath:      filepath.Join(dir, "state.json"),
-		DirectoryPath:  filepath.Join(dir, "directory.json"),
-		GenerationPath: filepath.Join(dir, "generation.json"),
-		RejoinEnabled:  true,
-		TailscaleBin:   "tailscale",
-		Node:           MeshNode{NodeID: "node-a", Hostname: "node-a"},
-	}, nil)
+	agent, err := NewMeshAgent(MeshAgentConfig{Endpoints: []string{server.URL}, Token: "token", SigningKey: "signing-key", SigningKeyID: "key-1", StatePath: filepath.Join(dir, "state.json"), DirectoryPath: filepath.Join(dir, "directory.json"), GenerationPath: filepath.Join(dir, "generation.json"), RejoinEnabled: true, TailscaleBin: "tailscale", Node: MeshNode{NodeID: "node-a", Hostname: "node-a"}}, nil)
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
 	executor := &recordingExecutor{}
 	agent.SetCommandExecutor(executor)
 	testkit.NoErr(t, agent.SyncOnce(context.Background()), "sync once")
 	testkit.Requiref(t, len(executor.calls) == 2, "expected logout and up calls, got %#v", executor.calls)
-	if executor.calls[0].name != "tailscale" || len(executor.calls[0].args) != 1 || executor.calls[0].args[0] != "logout" {
-		t.Fatalf("unexpected logout call: %#v", executor.calls[0])
-	}
+	testkit.Requiref(t, !(executor.calls[0].name != "tailscale" || len(executor.calls[0].args) != 1 || executor.calls[0].args[0] != "logout"), "unexpected logout call: %#v", executor.calls[0])
 	up := executor.calls[1]
 	testkit.Requiref(t, up.name == "tailscale", "unexpected up command: %#v", up)
 	wantArgs := []string{"up", "--login-server=https://mesh.example.test", "--authkey=tskey-auth-secret", "--hostname=node-a", "--reset"}

@@ -28,9 +28,7 @@ func sharedOnlyTLSFixture(t *testing.T) (*Service, model.EdgeRouteBundle, string
 	route.Hostname, route.RouteKind, route.TLSPolicy = host, model.EdgeRouteKindCustomDomain, model.EdgeRouteTLSPolicyCustomDomain
 	bundle.Routes = []model.EdgeRouteBinding{route}
 	bundle.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: host, AppID: route.AppID, TenantID: route.TenantID, Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady}}
-	s := NewService(config.EdgeConfig{APIURL: "https://api.example.test", EdgeToken: "synthetic-edge", EdgeGroupID: route.EdgeGroupID, CaddyEnabled: true,
-		CaddyListenAddr: "127.0.0.1:18443", CaddyProxyListenAddr: "127.0.0.1:7833",
-		CaddyTLSMode: caddyTLSModeSharedOnly, CaddyDataDir: t.TempDir(), CaddySharedTLSEnabled: true}, nil)
+	s := NewService(config.EdgeConfig{APIURL: "https://api.example.test", EdgeToken: "synthetic-edge", EdgeGroupID: route.EdgeGroupID, CaddyEnabled: true, CaddyListenAddr: "127.0.0.1:18443", CaddyProxyListenAddr: "127.0.0.1:7833", CaddyTLSMode: caddyTLSModeSharedOnly, CaddyDataDir: t.TempDir(), CaddySharedTLSEnabled: true}, nil)
 	return s, bundle, host
 }
 

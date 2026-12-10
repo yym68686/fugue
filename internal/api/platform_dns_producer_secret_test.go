@@ -52,9 +52,7 @@ func TestDNSProducerDraftHTTPRecognizesOnlyTypedFence(t *testing.T) {
 			if result.Code == http.StatusOK {
 				mustDecodeJSON(t, result, &value)
 			}
-			if value.Pass != (scenario == "valid") {
-				t.Fatalf("unexpected validation: %d %s", result.Code, result.Body.String())
-			}
+			testkit.Requiref(t, value.Pass == (scenario == "valid"), "unexpected validation: %d %s", result.Code, result.Body.String())
 			stored, err := s.store.GetPlatformArtifact(draft.Artifact.ID)
 			mustNoErr(t, err)
 			after, _ := json.Marshal(stored.Content)

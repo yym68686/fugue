@@ -25,9 +25,7 @@ func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testin
 	state, _ := storeState.GetEdgeActivationState()
 	shadow := activationAPIRequest(state.Generation, model.EdgeActivationPhaseShadow, nil, nil, "")
 	denied := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", "edge-secret", shadow)
-	if denied.Code != http.StatusUnauthorized && denied.Code != http.StatusForbidden {
-		t.Fatalf("edge heartbeat credential must not promote: %d body=%s", denied.Code, denied.Body.String())
-	}
+	testkit.Requiref(t, !(denied.Code != http.StatusUnauthorized && denied.Code != http.StatusForbidden), "edge heartbeat credential must not promote: %d body=%s", denied.Code, denied.Body.String())
 	tampered := shadow
 	tampered.ReleaseRecordVersion = "11"
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, tampered, http.StatusForbidden)

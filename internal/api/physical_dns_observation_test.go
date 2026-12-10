@@ -24,14 +24,9 @@ func TestPhysicalDNSProbeBindsReplayedRealAnswerAfterJournalDelay(t *testing.T) 
 	exchange := func(ctx context.Context, query *dns.Msg, address string) (*dns.Msg, time.Duration, error) {
 		now := time.Now().UTC()
 		wire := testkit.Must(query.Pack())(t)
-		stage := map[string]any{"publication": dnsserver.DNSDecisionPublication{}, "applied_at": now, "max_stale_seconds": 3600,
-			"authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-			"zone":        "example.test", "record_name": "app.example.test", "exists": true, "query_at": now,
-			"entries":    []map[string]any{{"record": model.EdgeDNSRecord{Name: "app.example.test", Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}}},
-			"selections": []map[string]any{{"at": now, "entropy": map[string]any{"buckets": []any{}}}}}
+		stage := map[string]any{"publication": dnsserver.DNSDecisionPublication{}, "applied_at": now, "max_stale_seconds": 3600, "authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}}, "zone": "example.test", "record_name": "app.example.test", "exists": true, "query_at": now, "entries": []map[string]any{{"record": model.EdgeDNSRecord{Name: "app.example.test", Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}}}, "selections": []map[string]any{{"at": now, "entropy": map[string]any{"buckets": []any{}}}}}
 		replay, _ := json.Marshal(map[string]any{"version": dnsserver.DNSDecisionSchema, "query": wire, "stages": []any{stage}})
-		receipt = dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, NodeID: "dns-a", Hostname: "app.example.test", QueryID: query.Id, QType: dns.TypeA, Transport: "tcp", ObservedAt: now, WriteSucceeded: true,
-			DecisionID: "real-process-1", ProcessID: "real-process", ReplayInput: replay, Authority: []string{}, Additional: []string{}, AnswerPublication: &dnsserver.DNSDecisionPublication{}}
+		receipt = dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, NodeID: "dns-a", Hostname: "app.example.test", QueryID: query.Id, QType: dns.TypeA, Transport: "tcp", ObservedAt: now, WriteSucceeded: true, DecisionID: "real-process-1", ProcessID: "real-process", ReplayInput: replay, Authority: []string{}, Additional: []string{}, AnswerPublication: &dnsserver.DNSDecisionPublication{}}
 		sign := func() {
 			receipt.EvidenceDigest = ""
 			raw, _ := json.Marshal(receipt)
@@ -175,11 +170,7 @@ func TestPhysicalDNSProbeRejectsUnreplayableAndUnavailableAnswers(t *testing.T) 
 func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *testing.T) {
 	now := time.Now().UTC()
 	consumers := []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", ObservedAt: now, A: []string{"8.8.4.4"}}}
-	jobs := []dynamicQualityJob{
-		{NodeID: "dns-a", Key: "dns-a\x00one.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "one.example.test"}},
-		{NodeID: "dns-a", Key: "dns-a\x00two.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "two.example.test"}},
-		{NodeID: "dns-a", Key: "dns-a\x00three.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "three.example.test"}},
-	}
+	jobs := []dynamicQualityJob{{NodeID: "dns-a", Key: "dns-a\x00one.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "one.example.test"}}, {NodeID: "dns-a", Key: "dns-a\x00two.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "two.example.test"}}, {NodeID: "dns-a", Key: "dns-a\x00three.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "three.example.test"}}}
 	var mu sync.Mutex
 	var recorded []dnsserver.DNSDecisionReceipt
 	exchange := func(ctx context.Context, query *dns.Msg, address string) (*dns.Msg, time.Duration, error) {
@@ -189,14 +180,9 @@ func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *tes
 			hostname = hostname[:len(hostname)-1]
 		}
 		wire := testkit.Must(query.Pack())(t)
-		stage := map[string]any{"publication": dnsserver.DNSDecisionPublication{}, "applied_at": ts, "max_stale_seconds": 3600,
-			"authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-			"zone":        "example.test", "record_name": hostname, "exists": true, "query_at": ts,
-			"entries":    []map[string]any{{"record": model.EdgeDNSRecord{Name: hostname, Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}}},
-			"selections": []map[string]any{{"at": ts, "entropy": map[string]any{"buckets": []any{}}}}}
+		stage := map[string]any{"publication": dnsserver.DNSDecisionPublication{}, "applied_at": ts, "max_stale_seconds": 3600, "authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}}, "zone": "example.test", "record_name": hostname, "exists": true, "query_at": ts, "entries": []map[string]any{{"record": model.EdgeDNSRecord{Name: hostname, Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}}}, "selections": []map[string]any{{"at": ts, "entropy": map[string]any{"buckets": []any{}}}}}
 		replay, _ := json.Marshal(map[string]any{"version": dnsserver.DNSDecisionSchema, "query": wire, "stages": []any{stage}})
-		receipt := dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, NodeID: "dns-a", Hostname: hostname, QueryID: query.Id, QType: dns.TypeA, Transport: "tcp", ObservedAt: ts, WriteSucceeded: true,
-			DecisionID: "batch-" + hostname, ProcessID: "batch-proc", ReplayInput: replay, Authority: []string{}, Additional: []string{}, AnswerPublication: &dnsserver.DNSDecisionPublication{}}
+		receipt := dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, NodeID: "dns-a", Hostname: hostname, QueryID: query.Id, QType: dns.TypeA, Transport: "tcp", ObservedAt: ts, WriteSucceeded: true, DecisionID: "batch-" + hostname, ProcessID: "batch-proc", ReplayInput: replay, Authority: []string{}, Additional: []string{}, AnswerPublication: &dnsserver.DNSDecisionPublication{}}
 		sign := func() {
 			receipt.EvidenceDigest = ""
 			raw, _ := json.Marshal(receipt)
@@ -228,15 +214,7 @@ func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *tes
 		resp.Snapshot.Receipts = append([]dnsserver.DNSDecisionReceipt(nil), recorded...)
 		return resp, nil
 	}
-	prefetch := prefetchPhysicalDNSAnswersWithIO(
-		context.Background(),
-		[]string{"dns-a"},
-		map[string][]dynamicQualityJob{"dns-a": jobs},
-		consumers,
-		2,
-		exchange,
-		readNode,
-	)
+	prefetch := prefetchPhysicalDNSAnswersWithIO(context.Background(), []string{"dns-a"}, map[string][]dynamicQualityJob{"dns-a": jobs}, consumers, 2, exchange, readNode)
 	testkit.Requiref(t, reads.Load() == 1, "expected 1 batched decision journal read for 3 queries, got %d", reads.Load())
 	for _, job := range jobs {
 		receipt, err, ok := prefetch.lookup(job.Key)

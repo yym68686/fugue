@@ -11,8 +11,7 @@ import (
 
 func TestServingFrontCohortUsesTransportSelectors(t *testing.T) {
 	front := func(name, node, role string, hostPort int32) corev1.Pod {
-		return corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(name), Labels: map[string]string{"role": role}},
-			Spec: corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{Name: "edge-front", Ports: []corev1.ContainerPort{{ContainerPort: 443, HostPort: hostPort}}}}}}
+		return corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(name), Labels: map[string]string{"role": role}}, Spec: corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{Name: "edge-front", Ports: []corev1.ContainerPort{{ContainerPort: 443, HostPort: hostPort}}}}}}
 	}
 	pods := []corev1.Pod{front("legacy-a", "node-a", "legacy", 443), front("old-a", "node-a", "old", 0), front("selected-a", "node-a", "selected", 0), front("selected-b", "node-b", "selected", 0), front("legacy-b", "node-b", "legacy", 443)}
 	services := []corev1.Service{{Spec: corev1.ServiceSpec{ExternalIPs: []string{"192.0.2.1"}, Selector: map[string]string{"role": "selected"}}}}

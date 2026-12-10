@@ -18,9 +18,7 @@ import (
 func TestAppTrafficShadowProposalPreservesExactSignedRevision(t *testing.T) {
 	const revision = "9007199254740993" // Not exactly representable as float64.
 	proposal, err := decodeAppTrafficShadowProposal(json.RawMessage(`{"signed_plan":{"content":{"policy_revision":` + revision + `}}}`))
-	if err != nil || proposal.Plan == nil || proposal.Plan.Content["policy_revision"] != json.Number(revision) {
-		t.Fatalf("signed revision changed on decode: %+v, %v", proposal.Plan, err)
-	}
+	testkit.Requiref(t, !(err != nil || proposal.Plan == nil || proposal.Plan.Content["policy_revision"] != json.Number(revision)), "signed revision changed on decode: %+v, %v", proposal.Plan, err)
 	testkit.WantErr(t, testkit.Err(decodeAppTrafficShadowProposal(json.RawMessage(`{} {}`))), "accepted multiple shadow proposal documents")
 }
 
@@ -28,21 +26,11 @@ func TestAppTrafficShadowPreservesRouteAndUsesObservedVersions(t *testing.T) {
 	now := time.Now().UTC()
 	app := model.App{ID: "app", TenantID: "tenant", Status: model.AppStatus{LastOperationID: "deploy-next"}}
 	policy := model.AppTrafficPolicy{ID: "policy", AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeCanary, StableReleaseID: "old", CandidateReleaseID: "new", StableWeight: 70, CandidateWeight: 30}
-	prior := platformconfig.CompiledRoute{RouteIntent: platformconfig.RouteIntent{
-		AppID: app.ID, TenantID: app.TenantID, Hostname: "app.example.test", PathPrefix: "/api", Enabled: true,
-		RoutePolicy: model.EdgeRoutePolicyEnabled, CachePolicyID: "assets", CacheNamespace: "app_deploy-old",
-		DeploymentGeneration: "deploy-old", RuntimeID: "runtime", ServicePort: 8080,
-		Upstreams: []platformconfig.UpstreamIntent{{ReleaseID: "old", Weight: 100}},
-	}, ExcludedEdgeIDs: []string{"excluded"}}
-	facts := []platformconfig.ReleaseObservation{
-		{ID: "old", AppID: app.ID, TenantID: app.TenantID, RuntimeID: "runtime", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://stable:8080"},
-		{ID: "new", AppID: app.ID, TenantID: app.TenantID, RuntimeID: "runtime", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://candidate:8080"},
-	}
+	prior := platformconfig.CompiledRoute{RouteIntent: platformconfig.RouteIntent{AppID: app.ID, TenantID: app.TenantID, Hostname: "app.example.test", PathPrefix: "/api", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled, CachePolicyID: "assets", CacheNamespace: "app_deploy-old", DeploymentGeneration: "deploy-old", RuntimeID: "runtime", ServicePort: 8080, Upstreams: []platformconfig.UpstreamIntent{{ReleaseID: "old", Weight: 100}}}, ExcludedEdgeIDs: []string{"excluded"}}
+	facts := []platformconfig.ReleaseObservation{{ID: "old", AppID: app.ID, TenantID: app.TenantID, RuntimeID: "runtime", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://stable:8080"}, {ID: "new", AppID: app.ID, TenantID: app.TenantID, RuntimeID: "runtime", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://candidate:8080"}}
 	routes := testkit.Must(calculateAppTrafficShadow(app, policy, []platformconfig.CompiledRoute{prior}, facts, now))(t)
 	got := routes[0]
-	testkit.Requiref(t, !(got.Hostname != prior.Hostname || got.PathPrefix != prior.PathPrefix || got.ExcludedEdgeIDs[0] != "excluded" ||
-		got.DeploymentGeneration != "deploy-next" || got.CacheNamespace != "app_deploy-next" || got.Upstreams[0].Weight != 70 ||
-		got.Upstreams[1].ReleaseID != "new" || got.Upstreams[1].Weight != 30 || prior.Upstreams[0].Weight != 100), "unexpected application traffic proposal: %+v", got)
+	testkit.Requiref(t, !(got.Hostname != prior.Hostname || got.PathPrefix != prior.PathPrefix || got.ExcludedEdgeIDs[0] != "excluded" || got.DeploymentGeneration != "deploy-next" || got.CacheNamespace != "app_deploy-next" || got.Upstreams[0].Weight != 70 || got.Upstreams[1].ReleaseID != "new" || got.Upstreams[1].Weight != 30 || prior.Upstreams[0].Weight != 100), "unexpected application traffic proposal: %+v", got)
 	facts[1].Status = model.EdgeRouteStatusUnavailable
 	testkit.WantErr(t, testkit.Err(calculateAppTrafficShadow(app, policy, []platformconfig.CompiledRoute{prior}, facts, now)), "computed the requested weights without a ready candidate")
 	facts[1].Status = model.EdgeRouteStatusActive
@@ -51,15 +39,7 @@ func TestAppTrafficShadowPreservesRouteAndUsesObservedVersions(t *testing.T) {
 }
 
 func TestAppTrafficShadowRouteScopeIncludesSharedHostAuthority(t *testing.T) {
-	route := model.PlatformArtifact{Content: map[string]any{
-		"routes": []any{
-			map[string]any{"app_id": "app", "tenant_id": "tenant", "hostname": "example.test", "cache_policy_id": "images"},
-			map[string]any{"app_id": "sibling", "tenant_id": "tenant", "hostname": "example.test", "path_prefix": "/other"},
-			map[string]any{"app_id": "foreign", "tenant_id": "other", "hostname": "other.example.test"},
-		},
-		"tls_allowlist":  []any{map[string]any{"hostname": "example.test", "status": "verified"}, map[string]any{"hostname": "other.example.test", "status": "verified"}},
-		"cache_policies": []any{map[string]any{"id": "images", "kind": "disabled"}},
-	}}
+	route := model.PlatformArtifact{Content: map[string]any{"routes": []any{map[string]any{"app_id": "app", "tenant_id": "tenant", "hostname": "example.test", "cache_policy_id": "images"}, map[string]any{"app_id": "sibling", "tenant_id": "tenant", "hostname": "example.test", "path_prefix": "/other"}, map[string]any{"app_id": "foreign", "tenant_id": "other", "hostname": "other.example.test"}}, "tls_allowlist": []any{map[string]any{"hostname": "example.test", "status": "verified"}, map[string]any{"hostname": "other.example.test", "status": "verified"}}, "cache_policies": []any{map[string]any{"id": "images", "kind": "disabled"}}}}
 	w := store.AppTrafficShadowWork{AppID: "app", TenantID: "tenant"}
 	parent := model.PlatformArtifact{}
 	routes, original, err := appTrafficShadowRouteScope(w, parent, route)
@@ -136,14 +116,7 @@ func TestAppTrafficShadowReadsOnlySelectedWorkload(t *testing.T) {
 	for _, pod := range snapshot.releasePods {
 		pods = append(pods, pod)
 	}
-	responses := map[string]any{
-		"/api/v1/namespaces/kube-system": map[string]any{"metadata": map[string]string{"uid": "cluster"}},
-		nsPath:                           map[string]any{"metadata": map[string]string{"uid": "tenant-namespace"}},
-		workloads + "/deployments/" + candidate.DeploymentName: snapshot.deployments[kubeNamespacedKey(ns, candidate.DeploymentName)],
-		nsPath + "/services/" + candidate.ServiceName:          snapshot.serviceDetails[serviceKey],
-		discovery + "/endpointslices":                          map[string]any{"items": endpoints},
-		nsPath + "/pods":                                       map[string]any{"items": pods},
-	}
+	responses := map[string]any{"/api/v1/namespaces/kube-system": map[string]any{"metadata": map[string]string{"uid": "cluster"}}, nsPath: map[string]any{"metadata": map[string]string{"uid": "tenant-namespace"}}, workloads + "/deployments/" + candidate.DeploymentName: snapshot.deployments[kubeNamespacedKey(ns, candidate.DeploymentName)], nsPath + "/services/" + candidate.ServiceName: snapshot.serviceDetails[serviceKey], discovery + "/endpointslices": map[string]any{"items": endpoints}, nsPath + "/pods": map[string]any{"items": pods}}
 	for _, rs := range snapshot.releaseReplicaSets {
 		responses[workloads+"/replicasets/"+rs.Metadata.Name] = rs
 	}

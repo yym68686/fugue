@@ -49,10 +49,7 @@ func TestSortClusterServiceResourcesSortsUnknownLastAndUsesStableTieBreaks(t *te
 func TestWriteClusterResourceTableIncludesActualAndRecommendationColumns(t *testing.T) {
 	var out bytes.Buffer
 	usage, recommendation, capacity, memoryUsage, memoryRecommendation := 12.5, int64(45), int64(80), int64(16*1024*1024), int64(32*1024*1024)
-	testkit.NoErr(t, writeClusterResourceTable(&out, model.ClusterResourceReport{
-		Node: "worker-a", TotalServices: 1, TotalPods: 2, WindowHours: 168, MinSamples: 12,
-		Services: []model.ClusterServiceResources{{Namespace: "app", Name: "web", Kind: "app", PodCount: 2, MeasuredPods: 2, CPURequestMilliCores: 100, CPUUsageMilliCores: &usage, CPURecommendedMilliCores: &recommendation, CPUCapacityMilliCores: &capacity, MemoryUsageBytes: &memoryUsage, MemoryRecommendedBytes: &memoryRecommendation}},
-	}, true))
+	testkit.NoErr(t, writeClusterResourceTable(&out, model.ClusterResourceReport{Node: "worker-a", TotalServices: 1, TotalPods: 2, WindowHours: 168, MinSamples: 12, Services: []model.ClusterServiceResources{{Namespace: "app", Name: "web", Kind: "app", PodCount: 2, MeasuredPods: 2, CPURequestMilliCores: 100, CPUUsageMilliCores: &usage, CPURecommendedMilliCores: &recommendation, CPUCapacityMilliCores: &capacity, MemoryUsageBytes: &memoryUsage, MemoryRecommendedBytes: &memoryRecommendation}}}, true))
 	for _, value := range []string{"CPU-USED(m)", "CPU-REC(m)", "MEM-USED(MiB)", "MEM-REC(MiB)", "12.50", "45", "80"} {
 		testkit.Requiref(t, strings.Contains(out.String(), value), "expected output to contain %q, got %s", value, out.String())
 	}
@@ -60,11 +57,7 @@ func TestWriteClusterResourceTableIncludesActualAndRecommendationColumns(t *test
 
 func TestClusterResourceTableMarksPartialDimensionsAndKeepsUsageSortable(t *testing.T) {
 	partialCPU, completeCPU, memory := 25.5, 10.0, int64(20*1024*1024)
-	rows := []model.ClusterServiceResources{
-		{Name: "complete", PodCount: 1, MeasuredPods: 1, ContainerCount: 1, CPUMeasuredContainers: 1, MemoryMeasuredContainers: 1, UsageStatus: "complete", CPUUsageMilliCores: &completeCPU, MemoryUsageBytes: &memory},
-		{Name: "partial", PodCount: 2, MeasuredPods: 1, ContainerCount: 4, CPUMeasuredContainers: 3, MemoryMeasuredContainers: 4, UsageStatus: "partial", CPUUsageMilliCores: &partialCPU, MemoryUsageBytes: &memory},
-		{Name: "missing", PodCount: 1, ContainerCount: 1, UsageStatus: "unavailable"},
-	}
+	rows := []model.ClusterServiceResources{{Name: "complete", PodCount: 1, MeasuredPods: 1, ContainerCount: 1, CPUMeasuredContainers: 1, MemoryMeasuredContainers: 1, UsageStatus: "complete", CPUUsageMilliCores: &completeCPU, MemoryUsageBytes: &memory}, {Name: "partial", PodCount: 2, MeasuredPods: 1, ContainerCount: 4, CPUMeasuredContainers: 3, MemoryMeasuredContainers: 4, UsageStatus: "partial", CPUUsageMilliCores: &partialCPU, MemoryUsageBytes: &memory}, {Name: "missing", PodCount: 1, ContainerCount: 1, UsageStatus: "unavailable"}}
 	mustNoErr(t, sortClusterServiceResources(rows, "cpu-usage", "desc"))
 	testkit.Requiref(t, !(rows[0].Name != "partial" || rows[2].Name != "missing"), "partial observations must participate in numeric sorting: %+v", rows)
 	var out bytes.Buffer

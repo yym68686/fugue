@@ -327,14 +327,7 @@ func edgeDNSRoutingDecisionKey(hostname, scopeKey string) string {
 func edgeDNSLatencyAccumulate(groups map[string]*edgeDNSLatencyGroupAccumulator, edgeGroupID string, sample model.EdgePerformanceSample) {
 	accumulator := groups[edgeGroupID]
 	if accumulator == nil {
-		accumulator = &edgeDNSLatencyGroupAccumulator{
-			EdgeGroupID:        edgeGroupID,
-			CountryCounts:      make(map[string]int),
-			RegionCounts:       make(map[string]int),
-			ASNCounts:          make(map[string]int),
-			TrafficClassCounts: make(map[string]int),
-			NodeAccumulators:   make(map[string]*edgeDNSLatencyGroupAccumulator),
-		}
+		accumulator = &edgeDNSLatencyGroupAccumulator{EdgeGroupID: edgeGroupID, CountryCounts: make(map[string]int), RegionCounts: make(map[string]int), ASNCounts: make(map[string]int), TrafficClassCounts: make(map[string]int), NodeAccumulators: make(map[string]*edgeDNSLatencyGroupAccumulator)}
 		groups[edgeGroupID] = accumulator
 	}
 	edgeDNSLatencyAccumulateInto(accumulator, sample)
@@ -342,14 +335,7 @@ func edgeDNSLatencyAccumulate(groups map[string]*edgeDNSLatencyGroupAccumulator,
 	if edgeID != "" {
 		nodeAccumulator := accumulator.NodeAccumulators[edgeID]
 		if nodeAccumulator == nil {
-			nodeAccumulator = &edgeDNSLatencyGroupAccumulator{
-				EdgeGroupID:        edgeGroupID,
-				EdgeID:             edgeID,
-				CountryCounts:      make(map[string]int),
-				RegionCounts:       make(map[string]int),
-				ASNCounts:          make(map[string]int),
-				TrafficClassCounts: make(map[string]int),
-			}
+			nodeAccumulator = &edgeDNSLatencyGroupAccumulator{EdgeGroupID: edgeGroupID, EdgeID: edgeID, CountryCounts: make(map[string]int), RegionCounts: make(map[string]int), ASNCounts: make(map[string]int), TrafficClassCounts: make(map[string]int)}
 			accumulator.NodeAccumulators[edgeID] = nodeAccumulator
 		}
 		edgeDNSLatencyAccumulateInto(nodeAccumulator, sample)
@@ -563,15 +549,7 @@ func buildEdgeDNSLatencyProfile(hostname string, scope edgeDNSLatencyScope, grou
 	if scoreSpan <= 0 {
 		scoreSpan = minDelta
 	}
-	profile := &edgeDNSLatencyProfile{
-		Hostname:        normalizeExternalAppDomain(hostname),
-		Scope:           scope,
-		Enabled:         true,
-		Reason:          "latency_aware_stable_window_24h",
-		BestEdgeGroupID: best.EdgeGroupID,
-		Candidates:      make(map[string]edgeDNSLatencyCandidateProfile, len(candidates)),
-		NodeCandidates:  make(map[string]edgeDNSLatencyCandidateProfile),
-	}
+	profile := &edgeDNSLatencyProfile{Hostname: normalizeExternalAppDomain(hostname), Scope: scope, Enabled: true, Reason: "latency_aware_stable_window_24h", BestEdgeGroupID: best.EdgeGroupID, Candidates: make(map[string]edgeDNSLatencyCandidateProfile, len(candidates)), NodeCandidates: make(map[string]edgeDNSLatencyCandidateProfile)}
 	for _, candidate := range candidates {
 		penalty := candidate.Score - best.Score
 		weight := edgeDNSClampLatencyWeight(edgeDNSLatencyWeightMax - int((penalty/scoreSpan)*float64(edgeDNSLatencyWeightMax-edgeDNSLatencyWeightMin)))
@@ -649,22 +627,7 @@ func applyEdgeDNSRoutingDecisionWithCooldown(profile *edgeDNSLatencyProfile, exi
 	if candidate, ok := profile.Candidates[selected]; ok {
 		profile.Weight = candidate.Weight
 	}
-	return profile, model.EdgeDNSRoutingDecision{
-		Hostname:            profile.Hostname,
-		ScopeKey:            profile.Scope.key(),
-		Country:             profile.Scope.Country,
-		Region:              profile.Scope.Region,
-		ASN:                 profile.Scope.ASN,
-		SelectedEdgeGroupID: selected,
-		PreviousEdgeGroupID: previous,
-		Reason:              profile.Reason,
-		Score:               profile.selectedScore(),
-		SampleCount:         profile.selectedSampleCount(),
-		SwitchedAt:          switchedAt,
-		CooldownUntil:       cooldownUntil,
-		CreatedAt:           firstNonZeroTime(existing.CreatedAt, now),
-		UpdatedAt:           now,
-	}
+	return profile, model.EdgeDNSRoutingDecision{Hostname: profile.Hostname, ScopeKey: profile.Scope.key(), Country: profile.Scope.Country, Region: profile.Scope.Region, ASN: profile.Scope.ASN, SelectedEdgeGroupID: selected, PreviousEdgeGroupID: previous, Reason: profile.Reason, Score: profile.selectedScore(), SampleCount: profile.selectedSampleCount(), SwitchedAt: switchedAt, CooldownUntil: cooldownUntil, CreatedAt: firstNonZeroTime(existing.CreatedAt, now), UpdatedAt: now}
 }
 
 func edgeDNSApplySevereDegradeToCatalog(catalog *edgeDNSLatencyProfileCatalog, samples []model.EdgePerformanceSample, now time.Time) {
@@ -837,17 +800,7 @@ func (catalog edgeDNSLatencyProfileCatalog) scopedProfiles(hostname string, answ
 		if selectedEdgeGroupID != "" && !edgeDNSCandidatesContainGroup(candidates, selectedEdgeGroupID) {
 			selectedEdgeGroupID = ""
 		}
-		out = append(out, model.EdgeDNSScopedAnswerCandidates{
-			ScopeKey:            profile.Scope.key(),
-			Country:             profile.Scope.Country,
-			Region:              profile.Scope.Region,
-			ASN:                 profile.Scope.ASN,
-			PolicyKind:          model.DNSAnswerPolicyKindLatencyAware,
-			Reason:              profile.Reason,
-			SelectedEdgeGroupID: selectedEdgeGroupID,
-			CooldownUntil:       profile.CooldownUntil,
-			Candidates:          candidates,
-		})
+		out = append(out, model.EdgeDNSScopedAnswerCandidates{ScopeKey: profile.Scope.key(), Country: profile.Scope.Country, Region: profile.Scope.Region, ASN: profile.Scope.ASN, PolicyKind: model.DNSAnswerPolicyKindLatencyAware, Reason: profile.Reason, SelectedEdgeGroupID: selectedEdgeGroupID, CooldownUntil: profile.CooldownUntil, Candidates: candidates})
 	}
 	return out
 }
@@ -1223,17 +1176,7 @@ func edgeDNSClampLatencyWeight(weight int) int {
 }
 
 func edgeDNSLatencyReason(prefix string, candidate edgeDNSLatencyCandidateProfile) string {
-	parts := []string{
-		prefix,
-		"ttfb_" + strconv.Itoa(int(candidate.TTFBMS+0.5)) + "ms",
-		"upstream_" + strconv.Itoa(int(candidate.UpstreamMS+0.5)) + "ms",
-		"class_" + strings.TrimSpace(candidate.TrafficClass),
-		"upload_" + strconv.Itoa(int(candidate.UploadBPS+0.5)) + "bps",
-		"hit_" + strconv.Itoa(int(candidate.HitRatio*100+0.5)) + "pct",
-		"error_" + strconv.Itoa(int(candidate.ErrorRate*100+0.5)) + "pct",
-		"tcp_retrans_" + strconv.Itoa(int(candidate.ClientTCPRetransRate*100+0.5)) + "pct",
-		"confidence_" + strconv.Itoa(int(candidate.Confidence*100+0.5)) + "pct",
-	}
+	parts := []string{prefix, "ttfb_" + strconv.Itoa(int(candidate.TTFBMS+0.5)) + "ms", "upstream_" + strconv.Itoa(int(candidate.UpstreamMS+0.5)) + "ms", "class_" + strings.TrimSpace(candidate.TrafficClass), "upload_" + strconv.Itoa(int(candidate.UploadBPS+0.5)) + "bps", "hit_" + strconv.Itoa(int(candidate.HitRatio*100+0.5)) + "pct", "error_" + strconv.Itoa(int(candidate.ErrorRate*100+0.5)) + "pct", "tcp_retrans_" + strconv.Itoa(int(candidate.ClientTCPRetransRate*100+0.5)) + "pct", "confidence_" + strconv.Itoa(int(candidate.Confidence*100+0.5)) + "pct"}
 	if candidate.Country != "" {
 		parts = append(parts, "country_"+candidate.Country)
 	}
@@ -1378,25 +1321,7 @@ func edgeDNSAnswerPolicy(options edgeDNSBundleOptions, preferredEdgeGroupID, fal
 		}
 		selectedEdgeGroupID = ""
 	}
-	return model.DNSAnswerPolicy{
-		PolicyKind:                policyKind,
-		AllowedEdgeGroups:         allowed,
-		PreferredEdgeGroups:       preferred,
-		FallbackEdgeGroups:        fallback,
-		TTLSeconds:                edgeDNSPolicyTTL(ttl),
-		ECSEnabled:                true,
-		HealthRequired:            true,
-		RouteReadyRequired:        true,
-		ExplorationPercent:        edgeDNSExplorationPercent,
-		SwitchCooldownSec:         int(edgeDNSDecisionCooldown.Seconds()),
-		RankingVersion:            rankingVersion,
-		RankingScope:              rankingScope,
-		Weight:                    weight,
-		Reason:                    reason,
-		SelectedEdgeGroupID:       selectedEdgeGroupID,
-		ShadowSelectedEdgeGroupID: shadowSelectedEdgeGroupID,
-		ShadowReason:              shadowReason,
-	}
+	return model.DNSAnswerPolicy{PolicyKind: policyKind, AllowedEdgeGroups: allowed, PreferredEdgeGroups: preferred, FallbackEdgeGroups: fallback, TTLSeconds: edgeDNSPolicyTTL(ttl), ECSEnabled: true, HealthRequired: true, RouteReadyRequired: true, ExplorationPercent: edgeDNSExplorationPercent, SwitchCooldownSec: int(edgeDNSDecisionCooldown.Seconds()), RankingVersion: rankingVersion, RankingScope: rankingScope, Weight: weight, Reason: reason, SelectedEdgeGroupID: selectedEdgeGroupID, ShadowSelectedEdgeGroupID: shadowSelectedEdgeGroupID, ShadowReason: shadowReason}
 }
 
 func edgeDNSLegacySelectedEdgeGroup(preferred, allowed []string) string {

@@ -24,8 +24,7 @@ func transportFixture() (Config, workerTransportDeclaration) {
 	pin := func(slot, id string) workerImagePin {
 		return workerImagePin{slot, strings.Repeat(id, 40), "sha256:" + strings.Repeat(id, 64)}
 	}
-	cfg := Config{NodeHost: "127.0.0.1", EdgeID: "member-one", EdgeGroupID: testActivationGroup, ActiveSlotFile: "/unused", RequireActivationState: true, DefaultSlot: "a", DialTimeout: time.Second,
-		Slots: map[string]SlotTargets{"a": {"127.0.0.1:18080", "127.0.0.1:18443"}, "b": {"127.0.0.1:28080", "127.0.0.1:28443"}}}
+	cfg := Config{NodeHost: "127.0.0.1", EdgeID: "member-one", EdgeGroupID: testActivationGroup, ActiveSlotFile: "/unused", RequireActivationState: true, DefaultSlot: "a", DialTimeout: time.Second, Slots: map[string]SlotTargets{"a": {"127.0.0.1:18080", "127.0.0.1:18443"}, "b": {"127.0.0.1:28080", "127.0.0.1:28443"}}}
 	return cfg, workerTransportDeclaration{"fugue.worker-transport/v1", testActivationGroup, "member-one", []workerImagePin{pin("a", "a"), pin("b", "b")}, pin("a", "c"), 38080, 38443}
 }
 

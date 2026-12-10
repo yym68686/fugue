@@ -31,11 +31,7 @@ func TestObservationRetainsLastCompleteWindow(t *testing.T) {
 		return Window{}, nil
 	}, nil)
 	got := metricsOf(&state)
-	for _, want := range []string{
-		"fugue_edge_passive_asn_errors_total 1.000000",
-		"fugue_edge_passive_asn_last_observed_timestamp_seconds 1000.000000",
-		`fugue_edge_passive_asn_observation{kind="dns_wire_verified"} 8.000000`,
-	} {
+	for _, want := range []string{"fugue_edge_passive_asn_errors_total 1.000000", "fugue_edge_passive_asn_last_observed_timestamp_seconds 1000.000000", `fugue_edge_passive_asn_observation{kind="dns_wire_verified"} 8.000000`} {
 		testkit.Checkf(t, strings.Contains(got, want+"\n"), "missing metric %q in %s", want, got)
 	}
 }

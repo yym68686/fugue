@@ -19,10 +19,7 @@ func TestReconcileManagedAppRecoveryUsesPersistedCredentialIdentity(t *testing.T
 	tenant := mustCreateTenant(t, s, "snapshot recovery")
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})))
 	project := mustCreateProject(t, s, tenant.ID, "recovery", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "database-owner", "", model.AppSpec{
-		Image: "example.invalid/app:ready", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1,
-		Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "fixture", ServiceName: "demo-database", StorageSize: "1Gi"},
-	})
+	app, err := s.CreateApp(tenant.ID, project.ID, "database-owner", "", model.AppSpec{Image: "example.invalid/app:ready", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "fixture", ServiceName: "demo-database", StorageSize: "1Gi"}})
 	mustNoErr(t, err)
 	testkit.Require(t, !(!managedAppBaselineNeedsRecovery(app) || len(app.BackingServices) != 1), "fixture must retain a runtime snapshot with an incomplete stored build baseline")
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
@@ -41,9 +38,7 @@ func TestReconcileManagedAppRecoveryUsesPersistedCredentialIdentity(t *testing.T
 		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/clusters/") {
 			readCluster = true
 		}
-		if r.Method != http.MethodGet {
-			t.Fatalf("unexpected write before credential reconciliation: %s %s", r.Method, r.URL.Path)
-		}
+		testkit.Requiref(t, r.Method == http.MethodGet, "unexpected write before credential reconciliation: %s %s", r.Method, r.URL.Path)
 		return notFoundJSONResponse(), nil
 	})}}
 	err = (&Service{Store: s}).reconcileManagedAppObject(context.Background(), client, managed)

@@ -37,16 +37,7 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 	}
 	prefix := strings.Trim(strings.TrimSpace(os.Getenv("FUGUE_DATA_BACKEND_PREFIX")), "/")
 	prefix = path.Join(prefix, "integration", fmt.Sprintf("r2-%d", time.Now().UnixNano()))
-	backend := testkit.Must(newDataObjectBackend(model.DataBackend{
-		Name:         "r2-integration",
-		Provider:     model.DataBackendProviderCloudflareR2,
-		Bucket:       bucket,
-		Region:       "auto",
-		Endpoint:     endpoint,
-		Prefix:       prefix,
-		Credentials:  model.DataBackendCredentials{AccessKeyID: accessKey, SecretAccessKey: secretKey, Token: strings.TrimSpace(os.Getenv("FUGUE_DATA_BACKEND_SESSION_TOKEN"))},
-		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2),
-	}))(t)
+	backend := testkit.Must(newDataObjectBackend(model.DataBackend{Name: "r2-integration", Provider: model.DataBackendProviderCloudflareR2, Bucket: bucket, Region: "auto", Endpoint: endpoint, Prefix: prefix, Credentials: model.DataBackendCredentials{AccessKeyID: accessKey, SecretAccessKey: secretKey, Token: strings.TrimSpace(os.Getenv("FUGUE_DATA_BACKEND_SESSION_TOKEN"))}, Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2)}))(t)
 	ctx := context.Background()
 	sourcePath := filepathForR2IntegrationSource(t, objectstorage.MultipartPartSize+1024)
 	digest := testkit.Must(sha256FileForR2Integration(sourcePath))(t)

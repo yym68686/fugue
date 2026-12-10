@@ -55,10 +55,7 @@ func TestIssueBindsBothExactStableRoutes(t *testing.T) {
 	testkit.NoErr(t, err)
 	key, err = parseSigningKey(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 	testkit.NoErr(t, err)
-	source := model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/v1", TenantID: "tenant-test", AppID: "app-test",
-		EdgeGroupID: "west", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive,
-		UpstreamURL:  "http://service.ns.svc.cluster.local:8000",
-		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}
+	source := model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/v1", TenantID: "tenant-test", AppID: "app-test", EdgeGroupID: "west", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://service.ns.svc.cluster.local:8000", UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}
 	source.Upstreams = []model.EdgeRouteUpstream{{Role: "stable", ReleaseID: "release-test", Weight: 100, UpstreamURL: source.UpstreamURL, UpstreamKind: source.UpstreamKind, UpstreamScope: source.UpstreamScope}}
 	peer := source
 	peer.EdgeGroupID = "east"
@@ -67,9 +64,7 @@ func TestIssueBindsBothExactStableRoutes(t *testing.T) {
 	p := relayroute.Policy{Schema: relayroute.Schema, Mode: "shadow", Generation: 5, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute),
 		MaxConcurrent: 1,
 		Endpoints:     []relayroute.Endpoint{{Edge: "edge-a", Slot: "a", Address: "10.0.0.1:8443", TLSName: "edge-a.example.test"}, {Edge: "edge-b", Slot: "b", Address: "10.0.0.2:8443", TLSName: "edge-b.example.test"}},
-		Bindings: []relayroute.Binding{{ID: "pilot", Source: "edge-a", Peer: "edge-b", Tenant: source.TenantID, App: source.AppID,
-			Release: "release-test", Origin: source.UpstreamURL, MaxBodyBytes: 4096, Host: source.Hostname, Path: "/v1/stream",
-			SourceDigest: sourceDigest, PeerDigest: peerDigest}}}
+		Bindings:      []relayroute.Binding{{ID: "pilot", Source: "edge-a", Peer: "edge-b", Tenant: source.TenantID, App: source.AppID, Release: "release-test", Origin: source.UpstreamURL, MaxBodyBytes: 4096, Host: source.Hostname, Path: "/v1/stream", SourceDigest: sourceDigest, PeerDigest: peerDigest}}}
 	tests := []struct {
 		name            string
 		edit            func(*relayroute.Policy, *model.EdgeRouteBinding)

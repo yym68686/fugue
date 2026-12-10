@@ -51,9 +51,7 @@ func TestTUIUnknownSubmissionRecoversReadOnly(t *testing.T) {
 	saved, err := p.Plan(context.Background(), recovery)
 	mustNoErr(t, err)
 	receipt, err := p.Execute(context.Background(), saved)
-	if err != nil || receipt.Operation.ID != "op-a" || writes.Load() != 1 {
-		t.Fatalf("recovery = %+v err=%v writes=%d", receipt, err, writes.Load())
-	}
+	testkit.Requiref(t, !(err != nil || receipt.Operation.ID != "op-a" || writes.Load() != 1), "recovery = %+v err=%v writes=%d", receipt, err, writes.Load())
 	testkit.Require(t, len(p.uncertain) == 0, "resolved receipt remained blocked")
 }
 func TestTUIOldServerCannotEnableSafeActions(t *testing.T) {

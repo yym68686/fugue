@@ -32,30 +32,11 @@ func TestBackupFailedRunObjectKeyAllowed(t *testing.T) {
 	}{
 		{name: "control-plane dump", run: model.BackupRun{ID: "backup_run_cp", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "control-plane/2026/07/29/21/backup_run_cp/control-plane.dump", want: true},
 		{name: "control-plane malformed hour", run: model.BackupRun{ID: "backup_run_cp", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "control-plane/2026/07/29/hour/backup_run_cp/control-plane.dump"},
-		{
-			name: "app database manifest",
-			run:  model.BackupRun{ID: "backup_run_app", TenantID: "tenant-1", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}},
-			key:  "apps/tenant-1/project-1/app-1/backup_run_app/manifest.json",
-			want: true,
-		},
-		{
-			name: "app database cross app",
-			run:  model.BackupRun{ID: "backup_run_app", TenantID: "tenant-1", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}},
-			key:  "apps/tenant-1/project-1/app-2/backup_run_app/database.dump",
-		},
+		{name: "app database manifest", run: model.BackupRun{ID: "backup_run_app", TenantID: "tenant-1", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}}, key: "apps/tenant-1/project-1/app-1/backup_run_app/manifest.json", want: true},
+		{name: "app database cross app", run: model.BackupRun{ID: "backup_run_app", TenantID: "tenant-1", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}}, key: "apps/tenant-1/project-1/app-2/backup_run_app/database.dump"},
 		{name: "app database missing tenant", run: model.BackupRun{ID: "backup_run_app", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}}, key: "apps/project-1/app-1/backup_run_app/database.dump"},
-		{
-			name: "persistent storage archive",
-			run:  model.BackupRun{ID: "backup_run_files", TenantID: "tenant-1", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetPersistentStorage}},
-			key:  "apps/tenant-1/project-1/app-1/backup_run_files/persistent-storage/persistent-storage.tar.gz",
-			want: true,
-		},
-		{
-			name: "data workspace manifest",
-			run:  model.BackupRun{ID: "backup_run_data", TenantID: "tenant-1", ProjectID: "project-1", Target: model.BackupTarget{Type: model.BackupTargetDataWorkspace, WorkspaceID: "workspace-1"}},
-			key:  "data-workspaces/tenant-1/project-1/workspace-1/backup_run_data/manifest.json",
-			want: true,
-		},
+		{name: "persistent storage archive", run: model.BackupRun{ID: "backup_run_files", TenantID: "tenant-1", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetPersistentStorage}}, key: "apps/tenant-1/project-1/app-1/backup_run_files/persistent-storage/persistent-storage.tar.gz", want: true},
+		{name: "data workspace manifest", run: model.BackupRun{ID: "backup_run_data", TenantID: "tenant-1", ProjectID: "project-1", Target: model.BackupTarget{Type: model.BackupTargetDataWorkspace, WorkspaceID: "workspace-1"}}, key: "data-workspaces/tenant-1/project-1/workspace-1/backup_run_data/manifest.json", want: true},
 		{name: "registry archive", run: model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}}, key: "platform/registry/backup_run_registry/registry.tar.gz", want: true},
 		{name: "unexpected filename", run: model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}}, key: "platform/registry/backup_run_registry/catalog.json"},
 		{name: "path traversal", run: model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}}, key: "platform/registry/backup_run_registry/../manifest.json"},
@@ -157,29 +138,14 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	runtime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: runtime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "appdb"}}))(t)
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		TenantID:    tenant.ID,
-		Name:        "cleanup-s3",
-		Provider:    model.DataBackendProviderS3,
-		Bucket:      "bucket",
-		Endpoint:    fake.URL,
-		Region:      "us-east-1",
-		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{TenantID: tenant.ID, Name: "cleanup-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: fake.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}}))(t)
 	pgDump := writeFailedUploadPGDump(t)
 	t.Setenv("FUGUE_PG_DUMP_BIN", pgDump)
 	// Large app backups must work without staging the dump on the API disk.
 	// A nonexistent temporary root would fail before upload in the old path.
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "unavailable"))
 	server := &Server{store: stateStore}
-	run := model.BackupRun{
-		ID:        "backup_run_verify_app",
-		TenantID:  tenant.ID,
-		ProjectID: project.ID,
-		AppID:     app.ID,
-		Target:    model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID},
-		BackendID: backend.ID,
-	}
+	run := model.BackupRun{ID: "backup_run_verify_app", TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID}, BackendID: backend.ID}
 	if _, err := server.backupDatabaseEngines().RunApp(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify app database dump") {
 		t.Fatalf("expected app verification failure, got %v", err)
 	}
@@ -189,41 +155,14 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *testing.T) {
 	fake := newFailedUploadS3(t)
 	stateStore := newStoreTestDatabase(t, "")
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:        "cleanup-s3",
-		Provider:    model.DataBackendProviderS3,
-		Bucket:      "bucket",
-		Endpoint:    fake.URL,
-		Region:      "us-east-1",
-		Prefix:      "backup-root",
-		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "cleanup-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: fake.URL, Region: "us-east-1", Prefix: "backup-root", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}}))(t)
 	finishedAt := time.Now().UTC().Add(-2 * time.Hour)
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		ID:         "backup_run_orphan",
-		Target:     model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID:  backend.ID,
-		Status:     model.BackupRunStatusFailed,
-		FinishedAt: &finishedAt,
-	}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{ID: "backup_run_orphan", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID, Status: model.BackupRunStatusFailed, FinishedAt: &finishedAt}))(t)
 	orphanKey := "backup-root/control-plane/2026/07/29/20/" + run.ID + "/control-plane.dump"
 	unrelatedKey := "backup-root/control-plane/2026/07/29/20/backup_run_other/control-plane.dump"
-	referencedRun := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		ID:         "backup_run_referenced",
-		Target:     model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID:  backend.ID,
-		Status:     model.BackupRunStatusFailed,
-		FinishedAt: &finishedAt,
-	}))(t)
+	referencedRun := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{ID: "backup_run_referenced", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID, Status: model.BackupRunStatusFailed, FinishedAt: &finishedAt}))(t)
 	referencedKey := "backup-root/control-plane/2026/07/29/20/" + referencedRun.ID + "/control-plane.dump"
-	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupArtifact(model.BackupArtifact{
-		RunID:     referencedRun.ID,
-		Target:    referencedRun.Target,
-		BackendID: backend.ID,
-		Kind:      model.BackupArtifactKindControlPlanePGDump,
-		ObjectKey: strings.TrimPrefix(referencedKey, "backup-root/"),
-		Status:    model.BackupArtifactStatusActive,
-	})), "create artifact reference for failed run")
+	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupArtifact(model.BackupArtifact{RunID: referencedRun.ID, Target: referencedRun.Target, BackendID: backend.ID, Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: strings.TrimPrefix(referencedKey, "backup-root/"), Status: model.BackupArtifactStatusActive})), "create artifact reference for failed run")
 	fake.put(orphanKey, []byte("orphan"))
 	fake.put(unrelatedKey, []byte("preserve"))
 	fake.put(referencedKey, []byte("referenced"))
@@ -401,15 +340,7 @@ func (f *failedUploadS3) setFailPutsAfterStore(fail bool) {
 func newFailedUploadBackupStore(t *testing.T, endpoint, tenantID string) (*store.Store, model.BackupBackend) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		TenantID:    tenantID,
-		Name:        "cleanup-s3",
-		Provider:    model.DataBackendProviderS3,
-		Bucket:      "bucket",
-		Endpoint:    endpoint,
-		Region:      "us-east-1",
-		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{TenantID: tenantID, Name: "cleanup-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: endpoint, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}}))(t)
 	return stateStore, backend
 }
 

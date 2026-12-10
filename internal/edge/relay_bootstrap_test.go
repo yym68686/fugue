@@ -36,15 +36,7 @@ func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
 		return path
 	}
 	policyFile := filepath.Join(dir, "policy.json")
-	for suffix, value := range map[string]string{
-		"LISTEN_ADDR":            endpoint.Address,
-		"POLICY_FILE":            policyFile,
-		"STATE_FILE":             filepath.Join(dir, "fence.json"),
-		"POLICY_VERIFY_KEY_FILE": write("verify", []byte(hex.EncodeToString(pub))),
-		"CA_FILE":                write("ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})),
-		"TLS_CERT_FILE":          write("leaf.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Leaf.Raw})),
-		"TLS_KEY_FILE":           write("key.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
-	} {
+	for suffix, value := range map[string]string{"LISTEN_ADDR": endpoint.Address, "POLICY_FILE": policyFile, "STATE_FILE": filepath.Join(dir, "fence.json"), "POLICY_VERIFY_KEY_FILE": write("verify", []byte(hex.EncodeToString(pub))), "CA_FILE": write("ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})), "TLS_CERT_FILE": write("leaf.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Leaf.Raw})), "TLS_KEY_FILE": write("key.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))} {
 		t.Setenv("FUGUE_EDGE_ORIGIN_RELAY_"+suffix, value)
 	}
 	s := &Service{Config: config.EdgeConfig{EdgeID: endpoint.Edge, EdgeSlot: endpoint.Slot}}

@@ -95,9 +95,7 @@ func TestRestoreMonitorLeaseFencesCurrentPointerNotRollbackDestination(t *testin
 				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "not bound") || cluster.observations != 0 || output.Len() != 0), "unbound rollback source reached workload recovery: %v", err)
 				return // No Lease was acquired for an unauthorized source.
 			} else if mode == "changed-pointer" || mode == "missing-pointer" || mode == "recreated-pointer" || mode == "state-race" {
-				if err == nil || !strings.Contains(err.Error(), "monitor pointer changed") || cluster.observations != 0 || output.Len() != 0 {
-					t.Fatalf("pointer race reached workload recovery: err=%v observations=%d output=%s", err, cluster.observations, output.String())
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "monitor pointer changed") || cluster.observations != 0 || output.Len() != 0), "pointer race reached workload recovery: err=%v observations=%d output=%s", err, cluster.observations, output.String())
 			} else {
 				testkit.NoErrf(t, err, "unchanged pointer was mistaken for rollback destination: %v", err)
 				result, err := declarativerelease.DecodeExecutionResult(bytes.NewReader(output.Bytes()))

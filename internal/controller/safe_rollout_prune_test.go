@@ -18,10 +18,7 @@ func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testin
 	for _, status := range []string{model.AppReleaseStatusServing, model.AppReleaseStatusDraining, model.AppReleaseStatusFailed} {
 		t.Run(status, func(t *testing.T) {
 			stateStore, app, _, _ := newSafeRolloutTestState(t)
-			release := testkit.Must(stateStore.CreateAppRelease(model.AppRelease{
-				TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status,
-				DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app),
-			}))(t)
+			release := testkit.Must(stateStore.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status, DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)}))(t)
 			// Canonical alignment changes the stored target. The original revision
 			// still belongs to this release and can have old traffic or connections.
 			options := runtime.RenderOptions{Revision: safeRolloutCandidateRevision(release.ID)}

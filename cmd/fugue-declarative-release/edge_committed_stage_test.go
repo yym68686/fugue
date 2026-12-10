@@ -10,8 +10,7 @@ import (
 
 func TestCommittedConfigurationRefreshMustBindSameImmutableCodeRelease(t *testing.T) {
 	digest := func(value string) string { return "sha256:" + strings.Repeat(value, 64) }
-	stage := edgeCandidateStageReceipt{GroupID: "edge-group-test", CandidateRecordDigest: digest("1"), CandidateBundleGeneration: "old-config",
-		WorkerSlot: "b", CurrentWorkerSlot: "a", WorkerSourceSHA: strings.Repeat("2", 40), WorkerImageDigest: digest("3"), ReleaseRecordDigest: digest("4"), CandidateEpoch: 11, AuthoritySequence: 10}
+	stage := edgeCandidateStageReceipt{GroupID: "edge-group-test", CandidateRecordDigest: digest("1"), CandidateBundleGeneration: "old-config", WorkerSlot: "b", CurrentWorkerSlot: "a", WorkerSourceSHA: strings.Repeat("2", 40), WorkerImageDigest: digest("3"), ReleaseRecordDigest: digest("4"), CandidateEpoch: 11, AuthoritySequence: 10}
 	candidate := releaseguardian.CandidateAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CandidateAuthorityKind, GroupID: stage.GroupID,
 		RecordDigest: digest("5"), BundleGeneration: "new-config.p13.r0", ServingGeneration: "new-config", AuthoritySequence: 12, CandidateSequence: 12,
 		CurrentPublicationSequence: 12, CurrentBundleDigest: digest("6"), CurrentServingGeneration: "prior-config", CandidateEpoch: 13,

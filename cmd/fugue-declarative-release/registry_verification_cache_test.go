@@ -32,9 +32,7 @@ print(json.dumps({'image':image,'index_digest':'sha256:'+'b'*64,'manifest_digest
 	second, err := cluster.verifyRuntimeArtifact(context.Background(), image, revision)
 	a, _ := json.Marshal(first)
 	b, _ := json.Marshal(second)
-	if err != nil || count() != 1 || string(a) != string(b) {
-		t.Fatal("immutable successful evidence was fetched again", err, count())
-	}
+	testkit.Require(t, !(err != nil || count() != 1 || string(a) != string(b)), "immutable successful evidence was fetched again", err, count())
 	for i := 0; i < 2; i++ {
 		testkit.WantErr(t, testkit.Err(cluster.verifyRuntimeArtifact(context.Background(), image, strings.Repeat("e", 40))), "different revision inherited cached trust")
 	}

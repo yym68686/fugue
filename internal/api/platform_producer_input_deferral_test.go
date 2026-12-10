@@ -61,9 +61,7 @@ func TestSignedInputDeferralHTTPValidationAndPublication(t *testing.T) {
 			if validated.Code == http.StatusOK {
 				mustDecodeJSON(t, validated, &result)
 			}
-			if result.Pass != (scenario == "valid") {
-				t.Fatal("validation", validated.Code, validated.Body.String())
-			}
+			testkit.Require(t, result.Pass == (scenario == "valid"), "validation", validated.Code, validated.Body.String())
 			stored, err := state.GetPlatformArtifact(draft.Artifact.ID)
 			before, _ := json.Marshal(draft.Artifact.Content)
 			after, _ := json.Marshal(stored.Content)
@@ -109,9 +107,7 @@ func TestSignedInputDeferralDoesNotCancelAlreadyAdmittedWork(t *testing.T) {
 		if _, _, _, _, err := state.ReleasePlatformArtifact(control.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: p.IdempotencyKey()}, platformProducerPrincipal()); err != nil {
 			t.Fatal(err)
 		}
-		if ctx.Err() != nil {
-			t.Fatal("selecting finite restriction canceled earlier work", ctx.Err())
-		}
+		testkit.Require(t, ctx.Err() == nil, "selecting finite restriction canceled earlier work", ctx.Err())
 		return platformIntentProjectionResponse{}, returned
 	})
 	testkit.Require(t, !(!errors.Is(err, returned) || called != 1), "prior capture did not really return", called, err)

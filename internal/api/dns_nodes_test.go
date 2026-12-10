@@ -18,24 +18,7 @@ func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 	t.Parallel()
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	heartbeat := httptest.NewRecorder()
-	body := map[string]any{
-		"dns_node_id":        "dns-us-1",
-		"edge_group_id":      "edge-group-country-us",
-		"public_ipv4":        "203.0.113.10",
-		"mesh_ip":            "100.64.0.10",
-		"zone":               "dns.fugue.pro",
-		"dns_bundle_version": "dnsgen_first",
-		"record_count":       40,
-		"cache_status":       "ready",
-		"query_count":        12,
-		"query_error_count":  1,
-		"udp_addr":           ":53",
-		"tcp_addr":           ":53",
-		"udp_listen":         true,
-		"tcp_listen":         true,
-		"status":             model.EdgeHealthHealthy,
-		"healthy":            true,
-	}
+	body := map[string]any{"dns_node_id": "dns-us-1", "edge_group_id": "edge-group-country-us", "public_ipv4": "203.0.113.10", "mesh_ip": "100.64.0.10", "zone": "dns.fugue.pro", "dns_bundle_version": "dnsgen_first", "record_count": 40, "cache_status": "ready", "query_count": 12, "query_error_count": 1, "udp_addr": ":53", "tcp_addr": ":53", "udp_listen": true, "tcp_listen": true, "status": model.EdgeHealthHealthy, "healthy": true}
 	payload := testkit.Must(json.Marshal(body))(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/dns/heartbeat?token=edge-secret", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -46,14 +29,7 @@ func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		Accepted bool          `json:"accepted"`
 	}
 	mustDecodeJSON(t, heartbeat, &heartbeatResponse)
-	testkit.Requiref(t, !(!heartbeatResponse.Accepted ||
-		heartbeatResponse.Node.ID != "dns-us-1" ||
-		heartbeatResponse.Node.EdgeGroupID != "edge-group-country-us" ||
-		heartbeatResponse.Node.Zone != "dns.fugue.pro" ||
-		heartbeatResponse.Node.DNSBundleVersion != "dnsgen_first" ||
-		heartbeatResponse.Node.RecordCount != 40 ||
-		heartbeatResponse.Node.QueryCount != 12 ||
-		heartbeatResponse.Node.LastHeartbeatAt == nil), "unexpected heartbeat response: %+v", heartbeatResponse)
+	testkit.Requiref(t, !(!heartbeatResponse.Accepted || heartbeatResponse.Node.ID != "dns-us-1" || heartbeatResponse.Node.EdgeGroupID != "edge-group-country-us" || heartbeatResponse.Node.Zone != "dns.fugue.pro" || heartbeatResponse.Node.DNSBundleVersion != "dnsgen_first" || heartbeatResponse.Node.RecordCount != 40 || heartbeatResponse.Node.QueryCount != 12 || heartbeatResponse.Node.LastHeartbeatAt == nil), "unexpected heartbeat response: %+v", heartbeatResponse)
 	list := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/nodes", platformAdminKey, nil, http.StatusOK)
 	var listResponse struct {
 		Nodes []model.DNSNode `json:"nodes"`
@@ -73,20 +49,7 @@ func TestDNSHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 	_, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "vps-591f4447", InternalIP: "100.64.0.10", PublicIP: "15.204.94.71"}, countryCode: "US"}})
 	heartbeat := httptest.NewRecorder()
-	body := map[string]any{
-		"dns_node_id":        "vps-591f4447",
-		"edge_group_id":      "edge-group-country-us",
-		"zone":               "fugue.pro",
-		"dns_bundle_version": "dnsgen_first",
-		"record_count":       40,
-		"cache_status":       "ready",
-		"udp_addr":           ":53",
-		"tcp_addr":           ":53",
-		"udp_listen":         true,
-		"tcp_listen":         true,
-		"status":             model.EdgeHealthHealthy,
-		"healthy":            true,
-	}
+	body := map[string]any{"dns_node_id": "vps-591f4447", "edge_group_id": "edge-group-country-us", "zone": "fugue.pro", "dns_bundle_version": "dnsgen_first", "record_count": 40, "cache_status": "ready", "udp_addr": ":53", "tcp_addr": ":53", "udp_listen": true, "tcp_listen": true, "status": model.EdgeHealthHealthy, "healthy": true}
 	payload := testkit.Must(json.Marshal(body))(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/dns/heartbeat?token=edge-secret", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -104,38 +67,8 @@ func TestDNSDelegationPreflightPassesWithTwoHealthyNodes(t *testing.T) {
 	storeState, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	now := time.Now().UTC()
 	for _, node := range []model.DNSNode{
-		{
-			ID:               "dns-us-1",
-			EdgeGroupID:      "edge-group-country-us",
-			PublicIPv4:       "203.0.113.10",
-			Zone:             "fugue.pro",
-			Status:           model.EdgeHealthHealthy,
-			Healthy:          true,
-			DNSBundleVersion: "dnsgen_us",
-			RecordCount:      40,
-			CacheStatus:      "ready",
-			UDPAddr:          ":53",
-			TCPAddr:          ":53",
-			UDPListen:        true,
-			TCPListen:        true,
-			LastSeenAt:       &now,
-		},
-		{
-			ID:               "dns-eu-1",
-			EdgeGroupID:      "edge-group-country-de",
-			PublicIPv4:       "203.0.113.20",
-			Zone:             "fugue.pro",
-			Status:           model.EdgeHealthHealthy,
-			Healthy:          true,
-			DNSBundleVersion: "dnsgen_de",
-			RecordCount:      40,
-			CacheStatus:      "ready",
-			UDPAddr:          ":53",
-			TCPAddr:          ":53",
-			UDPListen:        true,
-			TCPListen:        true,
-			LastSeenAt:       &now,
-		},
+		{ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", PublicIPv4: "203.0.113.10", Zone: "fugue.pro", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_us", RecordCount: 40, CacheStatus: "ready", UDPAddr: ":53", TCPAddr: ":53", UDPListen: true, TCPListen: true, LastSeenAt: &now},
+		{ID: "dns-eu-1", EdgeGroupID: "edge-group-country-de", PublicIPv4: "203.0.113.20", Zone: "fugue.pro", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_de", RecordCount: 40, CacheStatus: "ready", UDPAddr: ":53", TCPAddr: ":53", UDPListen: true, TCPListen: true, LastSeenAt: &now},
 	} {
 		testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(node)), "update dns heartbeat fixture")
 	}
@@ -154,9 +87,7 @@ func TestDNSDelegationPreflightPassesWithTwoHealthyNodes(t *testing.T) {
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
 	mustDecodeJSON(t, recorder, &response)
-	testkit.Requiref(t, !(!response.Pass || response.HealthyNodeCount != 2 ||
-		!strings.Contains(response.DNSBundleVersion, "edge-group-country-us=dnsgen_us") ||
-		!strings.Contains(response.DNSBundleVersion, "edge-group-country-de=dnsgen_de")), "expected passing preflight, got %+v", response)
+	testkit.Requiref(t, !(!response.Pass || response.HealthyNodeCount != 2 || !strings.Contains(response.DNSBundleVersion, "edge-group-country-us=dnsgen_us") || !strings.Contains(response.DNSBundleVersion, "edge-group-country-de=dnsgen_de")), "expected passing preflight, got %+v", response)
 	testkit.Requiref(t, !(len(response.DelegationPlan.PlannedARecords) != 2 || len(response.DelegationPlan.PlannedNSRecords) != 2), "expected ns1/ns2 plan, got %+v", response.DelegationPlan)
 	testkit.Requiref(t, strings.HasPrefix(response.DelegationPlan.PlannedARecords[0].Name, "ns1."), "expected ns1 A record first, got %+v", response.DelegationPlan.PlannedARecords)
 }
@@ -166,40 +97,8 @@ func TestDNSDelegationPreflightUsesPhysicalNodeIDForExtraZoneNodes(t *testing.T)
 	storeState, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	now := time.Now().UTC()
 	for _, node := range []model.DNSNode{
-		{
-			ID:               "vps-591f4447--zone-oaix-cc",
-			PhysicalNodeID:   "vps-591f4447",
-			EdgeGroupID:      "edge-group-country-us",
-			PublicIPv4:       "203.0.113.10",
-			Zone:             "oaix.cc",
-			Status:           model.EdgeHealthHealthy,
-			Healthy:          true,
-			DNSBundleVersion: "dnsgen_us",
-			RecordCount:      40,
-			CacheStatus:      "ready",
-			UDPAddr:          ":53",
-			TCPAddr:          ":53",
-			UDPListen:        true,
-			TCPListen:        true,
-			LastSeenAt:       &now,
-		},
-		{
-			ID:               "vps-84c8f0a9--zone-oaix-cc",
-			PhysicalNodeID:   "vps-84c8f0a9",
-			EdgeGroupID:      "edge-group-country-de",
-			PublicIPv4:       "203.0.113.20",
-			Zone:             "oaix.cc",
-			Status:           model.EdgeHealthHealthy,
-			Healthy:          true,
-			DNSBundleVersion: "dnsgen_de",
-			RecordCount:      40,
-			CacheStatus:      "ready",
-			UDPAddr:          ":53",
-			TCPAddr:          ":53",
-			UDPListen:        true,
-			TCPListen:        true,
-			LastSeenAt:       &now,
-		},
+		{ID: "vps-591f4447--zone-oaix-cc", PhysicalNodeID: "vps-591f4447", EdgeGroupID: "edge-group-country-us", PublicIPv4: "203.0.113.10", Zone: "oaix.cc", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_us", RecordCount: 40, CacheStatus: "ready", UDPAddr: ":53", TCPAddr: ":53", UDPListen: true, TCPListen: true, LastSeenAt: &now},
+		{ID: "vps-84c8f0a9--zone-oaix-cc", PhysicalNodeID: "vps-84c8f0a9", EdgeGroupID: "edge-group-country-de", PublicIPv4: "203.0.113.20", Zone: "oaix.cc", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_de", RecordCount: 40, CacheStatus: "ready", UDPAddr: ":53", TCPAddr: ":53", UDPListen: true, TCPListen: true, LastSeenAt: &now},
 	} {
 		testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(node)), "update dns heartbeat fixture")
 	}
@@ -229,40 +128,8 @@ func TestDNSDelegationPreflightAllowsServingDegradedStaleCache(t *testing.T) {
 	storeState, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	now := time.Now().UTC()
 	for _, node := range []model.DNSNode{
-		{
-			ID:               "dns-us-1",
-			EdgeGroupID:      "edge-group-country-us",
-			PublicIPv4:       "203.0.113.10",
-			Zone:             "fugue.pro",
-			Status:           model.EdgeHealthDegraded,
-			Healthy:          true,
-			DNSBundleVersion: "dnsgen_us",
-			RecordCount:      40,
-			CacheStatus:      "stale",
-			BundleSyncErrors: 12,
-			UDPAddr:          ":53",
-			TCPAddr:          ":53",
-			UDPListen:        true,
-			TCPListen:        true,
-			LastSeenAt:       &now,
-		},
-		{
-			ID:               "dns-eu-1",
-			EdgeGroupID:      "edge-group-country-de",
-			PublicIPv4:       "203.0.113.20",
-			Zone:             "fugue.pro",
-			Status:           model.EdgeHealthDegraded,
-			Healthy:          true,
-			DNSBundleVersion: "dnsgen_de",
-			RecordCount:      40,
-			CacheStatus:      "stale",
-			BundleSyncErrors: 24,
-			UDPAddr:          ":53",
-			TCPAddr:          ":53",
-			UDPListen:        true,
-			TCPListen:        true,
-			LastSeenAt:       &now,
-		},
+		{ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", PublicIPv4: "203.0.113.10", Zone: "fugue.pro", Status: model.EdgeHealthDegraded, Healthy: true, DNSBundleVersion: "dnsgen_us", RecordCount: 40, CacheStatus: "stale", BundleSyncErrors: 12, UDPAddr: ":53", TCPAddr: ":53", UDPListen: true, TCPListen: true, LastSeenAt: &now},
+		{ID: "dns-eu-1", EdgeGroupID: "edge-group-country-de", PublicIPv4: "203.0.113.20", Zone: "fugue.pro", Status: model.EdgeHealthDegraded, Healthy: true, DNSBundleVersion: "dnsgen_de", RecordCount: 40, CacheStatus: "stale", BundleSyncErrors: 24, UDPAddr: ":53", TCPAddr: ":53", UDPListen: true, TCPListen: true, LastSeenAt: &now},
 	} {
 		testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(node)), "update dns heartbeat fixture")
 	}
@@ -289,11 +156,7 @@ func TestDNSDelegationPreflightAllowsServingDegradedStaleCache(t *testing.T) {
 
 func TestDNSDelegationPlanUsesStaticNameserverRecords(t *testing.T) {
 	t.Parallel()
-	hint := dnsDelegationPlanHints("fugue.pro", []model.EdgeDNSRecord{
-		{Name: "fugue.pro", Type: model.EdgeDNSRecordTypeNS, Values: []string{"ns2.dns.fugue.pro.", "ns1.dns.fugue.pro."}, RecordKind: model.EdgeDNSRecordKindProtected},
-		{Name: "ns1.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindProtected},
-		{Name: "ns2.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, RecordKind: model.EdgeDNSRecordKindProtected},
-	}, nil)
+	hint := dnsDelegationPlanHints("fugue.pro", []model.EdgeDNSRecord{{Name: "fugue.pro", Type: model.EdgeDNSRecordTypeNS, Values: []string{"ns2.dns.fugue.pro.", "ns1.dns.fugue.pro."}, RecordKind: model.EdgeDNSRecordKindProtected}, {Name: "ns1.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindProtected}, {Name: "ns2.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, RecordKind: model.EdgeDNSRecordKindProtected}}, nil)
 	plan := buildDNSDelegationPlan("fugue.pro", []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-eu-1", Pass: true, PublicIP: "203.0.113.20"}, {DNSNodeID: "dns-us-1", Pass: true, PublicIP: "203.0.113.10"}}, []string{"current-parent.example"}, hint)
 	testkit.Requiref(t, !(len(plan.PlannedARecords) != 2 || len(plan.PlannedNSRecords) != 2), "expected two planned A and NS records, got %+v", plan)
 	if got := plan.PlannedARecords[0]; got.Name != "ns1.dns.fugue.pro" || len(got.Values) != 1 || got.Values[0] != "203.0.113.10" {
@@ -307,10 +170,7 @@ func TestDNSDelegationPlanUsesStaticNameserverRecords(t *testing.T) {
 
 func TestDNSDelegationPlanUsesPublicNameserversWithoutVanityGlue(t *testing.T) {
 	t.Parallel()
-	hint := dnsDelegationPlanHints("oaix.cc", []model.EdgeDNSRecord{
-		{Name: "ns1.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindProtected},
-		{Name: "ns2.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, RecordKind: model.EdgeDNSRecordKindProtected},
-	}, []string{"ns1.dns.fugue.pro.", "ns2.dns.fugue.pro."})
+	hint := dnsDelegationPlanHints("oaix.cc", []model.EdgeDNSRecord{{Name: "ns1.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, RecordKind: model.EdgeDNSRecordKindProtected}, {Name: "ns2.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, RecordKind: model.EdgeDNSRecordKindProtected}}, []string{"ns1.dns.fugue.pro.", "ns2.dns.fugue.pro."})
 	plan := buildDNSDelegationPlan("oaix.cc", []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-eu-1", Pass: true, PublicIP: "203.0.113.20"}, {DNSNodeID: "dns-us-1", Pass: true, PublicIP: "203.0.113.10"}}, []string{"current-parent.example"}, hint)
 	testkit.Requiref(t, len(plan.PlannedARecords) == 0, "expected no child-zone glue for public nameservers outside oaix.cc, got %+v", plan.PlannedARecords)
 	testkit.Requiref(t, len(plan.PlannedNSRecords) == 2, "expected two planned NS records, got %+v", plan)
@@ -330,38 +190,8 @@ func TestDNSDelegationPreflightFailsWhenSameEdgeGroupReportsDifferentBundleVersi
 	storeState, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	now := time.Now().UTC()
 	for _, node := range []model.DNSNode{
-		{
-			ID:               "dns-us-1",
-			EdgeGroupID:      "edge-group-country-us",
-			PublicIPv4:       "203.0.113.10",
-			Zone:             "dns.fugue.pro",
-			Status:           model.EdgeHealthHealthy,
-			Healthy:          true,
-			DNSBundleVersion: "dnsgen_old",
-			RecordCount:      40,
-			CacheStatus:      "ready",
-			UDPAddr:          ":53",
-			TCPAddr:          ":53",
-			UDPListen:        true,
-			TCPListen:        true,
-			LastSeenAt:       &now,
-		},
-		{
-			ID:               "dns-us-2",
-			EdgeGroupID:      "edge-group-country-us",
-			PublicIPv4:       "203.0.113.20",
-			Zone:             "dns.fugue.pro",
-			Status:           model.EdgeHealthHealthy,
-			Healthy:          true,
-			DNSBundleVersion: "dnsgen_new",
-			RecordCount:      40,
-			CacheStatus:      "ready",
-			UDPAddr:          ":53",
-			TCPAddr:          ":53",
-			UDPListen:        true,
-			TCPListen:        true,
-			LastSeenAt:       &now,
-		},
+		{ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", PublicIPv4: "203.0.113.10", Zone: "dns.fugue.pro", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_old", RecordCount: 40, CacheStatus: "ready", UDPAddr: ":53", TCPAddr: ":53", UDPListen: true, TCPListen: true, LastSeenAt: &now},
+		{ID: "dns-us-2", EdgeGroupID: "edge-group-country-us", PublicIPv4: "203.0.113.20", Zone: "dns.fugue.pro", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "dnsgen_new", RecordCount: 40, CacheStatus: "ready", UDPAddr: ":53", TCPAddr: ":53", UDPListen: true, TCPListen: true, LastSeenAt: &now},
 	} {
 		testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(node)), "update dns heartbeat fixture")
 	}
@@ -434,14 +264,7 @@ func newDNSPreflightKubeServer(t *testing.T, nodeNames []string) *httptest.Serve
 			return
 		}
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/nodes/") && strings.HasSuffix(r.URL.Path, "/proxy/stats/summary") {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"node": map[string]any{
-					"nodeName": strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/nodes/"), "/proxy/stats/summary"),
-					"cpu":      map[string]any{"usageNanoCores": 100_000_000},
-					"memory":   map[string]any{"workingSetBytes": 256 * 1024 * 1024},
-					"fs":       map[string]any{"capacityBytes": 20 * 1024 * 1024 * 1024, "usedBytes": 2 * 1024 * 1024 * 1024},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"node": map[string]any{"nodeName": strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/nodes/"), "/proxy/stats/summary"), "cpu": map[string]any{"usageNanoCores": 100_000_000}, "memory": map[string]any{"workingSetBytes": 256 * 1024 * 1024}, "fs": map[string]any{"capacityBytes": 20 * 1024 * 1024 * 1024, "usedBytes": 2 * 1024 * 1024 * 1024}}})
 			return
 		}
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/nodes" {
@@ -453,13 +276,7 @@ func newDNSPreflightKubeServer(t *testing.T, nodeNames []string) *httptest.Serve
 			items = append(items, map[string]any{
 				"metadata": map[string]any{"name": name, "creationTimestamp": "2026-05-11T00:00:00Z", "labels": map[string]string{"fugue.io/role.dns": "true", "fugue.io/schedulable": "true"}},
 				"spec":     map[string]any{},
-				"status": map[string]any{
-					"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}},
-					"conditions": []map[string]string{
-						{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "ready", "lastTransitionTime": "2026-05-11T00:01:00Z"},
-						{"type": "DiskPressure", "status": "False", "reason": "KubeletHasNoDiskPressure", "message": "ok", "lastTransitionTime": "2026-05-11T00:01:00Z"},
-					},
-				},
+				"status":   map[string]any{"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}}, "conditions": []map[string]string{{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "ready", "lastTransitionTime": "2026-05-11T00:01:00Z"}, {"type": "DiskPressure", "status": "False", "reason": "KubeletHasNoDiskPressure", "message": "ok", "lastTransitionTime": "2026-05-11T00:01:00Z"}}},
 			})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": items})

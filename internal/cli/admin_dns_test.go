@@ -64,10 +64,7 @@ func TestDNSAnswerEdgeReadyRequiresRouteReadyForHTTPRoutes(t *testing.T) {
 
 func TestRouteReadyEdgeGroupsExpandsUnpinnedHealthyGroups(t *testing.T) {
 	t.Parallel()
-	got := routeReadyEdgeGroups(model.RouteExplainResponse{
-		Route:             &model.EdgeRouteBinding{Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://fugue-fugue.fugue-system.svc.cluster.local:80"},
-		HealthyEdgeGroups: map[string]bool{"edge-group-country-de": true, "edge-group-country-us": true},
-	})
+	got := routeReadyEdgeGroups(model.RouteExplainResponse{Route: &model.EdgeRouteBinding{Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://fugue-fugue.fugue-system.svc.cluster.local:80"}, HealthyEdgeGroups: map[string]bool{"edge-group-country-de": true, "edge-group-country-us": true}})
 	testkit.Requiref(t, !(!got["edge-group-country-de"] || !got["edge-group-country-us"] || len(got) != 2), "expected unpinned route to expand to both healthy groups, got %+v", got)
 }
 
@@ -97,10 +94,7 @@ func TestUniqueStringsPreserveOrder(t *testing.T) {
 
 func TestSummarizeAuthoritativeAnswerSetsReportsUSDEAnswerSplit(t *testing.T) {
 	t.Parallel()
-	consistent, sets, reasons := summarizeAuthoritativeAnswerSets([]dnsAnswerCheckNode{
-		{DNSNodeID: "dns-us", EdgeGroupID: "edge-group-country-us", QueryOK: true, Answers: []string{}},
-		{DNSNodeID: "dns-de", EdgeGroupID: "edge-group-country-de", QueryOK: true, Answers: []string{"15.204.94.71"}},
-	})
+	consistent, sets, reasons := summarizeAuthoritativeAnswerSets([]dnsAnswerCheckNode{{DNSNodeID: "dns-us", EdgeGroupID: "edge-group-country-us", QueryOK: true, Answers: []string{}}, {DNSNodeID: "dns-de", EdgeGroupID: "edge-group-country-de", QueryOK: true, Answers: []string{"15.204.94.71"}}})
 	testkit.Require(t, !consistent, "expected divergent US/DE answers to fail authoritative consistency")
 	testkit.Requiref(t, len(sets) == 2, "expected two authoritative answer sets, got %+v", sets)
 	joined := strings.Join(reasons, " | ")
@@ -111,20 +105,14 @@ func TestSummarizeAuthoritativeAnswerSetsReportsUSDEAnswerSplit(t *testing.T) {
 
 func TestSummarizeAuthoritativeAnswerSetsIgnoresAnswerOrder(t *testing.T) {
 	t.Parallel()
-	consistent, sets, reasons := summarizeAuthoritativeAnswerSets([]dnsAnswerCheckNode{
-		{DNSNodeID: "dns-us", EdgeGroupID: "edge-group-country-us", QueryOK: true, Answers: []string{"2001:db8::1", "15.204.94.71"}},
-		{DNSNodeID: "dns-de", EdgeGroupID: "edge-group-country-de", QueryOK: true, Answers: []string{"15.204.94.71", "2001:db8::1"}},
-	})
+	consistent, sets, reasons := summarizeAuthoritativeAnswerSets([]dnsAnswerCheckNode{{DNSNodeID: "dns-us", EdgeGroupID: "edge-group-country-us", QueryOK: true, Answers: []string{"2001:db8::1", "15.204.94.71"}}, {DNSNodeID: "dns-de", EdgeGroupID: "edge-group-country-de", QueryOK: true, Answers: []string{"15.204.94.71", "2001:db8::1"}}})
 	testkit.Requiref(t, consistent, "expected identical answer sets to be consistent, reasons=%v", reasons)
 	testkit.Requiref(t, !(len(sets) != 1 || len(sets[0].DNSNodeIDs) != 2), "expected one answer set shared by two nodes, got %+v", sets)
 }
 
 func TestSummarizeAuthoritativeAnswerSetsFailsClosedOnQueryFailure(t *testing.T) {
 	t.Parallel()
-	consistent, _, reasons := summarizeAuthoritativeAnswerSets([]dnsAnswerCheckNode{
-		{DNSNodeID: "dns-us", EdgeGroupID: "edge-group-country-us", QueryOK: false},
-		{DNSNodeID: "dns-de", EdgeGroupID: "edge-group-country-de", QueryOK: true, Answers: []string{"15.204.94.71"}},
-	})
+	consistent, _, reasons := summarizeAuthoritativeAnswerSets([]dnsAnswerCheckNode{{DNSNodeID: "dns-us", EdgeGroupID: "edge-group-country-us", QueryOK: false}, {DNSNodeID: "dns-de", EdgeGroupID: "edge-group-country-de", QueryOK: true, Answers: []string{"15.204.94.71"}}})
 	testkit.Require(t, !consistent, "expected a failed authoritative query to fail consistency")
 	if joined := strings.Join(reasons, " | "); !strings.Contains(joined, "authoritative query failed on nodes: dns-us") {
 		t.Fatalf("expected failed node evidence, got %q", joined)

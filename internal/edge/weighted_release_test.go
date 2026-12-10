@@ -51,14 +51,5 @@ func TestSelectWeightedEdgeRouteUpstreamDoesNotPinAnonymousTrafficToClientIP(t *
 }
 
 func weightedReleaseTestRoute() model.EdgeRouteBinding {
-	return model.EdgeRouteBinding{
-		Hostname:    "demo.fugue.pro",
-		PathPrefix:  "/",
-		AppID:       "app_demo",
-		UpstreamURL: "http://stable.internal",
-		Upstreams: []model.EdgeRouteUpstream{
-			{Role: model.AppReleaseRoleStable, ReleaseID: "rel_stable", Weight: 90, UpstreamURL: "http://stable.internal", Status: model.EdgeRouteStatusActive},
-			{Role: model.AppReleaseRoleCandidate, ReleaseID: "rel_candidate", Weight: 10, UpstreamURL: "http://candidate.internal", Status: model.EdgeRouteStatusActive},
-		},
-	}
+	return model.EdgeRouteBinding{Hostname: "demo.fugue.pro", PathPrefix: "/", AppID: "app_demo", UpstreamURL: "http://stable.internal", Upstreams: []model.EdgeRouteUpstream{{Role: model.AppReleaseRoleStable, ReleaseID: "rel_stable", Weight: 90, UpstreamURL: "http://stable.internal", Status: model.EdgeRouteStatusActive}, {Role: model.AppReleaseRoleCandidate, ReleaseID: "rel_candidate", Weight: 10, UpstreamURL: "http://candidate.internal", Status: model.EdgeRouteStatusActive}}}
 }

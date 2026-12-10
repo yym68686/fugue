@@ -25,10 +25,7 @@ func cliDNSDecisionFixture(t *testing.T) dnsserver.DNSDecisionReceipt {
 	query.SetQuestion("outside.test.", dns.TypeA)
 	wire := testkit.Must(query.Pack())(t)
 	input := testkit.Must(json.Marshal(map[string]any{"version": dnsserver.DNSDecisionSchema, "query": wire, "stages": []any{map[string]any{"query_at": now, "applied_at": now, "max_stale_seconds": 3600, "authorities": []any{}, "entries": []any{}, "selections": []any{}}}}))(t)
-	receipt := dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, DecisionID: "test-1", ProcessID: "test", NodeID: "dns-test", ObservedAt: now,
-		Hostname: "outside.test", QType: dns.TypeA, QueryID: query.Id, RCode: dns.RcodeRefused,
-		AnswerPublication: &dnsserver.DNSDecisionPublication{},
-		RRSet:             []string{}, Authority: []string{}, Additional: []string{}, Records: []dnsserver.DNSDecisionRecord{}, ReplayInput: input}
+	receipt := dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, DecisionID: "test-1", ProcessID: "test", NodeID: "dns-test", ObservedAt: now, Hostname: "outside.test", QType: dns.TypeA, QueryID: query.Id, RCode: dns.RcodeRefused, AnswerPublication: &dnsserver.DNSDecisionPublication{}, RRSet: []string{}, Authority: []string{}, Additional: []string{}, Records: []dnsserver.DNSDecisionRecord{}, ReplayInput: input}
 	raw, _ := json.Marshal(receipt)
 	receipt.EvidenceDigest = fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
 	return receipt
@@ -47,9 +44,7 @@ func TestAdminDNSDecisionsExplainOnlyReadsReceipts(t *testing.T) {
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "admin", "dns", "decisions", "explain", "dns-test", "--hostname", "app.example.test", "--decision-id", "test-1", "--limit", "1"}, &stdout, &stderr)
-	if err != nil || calls.Load() != 1 || !bytes.Contains(stdout.Bytes(), []byte(`"receipts"`)) {
-		t.Fatalf("err=%v calls=%d output=%s", err, calls.Load(), stdout.String())
-	}
+	testkit.Requiref(t, !(err != nil || calls.Load() != 1 || !bytes.Contains(stdout.Bytes(), []byte(`"receipts"`))), "err=%v calls=%d output=%s", err, calls.Load(), stdout.String())
 }
 
 func TestAdminDNSDecisionsReplayIsOffline(t *testing.T) {
@@ -67,8 +62,6 @@ func TestAdminDNSDecisionsReplayIsOffline(t *testing.T) {
 		mustNoErr(t, os.WriteFile(filename, raw, 0600))
 		var stdout, stderr bytes.Buffer
 		err := runWithStreams([]string{"--base-url", server.URL, "--token", "invalid", "admin", "dns", "decisions", "replay", filename}, &stdout, &stderr)
-		if err != nil || calls.Load() != 0 || !bytes.Contains(stdout.Bytes(), []byte(`"matched": true`)) {
-			t.Fatalf("err=%v calls=%d output=%s", err, calls.Load(), stdout.String())
-		}
+		testkit.Requiref(t, !(err != nil || calls.Load() != 0 || !bytes.Contains(stdout.Bytes(), []byte(`"matched": true`))), "err=%v calls=%d output=%s", err, calls.Load(), stdout.String())
 	}
 }

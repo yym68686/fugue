@@ -20,13 +20,7 @@ func (keys keyLookup) GetAPIKey(string) (model.APIKey, error) { return keys.key,
 
 func TestRotationRequiresTenantAndRetainedScopes(t *testing.T) {
 	identity := model.Principal{TenantID: "caller", Scopes: map[string]struct{}{"apikey.write": {}}}
-	for _, test := range []struct {
-		name, tenant, body, response string
-	}{
-		{"foreign key", "another", "", "api key is not visible to this tenant"},
-		{"empty body retains stronger scopes", "caller", "", "cannot mint scopes you do not hold"},
-		{"explicit stronger scopes", "caller", `{"scopes":[" app.write "]}`, "cannot mint scopes you do not hold"},
-	} {
+	for _, test := range []struct{ name, tenant, body, response string }{{"foreign key", "another", "", "api key is not visible to this tenant"}, {"empty body retains stronger scopes", "caller", "", "cannot mint scopes you do not hold"}, {"explicit stronger scopes", "caller", `{"scopes":[" app.write "]}`, "cannot mint scopes you do not hold"}} {
 		t.Run(test.name, func(t *testing.T) {
 			handler := Handler{
 				Keys: func() contract.APIKeyAdministration {

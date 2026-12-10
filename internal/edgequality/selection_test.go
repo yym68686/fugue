@@ -18,9 +18,7 @@ func selectionFixture(t *testing.T) (Receipt, DNSBinding) {
 	}
 	receipt := testkit.Must(Capture(snapshot))(t)
 	digest := "sha256:" + strings.Repeat("a", 64)
-	return receipt, DNSBinding{ReceiptID: "actual-answer-1", LoadedDigest: digest, PolicyDigest: digest,
-		Hostname: snapshot.Hostname, Scope: snapshot.Scope, CurrentEdgeID: snapshot.CurrentEdgeID,
-		ObservedAt: snapshot.CapturedAt.Add(-time.Second), ReplayMatched: true, WriteSucceeded: true}
+	return receipt, DNSBinding{ReceiptID: "actual-answer-1", LoadedDigest: digest, PolicyDigest: digest, Hostname: snapshot.Hostname, Scope: snapshot.Scope, CurrentEdgeID: snapshot.CurrentEdgeID, ObservedAt: snapshot.CapturedAt.Add(-time.Second), ReplayMatched: true, WriteSucceeded: true}
 }
 
 func TestCompilePhysicalSelectionRequiresBoundEvidence(t *testing.T) {

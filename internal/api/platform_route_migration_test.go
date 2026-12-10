@@ -11,22 +11,8 @@ import (
 )
 
 func TestComparePlatformRouteSnapshotsReportsSemanticDrift(t *testing.T) {
-	source := model.EdgeRouteIntentSnapshot{
-		SchemaVersion: model.EdgeRouteIntentSchemaVersionV1,
-		Generation:    "source-generation",
-		Routes: []model.EdgeRouteIntent{
-			{Hostname: "same.example", PathPrefix: "/", RouteKind: "platform", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: "runtime", UpstreamURL: "http://same", TLSPolicy: "platform"},
-			{Hostname: "missing.example", PathPrefix: "/", RouteKind: "custom", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: "runtime", UpstreamURL: "http://missing", TLSPolicy: "custom"},
-		},
-	}
-	artifact := model.EdgeRouteIntentSnapshot{
-		SchemaVersion: model.EdgeRouteIntentSchemaVersionV1,
-		Generation:    "artifact-generation",
-		Routes: []model.EdgeRouteIntent{
-			{Hostname: "same.example", PathPrefix: "/", RouteKind: "platform", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: "runtime", UpstreamURL: "http://changed", TLSPolicy: "platform"},
-			{Hostname: "extra.example", PathPrefix: "/", RouteKind: "custom", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: "runtime", UpstreamURL: "http://extra", TLSPolicy: "custom"},
-		},
-	}
+	source := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Generation: "source-generation", Routes: []model.EdgeRouteIntent{{Hostname: "same.example", PathPrefix: "/", RouteKind: "platform", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: "runtime", UpstreamURL: "http://same", TLSPolicy: "platform"}, {Hostname: "missing.example", PathPrefix: "/", RouteKind: "custom", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: "runtime", UpstreamURL: "http://missing", TLSPolicy: "custom"}}}
+	artifact := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Generation: "artifact-generation", Routes: []model.EdgeRouteIntent{{Hostname: "same.example", PathPrefix: "/", RouteKind: "platform", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: "runtime", UpstreamURL: "http://changed", TLSPolicy: "platform"}, {Hostname: "extra.example", PathPrefix: "/", RouteKind: "custom", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: "runtime", UpstreamURL: "http://extra", TLSPolicy: "custom"}}}
 	result := testkit.Must(comparePlatformRouteSnapshots(source, artifact))(t)
 	testkit.Requiref(t, !(result.Equivalent || result.MatchingRouteCount != 0 || len(result.Differences) != 3), "unexpected comparison: %+v", result)
 	testkit.Requiref(t, !(result.Differences[2].Kind != "changed" || !reflect.DeepEqual(result.Differences[2].Fields, []string{"upstream_url"})), "changed route was not reported precisely: %+v", result.Differences[2])
@@ -51,8 +37,7 @@ func TestComparePlatformRouteSnapshotsPreservesPathsAndNestedSemantics(t *testin
 	changed.Upstreams = []model.EdgeRouteUpstream{{UpstreamURL: "http://candidate", Weight: 10}}
 	changed.ExcludedEdgeIDs = []string{"edge-test"}
 	result, err := comparePlatformRouteSnapshots(source, model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{changed, base}})
-	testkit.Requiref(t, !(err != nil || result.MatchingRouteCount != 1 || len(result.Differences) != 1 || result.Differences[0].PathPrefix != "/api" ||
-		!reflect.DeepEqual(result.Differences[0].Fields, []string{"excluded_edge_ids", "upstreams"})), "path or nested route semantics lost: %+v %v", result, err)
+	testkit.Requiref(t, !(err != nil || result.MatchingRouteCount != 1 || len(result.Differences) != 1 || result.Differences[0].PathPrefix != "/api" || !reflect.DeepEqual(result.Differences[0].Fields, []string{"excluded_edge_ids", "upstreams"})), "path or nested route semantics lost: %+v %v", result, err)
 	source.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: "route.example"}}
 	source.CachePolicies = []model.CachePolicy{{ID: "test-cache"}}
 	result, err = comparePlatformRouteSnapshots(source, model.EdgeRouteIntentSnapshot{Routes: source.Routes})
@@ -104,8 +89,7 @@ func TestRouteMigrationCachePolicyIdentityAndNestedSemantics(t *testing.T) {
 	// can change the selected TTL, so collection normalization must retain it.
 	first := model.CachePolicy{ID: "html-a", Kind: model.CachePolicyKindHTMLDocuments, TTLSeconds: 30}
 	second := model.CachePolicy{ID: "html-b", Kind: model.CachePolicyKindHTMLDocuments, TTLSeconds: 60}
-	result, err = comparePlatformRouteSnapshots(model.EdgeRouteIntentSnapshot{CachePolicies: []model.CachePolicy{first, second}},
-		model.EdgeRouteIntentSnapshot{CachePolicies: []model.CachePolicy{second, first}})
+	result, err = comparePlatformRouteSnapshots(model.EdgeRouteIntentSnapshot{CachePolicies: []model.CachePolicy{first, second}}, model.EdgeRouteIntentSnapshot{CachePolicies: []model.CachePolicy{second, first}})
 	testkit.Requiref(t, !(err != nil || result.Equivalent || !reflect.DeepEqual(result.SnapshotDifferences, []string{"cache_policies"})), "implicit HTML fallback precedence was lost: %+v %v", result, err)
 }
 

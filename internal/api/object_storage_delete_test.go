@@ -127,9 +127,7 @@ func newObjectDeleteFixture(t *testing.T) *objectDeleteFixture {
 func (f *objectDeleteFixture) request(t *testing.T, method, suffix, key string, body any, want int) *httptest.ResponseRecorder {
 	t.Helper()
 	r := performJSONRequest(t, f.srv, method, "/v1/object-stores/"+f.v.ID+suffix, key, body)
-	if r.Code != want {
-		t.Fatalf("%s %s: want=%d got=%d %s", method, suffix, want, r.Code, r.Body.String())
-	}
+	testkit.Requiref(t, r.Code == want, "%s %s: want=%d got=%d %s", method, suffix, want, r.Code, r.Body.String())
 	return r
 }
 

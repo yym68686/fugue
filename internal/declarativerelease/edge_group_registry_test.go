@@ -50,21 +50,14 @@ func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
 		control.Workload.Name != "edge-control-gamma" || control.Concurrency != "fugue-production-edge-control-gamma" ||
 		worker.Concurrency != "fugue-production-edge-worker-gamma"), "third group did not get independent resources and Lease: client=%+v control=%+v worker=%+v", client, control, worker)
 	transition := worker.Transition.EdgeGroupAB
-	testkit.Requiref(t, !(transition.GroupID != virtual.GroupID || transition.FrontName != "edge-gamma-front" ||
-		transition.WorkerAName != "edge-gamma-worker-a" || transition.WorkerBName != "edge-gamma-worker-b"), "third group inventory/bundle transition is not isolated: %+v", transition)
+	testkit.Requiref(t, !(transition.GroupID != virtual.GroupID || transition.FrontName != "edge-gamma-front" || transition.WorkerAName != "edge-gamma-worker-a" || transition.WorkerBName != "edge-gamma-worker-b"), "third group inventory/bundle transition is not isolated: %+v", transition)
 	for _, component := range []Component{control, worker} {
 		raw, readErr := os.ReadFile(filepath.Join("../..", component.ManifestPath))
-		if readErr != nil {
-			t.Fatalf("read shared %s template: %v", component.ID, readErr)
-		}
+		testkit.Requiref(t, readErr == nil, "read shared %s template: %v", component.ID, readErr)
 		materialized, materializeErr := MaterializeManifestTemplate(raw, component.ManifestVariables)
-		if materializeErr != nil {
-			t.Fatalf("materialize third-group %s resources: %v", component.ID, materializeErr)
-		}
+		testkit.Requiref(t, materializeErr == nil, "materialize third-group %s resources: %v", component.ID, materializeErr)
 		identities, identityErr := ResourceSetIdentities(materialized)
-		if identityErr != nil || len(identities) == 0 {
-			t.Fatalf("third-group %s resources are invalid: identities=%+v err=%v", component.ID, identities, identityErr)
-		}
+		testkit.Requiref(t, !(identityErr != nil || len(identities) == 0), "third-group %s resources are invalid: identities=%+v err=%v", component.ID, identities, identityErr)
 		for _, identity := range identities {
 			testkit.Requiref(t, !(strings.Contains(identity.Name, "-de") || strings.Contains(identity.Name, "-us")), "third-group %s inherited a configured group resource: %+v", component.ID, identity)
 		}
@@ -161,17 +154,11 @@ func TestProductionGoAndWorkflowDoNotNameConfiguredGroups(t *testing.T) {
 	for _, group := range edge.Groups {
 		for _, component := range []Component{group.Control, group.Worker} {
 			raw, readErr := os.ReadFile(filepath.Join("../..", component.ManifestPath))
-			if readErr != nil {
-				t.Fatalf("read %s shared manifest: %v", component.ID, readErr)
-			}
+			testkit.Requiref(t, readErr == nil, "read %s shared manifest: %v", component.ID, readErr)
 			materialized, materializeErr := MaterializeManifestTemplate(raw, component.ManifestVariables)
-			if materializeErr != nil {
-				t.Fatalf("materialize %s: %v", component.ID, materializeErr)
-			}
+			testkit.Requiref(t, materializeErr == nil, "materialize %s: %v", component.ID, materializeErr)
 			identities, identityErr := ResourceSetIdentities(materialized)
-			if identityErr != nil {
-				t.Fatalf("decode %s identities: %v", component.ID, identityErr)
-			}
+			testkit.Requiref(t, identityErr == nil, "decode %s identities: %v", component.ID, identityErr)
 			foundPrimary := false
 			for _, identity := range identities {
 				foundPrimary = foundPrimary || (identity.APIVersion == component.Workload.APIVersion && identity.Kind == component.Workload.Kind &&
@@ -179,8 +166,7 @@ func TestProductionGoAndWorkflowDoNotNameConfiguredGroups(t *testing.T) {
 			}
 			testkit.Requiref(t, foundPrimary, "%s shared manifest omitted primary workload: %+v", component.ID, identities)
 			for _, other := range edge.Groups {
-				testkit.Requiref(t, !(other.ID != group.ID && (strings.Contains(string(materialized), other.GroupID) ||
-					strings.Contains(string(materialized), other.Control.Workload.Name) || strings.Contains(string(materialized), other.Worker.Workload.Name))), "%s materialized resources contain %s identity", component.ID, other.ID)
+				testkit.Requiref(t, !(other.ID != group.ID && (strings.Contains(string(materialized), other.GroupID) || strings.Contains(string(materialized), other.Control.Workload.Name) || strings.Contains(string(materialized), other.Worker.Workload.Name))), "%s materialized resources contain %s identity", component.ID, other.ID)
 			}
 		}
 	}
@@ -234,9 +220,7 @@ func TestEdgeWorkerGuardianDeliveryValidatesProductionLKGIdentity(t *testing.T) 
 	testkit.Requiref(t, !(err != nil || closeErr != nil), "decode edge registry: %v close: %v", err, closeErr)
 	registry, err := MergeEdgeGroupRegistry(base, edge)
 	mustNoErr(t, err)
-	checks := []struct {
-		group, component, dependency string
-	}{{"us", "edge-worker-us", "edge-control-us"}, {"de", "edge-worker-de", "edge-control-de"}}
+	checks := []struct{ group, component, dependency string }{{"us", "edge-worker-us", "edge-control-us"}, {"de", "edge-worker-de", "edge-control-de"}}
 	for _, check := range checks {
 		t.Run(check.group, func(t *testing.T) {
 			var worker Component
@@ -246,19 +230,14 @@ func TestEdgeWorkerGuardianDeliveryValidatesProductionLKGIdentity(t *testing.T) 
 					break
 				}
 			}
-			testkit.Requiref(t, !(worker.ID != check.component || worker.Delivery == nil || worker.Delivery.Writer != "guardian" ||
-				worker.Delivery.Group != check.group || worker.Delivery.DependencyService != check.dependency), "%s Edge Worker delivery is not Guardian-scoped: %+v", check.group, worker)
+			testkit.Requiref(t, !(worker.ID != check.component || worker.Delivery == nil || worker.Delivery.Writer != "guardian" || worker.Delivery.Group != check.group || worker.Delivery.DependencyService != check.dependency), "%s Edge Worker delivery is not Guardian-scoped: %+v", check.group, worker)
 			intentFile, err := os.Open("../../" + worker.IntentPath)
 			mustNoErr(t, err)
 			intent, err := DecodeIntent(intentFile)
 			closeErr := intentFile.Close()
-			if err != nil || closeErr != nil {
-				t.Fatalf("decode %s Worker intent: %v close: %v", check.group, err, closeErr)
-			}
+			testkit.Requiref(t, !(err != nil || closeErr != nil), "decode %s Worker intent: %v close: %v", check.group, err, closeErr)
 			mustNoErr(t, intent.Validate())
-			testkit.Requiref(t, !(intent.Component != check.component || !intent.ExpectedPreviousPresent ||
-				intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousManifestSHA ||
-				intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousOCIRevision), "%s Edge Worker intent does not declare one immutable production predecessor: %+v", check.group, intent)
+			testkit.Requiref(t, !(intent.Component != check.component || !intent.ExpectedPreviousPresent || intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousManifestSHA || intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousOCIRevision), "%s Edge Worker intent does not declare one immutable production predecessor: %+v", check.group, intent)
 			plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/edge-groups.json", worker.IntentPath})
 			mustNoErr(t, err)
 			prior := intent
@@ -267,8 +246,7 @@ func TestEdgeWorkerGuardianDeliveryValidatesProductionLKGIdentity(t *testing.T) 
 			if intent.SupersedesFailedConfigSHA != "" {
 				superseded[worker.ID] = map[string]Intent{intent.SupersedesFailedConfigSHA: prior}
 			}
-			bound, err := BindIntents(registry, plan, map[string]Intent{worker.ID: intent}, map[string]Intent{worker.ID: prior},
-				map[string]string{worker.ID: intent.ExpectedPreviousConfigSHA}, superseded)
+			bound, err := BindIntents(registry, plan, map[string]Intent{worker.ID: intent}, map[string]Intent{worker.ID: prior}, map[string]string{worker.ID: intent.ExpectedPreviousConfigSHA}, superseded)
 			if err != nil || len(bound.Releases) != 1 || bound.Releases[0].ComponentID != worker.ID || bound.Releases[0].Delivery == nil ||
 				bound.Releases[0].Delivery.Writer != "guardian" {
 				t.Fatalf("%s Edge Worker Guardian release expanded the planner: releases=%+v err=%v", check.group, bound.Releases, err)
@@ -302,18 +280,14 @@ func TestEdgeWorkerTemplatePreservesExternalCaddyAndTenantNodePlacement(t *testi
 			itemSpec, specErr := objectField(item, "spec")
 			template, templateErr := objectField(itemSpec, "template")
 			spec, podSpecErr := objectField(template, "spec")
-			if metadataErr != nil || specErr != nil || templateErr != nil || podSpecErr != nil {
-				t.Fatalf("group %s DaemonSet structure is invalid", group.ID)
-			}
+			testkit.Requiref(t, !(metadataErr != nil || specErr != nil || templateErr != nil || podSpecErr != nil), "group %s DaemonSet structure is invalid", group.ID)
 			foundTenant := false
 			tolerations, _ := spec["tolerations"].([]any)
 			for _, rawToleration := range tolerations {
 				toleration, _ := rawToleration.(map[string]any)
 				foundTenant = foundTenant || (stringField(toleration, "key") == "fugue.io/tenant" && stringField(toleration, "operator") == "Exists" && stringField(toleration, "effect") == "NoSchedule")
 			}
-			if !foundTenant {
-				t.Fatalf("group %s DaemonSet %s cannot schedule on the existing tenant-tainted Edge node", group.ID, stringField(metadata, "name"))
-			}
+			testkit.Requiref(t, foundTenant, "group %s DaemonSet %s cannot schedule on the existing tenant-tainted Edge node", group.ID, stringField(metadata, "name"))
 			containers, _ := spec["containers"].([]any)
 			for _, rawContainer := range containers {
 				container, _ := rawContainer.(map[string]any)
@@ -510,21 +484,13 @@ func edgeGroupFixture(id, groupID string) EdgeGroup {
 	control := Component{
 		ID: "edge-control-" + id, Family: "edge",
 		IntentPath: "deploy/releases/edge-control-" + id + "/intent.json", ManifestPath: "internal/edgecontrol/component/resources.authority.group.json",
-		ManifestVariables: map[string]string{
-			"API_ROUTE_CA_SECRET": "fugue-api-route-intent-ca-" + id, "CONTROL_NAME": controlName, "GROUP": id, "GROUP_ID": groupID,
-			"INVENTORY_WRITER_SECRET": "fugue-edge-control-inventory-writer-" + id, "READER_SECRET": "fugue-edge-control-reader-" + id,
-			"RECOVERY_SECRET": "fugue-edge-control-recovery-" + id, "ROUTE_INTENT_IDENTITY_SECRET": "fugue-edge-control-route-intent-identity-" + id,
-			"SIGNING_SECRET": "fugue-edge-control-signing-" + id,
-		},
-		SourceRoots: []string{"Dockerfile.edge-control", "cmd/fugue-edge-control", "internal/edgecontrol"},
-		Artifact:    Artifact{Repository: "ghcr.io/example/fugue-edge-control", Dockerfile: "Dockerfile.edge-control", Context: ".", BuildPackage: "./cmd/fugue-edge-control"},
-		ArtifactTargets: []ArtifactTarget{
-			{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: controlName, Container: "edge-control", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: controlName, Container: "state-permissions", ContainerType: "init-container"},
-		},
-		Workload:    Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: controlName, Container: "edge-control", FieldManager: "fugue-edge-control-" + id + "-declarative", Replicas: 1, RolloutMode: "recreate"},
-		Health:      []HealthProbe{{Type: "deployment", Name: controlName}},
-		Concurrency: "fugue-production-edge-control-" + id,
+		ManifestVariables: map[string]string{"API_ROUTE_CA_SECRET": "fugue-api-route-intent-ca-" + id, "CONTROL_NAME": controlName, "GROUP": id, "GROUP_ID": groupID, "INVENTORY_WRITER_SECRET": "fugue-edge-control-inventory-writer-" + id, "READER_SECRET": "fugue-edge-control-reader-" + id, "RECOVERY_SECRET": "fugue-edge-control-recovery-" + id, "ROUTE_INTENT_IDENTITY_SECRET": "fugue-edge-control-route-intent-identity-" + id, "SIGNING_SECRET": "fugue-edge-control-signing-" + id},
+		SourceRoots:       []string{"Dockerfile.edge-control", "cmd/fugue-edge-control", "internal/edgecontrol"},
+		Artifact:          Artifact{Repository: "ghcr.io/example/fugue-edge-control", Dockerfile: "Dockerfile.edge-control", Context: ".", BuildPackage: "./cmd/fugue-edge-control"},
+		ArtifactTargets:   []ArtifactTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: controlName, Container: "edge-control", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: controlName, Container: "state-permissions", ContainerType: "init-container"}},
+		Workload:          Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: controlName, Container: "edge-control", FieldManager: "fugue-edge-control-" + id + "-declarative", Replicas: 1, RolloutMode: "recreate"},
+		Health:            []HealthProbe{{Type: "deployment", Name: controlName}},
+		Concurrency:       "fugue-production-edge-control-" + id,
 	}
 	worker := Component{
 		ID: "edge-worker-" + id, Family: "edge",
@@ -538,23 +504,13 @@ func edgeGroupFixture(id, groupID string) EdgeGroup {
 			"WORKER_A_COMPONENT": "edge-" + id + "-worker-a", "WORKER_A_NAME": workerAName,
 			"WORKER_B_COMPONENT": "edge-" + id + "-worker-b", "WORKER_B_NAME": workerBName,
 		},
-		SourceRoots: []string{"Dockerfile.edge", "cmd/fugue-edge", "internal/edge"},
-		Artifact:    Artifact{Repository: "ghcr.io/example/fugue-edge", Dockerfile: "Dockerfile.edge", Context: ".", BuildPackage: "./cmd/fugue-edge"},
-		ArtifactTargets: []ArtifactTarget{
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: frontName, Container: "edge-front", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: workerAName, Container: "edge", ContainerType: "container"},
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: workerBName, Container: "edge", ContainerType: "container"},
-		},
-		Workload:   Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: frontName, Container: "edge-front", FieldManager: "fugue-edge-worker-" + id + "-declarative", RolloutMode: "on-delete"},
-		Transition: &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{GroupID: groupID, CandidateStageURL: "http://edge-control-" + id + ":8092/v1/authority/group-worker-candidates", CandidateKeyring: "/var/run/secrets/fugue-authority-recovery-" + id + "/keyring.json", FrontName: frontName, WorkerAName: workerAName, WorkerBName: workerBName, WorkerContainer: "edge", ActivationStatePath: "/var/lib/fugue-edge-front/activation.json", CASBinary: "/usr/local/bin/fugue-edge-front-cas", ExpectedNodes: 1, SoakSeconds: 180}},
-		Health: []HealthProbe{
-			{Type: "daemonset", Name: frontName},
-			{Type: "edge-group-authority", Name: groupID},
-			{Type: "public-route-http", Name: groupID, Address: "192.0.2.10:443", Host: "platform.example.test", Path: "/healthz", Expected: "ok"},
-			{Type: "daemonset", Name: workerAName},
-			{Type: "daemonset", Name: workerBName},
-		},
-		Concurrency: "fugue-production-edge-worker-" + id,
+		SourceRoots:     []string{"Dockerfile.edge", "cmd/fugue-edge", "internal/edge"},
+		Artifact:        Artifact{Repository: "ghcr.io/example/fugue-edge", Dockerfile: "Dockerfile.edge", Context: ".", BuildPackage: "./cmd/fugue-edge"},
+		ArtifactTargets: []ArtifactTarget{{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: frontName, Container: "edge-front", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: workerAName, Container: "edge", ContainerType: "container"}, {APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: workerBName, Container: "edge", ContainerType: "container"}},
+		Workload:        Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: frontName, Container: "edge-front", FieldManager: "fugue-edge-worker-" + id + "-declarative", RolloutMode: "on-delete"},
+		Transition:      &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{GroupID: groupID, CandidateStageURL: "http://edge-control-" + id + ":8092/v1/authority/group-worker-candidates", CandidateKeyring: "/var/run/secrets/fugue-authority-recovery-" + id + "/keyring.json", FrontName: frontName, WorkerAName: workerAName, WorkerBName: workerBName, WorkerContainer: "edge", ActivationStatePath: "/var/lib/fugue-edge-front/activation.json", CASBinary: "/usr/local/bin/fugue-edge-front-cas", ExpectedNodes: 1, SoakSeconds: 180}},
+		Health:          []HealthProbe{{Type: "daemonset", Name: frontName}, {Type: "edge-group-authority", Name: groupID}, {Type: "public-route-http", Name: groupID, Address: "192.0.2.10:443", Host: "platform.example.test", Path: "/healthz", Expected: "ok"}, {Type: "daemonset", Name: workerAName}, {Type: "daemonset", Name: workerBName}},
+		Concurrency:     "fugue-production-edge-worker-" + id,
 	}
 	return EdgeGroup{ID: id, GroupID: groupID, FaultDomainID: "fault-domain-test-" + id, EdgePoolID: "edge-pool-test-" + id, Labels: map[string]string{"country": "test", "region": "test"}, Client: client, Control: control, Worker: worker}
 }

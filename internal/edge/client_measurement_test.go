@@ -31,9 +31,7 @@ func TestClientMeasurementRequiresSignedPermitAndExactPublicSocket(t *testing.T)
 	mustNoErr(t, err)
 	now := time.Now().UTC()
 	seed := strings.Repeat("ab", 32)
-	permit, err := clientmeasurement.SignPermit(model.EdgeClientProbePermit{Schema: "fugue.client-probe-permit/v1", RoundID: "round-a", AttemptID: "attempt-a", ObserverID: "observer-a", Hostname: route.Hostname,
-		Path: "/", TrafficClass: "streaming", EdgeID: service.Config.EdgeID, EdgeGroupID: service.Config.EdgeGroupID, Address: "8.8.8.8", RouteDigest: digest, BundleVersion: version,
-		IssuedAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute), BodyBytes: clientmeasurement.BodyBytes, BodySeed: seed, BodySHA256: clientmeasurement.Digest(clientmeasurement.Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}, keys)
+	permit, err := clientmeasurement.SignPermit(model.EdgeClientProbePermit{Schema: "fugue.client-probe-permit/v1", RoundID: "round-a", AttemptID: "attempt-a", ObserverID: "observer-a", Hostname: route.Hostname, Path: "/", TrafficClass: "streaming", EdgeID: service.Config.EdgeID, EdgeGroupID: service.Config.EdgeGroupID, Address: "8.8.8.8", RouteDigest: digest, BundleVersion: version, IssuedAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute), BodyBytes: clientmeasurement.BodyBytes, BodySeed: seed, BodySHA256: clientmeasurement.Digest(clientmeasurement.Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}, keys)
 	mustNoErr(t, err)
 	var reads atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -45,8 +43,7 @@ func TestClientMeasurementRequiresSignedPermitAndExactPublicSocket(t *testing.T)
 			return
 		}
 		at, rtt := time.Now().UTC(), 123.0
-		sample := model.EdgeClientNetworkSample{ConnectionID: "exact-public-connection", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now, ObservedAt: at, TCPInfoAvailable: true, RTTMS: &rtt,
-			Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("c", 64)}}
+		sample := model.EdgeClientNetworkSample{ConnectionID: "exact-public-connection", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now, ObservedAt: at, TCPInfoAvailable: true, RTTMS: &rtt, Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("c", 64)}}
 		_ = json.NewEncoder(writer).Encode(frontnetwork.Response{Schema: frontnetwork.Schema, Nonce: query.Nonce, EdgeID: query.EdgeID, GroupID: query.GroupID, Sample: sample})
 	}))
 	defer api.Close()
@@ -76,9 +73,7 @@ func TestClientMeasurementRequiresSignedPermitAndExactPublicSocket(t *testing.T)
 		t.Fatal("public forwarding header trusted without local proxy", response.Code)
 	}
 	response := request(permit, "127.0.0.1:1234")
-	if response.Code != http.StatusOK || reads.Load() != 1 || len(response.Body.Bytes()) != clientmeasurement.BodyBytes || clientmeasurement.Digest(response.Body.Bytes()) != permit.BodySHA256 {
-		t.Fatal("valid probe failed to return exact fixed payload", response.Code, reads.Load(), response.Body.Len())
-	}
+	testkit.Require(t, !(response.Code != http.StatusOK || reads.Load() != 1 || len(response.Body.Bytes()) != clientmeasurement.BodyBytes || clientmeasurement.Digest(response.Body.Bytes()) != permit.BodySHA256), "valid probe failed to return exact fixed payload", response.Code, reads.Load(), response.Body.Len())
 	raw, err := base64.RawURLEncoding.DecodeString(response.Header().Get(clientmeasurement.AttestationHeader))
 	var attestation model.EdgeClientProbeAttestation
 	testkit.Require(t, !(err != nil || json.Unmarshal(raw, &attestation) != nil || clientmeasurement.VerifyAttestation(attestation, permit, keys) != nil || *attestation.ClientNetwork.RTTMS != 123), "returned network attestation is not reconstructible", err)

@@ -208,10 +208,7 @@ func TestDirectDNSSharedTargetChoosesMemberBeforeIntersectingAddresses(t *testin
 	r.Intent.DNS[0].RecordKind = model.EdgeDNSRecordKindCustomDomainTarget
 	r.Intent.DNS[0].Route.Hostnames = []string{"app.example.test", "alias.example.test"}
 	r.Policy.RouteConstraints = []platformconfig.RoutePolicyConstraint{{ID: "exclude", Hostname: second.Hostname, TenantID: "tenant", AppID: "app", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, ExcludedEdgeIDs: []string{"edge-a"}}}
-	catalog := edgeDNSLatencyProfileCatalog{Global: map[string]*edgeDNSLatencyProfile{
-		"app.example.test":   {Hostname: "app.example.test", Enabled: true, BestEdgeGroupID: "edge-group-b", Candidates: map[string]edgeDNSLatencyCandidateProfile{"edge-group-a": {Weight: 20, Score: 200, TrafficClass: "small_api"}, "edge-group-b": {Weight: 200, Score: 100, TrafficClass: "static_cacheable"}}},
-		"alias.example.test": {Hostname: "alias.example.test", Enabled: true, BestEdgeGroupID: "edge-group-b", Candidates: map[string]edgeDNSLatencyCandidateProfile{"edge-group-b": {Weight: 200, Score: 300, TrafficClass: "static_cacheable"}}},
-	}}
+	catalog := edgeDNSLatencyProfileCatalog{Global: map[string]*edgeDNSLatencyProfile{"app.example.test": {Hostname: "app.example.test", Enabled: true, BestEdgeGroupID: "edge-group-b", Candidates: map[string]edgeDNSLatencyCandidateProfile{"edge-group-a": {Weight: 20, Score: 200, TrafficClass: "small_api"}, "edge-group-b": {Weight: 200, Score: 100, TrafficClass: "static_cacheable"}}}, "alias.example.test": {Hostname: "alias.example.test", Enabled: true, BestEdgeGroupID: "edge-group-b", Candidates: map[string]edgeDNSLatencyCandidateProfile{"edge-group-b": {Weight: 200, Score: 300, TrafficClass: "static_cacheable"}}}}}
 	mustNoErr(t, projectLegacyDNSQueries(&r, p, nodes, catalog, now))
 	testkit.Require(t, len(r.RuntimeSnapshot.DNSSelections) == 1, "shared query missing")
 	f := r.RuntimeSnapshot.DNSSelections[0]

@@ -25,11 +25,7 @@ func TestLocalPVInventoryDoesNotImportComposition(t *testing.T) {
 }
 
 func TestLocalPVInventoryWritesStayOnTheirDomainPorts(t *testing.T) {
-	ports := map[string]string{
-		"EnqueueLocalPVInventoryProtocolUpgrade": "internal/controller/localpv_inventory.go",
-		"EnqueueLocalPVInventoryReport":          "internal/controller/localpv_inventory.go",
-		"LocalPVInventoryReporter":               "internal/api/image_cache_localpv_admin.go",
-	}
+	ports := map[string]string{"EnqueueLocalPVInventoryProtocolUpgrade": "internal/controller/localpv_inventory.go", "EnqueueLocalPVInventoryReport": "internal/controller/localpv_inventory.go", "LocalPVInventoryReporter": "internal/api/image_cache_localpv_admin.go"}
 	root := filepath.Join("..", "..", "..")
 	for _, sourceTree := range []string{"internal", "cmd"} {
 		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, sourceTree), func(path string, info fs.DirEntry, err error) error {
@@ -54,12 +50,8 @@ func TestLocalPVInventoryWritesStayOnTheirDomainPorts(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			testkit.Checkf(t, !(bytes.Contains(bytes.ToLower(content), []byte("fugue_localpv_inventories")) &&
-				relative != "internal/store/postgres.go" &&
-				relative != "internal/schemamigrate/image_retirement.go" &&
-				relative != "internal/store/internal/localpvinventory/postgres.go"), "%s: only the LocalPV repository and its existing schema migrations may use the snapshot table", relative)
-			testkit.Checkf(t, !(bytes.Contains(content, []byte(`"fugue/internal/store/internal/localpvinventory"`)) &&
-				relative != "internal/store/localpv_inventory.go"), "%s: only the Store LocalPV adapter may open the inventory repository", relative)
+			testkit.Checkf(t, !(bytes.Contains(bytes.ToLower(content), []byte("fugue_localpv_inventories")) && relative != "internal/store/postgres.go" && relative != "internal/schemamigrate/image_retirement.go" && relative != "internal/store/internal/localpvinventory/postgres.go"), "%s: only the LocalPV repository and its existing schema migrations may use the snapshot table", relative)
+			testkit.Checkf(t, !(bytes.Contains(content, []byte(`"fugue/internal/store/internal/localpvinventory"`)) && relative != "internal/store/localpv_inventory.go"), "%s: only the Store LocalPV adapter may open the inventory repository", relative)
 			if !bytes.Contains(content, []byte("EnqueueLocalPVInventory")) && !bytes.Contains(content, []byte("LocalPVInventoryReporter")) {
 				return nil
 			}

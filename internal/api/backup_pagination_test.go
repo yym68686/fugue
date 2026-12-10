@@ -20,13 +20,7 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 	base := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
 	for i := 0; i < 6; i++ {
 		createdAt := base.Add(time.Duration(i/2) * time.Minute)
-		if _, err := stateStore.CreateBackupRun(model.BackupRun{
-			ID:        fmt.Sprintf("backup_run_page_%02d", i),
-			Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-			Trigger:   model.BackupRunTriggerManual,
-			Status:    model.BackupRunStatusPending,
-			CreatedAt: createdAt,
-		}); err != nil {
+		if _, err := stateStore.CreateBackupRun(model.BackupRun{ID: fmt.Sprintf("backup_run_page_%02d", i), Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending, CreatedAt: createdAt}); err != nil {
 			t.Fatalf("create run %d: %v", i, err)
 		}
 	}
@@ -86,13 +80,7 @@ func TestBackupArtifactListCursorPaginationReturnsEveryArtifact(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	base := time.Date(2026, 7, 31, 2, 0, 0, 0, time.UTC)
 	for i := 0; i < 5; i++ {
-		if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
-			ID:        fmt.Sprintf("backup_artifact_page_%02d", i),
-			Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-			Kind:      model.BackupArtifactKindControlPlanePGDump,
-			Status:    model.BackupArtifactStatusActive,
-			CreatedAt: base.Add(time.Duration(i/2) * time.Minute),
-		}); err != nil {
+		if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{ID: fmt.Sprintf("backup_artifact_page_%02d", i), Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Kind: model.BackupArtifactKindControlPlanePGDump, Status: model.BackupArtifactStatusActive, CreatedAt: base.Add(time.Duration(i/2) * time.Minute)}); err != nil {
 			t.Fatalf("create artifact %d: %v", i, err)
 		}
 	}

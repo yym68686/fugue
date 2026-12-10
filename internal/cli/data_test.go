@@ -245,10 +245,7 @@ func TestDataManifestHashCachePreservesUnscannedAssets(t *testing.T) {
 func TestBuildPullPlanConflictsAndPolicies(t *testing.T) {
 	root := t.TempDir()
 	cfg := dataConfig{Assets: []model.DataAsset{{Name: "data", Path: "./data"}}}
-	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{
-		{AssetName: "data", RelativePath: ".", Kind: model.DataManifestEntryKindDir},
-		{AssetName: "data", RelativePath: "sample.txt", Kind: model.DataManifestEntryKindFile, Size: 6, SHA256: testCLIDigest("remote")},
-	}})
+	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: ".", Kind: model.DataManifestEntryKindDir}, {AssetName: "data", RelativePath: "sample.txt", Kind: model.DataManifestEntryKindFile, Size: 6, SHA256: testCLIDigest("remote")}}})
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data"), []byte("local-file"), 0o644))
 	plan := testkit.Must(buildPullPlan(root, cfg, manifest, false, false, false))(t)
 	testkit.Requiref(t, !(len(plan.Conflicts) == 0 || !strings.Contains(plan.Conflicts[0].Reason, "directory")), "expected file-vs-dir conflict, got %+v", plan)
@@ -268,10 +265,7 @@ func TestBuildPullPlanConflictsAndPolicies(t *testing.T) {
 
 func TestManifestDiffTransferStateAndProgressRenderer(t *testing.T) {
 	from := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "a.txt", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: testCLIDigest("a")}}})
-	to := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{
-		{AssetName: "data", RelativePath: "a.txt", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: testCLIDigest("b")},
-		{AssetName: "data", RelativePath: "b.txt", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: testCLIDigest("c")},
-	}})
+	to := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "a.txt", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: testCLIDigest("b")}, {AssetName: "data", RelativePath: "b.txt", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: testCLIDigest("c")}}})
 	diff := diffDataManifests(from, to)
 	testkit.Requiref(t, !(len(diff["changed"]) != 1 || len(diff["added"]) != 1), "unexpected manifest diff: %+v", diff)
 	root := t.TempDir()
@@ -402,9 +396,7 @@ func TestPutDataBlobRetriesTransientObjectFailure(t *testing.T) {
 	var mu sync.Mutex
 	var attempts int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut || r.URL.Path != "/upload/blob" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPut || r.URL.Path != "/upload/blob"), "unexpected request %s %s", r.Method, r.URL.String())
 		_, _ = io.Copy(io.Discard, r.Body)
 		mu.Lock()
 		attempts++
@@ -433,9 +425,7 @@ func TestCheckpointDataTransferRetriesTransientReadFailure(t *testing.T) {
 	var mu sync.Mutex
 	var attempts int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/data/transfers/transfer-1/checkpoint" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/data/transfers/transfer-1/checkpoint"), "unexpected request %s %s", r.Method, r.URL.String())
 		_, _ = io.Copy(io.Discard, r.Body)
 		mu.Lock()
 		attempts++
@@ -462,9 +452,7 @@ func TestRefreshDataTransferAuthorizationRetriesTransientStatus(t *testing.T) {
 	var mu sync.Mutex
 	var attempts int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/data/transfers/transfer-1/refresh" {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
-		}
+		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/data/transfers/transfer-1/refresh"), "unexpected request %s %s", r.Method, r.URL.String())
 		mu.Lock()
 		attempts++
 		current := attempts
@@ -489,18 +477,8 @@ func TestUploadResumeStatePreservesCompletedBlobs(t *testing.T) {
 	completedDigest := strings.Repeat("a", 64)
 	otherDigest := strings.Repeat("b", 64)
 	newDigest := strings.Repeat("c", 64)
-	loaded := dataTransferState{
-		TransferID:     "transfer-1",
-		Direction:      model.DataTransferDirectionUpload,
-		WorkspaceID:    "workspace-1",
-		Version:        "old-version",
-		ManifestDigest: "old-manifest",
-		Blobs:          []dataBlobPlan{{SHA256: completedDigest, Exists: true, UploadURL: "https://old.example/upload"}, {SHA256: otherDigest, Exists: true}},
-	}
-	refresh := dataTransferAuthorizationResponse{
-		Transfer: model.DataTransfer{ID: "transfer-1", WorkspaceID: "workspace-1", Version: "new-version"},
-		Blobs:    []dataBlobPlan{{SHA256: completedDigest, UploadURL: "https://new.example/upload"}, {SHA256: newDigest, UploadURL: "https://new.example/new"}},
-	}
+	loaded := dataTransferState{TransferID: "transfer-1", Direction: model.DataTransferDirectionUpload, WorkspaceID: "workspace-1", Version: "old-version", ManifestDigest: "old-manifest", Blobs: []dataBlobPlan{{SHA256: completedDigest, Exists: true, UploadURL: "https://old.example/upload"}, {SHA256: otherDigest, Exists: true}}}
+	refresh := dataTransferAuthorizationResponse{Transfer: model.DataTransfer{ID: "transfer-1", WorkspaceID: "workspace-1", Version: "new-version"}, Blobs: []dataBlobPlan{{SHA256: completedDigest, UploadURL: "https://new.example/upload"}, {SHA256: newDigest, UploadURL: "https://new.example/new"}}}
 	state := uploadResumeStateFromRefresh(refresh, "new-manifest", loaded, true)
 	testkit.Requiref(t, !(state.Version != "new-version" || state.ManifestDigest != "new-manifest"), "resume metadata was not refreshed: %+v", state)
 	completed, ok := dataPlanBlobByDigest(state.Blobs, completedDigest)
@@ -516,9 +494,7 @@ func TestUploadResumeStatePreservesCompletedBlobs(t *testing.T) {
 
 func TestDataControlPlanePlainStatusErrorsAreTransient(t *testing.T) {
 	for _, err := range []error{fmt.Errorf("request failed: status=401 body=unauthorized"), fmt.Errorf("request failed: status=500 body=app lookup failed")} {
-		if !isTransientDataControlPlaneError(err) {
-			t.Fatalf("expected %q to be transient", err.Error())
-		}
+		testkit.Requiref(t, isTransientDataControlPlaneError(err), "expected %q to be transient", err.Error())
 	}
 }
 
@@ -540,12 +516,7 @@ func TestUpdateDataTransferStateMergesConcurrentBlobUpdates(t *testing.T) {
 					return dataTransferState{}, fmt.Errorf("seed state missing")
 				}
 				partNumber := int32(idx + 1)
-				state = upsertDataTransferStateBlob(state, dataBlobPlan{
-					SHA256:     sha,
-					Size:       64,
-					UploadMode: model.DataBlobUploadModeMultipart,
-					Parts:      []model.DataTransferPart{{PartNumber: partNumber, Size: 64, ETag: fmt.Sprintf("etag-%d", partNumber), Completed: true}},
-				})
+				state = upsertDataTransferStateBlob(state, dataBlobPlan{SHA256: sha, Size: 64, UploadMode: model.DataBlobUploadModeMultipart, Parts: []model.DataTransferPart{{PartNumber: partNumber, Size: 64, ETag: fmt.Sprintf("etag-%d", partNumber), Completed: true}}})
 				return state, nil
 			})
 			if err != nil {

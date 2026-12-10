@@ -84,9 +84,7 @@ func TestNodeInventoryUsesOnePodSnapshotAndRetainsRestrictedFallback(t *testing.
 		client := &clusterNodeClient{client: server.Client(), baseURL: server.URL}
 		rows, err := client.listClusterNodeInventory(context.Background())
 		server.Close()
-		if err != nil || len(rows) != 1 || len(rows[0].pods) != 1 || all.Load() != 1 {
-			t.Fatalf("snapshot lost managed pod: %v %v all=%d", rows, err, all.Load())
-		}
+		testkit.Requiref(t, !(err != nil || len(rows) != 1 || len(rows[0].pods) != 1 || all.Load() != 1), "snapshot lost managed pod: %v %v all=%d", rows, err, all.Load())
 		want := int64(0)
 		if forbidden {
 			want = 2

@@ -42,9 +42,7 @@ func TestStaticIntentCaptureIgnoresAmbientRoutesAndDNS(t *testing.T) {
 	policy := createTestProjectionPolicy(t, s, base, "preview-static", "shadow")
 	path := "/v1/admin/platform-config/routes/project?producer_policy_artifact_id=" + policy.ID + "&view=runtime"
 	r := performJSONRequest(t, s, http.MethodGet, path, admin, nil)
-	if r.Code != 200 {
-		t.Fatal(r.Body.String())
-	}
+	testkit.Require(t, r.Code == 200, r.Body.String())
 	var projection platformIntentProjectionResponse
 	mustDecodeJSON(t, r, &projection)
 	testkit.Require(t, reflect.DeepEqual(projection.Intent, second.Intent), "HTTP projection differs from pinned capture")

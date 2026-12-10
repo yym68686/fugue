@@ -43,12 +43,7 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-			"items": []map[string]any{
-				{"metadata": map[string]any{"name": readyNodeName}, "status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}}}},
-				{"metadata": map[string]any{"name": notReadyNodeName}, "status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "False"}}}},
-			},
-		}), "encode nodes")
+		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": readyNodeName}, "status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}}}}, {"metadata": map[string]any{"name": notReadyNodeName}, "status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "False"}}}}}}), "encode nodes")
 	}))
 	defer kubeServer.Close()
 	svc := &Service{
@@ -62,12 +57,8 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 	mustNoErr(t, svc.markRuntimeOfflineStale(context.Background()))
 	readyRuntime = testkit.Must(stateStore.GetRuntime(readyRuntime.ID))(t)
 	testkit.Requiref(t, readyRuntime.Status == model.RuntimeStatusActive, "expected ready runtime active, got %q", readyRuntime.Status)
-	if readyRuntime.LastSeenAt == nil || !readyRuntime.LastSeenAt.After(*beforeSeenAt) {
-		t.Fatalf("expected ready runtime last_seen_at to advance, got %v <= %v", readyRuntime.LastSeenAt, beforeSeenAt)
-	}
-	if readyRuntime.LastHeartbeatAt == nil || !readyRuntime.LastHeartbeatAt.After(*beforeHeartbeatAt) {
-		t.Fatalf("expected ready runtime last_heartbeat_at to advance, got %v <= %v", readyRuntime.LastHeartbeatAt, beforeHeartbeatAt)
-	}
+	testkit.Requiref(t, !(readyRuntime.LastSeenAt == nil || !readyRuntime.LastSeenAt.After(*beforeSeenAt)), "expected ready runtime last_seen_at to advance, got %v <= %v", readyRuntime.LastSeenAt, beforeSeenAt)
+	testkit.Requiref(t, !(readyRuntime.LastHeartbeatAt == nil || !readyRuntime.LastHeartbeatAt.After(*beforeHeartbeatAt)), "expected ready runtime last_heartbeat_at to advance, got %v <= %v", readyRuntime.LastHeartbeatAt, beforeHeartbeatAt)
 	notReadyRuntime = testkit.Must(stateStore.GetRuntime(notReadyRuntime.ID))(t)
 	testkit.Requiref(t, notReadyRuntime.Status == model.RuntimeStatusOffline, "expected not-ready runtime offline, got %q", notReadyRuntime.Status)
 	notReadyMachine := testkit.Must(stateStore.GetMachineByClusterNodeName(notReadyNodeName))(t)

@@ -26,8 +26,7 @@ func TestCaddyRecoveryPreservesRouteHealthDecision(t *testing.T) {
 	service.recordCaddyApply(bundle.Version, len(bundle.Routes), "signature", errors.New("caddy unavailable"))
 	service.recordCaddyApply(bundle.Version, len(bundle.Routes), "signature", nil)
 	status = service.Status()
-	testkit.Requiref(t, !(!status.Healthy || status.Status != "degraded" || !status.MaxStaleExceeded ||
-		status.DegradedReason != "inactive candidate is empty; retaining standby LKG beyond max_stale"), "Caddy recovery lost the bounded standby decision: %+v", status)
+	testkit.Requiref(t, !(!status.Healthy || status.Status != "degraded" || !status.MaxStaleExceeded || status.DegradedReason != "inactive candidate is empty; retaining standby LKG beyond max_stale"), "Caddy recovery lost the bounded standby decision: %+v", status)
 }
 
 func TestEvaluateEdgeRouteHealthModes(t *testing.T) {

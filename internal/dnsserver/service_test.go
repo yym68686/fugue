@@ -27,132 +27,63 @@ import (
 func TestServiceAnswersAuthoritativelyAndRefusesOutsideZone(t *testing.T) {
 	t.Parallel()
 	service := NewService(config.DNSConfig{Zone: "dns.fugue.pro", TTL: 60, Nameservers: []string{"ns1.dns.fugue.pro"}}, log.New(ioDiscard{}, "", 0))
-	service.setBundle(model.EdgeDNSBundle{
-		Version: "dnsgen_test",
-		Zone:    "dns.fugue.pro",
-		Records: []model.EdgeDNSRecord{{Name: "d-test.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}},
-	}, `"dnsgen_test"`, false, "")
+	service.setBundle(model.EdgeDNSBundle{Version: "dnsgen_test", Zone: "dns.fugue.pro", Records: []model.EdgeDNSRecord{{Name: "d-test.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}}}, `"dnsgen_test"`, false, "")
 	answer := dnsQuery(t, service, "d-test.dns.fugue.pro.", miekgdns.TypeA)
-	if answer.Rcode != miekgdns.RcodeSuccess || !answer.Authoritative || answer.RecursionAvailable {
-		t.Fatalf("unexpected authoritative answer header: rcode=%s aa=%t ra=%t", miekgdns.RcodeToString[answer.Rcode], answer.Authoritative, answer.RecursionAvailable)
-	}
+	testkit.Requiref(t, !(answer.Rcode != miekgdns.RcodeSuccess || !answer.Authoritative || answer.RecursionAvailable), "unexpected authoritative answer header: rcode=%s aa=%t ra=%t", miekgdns.RcodeToString[answer.Rcode], answer.Authoritative, answer.RecursionAvailable)
 	testkit.Requiref(t, len(answer.Answer) == 1, "expected one A answer, got %+v", answer.Answer)
 	a, ok := answer.Answer[0].(*miekgdns.A)
-	if !ok || a.A.String() != "203.0.113.10" || a.Hdr.Ttl != 60 {
-		t.Fatalf("unexpected A answer: %+v", answer.Answer[0])
-	}
+	testkit.Requiref(t, !(!ok || a.A.String() != "203.0.113.10" || a.Hdr.Ttl != 60), "unexpected A answer: %+v", answer.Answer[0])
 	missing := dnsQuery(t, service, "missing.dns.fugue.pro.", miekgdns.TypeA)
-	if missing.Rcode != miekgdns.RcodeNameError || missing.RecursionAvailable {
-		t.Fatalf("expected in-zone missing name to be NXDOMAIN without recursion, got rcode=%s ra=%t", miekgdns.RcodeToString[missing.Rcode], missing.RecursionAvailable)
-	}
+	testkit.Requiref(t, !(missing.Rcode != miekgdns.RcodeNameError || missing.RecursionAvailable), "expected in-zone missing name to be NXDOMAIN without recursion, got rcode=%s ra=%t", miekgdns.RcodeToString[missing.Rcode], missing.RecursionAvailable)
 	testkit.Requiref(t, len(missing.Ns) != 0, "expected NXDOMAIN response to include SOA authority: %+v", missing)
 	refused := dnsQuery(t, service, "example.com.", miekgdns.TypeA)
-	if refused.Rcode != miekgdns.RcodeRefused || !refused.Authoritative || refused.RecursionAvailable {
-		t.Fatalf("expected outside-zone query to be refused authoritatively without recursion, got rcode=%s aa=%t ra=%t", miekgdns.RcodeToString[refused.Rcode], refused.Authoritative, refused.RecursionAvailable)
-	}
+	testkit.Requiref(t, !(refused.Rcode != miekgdns.RcodeRefused || !refused.Authoritative || refused.RecursionAvailable), "expected outside-zone query to be refused authoritatively without recursion, got rcode=%s aa=%t ra=%t", miekgdns.RcodeToString[refused.Rcode], refused.Authoritative, refused.RecursionAvailable)
 }
 
 func TestServiceRoutesConfiguredExtraZones(t *testing.T) {
 	t.Parallel()
-	service := NewService(config.DNSConfig{
-		DNSNodeID:    "vps-591f4447",
-		Zone:         "fugue.pro",
-		ExtraZones:   []string{"oaix.cc"},
-		TTL:          60,
-		Nameservers:  []string{"ns1.dns.fugue.pro"},
-		CachePath:    "/var/lib/fugue/dns/dns-cache.json",
-		ListenAddr:   "127.0.0.1:7834",
-		UDPAddr:      ":53",
-		TCPAddr:      ":53",
-		SyncInterval: time.Hour,
-	}, log.New(ioDiscard{}, "", 0))
-	service.setBundle(model.EdgeDNSBundle{
-		Version:   "dnsgen_fugue",
-		DNSNodeID: "vps-591f4447",
-		Zone:      "fugue.pro",
-		Records:   []model.EdgeDNSRecord{{Name: "d-main.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}},
-	}, `"dnsgen_fugue"`, false, "")
+	service := NewService(config.DNSConfig{DNSNodeID: "vps-591f4447", Zone: "fugue.pro", ExtraZones: []string{"oaix.cc"}, TTL: 60, Nameservers: []string{"ns1.dns.fugue.pro"}, CachePath: "/var/lib/fugue/dns/dns-cache.json", ListenAddr: "127.0.0.1:7834", UDPAddr: ":53", TCPAddr: ":53", SyncInterval: time.Hour}, log.New(ioDiscard{}, "", 0))
+	service.setBundle(model.EdgeDNSBundle{Version: "dnsgen_fugue", DNSNodeID: "vps-591f4447", Zone: "fugue.pro", Records: []model.EdgeDNSRecord{{Name: "d-main.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}}}, `"dnsgen_fugue"`, false, "")
 	child := service.zoneServices["oaix.cc"]
 	testkit.Requiref(t, child != nil, "expected oaix.cc child zone service")
 	testkit.Requiref(t, !(child.Config.DNSNodeID != "vps-591f4447--zone-oaix-cc" || child.Config.PhysicalNodeID != "vps-591f4447"), "unexpected child identity: dns_node_id=%q physical_node_id=%q", child.Config.DNSNodeID, child.Config.PhysicalNodeID)
 	testkit.Requiref(t, child.Config.CachePath == "/var/lib/fugue/dns/dns-cache.oaix-cc.json", "unexpected child cache path %q", child.Config.CachePath)
-	child.setBundle(model.EdgeDNSBundle{
-		Version:   "dnsgen_oaix",
-		DNSNodeID: "vps-591f4447--zone-oaix-cc",
-		Zone:      "oaix.cc",
-		Records:   []model.EdgeDNSRecord{{Name: "d-test.oaix.cc", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}},
-	}, `"dnsgen_oaix"`, false, "")
+	child.setBundle(model.EdgeDNSBundle{Version: "dnsgen_oaix", DNSNodeID: "vps-591f4447--zone-oaix-cc", Zone: "oaix.cc", Records: []model.EdgeDNSRecord{{Name: "d-test.oaix.cc", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}}}, `"dnsgen_oaix"`, false, "")
 	mainAnswer := dnsQuery(t, service, "d-main.fugue.pro.", miekgdns.TypeA)
-	if mainAnswer.Rcode != miekgdns.RcodeSuccess || len(mainAnswer.Answer) != 1 {
-		t.Fatalf("expected primary zone answer, got rcode=%s answer=%+v", miekgdns.RcodeToString[mainAnswer.Rcode], mainAnswer.Answer)
-	}
+	testkit.Requiref(t, !(mainAnswer.Rcode != miekgdns.RcodeSuccess || len(mainAnswer.Answer) != 1), "expected primary zone answer, got rcode=%s answer=%+v", miekgdns.RcodeToString[mainAnswer.Rcode], mainAnswer.Answer)
 	extraAnswer := dnsQuery(t, service, "d-test.oaix.cc.", miekgdns.TypeA)
-	if extraAnswer.Rcode != miekgdns.RcodeSuccess || len(extraAnswer.Answer) != 1 {
-		t.Fatalf("expected extra zone answer, got rcode=%s answer=%+v", miekgdns.RcodeToString[extraAnswer.Rcode], extraAnswer.Answer)
-	}
+	testkit.Requiref(t, !(extraAnswer.Rcode != miekgdns.RcodeSuccess || len(extraAnswer.Answer) != 1), "expected extra zone answer, got rcode=%s answer=%+v", miekgdns.RcodeToString[extraAnswer.Rcode], extraAnswer.Answer)
 	a, ok := extraAnswer.Answer[0].(*miekgdns.A)
-	if !ok || a.A.String() != "203.0.113.20" {
-		t.Fatalf("unexpected extra zone A answer: %+v", extraAnswer.Answer[0])
-	}
+	testkit.Requiref(t, !(!ok || a.A.String() != "203.0.113.20"), "unexpected extra zone A answer: %+v", extraAnswer.Answer[0])
 	refused := dnsQuery(t, service, "example.com.", miekgdns.TypeA)
-	if refused.Rcode != miekgdns.RcodeRefused {
-		t.Fatalf("expected outside-zone query refused, got %s", miekgdns.RcodeToString[refused.Rcode])
-	}
+	testkit.Requiref(t, refused.Rcode == miekgdns.RcodeRefused, "expected outside-zone query refused, got %s", miekgdns.RcodeToString[refused.Rcode])
 }
 
 func TestServiceReconcilesDynamicHostedZonesAndPreservesStaticZones(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Equal(t, r.URL.Query().Get("zone"), "dynamic.example", "unexpected dynamic zone bundle request")
-		_ = json.NewEncoder(w).Encode(model.EdgeDNSBundle{
-			Version:     "dnsgen_dynamic",
-			GeneratedAt: time.Now().UTC(),
-			DNSNodeID:   r.URL.Query().Get("dns_node_id"),
-			Zone:        "dynamic.example",
-			Records:     []model.EdgeDNSRecord{{Name: "www.dynamic.example", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.42"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindHosted, Status: model.EdgeRouteStatusActive}},
-		})
+		_ = json.NewEncoder(w).Encode(model.EdgeDNSBundle{Version: "dnsgen_dynamic", GeneratedAt: time.Now().UTC(), DNSNodeID: r.URL.Query().Get("dns_node_id"), Zone: "dynamic.example", Records: []model.EdgeDNSRecord{{Name: "www.dynamic.example", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.42"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindHosted, Status: model.EdgeRouteStatusActive}}})
 	}))
 	defer server.Close()
-	service := NewService(config.DNSConfig{
-		APIURL:       server.URL,
-		EdgeToken:    "edge-secret",
-		DNSNodeID:    "dns-node-1",
-		Zone:         "fugue.pro",
-		ExtraZones:   []string{"static.example"},
-		AnswerIPs:    []string{"203.0.113.10"},
-		TTL:          60,
-		Nameservers:  []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"},
-		CachePath:    filepath.Join(t.TempDir(), "dns-cache.json"),
-		ListenAddr:   "127.0.0.1:0",
-		UDPAddr:      "127.0.0.1:0",
-		SyncInterval: time.Hour,
-		HTTPTimeout:  time.Second,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.DNSConfig{APIURL: server.URL, EdgeToken: "edge-secret", DNSNodeID: "dns-node-1", Zone: "fugue.pro", ExtraZones: []string{"static.example"}, AnswerIPs: []string{"203.0.113.10"}, TTL: 60, Nameservers: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"}, CachePath: filepath.Join(t.TempDir(), "dns-cache.json"), ListenAddr: "127.0.0.1:0", UDPAddr: "127.0.0.1:0", SyncInterval: time.Hour, HTTPTimeout: time.Second}, log.New(ioDiscard{}, "", 0))
 	staticChild := service.zoneServices["static.example"]
 	testkit.Require(t, staticChild != nil, "expected configured static zone service")
-	staticChild.setBundle(model.EdgeDNSBundle{
-		Version: "dnsgen_static",
-		Zone:    "static.example",
-		Records: []model.EdgeDNSRecord{{Name: "www.static.example", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.43"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindHosted, Status: model.EdgeRouteStatusActive}},
-	}, `"dnsgen_static"`, false, "")
+	staticChild.setBundle(model.EdgeDNSBundle{Version: "dnsgen_static", Zone: "static.example", Records: []model.EdgeDNSRecord{{Name: "www.static.example", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.43"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindHosted, Status: model.EdgeRouteStatusActive}}}, `"dnsgen_static"`, false, "")
 	service.setBundle(model.EdgeDNSBundle{Version: "dnsgen_root_with_dynamic", Zone: "fugue.pro", HostedZones: []string{"dynamic.example"}}, `"dnsgen_root_with_dynamic"`, false, "")
 	service.reconcileHostedZoneServices(context.Background(), false)
 	dynamicChild := service.zoneServices["dynamic.example"]
 	testkit.Require(t, dynamicChild != nil, "expected hosted zone inventory to create a dynamic zone service")
 	testkit.Requiref(t, dynamicChild.Config.DNSNodeID == "dns-node-1--zone-dynamic-example", "unexpected dynamic zone node identity %q", dynamicChild.Config.DNSNodeID)
 	dynamicAnswer := dnsQuery(t, service, "www.dynamic.example.", miekgdns.TypeA)
-	if dynamicAnswer.Rcode != miekgdns.RcodeSuccess || len(dynamicAnswer.Answer) != 1 {
-		t.Fatalf("expected dynamic zone answer, got rcode=%s answer=%+v", miekgdns.RcodeToString[dynamicAnswer.Rcode], dynamicAnswer.Answer)
-	}
+	testkit.Requiref(t, !(dynamicAnswer.Rcode != miekgdns.RcodeSuccess || len(dynamicAnswer.Answer) != 1), "expected dynamic zone answer, got rcode=%s answer=%+v", miekgdns.RcodeToString[dynamicAnswer.Rcode], dynamicAnswer.Answer)
 	service.setBundle(model.EdgeDNSBundle{Version: "dnsgen_root_without_dynamic", Zone: "fugue.pro"}, `"dnsgen_root_without_dynamic"`, false, "")
 	service.reconcileHostedZoneServices(context.Background(), false)
 	if selected := service.serviceForQuestionName("www.dynamic.example"); selected != nil {
 		t.Fatalf("expected removed hosted zone not to remain authoritative, got zone %q", selected.Config.Zone)
 	}
 	staticAnswer := dnsQuery(t, service, "www.static.example.", miekgdns.TypeA)
-	if staticAnswer.Rcode != miekgdns.RcodeSuccess || len(staticAnswer.Answer) != 1 {
-		t.Fatalf("expected configured static zone to remain loaded, got rcode=%s answer=%+v", miekgdns.RcodeToString[staticAnswer.Rcode], staticAnswer.Answer)
-	}
+	testkit.Requiref(t, !(staticAnswer.Rcode != miekgdns.RcodeSuccess || len(staticAnswer.Answer) != 1), "expected configured static zone to remain loaded, got rcode=%s answer=%+v", miekgdns.RcodeToString[staticAnswer.Rcode], staticAnswer.Answer)
 }
 
 func TestServiceSuppressesUnhealthyEdgeAnswerWhenProbeEnabled(t *testing.T) {
@@ -161,66 +92,29 @@ func TestServiceSuppressesUnhealthyEdgeAnswerWhenProbeEnabled(t *testing.T) {
 	service.edgeProbe = func(ctx context.Context, hostname, ip string) bool {
 		return hostname == "app.dns.fugue.pro" && ip == "203.0.113.11"
 	}
-	setPhysicalBundleForTest(t, service, model.EdgeDNSBundle{
-		Version: "dnsgen_probe",
-		Zone:    "dns.fugue.pro",
-		Records: []model.EdgeDNSRecord{
-			{
-				Name:       "app.dns.fugue.pro",
-				Type:       model.EdgeDNSRecordTypeA,
-				Values:     []string{"203.0.113.10", "203.0.113.11"},
-				TTL:        60,
-				RecordKind: model.EdgeDNSRecordKindPlatform,
-				Status:     model.EdgeRouteStatusActive,
-				Candidates: []model.EdgeDNSAnswerCandidate{{IP: "203.0.113.10", Healthy: true, RouteReady: true, TLSReady: true}, {IP: "203.0.113.11", Healthy: true, RouteReady: true, TLSReady: true}},
-			},
-		},
-	}, `"dnsgen_probe"`, false, "")
+	setPhysicalBundleForTest(t, service, model.EdgeDNSBundle{Version: "dnsgen_probe", Zone: "dns.fugue.pro", Records: []model.EdgeDNSRecord{{Name: "app.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10", "203.0.113.11"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindPlatform, Status: model.EdgeRouteStatusActive, Candidates: []model.EdgeDNSAnswerCandidate{{IP: "203.0.113.10", Healthy: true, RouteReady: true, TLSReady: true}, {IP: "203.0.113.11", Healthy: true, RouteReady: true, TLSReady: true}}}}}, `"dnsgen_probe"`, false, "")
 	service.refreshEdgeHealth(context.Background())
 	answer := dnsQuery(t, service, "app.dns.fugue.pro.", miekgdns.TypeA)
-	if answer.Rcode != miekgdns.RcodeSuccess {
-		t.Fatalf("expected success, got %s", miekgdns.RcodeToString[answer.Rcode])
-	}
+	testkit.Requiref(t, answer.Rcode == miekgdns.RcodeSuccess, "expected success, got %s", miekgdns.RcodeToString[answer.Rcode])
 	testkit.Requiref(t, len(answer.Answer) == 1, "expected only one healthy A answer, got %+v", answer.Answer)
 	a, ok := answer.Answer[0].(*miekgdns.A)
-	if !ok || a.A.String() != "203.0.113.11" {
-		t.Fatalf("expected healthy fallback edge answer, got %+v", answer.Answer[0])
-	}
+	testkit.Requiref(t, !(!ok || a.A.String() != "203.0.113.11"), "expected healthy fallback edge answer, got %+v", answer.Answer[0])
 }
 
 func TestServiceFailsClosedBeforeHostProbeEvidence(t *testing.T) {
 	t.Parallel()
 	service := NewService(config.DNSConfig{Zone: "dns.fugue.pro", TTL: 60, Nameservers: []string{"ns1.dns.fugue.pro"}, EdgeHealthProbeEnabled: true}, log.New(ioDiscard{}, "", 0))
-	service.setBundle(model.EdgeDNSBundle{
-		Version: "dnsgen_unknown_probe",
-		Zone:    "dns.fugue.pro",
-		Records: []model.EdgeDNSRecord{{
-			Name:       "app.dns.fugue.pro",
-			Type:       model.EdgeDNSRecordTypeA,
-			TTL:        60,
-			RecordKind: model.EdgeDNSRecordKindPlatform,
-			Status:     model.EdgeRouteStatusActive,
-			Candidates: []model.EdgeDNSAnswerCandidate{{IP: "203.0.113.10", Healthy: true, RouteReady: true, TLSReady: true}},
-		}},
-	}, `"dnsgen_unknown_probe"`, false, "")
+	service.setBundle(model.EdgeDNSBundle{Version: "dnsgen_unknown_probe", Zone: "dns.fugue.pro", Records: []model.EdgeDNSRecord{{Name: "app.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, TTL: 60, RecordKind: model.EdgeDNSRecordKindPlatform, Status: model.EdgeRouteStatusActive, Candidates: []model.EdgeDNSAnswerCandidate{{IP: "203.0.113.10", Healthy: true, RouteReady: true, TLSReady: true}}}}}, `"dnsgen_unknown_probe"`, false, "")
 	answer := dnsQuery(t, service, "app.dns.fugue.pro.", miekgdns.TypeA)
-	if answer.Rcode != miekgdns.RcodeSuccess || len(answer.Answer) != 0 {
-		t.Fatalf("expected unknown host probe evidence to fail closed, got rcode=%s answers=%+v", miekgdns.RcodeToString[answer.Rcode], answer.Answer)
-	}
+	testkit.Requiref(t, !(answer.Rcode != miekgdns.RcodeSuccess || len(answer.Answer) != 0), "expected unknown host probe evidence to fail closed, got rcode=%s answers=%+v", miekgdns.RcodeToString[answer.Rcode], answer.Answer)
 }
 
 func TestServiceKeepsStaticProbeRecordOutsideBusinessHealthFilter(t *testing.T) {
 	t.Parallel()
 	service := NewService(config.DNSConfig{Zone: "dns.fugue.pro", TTL: 60, Nameservers: []string{"ns1.dns.fugue.pro"}, EdgeHealthProbeEnabled: true}, log.New(ioDiscard{}, "", 0))
-	service.setBundle(model.EdgeDNSBundle{
-		Version: "dnsgen_static_probe",
-		Zone:    "dns.fugue.pro",
-		Records: []model.EdgeDNSRecord{{Name: "probe.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}},
-	}, `"dnsgen_static_probe"`, false, "")
+	service.setBundle(model.EdgeDNSBundle{Version: "dnsgen_static_probe", Zone: "dns.fugue.pro", Records: []model.EdgeDNSRecord{{Name: "probe.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}}}, `"dnsgen_static_probe"`, false, "")
 	answer := dnsQuery(t, service, "probe.dns.fugue.pro.", miekgdns.TypeA)
-	if answer.Rcode != miekgdns.RcodeSuccess || len(answer.Answer) != 1 {
-		t.Fatalf("expected static bootstrap probe record to remain available, got rcode=%s answers=%+v", miekgdns.RcodeToString[answer.Rcode], answer.Answer)
-	}
+	testkit.Requiref(t, !(answer.Rcode != miekgdns.RcodeSuccess || len(answer.Answer) != 1), "expected static bootstrap probe record to remain available, got rcode=%s answers=%+v", miekgdns.RcodeToString[answer.Rcode], answer.Answer)
 }
 
 func TestEdgeHealthEvidenceIsFreshAndHostSpecific(t *testing.T) {
@@ -241,14 +135,7 @@ func TestEdgeHealthEvidenceIsFreshAndHostSpecific(t *testing.T) {
 func TestEdgeHealthProbeTargetsIncludeScopedCandidatesAndNormalizeWildcards(t *testing.T) {
 	t.Parallel()
 	service := NewService(config.DNSConfig{}, log.New(ioDiscard{}, "", 0))
-	service.setBundle(model.EdgeDNSBundle{
-		Version: "dnsgen_probe_targets",
-		Zone:    "dns.fugue.pro",
-		Records: []model.EdgeDNSRecord{
-			{Name: "app.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Candidates: []model.EdgeDNSAnswerCandidate{{IP: "203.0.113.10"}}},
-			{Name: "*.apps.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, ScopedCandidates: []model.EdgeDNSScopedAnswerCandidates{{ScopeKey: "country:us", Candidates: []model.EdgeDNSAnswerCandidate{{IP: "203.0.113.11"}}}}},
-		},
-	}, `"dnsgen_probe_targets"`, false, "")
+	service.setBundle(model.EdgeDNSBundle{Version: "dnsgen_probe_targets", Zone: "dns.fugue.pro", Records: []model.EdgeDNSRecord{{Name: "app.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Candidates: []model.EdgeDNSAnswerCandidate{{IP: "203.0.113.10"}}}, {Name: "*.apps.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, ScopedCandidates: []model.EdgeDNSScopedAnswerCandidates{{ScopeKey: "country:us", Candidates: []model.EdgeDNSAnswerCandidate{{IP: "203.0.113.11"}}}}}}}, `"dnsgen_probe_targets"`, false, "")
 	targets := service.edgeHealthProbeTargets()
 	want := []edgeHealthProbeTarget{{Hostname: "app.dns.fugue.pro", IP: "203.0.113.10"}, {Hostname: "probe.apps.dns.fugue.pro", IP: "203.0.113.11"}}
 	testkit.Requiref(t, len(targets) == len(want), "expected %d unique Host and IP targets, got %+v", len(want), targets)
@@ -284,14 +171,7 @@ func TestProbeEdgeTargetRejectsRootHTTPPath(t *testing.T) {
 
 func TestServiceFallsBackToNextLiveHealthyCandidateBeforeLimiting(t *testing.T) {
 	t.Parallel()
-	service := NewService(config.DNSConfig{
-		Zone:                   "dns.fugue.pro",
-		TTL:                    60,
-		Nameservers:            []string{"ns1.dns.fugue.pro"},
-		EdgeGroupID:            "edge-group-country-us",
-		EdgeHealthProbeEnabled: true,
-		EdgeHealthProbeTimeout: 10 * time.Millisecond,
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.DNSConfig{Zone: "dns.fugue.pro", TTL: 60, Nameservers: []string{"ns1.dns.fugue.pro"}, EdgeGroupID: "edge-group-country-us", EdgeHealthProbeEnabled: true, EdgeHealthProbeTimeout: 10 * time.Millisecond}, log.New(ioDiscard{}, "", 0))
 	service.edgeProbe = func(ctx context.Context, hostname, ip string) bool {
 		return hostname == "app.dns.fugue.pro" && ip == "51.38.126.103"
 	}
@@ -307,18 +187,13 @@ func TestServiceFallsBackToNextLiveHealthyCandidateBeforeLimiting(t *testing.T) 
 				RecordKind:   model.EdgeDNSRecordKindPlatform,
 				Status:       model.EdgeRouteStatusActive,
 				AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindGeo, ECSEnabled: true, HealthRequired: true, RouteReadyRequired: true},
-				Candidates: []model.EdgeDNSAnswerCandidate{
-					{IP: "15.204.94.71", EdgeGroupID: "edge-group-country-us", Country: "us", Priority: 0, Weight: 100, Healthy: true, RouteReady: true, TLSReady: true},
-					{IP: "51.38.126.103", EdgeGroupID: "edge-group-country-de", Country: "de", Priority: 50, Weight: 100, Healthy: true, RouteReady: true, TLSReady: true},
-				},
+				Candidates:   []model.EdgeDNSAnswerCandidate{{IP: "15.204.94.71", EdgeGroupID: "edge-group-country-us", Country: "us", Priority: 0, Weight: 100, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "51.38.126.103", EdgeGroupID: "edge-group-country-de", Country: "de", Priority: 50, Weight: 100, Healthy: true, RouteReady: true, TLSReady: true}},
 			},
 		},
 	}, `"dnsgen_live_fallback"`, false, "")
 	service.refreshEdgeHealth(context.Background())
 	answer := dnsQuery(t, service, "app.dns.fugue.pro.", miekgdns.TypeA)
-	if answer.Rcode != miekgdns.RcodeSuccess {
-		t.Fatalf("expected success, got %s", miekgdns.RcodeToString[answer.Rcode])
-	}
+	testkit.Requiref(t, answer.Rcode == miekgdns.RcodeSuccess, "expected success, got %s", miekgdns.RcodeToString[answer.Rcode])
 	testkit.Requiref(t, len(answer.Answer) == 1, "expected one live fallback answer, got %+v", answer.Answer)
 	a, ok := answer.Answer[0].(*miekgdns.A)
 	testkit.Requiref(t, !(!ok || a.A.String() != "51.38.126.103"), "expected live healthy fallback edge answer, got %+v", answer.Answer)
@@ -326,15 +201,7 @@ func TestServiceFallsBackToNextLiveHealthyCandidateBeforeLimiting(t *testing.T) 
 
 func TestHistoricalSelectedEdgeGroupOnlyYieldsToExplicitCrossGroupExploration(t *testing.T) {
 	t.Parallel()
-	record := model.EdgeDNSRecord{
-		Name:         "api.dns.fugue.pro",
-		Type:         model.EdgeDNSRecordTypeA,
-		AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindLatencyAware, HealthRequired: true, RouteReadyRequired: true, SelectedEdgeGroupID: "edge-group-country-us"},
-		Candidates: []model.EdgeDNSAnswerCandidate{
-			{IP: "51.38.126.103", EdgeGroupID: "edge-group-country-de", Weight: 200, Score: 100, Healthy: true, RouteReady: true, TLSReady: true},
-			{IP: "15.204.94.71", EdgeGroupID: "edge-group-country-us", Weight: 20, Score: 900, Healthy: true, RouteReady: true, TLSReady: true},
-		},
-	}
+	record := model.EdgeDNSRecord{Name: "api.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindLatencyAware, HealthRequired: true, RouteReadyRequired: true, SelectedEdgeGroupID: "edge-group-country-us"}, Candidates: []model.EdgeDNSAnswerCandidate{{IP: "51.38.126.103", EdgeGroupID: "edge-group-country-de", Weight: 200, Score: 100, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "15.204.94.71", EdgeGroupID: "edge-group-country-us", Weight: 20, Score: 900, Healthy: true, RouteReady: true, TLSReady: true}}}
 	for bucket := int64(0); bucket < 100; bucket++ {
 		ordered, decision := replayLegacyDNSCandidateOrder(record, dnsGeoHint{}, time.Unix(bucket*int64((10*time.Minute).Seconds()), 0).UTC(), false)
 		testkit.Requiref(t, !(len(ordered) == 0 || ordered[0].EdgeGroupID != "edge-group-country-us" || decision.ExplorationKind != ""), "selection must be stable when exploration is disabled, got decision=%+v candidates=%+v", decision, ordered)
@@ -358,11 +225,7 @@ func TestHistoricalSelectionAuditAttributesOnlyTheExactExplorationCandidate(t *t
 		Name:         "api.dns.fugue.pro",
 		Type:         model.EdgeDNSRecordTypeA,
 		AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindLatencyAware, HealthRequired: true, RouteReadyRequired: true, SelectedEdgeGroupID: "edge-group-country-us", ExplorationPercent: 50},
-		Candidates: []model.EdgeDNSAnswerCandidate{
-			{IP: "15.204.94.71", EdgeID: "edge-us", EdgeGroupID: "edge-group-country-us", Weight: 200, Score: 100, Healthy: true, RouteReady: true, TLSReady: true},
-			{IP: "51.38.126.103", EdgeID: "edge-de", EdgeGroupID: "edge-group-country-de", Weight: 100, Score: 500, Healthy: true, RouteReady: true, TLSReady: true},
-			{IP: "5.102.124.125", EdgeID: "edge-hk", EdgeGroupID: "edge-group-country-hk", Weight: 20, Score: 900, Healthy: true, RouteReady: true, TLSReady: true},
-		},
+		Candidates:   []model.EdgeDNSAnswerCandidate{{IP: "15.204.94.71", EdgeID: "edge-us", EdgeGroupID: "edge-group-country-us", Weight: 200, Score: 100, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "51.38.126.103", EdgeID: "edge-de", EdgeGroupID: "edge-group-country-de", Weight: 100, Score: 500, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "5.102.124.125", EdgeID: "edge-hk", EdgeGroupID: "edge-group-country-hk", Weight: 20, Score: 900, Healthy: true, RouteReady: true, TLSReady: true}},
 	}
 	var exploredAt time.Time
 	for bucket := int64(0); bucket < 2000; bucket++ {
@@ -390,11 +253,7 @@ func TestHistoricalSelectionAuditAttributesExactSameGroupExplorationCandidate(t 
 		Name:         "api.dns.fugue.pro",
 		Type:         model.EdgeDNSRecordTypeA,
 		AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindLatencyAware, HealthRequired: true, RouteReadyRequired: true, SelectedEdgeGroupID: "edge-group-country-us", ExplorationPercent: 50},
-		Candidates: []model.EdgeDNSAnswerCandidate{
-			{IP: "15.204.94.71", EdgeID: "edge-us-primary", EdgeGroupID: "edge-group-country-us", Weight: 200, Score: 100, Healthy: true, RouteReady: true, TLSReady: true},
-			{IP: "95.169.10.156", EdgeID: "edge-us-sibling", EdgeGroupID: "edge-group-country-us", Weight: 100, Score: 300, Healthy: true, RouteReady: true, TLSReady: true},
-			{IP: "51.38.126.103", EdgeID: "edge-de", EdgeGroupID: "edge-group-country-de", Weight: 20, Score: 900, Healthy: true, RouteReady: true, TLSReady: true},
-		},
+		Candidates:   []model.EdgeDNSAnswerCandidate{{IP: "15.204.94.71", EdgeID: "edge-us-primary", EdgeGroupID: "edge-group-country-us", Weight: 200, Score: 100, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "95.169.10.156", EdgeID: "edge-us-sibling", EdgeGroupID: "edge-group-country-us", Weight: 100, Score: 300, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "51.38.126.103", EdgeID: "edge-de", EdgeGroupID: "edge-group-country-de", Weight: 20, Score: 900, Healthy: true, RouteReady: true, TLSReady: true}},
 	}
 	var exploredAt time.Time
 	for bucket := int64(0); bucket < 2000; bucket++ {
@@ -422,11 +281,7 @@ func TestHistoricalEdgeDNSExplorationPromotesHealthyAlternativeDeterministically
 		Name:         "app.dns.fugue.pro",
 		Type:         model.EdgeDNSRecordTypeA,
 		AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindLatencyAware, HealthRequired: true, RouteReadyRequired: true, ExplorationPercent: 5},
-		Candidates: []model.EdgeDNSAnswerCandidate{
-			{IP: "51.38.126.103", EdgeGroupID: "edge-group-country-de", Country: "de", Priority: 50, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true},
-			{IP: "15.204.94.71", EdgeGroupID: "edge-group-country-us", Country: "us", Priority: 50, Weight: 20, Healthy: true, RouteReady: true, TLSReady: true},
-			{IP: "5.102.124.125", EdgeGroupID: "edge-group-country-hk", Country: "hk", Priority: 50, Weight: 240, Healthy: false, RouteReady: true, TLSReady: true},
-		},
+		Candidates:   []model.EdgeDNSAnswerCandidate{{IP: "51.38.126.103", EdgeGroupID: "edge-group-country-de", Country: "de", Priority: 50, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "15.204.94.71", EdgeGroupID: "edge-group-country-us", Country: "us", Priority: 50, Weight: 20, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "5.102.124.125", EdgeGroupID: "edge-group-country-hk", Country: "hk", Priority: 50, Weight: 240, Healthy: false, RouteReady: true, TLSReady: true}},
 	}
 	hint := dnsGeoHint{Country: "us", IP: "198.51.100.25", Source: "ecs"}
 	foundExploration := false
@@ -448,11 +303,7 @@ func TestHistoricalEdgeDNSExplorationPromotesSameGroupNodeBeforeCrossGroup(t *te
 		Name:         "app.dns.fugue.pro",
 		Type:         model.EdgeDNSRecordTypeA,
 		AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindWeighted, HealthRequired: true, RouteReadyRequired: true, ExplorationPercent: 5},
-		Candidates: []model.EdgeDNSAnswerCandidate{
-			{IP: "15.204.94.71", EdgeGroupID: "edge-group-country-us", Country: "us", Priority: 50, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true},
-			{IP: "95.169.10.156", EdgeGroupID: "edge-group-country-us", Country: "us", Priority: 50, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true},
-			{IP: "51.38.126.103", EdgeGroupID: "edge-group-country-de", Country: "de", Priority: 50, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true},
-		},
+		Candidates:   []model.EdgeDNSAnswerCandidate{{IP: "15.204.94.71", EdgeGroupID: "edge-group-country-us", Country: "us", Priority: 50, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "95.169.10.156", EdgeGroupID: "edge-group-country-us", Country: "us", Priority: 50, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "51.38.126.103", EdgeGroupID: "edge-group-country-de", Country: "de", Priority: 50, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true}},
 	}
 	hint := dnsGeoHint{Country: "us", IP: "198.51.100.25", Source: "ecs"}
 	foundNodeExploration := false
@@ -494,12 +345,7 @@ func TestPhysicalCandidateEligibilityRequiresTLSReady(t *testing.T) {
 
 func TestEdgeDNSLiveTLSProbeSupersedesNodeTLSReadiness(t *testing.T) {
 	t.Parallel()
-	record := model.EdgeDNSRecord{
-		Name:         "app.dns.fugue.pro",
-		Type:         model.EdgeDNSRecordTypeA,
-		AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindWeighted, HealthRequired: true, RouteReadyRequired: true},
-		Candidates:   []model.EdgeDNSAnswerCandidate{{IP: "15.204.94.71", EdgeID: "edge-us", EdgeGroupID: "edge-group-country-us", Healthy: true, RouteReady: true, TLSReady: false}},
-	}
+	record := model.EdgeDNSRecord{Name: "app.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindWeighted, HealthRequired: true, RouteReadyRequired: true}, Candidates: []model.EdgeDNSAnswerCandidate{{IP: "15.204.94.71", EdgeID: "edge-us", EdgeGroupID: "edge-group-country-us", Healthy: true, RouteReady: true, TLSReady: false}}}
 	record = physicalRecordForTest(record)
 	now := time.Date(2026, 8, 26, 0, 0, 0, 0, time.UTC)
 	withoutProbe, _, _ := edgeDNSAnswerCandidateDecision(record, dnsGeoHint{}, now, nil, nil)
@@ -518,15 +364,7 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 	t.Parallel()
 	var logs bytes.Buffer
 	walPath := filepath.Join(t.TempDir(), "dns-autonomy.wal")
-	service := NewService(config.DNSConfig{
-		DNSNodeID:              "dns-us-1",
-		EdgeGroupID:            "edge-group-country-us",
-		Zone:                   "dns.fugue.pro",
-		TTL:                    60,
-		Nameservers:            []string{"ns1.dns.fugue.pro"},
-		EdgeHealthProbeEnabled: true,
-		AutonomyWALPath:        walPath,
-	}, log.New(&logs, "", 0))
+	service := NewService(config.DNSConfig{DNSNodeID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "dns.fugue.pro", TTL: 60, Nameservers: []string{"ns1.dns.fugue.pro"}, EdgeHealthProbeEnabled: true, AutonomyWALPath: walPath}, log.New(&logs, "", 0))
 	setPhysicalBundleForTest(t, service, model.EdgeDNSBundle{
 		Version:     "dnsgen_live",
 		Generation:  "dnsgen_live",
@@ -541,10 +379,7 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 				Status:       model.EdgeRouteStatusActive,
 				RecordKind:   model.EdgeDNSRecordKindPlatform,
 				AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindWeighted, HealthRequired: true, RouteReadyRequired: true, SelectedEdgeGroupID: "edge-group-country-us"},
-				Candidates: []model.EdgeDNSAnswerCandidate{
-					{IP: "15.204.94.71", EdgeID: "edge-us", EdgeGroupID: "edge-group-country-us", Priority: 0, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true},
-					{IP: "51.38.126.103", EdgeID: "edge-de", EdgeGroupID: "edge-group-country-de", Priority: 50, Weight: 20, Healthy: true, RouteReady: true, TLSReady: true},
-				},
+				Candidates:   []model.EdgeDNSAnswerCandidate{{IP: "15.204.94.71", EdgeID: "edge-us", EdgeGroupID: "edge-group-country-us", Priority: 0, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "51.38.126.103", EdgeID: "edge-de", EdgeGroupID: "edge-group-country-de", Priority: 50, Weight: 20, Healthy: true, RouteReady: true, TLSReady: true}},
 			},
 		},
 	}, `"dnsgen_live"`, false, "")
@@ -553,21 +388,12 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 	service.edgeHealth[edgeHealthKey("app.dns.fugue.pro", "51.38.126.103")] = edgeHealthObservation{Healthy: true, CheckedAt: time.Now().UTC()}
 	service.edgeHealthMu.Unlock()
 	answer := dnsQuery(t, service, "app.dns.fugue.pro.", miekgdns.TypeA)
-	if answer.Rcode != miekgdns.RcodeSuccess {
-		t.Fatalf("expected success, got %s", miekgdns.RcodeToString[answer.Rcode])
-	}
+	testkit.Requiref(t, answer.Rcode == miekgdns.RcodeSuccess, "expected success, got %s", miekgdns.RcodeToString[answer.Rcode])
 	testkit.Requiref(t, len(answer.Answer) == 1, "expected one filtered fallback answer, got %+v", answer.Answer)
 	first, ok := answer.Answer[0].(*miekgdns.A)
 	testkit.Requiref(t, !(!ok || first.A.String() != "51.38.126.103"), "expected unhealthy primary filtered and fallback edge answered, got %+v", answer.Answer)
 	logText := logs.String()
-	for _, want := range []string{
-		`"event_type":"dns_answer_audit"`,
-		`"answered_edge_ids":["edge-de"]`,
-		`"filtered_edge_ids":["edge-us"]`,
-		`"filter_reasons":{"edge-us":"local_edge_probe_unhealthy"}`,
-		`"selection_result":"physical_order_readiness_failover"`,
-		`"lkg_generation":"dnsgen_live"`,
-	} {
+	for _, want := range []string{`"event_type":"dns_answer_audit"`, `"answered_edge_ids":["edge-de"]`, `"filtered_edge_ids":["edge-us"]`, `"filter_reasons":{"edge-us":"local_edge_probe_unhealthy"}`, `"selection_result":"physical_order_readiness_failover"`, `"lkg_generation":"dnsgen_live"`} {
 		testkit.Requiref(t, strings.Contains(logText, want), "expected audit log to contain %s, got %s", want, logText)
 	}
 	records := testkit.Must(localwal.ReadAll(walPath))(t)
@@ -575,22 +401,8 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 	record := records[0]
 	testkit.Requiref(t, !(record.Component != "dns-server" || record.Action != "temporary_filter" || record.SafetyClass != "L1_temporary_filter"), "unexpected WAL record identity: %+v", record)
 	testkit.Requiref(t, !(record.Generation != "dnsgen_live" || record.Subject != "edge-us"), "unexpected WAL generation/subject: %+v", record)
-	if record.ExpiresAt == nil || record.ExpiresAt.Before(time.Now().UTC()) {
-		t.Fatalf("expected future WAL expiry, got %+v", record.ExpiresAt)
-	}
-	for key, want := range map[string]string{
-		"query_name":    "app.dns.fugue.pro",
-		"candidate_ip":  "15.204.94.71",
-		"edge_id":       "edge-us",
-		"reason":        "local_edge_probe_unhealthy",
-		"source":        "dns_answer_time_filter",
-		"ttl_seconds":   "15",
-		"record_type":   model.EdgeDNSRecordTypeA,
-		"record_kind":   model.EdgeDNSRecordKindPlatform,
-		"record_name":   "app.dns.fugue.pro",
-		"policy_kind":   model.DNSAnswerPolicyKindPhysicalOrder,
-		"edge_group_id": "edge-group-country-us",
-	} {
+	testkit.Requiref(t, !(record.ExpiresAt == nil || record.ExpiresAt.Before(time.Now().UTC())), "expected future WAL expiry, got %+v", record.ExpiresAt)
+	for key, want := range map[string]string{"query_name": "app.dns.fugue.pro", "candidate_ip": "15.204.94.71", "edge_id": "edge-us", "reason": "local_edge_probe_unhealthy", "source": "dns_answer_time_filter", "ttl_seconds": "15", "record_type": model.EdgeDNSRecordTypeA, "record_kind": model.EdgeDNSRecordKindPlatform, "record_name": "app.dns.fugue.pro", "policy_kind": model.DNSAnswerPolicyKindPhysicalOrder, "edge_group_id": "edge-group-country-us"} {
 		if got := record.Evidence[key]; got != want {
 			t.Fatalf("expected WAL evidence %s=%q, got %q in %+v", key, want, got, record.Evidence)
 		}
@@ -619,24 +431,13 @@ func TestServiceFiltersPeerHealthTemporaryFilteredCandidatesAtAnswerTime(t *test
 				Status:       model.EdgeRouteStatusActive,
 				RecordKind:   model.EdgeDNSRecordKindPlatform,
 				AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindWeighted, HealthRequired: true, RouteReadyRequired: true},
-				Candidates: []model.EdgeDNSAnswerCandidate{
-					{IP: "15.204.94.71", EdgeID: "edge-us", EdgeGroupID: "edge-group-country-us", Priority: 0, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true},
-					{IP: "51.38.126.103", EdgeID: "edge-de", EdgeGroupID: "edge-group-country-de", Priority: 50, Weight: 20, Healthy: true, RouteReady: true, TLSReady: true},
-				},
+				Candidates:   []model.EdgeDNSAnswerCandidate{{IP: "15.204.94.71", EdgeID: "edge-us", EdgeGroupID: "edge-group-country-us", Priority: 0, Weight: 200, Healthy: true, RouteReady: true, TLSReady: true}, {IP: "51.38.126.103", EdgeID: "edge-de", EdgeGroupID: "edge-group-country-de", Priority: 50, Weight: 20, Healthy: true, RouteReady: true, TLSReady: true}},
 			},
 		},
 	}, `"dnsgen_peer"`, false, "")
-	service.SetPeerHealthDecisions([]model.PeerHealthDecision{{
-		SubjectEdgeID: "edge-us",
-		Decision:      model.PeerHealthDecisionTemporaryFilter,
-		Reason:        "multi_failure_domain_peer_failure",
-		ExpiresAt:     time.Now().UTC().Add(time.Minute),
-		SignalCount:   2,
-	}})
+	service.SetPeerHealthDecisions([]model.PeerHealthDecision{{SubjectEdgeID: "edge-us", Decision: model.PeerHealthDecisionTemporaryFilter, Reason: "multi_failure_domain_peer_failure", ExpiresAt: time.Now().UTC().Add(time.Minute), SignalCount: 2}})
 	answer := dnsQuery(t, service, "app.dns.fugue.pro.", miekgdns.TypeA)
-	if answer.Rcode != miekgdns.RcodeSuccess || len(answer.Answer) != 1 {
-		t.Fatalf("expected one peer-filtered answer, got rcode=%s answer=%+v", miekgdns.RcodeToString[answer.Rcode], answer.Answer)
-	}
+	testkit.Requiref(t, !(answer.Rcode != miekgdns.RcodeSuccess || len(answer.Answer) != 1), "expected one peer-filtered answer, got rcode=%s answer=%+v", miekgdns.RcodeToString[answer.Rcode], answer.Answer)
 	first, ok := answer.Answer[0].(*miekgdns.A)
 	testkit.Requiref(t, !(!ok || first.A.String() != "51.38.126.103"), "expected peer-filtered fallback edge, got %+v", answer.Answer)
 	logText := logs.String()
@@ -733,29 +534,10 @@ func TestServiceSyncWritesCacheLoadsCacheAndUsesNotModified(t *testing.T) {
 			return
 		}
 		w.Header().Set("ETag", `"dnsgen_test"`)
-		_ = json.NewEncoder(w).Encode(model.EdgeDNSBundle{
-			Version:     "dnsgen_test",
-			GeneratedAt: time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC),
-			DNSNodeID:   query.Get("dns_node_id"),
-			Zone:        query.Get("zone"),
-			Records:     []model.EdgeDNSRecord{{Name: "d-test.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}},
-		})
+		_ = json.NewEncoder(w).Encode(model.EdgeDNSBundle{Version: "dnsgen_test", GeneratedAt: time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC), DNSNodeID: query.Get("dns_node_id"), Zone: query.Get("zone"), Records: []model.EdgeDNSRecord{{Name: "d-test.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}}})
 	}))
 	defer server.Close()
-	cfg := config.DNSConfig{
-		APIURL:          server.URL,
-		EdgeToken:       "edge-secret",
-		DNSNodeID:       "dns-node-1",
-		Zone:            "dns.fugue.pro",
-		AnswerIPs:       []string{"203.0.113.10"},
-		RouteAAnswerIPs: []string{"136.112.185.40"},
-		CachePath:       cachePath,
-		ListenAddr:      "127.0.0.1:0",
-		UDPAddr:         "127.0.0.1:0",
-		SyncInterval:    time.Hour,
-		HTTPTimeout:     time.Second,
-		TTL:             60,
-	}
+	cfg := config.DNSConfig{APIURL: server.URL, EdgeToken: "edge-secret", DNSNodeID: "dns-node-1", Zone: "dns.fugue.pro", AnswerIPs: []string{"203.0.113.10"}, RouteAAnswerIPs: []string{"136.112.185.40"}, CachePath: cachePath, ListenAddr: "127.0.0.1:0", UDPAddr: "127.0.0.1:0", SyncInterval: time.Hour, HTTPTimeout: time.Second, TTL: 60}
 	service := NewService(cfg, log.New(ioDiscard{}, "", 0))
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	if status := service.Status(); !status.Healthy || status.BundleVersion != "dnsgen_test" || status.RecordCount != 1 {
@@ -788,32 +570,10 @@ func TestServiceSyncUnavailableArtifactRetainsVerifiedLKG(t *testing.T) {
 			return
 		}
 		now := time.Now().UTC()
-		_ = json.NewEncoder(w).Encode(model.EdgeDNSBundle{
-			Version:     "dnsgen_verified_lkg",
-			Generation:  "dnsgen_verified_lkg",
-			GeneratedAt: now,
-			ValidUntil:  now.Add(time.Hour),
-			DNSNodeID:   "dns-node-1",
-			EdgeGroupID: "edge-group-country-us",
-			Zone:        "fugue.pro",
-			Records:     []model.EdgeDNSRecord{{Name: "app.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindPlatform, Status: model.EdgeRouteStatusActive}},
-		})
+		_ = json.NewEncoder(w).Encode(model.EdgeDNSBundle{Version: "dnsgen_verified_lkg", Generation: "dnsgen_verified_lkg", GeneratedAt: now, ValidUntil: now.Add(time.Hour), DNSNodeID: "dns-node-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", Records: []model.EdgeDNSRecord{{Name: "app.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindPlatform, Status: model.EdgeRouteStatusActive}}})
 	}))
 	defer server.Close()
-	service := NewService(config.DNSConfig{
-		APIURL:      server.URL,
-		EdgeToken:   "edge-secret",
-		DNSNodeID:   "dns-node-1",
-		EdgeGroupID: "edge-group-country-us",
-		Zone:        "fugue.pro",
-		AnswerIPs:   []string{"203.0.113.10"},
-		CachePath:   filepath.Join(t.TempDir(), "dns-cache.json"),
-		MaxStale:    time.Hour,
-		HTTPTimeout: time.Second,
-		TTL:         60,
-		ListenAddr:  "127.0.0.1:0",
-		UDPAddr:     "127.0.0.1:0",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.DNSConfig{APIURL: server.URL, EdgeToken: "edge-secret", DNSNodeID: "dns-node-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", AnswerIPs: []string{"203.0.113.10"}, CachePath: filepath.Join(t.TempDir(), "dns-cache.json"), MaxStale: time.Hour, HTTPTimeout: time.Second, TTL: 60, ListenAddr: "127.0.0.1:0", UDPAddr: "127.0.0.1:0"}, log.New(ioDiscard{}, "", 0))
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	testkit.Require(t, service.SyncOnce(context.Background()) != nil, "expected unavailable artifact sync to fail")
 	status := service.Status()
@@ -829,12 +589,7 @@ func TestLoadCacheRejectsLegacyRawDNSCacheFile(t *testing.T) {
 	t.Parallel()
 	cachePath := filepath.Join(t.TempDir(), "dns-cache.json")
 	service := NewService(config.DNSConfig{Zone: "dns.fugue.pro", CachePath: cachePath, MaxStale: time.Hour}, log.New(ioDiscard{}, "", 0))
-	legacy := cacheFile{
-		Version:  cacheFileVersion,
-		ETag:     `"dnsgen_legacy"`,
-		CachedAt: time.Now().UTC(),
-		Bundle:   model.EdgeDNSBundle{Version: "dnsgen_legacy", Zone: "dns.fugue.pro", Records: []model.EdgeDNSRecord{{Name: "legacy.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, Status: model.EdgeRouteStatusActive}}},
-	}
+	legacy := cacheFile{Version: cacheFileVersion, ETag: `"dnsgen_legacy"`, CachedAt: time.Now().UTC(), Bundle: model.EdgeDNSBundle{Version: "dnsgen_legacy", Zone: "dns.fugue.pro", Records: []model.EdgeDNSRecord{{Name: "legacy.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.20"}, Status: model.EdgeRouteStatusActive}}}}
 	body, err := json.MarshalIndent(legacy, "", "  ")
 	mustNoErr(t, err)
 	mustNoErr(t, os.WriteFile(cachePath, body, 0o600))
@@ -857,47 +612,14 @@ func TestHeartbeatOnceReportsDNSInventory(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "node": gotBody})
 	}))
 	defer server.Close()
-	service := NewService(config.DNSConfig{
-		APIURL:            server.URL,
-		EdgeToken:         "edge-secret",
-		DNSNodeID:         "dns-us-1",
-		EdgeGroupID:       "edge-group-country-us",
-		PublicIPv4:        "203.0.113.10",
-		MeshIP:            "100.64.0.10",
-		Zone:              "dns.fugue.pro",
-		AnswerIPs:         []string{"203.0.113.10"},
-		ListenAddr:        "127.0.0.1:7834",
-		UDPAddr:           ":53",
-		TCPAddr:           ":53",
-		HeartbeatInterval: time.Minute,
-		TTL:               60,
-	}, log.New(ioDiscard{}, "", 0))
-	service.setBundle(model.EdgeDNSBundle{
-		Version:     "dnsgen_heartbeat",
-		GeneratedAt: time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC),
-		DNSNodeID:   "dns-us-1",
-		EdgeGroupID: "edge-group-country-us",
-		Zone:        "dns.fugue.pro",
-		Records:     []model.EdgeDNSRecord{{Name: "d-test.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}},
-	}, `"dnsgen_heartbeat"`, false, "")
+	service := NewService(config.DNSConfig{APIURL: server.URL, EdgeToken: "edge-secret", DNSNodeID: "dns-us-1", EdgeGroupID: "edge-group-country-us", PublicIPv4: "203.0.113.10", MeshIP: "100.64.0.10", Zone: "dns.fugue.pro", AnswerIPs: []string{"203.0.113.10"}, ListenAddr: "127.0.0.1:7834", UDPAddr: ":53", TCPAddr: ":53", HeartbeatInterval: time.Minute, TTL: 60}, log.New(ioDiscard{}, "", 0))
+	service.setBundle(model.EdgeDNSBundle{Version: "dnsgen_heartbeat", GeneratedAt: time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC), DNSNodeID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "dns.fugue.pro", Records: []model.EdgeDNSRecord{{Name: "d-test.dns.fugue.pro", Type: model.EdgeDNSRecordTypeA, Values: []string{"203.0.113.10"}, TTL: 60, RecordKind: model.EdgeDNSRecordKindProbe, Status: model.EdgeRouteStatusActive}}}, `"dnsgen_heartbeat"`, false, "")
 	_ = dnsQuery(t, service, "d-test.dns.fugue.pro.", miekgdns.TypeA)
 	_ = dnsQuery(t, service, "missing.dns.fugue.pro.", miekgdns.TypeA)
 	service.recordCacheWrite(false)
 	mustNoErr(t, service.HeartbeatOnce(context.Background()))
 	testkit.Requiref(t, gotToken == "edge-secret", "expected edge token, got %q", gotToken)
-	for key, want := range map[string]any{
-		"dns_node_id":        "dns-us-1",
-		"edge_group_id":      "edge-group-country-us",
-		"public_ipv4":        "203.0.113.10",
-		"mesh_ip":            "100.64.0.10",
-		"zone":               "dns.fugue.pro",
-		"dns_bundle_version": "dnsgen_heartbeat",
-		"cache_status":       "ready",
-		"status":             model.EdgeHealthHealthy,
-		"healthy":            true,
-		"udp_listen":         true,
-		"tcp_listen":         true,
-	} {
+	for key, want := range map[string]any{"dns_node_id": "dns-us-1", "edge_group_id": "edge-group-country-us", "public_ipv4": "203.0.113.10", "mesh_ip": "100.64.0.10", "zone": "dns.fugue.pro", "dns_bundle_version": "dnsgen_heartbeat", "cache_status": "ready", "status": model.EdgeHealthHealthy, "healthy": true, "udp_listen": true, "tcp_listen": true} {
 		if got := gotBody[key]; got != want {
 			t.Fatalf("heartbeat field %s: expected %#v, got %#v in %#v", key, want, got, gotBody)
 		}
@@ -977,11 +699,7 @@ func (ioDiscard) Write(p []byte) (int, error) {
 }
 
 func TestDNSImmutableRecordIndexPreservesExactAndWildcardProtocolOrder(t *testing.T) {
-	bundle := &model.EdgeDNSBundle{Records: []model.EdgeDNSRecord{
-		{Name: "*.example.test", Type: model.EdgeDNSRecordTypeA, Values: []string{"192.0.2.1"}},
-		{Name: "api.example.test", Type: model.EdgeDNSRecordTypeA, Values: []string{"192.0.2.2"}},
-		{Name: "api.example.test", Type: model.EdgeDNSRecordTypeAAAA, Values: []string{"2001:db8::2"}},
-	}}
+	bundle := &model.EdgeDNSBundle{Records: []model.EdgeDNSRecord{{Name: "*.example.test", Type: model.EdgeDNSRecordTypeA, Values: []string{"192.0.2.1"}}, {Name: "api.example.test", Type: model.EdgeDNSRecordTypeA, Values: []string{"192.0.2.2"}}, {Name: "api.example.test", Type: model.EdgeDNSRecordTypeAAAA, Values: []string{"2001:db8::2"}}}}
 	index := buildDNSRecordIndex(bundle.Records)
 	for _, name := range []string{"api.example.test", "other.example.test", "none.test"} {
 		linear, linearOwner := edgeDNSMatchingRecords(bundle, name)

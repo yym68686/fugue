@@ -114,9 +114,7 @@ func TestRetainedReleaseSecretsSurvivePruning(t *testing.T) {
 			// Include each Kubernetes Secret reference form, including old file
 			// chunks and SSH configuration which are absent from today's App.
 			spec := map[string]any{
-				"volumes": []map[string]any{{"name": "app-files", "secret": map[string]any{"secretName": "revision-files"}},
-					{"name": "app-files-1", "secret": map[string]any{"secretName": "revision-files-1"}},
-					{"name": "projected", "projected": map[string]any{"sources": []map[string]any{{"secret": map[string]any{"name": "revision-ssh"}}}}}},
+				"volumes":             []map[string]any{{"name": "app-files", "secret": map[string]any{"secretName": "revision-files"}}, {"name": "app-files-1", "secret": map[string]any{"secretName": "revision-files-1"}}, {"name": "projected", "projected": map[string]any{"sources": []map[string]any{{"secret": map[string]any{"name": "revision-ssh"}}}}}},
 				"imagePullSecrets":    []map[string]any{{"name": "pull-secret"}},
 				"containers":          []map[string]any{{"envFrom": []map[string]any{{"secretRef": map[string]any{"name": "env-secret"}}}}},
 				"initContainers":      []map[string]any{{"env": []map[string]any{{"valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": "init-secret"}}}}}},
@@ -160,8 +158,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 			if scenario == "chunked" {
 				app.Spec.Files = []model.AppFile{{Path: "/etc/first.conf", Content: strings.Repeat("a", 600000)}, {Path: "/etc/second.conf", Content: strings.Repeat("b", 600000)}}
 			}
-			release, err := st.CreateAppRelease(model.AppRelease{ID: "revision", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating,
-				RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, SpecSnapshot: cloneControllerAppSpec(&app.Spec)})
+			release, err := st.CreateAppRelease(model.AppRelease{ID: "revision", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, SpecSnapshot: cloneControllerAppSpec(&app.Spec)})
 			mustNoErr(t, err)
 			revision := safeRolloutCandidateRevision(release.ID)
 			options := runtime.RenderOptions{Revision: revision}
@@ -178,9 +175,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 			meta := objectMapField(dep, "metadata")
 			meta["uid"], meta["generation"] = "revision-uid", float64(1)
 			if scenario != "unbound" {
-				release = testkit.Must(st.BindAppReleaseWorkload(context.Background(), release, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID),
-					DeploymentName: release.DeploymentName, DeploymentUID: "revision-uid", DeploymentGeneration: 1, ServiceName: release.ServiceName, ServiceUID: "service-uid",
-					ReleaseKey: objectStringMapValue(meta["annotations"])[runtime.FugueAnnotationReleaseKey], RuntimeID: release.RuntimeID, ImageRef: release.ResolvedImageRef}))(t)
+				release = testkit.Must(st.BindAppReleaseWorkload(context.Background(), release, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID), DeploymentName: release.DeploymentName, DeploymentUID: "revision-uid", DeploymentGeneration: 1, ServiceName: release.ServiceName, ServiceUID: "service-uid", ReleaseKey: objectStringMapValue(meta["annotations"])[runtime.FugueAnnotationReleaseKey], RuntimeID: release.RuntimeID, ImageRef: release.ResolvedImageRef}))(t)
 			}
 			name := release.DeploymentName
 			release.Role, release.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing

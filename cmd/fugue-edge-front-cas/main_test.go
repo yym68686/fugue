@@ -14,18 +14,7 @@ import (
 
 func TestRunEmitsBoundedActivationReceipt(t *testing.T) {
 	stateFile := filepath.Join(t.TempDir(), "activation.json")
-	args := []string{
-		"--state-file", stateFile,
-		"--group", "edge-group-country-de",
-		"--expected-generation", "0",
-		"--expected-slot", "a",
-		"--target-slot", "a",
-		"--bundle-generation", "bundle-de-a",
-		"--worker-source-commit", "0123456789abcdef0123456789abcdef01234567",
-		"--worker-image-digest", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		"--operation", "initialize",
-		"--reason", "initialize DE front authority",
-	}
+	args := []string{"--state-file", stateFile, "--group", "edge-group-country-de", "--expected-generation", "0", "--expected-slot", "a", "--target-slot", "a", "--bundle-generation", "bundle-de-a", "--worker-source-commit", "0123456789abcdef0123456789abcdef01234567", "--worker-image-digest", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "--operation", "initialize", "--reason", "initialize DE front authority"}
 	var output bytes.Buffer
 	testkit.NoErr(t, run(args, &output, time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)))
 	var receipt edgegroupfront.ActivationReceipt

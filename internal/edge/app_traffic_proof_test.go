@@ -32,10 +32,7 @@ func TestAppTrafficProofRequiresExactAppliedServingBundle(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			now := time.Now().UTC()
 			service := NewService(config.EdgeConfig{EdgeID: "edge-a", EdgeGroupID: "group-a", CaddyEnabled: true}, nil)
-			bundle := model.EdgeRouteBundle{Version: "applied", ValidUntil: now.Add(time.Minute), Routes: []model.EdgeRouteBinding{{Hostname: "app.example.test", PathPrefix: "/api", AppID: "app", TenantID: "tenant", EdgeGroupID: "group-a", Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://old:8080", Upstreams: []model.EdgeRouteUpstream{
-				{Role: "stable", ReleaseID: "release-old", Weight: 80, UpstreamURL: "http://old:8080", Status: "active"},
-				{Role: "candidate", ReleaseID: "release-new", Weight: 20, UpstreamURL: "http://new:8080", Status: "active"},
-			}}}}
+			bundle := model.EdgeRouteBundle{Version: "applied", ValidUntil: now.Add(time.Minute), Routes: []model.EdgeRouteBinding{{Hostname: "app.example.test", PathPrefix: "/api", AppID: "app", TenantID: "tenant", EdgeGroupID: "group-a", Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://old:8080", Upstreams: []model.EdgeRouteUpstream{{Role: "stable", ReleaseID: "release-old", Weight: 80, UpstreamURL: "http://old:8080", Status: "active"}, {Role: "candidate", ReleaseID: "release-new", Weight: 20, UpstreamURL: "http://new:8080", Status: "active"}}}}}
 			service.recordSyncSuccess(bundle, bundle.Version, now, false)
 			service.mu.Lock()
 			service.snapshot.Healthy, service.snapshot.CaddyAppliedVersion = true, bundle.Version

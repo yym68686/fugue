@@ -31,13 +31,7 @@ func TestParseWorkerFrontBindings(t *testing.T) {
 		got, err := ParseWorkerFrontBindings(withMode(`"` + mode + `"`))
 		testkit.Requiref(t, !(err != nil || got["node-a"].uid == "" || got["node-a"].staged != (mode == "staged")), "explicit %s was not preserved: %v, %v", mode, got, err)
 	}
-	for _, raw := range []string{
-		`[{"node":"node-a","service_uid":"12345678-1234-4234-8234-123456789abc"},{"node":"node-a","service_uid":"22345678-1234-4234-8234-123456789abc"}]`,
-		`[{"node":"node-a","service_uid":"12345678-1234-4234-8234-123456789abc"},{"node":"node-b","service_uid":"12345678-1234-4234-8234-123456789abc"}]`,
-		`[{"node":"node-a","service_uid":"12345678-1234-4234-8234-123456789abc","operator":"self-review"}]`,
-		`null`,
-		withMode(`null`), withMode(`""`), withMode(`"ACTIVE"`), withMode(`true`),
-	} {
+	for _, raw := range []string{`[{"node":"node-a","service_uid":"12345678-1234-4234-8234-123456789abc"},{"node":"node-a","service_uid":"22345678-1234-4234-8234-123456789abc"}]`, `[{"node":"node-a","service_uid":"12345678-1234-4234-8234-123456789abc"},{"node":"node-b","service_uid":"12345678-1234-4234-8234-123456789abc"}]`, `[{"node":"node-a","service_uid":"12345678-1234-4234-8234-123456789abc","operator":"self-review"}]`, `null`, withMode(`null`), withMode(`""`), withMode(`"ACTIVE"`), withMode(`true`)} {
 		testkit.WantErrf(t, testkit.Err(ParseWorkerFrontBindings(raw)), "accepted invalid binding: %s", raw)
 	}
 	testkit.NoErr(t, testkit.Err(ParseWorkerFrontBindings("")))
@@ -221,8 +215,7 @@ func testWorkerFrontStages(t *testing.T, s *Server, who platformcontrol.Platform
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
 		w := httptest.NewRecorder()
 		ctx, accepted := s.admitPhysicalWorker(w, r, who, true)
-		testkit.Requiref(t, !(w.Code != wantStatus || accepted != (wantStatus == http.StatusOK) ||
-			(accepted && (ctx != r.Context()) != bound) || healthReads.Load()-before != wantReads), "staged=%v got status=%d accepted=%v bound=%v reads=%d error=%s", staged, w.Code, accepted, ctx != r.Context(), healthReads.Load()-before, w.Body)
+		testkit.Requiref(t, !(w.Code != wantStatus || accepted != (wantStatus == http.StatusOK) || (accepted && (ctx != r.Context()) != bound) || healthReads.Load()-before != wantReads), "staged=%v got status=%d accepted=%v bound=%v reads=%d error=%s", staged, w.Code, accepted, ctx != r.Context(), healthReads.Load()-before, w.Body)
 	}
 	report(true, who, http.StatusOK, 0, false)
 	independent := who
@@ -233,8 +226,7 @@ func testWorkerFrontStages(t *testing.T, s *Server, who platformcontrol.Platform
 	// transactions' ordering is tested with real PostgreSQL in store.
 	db := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer db.Close()
-	testkit.NoErr(t, testkit.Err(db.ExecContext(t.Context(), `INSERT INTO fugue_worker_reporter_heads (node_id,revision,binding) VALUES ($1,1,$2)`,
-		who.NodeID, "sha256:"+strings.Repeat("a", 64))))
+	testkit.NoErr(t, testkit.Err(db.ExecContext(t.Context(), `INSERT INTO fugue_worker_reporter_heads (node_id,revision,binding) VALUES ($1,1,$2)`, who.NodeID, "sha256:"+strings.Repeat("a", 64))))
 	report(true, who, http.StatusOK, 2, true)
 	report(true, independent, http.StatusOK, 2, true)
 	standby := who

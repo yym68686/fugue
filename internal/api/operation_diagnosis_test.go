@@ -24,15 +24,7 @@ func TestGetOperationDiagnosisExplainsMissingManagedImage(t *testing.T) {
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	spec := app.Spec
 	source := app.Source
-	op := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        app.TenantID,
-		Type:            model.OperationTypeDeploy,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "tester",
-		AppID:           app.ID,
-		DesiredSpec:     &spec,
-		DesiredSource:   source,
-	}))(t)
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "tester", AppID: app.ID, DesiredSpec: &spec, DesiredSource: source}))(t)
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var response struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -60,9 +52,7 @@ func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
 	server := &Server{store: stateStore}
 	diagnosis := testkit.Must(server.diagnosePendingOperation(op, model.App{}, false))(t)
 	testkit.Requiref(t, diagnosis.Category == "deploy-image-replication-pending", "category = %q, want deploy-image-replication-pending", diagnosis.Category)
-	if diagnosis.ControllerLane != nil {
-		t.Fatalf("expected no queue ETA for replication wait, got %+v", diagnosis.ControllerLane)
-	}
+	testkit.Requiref(t, diagnosis.ControllerLane == nil, "expected no queue ETA for replication wait, got %+v", diagnosis.ControllerLane)
 }
 
 func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
@@ -89,9 +79,7 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	op := model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now, DesiredSource: &target, DesiredSpec: &spec}
 	server := &Server{store: st}
 	diagnosis := testkit.Must(server.diagnosePendingOperation(op, app, true))(t)
-	testkit.Requiref(t, !(diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") ||
-		len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].OperationID != activation.ID ||
-		diagnosis.BlockedBy[0].AppName != provider.Name), "expected the bound app's deploy as blocker, got %+v", diagnosis)
+	testkit.Requiref(t, !(diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") || len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].OperationID != activation.ID || diagnosis.BlockedBy[0].AppName != provider.Name), "expected the bound app's deploy as blocker, got %+v", diagnosis)
 	op.RequestedByID = "manual"
 	diagnosis = testkit.Must(server.diagnosePendingOperation(op, app, true))(t)
 	testkit.Requiref(t, !(len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].AppID != provider.ID), "manual deployment should use the same bound app, got %+v", diagnosis)
@@ -136,9 +124,7 @@ func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.ControllerLane == nil {
-		t.Fatalf("expected controller lane diagnosis, got %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, response.Diagnosis.ControllerLane != nil, "expected controller lane diagnosis, got %+v", response.Diagnosis)
 	testkit.Requiref(t, response.Diagnosis.ControllerLane.Lane == model.OperationControllerLaneForegroundActivate, "unexpected lane: %+v", response.Diagnosis.ControllerLane)
 	testkit.Requiref(t, !(len(response.Diagnosis.ControllerLane.Active) != 1 || response.Diagnosis.ControllerLane.Active[0].OperationID != claimed.ID), "expected active lane occupant %s, got %+v", claimed.ID, response.Diagnosis.ControllerLane.Active)
 }
@@ -157,38 +143,21 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 	}
 	source := model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyDockerfile}
 	spec := app.Spec
-	op := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        app.TenantID,
-		Type:            model.OperationTypeImport,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "tester",
-		AppID:           app.ID,
-		DesiredSpec:     &spec,
-		DesiredSource:   &source,
-	}))(t)
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "tester", AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
 	op = testkit.Must(stateStore.FailOperation(op.ID, "select builder placement: no eligible builder nodes for profile heavy"))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.RecordOperationEvidence(model.OperationEvidence{
-		TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID,
-		Type: model.OperationEvidenceTypeBuildAttempt, Source: "import_controller", Severity: "error", Confidence: "confirmed",
-		ObservedAt: observedAt, Summary: "Build attempt rejected", PayloadVersion: 1,
-		Payload: map[string]any{"build_attempt": model.BuilderAttemptEvidence{Attempt: 3, Outcome: "rejected"}, "builder_diagnostics": map[string]any{"builder_placement": inspection}},
-	})))
+	testkit.NoErr(t, testkit.Err(stateStore.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeBuildAttempt, Source: "import_controller", Severity: "error", Confidence: "confirmed", ObservedAt: observedAt, Summary: "Build attempt rejected", PayloadVersion: 1, Payload: map[string]any{"build_attempt": model.BuilderAttemptEvidence{Attempt: 3, Outcome: "rejected"}, "builder_diagnostics": map[string]any{"builder_placement": inspection}}})))
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var response struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Diagnosis.Category == "builder-no-eligible-nodes", "expected builder-no-eligible-nodes diagnosis, got %+v", response.Diagnosis)
-	if response.Diagnosis.BuilderPlacement == nil {
-		t.Fatalf("expected builder placement inspection, got %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, response.Diagnosis.BuilderPlacement != nil, "expected builder placement inspection, got %+v", response.Diagnosis)
 	testkit.Requiref(t, response.Diagnosis.BuilderPlacement.Profile == "heavy", "expected heavy builder profile, got %+v", response.Diagnosis.BuilderPlacement)
 	testkit.Require(t, response.Diagnosis.BuilderPlacement.ObservedAt.Equal(observedAt), "diagnosis replaced the historical observation with current state")
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
 	for _, want := range []string{"active builder reservations: reservation-a@gcp1", "active builder locks: gcp1 held by build-demo", "excluded nodes: gcp1: DiskPressure=True"} {
-		if !strings.Contains(joinedEvidence, want) {
-			t.Fatalf("expected evidence to contain %q, got %+v", want, response.Diagnosis.Evidence)
-		}
+		testkit.Requiref(t, strings.Contains(joinedEvidence, want), "expected evidence to contain %q, got %+v", want, response.Diagnosis.Evidence)
 	}
 	testkit.Equal(t, diagnosisBuilderPlacementCategory("select builder placement: no eligible builder nodes: insufficient resources for profile heavy (minimum memory=536870912 bytes)"), "builder-insufficient-resources", "capacity failure mislabeled as node eligibility")
 	if summary := diagnosisBuilderPlacementSummary("builder-insufficient-resources", "heavy", "dockerfile", ""); !strings.Contains(summary, "unreserved") || strings.Contains(summary, "readiness") {
@@ -196,18 +165,11 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 	}
 	// A later rejection without a snapshot must never inherit an earlier retry's
 	// profile, OOM floor, storage tier or node observations.
-	testkit.NoErr(t, testkit.Err(stateStore.RecordOperationEvidence(model.OperationEvidence{
-		TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID,
-		Type: model.OperationEvidenceTypeBuildAttempt, Source: "import_controller", Severity: "error", Confidence: "confirmed",
-		Summary: "Build attempt 4 rejected", PayloadVersion: 1,
-		Payload: map[string]any{"build_attempt": model.BuilderAttemptEvidence{Attempt: 4, Outcome: "rejected"}},
-	})))
+	testkit.NoErr(t, testkit.Err(stateStore.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeBuildAttempt, Source: "import_controller", Severity: "error", Confidence: "confirmed", Summary: "Build attempt 4 rejected", PayloadVersion: 1, Payload: map[string]any{"build_attempt": model.BuilderAttemptEvidence{Attempt: 4, Outcome: "rejected"}}})))
 	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil)
 	response.Diagnosis = model.OperationDiagnosis{}
 	mustDecodeJSON(t, recorder, &response)
-	if response.Diagnosis.BuilderPlacement != nil || response.Diagnosis.Confidence != model.OperationEvidenceConfidenceInsufficientEvidence || len(response.Diagnosis.MissingEvidence) == 0 {
-		t.Fatalf("later attempt inherited stale admission inputs: %+v", response.Diagnosis)
-	}
+	testkit.Requiref(t, !(response.Diagnosis.BuilderPlacement != nil || response.Diagnosis.Confidence != model.OperationEvidenceConfidenceInsufficientEvidence || len(response.Diagnosis.MissingEvidence) == 0), "later attempt inherited stale admission inputs: %+v", response.Diagnosis)
 }
 
 func TestLegacyBuilderAdmissionDiagnosisDoesNotGuessAutoProfile(t *testing.T) {
@@ -218,9 +180,7 @@ func TestLegacyBuilderAdmissionDiagnosisDoesNotGuessAutoProfile(t *testing.T) {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
 	mustDecodeJSON(t, response, &payload)
-	if response.Code != http.StatusOK || payload.Diagnosis.BuilderPlacement != nil || payload.Diagnosis.Confidence != model.OperationEvidenceConfidenceInsufficientEvidence || len(payload.Diagnosis.MissingEvidence) == 0 {
-		t.Fatalf("legacy failure was reconstructed from guessed config: %+v app=%s", payload, app.ID)
-	}
+	testkit.Requiref(t, !(response.Code != http.StatusOK || payload.Diagnosis.BuilderPlacement != nil || payload.Diagnosis.Confidence != model.OperationEvidenceConfidenceInsufficientEvidence || len(payload.Diagnosis.MissingEvidence) == 0), "legacy failure was reconstructed from guessed config: %+v app=%s", payload, app.ID)
 }
 
 func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
@@ -232,29 +192,8 @@ func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "reader", []string{"app.read"})
 	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	target := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Database: "appdb"}
-	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
-		TenantID:  tenant.ID,
-		ProjectID: project.ID,
-		AppID:     app.ID,
-		Name:      "app-db",
-		Target:    target,
-		BackendID: backend.ID,
-		Enabled:   true,
-		Status:    model.BackupPolicyStatusActive,
-		Schedule:  model.BackupDefaultSchedule,
-	}))(t)
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		PolicyID:     policy.ID,
-		TenantID:     tenant.ID,
-		ProjectID:    project.ID,
-		AppID:        app.ID,
-		Target:       target,
-		BackendID:    backend.ID,
-		Trigger:      model.BackupRunTriggerManual,
-		Status:       model.BackupRunStatusFailed,
-		ErrorCode:    "pg_dump_failed",
-		ErrorMessage: "pg_dump exited non-zero",
-	}))(t)
+	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Name: "app-db", Target: target, BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive, Schedule: model.BackupDefaultSchedule}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: target, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusFailed, ErrorCode: "pg_dump_failed", ErrorMessage: "pg_dump exited non-zero"}))(t)
 	runs := testkit.Must(stateStore.ListBackupRuns(store.BackupRunFilter{AppID: app.ID, PlatformAdmin: true, Limit: 20}))(t)
 	testkit.Requiref(t, !(len(runs) != 1 || runs[0].ID != run.ID), "expected failed backup run to be app-visible, got %+v", runs)
 	spec := app.Spec

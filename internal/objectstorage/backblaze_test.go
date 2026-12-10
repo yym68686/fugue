@@ -27,13 +27,7 @@ func b2Response(code int, body string) (*http.Response, error) {
 
 func TestAuthorizeB2RefusesRestrictedKeysAndUnsafeEndpoints(t *testing.T) {
 	ctx := context.Background()
-	for _, tc := range []struct{ name, id, source, replacement string }{
-		{"restricted", "12345678900001234", `"buckets":null`, `"buckets":[{"id":"1234"}]`},
-		{"missing permissions", "12345678900001234", `"deleteKeys",`, ""},
-		{"legacy master ID", "012345abcdef", "", ""},
-		{"cluster-prefixed master ID", "004012345abcdef0000000000", "", ""},
-		{"foreign host", "12345678900001234", "api004.backblazeb2.com", "api004.backblazeb2.com.example.invalid"},
-	} {
+	for _, tc := range []struct{ name, id, source, replacement string }{{"restricted", "12345678900001234", `"buckets":null`, `"buckets":[{"id":"1234"}]`}, {"missing permissions", "12345678900001234", `"deleteKeys",`, ""}, {"legacy master ID", "012345abcdef", "", ""}, {"cluster-prefixed master ID", "004012345abcdef0000000000", "", ""}, {"foreign host", "12345678900001234", "api004.backblazeb2.com", "api004.backblazeb2.com.example.invalid"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			mock := b2TestTransport(func(r *http.Request) (*http.Response, error) {
 				testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.String() != b2AuthorizeURL), "unexpected endpoint %s %s", r.Method, r.URL)

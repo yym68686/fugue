@@ -32,12 +32,7 @@ func TestAppProxyDoesNotPrepareReplayBodyForHighRiskRequests(t *testing.T) {
 		body   string
 	}{
 		{name: "post with billable side effects", method: http.MethodPost, path: "/api/jobs", body: `{"model":"demo","input":"hello"}`},
-		{
-			name:   "patch with externally visible side effects",
-			method: http.MethodPatch,
-			path:   "/api/media",
-			body:   `{"model":"demo","prompt":"hello"}`,
-		},
+		{name: "patch with externally visible side effects", method: http.MethodPatch, path: "/api/media", body: `{"model":"demo","prompt":"hello"}`},
 		{name: "sse accept", method: http.MethodPut, path: "/api/streaming", accept: "text/event-stream", body: `{"stream":true}`},
 		{name: "stream path", method: http.MethodPut, path: "/events/stream", body: `{"stream":true}`},
 		{name: "large body", method: http.MethodPut, path: "/api/resource", body: strings.Repeat("x", defaultAppProxyReplayBodyLimit+1)},
@@ -458,9 +453,7 @@ func TestRouteCacheKeysByHostAndPath(t *testing.T) {
 	check := func(path string, wantPort, wantLookups int) {
 		t.Helper()
 		app, err := proxy.loadAppByRouteCached(host, path)
-		if err != nil || app.Route == nil || app.Route.ServicePort != wantPort || lookups != wantLookups {
-			t.Fatalf("path %s got %+v, %v with %d lookups, want port %d with %d lookups", path, app.Route, err, lookups, wantPort, wantLookups)
-		}
+		testkit.Requiref(t, !(err != nil || app.Route == nil || app.Route.ServicePort != wantPort || lookups != wantLookups), "path %s got %+v, %v with %d lookups, want port %d with %d lookups", path, app.Route, err, lookups, wantPort, wantLookups)
 	}
 	check("/first", 8080, 1)
 	port = 9090
