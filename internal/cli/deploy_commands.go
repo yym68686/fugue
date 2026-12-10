@@ -568,10 +568,10 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 			inspection = inspectResult
 		}
 		if !uploadInspectionHasTopology(inspection) {
-			if c.wantsJSON() {
-				return c.writeJSON(inspection)
-			}
-			return renderTemplatePlan(c.stdout, inspectViewFromUpload(inspection))
+			return c.renderJSONOr(inspection, func() error {
+
+				return renderTemplatePlan(c.stdout, inspectViewFromUpload(inspection))
+			})
 		}
 	} else if resolvedAppID == "" && !opts.UpdateExisting {
 		if err := c.maybeWarnTopologyCreateModeForUpload(client, request, archiveName, archiveBytes); err != nil {
@@ -722,10 +722,10 @@ func (c *CLI) runDeployGitHub(repoURL string, opts deployGitHubOptions, workingD
 			return inspectErr
 		}
 		if !githubInspectionHasTopology(inspection) {
-			if c.wantsJSON() {
-				return c.writeJSON(inspection)
-			}
-			return renderTemplatePlan(c.stdout, inspectViewFromGitHub(inspection))
+			return c.renderJSONOr(inspection, func() error {
+
+				return renderTemplatePlan(c.stdout, inspectViewFromGitHub(inspection))
+			})
 		}
 	} else if !opts.UpdateExisting {
 		if err := c.maybeWarnTopologyCreateModeForGitHub(client, request); err != nil {
@@ -904,21 +904,21 @@ func (c *CLI) runDeployImageExistingApp(imageRef, appRef string, opts deployImag
 	if err != nil {
 		return err
 	}
-	if c.wantsJSON() {
-		return c.writeJSON(map[string]any{
-			"app":       redactAppForOutput(app),
-			"operation": redactOperationForOutput(*finalOp),
-			"build":     response.Build,
-			"result":    c.successfulDeploymentResult(importBundle{Operations: []model.Operation{*finalOp}}, opts.Wait),
-		})
-	}
-	return writeKeyValues(c.stdout,
-		kvPair{Key: "app_id", Value: app.ID},
-		kvPair{Key: "operation_id", Value: finalOp.ID},
-		kvPair{Key: "source_type", Value: response.Build.SourceType},
-		kvPair{Key: "build_strategy", Value: response.Build.BuildStrategy},
-		kvPair{Key: "image_ref", Value: firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef)},
-	)
+	return c.renderJSONOr(map[string]any{
+		"app":       redactAppForOutput(app),
+		"operation": redactOperationForOutput(*finalOp),
+		"build":     response.Build,
+		"result":    c.successfulDeploymentResult(importBundle{Operations: []model.Operation{*finalOp}}, opts.Wait),
+	}, func() error {
+
+		return writeKeyValues(c.stdout,
+			kvPair{Key: "app_id", Value: app.ID},
+			kvPair{Key: "operation_id", Value: finalOp.ID},
+			kvPair{Key: "source_type", Value: response.Build.SourceType},
+			kvPair{Key: "build_strategy", Value: response.Build.BuildStrategy},
+			kvPair{Key: "image_ref", Value: firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef)},
+		)
+	})
 }
 
 func (c *CLI) waitForExistingImageApp(client *Client, appID, imageRef string, op model.Operation, wait bool) (model.App, *model.Operation, error) {

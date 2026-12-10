@@ -11,12 +11,9 @@ import (
 )
 
 func (c *CLI) newAdminConsumerCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "consumer",
-		Short: "Inspect expected and observed platform consumers",
-	}
-	cmd.AddCommand(c.newAdminConsumerExpectedCommand())
-	return cmd
+	return newGroupCmd("consumer",
+		"Inspect expected and observed platform consumers", nil, c.newAdminConsumerExpectedCommand())
+
 }
 
 func (c *CLI) newAdminConsumerExpectedCommand() *cobra.Command {
@@ -37,10 +34,10 @@ func (c *CLI) newAdminConsumerExpectedCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"expected_consumer_sets": sets})
-			}
-			return writePlatformExpectedConsumerSets(c.stdout, sets)
+			return c.renderJSONOr(map[string]any{"expected_consumer_sets": sets}, func() error {
+
+				return writePlatformExpectedConsumerSets(c.stdout, sets)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&filter.ReleaseSetID, "release-set", "", "Filter by platform release set ID")

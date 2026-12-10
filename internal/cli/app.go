@@ -611,10 +611,10 @@ func (c *CLI) renderBuildLogs(client *Client, appID string, opts appLogsCommandO
 	if strings.TrimSpace(logs.JobName) == "" {
 		logs.JobName = buildLogsFallbackJobName(logs)
 	}
-	if c.wantsJSON() {
-		return c.writeJSON(logs)
-	}
-	return renderBuildLogsReport(c.stdout, logs)
+	return c.renderJSONOr(logs, func() error {
+
+		return renderBuildLogsReport(c.stdout, logs)
+	})
 }
 
 func (c *CLI) renderRuntimeLogs(client *Client, appID string, opts runtimeLogsOptions, follow bool) error {

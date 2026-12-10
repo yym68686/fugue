@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"github.com/spf13/cobra"
@@ -219,21 +219,19 @@ func writeEdgeCacheCheck(w io.Writer, report edgeCacheCheckReport) error {
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "ATTEMPT\tSTATUS\tCACHE\tCACHE_CONTROL\tDURATION\tERROR"); err != nil {
-		return err
-	}
-	for _, attempt := range report.Attempts {
-		if _, err := fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n",
-			attempt.Index,
-			firstNonEmpty(attempt.Status, "-"),
-			firstNonEmpty(attempt.CacheStatus, "-"),
-			firstNonEmpty(attempt.CacheControl, "-"),
-			attempt.Duration.Truncate(time.Millisecond),
-			firstNonEmpty(attempt.Error, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"ATTEMPT\tSTATUS\tCACHE\tCACHE_CONTROL\tDURATION\tERROR", func(tw *errWriter) {
+
+			for _, attempt := range report.Attempts {
+				tw.Printf("%d\t%s\t%s\t%s\t%s\t%s\n",
+					attempt.Index,
+					firstNonEmpty(attempt.Status, "-"),
+					firstNonEmpty(attempt.CacheStatus, "-"),
+					firstNonEmpty(attempt.CacheControl, "-"),
+					attempt.Duration.Truncate(time.Millisecond),
+					firstNonEmpty(attempt.Error, "-"))
+
+			}
+		})
+
 }

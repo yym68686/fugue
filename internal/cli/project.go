@@ -789,26 +789,23 @@ func (c *CLI) newProjectMetaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"project": project})
-			}
-			return c.renderProjectDetail(client, project)
+			return c.renderJSONOr(map[string]any{"project": project}, func() error {
+
+				return c.renderProjectDetail(client, project)
+			})
 		}),
 	}
 }
 
 func (c *CLI) newProjectRuntimeReservationsCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "runtimes",
-		Aliases: []string{"runtime-reservations", "dedicated-runtimes", "dedicated-vps", "capacity"},
-		Short:   "Manage runtimes reserved for a project",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("runtimes",
+
+		"Manage runtimes reserved for a project", []string{"runtime-reservations", "dedicated-runtimes", "dedicated-vps", "capacity"},
+
 		c.newProjectRuntimeReservationsListCommand(),
 		c.newProjectRuntimeReservationsAddCommand(),
-		c.newProjectRuntimeReservationsRemoveCommand(),
-	)
-	return cmd
+		c.newProjectRuntimeReservationsRemoveCommand())
+
 }
 
 func (c *CLI) newProjectRuntimeReservationsListCommand() *cobra.Command {
@@ -863,10 +860,10 @@ func (c *CLI) newProjectRuntimeReservationsAddCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"runtime_reservation": reservation})
-			}
-			return writeProjectRuntimeReservationTable(c.stdout, []model.ProjectRuntimeReservation{reservation}, nil, c.showIDs())
+			return c.renderJSONOr(map[string]any{"runtime_reservation": reservation}, func() error {
+
+				return writeProjectRuntimeReservationTable(c.stdout, []model.ProjectRuntimeReservation{reservation}, nil, c.showIDs())
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "runtime", "", "Runtime name to reserve")
@@ -901,10 +898,10 @@ func (c *CLI) newProjectRuntimeReservationsRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"deleted": true, "runtime_reservation": reservation})
-			}
-			return writeProjectRuntimeReservationTable(c.stdout, []model.ProjectRuntimeReservation{reservation}, nil, c.showIDs())
+			return c.renderJSONOr(map[string]any{"deleted": true, "runtime_reservation": reservation}, func() error {
+
+				return writeProjectRuntimeReservationTable(c.stdout, []model.ProjectRuntimeReservation{reservation}, nil, c.showIDs())
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "runtime", "", "Runtime name to unreserve")
@@ -927,10 +924,10 @@ func (c *CLI) newProjectListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"projects": projects})
-			}
-			return writeProjectTableWithContext(c.stdout, projects, c.loadTenantNames(client), c.showIDs())
+			return c.renderJSONOr(map[string]any{"projects": projects}, func() error {
+
+				return writeProjectTableWithContext(c.stdout, projects, c.loadTenantNames(client), c.showIDs())
+			})
 		}),
 	}
 }
@@ -991,10 +988,10 @@ func (c *CLI) newProjectCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"project": project})
-			}
-			return c.renderProjectDetail(client, project)
+			return c.renderJSONOr(map[string]any{"project": project}, func() error {
+
+				return c.renderProjectDetail(client, project)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Description, "description", "", "Project description")
@@ -1102,20 +1099,20 @@ func (c *CLI) newProjectRemoveCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if c.wantsJSON() {
-					return c.writeJSON(map[string]any{
-						"delete":      response,
-						"final_state": "deleted",
-						"last_detail": lastDetail,
-						"last_status": lastStatus,
-					})
-				}
-				return c.renderProjectDeleteResult(response, true)
+				return c.renderJSONOr(map[string]any{
+					"delete":      response,
+					"final_state": "deleted",
+					"last_detail": lastDetail,
+					"last_status": lastStatus,
+				}, func() error {
+
+					return c.renderProjectDeleteResult(response, true)
+				})
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return c.renderProjectDeleteResult(response, false)
+			return c.renderJSONOr(response, func() error {
+
+				return c.renderProjectDeleteResult(response, false)
+			})
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.Cascade, "cascade", opts.Cascade, "Queue app deletes for the project and remove remaining backing services")
@@ -1145,19 +1142,16 @@ func (c *CLI) patchProjectMetadata(projectRef string, name, description *string,
 	if err != nil {
 		return err
 	}
-	if c.wantsJSON() {
-		return c.writeJSON(map[string]any{"project": project})
-	}
-	return c.renderProjectDetail(client, project)
+	return c.renderJSONOr(map[string]any{"project": project}, func() error {
+
+		return c.renderProjectDetail(client, project)
+	})
 }
 
 func (c *CLI) newProjectImagesCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "images",
-		Short: "Inspect project image inventory and usage",
-	}
-	cmd.AddCommand(c.newProjectImageUsageCommand())
-	return cmd
+	return newGroupCmd("images",
+		"Inspect project image inventory and usage", nil, c.newProjectImageUsageCommand())
+
 }
 
 func (c *CLI) newProjectImageUsageCommand() *cobra.Command {

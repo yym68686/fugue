@@ -35,10 +35,10 @@ func (c *CLI) newDataWorkspaceDeleteCommand() *cobra.Command {
 			return err
 		}
 		result["objects_reclaimed"] = false
-		if c.wantsJSON() {
-			return c.writeJSON(result)
-		}
-		return writeKeyValues(c.stdout, kvPair{Key: "workspace", Value: workspace.Workspace.Name}, kvPair{Key: "metadata_deleted", Value: "true"}, kvPair{Key: "objects_reclaimed", Value: "false"})
+		return c.renderJSONOr(result, func() error {
+
+			return writeKeyValues(c.stdout, kvPair{Key: "workspace", Value: workspace.Workspace.Name}, kvPair{Key: "metadata_deleted", Value: "true"}, kvPair{Key: "objects_reclaimed", Value: "false"})
+		})
 	}}
 	cmd.Flags().BoolVar(&confirm, "confirm", false, "Confirm metadata deletion; server reference guards remain enforced")
 	return cmd
@@ -78,10 +78,10 @@ func (c *CLI) newDataSnapshotDeleteCommand() *cobra.Command {
 			return err
 		}
 		result["objects_reclaimed"] = false
-		if c.wantsJSON() {
-			return c.writeJSON(result)
-		}
-		return writeKeyValues(c.stdout, kvPair{Key: "snapshot", Value: args[0]}, kvPair{Key: "deleted", Value: "true"}, kvPair{Key: "objects_reclaimed", Value: "false"})
+		return c.renderJSONOr(result, func() error {
+
+			return writeKeyValues(c.stdout, kvPair{Key: "snapshot", Value: args[0]}, kvPair{Key: "deleted", Value: "true"}, kvPair{Key: "objects_reclaimed", Value: "false"})
+		})
 	}}
 	cmd.Flags().StringVar(&workspaceRef, "workspace", "", "Workspace name or ID; defaults to the local data binding")
 	cmd.Flags().BoolVar(&confirm, "confirm", false, "Confirm soft deletion subject to server reference guards")

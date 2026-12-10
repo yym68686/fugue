@@ -14,9 +14,8 @@ func renamedCommand(cmd *cobra.Command, use string) *cobra.Command {
 	return cmd
 }
 func (c *CLI) newAppImageCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "image", Short: "Inspect app image inventory, retention and external image tracking"}
-	cmd.AddCommand(c.newAppReleaseListCommand(), renamedCommand(c.newAppReleasePolicyCommand(), "retention"), c.newAppReleaseTrackingCommand(), c.newAppReleasePruneCommand())
-	return cmd
+	return newGroupCmd("image", "Inspect app image inventory, retention and external image tracking", nil, c.newAppReleaseListCommand(), renamedCommand(c.newAppReleasePolicyCommand(), "retention"), c.newAppReleaseTrackingCommand(), c.newAppReleasePruneCommand())
+
 }
 func (c *CLI) newAppTrafficCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "traffic", Short: "Inspect or update app traffic intent"}
@@ -89,19 +88,18 @@ func (c *CLI) newReleaseVersionCommand() *cobra.Command {
 		}
 		for _, r := range response.Releases {
 			if r.ID == args[1] {
-				if c.wantsJSON() {
-					return c.writeJSON(map[string]any{"release": r})
-				}
-				return writeKeyValues(c.stdout, kvPair{Key: "release_id", Value: r.ID}, kvPair{Key: "role", Value: r.Role}, kvPair{Key: "status", Value: r.Status}, kvPair{Key: "image", Value: r.ResolvedImageRef})
+				return c.renderJSONOr(map[string]any{"release": r}, func() error {
+
+					return writeKeyValues(c.stdout, kvPair{Key: "release_id", Value: r.ID}, kvPair{Key: "role", Value: r.Role}, kvPair{Key: "status", Value: r.Status}, kvPair{Key: "image", Value: r.ResolvedImageRef})
+				})
 			}
 		}
 		return withExitCode(fmt.Errorf("release %q not found for app %q", args[1], app.Name), ExitCodeNotFound)
 	}}
 }
 func (c *CLI) newReleaseAttemptCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "attempt", Short: "Inspect release execution attempts, timelines and evidence"}
-	cmd.AddCommand(renamedCommand(c.newAppReleaseAttemptsCommand(), "ls <app>"), c.newAppReleaseStatusCommand(), c.newAppReleaseExplainCommand(), renamedCommand(c.newAppReleaseDebugBundleCommand(), "bundle <app>"))
-	return cmd
+	return newGroupCmd("attempt", "Inspect release execution attempts, timelines and evidence", nil, renamedCommand(c.newAppReleaseAttemptsCommand(), "ls <app>"), c.newAppReleaseStatusCommand(), c.newAppReleaseExplainCommand(), renamedCommand(c.newAppReleaseDebugBundleCommand(), "bundle <app>"))
+
 }
 func (c *CLI) newRolloutPolicyCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "policy", Short: "Inspect or configure zero-downtime rollout policy"}

@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"fugue/internal/httpstream"
@@ -656,40 +656,36 @@ func renderAppRequestStreamResult(w io.Writer, result appRequestStreamResult) er
 }
 
 func writeAppRequestStreamProbeTable(w io.Writer, probes []model.HTTPStreamProbe) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "TARGET\tACCEPT\tSTATUS\tHEADERS_MS\tFIRST_BODY_MS\tFIRST_SSE_MS\tSTALL\tCHUNKS\tERROR"); err != nil {
-		return err
-	}
-	for _, probe := range probes {
-		headersMS := ""
-		if probe.Timing.HeadersObserved {
-			headersMS = fmt.Sprintf("%d", probe.Timing.TimeToHeadersMS)
-		}
-		firstBodyMS := ""
-		if probe.Timing.BodyByteObserved {
-			firstBodyMS = fmt.Sprintf("%d", probe.Timing.TimeToFirstBodyMS)
-		}
-		firstSSEMS := ""
-		if probe.Timing.SSEEventObserved {
-			firstSSEMS = fmt.Sprintf("%d", probe.Timing.TimeToFirstSSEMS)
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%t\t%d\t%s\n",
-			probe.Target,
-			probe.Accept,
-			firstNonEmptyTrimmed(probe.Status, "no headers"),
-			headersMS,
-			firstBodyMS,
-			firstSSEMS,
-			probe.HeadersOnlyStall,
-			len(probe.FirstChunks),
-			probe.Error,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"TARGET\tACCEPT\tSTATUS\tHEADERS_MS\tFIRST_BODY_MS\tFIRST_SSE_MS\tSTALL\tCHUNKS\tERROR", func(tw *errWriter) {
+
+			for _, probe := range probes {
+				headersMS := ""
+				if probe.Timing.HeadersObserved {
+					headersMS = fmt.Sprintf("%d", probe.Timing.TimeToHeadersMS)
+				}
+				firstBodyMS := ""
+				if probe.Timing.BodyByteObserved {
+					firstBodyMS = fmt.Sprintf("%d", probe.Timing.TimeToFirstBodyMS)
+				}
+				firstSSEMS := ""
+				if probe.Timing.SSEEventObserved {
+					firstSSEMS = fmt.Sprintf("%d", probe.Timing.TimeToFirstSSEMS)
+				}
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%t\t%d\t%s\n",
+					probe.Target,
+					probe.Accept,
+					firstNonEmptyTrimmed(probe.Status, "no headers"),
+					headersMS,
+					firstBodyMS,
+					firstSSEMS,
+					probe.HeadersOnlyStall,
+					len(probe.FirstChunks),
+					probe.Error)
+
+			}
+		})
+
 }
 
 func sanitizeAppRequestStreamResult(result appRequestStreamResult, redact bool) appRequestStreamResult {

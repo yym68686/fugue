@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"fugue/internal/model"
@@ -994,25 +994,21 @@ func renderAppConfigReconcileResult(w io.Writer, result appConfigReconcileResult
 }
 
 func writeAppConfigLiveTable(w io.Writer, live []appConfigLiveFile) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "POD\tREVISION\tSHA256\tSIZE\tMATCH\tERROR"); err != nil {
-		return err
-	}
-	for _, entry := range live {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%d\t%t\t%s\n",
-			entry.Pod,
-			entry.Revision,
-			entry.SHA256,
-			entry.SizeBytes,
-			entry.Match,
-			entry.Error,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"POD\tREVISION\tSHA256\tSIZE\tMATCH\tERROR", func(tw *errWriter) {
+
+			for _, entry := range live {
+				tw.Printf("%s\t%s\t%s\t%d\t%t\t%s\n",
+					entry.Pod,
+					entry.Revision,
+					entry.SHA256,
+					entry.SizeBytes,
+					entry.Match,
+					entry.Error)
+
+			}
+		})
+
 }
 
 func sanitizeAppConfigVerifyResult(result appConfigVerifyResult, redact bool) appConfigVerifyResult {

@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -14,15 +13,10 @@ import (
 )
 
 func (c *CLI) newAdminAutomationCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "automation",
-		Short: "Inspect unified system and user automation policies",
-	}
-	cmd.AddCommand(
-		c.newAdminAutomationListCommand(),
-		c.newAdminAutomationShowCommand(),
-	)
-	return cmd
+	return newGroupCmd("automation",
+		"Inspect unified system and user automation policies", nil, c.newAdminAutomationListCommand(),
+		c.newAdminAutomationShowCommand())
+
 }
 
 func (c *CLI) newAdminAutomationListCommand() *cobra.Command {
@@ -36,10 +30,10 @@ func (c *CLI) newAdminAutomationListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeAutomationPolicyTable(c.stdout, response.Policies)
+			return c.renderJSONOr(response, func() error {
+
+				return writeAutomationPolicyTable(c.stdout, response.Policies)
+			})
 		}),
 	}
 }
@@ -54,10 +48,10 @@ func (c *CLI) newAdminAutomationShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(model.AutomationPolicyResponse{Policy: policy})
-			}
-			return writeAutomationPolicy(c.stdout, policy)
+			return c.renderJSONOr(model.AutomationPolicyResponse{Policy: policy}, func() error {
+
+				return writeAutomationPolicy(c.stdout, policy)
+			})
 		}),
 	}
 }
@@ -67,27 +61,23 @@ func writeAutomationPolicyTable(w io.Writer, policies []model.AutomationPolicy) 
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return sorted[i].ID < sorted[j].ID
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "POLICY\tOWNER\tKIND\tSCOPE\tMODE\tACTIONS\tRULES\tMANAGED"); err != nil {
-		return err
-	}
-	for _, policy := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%d\t%t\n",
-			firstNonEmpty(policy.ID, "-"),
-			firstNonEmpty(policy.OwnerType, "-"),
-			firstNonEmpty(policy.Kind, "-"),
-			automationScopeDisplay(policy.Scope),
-			firstNonEmpty(policy.Mode, "-"),
-			automationActionTypes(policy.Rules),
-			len(policy.Rules),
-			policy.Managed,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"POLICY\tOWNER\tKIND\tSCOPE\tMODE\tACTIONS\tRULES\tMANAGED", func(tw *errWriter) {
+
+			for _, policy := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%d\t%t\n",
+					firstNonEmpty(policy.ID, "-"),
+					firstNonEmpty(policy.OwnerType, "-"),
+					firstNonEmpty(policy.Kind, "-"),
+					automationScopeDisplay(policy.Scope),
+					firstNonEmpty(policy.Mode, "-"),
+					automationActionTypes(policy.Rules),
+					len(policy.Rules),
+					policy.Managed)
+
+			}
+		})
+
 }
 
 func writeAutomationPolicy(w io.Writer, policy model.AutomationPolicy) error {

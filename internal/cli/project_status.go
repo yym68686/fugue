@@ -5,7 +5,6 @@ import (
 	"io"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 )
@@ -243,29 +242,24 @@ func writeProjectServiceStatusTable(w io.Writer, services []projectServiceStatus
 		}
 		return sorted[i].Service < sorted[j].Service
 	})
+	return writeTabTable(w,
+		"SERVICE\tAPP\tBUILD\tPUSH\tPUBLISH\tDEPLOY\tRUNTIME\tURL\tSUMMARY", func(tw *errWriter) {
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SERVICE\tAPP\tBUILD\tPUSH\tPUBLISH\tDEPLOY\tRUNTIME\tURL\tSUMMARY"); err != nil {
-		return err
-	}
-	for _, service := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			displayProjectStatusValue(service.Service),
-			displayProjectStatusValue(firstNonEmptyTrimmed(service.AppName, service.AppID)),
-			displayProjectStatusValue(service.Build),
-			displayProjectStatusValue(service.Push),
-			displayProjectStatusValue(service.Publish),
-			displayProjectStatusValue(service.Deploy),
-			displayProjectStatusValue(service.Runtime),
-			displayProjectStatusValue(service.PublicURL),
-			displayProjectStatusValue(service.Summary),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+			for _, service := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					displayProjectStatusValue(service.Service),
+					displayProjectStatusValue(firstNonEmptyTrimmed(service.AppName, service.AppID)),
+					displayProjectStatusValue(service.Build),
+					displayProjectStatusValue(service.Push),
+					displayProjectStatusValue(service.Publish),
+					displayProjectStatusValue(service.Deploy),
+					displayProjectStatusValue(service.Runtime),
+					displayProjectStatusValue(service.PublicURL),
+					displayProjectStatusValue(service.Summary))
+
+			}
+		})
+
 }
 
 func writeProjectDeleteStatusTable(w io.Writer, deletes []projectDeleteStatus) error {
@@ -276,24 +270,19 @@ func writeProjectDeleteStatusTable(w io.Writer, deletes []projectDeleteStatus) e
 		}
 		return sorted[i].AppName < sorted[j].AppName
 	})
+	return writeTabTable(w,
+		"APP\tOPERATION\tSTATUS\tSUMMARY", func(tw *errWriter) {
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "APP\tOPERATION\tSTATUS\tSUMMARY"); err != nil {
-		return err
-	}
-	for _, item := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			displayProjectStatusValue(firstNonEmptyTrimmed(item.AppName, item.AppID)),
-			displayProjectStatusValue(item.OperationID),
-			displayProjectStatusValue(item.Status),
-			displayProjectStatusValue(item.Summary),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+			for _, item := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\n",
+					displayProjectStatusValue(firstNonEmptyTrimmed(item.AppName, item.AppID)),
+					displayProjectStatusValue(item.OperationID),
+					displayProjectStatusValue(item.Status),
+					displayProjectStatusValue(item.Summary))
+
+			}
+		})
+
 }
 
 func shouldIncludeProjectStatusApp(app model.App, filters projectStatusFilters) bool {

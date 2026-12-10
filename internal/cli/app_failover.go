@@ -5,7 +5,6 @@ import (
 	"io"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	failoverpkg "fugue/internal/failover"
 	"fugue/internal/model"
@@ -58,10 +57,10 @@ func (c *CLI) newAppContinuityAuditCommand() *cobra.Command {
 				result := buildAppFailoverResult(app, runtimeByID)
 				c.attachAppBackupReadiness(client, &result)
 				c.attachAppSafeRolloutAudit(client, &result)
-				if c.wantsJSON() {
-					return c.writeJSON(result)
-				}
-				return writeAppFailoverStatus(c.stdout, result)
+				return c.renderJSONOr(result, func() error {
+
+					return writeAppFailoverStatus(c.stdout, result)
+				})
 			}
 
 			tenantID, projectID, err := c.resolveFilterSelections(client)
@@ -77,10 +76,10 @@ func (c *CLI) newAppContinuityAuditCommand() *cobra.Command {
 				c.attachAppBackupReadiness(client, &results[index])
 				c.attachAppSafeRolloutAudit(client, &results[index])
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"assessments": results})
-			}
-			return writeAppFailoverTable(c.stdout, results)
+			return c.renderJSONOr(map[string]any{"assessments": results}, func() error {
+
+				return writeAppFailoverTable(c.stdout, results)
+			})
 		}),
 	}
 }
@@ -303,15 +302,10 @@ func (c *CLI) newAppFailoverStatusCommand() *cobra.Command {
 }
 
 func (c *CLI) newAppFailoverPolicyCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "policy",
-		Short: "Inspect and update failover policy targets",
-	}
-	cmd.AddCommand(
-		c.newAppFailoverPolicySetCommand(),
-		c.newAppFailoverPolicyClearCommand(),
-	)
-	return cmd
+	return newGroupCmd("policy",
+		"Inspect and update failover policy targets", nil, c.newAppFailoverPolicySetCommand(),
+		c.newAppFailoverPolicyClearCommand())
+
 }
 
 func (c *CLI) newAppFailoverPolicySetCommand() *cobra.Command {
@@ -619,27 +613,23 @@ func failoverSeverity(classification string) int {
 }
 
 func writeAppFailoverTable(w io.Writer, results []appFailoverResult) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "APP\tCLASS\tREPLICAS\tRUNTIME\tBACKUP\tNOTES"); err != nil {
-		return err
-	}
-	for _, result := range results {
-		_, ready, _, _ := appObservedDisplayProjection(result.App)
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%d/%d\t%s\t%s\t%s\n",
-			result.App.Name,
-			result.Assessment.Classification,
-			ready,
-			result.App.Spec.Replicas,
-			formatFailoverRuntime(result.Assessment),
-			blankDash(result.BackupReadiness),
-			result.Assessment.Summary,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"APP\tCLASS\tREPLICAS\tRUNTIME\tBACKUP\tNOTES", func(tw *errWriter) {
+
+			for _, result := range results {
+				_, ready, _, _ := appObservedDisplayProjection(result.App)
+				tw.Printf("%s\t%s\t%d/%d\t%s\t%s\t%s\n",
+					result.App.Name,
+					result.Assessment.Classification,
+					ready,
+					result.App.Spec.Replicas,
+					formatFailoverRuntime(result.Assessment),
+					blankDash(result.BackupReadiness),
+					result.Assessment.Summary)
+
+			}
+		})
+
 }
 
 func writeAppFailoverStatus(w io.Writer, result appFailoverResult) error {

@@ -13,27 +13,19 @@ import (
 )
 
 func (c *CLI) newAdminClusterNodeCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "node",
-		Short: "Inspect one node with host-level disk, journal, and metrics diagnostics",
-	}
-	cmd.AddCommand(
-		c.newAdminClusterNodeInspectCommand(),
+	return newGroupCmd("node",
+		"Inspect one node with host-level disk, journal, and metrics diagnostics", nil, c.newAdminClusterNodeInspectCommand(),
 		c.newAdminClusterNodeDiskCommand(),
 		c.newAdminClusterNodeJournalCommand(),
 		c.newAdminClusterNodeMetricsCommand(),
-		c.newAdminClusterNodeLocalPVCommand(),
-	)
-	return cmd
+		c.newAdminClusterNodeLocalPVCommand())
+
 }
 
 func (c *CLI) newAdminClusterServiceCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "service",
-		Short: "Inspect cluster services",
-	}
-	cmd.AddCommand(c.newAdminClusterServiceShowCommand())
-	return cmd
+	return newGroupCmd("service",
+		"Inspect cluster services", nil, c.newAdminClusterServiceShowCommand())
+
 }
 
 func (c *CLI) newAdminClusterServiceShowCommand() *cobra.Command {
@@ -46,10 +38,10 @@ func (c *CLI) newAdminClusterServiceShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"service": service})
-			}
-			return writeClusterServiceDetail(c.stdout, service)
+			return c.renderJSONOr(map[string]any{"service": service}, func() error {
+
+				return writeClusterServiceDetail(c.stdout, service)
+			})
 		}),
 	}
 }
@@ -64,10 +56,10 @@ func (c *CLI) newAdminClusterNodeInspectCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"diagnosis": diagnosis})
-			}
-			return renderClusterNodeDiagnosis(c.stdout, diagnosis)
+			return c.renderJSONOr(map[string]any{"diagnosis": diagnosis}, func() error {
+
+				return renderClusterNodeDiagnosis(c.stdout, diagnosis)
+			})
 		}),
 	}
 }
@@ -263,16 +255,15 @@ func renderClusterNodeDiskDiagnosis(w io.Writer, diagnosis clusterNodeDiagnosis)
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "PATH\tSIZE"); err != nil {
-		return err
-	}
-	for _, item := range diagnosis.HotPaths {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\n", item.Path, formatBytes(item.Bytes)); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"PATH\tSIZE", func(tw *errWriter) {
+
+			for _, item := range diagnosis.HotPaths {
+				tw.Printf("%s\t%s\n", item.Path, formatBytes(item.Bytes))
+
+			}
+		})
+
 }
 
 func renderClusterNodeControlPlaneIncident(w io.Writer, incident *clusterNodeControlPlaneIncident) error {

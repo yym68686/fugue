@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
@@ -24,10 +23,10 @@ func (c *CLI) newFindCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeFindResponse(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return writeFindResponse(c.stdout, response)
+			})
 		}),
 	}
 	cmd.Flags().StringArrayVar(&types, "type", nil, "Restrict resource kind; repeat or pass comma-separated values")
@@ -78,28 +77,24 @@ func writeFindResponse(w io.Writer, response model.SearchResponse) error {
 }
 
 func writeFindResultTable(w io.Writer, results []model.SearchResult) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "KIND\tNAME\tTENANT\tPROJECT\tAPP\tSTATUS\tURL\tINTERNAL_URL\tMATCH"); err != nil {
-		return err
-	}
-	for _, result := range results {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			result.Kind,
-			firstNonEmptyTrimmed(result.Name, result.ID),
-			firstNonEmptyTrimmed(result.TenantName, result.TenantID, "-"),
-			firstNonEmptyTrimmed(result.ProjectName, result.ProjectID, "-"),
-			firstNonEmptyTrimmed(result.AppName, result.AppID, "-"),
-			firstNonEmptyTrimmed(result.Status, "-"),
-			firstNonEmptyTrimmed(result.PublicURL, "-"),
-			firstNonEmptyTrimmed(result.InternalURL, "-"),
-			strings.Join(result.MatchedFields, ","),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"KIND\tNAME\tTENANT\tPROJECT\tAPP\tSTATUS\tURL\tINTERNAL_URL\tMATCH", func(tw *errWriter) {
+
+			for _, result := range results {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					result.Kind,
+					firstNonEmptyTrimmed(result.Name, result.ID),
+					firstNonEmptyTrimmed(result.TenantName, result.TenantID, "-"),
+					firstNonEmptyTrimmed(result.ProjectName, result.ProjectID, "-"),
+					firstNonEmptyTrimmed(result.AppName, result.AppID, "-"),
+					firstNonEmptyTrimmed(result.Status, "-"),
+					firstNonEmptyTrimmed(result.PublicURL, "-"),
+					firstNonEmptyTrimmed(result.InternalURL, "-"),
+					strings.Join(result.MatchedFields, ","))
+
+			}
+		})
+
 }
 
 func findFollowupCommands(results []model.SearchResult) []string {

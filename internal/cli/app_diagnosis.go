@@ -5,7 +5,6 @@ import (
 	"io"
 	"regexp"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 )
@@ -516,16 +515,15 @@ func renderBuildLogsReport(w io.Writer, logs buildLogsResponse) error {
 }
 
 func writeBuildArtifactStageTable(w io.Writer, stages []buildArtifactStage) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "STAGE\tSTATUS\tDETAIL"); err != nil {
-		return err
-	}
-	for _, stage := range stages {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\n", stage.Name, stage.Status, stage.Detail); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"STAGE\tSTATUS\tDETAIL", func(tw *errWriter) {
+
+			for _, stage := range stages {
+				tw.Printf("%s\t%s\t%s\n", stage.Name, stage.Status, stage.Detail)
+
+			}
+		})
+
 }
 
 func buildArtifactStages(report *appBuildArtifactReport) []buildArtifactStage {

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"sort"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -12,16 +11,11 @@ import (
 )
 
 func (c *CLI) newAdminInvariantCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "invariant",
-		Short: "Inspect platform safety and resilience invariants",
-	}
-	cmd.AddCommand(
-		c.newAdminInvariantListCommand(),
+	return newGroupCmd("invariant",
+		"Inspect platform safety and resilience invariants", nil, c.newAdminInvariantListCommand(),
 		c.newAdminInvariantShowCommand(),
-		c.newAdminInvariantInventoryCommand(),
-	)
-	return cmd
+		c.newAdminInvariantInventoryCommand())
+
 }
 
 func (c *CLI) newAdminInvariantListCommand() *cobra.Command {
@@ -35,10 +29,10 @@ func (c *CLI) newAdminInvariantListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"invariants": invariants})
-			}
-			return writeInvariantDefinitionTable(c.stdout, invariants)
+			return c.renderJSONOr(map[string]any{"invariants": invariants}, func() error {
+
+				return writeInvariantDefinitionTable(c.stdout, invariants)
+			})
 		}),
 	}
 }
@@ -53,10 +47,10 @@ func (c *CLI) newAdminInvariantShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"invariant": invariant})
-			}
-			return writeInvariantDefinition(c.stdout, invariant)
+			return c.renderJSONOr(map[string]any{"invariant": invariant}, func() error {
+
+				return writeInvariantDefinition(c.stdout, invariant)
+			})
 		}),
 	}
 }
@@ -104,26 +98,22 @@ func (c *CLI) newAdminInvariantInventoryCommand() *cobra.Command {
 func writeInvariantDefinitionTable(w io.Writer, invariants []model.InvariantDefinition) error {
 	sorted := append([]model.InvariantDefinition(nil), invariants...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "INVARIANT\tCATEGORY\tSCOPE\tMODE\tSEVERITY\tACTION\tRUNBOOK"); err != nil {
-		return err
-	}
-	for _, invariant := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			firstNonEmpty(invariant.ID, "-"),
-			firstNonEmpty(invariant.Category, "-"),
-			firstNonEmpty(invariant.Scope, "-"),
-			firstNonEmpty(invariant.DefaultMode, "-"),
-			firstNonEmpty(invariant.Severity, "-"),
-			firstNonEmpty(invariant.AutomaticActionContractID, "-"),
-			firstNonEmpty(invariant.RunbookRef, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"INVARIANT\tCATEGORY\tSCOPE\tMODE\tSEVERITY\tACTION\tRUNBOOK", func(tw *errWriter) {
+
+			for _, invariant := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					firstNonEmpty(invariant.ID, "-"),
+					firstNonEmpty(invariant.Category, "-"),
+					firstNonEmpty(invariant.Scope, "-"),
+					firstNonEmpty(invariant.DefaultMode, "-"),
+					firstNonEmpty(invariant.Severity, "-"),
+					firstNonEmpty(invariant.AutomaticActionContractID, "-"),
+					firstNonEmpty(invariant.RunbookRef, "-"))
+
+			}
+		})
+
 }
 
 func writeInvariantDefinition(w io.Writer, invariant model.InvariantDefinition) error {
@@ -153,48 +143,40 @@ func writeInvariantDefinition(w io.Writer, invariant model.InvariantDefinition) 
 func writePlatformControlMechanismTable(w io.Writer, mechanisms []model.PlatformControlMechanism) error {
 	sorted := append([]model.PlatformControlMechanism(nil), mechanisms...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "MECHANISM\tCATEGORY\tSTATUS\tMODE\tIMPLEMENTATION"); err != nil {
-		return err
-	}
-	for _, mechanism := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\n",
-			firstNonEmpty(mechanism.ID, "-"),
-			firstNonEmpty(mechanism.Category, "-"),
-			firstNonEmpty(mechanism.Status, "-"),
-			firstNonEmpty(mechanism.Mode, "-"),
-			firstNonEmpty(mechanism.ImplementationRef, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"MECHANISM\tCATEGORY\tSTATUS\tMODE\tIMPLEMENTATION", func(tw *errWriter) {
+
+			for _, mechanism := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+					firstNonEmpty(mechanism.ID, "-"),
+					firstNonEmpty(mechanism.Category, "-"),
+					firstNonEmpty(mechanism.Status, "-"),
+					firstNonEmpty(mechanism.Mode, "-"),
+					firstNonEmpty(mechanism.ImplementationRef, "-"))
+
+			}
+		})
+
 }
 
 func writePlatformLKGPolicyTable(w io.Writer, policies []model.PlatformLKGPolicyDefinition) error {
 	sorted := append([]model.PlatformLKGPolicyDefinition(nil), policies...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ArtifactKind < sorted[j].ArtifactKind })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "ARTIFACT\tSTORAGE\tPATH_ENV\tMAX_AGE\tMAX_STALE\tGENERATIONS\tARCHIVE_LIMIT\tEXPIRY"); err != nil {
-		return err
-	}
-	for _, policy := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s\n",
-			firstNonEmpty(policy.ArtifactKind, "-"),
-			firstNonEmpty(policy.StorageLocation, "-"),
-			firstNonEmpty(policy.CachePathEnv, "-"),
-			firstNonEmpty(policy.MaxAge, "-"),
-			firstNonEmpty(policy.MaxStale, "-"),
-			policy.MinimumGenerations,
-			policy.ArchiveLimit,
-			firstNonEmpty(policy.ExpiryBehavior, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"ARTIFACT\tSTORAGE\tPATH_ENV\tMAX_AGE\tMAX_STALE\tGENERATIONS\tARCHIVE_LIMIT\tEXPIRY", func(tw *errWriter) {
+
+			for _, policy := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s\n",
+					firstNonEmpty(policy.ArtifactKind, "-"),
+					firstNonEmpty(policy.StorageLocation, "-"),
+					firstNonEmpty(policy.CachePathEnv, "-"),
+					firstNonEmpty(policy.MaxAge, "-"),
+					firstNonEmpty(policy.MaxStale, "-"),
+					policy.MinimumGenerations,
+					policy.ArchiveLimit,
+					firstNonEmpty(policy.ExpiryBehavior, "-"))
+
+			}
+		})
+
 }

@@ -125,12 +125,9 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 }
 
 func (c *CLI) newAppDatabaseAccessCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "access",
-		Short: "Manage external access grants for the app managed Postgres database",
-	}
-	cmd.AddCommand(c.newAppDatabaseAccessShowCommand(), c.newAppDatabaseAccessCreateCommand(), c.newAppDatabaseAccessRevokeCommand(), c.newAppDatabaseAccessTunnelCommand())
-	return cmd
+	return newGroupCmd("access",
+		"Manage external access grants for the app managed Postgres database", nil, c.newAppDatabaseAccessShowCommand(), c.newAppDatabaseAccessCreateCommand(), c.newAppDatabaseAccessRevokeCommand(), c.newAppDatabaseAccessTunnelCommand())
+
 }
 
 func (c *CLI) newAppDatabaseAccessShowCommand() *cobra.Command {
@@ -193,18 +190,18 @@ func (c *CLI) newAppDatabaseAccessRevokeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app":      redactAppForOutput(app),
-					"removed":  response.Removed,
-					"grant_id": strings.TrimSpace(args[1]),
-				})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "grant_id", Value: strings.TrimSpace(args[1])},
-				kvPair{Key: "removed", Value: fmt.Sprintf("%t", response.Removed)},
-			)
+			return c.renderJSONOr(map[string]any{
+				"app":      redactAppForOutput(app),
+				"removed":  response.Removed,
+				"grant_id": strings.TrimSpace(args[1]),
+			}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "app_id", Value: app.ID},
+					kvPair{Key: "grant_id", Value: strings.TrimSpace(args[1])},
+					kvPair{Key: "removed", Value: fmt.Sprintf("%t", response.Removed)},
+				)
+			})
 		}),
 	}
 	return cmd
@@ -308,24 +305,24 @@ func (c *CLI) renderAppDatabaseAccessResponse(app model.App, grants []model.AppD
 func (c *CLI) renderAppDatabaseAccessGrantCreate(app model.App, response appDatabaseAccessGrantCreateResponse, listen string) error {
 	grant := response.Grant
 	tunnelCommand := fmt.Sprintf("fugue app db access tunnel %s --grant-id %s --token %s --listen %s", app.Name, grant.ID, response.Secret, strings.TrimSpace(listen))
-	if c.wantsJSON() {
-		return c.writeJSON(map[string]any{
-			"app":            redactAppForOutput(app),
-			"grant":          grant,
-			"secret":         response.Secret,
-			"listen":         strings.TrimSpace(listen),
-			"tunnel_command": tunnelCommand,
-		})
-	}
-	return writeKeyValues(c.stdout,
-		kvPair{Key: "app_id", Value: app.ID},
-		kvPair{Key: "grant_id", Value: grant.ID},
-		kvPair{Key: "grant_status", Value: grant.Status},
-		kvPair{Key: "grant_mode", Value: grant.Mode},
-		kvPair{Key: "secret", Value: response.Secret},
-		kvPair{Key: "listen", Value: strings.TrimSpace(listen)},
-		kvPair{Key: "tunnel_command", Value: tunnelCommand},
-	)
+	return c.renderJSONOr(map[string]any{
+		"app":            redactAppForOutput(app),
+		"grant":          grant,
+		"secret":         response.Secret,
+		"listen":         strings.TrimSpace(listen),
+		"tunnel_command": tunnelCommand,
+	}, func() error {
+
+		return writeKeyValues(c.stdout,
+			kvPair{Key: "app_id", Value: app.ID},
+			kvPair{Key: "grant_id", Value: grant.ID},
+			kvPair{Key: "grant_status", Value: grant.Status},
+			kvPair{Key: "grant_mode", Value: grant.Mode},
+			kvPair{Key: "secret", Value: response.Secret},
+			kvPair{Key: "listen", Value: strings.TrimSpace(listen)},
+			kvPair{Key: "tunnel_command", Value: tunnelCommand},
+		)
+	})
 }
 
 func (c *CLI) serveAppDatabaseTunnel(ctx context.Context, client *Client, appID, grantID, token, listen string) error {

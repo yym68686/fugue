@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -15,17 +14,12 @@ import (
 )
 
 func (c *CLI) newSourceUploadCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "source-upload",
-		Short: "Inspect uploaded source archives and their import references",
-	}
-	cmd.AddCommand(
-		c.newSourceUploadShowCommand(),
+	return newGroupCmd("source-upload",
+		"Inspect uploaded source archives and their import references", nil, c.newSourceUploadShowCommand(),
 		c.newSourceUploadStatusCommand(),
 		c.newSourceUploadResumeCommand(),
-		c.newSourceUploadDownloadCommand(),
-	)
-	return cmd
+		c.newSourceUploadDownloadCommand())
+
 }
 
 func (c *CLI) newSourceUploadShowCommand() *cobra.Command {
@@ -39,10 +33,10 @@ func (c *CLI) newSourceUploadShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"source_upload": inspection})
-			}
-			return renderSourceUploadInspection(c.stdout, inspection)
+			return c.renderJSONOr(map[string]any{"source_upload": inspection}, func() error {
+
+				return renderSourceUploadInspection(c.stdout, inspection)
+			})
 		}),
 	}
 }
@@ -88,19 +82,19 @@ inspection still uses the current API key, but the archive bytes require
 			if err := os.WriteFile(outputPath, archiveBytes, 0o600); err != nil {
 				return fmt.Errorf("write archive %s: %w", outputPath, err)
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"source_upload": upload,
-					"archive":       outputPath,
-					"bytes":         len(archiveBytes),
-				})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "upload_id", Value: strings.TrimSpace(upload.ID)},
-				kvPair{Key: "archive", Value: outputPath},
-				kvPair{Key: "bytes", Value: fmt.Sprintf("%d", len(archiveBytes))},
-				kvPair{Key: "archive_sha256", Value: strings.TrimSpace(upload.SHA256)},
-			)
+			return c.renderJSONOr(map[string]any{
+				"source_upload": upload,
+				"archive":       outputPath,
+				"bytes":         len(archiveBytes),
+			}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "upload_id", Value: strings.TrimSpace(upload.ID)},
+					kvPair{Key: "archive", Value: outputPath},
+					kvPair{Key: "bytes", Value: fmt.Sprintf("%d", len(archiveBytes))},
+					kvPair{Key: "archive_sha256", Value: strings.TrimSpace(upload.SHA256)},
+				)
+			})
 		},
 	}
 	cmd.Flags().StringVarP(&opts.Output, "output", "o", "", "Output archive path. Defaults to the uploaded filename")
@@ -138,27 +132,22 @@ func writeSourceUploadReferenceTable(w io.Writer, references []model.SourceUploa
 		}
 		return strings.TrimSpace(sorted[i].OperationID) < strings.TrimSpace(sorted[j].OperationID)
 	})
+	return writeTabTable(w,
+		"OPERATION\tTYPE\tSTATUS\tAPP\tBUILD\tSOURCE_DIR\tIMAGE\tUPDATED", func(tw *errWriter) {
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "OPERATION\tTYPE\tSTATUS\tAPP\tBUILD\tSOURCE_DIR\tIMAGE\tUPDATED"); err != nil {
-		return err
-	}
-	for _, reference := range sorted {
-		appName := firstNonEmptyTrimmed(strings.TrimSpace(reference.AppName), strings.TrimSpace(reference.AppID))
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			strings.TrimSpace(reference.OperationID),
-			strings.TrimSpace(reference.OperationType),
-			strings.TrimSpace(reference.OperationStatus),
-			appName,
-			strings.TrimSpace(reference.BuildStrategy),
-			strings.TrimSpace(reference.SourceDir),
-			strings.TrimSpace(reference.ResolvedImageRef),
-			formatTime(reference.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+			for _, reference := range sorted {
+				appName := firstNonEmptyTrimmed(strings.TrimSpace(reference.AppName), strings.TrimSpace(reference.AppID))
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					strings.TrimSpace(reference.OperationID),
+					strings.TrimSpace(reference.OperationType),
+					strings.TrimSpace(reference.OperationStatus),
+					appName,
+					strings.TrimSpace(reference.BuildStrategy),
+					strings.TrimSpace(reference.SourceDir),
+					strings.TrimSpace(reference.ResolvedImageRef),
+					formatTime(reference.UpdatedAt))
+
+			}
+		})
+
 }

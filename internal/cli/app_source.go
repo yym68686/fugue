@@ -12,16 +12,11 @@ import (
 )
 
 func (c *CLI) newAppSourceCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "source",
-		Short: "Inspect app source provenance and build inputs",
-	}
-	cmd.AddCommand(
-		c.newAppSourceShowCommand(),
+	return newGroupCmd("source",
+		"Inspect app source provenance and build inputs", nil, c.newAppSourceShowCommand(),
 		c.newAppSyncCommand(),
-		c.newAppSourceBindGitHubCommand(),
-	)
-	return cmd
+		c.newAppSourceBindGitHubCommand())
+
 }
 
 func (c *CLI) newAppSourceShowCommand() *cobra.Command {

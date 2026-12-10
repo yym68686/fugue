@@ -11,7 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"fugue/internal/model"
@@ -44,16 +44,11 @@ type dnsDelegationCloudflareAction struct {
 }
 
 func (c *CLI) newAdminDNSDelegationCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "delegation",
-		Short: "Plan, apply, or roll back dns.fugue.pro parent-zone delegation",
-	}
-	cmd.AddCommand(
-		c.newAdminDNSDelegationPlanCommand(),
+	return newGroupCmd("delegation",
+		"Plan, apply, or roll back dns.fugue.pro parent-zone delegation", nil, c.newAdminDNSDelegationPlanCommand(),
 		c.newAdminDNSDelegationApplyCommand(),
-		c.newAdminDNSDelegationRollbackCommand(),
-	)
-	return cmd
+		c.newAdminDNSDelegationRollbackCommand())
+
 }
 
 func (c *CLI) newAdminDNSDelegationPlanCommand() *cobra.Command {
@@ -69,15 +64,15 @@ func (c *CLI) newAdminDNSDelegationPlanCommand() *cobra.Command {
 			if err := validateDNSDelegationPlanSafety(response.Zone, response.DelegationPlan); err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"dry_run":   true,
-					"operation": "plan",
-					"preflight": response,
-					"actions":   dnsDelegationPlannedActions("apply", response.DelegationPlan),
-				})
-			}
-			return writeDNSDelegationCommandPlan(c.stdout, "plan", true, response, dnsDelegationPlannedActions("apply", response.DelegationPlan))
+			return c.renderJSONOr(map[string]any{
+				"dry_run":   true,
+				"operation": "plan",
+				"preflight": response,
+				"actions":   dnsDelegationPlannedActions("apply", response.DelegationPlan),
+			}, func() error {
+
+				return writeDNSDelegationCommandPlan(c.stdout, "plan", true, response, dnsDelegationPlannedActions("apply", response.DelegationPlan))
+			})
 		},
 	}
 	addDNSDelegationPreflightFlags(cmd, &opts)
@@ -102,15 +97,15 @@ func (c *CLI) newAdminDNSDelegationApplyCommand() *cobra.Command {
 			}
 			if !opts.Confirm {
 				actions := dnsDelegationPlannedActions("apply", response.DelegationPlan)
-				if c.wantsJSON() {
-					return c.writeJSON(map[string]any{
-						"dry_run":   true,
-						"operation": "apply",
-						"preflight": response,
-						"actions":   actions,
-					})
-				}
-				return writeDNSDelegationCommandPlan(c.stdout, "apply", true, response, actions)
+				return c.renderJSONOr(map[string]any{
+					"dry_run":   true,
+					"operation": "apply",
+					"preflight": response,
+					"actions":   actions,
+				}, func() error {
+
+					return writeDNSDelegationCommandPlan(c.stdout, "apply", true, response, actions)
+				})
 			}
 			cloudflare, err := newCloudflareDNSClientFromOptions(opts)
 			if err != nil {
@@ -122,15 +117,15 @@ func (c *CLI) newAdminDNSDelegationApplyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"dry_run":   false,
-					"operation": "apply",
-					"preflight": response,
-					"actions":   actions,
-				})
-			}
-			return writeDNSDelegationCommandPlan(c.stdout, "apply", false, response, actions)
+			return c.renderJSONOr(map[string]any{
+				"dry_run":   false,
+				"operation": "apply",
+				"preflight": response,
+				"actions":   actions,
+			}, func() error {
+
+				return writeDNSDelegationCommandPlan(c.stdout, "apply", false, response, actions)
+			})
 		},
 	}
 	addDNSDelegationPreflightFlags(cmd, &opts)
@@ -154,15 +149,15 @@ func (c *CLI) newAdminDNSDelegationRollbackCommand() *cobra.Command {
 			}
 			if !opts.Confirm {
 				actions := dnsDelegationPlannedActions("rollback", response.DelegationPlan)
-				if c.wantsJSON() {
-					return c.writeJSON(map[string]any{
-						"dry_run":   true,
-						"operation": "rollback",
-						"preflight": response,
-						"actions":   actions,
-					})
-				}
-				return writeDNSDelegationCommandPlan(c.stdout, "rollback", true, response, actions)
+				return c.renderJSONOr(map[string]any{
+					"dry_run":   true,
+					"operation": "rollback",
+					"preflight": response,
+					"actions":   actions,
+				}, func() error {
+
+					return writeDNSDelegationCommandPlan(c.stdout, "rollback", true, response, actions)
+				})
 			}
 			cloudflare, err := newCloudflareDNSClientFromOptions(opts)
 			if err != nil {
@@ -174,15 +169,15 @@ func (c *CLI) newAdminDNSDelegationRollbackCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"dry_run":   false,
-					"operation": "rollback",
-					"preflight": response,
-					"actions":   actions,
-				})
-			}
-			return writeDNSDelegationCommandPlan(c.stdout, "rollback", false, response, actions)
+			return c.renderJSONOr(map[string]any{
+				"dry_run":   false,
+				"operation": "rollback",
+				"preflight": response,
+				"actions":   actions,
+			}, func() error {
+
+				return writeDNSDelegationCommandPlan(c.stdout, "rollback", false, response, actions)
+			})
 		},
 	}
 	addDNSDelegationPreflightFlags(cmd, &opts)
@@ -463,23 +458,21 @@ func writeDNSDelegationCommandPlan(w io.Writer, operation string, dryRun bool, r
 }
 
 func writeDNSDelegationActionTable(w io.Writer, actions []dnsDelegationCloudflareAction) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "OPERATION\tNAME\tTYPE\tVALUE\tTTL\tRESULT"); err != nil {
-		return err
-	}
-	for _, action := range actions {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\n",
-			action.Operation,
-			action.Name,
-			action.Type,
-			action.Value,
-			action.TTL,
-			action.Result,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"OPERATION\tNAME\tTYPE\tVALUE\tTTL\tRESULT", func(tw *errWriter) {
+
+			for _, action := range actions {
+				tw.Printf("%s\t%s\t%s\t%s\t%d\t%s\n",
+					action.Operation,
+					action.Name,
+					action.Type,
+					action.Value,
+					action.TTL,
+					action.Result)
+
+			}
+		})
+
 }
 
 type cloudflareDNSClient struct {

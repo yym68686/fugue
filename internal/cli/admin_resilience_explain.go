@@ -57,10 +57,10 @@ func (c *CLI) newAdminReleaseGuardStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"status": status})
-			}
-			return writeReleaseGuardStatus(c.stdout, status)
+			return c.renderJSONOr(map[string]any{"status": status}, func() error {
+
+				return writeReleaseGuardStatus(c.stdout, status)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional hostname, app, node, or subsystem scope")
@@ -82,10 +82,10 @@ func (c *CLI) newAdminTrafficSafetyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"state": state})
-			}
-			return writeTrafficSafetyState(c.stdout, state)
+			return c.renderJSONOr(map[string]any{"state": state}, func() error {
+
+				return writeTrafficSafetyState(c.stdout, state)
+			})
 		}),
 	}
 	explain.Flags().IntVar(&opts.MinHealthyEdges, "min-healthy-edges", opts.MinHealthyEdges, "Minimum healthy eligible edge nodes required")
@@ -108,10 +108,10 @@ func (c *CLI) newAdminRequestCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"explain": explain})
-			}
-			return writeRequestExplain(c.stdout, explain)
+			return c.renderJSONOr(map[string]any{"explain": explain}, func() error {
+
+				return writeRequestExplain(c.stdout, explain)
+			})
 		}),
 	}
 	explain.Flags().StringVar(&opts.Since, "since", "", "Lookback window such as 24h or RFC3339 timestamp")

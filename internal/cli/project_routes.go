@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -14,19 +13,16 @@ import (
 )
 
 func (c *CLI) newProjectRoutesCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "routes",
-		Aliases: []string{"route", "entrypoints"},
-		Short:   "Inspect and replace the project route table",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("routes",
+
+		"Inspect and replace the project route table", []string{"route", "entrypoints"},
+
 		c.newProjectRoutesShowCommand(),
 		c.newProjectRoutesApplyCommand(),
 		c.newProjectRoutesDeleteCommand(),
 		c.newProjectHostRoutePlanCommand(),
-		c.newProjectHostRouteStatusCommand(),
-	)
-	return cmd
+		c.newProjectHostRouteStatusCommand())
+
 }
 
 func (c *CLI) newProjectRoutesShowCommand() *cobra.Command {
@@ -44,10 +40,10 @@ func (c *CLI) newProjectRoutesShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs())
+			return c.renderJSONOr(response, func() error {
+
+				return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs())
+			})
 		}),
 	}
 }
@@ -88,10 +84,10 @@ fugue project routes apply sample-api-web --file routes.yaml
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs())
+			return c.renderJSONOr(response, func() error {
+
+				return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs())
+			})
 		},
 	}
 	cmd.Flags().StringVarP(&opts.File, "file", "f", "", "YAML or JSON file containing domains and entrypoints")
@@ -245,28 +241,27 @@ func renderProjectRouteTable(w io.Writer, table model.ProjectRouteTable, showIDs
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if showIDs {
-		if _, err := fmt.Fprintln(tw, "HOSTNAME\tPATH\tSERVICE\tAPP ID\tENTRYPOINT\tURL"); err != nil {
-			return err
-		}
-	} else if _, err := fmt.Fprintln(tw, "HOSTNAME\tPATH\tSERVICE\tENTRYPOINT\tURL"); err != nil {
-		return err
-	}
-	for _, binding := range table.Bindings {
-		entrypoint := strings.TrimSpace(binding.EntrypointName)
-		if entrypoint == "" {
-			entrypoint = "-"
-		}
+	return writeTabTable(w, "", func(tw *errWriter) {
 		if showIDs {
-			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", binding.Hostname, binding.PathPrefix, firstNonEmpty(binding.Service, binding.AppName), binding.AppID, entrypoint, binding.PublicURL); err != nil {
-				return err
+			tw.Println("HOSTNAME\tPATH\tSERVICE\tAPP ID\tENTRYPOINT\tURL")
+
+		} else {
+			tw.Println("HOSTNAME\tPATH\tSERVICE\tENTRYPOINT\tURL")
+		}
+
+		for _, binding := range table.Bindings {
+			entrypoint := strings.TrimSpace(binding.EntrypointName)
+			if entrypoint == "" {
+				entrypoint = "-"
 			}
-			continue
+			if showIDs {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n", binding.Hostname, binding.PathPrefix, firstNonEmpty(binding.Service, binding.AppName), binding.AppID, entrypoint, binding.PublicURL)
+
+				continue
+			}
+			tw.Printf("%s\t%s\t%s\t%s\t%s\n", binding.Hostname, binding.PathPrefix, firstNonEmpty(binding.Service, binding.AppName), entrypoint, binding.PublicURL)
+
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", binding.Hostname, binding.PathPrefix, firstNonEmpty(binding.Service, binding.AppName), entrypoint, binding.PublicURL); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	})
+
 }

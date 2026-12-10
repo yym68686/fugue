@@ -68,12 +68,9 @@ type diagnosticEvidenceResult struct {
 }
 
 func (c *CLI) newLogsCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "logs",
-		Short: "Collect correlated log evidence for investigation workflows",
-	}
-	cmd.AddCommand(c.newLogsCollectCommand(), c.newLogsQueryCommand())
-	return cmd
+	return newGroupCmd("logs",
+		"Collect correlated log evidence for investigation workflows", nil, c.newLogsCollectCommand(), c.newLogsQueryCommand())
+
 }
 
 func (c *CLI) newLogsCollectCommand() *cobra.Command {
@@ -92,10 +89,10 @@ func (c *CLI) newLogsCollectCommand() *cobra.Command {
 			}
 			result := c.collectDiagnosticEvidence(client, app, opts)
 			sanitized := sanitizeDiagnosticEvidenceResult(result, c.shouldRedact())
-			if c.wantsJSON() {
-				return c.writeJSON(sanitized)
-			}
-			return renderDiagnosticEvidenceResult(c.stdout, sanitized)
+			return c.renderJSONOr(sanitized, func() error {
+
+				return renderDiagnosticEvidenceResult(c.stdout, sanitized)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Since, "since", "", "Requested time window label for the investigation, for example 1h")

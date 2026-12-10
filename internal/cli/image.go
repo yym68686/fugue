@@ -139,10 +139,10 @@ func (c *CLI) newImageReadCommand(kind string) *cobra.Command {
 			return err
 		}
 		if kind == "show" {
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"image": item})
-			}
-			return writeKeyValues(c.stdout, kvPair{Key: "image_id", Value: item.ID}, kvPair{Key: "image_ref", Value: item.ImageRef}, kvPair{Key: "digest", Value: item.CanonicalDigest})
+			return c.renderJSONOr(map[string]any{"image": item}, func() error {
+
+				return writeKeyValues(c.stdout, kvPair{Key: "image_id", Value: item.ID}, kvPair{Key: "image_ref", Value: item.ImageRef}, kvPair{Key: "digest", Value: item.CanonicalDigest})
+			})
 		}
 		var result map[string]any
 		if err := client.doJSON(http.MethodGet, "/v1/images/"+url.PathEscape(item.ID)+"/"+kind, nil, &result); err != nil {

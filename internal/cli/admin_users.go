@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 )
@@ -88,18 +87,13 @@ type adminUserUsageSnapshotEntry struct {
 }
 
 func (c *CLI) newAdminUsersCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "users",
-		Short: "Inspect product-layer admin user snapshots from fugue-web",
-	}
-	cmd.AddCommand(
-		c.newAdminUsersListCommand(),
+	return newGroupCmd("users",
+		"Inspect product-layer admin user snapshots from fugue-web", nil, c.newAdminUsersListCommand(),
 		c.newAdminUsersShowCommand(),
 		c.newAdminUsersResolveCommand(),
 		c.newAdminUsersEnrichCommand(),
-		c.newAdminUsersUsageCommand(),
-	)
-	return cmd
+		c.newAdminUsersUsageCommand())
+
 }
 
 func (c *CLI) newAdminUsersListCommand() *cobra.Command {
@@ -119,10 +113,10 @@ func (c *CLI) newAdminUsersListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(snapshot)
-			}
-			return renderAdminUsersSnapshot(c.stdout, snapshot)
+			return c.renderJSONOr(snapshot, func() error {
+
+				return renderAdminUsersSnapshot(c.stdout, snapshot)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value")
@@ -150,14 +144,14 @@ func (c *CLI) newAdminUsersShowCommand() *cobra.Command {
 			if !ok {
 				return fmt.Errorf("admin user %q not found", args[0])
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"enrichmentState": snapshot.EnrichmentState,
-					"errors":          snapshot.Errors,
-					"user":            user,
-				})
-			}
-			return renderAdminUser(c.stdout, snapshot.Errors, user)
+			return c.renderJSONOr(map[string]any{
+				"enrichmentState": snapshot.EnrichmentState,
+				"errors":          snapshot.Errors,
+				"user":            user,
+			}, func() error {
+
+				return renderAdminUser(c.stdout, snapshot.Errors, user)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value")
@@ -180,10 +174,10 @@ func (c *CLI) newAdminUsersEnrichCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(snapshot)
-			}
-			return renderAdminUsersSnapshot(c.stdout, snapshot)
+			return c.renderJSONOr(snapshot, func() error {
+
+				return renderAdminUsersSnapshot(c.stdout, snapshot)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value")
@@ -211,14 +205,14 @@ func (c *CLI) newAdminUsersResolveCommand() *cobra.Command {
 			if !ok {
 				return fmt.Errorf("admin user %q not found", args[0])
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"enrichmentState": snapshot.EnrichmentState,
-					"errors":          snapshot.Errors,
-					"user":            user,
-				})
-			}
-			return renderAdminUserResolve(c.stdout, snapshot.Errors, user)
+			return c.renderJSONOr(map[string]any{
+				"enrichmentState": snapshot.EnrichmentState,
+				"errors":          snapshot.Errors,
+				"user":            user,
+			}, func() error {
+
+				return renderAdminUserResolve(c.stdout, snapshot.Errors, user)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value")
@@ -241,10 +235,10 @@ func (c *CLI) newAdminUsersUsageCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(snapshot)
-			}
-			return renderAdminUsersUsageSnapshot(c.stdout, snapshot)
+			return c.renderJSONOr(snapshot, func() error {
+
+				return renderAdminUsersUsageSnapshot(c.stdout, snapshot)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value")
@@ -359,29 +353,25 @@ func renderAdminUserResolve(w io.Writer, errors []string, user adminUserView) er
 }
 
 func renderAdminUsersUsageSnapshot(w io.Writer, snapshot adminUsersUsageSnapshot) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "EMAIL\tSERVICES\tCPU\tMEMORY\tIMAGE\tDISK"); err != nil {
-		return err
-	}
-	entries := append([]adminUserUsageSnapshotEntry(nil), snapshot.Users...)
-	sort.Slice(entries, func(i, j int) bool {
-		return strings.Compare(strings.ToLower(entries[i].Email), strings.ToLower(entries[j].Email)) < 0
-	})
-	for _, entry := range entries {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%d\t%s\t%s\t%s\t%s\n",
-			entry.Email,
-			entry.ServiceCount,
-			entry.Usage.CPULabel,
-			entry.Usage.MemoryLabel,
-			entry.Usage.ImageLabel,
-			entry.Usage.DiskLabel,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"EMAIL\tSERVICES\tCPU\tMEMORY\tIMAGE\tDISK", func(tw *errWriter) {
+
+			entries := append([]adminUserUsageSnapshotEntry(nil), snapshot.Users...)
+			sort.Slice(entries, func(i, j int) bool {
+				return strings.Compare(strings.ToLower(entries[i].Email), strings.ToLower(entries[j].Email)) < 0
+			})
+			for _, entry := range entries {
+				tw.Printf("%s\t%d\t%s\t%s\t%s\t%s\n",
+					entry.Email,
+					entry.ServiceCount,
+					entry.Usage.CPULabel,
+					entry.Usage.MemoryLabel,
+					entry.Usage.ImageLabel,
+					entry.Usage.DiskLabel)
+
+			}
+		})
+
 }
 
 func writeAdminUsersTable(w io.Writer, users []adminUserView) error {
@@ -389,27 +379,23 @@ func writeAdminUsersTable(w io.Writer, users []adminUserView) error {
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(strings.ToLower(sorted[i].Email), strings.ToLower(sorted[j].Email)) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "EMAIL\tNAME\tSTATUS\tADMIN\tVERIFIED\tPROVIDER\tSERVICES\tLAST LOGIN"); err != nil {
-		return err
-	}
-	for _, user := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%t\t%t\t%s\t%d\t%s\n",
-			user.Email,
-			firstNonEmpty(user.Name, user.Email),
-			user.Status,
-			user.IsAdmin,
-			user.Verified,
-			user.Provider,
-			user.ServiceCount,
-			firstNonEmpty(user.LastLoginLabel, user.LastLoginExact),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"EMAIL\tNAME\tSTATUS\tADMIN\tVERIFIED\tPROVIDER\tSERVICES\tLAST LOGIN", func(tw *errWriter) {
+
+			for _, user := range sorted {
+				tw.Printf("%s\t%s\t%s\t%t\t%t\t%s\t%d\t%s\n",
+					user.Email,
+					firstNonEmpty(user.Name, user.Email),
+					user.Status,
+					user.IsAdmin,
+					user.Verified,
+					user.Provider,
+					user.ServiceCount,
+					firstNonEmpty(user.LastLoginLabel, user.LastLoginExact))
+
+			}
+		})
+
 }
 
 func summarizeAdminUserUsage(usage adminUserUsageView) string {

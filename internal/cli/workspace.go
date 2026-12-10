@@ -45,19 +45,16 @@ type workspaceRemoveOptions struct {
 }
 
 func (c *CLI) newFilesystemCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "fs",
-		Aliases: []string{"filesystem"},
-		Short:   "Browse application business files",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("fs",
+
+		"Browse application business files", []string{"filesystem"},
+
 		c.newWorkspaceListCommand(),
 		c.newWorkspaceReadCommand(),
 		c.newWorkspaceWriteCommand(),
 		c.newWorkspaceMkdirCommand(),
-		c.newWorkspaceRemoveCommand(),
-	)
-	return cmd
+		c.newWorkspaceRemoveCommand())
+
 }
 
 func (c *CLI) newWorkspaceListCommand() *cobra.Command {
@@ -84,10 +81,10 @@ func (c *CLI) newWorkspaceListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeWorkspaceTree(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return writeWorkspaceTree(c.stdout, response)
+			})
 		}),
 	}
 	bindWorkspaceCommonFlags(cmd, &opts)

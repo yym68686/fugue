@@ -128,11 +128,10 @@ func (c *CLI) newVersionCommand() *cobra.Command {
 				result.ReleaseURL = release.HTMLURL
 				result.UpdateAvailable = shouldUpgradeToCLIRelease(info.Version, release.TagName)
 			}
+			return c.renderJSONOr(result, func() error {
 
-			if c.wantsJSON() {
-				return c.writeJSON(result)
-			}
-			return renderCLIVersionResult(c.stdout, result)
+				return renderCLIVersionResult(c.stdout, result)
+			})
 		},
 	}
 	cmd.Flags().BoolVar(&opts.CheckLatest, "check-latest", false, "Also look up the latest released Fugue CLI version")
@@ -174,19 +173,19 @@ func (c *CLI) newUpgradeCommand() *cobra.Command {
 				} else {
 					result.Status = "available"
 				}
-				if c.wantsJSON() {
-					return c.writeJSON(result)
-				}
-				return renderCLIUpgradeResult(c.stdout, result)
+				return c.renderJSONOr(result, func() error {
+
+					return renderCLIUpgradeResult(c.stdout, result)
+				})
 			}
 
 			if !result.UpdateAvailable {
 				result.UpToDate = true
 				result.Status = "up-to-date"
-				if c.wantsJSON() {
-					return c.writeJSON(result)
-				}
-				return renderCLIUpgradeResult(c.stdout, result)
+				return c.renderJSONOr(result, func() error {
+
+					return renderCLIUpgradeResult(c.stdout, result)
+				})
 			}
 
 			destinationPath, err := resolveCLIExecutableDestination()
@@ -223,11 +222,10 @@ func (c *CLI) newUpgradeCommand() *cobra.Command {
 			}
 
 			resetCLIUpdateNoticeCache(info.Version, release.TagName, release.HTMLURL)
+			return c.renderJSONOr(result, func() error {
 
-			if c.wantsJSON() {
-				return c.writeJSON(result)
-			}
-			return renderCLIUpgradeResult(c.stdout, result)
+				return renderCLIUpgradeResult(c.stdout, result)
+			})
 		},
 	}
 	cmd.Flags().BoolVar(&opts.Check, "check", false, "Only check whether a newer Fugue CLI release is available")

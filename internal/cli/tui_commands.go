@@ -57,10 +57,10 @@ func (c *CLI) newTUITopCommand(kind string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(snapshot)
-			}
-			return renderTUIPlain(c, snapshot)
+			return c.renderJSONOr(snapshot, func() error {
+
+				return renderTUIPlain(c, snapshot)
+			})
 		}
 		return c.runTUI(cmd, provider, target, opts)
 	}}

@@ -108,52 +108,37 @@ func collectBackupList[T any](
 }
 
 func (c *CLI) newBackupCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "backup",
-		Short: "Manage backup backends, policies, runs, artifacts, and restore plans",
-	}
-	cmd.AddCommand(
-		c.newBackupBackendCommand(),
+	return newGroupCmd("backup",
+		"Manage backup backends, policies, runs, artifacts, and restore plans", nil, c.newBackupBackendCommand(),
 		c.newBackupPolicyCommand(),
 		c.newBackupRunCommand(),
 		c.newBackupArtifactCommand(),
 		c.newBackupRestoreCommand(),
-		c.newBackupUsageCommand(),
-	)
-	return cmd
+		c.newBackupUsageCommand())
+
 }
 
 func (c *CLI) newAdminBackupCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "backup",
-		Short: "Manage platform backup posture",
-	}
-	cmd.AddCommand(
-		c.newBackupBackendCommand(),
+	return newGroupCmd("backup",
+		"Manage platform backup posture", nil, c.newBackupBackendCommand(),
 		c.newAdminBackupStatusCommand(),
 		c.newAdminBackupEnableCommand(),
 		c.newAdminBackupRunCommand(),
 		c.newAdminBackupListCommand(),
 		c.newAdminBackupShowCommand(),
-		c.newAdminPhysicalBackupCommand(),
-	)
-	return cmd
+		c.newAdminPhysicalBackupCommand())
+
 }
 
 func (c *CLI) newBackupBackendCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "backend",
-		Short: "Manage backup object storage backends",
-	}
-	cmd.AddCommand(
-		c.newBackupBackendListCommand(),
+	return newGroupCmd("backend",
+		"Manage backup object storage backends", nil, c.newBackupBackendListCommand(),
 		c.newBackupBackendCreateCommand(),
 		c.newBackupBackendShowCommand(),
 		c.newBackupBackendDeleteCommand(),
 		c.newBackupBackendTestCommand(),
-		c.newBackupBackendRotateCommand(),
-	)
-	return cmd
+		c.newBackupBackendRotateCommand())
+
 }
 
 func (c *CLI) newBackupBackendListCommand() *cobra.Command {
@@ -166,10 +151,10 @@ func (c *CLI) newBackupBackendListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"backends": backends})
-			}
-			return renderBackupBackends(c.stdout, backends, c.showIDs())
+			return c.renderJSONOr(map[string]any{"backends": backends}, func() error {
+
+				return renderBackupBackends(c.stdout, backends, c.showIDs())
+			})
 		}),
 	}
 }
@@ -186,10 +171,10 @@ func (c *CLI) newBackupBackendCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"backend": backend})
-			}
-			return renderBackupBackend(c.stdout, backend, c.showIDs())
+			return c.renderJSONOr(map[string]any{"backend": backend}, func() error {
+
+				return renderBackupBackend(c.stdout, backend, c.showIDs())
+			})
 		}),
 	}
 	addBackupBackendFlags(cmd, &opts, true)
@@ -209,10 +194,10 @@ func (c *CLI) newBackupBackendRotateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"backend": backend})
-			}
-			return renderBackupBackend(c.stdout, backend, c.showIDs())
+			return c.renderJSONOr(map[string]any{"backend": backend}, func() error {
+
+				return renderBackupBackend(c.stdout, backend, c.showIDs())
+			})
 		}),
 	}
 	addBackupBackendFlags(cmd, &opts, false)
@@ -230,10 +215,10 @@ func (c *CLI) newBackupBackendShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"backend": backend})
-			}
-			return renderBackupBackend(c.stdout, backend, true)
+			return c.renderJSONOr(map[string]any{"backend": backend}, func() error {
+
+				return renderBackupBackend(c.stdout, backend, true)
+			})
 		}),
 	}
 }
@@ -338,14 +323,11 @@ func backupBackendRequestMap(name string, opts backupBackendCreateOptions) map[s
 }
 
 func (c *CLI) newBackupPolicyCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "policy", Short: "Manage backup policies"}
-	cmd.AddCommand(
-		c.newBackupPolicyListCommand(),
+	return newGroupCmd("policy", "Manage backup policies", nil, c.newBackupPolicyListCommand(),
 		c.newBackupPolicyShowCommand(),
 		c.newBackupPolicyEnableCommand(),
-		c.newBackupPolicyDisableCommand(),
-	)
-	return cmd
+		c.newBackupPolicyDisableCommand())
+
 }
 
 func (c *CLI) newBackupPolicyListCommand() *cobra.Command {
@@ -371,10 +353,10 @@ func (c *CLI) newBackupPolicyListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"policies": policies})
-			}
-			return renderBackupPolicies(c.stdout, policies, c.showIDs())
+			return c.renderJSONOr(map[string]any{"policies": policies}, func() error {
+
+				return renderBackupPolicies(c.stdout, policies, c.showIDs())
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.TargetType, "target", "", "Target type filter")
@@ -394,10 +376,10 @@ func (c *CLI) newBackupPolicyShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"policy": policy})
-			}
-			return renderBackupPolicy(c.stdout, policy, true)
+			return c.renderJSONOr(map[string]any{"policy": policy}, func() error {
+
+				return renderBackupPolicy(c.stdout, policy, true)
+			})
 		}),
 	}
 }
@@ -416,10 +398,10 @@ func (c *CLI) newBackupPolicyEnableCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"policy": policy})
-			}
-			return renderBackupPolicy(c.stdout, policy, c.showIDs())
+			return c.renderJSONOr(map[string]any{"policy": policy}, func() error {
+
+				return renderBackupPolicy(c.stdout, policy, c.showIDs())
+			})
 		}),
 	}
 	addBackupPolicyFlags(cmd, &opts)
@@ -436,10 +418,10 @@ func (c *CLI) newBackupPolicyDisableCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"policy": policy})
-			}
-			return renderBackupPolicy(c.stdout, policy, c.showIDs())
+			return c.renderJSONOr(map[string]any{"policy": policy}, func() error {
+
+				return renderBackupPolicy(c.stdout, policy, c.showIDs())
+			})
 		}),
 	}
 }
@@ -498,13 +480,10 @@ func backupPolicyRequestMap(opts backupPolicyOptions, enabled bool) (map[string]
 }
 
 func (c *CLI) newBackupRunCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "run", Short: "Create and inspect backup runs"}
-	cmd.AddCommand(
-		c.newBackupRunListCommand(),
+	return newGroupCmd("run", "Create and inspect backup runs", nil, c.newBackupRunListCommand(),
 		c.newBackupRunStartCommand(),
-		c.newBackupRunShowCommand(),
-	)
-	return cmd
+		c.newBackupRunShowCommand())
+
 }
 
 func (c *CLI) newBackupRunListCommand() *cobra.Command {
@@ -540,10 +519,10 @@ func (c *CLI) newBackupRunListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"runs": runs})
-			}
-			return renderBackupRuns(c.stdout, runs, c.showIDs())
+			return c.renderJSONOr(map[string]any{"runs": runs}, func() error {
+
+				return renderBackupRuns(c.stdout, runs, c.showIDs())
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.PolicyID, "policy", "", "Policy id filter")
@@ -565,10 +544,10 @@ func (c *CLI) newBackupRunStartCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(resp)
-			}
-			return renderBackupRun(c.stdout, resp.Run, c.showIDs())
+			return c.renderJSONOr(resp, func() error {
+
+				return renderBackupRun(c.stdout, resp.Run, c.showIDs())
+			})
 		}),
 	}
 	addBackupRunFlags(cmd, &opts)
@@ -668,14 +647,11 @@ func (c *CLI) waitForBackupRun(client *Client, runID string) (backupRunEnvelope,
 }
 
 func (c *CLI) newBackupArtifactCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "artifact", Short: "Inspect backup artifacts"}
-	cmd.AddCommand(
-		c.newBackupArtifactListCommand(),
+	return newGroupCmd("artifact", "Inspect backup artifacts", nil, c.newBackupArtifactListCommand(),
 		c.newBackupArtifactShowCommand(),
 		c.newBackupArtifactDeleteCommand(),
-		c.newRecoveredBackupRetirementCommand(),
-	)
-	return cmd
+		c.newRecoveredBackupRetirementCommand())
+
 }
 
 func (c *CLI) newBackupArtifactListCommand() *cobra.Command {
@@ -715,10 +691,10 @@ func (c *CLI) newBackupArtifactListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"artifacts": artifacts})
-			}
-			return renderBackupArtifacts(c.stdout, artifacts, c.showIDs())
+			return c.renderJSONOr(map[string]any{"artifacts": artifacts}, func() error {
+
+				return renderBackupArtifacts(c.stdout, artifacts, c.showIDs())
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.PolicyID, "policy", "", "Policy id filter")
@@ -740,10 +716,10 @@ func (c *CLI) newBackupArtifactShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"artifact": artifact})
-			}
-			return renderBackupArtifact(c.stdout, artifact, true)
+			return c.renderJSONOr(map[string]any{"artifact": artifact}, func() error {
+
+				return renderBackupArtifact(c.stdout, artifact, true)
+			})
 		}),
 	}
 }
@@ -768,14 +744,11 @@ func (c *CLI) newBackupArtifactDeleteCommand() *cobra.Command {
 }
 
 func (c *CLI) newBackupRestoreCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "restore", Short: "Create and inspect backup restore plans"}
-	cmd.AddCommand(
-		c.newBackupRestorePlanCommand(),
+	return newGroupCmd("restore", "Create and inspect backup restore plans", nil, c.newBackupRestorePlanCommand(),
 		c.newBackupRestoreRunCommand(),
 		c.newBackupRestoreListCommand(),
-		c.newBackupRestoreOfflineControlPlaneCommand(),
-	)
-	return cmd
+		c.newBackupRestoreOfflineControlPlaneCommand())
+
 }
 
 func (c *CLI) newBackupRestorePlanCommand() *cobra.Command {
@@ -789,10 +762,10 @@ func (c *CLI) newBackupRestorePlanCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"plan": plan})
-			}
-			return renderBackupRestorePlan(c.stdout, plan, true)
+			return c.renderJSONOr(map[string]any{"plan": plan}, func() error {
+
+				return renderBackupRestorePlan(c.stdout, plan, true)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&mode, "mode", mode, "Restore mode: plan-only, clone, replace, offline-control-plane")
@@ -809,10 +782,10 @@ func (c *CLI) newBackupRestoreRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"run": run})
-			}
-			return renderBackupRestoreRun(c.stdout, run, true)
+			return c.renderJSONOr(map[string]any{"run": run}, func() error {
+
+				return renderBackupRestoreRun(c.stdout, run, true)
+			})
 		}),
 	}
 }
@@ -827,10 +800,10 @@ func (c *CLI) newBackupRestoreListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"plans": plans})
-			}
-			return renderBackupRestorePlans(c.stdout, plans, c.showIDs())
+			return c.renderJSONOr(map[string]any{"plans": plans}, func() error {
+
+				return renderBackupRestorePlans(c.stdout, plans, c.showIDs())
+			})
 		}),
 	}
 }
@@ -866,10 +839,10 @@ func (c *CLI) newBackupUsageCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"usage": usage})
-			}
-			return renderBackupUsage(c.stdout, usage)
+			return c.renderJSONOr(map[string]any{"usage": usage}, func() error {
+
+				return renderBackupUsage(c.stdout, usage)
+			})
 		}),
 	}
 }
@@ -883,10 +856,10 @@ func (c *CLI) newAdminBackupStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(status)
-			}
-			return renderAdminBackupStatus(c.stdout, status, c.showIDs())
+			return c.renderJSONOr(status, func() error {
+
+				return renderAdminBackupStatus(c.stdout, status, c.showIDs())
+			})
 		}),
 	}
 }
@@ -905,10 +878,10 @@ func (c *CLI) newAdminBackupEnableCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"policy": policy})
-			}
-			return renderBackupPolicy(c.stdout, policy, c.showIDs())
+			return c.renderJSONOr(map[string]any{"policy": policy}, func() error {
+
+				return renderBackupPolicy(c.stdout, policy, c.showIDs())
+			})
 		}),
 	}
 	addBackupPolicyFlags(cmd, &opts)
@@ -925,10 +898,10 @@ func (c *CLI) newAdminBackupRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(resp)
-			}
-			return renderBackupRun(c.stdout, resp.Run, c.showIDs())
+			return c.renderJSONOr(resp, func() error {
+
+				return renderBackupRun(c.stdout, resp.Run, c.showIDs())
+			})
 		}),
 	}
 	addBackupRunFlags(cmd, &opts)
@@ -946,39 +919,36 @@ func (c *CLI) newAdminBackupShowCommand() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			if run, err := client.GetBackupRun(args[0]); err == nil && run.Run.ID != "" {
-				if c.wantsJSON() {
-					return c.writeJSON(run)
-				}
-				return renderBackupRun(c.stdout, run.Run, true)
+				return c.renderJSONOr(run, func() error {
+
+					return renderBackupRun(c.stdout, run.Run, true)
+				})
 			}
 			if policy, err := client.GetBackupPolicy(args[0]); err == nil && policy.ID != "" {
-				if c.wantsJSON() {
-					return c.writeJSON(map[string]any{"policy": policy})
-				}
-				return renderBackupPolicy(c.stdout, policy, true)
+				return c.renderJSONOr(map[string]any{"policy": policy}, func() error {
+
+					return renderBackupPolicy(c.stdout, policy, true)
+				})
 			}
 			artifact, err := client.GetBackupArtifact(args[0])
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"artifact": artifact})
-			}
-			return renderBackupArtifact(c.stdout, artifact, true)
+			return c.renderJSONOr(map[string]any{"artifact": artifact}, func() error {
+
+				return renderBackupArtifact(c.stdout, artifact, true)
+			})
 		}),
 	}
 }
 
 func (c *CLI) newAppBackupCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "backup", Short: "Manage app backups"}
-	cmd.AddCommand(
-		c.newAppBackupStatusCommand(),
+	return newGroupCmd("backup", "Manage app backups", nil, c.newAppBackupStatusCommand(),
 		c.newAppBackupEnableCommand(),
 		c.newAppBackupRunCommand(),
 		c.newAppBackupListCommand(),
-		c.newAppBackupShowCommand(),
-	)
-	return cmd
+		c.newAppBackupShowCommand())
+
 }
 
 func (c *CLI) newAppBackupStatusCommand() *cobra.Command {
@@ -996,10 +966,10 @@ func (c *CLI) newAppBackupStatusCommand() *cobra.Command {
 				// returned raw structured or diagnostic backup-status fields.
 				status = sanitizeAppBackupStatusForOutput(status)
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(status)
-			}
-			return renderAppBackupStatus(c.stdout, status, c.showIDs())
+			return c.renderJSONOr(status, func() error {
+
+				return renderAppBackupStatus(c.stdout, status, c.showIDs())
+			})
 		}),
 	}
 }
@@ -1019,10 +989,10 @@ func (c *CLI) newAppBackupEnableCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"policy": policy})
-			}
-			return renderBackupPolicy(c.stdout, policy, c.showIDs())
+			return c.renderJSONOr(map[string]any{"policy": policy}, func() error {
+
+				return renderBackupPolicy(c.stdout, policy, c.showIDs())
+			})
 		}),
 	}
 	addBackupPolicyFlags(cmd, &opts)
@@ -1042,10 +1012,10 @@ func (c *CLI) newAppBackupRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(resp)
-			}
-			return renderBackupRun(c.stdout, resp.Run, c.showIDs())
+			return c.renderJSONOr(resp, func() error {
+
+				return renderBackupRun(c.stdout, resp.Run, c.showIDs())
+			})
 		}),
 	}
 	addBackupRunFlags(cmd, &opts)
@@ -1084,10 +1054,10 @@ func (c *CLI) newAppBackupListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"runs": runs})
-			}
-			return renderBackupRuns(c.stdout, runs, c.showIDs())
+			return c.renderJSONOr(map[string]any{"runs": runs}, func() error {
+
+				return renderBackupRuns(c.stdout, runs, c.showIDs())
+			})
 		},
 	}
 	cmd.Flags().IntVar(&opts.Limit, "limit", opts.Limit, "Maximum runs")
@@ -1105,10 +1075,10 @@ func (c *CLI) newAppBackupShowCommand() *cobra.Command {
 				if run.Run.AppID != app.ID && run.Run.Target.AppID != app.ID {
 					return fmt.Errorf("backup run %s does not belong to app %s", run.Run.ID, app.Name)
 				}
-				if c.wantsJSON() {
-					return c.writeJSON(run)
-				}
-				return renderBackupRun(c.stdout, run.Run, true)
+				return c.renderJSONOr(run, func() error {
+
+					return renderBackupRun(c.stdout, run.Run, true)
+				})
 			}
 			artifact, err := client.GetBackupArtifact(args[1])
 			if err != nil {
@@ -1117,22 +1087,19 @@ func (c *CLI) newAppBackupShowCommand() *cobra.Command {
 			if artifact.AppID != app.ID && artifact.Target.AppID != app.ID {
 				return fmt.Errorf("backup artifact %s does not belong to app %s", artifact.ID, app.Name)
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"artifact": artifact})
-			}
-			return renderBackupArtifact(c.stdout, artifact, true)
+			return c.renderJSONOr(map[string]any{"artifact": artifact}, func() error {
+
+				return renderBackupArtifact(c.stdout, artifact, true)
+			})
 		}),
 	}
 }
 
 func (c *CLI) newAppRestoreCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "restore", Short: "Plan, verify, and record app backup restores"}
-	cmd.AddCommand(
-		c.newAppRestorePlanCommand(),
+	return newGroupCmd("restore", "Plan, verify, and record app backup restores", nil, c.newAppRestorePlanCommand(),
 		c.newAppRestoreVerifyCommand(),
-		c.newAppRestoreRunCommand(),
-	)
-	return cmd
+		c.newAppRestoreRunCommand())
+
 }
 
 func (c *CLI) newAppRestorePlanCommand() *cobra.Command {
@@ -1163,10 +1130,10 @@ func (c *CLI) newAppRestorePlanCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"plan": plan})
-			}
-			return renderBackupRestorePlan(c.stdout, plan, true)
+			return c.renderJSONOr(map[string]any{"plan": plan}, func() error {
+
+				return renderBackupRestorePlan(c.stdout, plan, true)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.ArtifactID, "from", "", "Backup artifact id")
@@ -1252,10 +1219,10 @@ func (c *CLI) newAppRestoreRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"run": run})
-			}
-			return renderBackupRestoreRun(c.stdout, run, true)
+			return c.renderJSONOr(map[string]any{"run": run}, func() error {
+
+				return renderBackupRestoreRun(c.stdout, run, true)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.PlanID, "plan", "", "Restore plan id")

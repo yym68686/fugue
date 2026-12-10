@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"github.com/spf13/cobra"
@@ -31,10 +31,10 @@ func (c *CLI) newAppDatabaseTablesCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderAppDatabaseSimpleRows(c.stdout, response, []string{"table_schema", "table_name", "table_type"})
+			return c.renderJSONOr(response, func() error {
+
+				return renderAppDatabaseSimpleRows(c.stdout, response, []string{"table_schema", "table_name", "table_type"})
+			})
 		},
 	}
 	cmd.Flags().IntVar(&opts.MaxRows, "max-rows", opts.MaxRows, "Maximum tables to return")
@@ -63,10 +63,10 @@ func (c *CLI) newAppDatabaseSchemaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderAppDatabaseSimpleRows(c.stdout, response, []string{"table_schema", "table_name", "column_name", "data_type", "is_nullable", "column_default"})
+			return c.renderJSONOr(response, func() error {
+
+				return renderAppDatabaseSimpleRows(c.stdout, response, []string{"table_schema", "table_name", "column_name", "data_type", "is_nullable", "column_default"})
+			})
 		},
 	}
 	cmd.Flags().IntVar(&opts.MaxRows, "max-rows", opts.MaxRows, "Maximum columns to return")
@@ -112,10 +112,10 @@ func (c *CLI) newAppDatabaseSearchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(result)
-			}
-			return renderAppDatabaseSearchResult(c.stdout, result)
+			return c.renderJSONOr(result, func() error {
+
+				return renderAppDatabaseSearchResult(c.stdout, result)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Email, "email", "", "Email address to search for")
@@ -277,24 +277,23 @@ func renderAppDatabaseSimpleRows(w io.Writer, result appDatabaseQueryResponse, c
 			kvPair{Key: "row_count", Value: "0"},
 		)
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	headers := make([]string, 0, len(columns))
-	for _, column := range columns {
-		headers = append(headers, strings.ToUpper(column))
-	}
-	if _, err := fmt.Fprintln(tw, strings.Join(headers, "\t")); err != nil {
-		return err
-	}
-	for _, row := range result.Rows {
-		values := make([]string, 0, len(columns))
+	return writeTabTable(w, "", func(tw *errWriter) {
+		headers := make([]string, 0, len(columns))
 		for _, column := range columns {
-			values = append(values, formatInlineTableValue(formatDatabaseCell(row[column])))
+			headers = append(headers, strings.ToUpper(column))
 		}
-		if _, err := fmt.Fprintln(tw, strings.Join(values, "\t")); err != nil {
-			return err
+		tw.Println(strings.Join(headers, "\t"))
+
+		for _, row := range result.Rows {
+			values := make([]string, 0, len(columns))
+			for _, column := range columns {
+				values = append(values, formatInlineTableValue(formatDatabaseCell(row[column])))
+			}
+			tw.Println(strings.Join(values, "\t"))
+
 		}
-	}
-	return tw.Flush()
+	})
+
 }
 
 func renderAppDatabaseSearchResult(w io.Writer, result appDatabaseSearchResult) error {
@@ -317,23 +316,19 @@ func renderAppDatabaseSearchResult(w io.Writer, result appDatabaseSearchResult) 
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "TABLE\tCOLUMN\tROW"); err != nil {
-		return err
-	}
-	for _, match := range result.Matches {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s.%s\t%s\t%s\n",
-			match.Schema,
-			match.Table,
-			match.Column,
-			formatInlineTableValue(fmt.Sprintf("%v", match.Row)),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"TABLE\tCOLUMN\tROW", func(tw *errWriter) {
+
+			for _, match := range result.Matches {
+				tw.Printf("%s.%s\t%s\t%s\n",
+					match.Schema,
+					match.Table,
+					match.Column,
+					formatInlineTableValue(fmt.Sprintf("%v", match.Row)))
+
+			}
+		})
+
 }
 
 func splitSQLTableRef(ref string) (string, string) {

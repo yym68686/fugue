@@ -35,10 +35,10 @@ func (c *CLI) newTenantListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"tenants": tenants})
-			}
-			return writeTenantTable(c.stdout, tenants)
+			return c.renderJSONOr(map[string]any{"tenants": tenants}, func() error {
+
+				return writeTenantTable(c.stdout, tenants)
+			})
 		}),
 	}
 }

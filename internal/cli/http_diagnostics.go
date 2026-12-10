@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"text/tabwriter"
+
 	"time"
 	"unicode/utf8"
 
@@ -75,12 +75,9 @@ type timingRequestView struct {
 }
 
 func (c *CLI) newAPICommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "api",
-		Short: "Inspect raw control-plane HTTP requests and responses",
-	}
-	cmd.AddCommand(c.newAPIRequestCommand())
-	return cmd
+	return newGroupCmd("api",
+		"Inspect raw control-plane HTTP requests and responses", nil, c.newAPIRequestCommand())
+
 }
 
 func (c *CLI) newAPIRequestCommand() *cobra.Command {
@@ -103,10 +100,10 @@ func (c *CLI) newAPIRequestCommand() *cobra.Command {
 				return err
 			}
 			response = sanitizeRawHTTPDiagnostic(response, c.shouldRedact())
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderRawHTTPDiagnostic(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return renderRawHTTPDiagnostic(c.stdout, response)
+			})
 		},
 	}
 	bindRawRequestFlags(cmd, &opts, false)
@@ -114,16 +111,11 @@ func (c *CLI) newAPIRequestCommand() *cobra.Command {
 }
 
 func (c *CLI) newDiagnoseCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "diagnose",
-		Short: "Run request-level troubleshooting workflows",
-	}
-	cmd.AddCommand(
-		c.newObjectEvidenceCommand("request"), c.newObjectEvidenceCommand("operation"), c.newObjectEvidenceCommand("trace"), c.newObjectEvidenceCommand("incident"),
+	return newGroupCmd("diagnose",
+		"Run request-level troubleshooting workflows", nil, c.newObjectEvidenceCommand("request"), c.newObjectEvidenceCommand("operation"), c.newObjectEvidenceCommand("trace"), c.newObjectEvidenceCommand("incident"),
 		c.newDiagnoseTimingCommand(),
-		c.newDiagnoseFilesystemCommand(),
-	)
-	return cmd
+		c.newDiagnoseFilesystemCommand())
+
 }
 
 func (c *CLI) newDiagnoseTimingCommand() *cobra.Command {
@@ -203,12 +195,9 @@ func (c *CLI) newDiagnoseTimingCommand() *cobra.Command {
 }
 
 func (c *CLI) newWebCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "web",
-		Short: "Inspect Fugue web page APIs and product-layer snapshots",
-	}
-	cmd.AddCommand(c.newWebDiagnoseCommand())
-	return cmd
+	return newGroupCmd("web",
+		"Inspect Fugue web page APIs and product-layer snapshots", nil, c.newWebDiagnoseCommand())
+
 }
 
 func (c *CLI) newWebDiagnoseCommand() *cobra.Command {
@@ -232,10 +221,10 @@ func (c *CLI) newWebDiagnoseCommand() *cobra.Command {
 				return err
 			}
 			response = sanitizeRawHTTPDiagnostic(response, c.shouldRedact())
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderRawHTTPDiagnostic(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return renderRawHTTPDiagnostic(c.stdout, response)
+			})
 		},
 	}
 	bindRawRequestFlags(cmd, &opts, true)
@@ -531,40 +520,36 @@ func renderTimingCommandResult(w io.Writer, result timingCommandResult) error {
 	if _, err := fmt.Fprintf(w, "requests=%d\n", len(result.Requests)); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "#\tMETHOD\tSTATUS\tHOST\tPATH\tDNS\tCONNECT\tTLS\tTTFB\tTOTAL\tSERVER-TIMING"); err != nil {
-		return err
-	}
-	for index, request := range result.Requests {
-		host, requestPath := splitRequestURL(request.URL)
-		status := ""
-		switch {
-		case request.Error != "":
-			status = "error"
-		case request.StatusCode > 0:
-			status = fmt.Sprintf("%d", request.StatusCode)
-		default:
-			status = "-"
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			index+1,
-			request.Method,
-			status,
-			host,
-			requestPath,
-			request.Timing.DNS,
-			request.Timing.Connect,
-			request.Timing.TLS,
-			request.Timing.TTFB,
-			request.Timing.Total,
-			request.ServerTiming,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"#\tMETHOD\tSTATUS\tHOST\tPATH\tDNS\tCONNECT\tTLS\tTTFB\tTOTAL\tSERVER-TIMING", func(tw *errWriter) {
+
+			for index, request := range result.Requests {
+				host, requestPath := splitRequestURL(request.URL)
+				status := ""
+				switch {
+				case request.Error != "":
+					status = "error"
+				case request.StatusCode > 0:
+					status = fmt.Sprintf("%d", request.StatusCode)
+				default:
+					status = "-"
+				}
+				tw.Printf("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					index+1,
+					request.Method,
+					status,
+					host,
+					requestPath,
+					request.Timing.DNS,
+					request.Timing.Connect,
+					request.Timing.TLS,
+					request.Timing.TTFB,
+					request.Timing.Total,
+					request.ServerTiming)
+
+			}
+		})
+
 }
 
 func splitRequestURL(raw string) (string, string) {

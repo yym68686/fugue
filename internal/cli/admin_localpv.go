@@ -5,7 +5,6 @@ import (
 	"io"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -13,15 +12,10 @@ import (
 )
 
 func (c *CLI) newAdminClusterNodeLocalPVCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "localpv",
-		Short: "Inspect Fugue LVM LocalPV inventory and decommission eligibility",
-	}
-	cmd.AddCommand(
-		c.newAdminClusterNodeLocalPVListCommand(),
-		c.newAdminClusterNodeLocalPVShowCommand(),
-	)
-	return cmd
+	return newGroupCmd("localpv",
+		"Inspect Fugue LVM LocalPV inventory and decommission eligibility", nil, c.newAdminClusterNodeLocalPVListCommand(),
+		c.newAdminClusterNodeLocalPVShowCommand())
+
 }
 
 func (c *CLI) newAdminClusterNodeLocalPVListCommand() *cobra.Command {
@@ -36,10 +30,10 @@ func (c *CLI) newAdminClusterNodeLocalPVListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"inventories": inventories})
-			}
-			return writeLocalPVInventoryTable(c.stdout, inventories)
+			return c.renderJSONOr(map[string]any{"inventories": inventories}, func() error {
+
+				return writeLocalPVInventoryTable(c.stdout, inventories)
+			})
 		}),
 	}
 	addImageCacheNodeFilterFlags(cmd, &opts)
@@ -60,10 +54,10 @@ func (c *CLI) newAdminClusterNodeLocalPVShowCommand() *cobra.Command {
 				return fmt.Errorf("no LocalPV inventory found for node %s", args[0])
 			}
 			inventory := newestLocalPVInventory(inventories)
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"inventory": inventory})
-			}
-			return writeLocalPVInventoryDetail(c.stdout, inventory)
+			return c.renderJSONOr(map[string]any{"inventory": inventory}, func() error {
+
+				return writeLocalPVInventoryDetail(c.stdout, inventory)
+			})
 		}),
 	}
 }
@@ -76,28 +70,26 @@ func writeLocalPVInventoryTable(w io.Writer, inventories []model.LocalPVInventor
 		}
 		return sorted[i].ObservedAt.After(sorted[j].ObservedAt)
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NODE\tELIGIBILITY\tVG\tIMAGE\tIMAGE_SIZE\tFREE\tLVS\tACTIVE_LVS\tBOUND_PVS\tOBSERVED\tUNSAFE_REASONS"); err != nil {
-		return err
-	}
-	for _, inventory := range sorted {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n",
-			firstNonEmpty(strings.TrimSpace(inventory.ClusterNodeName), strings.TrimSpace(inventory.NodeID), "-"),
-			localPVEligibility(inventory),
-			firstNonEmpty(strings.TrimSpace(inventory.VGName), "-"),
-			firstNonEmpty(strings.TrimSpace(inventory.ImagePath), "-"),
-			formatBytes(inventory.ImageSizeBytes),
-			formatBytes(inventory.PVFreeBytes),
-			inventory.LVCount,
-			inventory.ActiveLVCount,
-			inventory.BoundPVCount,
-			formatTime(inventory.ObservedAt),
-			firstNonEmpty(strings.Join(inventory.UnsafeReasons, ","), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NODE\tELIGIBILITY\tVG\tIMAGE\tIMAGE_SIZE\tFREE\tLVS\tACTIVE_LVS\tBOUND_PVS\tOBSERVED\tUNSAFE_REASONS", func(tw *errWriter) {
+
+			for _, inventory := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n",
+					firstNonEmpty(strings.TrimSpace(inventory.ClusterNodeName), strings.TrimSpace(inventory.NodeID), "-"),
+					localPVEligibility(inventory),
+					firstNonEmpty(strings.TrimSpace(inventory.VGName), "-"),
+					firstNonEmpty(strings.TrimSpace(inventory.ImagePath), "-"),
+					formatBytes(inventory.ImageSizeBytes),
+					formatBytes(inventory.PVFreeBytes),
+					inventory.LVCount,
+					inventory.ActiveLVCount,
+					inventory.BoundPVCount,
+					formatTime(inventory.ObservedAt),
+					firstNonEmpty(strings.Join(inventory.UnsafeReasons, ","), "-"))
+
+			}
+		})
+
 }
 
 func writeLocalPVInventoryDetail(w io.Writer, inventory model.LocalPVInventory) error {

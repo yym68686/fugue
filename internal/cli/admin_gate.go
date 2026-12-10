@@ -5,7 +5,6 @@ import (
 	"io"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -13,16 +12,11 @@ import (
 )
 
 func (c *CLI) newAdminGateCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "gate",
-		Short: "Inspect and promote platform release safety gates",
-	}
-	cmd.AddCommand(
-		c.newAdminGateListCommand(),
+	return newGroupCmd("gate",
+		"Inspect and promote platform release safety gates", nil, c.newAdminGateListCommand(),
 		c.newAdminGateShowCommand(),
-		c.newAdminGatePromoteCommand(),
-	)
-	return cmd
+		c.newAdminGatePromoteCommand())
+
 }
 
 func (c *CLI) newAdminGateListCommand() *cobra.Command {
@@ -36,10 +30,10 @@ func (c *CLI) newAdminGateListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"policies": policies})
-			}
-			return writeGatePolicyTable(c.stdout, policies)
+			return c.renderJSONOr(map[string]any{"policies": policies}, func() error {
+
+				return writeGatePolicyTable(c.stdout, policies)
+			})
 		}),
 	}
 }
@@ -54,10 +48,10 @@ func (c *CLI) newAdminGateShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"policy": policy})
-			}
-			return writeGatePolicy(c.stdout, policy)
+			return c.renderJSONOr(map[string]any{"policy": policy}, func() error {
+
+				return writeGatePolicy(c.stdout, policy)
+			})
 		}),
 	}
 }
@@ -121,26 +115,22 @@ func (c *CLI) newAdminGatePromoteCommand() *cobra.Command {
 func writeGatePolicyTable(w io.Writer, policies []model.GatePolicy) error {
 	sorted := append([]model.GatePolicy(nil), policies...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "GATE\tMODE\tSCOPE\tKILL_SWITCH\tSOAK\tCANARY\tRUNBOOK"); err != nil {
-		return err
-	}
-	for _, policy := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			firstNonEmpty(policy.ID, "-"),
-			firstNonEmpty(policy.Mode, "-"),
-			firstNonEmpty(policy.Scope, "-"),
-			firstNonEmpty(policy.KillSwitchEnv, "-"),
-			firstNonEmpty(policy.SoakMinDuration, "-"),
-			stringsJoin(policy.CanaryFailureDomains),
-			firstNonEmpty(policy.RunbookRef, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"GATE\tMODE\tSCOPE\tKILL_SWITCH\tSOAK\tCANARY\tRUNBOOK", func(tw *errWriter) {
+
+			for _, policy := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					firstNonEmpty(policy.ID, "-"),
+					firstNonEmpty(policy.Mode, "-"),
+					firstNonEmpty(policy.Scope, "-"),
+					firstNonEmpty(policy.KillSwitchEnv, "-"),
+					firstNonEmpty(policy.SoakMinDuration, "-"),
+					stringsJoin(policy.CanaryFailureDomains),
+					firstNonEmpty(policy.RunbookRef, "-"))
+
+			}
+		})
+
 }
 
 func writeGatePolicy(w io.Writer, policy model.GatePolicy) error {

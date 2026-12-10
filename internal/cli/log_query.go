@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"fugue/internal/model"
@@ -807,54 +807,46 @@ func renderLogsQueryResult(w io.Writer, result logsQueryResult) error {
 }
 
 func writeLogsQueryEntryTable(w io.Writer, entries []logsQueryEntry) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "TIME\tPOD\tCONTAINER\tSTREAM\tREQUEST_ID\tMETHOD\tPATH\tSTATUS\tPHASE\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			entry.Timestamp,
-			entry.Pod,
-			entry.Container,
-			entry.Stream,
-			entry.RequestID,
-			entry.Method,
-			entry.Path,
-			entry.Status,
-			entry.Phase,
-			entry.Message,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"TIME\tPOD\tCONTAINER\tSTREAM\tREQUEST_ID\tMETHOD\tPATH\tSTATUS\tPHASE\tMESSAGE", func(tw *errWriter) {
+
+			for _, entry := range entries {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					entry.Timestamp,
+					entry.Pod,
+					entry.Container,
+					entry.Stream,
+					entry.RequestID,
+					entry.Method,
+					entry.Path,
+					entry.Status,
+					entry.Phase,
+					entry.Message)
+
+			}
+		})
+
 }
 
 func writeLogsQueryCorrelationTable(w io.Writer, correlations []logsQueryCorrelation) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "REQUEST_ID\tSTART\tHEADERS\tFIRST_BODY\tFIRST_SSE\tEND\tEXCEPTION\tMISSING\tENTRIES"); err != nil {
-		return err
-	}
-	for _, correlation := range correlations {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n",
-			correlation.RequestID,
-			correlation.StartAt,
-			correlation.HeadersAt,
-			correlation.FirstBodyAt,
-			correlation.FirstSSEAt,
-			correlation.EndAt,
-			correlation.ExceptionAt,
-			strings.Join(correlation.MissingPhase, ","),
-			correlation.EntryCount,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"REQUEST_ID\tSTART\tHEADERS\tFIRST_BODY\tFIRST_SSE\tEND\tEXCEPTION\tMISSING\tENTRIES", func(tw *errWriter) {
+
+			for _, correlation := range correlations {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n",
+					correlation.RequestID,
+					correlation.StartAt,
+					correlation.HeadersAt,
+					correlation.FirstBodyAt,
+					correlation.FirstSSEAt,
+					correlation.EndAt,
+					correlation.ExceptionAt,
+					strings.Join(correlation.MissingPhase, ","),
+					correlation.EntryCount)
+
+			}
+		})
+
 }
 
 func formatLogsQueryFilters(filters logsQueryFilters) string {

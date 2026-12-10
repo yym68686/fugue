@@ -67,25 +67,25 @@ func (c *CLI) newAppRouteCheckCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app_id":       app.ID,
-					"availability": availability,
-				})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "input", Value: availability.Input},
-				kvPair{Key: "label", Value: availability.Label},
-				kvPair{Key: "hostname", Value: availability.Hostname},
-				kvPair{Key: "path_prefix", Value: availability.PathPrefix},
-				kvPair{Key: "base_domain", Value: availability.BaseDomain},
-				kvPair{Key: "public_url", Value: availability.PublicURL},
-				kvPair{Key: "valid", Value: fmt.Sprintf("%t", availability.Valid)},
-				kvPair{Key: "available", Value: fmt.Sprintf("%t", availability.Available)},
-				kvPair{Key: "current", Value: fmt.Sprintf("%t", availability.Current)},
-				kvPair{Key: "reason", Value: availability.Reason},
-			)
+			return c.renderJSONOr(map[string]any{
+				"app_id":       app.ID,
+				"availability": availability,
+			}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "app_id", Value: app.ID},
+					kvPair{Key: "input", Value: availability.Input},
+					kvPair{Key: "label", Value: availability.Label},
+					kvPair{Key: "hostname", Value: availability.Hostname},
+					kvPair{Key: "path_prefix", Value: availability.PathPrefix},
+					kvPair{Key: "base_domain", Value: availability.BaseDomain},
+					kvPair{Key: "public_url", Value: availability.PublicURL},
+					kvPair{Key: "valid", Value: fmt.Sprintf("%t", availability.Valid)},
+					kvPair{Key: "available", Value: fmt.Sprintf("%t", availability.Available)},
+					kvPair{Key: "current", Value: fmt.Sprintf("%t", availability.Current)},
+					kvPair{Key: "reason", Value: availability.Reason},
+				)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.PathPrefix, "path-prefix", "", "Route path prefix to check (default /)")

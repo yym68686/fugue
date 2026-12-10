@@ -16,24 +16,20 @@ const (
 )
 
 func (c *CLI) newRuntimeCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "runtime",
-		Aliases: []string{"runtimes"},
-		Short:   "Inspect and enroll runtimes",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("runtime",
+
+		"Inspect and enroll runtimes", []string{"runtimes"},
+
 		c.newRuntimeListCommand(),
 		c.newRuntimeShowCommand(),
 		c.newRuntimeEnrollCommand(),
 		c.newRuntimeDoctorCommand(),
-		c.newRuntimeSharingCommand(),
-	)
-	return cmd
+		c.newRuntimeSharingCommand())
+
 }
 
 func (c *CLI) newRuntimeSharingCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "sharing", Short: "Manage sharing of your BYOVPS"}
-	cmd.AddCommand(&cobra.Command{
+	return newGroupCmd("sharing", "Manage sharing of your BYOVPS", nil, &cobra.Command{
 		Use: "set <runtime> <private|public>", Short: "Set BYOVPS sharing", Args: cobra.ExactArgs(2),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
@@ -44,18 +40,17 @@ func (c *CLI) newRuntimeSharingCommand() *cobra.Command {
 			if err := client.doJSON("POST", "/v1/runtimes/"+runtimeObj.ID+"/byovps-sharing", map[string]string{"sharing": args[1]}, &response); err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return c.renderRuntimeDetail(client, response.Runtime)
+			return c.renderJSONOr(response, func() error {
+
+				return c.renderRuntimeDetail(client, response.Runtime)
+			})
 		}),
 	})
-	return cmd
+
 }
 
 func (c *CLI) newRuntimeScopeCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "scope", Short: "Manage internal cluster membership (platform admin)"}
-	cmd.AddCommand(&cobra.Command{
+	return newGroupCmd("scope", "Manage internal cluster membership (platform admin)", nil, &cobra.Command{
 		Use: "set <runtime> <internal|byovps>", Short: "Set internal cluster membership", Args: cobra.ExactArgs(2),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
@@ -66,13 +61,13 @@ func (c *CLI) newRuntimeScopeCommand() *cobra.Command {
 			if err := client.doJSON("POST", "/v1/runtimes/"+runtimeObj.ID+"/scope", map[string]string{"cluster_scope": args[1]}, &response); err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return c.renderRuntimeDetail(client, response.Runtime)
+			return c.renderJSONOr(response, func() error {
+
+				return c.renderRuntimeDetail(client, response.Runtime)
+			})
 		}),
 	})
-	return cmd
+
 }
 
 func (c *CLI) newRuntimeListCommand() *cobra.Command {
@@ -101,10 +96,10 @@ func (c *CLI) newRuntimeListCommand() *cobra.Command {
 				}
 				runtimes = filtered
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"runtimes": runtimes})
-			}
-			return writeRuntimeTableWithContext(c.stdout, runtimes, c.loadTenantNames(client), c.showIDs())
+			return c.renderJSONOr(map[string]any{"runtimes": runtimes}, func() error {
+
+				return writeRuntimeTableWithContext(c.stdout, runtimes, c.loadTenantNames(client), c.showIDs())
+			})
 		}),
 	}
 }
@@ -120,10 +115,10 @@ func (c *CLI) newRuntimeShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"runtime": runtimeObj})
-			}
-			return c.renderRuntimeDetail(client, runtimeObj)
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error {
+
+				return c.renderRuntimeDetail(client, runtimeObj)
+			})
 		}),
 	}
 }
@@ -211,10 +206,10 @@ func (c *CLI) newRuntimeAccessSetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"runtime": runtimeObj})
-			}
-			return c.renderRuntimeDetail(client, runtimeObj)
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error {
+
+				return c.renderRuntimeDetail(client, runtimeObj)
+			})
 		}),
 	}
 }
@@ -285,15 +280,10 @@ func (c *CLI) newRuntimeAccessRevokeCommand() *cobra.Command {
 }
 
 func (c *CLI) newRuntimePoolCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "pool",
-		Short: "Inspect and update runtime pool behavior",
-	}
-	cmd.AddCommand(
-		c.newRuntimePoolShowCommand(),
-		c.newRuntimePoolSetCommand(),
-	)
-	return cmd
+	return newGroupCmd("pool",
+		"Inspect and update runtime pool behavior", nil, c.newRuntimePoolShowCommand(),
+		c.newRuntimePoolSetCommand())
+
 }
 
 func (c *CLI) newRuntimePoolShowCommand() *cobra.Command {
@@ -306,10 +296,10 @@ func (c *CLI) newRuntimePoolShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"runtime": runtimeObj})
-			}
-			return c.renderRuntimeDetail(client, runtimeObj)
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error {
+
+				return c.renderRuntimeDetail(client, runtimeObj)
+			})
 		}),
 	}
 }
@@ -341,15 +331,10 @@ func (c *CLI) newRuntimePoolSetCommand() *cobra.Command {
 }
 
 func (c *CLI) newRuntimeOfferCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "offer",
-		Short: "Inspect and update a runtime public offer",
-	}
-	cmd.AddCommand(
-		c.newRuntimeOfferShowCommand(),
-		c.newRuntimeOfferSetCommand(),
-	)
-	return cmd
+	return newGroupCmd("offer",
+		"Inspect and update a runtime public offer", nil, c.newRuntimeOfferShowCommand(),
+		c.newRuntimeOfferSetCommand())
+
 }
 
 func (c *CLI) newRuntimeOfferShowCommand() *cobra.Command {
@@ -362,13 +347,13 @@ func (c *CLI) newRuntimeOfferShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"runtime":      runtimeObj,
-					"public_offer": runtimeObj.PublicOffer,
-				})
-			}
-			return c.renderRuntimeOffer(client, runtimeObj)
+			return c.renderJSONOr(map[string]any{
+				"runtime":      runtimeObj,
+				"public_offer": runtimeObj.PublicOffer,
+			}, func() error {
+
+				return c.renderRuntimeOffer(client, runtimeObj)
+			})
 		}),
 	}
 }
@@ -415,10 +400,10 @@ func (c *CLI) newRuntimeOfferSetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"runtime": runtimeObj})
-			}
-			return c.renderRuntimeOffer(client, runtimeObj)
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error {
+
+				return c.renderRuntimeOffer(client, runtimeObj)
+			})
 		}),
 	}
 	cmd.Flags().Int64Var(&opts.CPU, "cpu", 0, "Reference CPU bundle in millicores")
@@ -433,15 +418,10 @@ func (c *CLI) newRuntimeOfferSetCommand() *cobra.Command {
 }
 
 func (c *CLI) newRuntimeEnrollCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "enroll",
-		Short: "Manage runtime enrollment tokens",
-	}
-	cmd.AddCommand(
-		c.newRuntimeEnrollListCommand(),
-		c.newRuntimeEnrollCreateCommand(),
-	)
-	return cmd
+	return newGroupCmd("enroll",
+		"Manage runtime enrollment tokens", nil, c.newRuntimeEnrollListCommand(),
+		c.newRuntimeEnrollCreateCommand())
+
 }
 
 func (c *CLI) newRuntimeEnrollListCommand() *cobra.Command {
@@ -458,10 +438,10 @@ func (c *CLI) newRuntimeEnrollListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"enrollment_tokens": tokens})
-			}
-			return writeEnrollmentTokenTable(c.stdout, tokens)
+			return c.renderJSONOr(map[string]any{"enrollment_tokens": tokens}, func() error {
+
+				return writeEnrollmentTokenTable(c.stdout, tokens)
+			})
 		}),
 	}
 }

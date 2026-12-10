@@ -10,16 +10,11 @@ import (
 )
 
 func (c *CLI) newAppSyncCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "sync",
-		Short: "Inspect and trigger app source syncs",
-	}
-	cmd.AddCommand(
-		c.newAppSyncStatusCommand(),
+	return newGroupCmd("sync",
+		"Inspect and trigger app source syncs", nil, c.newAppSyncStatusCommand(),
 		c.newAppSyncRunCommand(),
-		c.newAppSyncResumeCommand(),
-	)
-	return cmd
+		c.newAppSyncResumeCommand())
+
 }
 
 func (c *CLI) newAppSyncStatusCommand() *cobra.Command {
@@ -189,20 +184,20 @@ func (c *CLI) newAppSyncRunCommand() *cobra.Command {
 				return err
 			}
 			response.Operation = finalOperation
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app":       redactAppForOutput(app),
-					"operation": redactOperationForOutput(response.Operation),
-					"build":     response.Build,
-				})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "operation_id", Value: response.Operation.ID},
-				kvPair{Key: "source_type", Value: response.Build.SourceType},
-				kvPair{Key: "build_strategy", Value: response.Build.BuildStrategy},
-				kvPair{Key: "image_ref", Value: firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef)},
-			)
+			return c.renderJSONOr(map[string]any{
+				"app":       redactAppForOutput(app),
+				"operation": redactOperationForOutput(response.Operation),
+				"build":     response.Build,
+			}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "app_id", Value: app.ID},
+					kvPair{Key: "operation_id", Value: response.Operation.ID},
+					kvPair{Key: "source_type", Value: response.Build.SourceType},
+					kvPair{Key: "build_strategy", Value: response.Build.BuildStrategy},
+					kvPair{Key: "image_ref", Value: firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef)},
+				)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Branch, "branch", "", "Override the source branch")
@@ -238,16 +233,16 @@ func (c *CLI) newAppSyncResumeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app": response.App,
-				})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: response.App.ID},
-				kvPair{Key: "source_ref", Value: sourceRef(model.AppOriginSource(response.App))},
-				kvPair{Key: "source_sync_phase", Value: sourceSyncPhase(response.App.Status.SourceSync)},
-			)
+			return c.renderJSONOr(map[string]any{
+				"app": response.App,
+			}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "app_id", Value: response.App.ID},
+					kvPair{Key: "source_ref", Value: sourceRef(model.AppOriginSource(response.App))},
+					kvPair{Key: "source_sync_phase", Value: sourceSyncPhase(response.App.Status.SourceSync)},
+				)
+			})
 		}),
 	}
 }

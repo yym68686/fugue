@@ -57,10 +57,10 @@ func (c *CLI) newAdminCockpitCommand() *cobra.Command {
 					payload.Users = &users
 				}
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(payload)
-			}
-			return c.renderAdminCockpit(payload, opts.Redacted)
+			return c.renderJSONOr(payload, func() error {
+
+				return c.renderAdminCockpit(payload, opts.Redacted)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value for user snapshots")

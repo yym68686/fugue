@@ -5,7 +5,6 @@ import (
 	"io"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -49,10 +48,10 @@ func (c *CLI) newAdminDomainsListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"bindings": bindings})
-			}
-			return writePlatformDomainBindingTable(c.stdout, bindings)
+			return c.renderJSONOr(map[string]any{"bindings": bindings}, func() error {
+
+				return writePlatformDomainBindingTable(c.stdout, bindings)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", "", "Only show bindings inside this DNS zone")
@@ -70,10 +69,10 @@ func (c *CLI) newAdminDomainsGetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"binding": binding})
-			}
-			return writePlatformDomainBinding(c.stdout, binding)
+			return c.renderJSONOr(map[string]any{"binding": binding}, func() error {
+
+				return writePlatformDomainBinding(c.stdout, binding)
+			})
 		}),
 	}
 }
@@ -126,10 +125,10 @@ func (c *CLI) newAdminDomainsBindCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"binding": binding})
-			}
-			return writePlatformDomainBinding(c.stdout, binding)
+			return c.renderJSONOr(map[string]any{"binding": binding}, func() error {
+
+				return writePlatformDomainBinding(c.stdout, binding)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.AppRef, "app", "", "App name or ID to serve this hostname")
@@ -183,25 +182,21 @@ func writePlatformDomainBindingTable(w io.Writer, bindings []model.PlatformDomai
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].Hostname < sorted[j].Hostname
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "HOSTNAME\tAPP\tPOLICY\tEDGE_GROUP\tSTATUS\tTLS\tDNS\tUPDATED"); err != nil {
-		return err
-	}
-	for _, binding := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			strings.TrimSpace(binding.Hostname),
-			strings.TrimSpace(firstNonEmptyTrimmed(binding.AppName, binding.AppID)),
-			strings.TrimSpace(binding.RoutePolicy),
-			strings.TrimSpace(binding.EdgeGroupID),
-			strings.TrimSpace(binding.Status),
-			strings.TrimSpace(binding.TLSStatus),
-			strings.TrimSpace(binding.DNSKind),
-			formatTime(binding.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"HOSTNAME\tAPP\tPOLICY\tEDGE_GROUP\tSTATUS\tTLS\tDNS\tUPDATED", func(tw *errWriter) {
+
+			for _, binding := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					strings.TrimSpace(binding.Hostname),
+					strings.TrimSpace(firstNonEmptyTrimmed(binding.AppName, binding.AppID)),
+					strings.TrimSpace(binding.RoutePolicy),
+					strings.TrimSpace(binding.EdgeGroupID),
+					strings.TrimSpace(binding.Status),
+					strings.TrimSpace(binding.TLSStatus),
+					strings.TrimSpace(binding.DNSKind),
+					formatTime(binding.UpdatedAt))
+
+			}
+		})
+
 }

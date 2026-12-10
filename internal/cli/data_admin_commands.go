@@ -194,50 +194,47 @@ type dataWorkspaceAccessTargetOptions struct {
 }
 
 func (c *CLI) newDataWorkspaceAccessCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "access",
-		Short: "List persistent data workspace access",
-	}
-	cmd.AddCommand(&cobra.Command{
-		Use:   "ls <workspace>",
-		Short: "List persistent access grants for a data workspace",
-		Example: strings.TrimSpace(`
+	return newGroupCmd("access",
+		"List persistent data workspace access", nil, &cobra.Command{
+			Use:   "ls <workspace>",
+			Short: "List persistent access grants for a data workspace",
+			Example: strings.TrimSpace(`
   fugue data workspace access ls saebench-eval-weights
 `),
-		Args: cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			resp, err := client.GetDataWorkspace(args[0])
-			if err != nil {
-				return err
-			}
-			grants, err := client.ListDataWorkspaceAccessGrants(resp.Workspace.ID)
-			if err != nil {
-				return err
-			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"workspace": resp.Workspace, "grants": grants})
-			}
-			renderDataKeyValueTable(c.stdout, [][]string{
-				{"Data workspace", resp.Workspace.Name},
-				{"Access grants", strconv.Itoa(len(grants))},
-			})
-			if len(grants) == 0 {
+			Args: cobra.ExactArgs(1),
+			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+				resp, err := client.GetDataWorkspace(args[0])
+				if err != nil {
+					return err
+				}
+				grants, err := client.ListDataWorkspaceAccessGrants(resp.Workspace.ID)
+				if err != nil {
+					return err
+				}
+				if c.wantsJSON() {
+					return c.writeJSON(map[string]any{"workspace": resp.Workspace, "grants": grants})
+				}
+				renderDataKeyValueTable(c.stdout, [][]string{
+					{"Data workspace", resp.Workspace.Name},
+					{"Access grants", strconv.Itoa(len(grants))},
+				})
+				if len(grants) == 0 {
+					return nil
+				}
+				rows := make([][]string, 0, len(grants))
+				for _, grant := range grants {
+					rows = append(rows, []string{grant.SubjectType, grant.SubjectID, grant.Role, formatTime(grant.UpdatedAt)})
+				}
+				renderDataTable(c.stdout, []dataTableColumn{
+					{Title: "Subject"},
+					{Title: "ID"},
+					{Title: "Role"},
+					{Title: "Updated"},
+				}, rows)
 				return nil
-			}
-			rows := make([][]string, 0, len(grants))
-			for _, grant := range grants {
-				rows = append(rows, []string{grant.SubjectType, grant.SubjectID, grant.Role, formatTime(grant.UpdatedAt)})
-			}
-			renderDataTable(c.stdout, []dataTableColumn{
-				{Title: "Subject"},
-				{Title: "ID"},
-				{Title: "Role"},
-				{Title: "Updated"},
-			}, rows)
-			return nil
-		}),
-	})
-	return cmd
+			}),
+		})
+
 }
 
 func (c *CLI) newDataWorkspaceShareCommand() *cobra.Command {
@@ -268,15 +265,15 @@ func (c *CLI) newDataWorkspaceShareCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"workspace": resp.Workspace, "grant": grant})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "data_workspace", Value: resp.Workspace.Name},
-				kvPair{Key: "subject", Value: label},
-				kvPair{Key: "role", Value: grant.Role},
-				kvPair{Key: "updated_at", Value: formatTime(grant.UpdatedAt)},
-			)
+			return c.renderJSONOr(map[string]any{"workspace": resp.Workspace, "grant": grant}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "data_workspace", Value: resp.Workspace.Name},
+					kvPair{Key: "subject", Value: label},
+					kvPair{Key: "role", Value: grant.Role},
+					kvPair{Key: "updated_at", Value: formatTime(grant.UpdatedAt)},
+				)
+			})
 		}),
 	}
 	addDataWorkspaceAccessTargetFlags(cmd, &opts, true)
@@ -308,14 +305,14 @@ func (c *CLI) newDataWorkspaceUnshareCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"workspace": resp.Workspace, "removed": removed})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "data_workspace", Value: resp.Workspace.Name},
-				kvPair{Key: "subject", Value: label},
-				kvPair{Key: "removed", Value: fmt.Sprintf("%t", removed)},
-			)
+			return c.renderJSONOr(map[string]any{"workspace": resp.Workspace, "removed": removed}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "data_workspace", Value: resp.Workspace.Name},
+					kvPair{Key: "subject", Value: label},
+					kvPair{Key: "removed", Value: fmt.Sprintf("%t", removed)},
+				)
+			})
 		}),
 	}
 	addDataWorkspaceAccessTargetFlags(cmd, &opts, false)

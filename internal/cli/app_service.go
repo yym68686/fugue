@@ -10,17 +10,14 @@ import (
 )
 
 func (c *CLI) newAppServiceCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "service",
-		Aliases: []string{"services"},
-		Short:   "Attach, detach, and inspect app service connections",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("service",
+
+		"Attach, detach, and inspect app service connections", []string{"services"},
+
 		c.newAppServiceListCommand(),
 		c.newAppServiceAttachCommand(),
-		c.newAppServiceDetachCommand(),
-	)
-	return cmd
+		c.newAppServiceDetachCommand())
+
 }
 
 func (c *CLI) newAppServiceListCommand() *cobra.Command {
@@ -82,22 +79,22 @@ func (c *CLI) newAppServiceAttachCommand() *cobra.Command {
 			if err := c.waitForOptionalOperation(client, &response.Operation, opts.Wait); err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app_id":          app.ID,
-					"binding":         response.Binding,
-					"backing_service": redactBackingServiceForOutput(response.BackingService),
-					"operation":       redactOperationForOutput(response.Operation),
-				})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "binding_id", Value: response.Binding.ID},
-				kvPair{Key: "service_id", Value: response.Binding.ServiceID},
-				kvPair{Key: "service_name", Value: response.BackingService.Name},
-				kvPair{Key: "alias", Value: response.Binding.Alias},
-				kvPair{Key: "operation_id", Value: response.Operation.ID},
-			)
+			return c.renderJSONOr(map[string]any{
+				"app_id":          app.ID,
+				"binding":         response.Binding,
+				"backing_service": redactBackingServiceForOutput(response.BackingService),
+				"operation":       redactOperationForOutput(response.Operation),
+			}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "app_id", Value: app.ID},
+					kvPair{Key: "binding_id", Value: response.Binding.ID},
+					kvPair{Key: "service_id", Value: response.Binding.ServiceID},
+					kvPair{Key: "service_name", Value: response.BackingService.Name},
+					kvPair{Key: "alias", Value: response.Binding.Alias},
+					kvPair{Key: "operation_id", Value: response.Operation.ID},
+				)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Alias, "alias", "", "Binding alias used to namespace credentials")
@@ -131,21 +128,21 @@ func (c *CLI) newAppServiceDetachCommand() *cobra.Command {
 			if err := c.waitForOptionalOperation(client, &response.Operation, opts.Wait); err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app_id":          app.ID,
-					"binding":         response.Binding,
-					"backing_service": redactBackingServiceForOutput(response.BackingService),
-					"operation":       redactOperationForOutput(response.Operation),
-				})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "binding_id", Value: binding.ID},
-				kvPair{Key: "service_id", Value: binding.ServiceID},
-				kvPair{Key: "service_name", Value: service.Name},
-				kvPair{Key: "operation_id", Value: response.Operation.ID},
-			)
+			return c.renderJSONOr(map[string]any{
+				"app_id":          app.ID,
+				"binding":         response.Binding,
+				"backing_service": redactBackingServiceForOutput(response.BackingService),
+				"operation":       redactOperationForOutput(response.Operation),
+			}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "app_id", Value: app.ID},
+					kvPair{Key: "binding_id", Value: binding.ID},
+					kvPair{Key: "service_id", Value: binding.ServiceID},
+					kvPair{Key: "service_name", Value: service.Name},
+					kvPair{Key: "operation_id", Value: response.Operation.ID},
+				)
+			})
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")

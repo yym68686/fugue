@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -28,17 +27,14 @@ type appSSHConnectOptions struct {
 }
 
 func (c *CLI) newSSHKeyCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "ssh-key",
-		Aliases: []string{"ssh-keys"},
-		Short:   "Manage native SSH public keys",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("ssh-key",
+
+		"Manage native SSH public keys", []string{"ssh-keys"},
+
 		c.newSSHKeyListCommand(),
 		c.newSSHKeyAddCommand(),
-		c.newSSHKeyRemoveCommand(),
-	)
-	return cmd
+		c.newSSHKeyRemoveCommand())
+
 }
 
 func (c *CLI) newSSHKeyListCommand() *cobra.Command {
@@ -51,10 +47,10 @@ func (c *CLI) newSSHKeyListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"ssh_keys": keys})
-			}
-			return writeSSHKeyTable(c.stdout, keys, c.showIDs())
+			return c.renderJSONOr(map[string]any{"ssh_keys": keys}, func() error {
+
+				return writeSSHKeyTable(c.stdout, keys, c.showIDs())
+			})
 		}),
 	}
 }
@@ -85,13 +81,13 @@ func (c *CLI) newSSHKeyAddCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"ssh_key": key})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "ssh_key", Value: formatDisplayName(key.Label, key.ID, c.showIDs())},
-				kvPair{Key: "fingerprint", Value: key.Fingerprint},
-			)
+			return c.renderJSONOr(map[string]any{"ssh_key": key}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "ssh_key", Value: formatDisplayName(key.Label, key.ID, c.showIDs())},
+					kvPair{Key: "fingerprint", Value: key.Fingerprint},
+				)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&label, "label", "", "Human-readable label for this SSH public key")
@@ -113,14 +109,14 @@ func (c *CLI) newSSHKeyRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"deleted": true, "ssh_key": deleted})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "deleted", Value: "true"},
-				kvPair{Key: "ssh_key", Value: formatDisplayName(deleted.Label, deleted.ID, c.showIDs())},
-				kvPair{Key: "fingerprint", Value: deleted.Fingerprint},
-			)
+			return c.renderJSONOr(map[string]any{"deleted": true, "ssh_key": deleted}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "deleted", Value: "true"},
+					kvPair{Key: "ssh_key", Value: formatDisplayName(deleted.Label, deleted.ID, c.showIDs())},
+					kvPair{Key: "fingerprint", Value: deleted.Fingerprint},
+				)
+			})
 		}),
 	}
 }
@@ -358,10 +354,10 @@ func (c *CLI) resolveAppSSHClientAndApp(appRef string) (*Client, model.App, erro
 }
 
 func (c *CLI) writeAppSSHResponse(resp appSSHResponse) error {
-	if c.wantsJSON() {
-		return c.writeJSON(c.appSSHResponseForOutput(resp))
-	}
-	return writeAppSSHStatus(c.stdout, resp.App, resp.SSH, c.showIDs())
+	return c.renderJSONOr(c.appSSHResponseForOutput(resp), func() error {
+
+		return writeAppSSHStatus(c.stdout, resp.App, resp.SSH, c.showIDs())
+	})
 }
 
 func (c *CLI) appSSHResponseForOutput(resp appSSHResponse) appSSHResponse {
@@ -462,23 +458,19 @@ func writeSSHKeyTable(w interface{ Write([]byte) (int, error) }, keys []model.SS
 		}
 		return sorted[i].CreatedAt.Before(sorted[j].CreatedAt)
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "KEY\tFINGERPRINT\tSTATUS\tCREATED"); err != nil {
-		return err
-	}
-	for _, key := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			formatDisplayName(key.Label, key.ID, showIDs),
-			key.Fingerprint,
-			key.Status,
-			formatTime(key.CreatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"KEY\tFINGERPRINT\tSTATUS\tCREATED", func(tw *errWriter) {
+
+			for _, key := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\n",
+					formatDisplayName(key.Label, key.ID, showIDs),
+					key.Fingerprint,
+					key.Status,
+					formatTime(key.CreatedAt))
+
+			}
+		})
+
 }
 
 func writeAppSSHStatus(w interface{ Write([]byte) (int, error) }, app model.App, status model.AppSSHStatus, showIDs bool) error {
@@ -517,16 +509,15 @@ func writeAppSSHStatus(w interface{ Write([]byte) (int, error) }, app model.App,
 }
 
 func writeAppSSHDiagnosisChecks(w interface{ Write([]byte) (int, error) }, checks []appSSHDiagnosisCheck) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "CHECK\tPASS\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, check := range checks {
-		if _, err := fmt.Fprintf(tw, "%s\t%t\t%s\n", check.Name, check.Pass, check.Message); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"CHECK\tPASS\tMESSAGE", func(tw *errWriter) {
+
+			for _, check := range checks {
+				tw.Printf("%s\t%t\t%s\n", check.Name, check.Pass, check.Message)
+
+			}
+		})
+
 }
 
 func (c *CLI) resolveNamedSSHKey(client *Client, ref string) (model.SSHKey, error) {

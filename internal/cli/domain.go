@@ -40,12 +40,10 @@ type domainRepairResult struct {
 }
 
 func (c *CLI) newDomainCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "domain",
-		Aliases: []string{"domains"},
-		Short:   "Inspect and manage app custom domains",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("domain",
+
+		"Inspect and manage app custom domains", []string{"domains"},
+
 		c.newDomainPrimaryCommand(),
 		c.newDomainListCommand(),
 		c.newDomainCheckCommand(),
@@ -53,23 +51,17 @@ func (c *CLI) newDomainCommand() *cobra.Command {
 		c.newDomainVerifyCommand(),
 		c.newDomainDiagnoseCommand(),
 		c.newDomainRepairCommand(),
-		c.newDomainRemoveCommand(),
-	)
-	return cmd
+		c.newDomainRemoveCommand())
+
 }
 
 func (c *CLI) newDomainPrimaryCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "primary",
-		Short: "Inspect and manage the primary app domain",
-	}
-	cmd.AddCommand(
-		c.newDomainPrimaryShowCommand(),
+	return newGroupCmd("primary",
+		"Inspect and manage the primary app domain", nil, c.newDomainPrimaryShowCommand(),
 		renamedCommand(c.newAppRouteShowCommand(), "verify <app>"),
 		c.newDomainPrimaryCheckCommand(),
-		c.newDomainPrimarySetCommand(),
-	)
-	return cmd
+		c.newDomainPrimarySetCommand())
+
 }
 
 func (c *CLI) newDomainPrimaryShowCommand() *cobra.Command {
@@ -130,13 +122,13 @@ func (c *CLI) newDomainListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(domainListResult{
-					AppID:   app.ID,
-					Domains: domains,
-				})
-			}
-			return writeDomainTable(c.stdout, domains)
+			return c.renderJSONOr(domainListResult{
+				AppID:   app.ID,
+				Domains: domains,
+			}, func() error {
+
+				return writeDomainTable(c.stdout, domains)
+			})
 		}),
 	}
 }
@@ -152,21 +144,21 @@ func (c *CLI) newDomainCheckCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(domainAvailabilityResult{
-					AppID:        app.ID,
-					Availability: availability,
-				})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "input", Value: availability.Input},
-				kvPair{Key: "hostname", Value: availability.Hostname},
-				kvPair{Key: "valid", Value: fmt.Sprintf("%t", availability.Valid)},
-				kvPair{Key: "available", Value: fmt.Sprintf("%t", availability.Available)},
-				kvPair{Key: "current", Value: fmt.Sprintf("%t", availability.Current)},
-				kvPair{Key: "reason", Value: availability.Reason},
-			)
+			return c.renderJSONOr(domainAvailabilityResult{
+				AppID:        app.ID,
+				Availability: availability,
+			}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "app_id", Value: app.ID},
+					kvPair{Key: "input", Value: availability.Input},
+					kvPair{Key: "hostname", Value: availability.Hostname},
+					kvPair{Key: "valid", Value: fmt.Sprintf("%t", availability.Valid)},
+					kvPair{Key: "available", Value: fmt.Sprintf("%t", availability.Available)},
+					kvPair{Key: "current", Value: fmt.Sprintf("%t", availability.Current)},
+					kvPair{Key: "reason", Value: availability.Reason},
+				)
+			})
 		}),
 	}
 }

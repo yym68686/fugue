@@ -124,10 +124,10 @@ func (c *CLI) newAppRequestCompareCommand() *cobra.Command {
 				return err
 			}
 			result = sanitizeAppRequestCompareResult(result, c.shouldRedact())
-			if c.wantsJSON() {
-				return c.writeJSON(result)
-			}
-			return renderAppRequestCompareResult(c.stdout, result)
+			return c.renderJSONOr(result, func() error {
+
+				return renderAppRequestCompareResult(c.stdout, result)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Body, "body", "", "Inline request body")

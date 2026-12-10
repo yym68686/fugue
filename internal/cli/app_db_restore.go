@@ -150,10 +150,10 @@ func (c *CLI) newAppDatabaseRestorePlanCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if c.wantsJSON() {
-					return c.writeJSON(map[string]any{"plan": plan})
-				}
-				return renderBackupRestorePlan(c.stdout, plan, true)
+				return c.renderJSONOr(map[string]any{"plan": plan}, func() error {
+
+					return renderBackupRestorePlan(c.stdout, plan, true)
+				})
 			}
 
 			statusResponse, err := client.GetAppDatabaseStatus(app.ID)
@@ -518,29 +518,27 @@ func (c *CLI) renderAppDatabaseRestoreVerifyResult(result appDatabaseRestoreVeri
 }
 
 func renderAppDatabaseRestoreSections(w io.Writer, checks []appDatabaseRestoreCheck, requirements []appDatabaseRestoreTableRequirement, actions []string, warnings []string) error {
-	for _, check := range checks {
-		state := "fail"
-		if check.Pass {
-			state = "pass"
+	return writeOut(w, func(out *errWriter) {
+		for _, check := range checks {
+			state := "fail"
+			if check.Pass {
+				state = "pass"
+			}
+			out.Printf("check=%s status=%s message=%q\n", check.Name, state, check.Message)
+
 		}
-		if _, err := fmt.Fprintf(w, "check=%s status=%s message=%q\n", check.Name, state, check.Message); err != nil {
-			return err
+		for _, requirement := range requirements {
+			out.Printf("post_restore_check=table_min_rows table=%s min_rows=%d\n", requirement.Table, requirement.MinRows)
+
 		}
-	}
-	for _, requirement := range requirements {
-		if _, err := fmt.Fprintf(w, "post_restore_check=table_min_rows table=%s min_rows=%d\n", requirement.Table, requirement.MinRows); err != nil {
-			return err
+		for _, action := range actions {
+			out.Printf("action=%q\n", action)
+
 		}
-	}
-	for _, action := range actions {
-		if _, err := fmt.Fprintf(w, "action=%q\n", action); err != nil {
-			return err
+		for _, warning := range warnings {
+			out.Printf("warning=%q\n", warning)
+
 		}
-	}
-	for _, warning := range warnings {
-		if _, err := fmt.Fprintf(w, "warning=%q\n", warning); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
+
 }

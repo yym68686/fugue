@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -29,19 +28,16 @@ type envCommandResult struct {
 }
 
 func (c *CLI) newEnvCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "env",
-		Aliases: []string{"vars", "variables"},
-		Short:   "Inspect and update app environment variables",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("env",
+
+		"Inspect and update app environment variables", []string{"vars", "variables"},
+
 		c.newEnvListCommand(),
 		c.newEnvExportCommand(),
 		c.newEnvSetCommand(),
 		c.newEnvRemoveCommand(),
-		c.newEnvGeneratedCommand(),
-	)
-	return cmd
+		c.newEnvGeneratedCommand())
+
 }
 
 func (c *CLI) newEnvListCommand() *cobra.Command {
@@ -82,10 +78,10 @@ func (c *CLI) newEnvExportCommand() *cobra.Command {
 				Env:     response.Env,
 				Entries: response.Entries,
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(result)
-			}
-			return writeEnvExport(c.stdout, normalizeEnvEntries(response.Env, response.Entries))
+			return c.renderJSONOr(result, func() error {
+
+				return writeEnvExport(c.stdout, normalizeEnvEntries(response.Env, response.Entries))
+			})
 		}),
 	}
 }
@@ -503,17 +499,16 @@ func writeGeneratedEnvTable(w io.Writer, generated map[string]model.AppGenerated
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "KEY\tGENERATE\tENCODING\tLENGTH"); err != nil {
-		return err
-	}
-	for _, key := range keys {
-		spec := model.NormalizeAppGeneratedEnvSpec(generated[key])
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%d\n", key, spec.Generate, spec.Encoding, spec.Length); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"KEY\tGENERATE\tENCODING\tLENGTH", func(tw *errWriter) {
+
+			for _, key := range keys {
+				spec := model.NormalizeAppGeneratedEnvSpec(generated[key])
+				tw.Printf("%s\t%s\t%s\t%d\n", key, spec.Generate, spec.Encoding, spec.Length)
+
+			}
+		})
+
 }
 
 func normalizeEnvEntries(values map[string]string, entries []model.AppEnvEntry) []model.AppEnvEntry {
@@ -541,24 +536,20 @@ func normalizeEnvEntries(values map[string]string, entries []model.AppEnvEntry) 
 }
 
 func writeEnvEntryTable(w io.Writer, entries []model.AppEnvEntry) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "KEY\tVALUE\tSOURCE\tREF\tOVERRIDES"); err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\n",
-			entry.Key,
-			formatInlineTableValue(entry.Value),
-			strings.TrimSpace(entry.Source),
-			strings.TrimSpace(entry.SourceRef),
-			strings.Join(entry.Overrides, ", "),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"KEY\tVALUE\tSOURCE\tREF\tOVERRIDES", func(tw *errWriter) {
+
+			for _, entry := range entries {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+					entry.Key,
+					formatInlineTableValue(entry.Value),
+					strings.TrimSpace(entry.Source),
+					strings.TrimSpace(entry.SourceRef),
+					strings.Join(entry.Overrides, ", "))
+
+			}
+		})
+
 }
 
 func writeEnvExport(w io.Writer, entries []model.AppEnvEntry) error {

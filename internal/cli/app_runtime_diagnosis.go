@@ -32,10 +32,10 @@ func (c *CLI) newAppDiagnosisCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if c.wantsJSON() {
-					return c.writeJSON(diagnosis)
-				}
-				return renderAppObservabilityDiagnosis(c.stdout, diagnosis)
+				return c.renderJSONOr(diagnosis, func() error {
+
+					return renderAppObservabilityDiagnosis(c.stdout, diagnosis)
+				})
 			}
 			diagnosis, err := client.GetAppDiagnosis(app.ID, opts.Component)
 			if err != nil {

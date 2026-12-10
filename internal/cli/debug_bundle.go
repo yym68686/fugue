@@ -48,12 +48,9 @@ type debugBundleResult struct {
 }
 
 func (c *CLI) newDebugCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "debug",
-		Short: "Export shareable investigation bundles and related evidence",
-	}
-	cmd.AddCommand(c.newDebugBundleCommand())
-	return cmd
+	return newGroupCmd("debug",
+		"Export shareable investigation bundles and related evidence", nil, c.newDebugBundleCommand())
+
 }
 
 func (c *CLI) newDebugBundleCommand() *cobra.Command {
@@ -81,10 +78,10 @@ func (c *CLI) newDebugBundleCommand() *cobra.Command {
 			if err != nil {
 				return withExitCode(err, ExitCodeSystemFault)
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(result)
-			}
-			return renderDebugBundleResult(c.stdout, result)
+			return c.renderJSONOr(result, func() error {
+
+				return renderDebugBundleResult(c.stdout, result)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Since, "since", "", "Requested time window label for the investigation, for example 1h")

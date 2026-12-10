@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 )
@@ -195,15 +194,14 @@ func writeAppRouteEndpointTable(w io.Writer, endpoints []model.ClusterServiceEnd
 	if _, err := fmt.Fprintln(w, "service_endpoints"); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "POD\tREADY\tIP\tNODE\tTARGET"); err != nil {
-		return err
-	}
-	for _, endpoint := range endpoints {
-		target := firstNonEmptyTrimmed(endpoint.TargetName, endpoint.TargetKind)
-		if _, err := fmt.Fprintf(tw, "%s\t%t\t%s\t%s\t%s\n", endpoint.Pod, endpoint.Ready, endpoint.IP, endpoint.NodeName, target); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"POD\tREADY\tIP\tNODE\tTARGET", func(tw *errWriter) {
+
+			for _, endpoint := range endpoints {
+				target := firstNonEmptyTrimmed(endpoint.TargetName, endpoint.TargetKind)
+				tw.Printf("%s\t%t\t%s\t%s\t%s\n", endpoint.Pod, endpoint.Ready, endpoint.IP, endpoint.NodeName, target)
+
+			}
+		})
+
 }

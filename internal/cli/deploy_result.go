@@ -387,10 +387,10 @@ func (c *CLI) newOpsResultCommand() *cobra.Command {
 				}
 			}
 		}
-		if c.wantsJSON() {
-			return c.writeJSON(map[string]any{"result": result})
-		}
-		return renderDeploymentResult(c.stdout, result)
+		return c.renderJSONOr(map[string]any{"result": result}, func() error {
+
+			return renderDeploymentResult(c.stdout, result)
+		})
 	}}
 }
 

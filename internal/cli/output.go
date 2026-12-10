@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"fugue/internal/model"
@@ -55,36 +55,32 @@ func writeAppTable(w io.Writer, apps []model.App) error {
 }
 
 func writeAppTableWithRuntimeNames(w io.Writer, apps []model.App, runtimeNames map[string]string, showIDs bool) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "APP\tSTATUS\tREPLICAS\tRUNTIME\tUSAGE\tURL\tDETAIL"); err != nil {
-		return err
-	}
-	for _, app := range apps {
-		phase, currentReplicas, runtimeID, lastMessage := appObservedDisplayProjection(app)
-		replicaDisplay := currentReplicas
-		if runtimeID == "" {
-			runtimeID = strings.TrimSpace(app.Spec.RuntimeID)
-		}
-		url := ""
-		if app.Route != nil {
-			url = strings.TrimSpace(app.Route.PublicURL)
-		}
-		runtimeName := firstNonEmptyTrimmed(runtimeNames[runtimeID], runtimeID)
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
-			formatDisplayName(app.Name, app.ID, showIDs),
-			phase,
-			replicaDisplay,
-			formatDisplayName(runtimeName, runtimeID, showIDs),
-			formatResourceUsageSummary(app.CurrentResourceUsage),
-			url,
-			formatAppListDetail(lastMessage),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"APP\tSTATUS\tREPLICAS\tRUNTIME\tUSAGE\tURL\tDETAIL", func(tw *errWriter) {
+
+			for _, app := range apps {
+				phase, currentReplicas, runtimeID, lastMessage := appObservedDisplayProjection(app)
+				replicaDisplay := currentReplicas
+				if runtimeID == "" {
+					runtimeID = strings.TrimSpace(app.Spec.RuntimeID)
+				}
+				url := ""
+				if app.Route != nil {
+					url = strings.TrimSpace(app.Route.PublicURL)
+				}
+				runtimeName := firstNonEmptyTrimmed(runtimeNames[runtimeID], runtimeID)
+				tw.Printf("%s\t%s\t%d\t%s\t%s\t%s\t%s\n",
+					formatDisplayName(app.Name, app.ID, showIDs),
+					phase,
+					replicaDisplay,
+					formatDisplayName(runtimeName, runtimeID, showIDs),
+					formatResourceUsageSummary(app.CurrentResourceUsage),
+					url,
+					formatAppListDetail(lastMessage))
+
+			}
+		})
+
 }
 
 func formatAppListDetail(message string) string {
@@ -104,27 +100,22 @@ func writeDomainTable(w io.Writer, domains []model.AppDomain) error {
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].Hostname < sorted[j].Hostname
 	})
+	return writeTabTable(w,
+		"HOSTNAME\tSTATUS\tMODE\tDNS\tTLS\tTARGET\tUPDATED", func(tw *errWriter) {
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "HOSTNAME\tSTATUS\tMODE\tDNS\tTLS\tTARGET\tUPDATED"); err != nil {
-		return err
-	}
-	for _, domain := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			domain.Hostname,
-			strings.TrimSpace(domain.Status),
-			strings.TrimSpace(domain.DNSMode),
-			strings.TrimSpace(domain.DNSStatus),
-			strings.TrimSpace(domain.TLSStatus),
-			strings.TrimSpace(domain.RouteTarget),
-			formatTime(domain.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+			for _, domain := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					domain.Hostname,
+					strings.TrimSpace(domain.Status),
+					strings.TrimSpace(domain.DNSMode),
+					strings.TrimSpace(domain.DNSStatus),
+					strings.TrimSpace(domain.TLSStatus),
+					strings.TrimSpace(domain.RouteTarget),
+					formatTime(domain.UpdatedAt))
+
+			}
+		})
+
 }
 
 func writeAppFileTable(w io.Writer, files []model.AppFile) error {
@@ -132,46 +123,37 @@ func writeAppFileTable(w io.Writer, files []model.AppFile) error {
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].Path < sorted[j].Path
 	})
+	return writeTabTable(w,
+		"PATH\tSECRET\tMODE\tBYTES", func(tw *errWriter) {
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "PATH\tSECRET\tMODE\tBYTES"); err != nil {
-		return err
-	}
-	for _, appFile := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%t\t%s\t%d\n",
-			appFile.Path,
-			appFile.Secret,
-			formatFileMode(appFile.Mode),
-			len(appFile.Content),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+			for _, appFile := range sorted {
+				tw.Printf("%s\t%t\t%s\t%d\n",
+					appFile.Path,
+					appFile.Secret,
+					formatFileMode(appFile.Mode),
+					len(appFile.Content))
+
+			}
+		})
+
 }
 
 func writeWorkspaceTree(w io.Writer, tree appFilesystemTreeResponse) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tTYPE\tSIZE\tMODE\tMODIFIED\tPATH"); err != nil {
-		return err
-	}
-	for _, entry := range tree.Entries {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%d\t%s\t%s\t%s\n",
-			entry.Name,
-			entry.Kind,
-			entry.Size,
-			formatFileMode(entry.Mode),
-			formatTime(entry.ModifiedAt),
-			entry.Path,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NAME\tTYPE\tSIZE\tMODE\tMODIFIED\tPATH", func(tw *errWriter) {
+
+			for _, entry := range tree.Entries {
+				tw.Printf("%s\t%s\t%d\t%s\t%s\t%s\n",
+					entry.Name,
+					entry.Kind,
+					entry.Size,
+					formatFileMode(entry.Mode),
+					formatTime(entry.ModifiedAt),
+					entry.Path)
+
+			}
+		})
+
 }
 
 func writeMultiAppSummary(w io.Writer, apps []model.App) error {

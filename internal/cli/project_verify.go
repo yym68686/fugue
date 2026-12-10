@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"github.com/spf13/cobra"
@@ -47,10 +47,10 @@ func (c *CLI) newProjectVerifyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"checks": results})
-			}
-			return renderProjectVerifyResults(c.stdout, results)
+			return c.renderJSONOr(map[string]any{"checks": results}, func() error {
+
+				return renderProjectVerifyResults(c.stdout, results)
+			})
 		}),
 	}
 	cmd.Flags().StringArrayVar(&opts.Paths, "path", opts.Paths, "HTTP path to verify on each public service route (repeatable)")
@@ -188,32 +188,28 @@ func renderProjectVerifyResults(w io.Writer, results []projectVerifyResult) erro
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SERVICE\tPATH\tSTATUS\tDURATION\tRESULT"); err != nil {
-		return err
-	}
-	for _, result := range results {
-		status := "-"
-		if result.StatusCode > 0 {
-			status = fmt.Sprintf("%d", result.StatusCode)
-		}
-		outcome := "ok"
-		if !result.OK {
-			outcome = firstNonEmptyTrimmed(result.Error, "failed")
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\n",
-			displayProjectStatusValue(result.Service),
-			displayProjectStatusValue(result.Path),
-			displayProjectStatusValue(status),
-			displayProjectStatusValue(result.ResponseTime),
-			displayProjectStatusValue(outcome),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"SERVICE\tPATH\tSTATUS\tDURATION\tRESULT", func(tw *errWriter) {
+
+			for _, result := range results {
+				status := "-"
+				if result.StatusCode > 0 {
+					status = fmt.Sprintf("%d", result.StatusCode)
+				}
+				outcome := "ok"
+				if !result.OK {
+					outcome = firstNonEmptyTrimmed(result.Error, "failed")
+				}
+				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+					displayProjectStatusValue(result.Service),
+					displayProjectStatusValue(result.Path),
+					displayProjectStatusValue(status),
+					displayProjectStatusValue(result.ResponseTime),
+					displayProjectStatusValue(outcome))
+
+			}
+		})
+
 }
 
 func resolveVerifyTarget(baseURL, pathValue string) (string, error) {

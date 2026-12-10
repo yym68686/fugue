@@ -1019,10 +1019,10 @@ func (c *CLI) newDataEvictCommand() *cobra.Command {
 				}
 			}
 			if len(plan.Evict) == 0 {
-				if c.wantsJSON() {
-					return c.writeJSON(map[string]any{"workspace": workspace, "latest_snapshot": latest, "plan": plan, "evicted": plan.Evict, "dry_run": false})
-				}
-				return nil
+				return c.renderJSONOr(map[string]any{"workspace": workspace, "latest_snapshot": latest, "plan": plan, "evicted": plan.Evict, "dry_run": false}, func() error {
+
+					return nil
+				})
 			}
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"workspace": workspace, "latest_snapshot": latest, "plan": plan, "evicted": plan.Evict, "dry_run": false})

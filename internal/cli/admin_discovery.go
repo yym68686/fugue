@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -16,25 +15,17 @@ import (
 )
 
 func (c *CLI) newAdminDiscoveryCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "discovery",
-		Short: "Inspect signed discovery state",
-	}
-	cmd.AddCommand(c.newAdminDiscoveryBundleCommand())
-	return cmd
+	return newGroupCmd("discovery",
+		"Inspect signed discovery state", nil, c.newAdminDiscoveryBundleCommand())
+
 }
 
 func (c *CLI) newAdminDiscoveryBundleCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "bundle",
-		Short: "Inspect and save the signed discovery bundle",
-	}
-	cmd.AddCommand(
-		c.newAdminDiscoveryBundleShowCommand(),
+	return newGroupCmd("bundle",
+		"Inspect and save the signed discovery bundle", nil, c.newAdminDiscoveryBundleShowCommand(),
 		c.newAdminDiscoveryBundleDownloadCommand(),
-		c.newAdminDiscoveryBundleDiffCommand(),
-	)
-	return cmd
+		c.newAdminDiscoveryBundleDiffCommand())
+
 }
 
 func (c *CLI) newAdminDiscoveryBundleShowCommand() *cobra.Command {
@@ -48,10 +39,10 @@ func (c *CLI) newAdminDiscoveryBundleShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(bundle)
-			}
-			return writeDiscoveryBundleSummary(c.stdout, bundle)
+			return c.renderJSONOr(bundle, func() error {
+
+				return writeDiscoveryBundleSummary(c.stdout, bundle)
+			})
 		}),
 	}
 }
@@ -96,14 +87,14 @@ func (c *CLI) newAdminDiscoveryBundleDownloadCommand() *cobra.Command {
 			if err := os.WriteFile(outputPath, raw, 0o600); err != nil {
 				return fmt.Errorf("write discovery bundle: %w", err)
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"path": outputPath, "generation": bundle.Generation})
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "path", Value: outputPath},
-				kvPair{Key: "generation", Value: strings.TrimSpace(bundle.Generation)},
-				kvPair{Key: "valid_until", Value: formatTime(bundle.ValidUntil)},
-			)
+			return c.renderJSONOr(map[string]any{"path": outputPath, "generation": bundle.Generation}, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "path", Value: outputPath},
+					kvPair{Key: "generation", Value: strings.TrimSpace(bundle.Generation)},
+					kvPair{Key: "valid_until", Value: formatTime(bundle.ValidUntil)},
+				)
+			})
 		},
 	}
 	cmd.Flags().StringVarP(&opts.Output, "output", "o", "", "Output file path")
@@ -139,10 +130,10 @@ func (c *CLI) newAdminDiscoveryBundleDiffCommand() *cobra.Command {
 				"local_generated_at":   localBundle.GeneratedAt,
 				"current_generated_at": currentBundle.GeneratedAt,
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeDiscoveryBundleDiff(c.stdout, localBundle, currentBundle, changed)
+			return c.renderJSONOr(response, func() error {
+
+				return writeDiscoveryBundleDiff(c.stdout, localBundle, currentBundle, changed)
+			})
 		},
 	}
 }
@@ -240,85 +231,72 @@ func writeDiscoveryBundleSummary(w io.Writer, bundle model.DiscoveryBundle) erro
 func writeDiscoveryEndpointTable(w io.Writer, endpoints []model.DiscoveryEndpoint) error {
 	sorted := append([]model.DiscoveryEndpoint(nil), endpoints...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tURL"); err != nil {
-		return err
-	}
-	for _, endpoint := range sorted {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\n", endpoint.Name, endpoint.URL); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NAME\tURL", func(tw *errWriter) {
+
+			for _, endpoint := range sorted {
+				tw.Printf("%s\t%s\n", endpoint.Name, endpoint.URL)
+
+			}
+		})
+
 }
 
 func writeDiscoveryKubernetesTable(w io.Writer, endpoints []model.DiscoveryKubernetesEndpoint) error {
 	sorted := append([]model.DiscoveryKubernetesEndpoint(nil), endpoints...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tSERVER\tFALLBACKS\tREGISTRY\tCA_HASH"); err != nil {
-		return err
-	}
-	for _, endpoint := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\n",
-			endpoint.Name,
-			firstNonEmpty(endpoint.Server, "-"),
-			firstNonEmpty(strings.Join(endpoint.FallbackServers, ","), "-"),
-			firstNonEmpty(endpoint.RegistryEndpoint, "-"),
-			firstNonEmpty(endpoint.CAHash, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NAME\tSERVER\tFALLBACKS\tREGISTRY\tCA_HASH", func(tw *errWriter) {
+
+			for _, endpoint := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+					endpoint.Name,
+					firstNonEmpty(endpoint.Server, "-"),
+					firstNonEmpty(strings.Join(endpoint.FallbackServers, ","), "-"),
+					firstNonEmpty(endpoint.RegistryEndpoint, "-"),
+					firstNonEmpty(endpoint.CAHash, "-"))
+
+			}
+		})
+
 }
 
 func writeDiscoveryRegistryTable(w io.Writer, endpoints []model.DiscoveryRegistryEndpoint) error {
 	sorted := append([]model.DiscoveryRegistryEndpoint(nil), endpoints...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tPUSH_BASE\tPULL_BASE\tMIRROR"); err != nil {
-		return err
-	}
-	for _, endpoint := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			endpoint.Name,
-			firstNonEmpty(endpoint.PushBase, "-"),
-			firstNonEmpty(endpoint.PullBase, "-"),
-			firstNonEmpty(endpoint.Mirror, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NAME\tPUSH_BASE\tPULL_BASE\tMIRROR", func(tw *errWriter) {
+
+			for _, endpoint := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\n",
+					endpoint.Name,
+					firstNonEmpty(endpoint.PushBase, "-"),
+					firstNonEmpty(endpoint.PullBase, "-"),
+					firstNonEmpty(endpoint.Mirror, "-"))
+
+			}
+		})
+
 }
 
 func writeDiscoveryPlatformRouteTable(w io.Writer, routes []model.PlatformRoute) error {
 	sorted := append([]model.PlatformRoute(nil), routes...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Hostname < sorted[j].Hostname })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "HOSTNAME\tKIND\tUPSTREAM\tPOLICY\tEDGE_GROUP\tSTATUS"); err != nil {
-		return err
-	}
-	for _, route := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\n",
-			route.Hostname,
-			firstNonEmpty(route.Kind, "-"),
-			firstNonEmpty(route.UpstreamURL, "-"),
-			firstNonEmpty(route.RoutePolicy, "-"),
-			firstNonEmpty(route.EdgeGroupID, "-"),
-			firstNonEmpty(route.Status, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"HOSTNAME\tKIND\tUPSTREAM\tPOLICY\tEDGE_GROUP\tSTATUS", func(tw *errWriter) {
+
+			for _, route := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n",
+					route.Hostname,
+					firstNonEmpty(route.Kind, "-"),
+					firstNonEmpty(route.UpstreamURL, "-"),
+					firstNonEmpty(route.RoutePolicy, "-"),
+					firstNonEmpty(route.EdgeGroupID, "-"),
+					firstNonEmpty(route.Status, "-"))
+
+			}
+		})
+
 }
 
 func discoveryBundleDiffs(localBundle, currentBundle model.DiscoveryBundle) []string {

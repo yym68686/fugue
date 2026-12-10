@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"fugue/internal/model"
@@ -14,17 +14,14 @@ import (
 )
 
 func (c *CLI) newAdminReleaseGuardSignalsCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "signals",
-		Aliases: []string{"signal"},
-		Short:   "Manage explicit release guard workload signals",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("signals",
+
+		"Manage explicit release guard workload signals", []string{"signal"},
+
 		c.newAdminReleaseGuardSignalsListCommand(),
 		c.newAdminReleaseGuardSignalsAddCommand(),
-		c.newAdminReleaseGuardSignalsRemoveCommand(),
-	)
-	return cmd
+		c.newAdminReleaseGuardSignalsRemoveCommand())
+
 }
 
 func (c *CLI) newAdminReleaseGuardSignalsListCommand() *cobra.Command {
@@ -37,10 +34,10 @@ func (c *CLI) newAdminReleaseGuardSignalsListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"signals": status.ReleaseSignals, "status": status})
-			}
-			return writeReleaseSignalTable(c.stdout, status.ReleaseSignals)
+			return c.renderJSONOr(map[string]any{"signals": status.ReleaseSignals, "status": status}, func() error {
+
+				return writeReleaseSignalTable(c.stdout, status.ReleaseSignals)
+			})
 		}),
 	}
 }
@@ -103,10 +100,10 @@ func (c *CLI) newAdminReleaseGuardSignalsAddCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"artifact": artifact, "release": release, "policy": policy, "signal": signal})
-			}
-			return writeReleaseSignalPublish(c.stdout, artifact, release, policy)
+			return c.renderJSONOr(map[string]any{"artifact": artifact, "release": release, "policy": policy, "signal": signal}, func() error {
+
+				return writeReleaseSignalPublish(c.stdout, artifact, release, policy)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Name, "name", "", "Human-readable signal name")
@@ -148,10 +145,10 @@ func (c *CLI) newAdminReleaseGuardSignalsRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"artifact": artifact, "release": release, "policy": policy, "removed": removed})
-			}
-			return writeReleaseSignalPublish(c.stdout, artifact, release, policy)
+			return c.renderJSONOr(map[string]any{"artifact": artifact, "release": release, "policy": policy, "removed": removed}, func() error {
+
+				return writeReleaseSignalPublish(c.stdout, artifact, release, policy)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Audit reason for publishing the release guard policy")
@@ -276,25 +273,23 @@ func releaseSignalPolicyContent(policy model.ReleaseSignalPolicy) (map[string]an
 }
 
 func writeReleaseSignalTable(w io.Writer, signals []model.ReleaseSignal) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "ID\tENABLED\tOWNER\tGATE\tMODE\tSUBJECT\tCHECK\tREASON"); err != nil {
-		return err
-	}
-	for _, signal := range signals {
-		if _, err := fmt.Fprintf(tw, "%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			signal.ID,
-			signal.Enabled,
-			firstNonEmpty(signal.OwnerScope, "-"),
-			firstNonEmpty(signal.GateScope, "-"),
-			firstNonEmpty(signal.Mode, "-"),
-			firstNonEmpty(signal.Subject, "-"),
-			firstNonEmpty(signal.CheckName, "-"),
-			firstNonEmpty(signal.Reason, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"ID\tENABLED\tOWNER\tGATE\tMODE\tSUBJECT\tCHECK\tREASON", func(tw *errWriter) {
+
+			for _, signal := range signals {
+				tw.Printf("%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					signal.ID,
+					signal.Enabled,
+					firstNonEmpty(signal.OwnerScope, "-"),
+					firstNonEmpty(signal.GateScope, "-"),
+					firstNonEmpty(signal.Mode, "-"),
+					firstNonEmpty(signal.Subject, "-"),
+					firstNonEmpty(signal.CheckName, "-"),
+					firstNonEmpty(signal.Reason, "-"))
+
+			}
+		})
+
 }
 
 func writeReleaseSignalPublish(w io.Writer, artifact model.PlatformArtifact, release model.PlatformArtifactRelease, policy model.ReleaseSignalPolicy) error {

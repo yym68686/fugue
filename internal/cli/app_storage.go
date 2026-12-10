@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
+
 	"unicode/utf8"
 
 	"fugue/internal/model"
@@ -25,19 +25,14 @@ type appStorageView struct {
 }
 
 func (c *CLI) newAppStorageCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "storage",
-		Short: "Inspect and manage an app's persistent storage",
-	}
-	cmd.AddCommand(
-		c.newAppStorageShowCommand(),
+	return newGroupCmd("storage",
+		"Inspect and manage an app's persistent storage", nil, c.newAppStorageShowCommand(),
 		c.newAppStorageSetCommand(),
 		c.newAppStorageUnmountCommand(),
 		c.newAppStorageReplicationCommand(),
 		c.newAppStorageResetCommand(),
-		c.newAppStorageDisableCommand(),
-	)
-	return cmd
+		c.newAppStorageDisableCommand())
+
 }
 
 func (c *CLI) newAppStorageReplicationCommand() *cobra.Command {
@@ -524,16 +519,15 @@ func writeAppStorageMountTable(w io.Writer, mounts []model.AppPersistentStorageM
 		}
 		return strings.Compare(sorted[i].Kind, sorted[j].Kind) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "PATH\tKIND\tSECRET\tMODE"); err != nil {
-		return err
-	}
-	for _, mount := range sorted {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%t\t%s\n", mount.Path, mount.Kind, mount.Secret, formatFileMode(mount.Mode)); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"PATH\tKIND\tSECRET\tMODE", func(tw *errWriter) {
+
+			for _, mount := range sorted {
+				tw.Printf("%s\t%s\t%t\t%s\n", mount.Path, mount.Kind, mount.Secret, formatFileMode(mount.Mode))
+
+			}
+		})
+
 }
 
 func buildUpdatedAppStorageMounts(workingDir string, existing []model.AppPersistentStorageMount, mountSpecs, mountFileSpecs []string) ([]model.AppPersistentStorageMount, error) {

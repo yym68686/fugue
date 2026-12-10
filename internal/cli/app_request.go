@@ -71,10 +71,10 @@ func (c *CLI) newAppRequestCommand() *cobra.Command {
 				return err
 			}
 			response = sanitizeRawHTTPDiagnostic(response, c.shouldRedact())
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderRawHTTPDiagnostic(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return renderRawHTTPDiagnostic(c.stdout, response)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Body, "body", "", "Inline request body")

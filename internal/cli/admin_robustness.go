@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -12,18 +11,13 @@ import (
 )
 
 func (c *CLI) newAdminRobustnessCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "robustness",
-		Short: "Inspect self-healing robustness checks and incidents",
-	}
-	cmd.AddCommand(
-		c.newAdminRobustnessStatusCommand(),
+	return newGroupCmd("robustness",
+		"Inspect self-healing robustness checks and incidents", nil, c.newAdminRobustnessStatusCommand(),
 		c.newAdminRobustnessCheckCommand(),
 		c.newAdminRobustnessIncidentsCommand(),
 		c.newAdminRobustnessRepairPlanCommand(),
-		c.newAdminRobustnessRepairCommand(),
-	)
-	return cmd
+		c.newAdminRobustnessRepairCommand())
+
 }
 
 func (c *CLI) newAdminRobustnessStatusCommand() *cobra.Command {
@@ -36,10 +30,10 @@ func (c *CLI) newAdminRobustnessStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"status": status})
-			}
-			return writeRobustnessStatus(c.stdout, status)
+			return c.renderJSONOr(map[string]any{"status": status}, func() error {
+
+				return writeRobustnessStatus(c.stdout, status)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional hostname, app, node, or subsystem to include in the check")
@@ -83,10 +77,10 @@ func (c *CLI) runAdminRobustnessCheck(subject string) error {
 	if err != nil {
 		return err
 	}
-	if c.wantsJSON() {
-		return c.writeJSON(map[string]any{"status": status})
-	}
-	return writeRobustnessStatus(c.stdout, status)
+	return c.renderJSONOr(map[string]any{"status": status}, func() error {
+
+		return writeRobustnessStatus(c.stdout, status)
+	})
 }
 
 func (c *CLI) newAdminRobustnessIncidentsCommand() *cobra.Command {
@@ -105,10 +99,10 @@ func (c *CLI) newAdminRobustnessIncidentsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"incidents": incidents})
-			}
-			return writeRobustnessIncidentTable(c.stdout, incidents)
+			return c.renderJSONOr(map[string]any{"incidents": incidents}, func() error {
+
+				return writeRobustnessIncidentTable(c.stdout, incidents)
+			})
 		}),
 	}
 	show := &cobra.Command{
@@ -120,10 +114,10 @@ func (c *CLI) newAdminRobustnessIncidentsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"incident": incident})
-			}
-			return writeRobustnessIncident(c.stdout, incident)
+			return c.renderJSONOr(map[string]any{"incident": incident}, func() error {
+
+				return writeRobustnessIncident(c.stdout, incident)
+			})
 		}),
 	}
 	list.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
@@ -143,10 +137,10 @@ func (c *CLI) newAdminRobustnessRepairPlanCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"plan": plan})
-			}
-			return writeRobustnessRepairPlan(c.stdout, plan)
+			return c.renderJSONOr(map[string]any{"plan": plan}, func() error {
+
+				return writeRobustnessRepairPlan(c.stdout, plan)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
@@ -167,10 +161,10 @@ func (c *CLI) newAdminRobustnessRepairCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"plan": plan})
-			}
-			return writeRobustnessRepairPlan(c.stdout, plan)
+			return c.renderJSONOr(map[string]any{"plan": plan}, func() error {
+
+				return writeRobustnessRepairPlan(c.stdout, plan)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
@@ -212,43 +206,39 @@ func writeRobustnessStatus(w io.Writer, status model.RobustnessStatus) error {
 }
 
 func writeRobustnessCheckTable(w io.Writer, checks []model.RobustnessCheck) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SEVERITY\tPASS\tSUBJECT\tCHECK\tOBSERVED\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, check := range checks {
-		if _, err := fmt.Fprintf(tw, "%s\t%t\t%s\t%s\t%s\t%s\n",
-			check.Severity,
-			check.Pass,
-			firstNonEmpty(check.Subject, "-"),
-			check.Name,
-			firstNonEmpty(check.Observed, "-"),
-			firstNonEmpty(check.Message, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"SEVERITY\tPASS\tSUBJECT\tCHECK\tOBSERVED\tMESSAGE", func(tw *errWriter) {
+
+			for _, check := range checks {
+				tw.Printf("%s\t%t\t%s\t%s\t%s\t%s\n",
+					check.Severity,
+					check.Pass,
+					firstNonEmpty(check.Subject, "-"),
+					check.Name,
+					firstNonEmpty(check.Observed, "-"),
+					firstNonEmpty(check.Message, "-"))
+
+			}
+		})
+
 }
 
 func writeRobustnessIncidentTable(w io.Writer, incidents []model.RobustnessIncident) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "ID\tSEVERITY\tSTATUS\tSUBJECT\tCHECK\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, incident := range incidents {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			incident.ID,
-			incident.Severity,
-			incident.Status,
-			firstNonEmpty(incident.Subject, "-"),
-			incident.CheckName,
-			firstNonEmpty(incident.Message, incident.Observed, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"ID\tSEVERITY\tSTATUS\tSUBJECT\tCHECK\tMESSAGE", func(tw *errWriter) {
+
+			for _, incident := range incidents {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n",
+					incident.ID,
+					incident.Severity,
+					incident.Status,
+					firstNonEmpty(incident.Subject, "-"),
+					incident.CheckName,
+					firstNonEmpty(incident.Message, incident.Observed, "-"))
+
+			}
+		})
+
 }
 
 func writeRobustnessIncident(w io.Writer, incident model.RobustnessIncident) error {
@@ -278,28 +268,26 @@ func robustnessInterestingPlatformConsumers(consumers []model.PlatformConsumerIn
 }
 
 func writeRobustnessPlatformConsumers(w io.Writer, consumers []model.PlatformConsumerInstance) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "CONSUMER\tCOMPONENT\tNODE\tKIND\tSCOPE\tDESIRED\tACTUAL\tLKG\tSERVING_LKG\tLKG_EXPIRED\tUPDATED"); err != nil {
-		return err
-	}
-	for _, consumer := range consumers {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%t\t%t\t%s\n",
-			consumer.ConsumerID,
-			firstNonEmpty(consumer.Component, "-"),
-			firstNonEmpty(consumer.NodeID, "-"),
-			firstNonEmpty(consumer.ArtifactKind, "-"),
-			firstNonEmpty(consumer.ScopeKey, "-"),
-			firstNonEmpty(consumer.DesiredGeneration, "-"),
-			firstNonEmpty(consumer.ActualGeneration, "-"),
-			firstNonEmpty(consumer.LKGGeneration, "-"),
-			consumer.ServingLKG,
-			consumer.LKGExpired,
-			formatTime(consumer.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"CONSUMER\tCOMPONENT\tNODE\tKIND\tSCOPE\tDESIRED\tACTUAL\tLKG\tSERVING_LKG\tLKG_EXPIRED\tUPDATED", func(tw *errWriter) {
+
+			for _, consumer := range consumers {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%t\t%t\t%s\n",
+					consumer.ConsumerID,
+					firstNonEmpty(consumer.Component, "-"),
+					firstNonEmpty(consumer.NodeID, "-"),
+					firstNonEmpty(consumer.ArtifactKind, "-"),
+					firstNonEmpty(consumer.ScopeKey, "-"),
+					firstNonEmpty(consumer.DesiredGeneration, "-"),
+					firstNonEmpty(consumer.ActualGeneration, "-"),
+					firstNonEmpty(consumer.LKGGeneration, "-"),
+					consumer.ServingLKG,
+					consumer.LKGExpired,
+					formatTime(consumer.UpdatedAt))
+
+			}
+		})
+
 }
 
 func writeRobustnessRepairPlan(w io.Writer, plan model.RobustnessRepairPlan) error {
@@ -319,21 +307,19 @@ func writeRobustnessRepairPlan(w io.Writer, plan model.RobustnessRepairPlan) err
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "KIND\tSUBJECT\tAUTOMATIC\tRISK\tDESCRIPTION\tCOMMAND"); err != nil {
-		return err
-	}
-	for _, action := range plan.Actions {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%t\t%s\t%s\t%s\n",
-			action.Kind,
-			firstNonEmpty(action.Subject, "-"),
-			action.Automatic,
-			firstNonEmpty(action.Risk, "-"),
-			strings.TrimSpace(action.Description),
-			firstNonEmpty(action.Command, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"KIND\tSUBJECT\tAUTOMATIC\tRISK\tDESCRIPTION\tCOMMAND", func(tw *errWriter) {
+
+			for _, action := range plan.Actions {
+				tw.Printf("%s\t%s\t%t\t%s\t%s\t%s\n",
+					action.Kind,
+					firstNonEmpty(action.Subject, "-"),
+					action.Automatic,
+					firstNonEmpty(action.Risk, "-"),
+					strings.TrimSpace(action.Description),
+					firstNonEmpty(action.Command, "-"))
+
+			}
+		})
+
 }

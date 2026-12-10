@@ -5,7 +5,7 @@ import (
 	"io"
 	"os"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"github.com/spf13/cobra"
@@ -42,10 +42,10 @@ func (c *CLI) newAppDatabaseQueryCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderAppDatabaseQueryResult(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return renderAppDatabaseQueryResult(c.stdout, response)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.SQL, "sql", "", "Inline SQL statement to run")
@@ -108,24 +108,23 @@ func renderAppDatabaseQueryResult(w io.Writer, result appDatabaseQueryResponse) 
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	header := make([]string, 0, len(result.Columns))
-	for _, column := range result.Columns {
-		header = append(header, column.Name)
-	}
-	if _, err := fmt.Fprintln(tw, strings.Join(header, "\t")); err != nil {
-		return err
-	}
-	for _, row := range result.Rows {
-		values := make([]string, 0, len(result.Columns))
+	return writeTabTable(w, "", func(tw *errWriter) {
+		header := make([]string, 0, len(result.Columns))
 		for _, column := range result.Columns {
-			values = append(values, formatInlineTableValue(formatDatabaseCell(row[column.Name])))
+			header = append(header, column.Name)
 		}
-		if _, err := fmt.Fprintln(tw, strings.Join(values, "\t")); err != nil {
-			return err
+		tw.Println(strings.Join(header, "\t"))
+
+		for _, row := range result.Rows {
+			values := make([]string, 0, len(result.Columns))
+			for _, column := range result.Columns {
+				values = append(values, formatInlineTableValue(formatDatabaseCell(row[column.Name])))
+			}
+			tw.Println(strings.Join(values, "\t"))
+
 		}
-	}
-	return tw.Flush()
+	})
+
 }
 
 func formatDatabaseCell(value any) string {

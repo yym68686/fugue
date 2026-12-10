@@ -97,46 +97,38 @@ func writeProjectTableWithContext(w io.Writer, projects []model.Project, tenantN
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Name, sorted[j].Name) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "PROJECT\tTENANT\tDESCRIPTION\tUPDATED"); err != nil {
-		return err
-	}
-	for _, project := range sorted {
-		tenantName := firstNonEmptyTrimmed(tenantNames[project.TenantID], project.TenantID)
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			formatDisplayName(project.Name, project.ID, showIDs),
-			formatDisplayName(tenantName, project.TenantID, showIDs),
-			project.Description,
-			formatTime(project.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"PROJECT\tTENANT\tDESCRIPTION\tUPDATED", func(tw *errWriter) {
+
+			for _, project := range sorted {
+				tenantName := firstNonEmptyTrimmed(tenantNames[project.TenantID], project.TenantID)
+				tw.Printf("%s\t%s\t%s\t%s\n",
+					formatDisplayName(project.Name, project.ID, showIDs),
+					formatDisplayName(tenantName, project.TenantID, showIDs),
+					project.Description,
+					formatTime(project.UpdatedAt))
+
+			}
+		})
+
 }
 
 func writeProjectRuntimeReservationTable(w io.Writer, reservations []model.ProjectRuntimeReservation, runtimeNames map[string]string, showIDs bool) error {
 	sorted := append([]model.ProjectRuntimeReservation(nil), reservations...)
 	sortProjectRuntimeReservationsForOutput(sorted)
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "RUNTIME\tMODE\tUPDATED"); err != nil {
-		return err
-	}
-	for _, reservation := range sorted {
-		runtimeName := firstNonEmptyTrimmed(runtimeNames[reservation.RuntimeID], reservation.RuntimeID)
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\n",
-			formatDisplayName(runtimeName, reservation.RuntimeID, showIDs),
-			firstNonEmptyTrimmed(reservation.Mode, model.ProjectRuntimeReservationModeExclusive),
-			formatTime(reservation.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"RUNTIME\tMODE\tUPDATED", func(tw *errWriter) {
+
+			for _, reservation := range sorted {
+				runtimeName := firstNonEmptyTrimmed(runtimeNames[reservation.RuntimeID], reservation.RuntimeID)
+				tw.Printf("%s\t%s\t%s\n",
+					formatDisplayName(runtimeName, reservation.RuntimeID, showIDs),
+					firstNonEmptyTrimmed(reservation.Mode, model.ProjectRuntimeReservationModeExclusive),
+					formatTime(reservation.UpdatedAt))
+
+			}
+		})
+
 }
 
 func sortProjectRuntimeReservationsForOutput(reservations []model.ProjectRuntimeReservation) {
@@ -157,33 +149,29 @@ func writeServiceTableWithContext(w io.Writer, services []model.BackingService, 
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Name, sorted[j].Name) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SERVICE\tTYPE\tSTATUS\tPROJECT\tOWNER\tRUNTIME\tUSAGE"); err != nil {
-		return err
-	}
-	for _, service := range sorted {
-		runtimeID := ""
-		if service.Spec.Postgres != nil {
-			runtimeID = strings.TrimSpace(service.Spec.Postgres.RuntimeID)
-		}
-		projectName := firstNonEmptyTrimmed(projectNames[service.ProjectID], service.ProjectID)
-		ownerName := firstNonEmptyTrimmed(appNames[service.OwnerAppID], service.OwnerAppID)
-		runtimeName := firstNonEmptyTrimmed(runtimeNames[runtimeID], runtimeID)
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			formatDisplayName(service.Name, service.ID, showIDs),
-			service.Type,
-			service.Status,
-			formatDisplayName(projectName, service.ProjectID, showIDs),
-			formatDisplayName(ownerName, service.OwnerAppID, showIDs),
-			formatDisplayName(runtimeName, runtimeID, showIDs),
-			formatResourceUsageSummary(service.CurrentResourceUsage),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"SERVICE\tTYPE\tSTATUS\tPROJECT\tOWNER\tRUNTIME\tUSAGE", func(tw *errWriter) {
+
+			for _, service := range sorted {
+				runtimeID := ""
+				if service.Spec.Postgres != nil {
+					runtimeID = strings.TrimSpace(service.Spec.Postgres.RuntimeID)
+				}
+				projectName := firstNonEmptyTrimmed(projectNames[service.ProjectID], service.ProjectID)
+				ownerName := firstNonEmptyTrimmed(appNames[service.OwnerAppID], service.OwnerAppID)
+				runtimeName := firstNonEmptyTrimmed(runtimeNames[runtimeID], runtimeID)
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					formatDisplayName(service.Name, service.ID, showIDs),
+					service.Type,
+					service.Status,
+					formatDisplayName(projectName, service.ProjectID, showIDs),
+					formatDisplayName(ownerName, service.OwnerAppID, showIDs),
+					formatDisplayName(runtimeName, runtimeID, showIDs),
+					formatResourceUsageSummary(service.CurrentResourceUsage))
+
+			}
+		})
+
 }
 
 func writeOrphanManagedAppTable(w io.Writer, orphans []orphanManagedApp) error {
@@ -194,45 +182,41 @@ func writeOrphanManagedAppTable(w io.Writer, orphans []orphanManagedApp) error {
 		}
 		return sorted[i].Name < sorted[j].Name
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "APP_ID\tNAME\tTENANT\tPROJECT\tNAMESPACE\tMANAGED_APP\tPHASE\tACTIONABLE\tVALIDATION\tPOSTGRES\tSUSPENDED\tRUNTIME\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, orphan := range sorted {
-		serviceNames := make([]string, 0, len(orphan.BackingServices))
-		suspended := 0
-		runtimePhases := make([]string, 0, len(orphan.BackingServices))
-		for _, service := range orphan.BackingServices {
-			serviceNames = append(serviceNames, firstNonEmptyTrimmed(service.Name, service.ID))
-			runtimePhases = append(runtimePhases, firstNonEmptyTrimmed(service.RuntimePhase, "unknown"))
-			if service.Suspended {
-				suspended++
+	return writeTabTable(w,
+		"APP_ID\tNAME\tTENANT\tPROJECT\tNAMESPACE\tMANAGED_APP\tPHASE\tACTIONABLE\tVALIDATION\tPOSTGRES\tSUSPENDED\tRUNTIME\tMESSAGE", func(tw *errWriter) {
+
+			for _, orphan := range sorted {
+				serviceNames := make([]string, 0, len(orphan.BackingServices))
+				suspended := 0
+				runtimePhases := make([]string, 0, len(orphan.BackingServices))
+				for _, service := range orphan.BackingServices {
+					serviceNames = append(serviceNames, firstNonEmptyTrimmed(service.Name, service.ID))
+					runtimePhases = append(runtimePhases, firstNonEmptyTrimmed(service.RuntimePhase, "unknown"))
+					if service.Suspended {
+						suspended++
+					}
+				}
+				sort.Strings(serviceNames)
+				sort.Strings(runtimePhases)
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%t\t%s\t%s\t%d/%d\t%s\t%s\n",
+					orphan.AppID,
+					orphan.Name,
+					orphan.TenantID,
+					orphan.ProjectID,
+					orphan.Namespace,
+					orphan.ManagedAppName,
+					orphan.Phase,
+					orphan.Actionable,
+					orphan.ValidationStatus,
+					strings.Join(serviceNames, ","),
+					suspended,
+					len(orphan.BackingServices),
+					strings.Join(runtimePhases, ","),
+					formatAppListDetail(orphan.Message))
+
 			}
-		}
-		sort.Strings(serviceNames)
-		sort.Strings(runtimePhases)
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%t\t%s\t%s\t%d/%d\t%s\t%s\n",
-			orphan.AppID,
-			orphan.Name,
-			orphan.TenantID,
-			orphan.ProjectID,
-			orphan.Namespace,
-			orphan.ManagedAppName,
-			orphan.Phase,
-			orphan.Actionable,
-			orphan.ValidationStatus,
-			strings.Join(serviceNames, ","),
-			suspended,
-			len(orphan.BackingServices),
-			strings.Join(runtimePhases, ","),
-			formatAppListDetail(orphan.Message),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+		})
+
 }
 
 func writeBindingTable(w io.Writer, bindings []model.ServiceBinding, services []model.BackingService) error {
@@ -254,25 +238,21 @@ func writeBindingTable(w io.Writer, bindings []model.ServiceBinding, services []
 		}
 		return strings.Compare(sorted[i].ID, sorted[j].ID) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "BINDING\tSERVICE\tTYPE\tALIAS\tENV\tUPDATED"); err != nil {
-		return err
-	}
-	for _, binding := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%d\t%s\n",
-			binding.ID,
-			firstNonEmpty(serviceNames[binding.ServiceID], binding.ServiceID),
-			serviceTypes[binding.ServiceID],
-			binding.Alias,
-			len(binding.Env),
-			formatTime(binding.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"BINDING\tSERVICE\tTYPE\tALIAS\tENV\tUPDATED", func(tw *errWriter) {
+
+			for _, binding := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%d\t%s\n",
+					binding.ID,
+					firstNonEmpty(serviceNames[binding.ServiceID], binding.ServiceID),
+					serviceTypes[binding.ServiceID],
+					binding.Alias,
+					len(binding.Env),
+					formatTime(binding.UpdatedAt))
+
+			}
+		})
+
 }
 
 func writeRuntimeAccessGrantTable(w io.Writer, grants []model.RuntimeAccessGrant, tenantNames map[string]string) error {
@@ -285,22 +265,18 @@ func writeRuntimeAccessGrantTable(w io.Writer, grants []model.RuntimeAccessGrant
 		}
 		return strings.Compare(sorted[i].TenantID, sorted[j].TenantID) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "TENANT\tTENANT_ID\tUPDATED"); err != nil {
-		return err
-	}
-	for _, grant := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\n",
-			firstNonEmpty(tenantNames[grant.TenantID], grant.TenantID),
-			grant.TenantID,
-			formatTime(grant.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"TENANT\tTENANT_ID\tUPDATED", func(tw *errWriter) {
+
+			for _, grant := range sorted {
+				tw.Printf("%s\t%s\t%s\n",
+					firstNonEmpty(tenantNames[grant.TenantID], grant.TenantID),
+					grant.TenantID,
+					formatTime(grant.UpdatedAt))
+
+			}
+		})
+
 }
 
 func writeAppImageTable(w io.Writer, versions []appImageVersion) error {
@@ -315,34 +291,30 @@ func writeAppImageTable(w io.Writer, versions []appImageVersion) error {
 		rightTime := formatOptionalTimePtr(right.LastDeployedAt)
 		return strings.Compare(rightTime, leftTime) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "IMAGE\tCURRENT\tINVENTORY\tFRESH_REPLICA\tREDEPLOY\tSIZE\tRECLAIMABLE\tLAST_DEPLOYED"); err != nil {
-		return err
-	}
-	for _, version := range sorted {
-		replica := "-"
-		if version.FreshReplicaObserved != nil {
-			replica = "not observed"
-			if *version.FreshReplicaObserved {
-				replica = "observed"
+	return writeTabTable(w,
+		"IMAGE\tCURRENT\tINVENTORY\tFRESH_REPLICA\tREDEPLOY\tSIZE\tRECLAIMABLE\tLAST_DEPLOYED", func(tw *errWriter) {
+
+			for _, version := range sorted {
+				replica := "-"
+				if version.FreshReplicaObserved != nil {
+					replica = "not observed"
+					if *version.FreshReplicaObserved {
+						replica = "observed"
+					}
+				}
+				tw.Printf("%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					version.ImageRef,
+					version.Current,
+					version.Status,
+					replica,
+					appImageRedeployStatus(version),
+					formatBytes(version.SizeBytes),
+					formatBytes(version.ReclaimableSizeBytes),
+					formatOptionalTimePtr(version.LastDeployedAt))
+
 			}
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			version.ImageRef,
-			version.Current,
-			version.Status,
-			replica,
-			appImageRedeployStatus(version),
-			formatBytes(version.SizeBytes),
-			formatBytes(version.ReclaimableSizeBytes),
-			formatOptionalTimePtr(version.LastDeployedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+		})
+
 }
 
 func appImageRedeployStatus(version appImageVersion) string {
@@ -392,26 +364,22 @@ func writeAppImageTrackingHistory(w io.Writer, response appImageTrackingHistoryR
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "CHECKED_AT\tDECISION\tDIGEST\tCURRENT\tOPERATION\tACTIVE_OP\tREASON"); err != nil {
-		return err
-	}
-	for _, check := range response.Checks {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			formatTime(check.CheckedAt),
-			check.Decision,
-			shortImageTrackingDigest(check.ObservedDigest),
-			shortImageTrackingDigest(check.CurrentAppDigest),
-			check.OperationID,
-			check.ActiveOperationID,
-			firstNonEmptyTrimmed(check.SkipReason, check.ResolverError),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"CHECKED_AT\tDECISION\tDIGEST\tCURRENT\tOPERATION\tACTIVE_OP\tREASON", func(tw *errWriter) {
+
+			for _, check := range response.Checks {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					formatTime(check.CheckedAt),
+					check.Decision,
+					shortImageTrackingDigest(check.ObservedDigest),
+					shortImageTrackingDigest(check.CurrentAppDigest),
+					check.OperationID,
+					check.ActiveOperationID,
+					firstNonEmptyTrimmed(check.SkipReason, check.ResolverError))
+
+			}
+		})
+
 }
 
 func writeAppImageTrackingDiagnosis(w io.Writer, diagnosis appImageTrackingDiagnosis) error {
@@ -469,25 +437,21 @@ func writeProjectUsageTableWithContext(w io.Writer, projects []projectImageUsage
 		}
 		return strings.Compare(sorted[i].ProjectID, sorted[j].ProjectID) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "PROJECT\tVERSIONS\tCURRENT\tSTALE\tRECLAIMABLE"); err != nil {
-		return err
-	}
-	for _, project := range sorted {
-		projectName := firstNonEmptyTrimmed(projectNames[project.ProjectID], project.ProjectID)
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%d\t%d\t%d\t%s\n",
-			formatDisplayName(projectName, project.ProjectID, showIDs),
-			project.VersionCount,
-			project.CurrentVersionCount,
-			project.StaleVersionCount,
-			formatBytes(project.ReclaimableSizeBytes),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"PROJECT\tVERSIONS\tCURRENT\tSTALE\tRECLAIMABLE", func(tw *errWriter) {
+
+			for _, project := range sorted {
+				projectName := firstNonEmptyTrimmed(projectNames[project.ProjectID], project.ProjectID)
+				tw.Printf("%s\t%d\t%d\t%d\t%s\n",
+					formatDisplayName(projectName, project.ProjectID, showIDs),
+					project.VersionCount,
+					project.CurrentVersionCount,
+					project.StaleVersionCount,
+					formatBytes(project.ReclaimableSizeBytes))
+
+			}
+		})
+
 }
 
 func writeProjectUsageAppsTable(w io.Writer, apps []projectImageUsageAppSummary) error {
@@ -495,24 +459,20 @@ func writeProjectUsageAppsTable(w io.Writer, apps []projectImageUsageAppSummary)
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].AppName, sorted[j].AppName) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "APP\tVERSIONS\tCURRENT\tSTALE\tRECLAIMABLE"); err != nil {
-		return err
-	}
-	for _, app := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%d\t%d\t%d\t%s\n",
-			app.AppName,
-			app.VersionCount,
-			app.CurrentVersionCount,
-			app.StaleVersionCount,
-			formatBytes(app.ReclaimableSizeBytes),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"APP\tVERSIONS\tCURRENT\tSTALE\tRECLAIMABLE", func(tw *errWriter) {
+
+			for _, app := range sorted {
+				tw.Printf("%s\t%d\t%d\t%d\t%s\n",
+					app.AppName,
+					app.VersionCount,
+					app.CurrentVersionCount,
+					app.StaleVersionCount,
+					formatBytes(app.ReclaimableSizeBytes))
+
+			}
+		})
+
 }
 
 func writeAuditEventTable(w io.Writer, events []model.AuditEvent) error {
@@ -520,25 +480,21 @@ func writeAuditEventTable(w io.Writer, events []model.AuditEvent) error {
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].CreatedAt.After(sorted[j].CreatedAt)
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "TIME\tACTION\tTARGET\tACTOR"); err != nil {
-		return err
-	}
-	for _, event := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s:%s\t%s:%s\n",
-			formatTime(event.CreatedAt),
-			event.Action,
-			event.TargetType,
-			event.TargetID,
-			event.ActorType,
-			event.ActorID,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"TIME\tACTION\tTARGET\tACTOR", func(tw *errWriter) {
+
+			for _, event := range sorted {
+				tw.Printf("%s\t%s\t%s:%s\t%s:%s\n",
+					formatTime(event.CreatedAt),
+					event.Action,
+					event.TargetType,
+					event.TargetID,
+					event.ActorType,
+					event.ActorID)
+
+			}
+		})
+
 }
 
 func writeAPIKeyTable(w io.Writer, keys []model.APIKey) error {
@@ -546,24 +502,20 @@ func writeAPIKeyTable(w io.Writer, keys []model.APIKey) error {
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Label, sorted[j].Label) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "KEY\tLABEL\tSTATUS\tSCOPES\tLAST_USED"); err != nil {
-		return err
-	}
-	for _, key := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\n",
-			key.Prefix,
-			key.Label,
-			key.Status,
-			formatScopes(key.Scopes),
-			formatOptionalTimePtr(key.LastUsedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"KEY\tLABEL\tSTATUS\tSCOPES\tLAST_USED", func(tw *errWriter) {
+
+			for _, key := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+					key.Prefix,
+					key.Label,
+					key.Status,
+					formatScopes(key.Scopes),
+					formatOptionalTimePtr(key.LastUsedAt))
+
+			}
+		})
+
 }
 
 func writeNodeKeyTable(w io.Writer, keys []model.NodeKey) error {
@@ -571,23 +523,19 @@ func writeNodeKeyTable(w io.Writer, keys []model.NodeKey) error {
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Label, sorted[j].Label) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "KEY\tLABEL\tSTATUS\tLAST_USED"); err != nil {
-		return err
-	}
-	for _, key := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			key.Prefix,
-			key.Label,
-			key.Status,
-			formatOptionalTimePtr(key.LastUsedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"KEY\tLABEL\tSTATUS\tLAST_USED", func(tw *errWriter) {
+
+			for _, key := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\n",
+					key.Prefix,
+					key.Label,
+					key.Status,
+					formatOptionalTimePtr(key.LastUsedAt))
+
+			}
+		})
+
 }
 
 func writeRuntimeTable(w io.Writer, runtimes []model.Runtime) error {
@@ -599,27 +547,23 @@ func writeRuntimeTableWithContext(w io.Writer, runtimes []model.Runtime, tenantN
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Name, sorted[j].Name) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "RUNTIME\tTYPE\tACCESS\tPOOL\tSTATUS\tTENANT\tENDPOINT"); err != nil {
-		return err
-	}
-	for _, runtime := range sorted {
-		tenantName := firstNonEmptyTrimmed(tenantNames[runtime.TenantID], runtime.TenantID)
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			formatDisplayName(runtime.Name, runtime.ID, showIDs),
-			runtime.Type,
-			runtime.AccessMode,
-			runtime.PoolMode,
-			runtime.Status,
-			formatDisplayName(tenantName, runtime.TenantID, showIDs),
-			runtime.Endpoint,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"RUNTIME\tTYPE\tACCESS\tPOOL\tSTATUS\tTENANT\tENDPOINT", func(tw *errWriter) {
+
+			for _, runtime := range sorted {
+				tenantName := firstNonEmptyTrimmed(tenantNames[runtime.TenantID], runtime.TenantID)
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					formatDisplayName(runtime.Name, runtime.ID, showIDs),
+					runtime.Type,
+					runtime.AccessMode,
+					runtime.PoolMode,
+					runtime.Status,
+					formatDisplayName(tenantName, runtime.TenantID, showIDs),
+					runtime.Endpoint)
+
+			}
+		})
+
 }
 
 func writeEnrollmentTokenTable(w io.Writer, tokens []model.EnrollmentToken) error {
@@ -627,23 +571,19 @@ func writeEnrollmentTokenTable(w io.Writer, tokens []model.EnrollmentToken) erro
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].CreatedAt.After(sorted[j].CreatedAt)
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "TOKEN\tLABEL\tEXPIRES\tUSED"); err != nil {
-		return err
-	}
-	for _, token := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			token.Prefix,
-			token.Label,
-			formatTime(token.ExpiresAt),
-			formatOptionalTimePtr(token.UsedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"TOKEN\tLABEL\tEXPIRES\tUSED", func(tw *errWriter) {
+
+			for _, token := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\n",
+					token.Prefix,
+					token.Label,
+					formatTime(token.ExpiresAt),
+					formatOptionalTimePtr(token.UsedAt))
+
+			}
+		})
+
 }
 
 func writeClusterNodeTable(w io.Writer, nodes []model.ClusterNode) error {
@@ -651,48 +591,44 @@ func writeClusterNodeTable(w io.Writer, nodes []model.ClusterNode) error {
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Name, sorted[j].Name) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NODE\tSTATUS\tRUNTIME\tROLES\tREGION\tBUILD\tSHARED\tMODE\tCP\tCPU\tCPU_REQ\tMEMORY\tMEM_REQ"); err != nil {
-		return err
-	}
-	for _, node := range sorted {
-		cpu := ""
-		if node.CPU != nil && node.CPU.UsagePercent != nil {
-			cpu = fmt.Sprintf("%.0f%%", *node.CPU.UsagePercent)
-		}
-		cpuRequest := ""
-		if node.CPU != nil && node.CPU.RequestPercent != nil {
-			cpuRequest = fmt.Sprintf("%.0f%%", *node.CPU.RequestPercent)
-		}
-		memory := ""
-		if node.Memory != nil && node.Memory.UsagePercent != nil {
-			memory = fmt.Sprintf("%.0f%%", *node.Memory.UsagePercent)
-		}
-		memoryRequest := ""
-		if node.Memory != nil && node.Memory.RequestPercent != nil {
-			memoryRequest = fmt.Sprintf("%.0f%%", *node.Memory.RequestPercent)
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			node.Name,
-			firstNonEmpty(node.Status, "-"),
-			firstNonEmpty(node.RuntimeID, "-"),
-			firstNonEmpty(strings.Join(node.Roles, ","), "-"),
-			firstNonEmpty(node.Region, node.Zone, "-"),
-			firstNonEmpty(formatClusterNodePolicyToggle(node.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowBuilds }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveBuilds }), "-"),
-			firstNonEmpty(formatClusterNodePolicyToggle(node.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowSharedPool }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveSharedPool }), "-"),
-			firstNonEmpty(strings.TrimSpace(clusterNodePolicyMode(node.Policy)), "-"),
-			firstNonEmpty(strings.TrimSpace(clusterNodePolicyControlPlane(node.Policy)), "-"),
-			firstNonEmpty(cpu, "-"),
-			firstNonEmpty(cpuRequest, "-"),
-			firstNonEmpty(memory, "-"),
-			firstNonEmpty(memoryRequest, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NODE\tSTATUS\tRUNTIME\tROLES\tREGION\tBUILD\tSHARED\tMODE\tCP\tCPU\tCPU_REQ\tMEMORY\tMEM_REQ", func(tw *errWriter) {
+
+			for _, node := range sorted {
+				cpu := ""
+				if node.CPU != nil && node.CPU.UsagePercent != nil {
+					cpu = fmt.Sprintf("%.0f%%", *node.CPU.UsagePercent)
+				}
+				cpuRequest := ""
+				if node.CPU != nil && node.CPU.RequestPercent != nil {
+					cpuRequest = fmt.Sprintf("%.0f%%", *node.CPU.RequestPercent)
+				}
+				memory := ""
+				if node.Memory != nil && node.Memory.UsagePercent != nil {
+					memory = fmt.Sprintf("%.0f%%", *node.Memory.UsagePercent)
+				}
+				memoryRequest := ""
+				if node.Memory != nil && node.Memory.RequestPercent != nil {
+					memoryRequest = fmt.Sprintf("%.0f%%", *node.Memory.RequestPercent)
+				}
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					node.Name,
+					firstNonEmpty(node.Status, "-"),
+					firstNonEmpty(node.RuntimeID, "-"),
+					firstNonEmpty(strings.Join(node.Roles, ","), "-"),
+					firstNonEmpty(node.Region, node.Zone, "-"),
+					firstNonEmpty(formatClusterNodePolicyToggle(node.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowBuilds }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveBuilds }), "-"),
+					firstNonEmpty(formatClusterNodePolicyToggle(node.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowSharedPool }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveSharedPool }), "-"),
+					firstNonEmpty(strings.TrimSpace(clusterNodePolicyMode(node.Policy)), "-"),
+					firstNonEmpty(strings.TrimSpace(clusterNodePolicyControlPlane(node.Policy)), "-"),
+					firstNonEmpty(cpu, "-"),
+					firstNonEmpty(cpuRequest, "-"),
+					firstNonEmpty(memory, "-"),
+					firstNonEmpty(memoryRequest, "-"))
+
+			}
+		})
+
 }
 
 func writeClusterNodePolicyStatusTable(w io.Writer, statuses []model.ClusterNodePolicyStatus) error {
@@ -700,37 +636,33 @@ func writeClusterNodePolicyStatusTable(w io.Writer, statuses []model.ClusterNode
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].NodeName, sorted[j].NodeName) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NODE\tRUNTIME\tAPP\tBUILD\tSHARED\tEDGE\tDNS\tINTERNAL\tDEDICATED\tCP\tREADY\tDISK\tFS\tHEALTH\tRECONCILED\tBLOCK\tGATE\tREASONS"); err != nil {
-		return err
-	}
-	for _, status := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			status.NodeName,
-			firstNonEmpty(status.RuntimeID, "-"),
-			firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowAppRuntime }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveAppRuntime }), "-"),
-			firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowBuilds }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveBuilds }), "-"),
-			firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowSharedPool }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveSharedPool }), "-"),
-			firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowEdge }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveEdge }), "-"),
-			firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowDNS }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveDNS }), "-"),
-			firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowInternalMaintenance }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveInternalMaintenance }), "-"),
-			firstNonEmpty(clusterNodePolicyDedicatedMode(status.Policy), "-"),
-			firstNonEmpty(clusterNodePolicyControlPlane(status.Policy), "-"),
-			clusterNodeBoolLabel(status.Ready),
-			clusterNodeBoolLabel(status.DiskPressure),
-			clusterNodeFilesystemLabel(status),
-			firstNonEmpty(clusterNodePolicyHealth(status), "-"),
-			clusterNodeBoolLabel(status.Reconciled),
-			clusterNodeBoolLabel(status.BlockRollout),
-			firstNonEmpty(status.GateReason, "-"),
-			firstNonEmpty(strings.Join(status.ReconcileReasons, "; "), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NODE\tRUNTIME\tAPP\tBUILD\tSHARED\tEDGE\tDNS\tINTERNAL\tDEDICATED\tCP\tREADY\tDISK\tFS\tHEALTH\tRECONCILED\tBLOCK\tGATE\tREASONS", func(tw *errWriter) {
+
+			for _, status := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					status.NodeName,
+					firstNonEmpty(status.RuntimeID, "-"),
+					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowAppRuntime }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveAppRuntime }), "-"),
+					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowBuilds }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveBuilds }), "-"),
+					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowSharedPool }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveSharedPool }), "-"),
+					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowEdge }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveEdge }), "-"),
+					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowDNS }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveDNS }), "-"),
+					firstNonEmpty(formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowInternalMaintenance }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveInternalMaintenance }), "-"),
+					firstNonEmpty(clusterNodePolicyDedicatedMode(status.Policy), "-"),
+					firstNonEmpty(clusterNodePolicyControlPlane(status.Policy), "-"),
+					clusterNodeBoolLabel(status.Ready),
+					clusterNodeBoolLabel(status.DiskPressure),
+					clusterNodeFilesystemLabel(status),
+					firstNonEmpty(clusterNodePolicyHealth(status), "-"),
+					clusterNodeBoolLabel(status.Reconciled),
+					clusterNodeBoolLabel(status.BlockRollout),
+					firstNonEmpty(status.GateReason, "-"),
+					firstNonEmpty(strings.Join(status.ReconcileReasons, "; "), "-"))
+
+			}
+		})
+
 }
 
 func writeClusterNodePolicyDetails(w io.Writer, status model.ClusterNodePolicyStatus) error {
@@ -891,30 +823,26 @@ func writeControlPlaneComponentTable(w io.Writer, components []model.ControlPlan
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Component, sorted[j].Component) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "COMPONENT\tSTATUS\tDESIRED_IMAGE\tLIVE_TAGS\tREADY\tUPDATED"); err != nil {
-		return err
-	}
-	for _, component := range sorted {
-		liveTags := "-"
-		if len(component.ObservedImageTags) > 0 {
-			liveTags = strings.Join(component.ObservedImageTags, ",")
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%d/%d\t%d\n",
-			component.Component,
-			component.Status,
-			component.Image,
-			liveTags,
-			component.ReadyReplicas,
-			component.DesiredReplicas,
-			component.UpdatedReplicas,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"COMPONENT\tSTATUS\tDESIRED_IMAGE\tLIVE_TAGS\tREADY\tUPDATED", func(tw *errWriter) {
+
+			for _, component := range sorted {
+				liveTags := "-"
+				if len(component.ObservedImageTags) > 0 {
+					liveTags = strings.Join(component.ObservedImageTags, ",")
+				}
+				tw.Printf("%s\t%s\t%s\t%s\t%d/%d\t%d\n",
+					component.Component,
+					component.Status,
+					component.Image,
+					liveTags,
+					component.ReadyReplicas,
+					component.DesiredReplicas,
+					component.UpdatedReplicas)
+
+			}
+		})
+
 }
 
 func writeControlPlaneTopologyNodeTable(w io.Writer, nodes []model.ControlPlaneTopologyNode) error {
@@ -922,27 +850,23 @@ func writeControlPlaneTopologyNodeTable(w io.Writer, nodes []model.ControlPlaneT
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.TrimSpace(sorted[i].NodeName) < strings.TrimSpace(sorted[j].NodeName)
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NODE\tREADY\tCP_CAPABLE\tETCD_VOTER\tRUNNER\tCP_ROLE\tFAILURE_DOMAIN"); err != nil {
-		return err
-	}
-	for _, node := range sorted {
-		role := firstNonEmpty(strings.TrimSpace(node.EffectiveControlPlaneRole), strings.TrimSpace(node.DesiredControlPlaneRole), "-")
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%t\t%t\t%t\t%t\t%s\t%s\n",
-			firstNonEmpty(strings.TrimSpace(node.NodeName), "-"),
-			node.Ready,
-			node.ControlPlaneCapable,
-			node.EtcdVoterCapable,
-			node.ReleaseRunnerCapable,
-			role,
-			firstNonEmpty(strings.TrimSpace(node.FailureDomain), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NODE\tREADY\tCP_CAPABLE\tETCD_VOTER\tRUNNER\tCP_ROLE\tFAILURE_DOMAIN", func(tw *errWriter) {
+
+			for _, node := range sorted {
+				role := firstNonEmpty(strings.TrimSpace(node.EffectiveControlPlaneRole), strings.TrimSpace(node.DesiredControlPlaneRole), "-")
+				tw.Printf("%s\t%t\t%t\t%t\t%t\t%s\t%s\n",
+					firstNonEmpty(strings.TrimSpace(node.NodeName), "-"),
+					node.Ready,
+					node.ControlPlaneCapable,
+					node.EtcdVoterCapable,
+					node.ReleaseRunnerCapable,
+					role,
+					firstNonEmpty(strings.TrimSpace(node.FailureDomain), "-"))
+
+			}
+		})
+
 }
 
 func writeControlPlaneWarningTable(w io.Writer, warnings []model.ControlPlaneWarning) error {
@@ -956,26 +880,22 @@ func writeControlPlaneWarningTable(w io.Writer, warnings []model.ControlPlaneWar
 		}
 		return sorted[i].Name < sorted[j].Name
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SEVERITY\tNAMESPACE\tKIND\tNAME\tSTATUS\tREASON\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, warning := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			firstNonEmpty(strings.TrimSpace(warning.Severity), "-"),
-			firstNonEmpty(strings.TrimSpace(warning.Namespace), "-"),
-			firstNonEmpty(strings.TrimSpace(warning.Kind), "-"),
-			firstNonEmpty(strings.TrimSpace(warning.Name), "-"),
-			firstNonEmpty(strings.TrimSpace(warning.Status), "-"),
-			firstNonEmpty(strings.TrimSpace(warning.Reason), "-"),
-			firstNonEmpty(strings.TrimSpace(warning.Message), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"SEVERITY\tNAMESPACE\tKIND\tNAME\tSTATUS\tREASON\tMESSAGE", func(tw *errWriter) {
+
+			for _, warning := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					firstNonEmpty(strings.TrimSpace(warning.Severity), "-"),
+					firstNonEmpty(strings.TrimSpace(warning.Namespace), "-"),
+					firstNonEmpty(strings.TrimSpace(warning.Kind), "-"),
+					firstNonEmpty(strings.TrimSpace(warning.Name), "-"),
+					firstNonEmpty(strings.TrimSpace(warning.Status), "-"),
+					firstNonEmpty(strings.TrimSpace(warning.Reason), "-"),
+					firstNonEmpty(strings.TrimSpace(warning.Message), "-"))
+
+			}
+		})
+
 }
 
 func writeTenantTable(w io.Writer, tenants []model.Tenant) error {
@@ -983,16 +903,15 @@ func writeTenantTable(w io.Writer, tenants []model.Tenant) error {
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Name, sorted[j].Name) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "TENANT\tSLUG\tSTATUS\tUPDATED"); err != nil {
-		return err
-	}
-	for _, tenant := range sorted {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", tenant.Name, tenant.Slug, tenant.Status, formatTime(tenant.UpdatedAt)); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"TENANT\tSLUG\tSTATUS\tUPDATED", func(tw *errWriter) {
+
+			for _, tenant := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\n", tenant.Name, tenant.Slug, tenant.Status, formatTime(tenant.UpdatedAt))
+
+			}
+		})
+
 }
 
 func writeTemplateServiceTable(w io.Writer, services []inspectGitHubTemplateManifestService) error {
@@ -1000,29 +919,25 @@ func writeTemplateServiceTable(w io.Writer, services []inspectGitHubTemplateMani
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Service, sorted[j].Service) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SERVICE\tTYPE\tKIND\tBACKING\tBUILD\tPORT\tPUBLISHED\tSOURCE\tBINDINGS\tSEED_FILES"); err != nil {
-		return err
-	}
-	for _, service := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%t\t%s\t%d\t%t\t%s\t%s\t%d\n",
-			service.Service,
-			firstNonEmpty(service.ServiceType, service.Kind),
-			service.Kind,
-			service.BackingService,
-			service.BuildStrategy,
-			service.InternalPort,
-			service.Published,
-			firstNonEmpty(service.SourceDir, service.BuildContextDir),
-			strings.Join(service.BindingTargets, ","),
-			len(service.PersistentStorageSeedFiles),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"SERVICE\tTYPE\tKIND\tBACKING\tBUILD\tPORT\tPUBLISHED\tSOURCE\tBINDINGS\tSEED_FILES", func(tw *errWriter) {
+
+			for _, service := range sorted {
+				tw.Printf("%s\t%s\t%s\t%t\t%s\t%d\t%t\t%s\t%s\t%d\n",
+					service.Service,
+					firstNonEmpty(service.ServiceType, service.Kind),
+					service.Kind,
+					service.BackingService,
+					service.BuildStrategy,
+					service.InternalPort,
+					service.Published,
+					firstNonEmpty(service.SourceDir, service.BuildContextDir),
+					strings.Join(service.BindingTargets, ","),
+					len(service.PersistentStorageSeedFiles))
+
+			}
+		})
+
 }
 
 func writeTemplateDomainTable(w io.Writer, domains []templateTopologyDomain) error {
@@ -1033,23 +948,19 @@ func writeTemplateDomainTable(w io.Writer, domains []templateTopologyDomain) err
 		}
 		return strings.Compare(sorted[i].Name, sorted[j].Name) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tHOST\tTLS\tOWNER_SERVICE"); err != nil {
-		return err
-	}
-	for _, domain := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			domain.Name,
-			domain.Host,
-			firstNonEmpty(domain.TLS, "-"),
-			firstNonEmpty(domain.OwnerService, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NAME\tHOST\tTLS\tOWNER_SERVICE", func(tw *errWriter) {
+
+			for _, domain := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\n",
+					domain.Name,
+					domain.Host,
+					firstNonEmpty(domain.TLS, "-"),
+					firstNonEmpty(domain.OwnerService, "-"))
+
+			}
+		})
+
 }
 
 func writeTemplateEntrypointTable(w io.Writer, entrypoints []templateTopologyEntrypoint) error {
@@ -1087,25 +998,21 @@ func writeTemplateEntrypointTable(w io.Writer, entrypoints []templateTopologyEnt
 		}
 		return strings.Compare(rows[i].Name, rows[j].Name) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tDOMAIN\tPATH_PREFIX\tSERVICE\tREWRITE\tSTRIP_PREFIX"); err != nil {
-		return err
-	}
-	for _, route := range rows {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%t\n",
-			route.Name,
-			firstNonEmpty(route.Domain, "-"),
-			firstNonEmpty(route.PathPrefix, "-"),
-			firstNonEmpty(route.Service, "-"),
-			firstNonEmpty(route.Rewrite, "-"),
-			route.StripPrefix,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NAME\tDOMAIN\tPATH_PREFIX\tSERVICE\tREWRITE\tSTRIP_PREFIX", func(tw *errWriter) {
+
+			for _, route := range rows {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%t\n",
+					route.Name,
+					firstNonEmpty(route.Domain, "-"),
+					firstNonEmpty(route.PathPrefix, "-"),
+					firstNonEmpty(route.Service, "-"),
+					firstNonEmpty(route.Rewrite, "-"),
+					route.StripPrefix)
+
+			}
+		})
+
 }
 
 func writeTemplateVariableTable(w io.Writer, variables []templateVariable) error {
@@ -1113,24 +1020,20 @@ func writeTemplateVariableTable(w io.Writer, variables []templateVariable) error
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Key, sorted[j].Key) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "KEY\tREQUIRED\tSECRET\tDEFAULT\tLABEL"); err != nil {
-		return err
-	}
-	for _, variable := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%t\t%t\t%s\t%s\n",
-			variable.Key,
-			variable.Required,
-			variable.Secret,
-			variable.DefaultValue,
-			firstNonEmpty(variable.Label, variable.Description),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"KEY\tREQUIRED\tSECRET\tDEFAULT\tLABEL", func(tw *errWriter) {
+
+			for _, variable := range sorted {
+				tw.Printf("%s\t%t\t%t\t%s\t%s\n",
+					variable.Key,
+					variable.Required,
+					variable.Secret,
+					variable.DefaultValue,
+					firstNonEmpty(variable.Label, variable.Description))
+
+			}
+		})
+
 }
 
 func hasTemplateSeedFiles(services []inspectGitHubTemplateManifestService) bool {
@@ -1166,16 +1069,15 @@ func writeTemplateSeedFileTable(w io.Writer, services []inspectGitHubTemplateMan
 		}
 		return strings.Compare(rows[i].Service, rows[j].Service) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SERVICE\tPATH\tMODE\tSEEDED"); err != nil {
-		return err
-	}
-	for _, row := range rows {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%t\n", row.Service, row.Path, formatFileMode(row.Mode), row.Seeded); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"SERVICE\tPATH\tMODE\tSEEDED", func(tw *errWriter) {
+
+			for _, row := range rows {
+				tw.Printf("%s\t%s\t%s\t%t\n", row.Service, row.Path, formatFileMode(row.Mode), row.Seeded)
+
+			}
+		})
+
 }
 
 func writeTemplateInferenceTable(w io.Writer, report []templateTopologyInference) error {
@@ -1189,23 +1091,19 @@ func writeTemplateInferenceTable(w io.Writer, report []templateTopologyInference
 		}
 		return strings.Compare(sorted[i].Service, sorted[j].Service) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "LEVEL\tCATEGORY\tSERVICE\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, inference := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			inference.Level,
-			inference.Category,
-			inference.Service,
-			inference.Message,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"LEVEL\tCATEGORY\tSERVICE\tMESSAGE", func(tw *errWriter) {
+
+			for _, inference := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\n",
+					inference.Level,
+					inference.Category,
+					inference.Service,
+					inference.Message)
+
+			}
+		})
+
 }
 
 func writeBillingEventsTable(w io.Writer, events []model.TenantBillingEvent, currency string) error {
@@ -1213,21 +1111,17 @@ func writeBillingEventsTable(w io.Writer, events []model.TenantBillingEvent, cur
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].CreatedAt.After(sorted[j].CreatedAt)
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "TIME\tTYPE\tAMOUNT\tBALANCE"); err != nil {
-		return err
-	}
-	for _, event := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			formatTime(event.CreatedAt),
-			event.Type,
-			formatCurrencyMicroCents(event.AmountMicroCents, currency),
-			formatCurrencyMicroCents(event.BalanceAfterMicroCents, currency),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"TIME\tTYPE\tAMOUNT\tBALANCE", func(tw *errWriter) {
+
+			for _, event := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\n",
+					formatTime(event.CreatedAt),
+					event.Type,
+					formatCurrencyMicroCents(event.AmountMicroCents, currency),
+					formatCurrencyMicroCents(event.BalanceAfterMicroCents, currency))
+
+			}
+		})
+
 }

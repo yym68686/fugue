@@ -5,7 +5,6 @@ import (
 	"io"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 )
@@ -149,29 +148,25 @@ func writeTopologyDeployPlanTable(w io.Writer, services []model.TopologyDeployPl
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Service, sorted[j].Service) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "SERVICE\tACTION\tAPP\tBUILD\tROUTE"); err != nil {
-		return err
-	}
-	for _, service := range sorted {
-		appName := firstNonEmpty(strings.TrimSpace(service.AppName), strings.TrimSpace(service.ExistingAppName))
-		route := firstNonEmpty(strings.TrimSpace(service.PublicURL), strings.TrimSpace(service.Hostname))
-		if strings.TrimSpace(service.PublicURL) == "" && strings.TrimSpace(service.Hostname) != "" {
-			route = model.AppRoutePublicURL(service.Hostname, service.PathPrefix)
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\n",
-			strings.TrimSpace(service.Service),
-			strings.TrimSpace(service.Action),
-			appName,
-			strings.TrimSpace(service.BuildStrategy),
-			route,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"SERVICE\tACTION\tAPP\tBUILD\tROUTE", func(tw *errWriter) {
+
+			for _, service := range sorted {
+				appName := firstNonEmpty(strings.TrimSpace(service.AppName), strings.TrimSpace(service.ExistingAppName))
+				route := firstNonEmpty(strings.TrimSpace(service.PublicURL), strings.TrimSpace(service.Hostname))
+				if strings.TrimSpace(service.PublicURL) == "" && strings.TrimSpace(service.Hostname) != "" {
+					route = model.AppRoutePublicURL(service.Hostname, service.PathPrefix)
+				}
+				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+					strings.TrimSpace(service.Service),
+					strings.TrimSpace(service.Action),
+					appName,
+					strings.TrimSpace(service.BuildStrategy),
+					route)
+
+			}
+		})
+
 }
 
 func writeTopologyDeleteCandidateTable(w io.Writer, targets []model.TopologyDeployDeleteTarget) error {
@@ -182,20 +177,16 @@ func writeTopologyDeleteCandidateTable(w io.Writer, targets []model.TopologyDepl
 		}
 		return sorted[i].AppName < sorted[j].AppName
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "APP\tSERVICE\tREASON"); err != nil {
-		return err
-	}
-	for _, target := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\n",
-			firstNonEmpty(strings.TrimSpace(target.AppName), strings.TrimSpace(target.AppID)),
-			strings.TrimSpace(target.Service),
-			strings.TrimSpace(target.Reason),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"APP\tSERVICE\tREASON", func(tw *errWriter) {
+
+			for _, target := range sorted {
+				tw.Printf("%s\t%s\t%s\n",
+					firstNonEmpty(strings.TrimSpace(target.AppName), strings.TrimSpace(target.AppID)),
+					strings.TrimSpace(target.Service),
+					strings.TrimSpace(target.Reason))
+
+			}
+		})
+
 }

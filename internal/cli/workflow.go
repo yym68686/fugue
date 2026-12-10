@@ -130,12 +130,9 @@ type workflowStepResponseSummary struct {
 }
 
 func (c *CLI) newWorkflowCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "workflow",
-		Short: "Run declarative multi-step HTTP investigation workflows",
-	}
-	cmd.AddCommand(c.newWorkflowRunCommand())
-	return cmd
+	return newGroupCmd("workflow",
+		"Run declarative multi-step HTTP investigation workflows", nil, c.newWorkflowRunCommand())
+
 }
 
 func (c *CLI) newWorkflowRunCommand() *cobra.Command {

@@ -110,19 +110,16 @@ func (c *CLI) setServiceSuspended(ref string, suspended, wait bool) error {
 }
 
 func (c *CLI) newServicePostgresOrphanCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "orphan",
-		Aliases: []string{"orphans"},
-		Short:   "Inspect and adopt retained orphan managed Postgres resources",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("orphan",
+
+		"Inspect and adopt retained orphan managed Postgres resources", []string{"orphans"},
+
 		c.newServicePostgresOrphanListCommand(),
 		c.newServicePostgresOrphanSuspendCommand(),
 		c.newServicePostgresOrphanResumeCommand(),
 		c.newServicePostgresOrphanDeleteCommand(),
-		c.newServicePostgresOrphanAdoptCommand(),
-	)
-	return cmd
+		c.newServicePostgresOrphanAdoptCommand())
+
 }
 
 func (c *CLI) newServicePostgresOrphanSuspendCommand() *cobra.Command {
@@ -238,13 +235,13 @@ func (c *CLI) newServicePostgresOrphanDeleteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: response.AppID},
-				kvPair{Key: "deletion_requested", Value: fmt.Sprintf("%t", response.DeletionRequested)},
-			)
+			return c.renderJSONOr(response, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "app_id", Value: response.AppID},
+					kvPair{Key: "deletion_requested", Value: fmt.Sprintf("%t", response.DeletionRequested)},
+				)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.BackupArtifactID, "backup-artifact-id", "", "Active backup artifact ID belonging to this orphan")
@@ -262,10 +259,10 @@ func (c *CLI) newServicePostgresOrphanListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"orphans": orphans})
-			}
-			return writeOrphanManagedAppTable(c.stdout, orphans)
+			return c.renderJSONOr(map[string]any{"orphans": orphans}, func() error {
+
+				return writeOrphanManagedAppTable(c.stdout, orphans)
+			})
 		}),
 	}
 }

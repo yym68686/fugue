@@ -15,12 +15,9 @@ type appRolloutTimelineCommandOptions struct {
 }
 
 func (c *CLI) newAppRolloutCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "rollout",
-		Short: "Inspect app rollout history and live state",
-	}
-	cmd.AddCommand(c.newRolloutPolicyCommand(), c.newAppRolloutTimelineCommand())
-	return cmd
+	return newGroupCmd("rollout",
+		"Inspect app rollout history and live state", nil, c.newRolloutPolicyCommand(), c.newAppRolloutTimelineCommand())
+
 }
 
 func (c *CLI) newAppRolloutTimelineCommand() *cobra.Command {
@@ -48,10 +45,10 @@ func (c *CLI) newAppRolloutTimelineCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderAppRolloutTimeline(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return renderAppRolloutTimeline(c.stdout, response)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Around, "around", "", "Request id, trace id, or RFC3339 timestamp to center the timeline")

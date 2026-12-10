@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"fugue/internal/dnsserver"
@@ -23,32 +23,26 @@ import (
 )
 
 func (c *CLI) newAdminDNSCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "dns",
-		Short: "Inspect fugue-dns inventory and delegation readiness",
-	}
-	cmd.AddCommand(c.newAdminDNSNodesCommand())
-	cmd.AddCommand(c.newAdminDNSACMECommand())
-	cmd.AddCommand(c.newAdminDNSStatusCommand())
-	cmd.AddCommand(c.newAdminDNSAnswerCheckCommand())
-	cmd.AddCommand(c.newAdminDNSDelegationCommand())
-	cmd.AddCommand(c.newAdminDNSFullZoneCommand())
-	cmd.AddCommand(c.newAdminDNSDecisionsCommand())
-	cmd.AddCommand(c.newAdminDNSAvailabilityCommand())
-	return cmd
+	return newGroupCmd("dns",
+		"Inspect fugue-dns inventory and delegation readiness", nil, c.newAdminDNSNodesCommand(),
+		c.newAdminDNSACMECommand(),
+		c.newAdminDNSStatusCommand(),
+		c.newAdminDNSAnswerCheckCommand(),
+		c.newAdminDNSDelegationCommand(),
+		c.newAdminDNSFullZoneCommand(),
+		c.newAdminDNSDecisionsCommand(),
+		c.newAdminDNSAvailabilityCommand())
+
 }
 
 func (c *CLI) newAdminDNSNodesCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "nodes",
-		Aliases: []string{"node"},
-		Short:   "Inspect registered DNS nodes",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("nodes",
+
+		"Inspect registered DNS nodes", []string{"node"},
+
 		c.newAdminDNSNodesListCommand(),
-		c.newAdminDNSNodesGetCommand(),
-	)
-	return cmd
+		c.newAdminDNSNodesGetCommand())
+
 }
 
 func (c *CLI) newAdminDNSNodesListCommand() *cobra.Command {
@@ -64,10 +58,10 @@ func (c *CLI) newAdminDNSNodesListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeDNSNodeTable(c.stdout, response.Nodes)
+			return c.renderJSONOr(response, func() error {
+
+				return writeDNSNodeTable(c.stdout, response.Nodes)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.EdgeGroupID, "edge-group", "", "Only show DNS nodes in this edge group")
@@ -85,10 +79,10 @@ func (c *CLI) newAdminDNSNodesGetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeDNSNode(c.stdout, response.Node)
+			return c.renderJSONOr(response, func() error {
+
+				return writeDNSNode(c.stdout, response.Node)
+			})
 		}),
 	}
 }
@@ -104,10 +98,10 @@ func (c *CLI) newAdminDNSStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeDNSDelegationPreflight(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return writeDNSDelegationPreflight(c.stdout, response)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", defaultZone, "Delegated DNS zone to check")
@@ -144,10 +138,10 @@ func (c *CLI) newAdminDNSAnswerCheckCommand() *cobra.Command {
 			if opts.Explain {
 				addDNSDecisionExplanation(client, &report)
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(report)
-			}
-			return writeDNSAnswerCheck(c.stdout, report)
+			return c.renderJSONOr(report, func() error {
+
+				return writeDNSAnswerCheck(c.stdout, report)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.QueryName, "query-name", "", "Authoritative Fugue name to query while preserving <hostname> as TLS SNI and HTTP Host")
@@ -174,10 +168,10 @@ func (c *CLI) newAdminDNSFullZoneCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"preflight": response})
-			}
-			return writeDNSFullZonePreflight(c.stdout, response)
+			return c.renderJSONOr(map[string]any{"preflight": response}, func() error {
+
+				return writeDNSFullZonePreflight(c.stdout, response)
+			})
 		}),
 	})
 	preflight := cmd.Commands()[0]
@@ -188,30 +182,28 @@ func (c *CLI) newAdminDNSFullZoneCommand() *cobra.Command {
 }
 
 func writeDNSNodeTable(w io.Writer, nodes []model.DNSNode) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "ID\tGROUP\tSTATUS\tHEALTHY\tZONE\tBUNDLE\tRECORDS\tCACHE\tUDP\tTCP\tQUERIES\tERRORS\tLAST_SEEN"); err != nil {
-		return err
-	}
-	for _, node := range nodes {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%t\t%s\t%s\t%d\t%s\t%t\t%t\t%d\t%d\t%s\n",
-			node.ID,
-			node.EdgeGroupID,
-			node.Status,
-			node.Healthy,
-			node.Zone,
-			firstNonEmpty(node.DNSBundleVersion, "-"),
-			node.RecordCount,
-			firstNonEmpty(node.CacheStatus, "-"),
-			node.UDPListen,
-			node.TCPListen,
-			node.QueryCount,
-			node.QueryErrorCount,
-			formatOptionalTime(node.LastSeenAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"ID\tGROUP\tSTATUS\tHEALTHY\tZONE\tBUNDLE\tRECORDS\tCACHE\tUDP\tTCP\tQUERIES\tERRORS\tLAST_SEEN", func(tw *errWriter) {
+
+			for _, node := range nodes {
+				tw.Printf("%s\t%s\t%s\t%t\t%s\t%s\t%d\t%s\t%t\t%t\t%d\t%d\t%s\n",
+					node.ID,
+					node.EdgeGroupID,
+					node.Status,
+					node.Healthy,
+					node.Zone,
+					firstNonEmpty(node.DNSBundleVersion, "-"),
+					node.RecordCount,
+					firstNonEmpty(node.CacheStatus, "-"),
+					node.UDPListen,
+					node.TCPListen,
+					node.QueryCount,
+					node.QueryErrorCount,
+					formatOptionalTime(node.LastSeenAt))
+
+			}
+		})
+
 }
 
 func writeDNSNode(w io.Writer, node model.DNSNode) error {
@@ -621,64 +613,60 @@ func addDNSDecisionExplanation(client *Client, report *dnsAnswerCheckReport) {
 }
 
 func writeDNSAnswerCheckTable(w io.Writer, nodes []dnsAnswerCheckNode) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "DNS_NODE\tDNS_GROUP\tZONE\tSTATUS\tHEALTHY\tTLS\tANSWERS\tEDGE_GROUPS\tROUTE_GENERATIONS\tROUTE_READY\tHOST_READY\tPASS\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, node := range nodes {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\t%s\t%t\t%t\t%t\t%s\n",
-			node.DNSNodeID,
-			node.EdgeGroupID,
-			node.Zone,
-			node.Status,
-			node.Healthy,
-			firstNonEmpty(node.TLSStatus, "-"),
-			strings.Join(node.Answers, ", "),
-			strings.Join(node.EdgeGroups, ", "),
-			strings.Join(node.RouteGenerations, ", "),
-			node.RouteReady,
-			node.HostReady,
-			node.Pass,
-			firstNonEmpty(node.Message, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"DNS_NODE\tDNS_GROUP\tZONE\tSTATUS\tHEALTHY\tTLS\tANSWERS\tEDGE_GROUPS\tROUTE_GENERATIONS\tROUTE_READY\tHOST_READY\tPASS\tMESSAGE", func(tw *errWriter) {
+
+			for _, node := range nodes {
+				tw.Printf("%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\t%s\t%t\t%t\t%t\t%s\n",
+					node.DNSNodeID,
+					node.EdgeGroupID,
+					node.Zone,
+					node.Status,
+					node.Healthy,
+					firstNonEmpty(node.TLSStatus, "-"),
+					strings.Join(node.Answers, ", "),
+					strings.Join(node.EdgeGroups, ", "),
+					strings.Join(node.RouteGenerations, ", "),
+					node.RouteReady,
+					node.HostReady,
+					node.Pass,
+					firstNonEmpty(node.Message, "-"))
+
+			}
+		})
+
 }
 
 func writeDNSAuthoritativeAnswerSetTable(w io.Writer, sets []dnsAuthoritativeAnswerSet) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "AUTHORITATIVE_ANSWERS\tDNS_NODES\tDNS_GROUPS"); err != nil {
-		return err
-	}
-	for _, set := range sets {
-		answers := strings.Join(set.Answers, ", ")
-		if answers == "" {
-			answers = "<empty>"
-		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\n", answers, strings.Join(set.DNSNodeIDs, ", "), strings.Join(set.EdgeGroupIDs, ", ")); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"AUTHORITATIVE_ANSWERS\tDNS_NODES\tDNS_GROUPS", func(tw *errWriter) {
+
+			for _, set := range sets {
+				answers := strings.Join(set.Answers, ", ")
+				if answers == "" {
+					answers = "<empty>"
+				}
+				tw.Printf("%s\t%s\t%s\n", answers, strings.Join(set.DNSNodeIDs, ", "), strings.Join(set.EdgeGroupIDs, ", "))
+
+			}
+		})
+
 }
 
 func writeDNSAnswerCheckHostProbeTable(w io.Writer, probes []dnsAnswerCheckHostProbe) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "HOST\tIP\tTLS_READY\tSTATUS\tROUTE_NOT_FOUND\tPASS\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, probe := range probes {
-		status := "-"
-		if probe.StatusCode > 0 {
-			status = strconv.Itoa(probe.StatusCode)
-		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%t\t%s\t%t\t%t\t%s\n", probe.Hostname, probe.IP, probe.TLSReady, status, probe.RouteNotFound, probe.Pass, firstNonEmpty(probe.Message, "-")); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"HOST\tIP\tTLS_READY\tSTATUS\tROUTE_NOT_FOUND\tPASS\tMESSAGE", func(tw *errWriter) {
+
+			for _, probe := range probes {
+				status := "-"
+				if probe.StatusCode > 0 {
+					status = strconv.Itoa(probe.StatusCode)
+				}
+				tw.Printf("%s\t%s\t%t\t%s\t%t\t%t\t%s\n", probe.Hostname, probe.IP, probe.TLSReady, status, probe.RouteNotFound, probe.Pass, firstNonEmpty(probe.Message, "-"))
+
+			}
+		})
+
 }
 
 func summarizeAuthoritativeAnswerSets(nodes []dnsAnswerCheckNode) (bool, []dnsAuthoritativeAnswerSet, []string) {
@@ -1222,41 +1210,38 @@ func stringSliceContains(values []string, want string) bool {
 }
 
 func writeDNSPreflightCheckTable(w io.Writer, checks []model.DNSDelegationPreflightCheck) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "CHECK\tPASS\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, check := range checks {
-		if _, err := fmt.Fprintf(tw, "%s\t%t\t%s\n", check.Name, check.Pass, firstNonEmpty(check.Message, "-")); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"CHECK\tPASS\tMESSAGE", func(tw *errWriter) {
+
+			for _, check := range checks {
+				tw.Printf("%s\t%t\t%s\n", check.Name, check.Pass, firstNonEmpty(check.Message, "-"))
+
+			}
+		})
+
 }
 
 func writeDNSPreflightNodeTable(w io.Writer, nodes []model.DNSDelegationNodeCheck) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NODE\tGROUP\tPASS\tREADY\tDISK_PRESSURE\tUDP53\tTCP53\tPROBE\tBUNDLE\tPUBLIC_IP\tMESSAGE"); err != nil {
-		return err
-	}
-	for _, node := range nodes {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%t\t%t\t%t\t%t\t%t\t%t\t%s\t%s\t%s\n",
-			node.DNSNodeID,
-			node.EdgeGroupID,
-			node.Pass,
-			node.NodeReady,
-			node.NodeDiskPressure,
-			node.UDP53Reachable,
-			node.TCP53Reachable,
-			node.ProbePass,
-			firstNonEmpty(node.DNSBundleVersion, "-"),
-			firstNonEmpty(node.PublicIP, "-"),
-			firstNonEmpty(node.Message, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NODE\tGROUP\tPASS\tREADY\tDISK_PRESSURE\tUDP53\tTCP53\tPROBE\tBUNDLE\tPUBLIC_IP\tMESSAGE", func(tw *errWriter) {
+
+			for _, node := range nodes {
+				tw.Printf("%s\t%s\t%t\t%t\t%t\t%t\t%t\t%t\t%s\t%s\t%s\n",
+					node.DNSNodeID,
+					node.EdgeGroupID,
+					node.Pass,
+					node.NodeReady,
+					node.NodeDiskPressure,
+					node.UDP53Reachable,
+					node.TCP53Reachable,
+					node.ProbePass,
+					firstNonEmpty(node.DNSBundleVersion, "-"),
+					firstNonEmpty(node.PublicIP, "-"),
+					firstNonEmpty(node.Message, "-"))
+
+			}
+		})
+
 }
 
 func writeDNSDelegationPlan(w io.Writer, plan model.DNSDelegationPlan) error {
@@ -1296,20 +1281,18 @@ func writeDNSDelegationRecords(w io.Writer, title string, records []model.DNSDel
 	if _, err := fmt.Fprintf(w, "%s\n", title); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tTYPE\tVALUES\tTTL\tCOMMENT"); err != nil {
-		return err
-	}
-	for _, record := range records {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n",
-			record.Name,
-			record.Type,
-			strings.Join(record.Values, ","),
-			record.TTL,
-			firstNonEmpty(record.Comment, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NAME\tTYPE\tVALUES\tTTL\tCOMMENT", func(tw *errWriter) {
+
+			for _, record := range records {
+				tw.Printf("%s\t%s\t%s\t%d\t%s\n",
+					record.Name,
+					record.Type,
+					strings.Join(record.Values, ","),
+					record.TTL,
+					firstNonEmpty(record.Comment, "-"))
+
+			}
+		})
+
 }

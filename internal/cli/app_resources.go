@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -32,19 +31,14 @@ type appResourceApplyPendingDatabase struct {
 }
 
 func (c *CLI) newAppResourcesCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "resources",
-		Short: "Inspect and manage app resources and right-sizing",
-	}
-	cmd.AddCommand(
-		c.newAppResourcesShowCommand(),
+	return newGroupCmd("resources",
+		"Inspect and manage app resources and right-sizing", nil, c.newAppResourcesShowCommand(),
 		c.newAppResourcesSetCommand(),
 		c.newAppResourcesClearCommand(),
 		c.newAppResourcesRecommendCommand(),
 		c.newAppResourcesApplyCommand(),
-		c.newAppResourcesAutoCommand(),
-	)
-	return cmd
+		c.newAppResourcesAutoCommand())
+
 }
 
 func (c *CLI) newAppResourcesShowCommand() *cobra.Command {
@@ -181,10 +175,10 @@ func (c *CLI) newAppResourcesRecommendCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeResourceRecommendationTable(c.stdout, response.Recommendation)
+			return c.renderJSONOr(response, func() error {
+
+				return writeResourceRecommendationTable(c.stdout, response.Recommendation)
+			})
 		}),
 	}
 	bindAppResourcesWindowFlags(cmd, &opts)
@@ -365,34 +359,30 @@ func (c *CLI) renderAppResourcesState(app model.App, operation *model.Operation,
 func writeResourceRecommendationTable(w io.Writer, recommendation model.AppRightSizingRecommendation) error {
 	rows := []model.ResourceRightSizingRecommendation{recommendation.App}
 	rows = append(rows, recommendation.BackingServices...)
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "TARGET\tCLASS\tSAMPLES\tCURRENT\tREQUEST TARGET\tCAPACITY\tREADY\tREASON"); err != nil {
-		return err
-	}
-	for _, row := range rows {
-		target := strings.TrimSpace(row.TargetName)
-		if target == "" {
-			target = row.TargetID
-		}
-		if row.ServiceType != "" {
-			target += " (" + row.ServiceType + ")"
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%d\t%s\t%s\t%s\t%t\t%s\n",
-			target,
-			row.WorkloadClass,
-			row.SampleCount,
-			formatResourceSpec(row.Current),
-			formatResourceSpec(row.RequestTarget),
-			formatCapacitySpec(row.Recommended),
-			row.Ready,
-			row.Reason,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"TARGET\tCLASS\tSAMPLES\tCURRENT\tREQUEST TARGET\tCAPACITY\tREADY\tREASON", func(tw *errWriter) {
+
+			for _, row := range rows {
+				target := strings.TrimSpace(row.TargetName)
+				if target == "" {
+					target = row.TargetID
+				}
+				if row.ServiceType != "" {
+					target += " (" + row.ServiceType + ")"
+				}
+				tw.Printf("%s\t%s\t%d\t%s\t%s\t%s\t%t\t%s\n",
+					target,
+					row.WorkloadClass,
+					row.SampleCount,
+					formatResourceSpec(row.Current),
+					formatResourceSpec(row.RequestTarget),
+					formatCapacitySpec(row.Recommended),
+					row.Ready,
+					row.Reason)
+
+			}
+		})
+
 }
 
 func formatCapacitySpec(spec *model.ResourceSpec) string {

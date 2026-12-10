@@ -50,10 +50,10 @@ func (c *CLI) newAdminImageRetentionPlanCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"plans": plans})
-			}
-			return writeImageRetentionPlans(c.stdout, plans, opts.Decisions || !opts.All)
+			return c.renderJSONOr(map[string]any{"plans": plans}, func() error {
+
+				return writeImageRetentionPlans(c.stdout, plans, opts.Decisions || !opts.All)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.App, "app", "", "App ID or name to plan")
@@ -167,28 +167,26 @@ func writeImageRetentionDecisionTable(w io.Writer, decisions []model.ImageRetent
 		}
 		return sorted[i].ImageID < sorted[j].ImageID
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "RANK\tIMAGE_ID\tKEEP\tREASON\tCURRENT\tACTIVE_OP\tUSER_PIN\tIMAGE_REF\tLAST_DEPLOYED"); err != nil {
-		return err
-	}
-	for _, decision := range sorted {
-		last := "-"
-		if decision.LastDeployedAt != nil {
-			last = formatTime(*decision.LastDeployedAt)
-		}
-		if _, err := fmt.Fprintf(tw, "%d\t%s\t%t\t%s\t%t\t%t\t%t\t%s\t%s\n",
-			decision.Rank,
-			firstNonEmpty(strings.TrimSpace(decision.ImageID), "-"),
-			decision.Keep,
-			firstNonEmpty(strings.TrimSpace(decision.Reason), "-"),
-			decision.CurrentWorkload,
-			decision.ActiveOperation,
-			decision.UserPinned,
-			firstNonEmpty(strings.TrimSpace(decision.ImageRef), "-"),
-			last,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"RANK\tIMAGE_ID\tKEEP\tREASON\tCURRENT\tACTIVE_OP\tUSER_PIN\tIMAGE_REF\tLAST_DEPLOYED", func(tw *errWriter) {
+
+			for _, decision := range sorted {
+				last := "-"
+				if decision.LastDeployedAt != nil {
+					last = formatTime(*decision.LastDeployedAt)
+				}
+				tw.Printf("%d\t%s\t%t\t%s\t%t\t%t\t%t\t%s\t%s\n",
+					decision.Rank,
+					firstNonEmpty(strings.TrimSpace(decision.ImageID), "-"),
+					decision.Keep,
+					firstNonEmpty(strings.TrimSpace(decision.Reason), "-"),
+					decision.CurrentWorkload,
+					decision.ActiveOperation,
+					decision.UserPinned,
+					firstNonEmpty(strings.TrimSpace(decision.ImageRef), "-"),
+					last)
+
+			}
+		})
+
 }

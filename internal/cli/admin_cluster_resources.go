@@ -54,10 +54,10 @@ func (c *CLI) newAdminClusterResourcesCommand() *cobra.Command {
 			if limit > 0 && len(report.Services) > limit {
 				report.Services = report.Services[:limit]
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(report)
-			}
-			return writeClusterResourceTable(c.stdout, report, memory || strings.HasPrefix(field, "memory-"))
+			return c.renderJSONOr(report, func() error {
+
+				return writeClusterResourceTable(c.stdout, report, memory || strings.HasPrefix(field, "memory-"))
+			})
 		},
 	}
 	cmd.Flags().StringVar(&node, "node", "", "Exact Kubernetes node name (required)")

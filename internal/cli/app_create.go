@@ -120,13 +120,13 @@ to prepare the first release artifact.
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app":       app,
-					"next_step": fmt.Sprintf("fugue app build %s", app.Name),
-				})
-			}
-			return c.renderAppCreateResult(app)
+			return c.renderJSONOr(map[string]any{
+				"app":       app,
+				"next_step": fmt.Sprintf("fugue app build %s", app.Name),
+			}, func() error {
+
+				return c.renderAppCreateResult(app)
+			})
 		},
 	}
 	bindAppCreateFlags(cmd, &opts)

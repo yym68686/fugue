@@ -58,10 +58,10 @@ For app-owned business log tables, prefer "app logs table". The old
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderAppObservabilityLogs(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return renderAppObservabilityLogs(c.stdout, response)
+			})
 		}),
 	}
 	addAppObservabilityWindowFlags(cmd, &obsOpts.appObservabilityWindowOptions)
@@ -128,10 +128,10 @@ func (c *CLI) runAppLogsTableQuery(client *Client, appID string, opts appLogQuer
 	if err != nil {
 		return err
 	}
-	if c.wantsJSON() {
-		return c.writeJSON(result)
-	}
-	return renderAppDatabaseQueryResult(c.stdout, result)
+	return c.renderJSONOr(result, func() error {
+
+		return renderAppDatabaseQueryResult(c.stdout, result)
+	})
 }
 
 func appLogsQueryUsesBusinessTable(cmd *cobra.Command, opts appLogQueryOptions) bool {

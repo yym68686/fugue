@@ -106,10 +106,10 @@ func (c *CLI) newCatalogHelpCommand(root *cobra.Command) *cobra.Command {
 			}
 			return nil
 		}
-		if c.wantsJSON() {
-			return c.writeJSON(map[string]any{"schema_version": 1, "commands": commandCatalog(target, all)})
-		}
-		return target.Help()
+		return c.renderJSONOr(map[string]any{"schema_version": 1, "commands": commandCatalog(target, all)}, func() error {
+
+			return target.Help()
+		})
 	}}
 	cmd.Flags().StringVar(&format, "format", "text", "Help format: text or markdown")
 	cmd.Flags().BoolVar(&all, "all", false, "Include deprecated and hidden compatibility commands")

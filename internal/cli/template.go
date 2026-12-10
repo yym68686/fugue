@@ -46,10 +46,10 @@ func (c *CLI) runInspectGitHubTemplate(repoURL string, opts inspectTemplateOptio
 	if err != nil {
 		return err
 	}
-	if c.wantsJSON() {
-		return c.writeJSON(response)
-	}
-	return renderTemplateView(c.stdout, inspectViewFromGitHub(response), mode)
+	return c.renderJSONOr(response, func() error {
+
+		return renderTemplateView(c.stdout, inspectViewFromGitHub(response), mode)
+	})
 }
 
 func (c *CLI) runInspectTemplateTarget(target string, opts inspectTemplateOptions, mode string) error {
@@ -90,10 +90,10 @@ func (c *CLI) runInspectUploadTemplate(pathArg, mode string) error {
 	if err != nil {
 		return err
 	}
-	if c.wantsJSON() {
-		return c.writeJSON(response)
-	}
-	return renderTemplateView(c.stdout, inspectViewFromUpload(response), mode)
+	return c.renderJSONOr(response, func() error {
+
+		return renderTemplateView(c.stdout, inspectViewFromUpload(response), mode)
+	})
 }
 
 func inspectViewFromGitHub(response inspectGitHubTemplateResponse) templateInspectionView {

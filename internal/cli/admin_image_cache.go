@@ -5,7 +5,6 @@ import (
 	"io"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -13,16 +12,11 @@ import (
 )
 
 func (c *CLI) newAdminImageCacheCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "image-cache",
-		Short: "Inspect and plan node-local image-cache cleanup",
-	}
-	cmd.AddCommand(
-		c.newAdminImageCacheInventoryCommand(),
+	return newGroupCmd("image-cache",
+		"Inspect and plan node-local image-cache cleanup", nil, c.newAdminImageCacheInventoryCommand(),
 		c.newAdminImageCachePrunePlanCommand(),
-		c.newAdminImageCachePruneCommand(),
-	)
-	return cmd
+		c.newAdminImageCachePruneCommand())
+
 }
 
 type adminImageCacheNodeFilter struct {
@@ -90,10 +84,10 @@ blob-only GC pass is available.
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"plan": plan})
-			}
-			return writeImageCachePrunePlan(c.stdout, plan)
+			return c.renderJSONOr(map[string]any{"plan": plan}, func() error {
+
+				return writeImageCachePrunePlan(c.stdout, plan)
+			})
 		}),
 	}
 	addImageCacheNodeFilterFlags(cmd, &opts.adminImageCacheNodeFilter)
@@ -192,27 +186,25 @@ func writeImageCacheInventoryTable(w io.Writer, nodes []model.ImageCacheNodeInve
 		}
 		return sorted[i].NodeID < sorted[j].NodeID
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NODE\tRUNTIME\tMANIFESTS\tCACHE\tFREE\tUSED%\tPINS\tOBSERVED\tENDPOINT\tSTATUS"); err != nil {
-		return err
-	}
-	for _, node := range sorted {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%.1f\t%d\t%s\t%s\t%s\n",
-			firstNonEmpty(strings.TrimSpace(node.ClusterNodeName), strings.TrimSpace(node.NodeID), "-"),
-			firstNonEmpty(strings.TrimSpace(node.RuntimeID), "-"),
-			node.ManifestCount,
-			formatBytes(node.CacheBytes),
-			formatBytes(node.FilesystemFreeBytes),
-			node.FilesystemUsedPercent,
-			node.PinCount,
-			formatTime(node.ObservedAt),
-			firstNonEmpty(strings.TrimSpace(node.CacheEndpoint), "-"),
-			firstNonEmpty(strings.TrimSpace(node.Status), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NODE\tRUNTIME\tMANIFESTS\tCACHE\tFREE\tUSED%\tPINS\tOBSERVED\tENDPOINT\tSTATUS", func(tw *errWriter) {
+
+			for _, node := range sorted {
+				tw.Printf("%s\t%s\t%d\t%s\t%s\t%.1f\t%d\t%s\t%s\t%s\n",
+					firstNonEmpty(strings.TrimSpace(node.ClusterNodeName), strings.TrimSpace(node.NodeID), "-"),
+					firstNonEmpty(strings.TrimSpace(node.RuntimeID), "-"),
+					node.ManifestCount,
+					formatBytes(node.CacheBytes),
+					formatBytes(node.FilesystemFreeBytes),
+					node.FilesystemUsedPercent,
+					node.PinCount,
+					formatTime(node.ObservedAt),
+					firstNonEmpty(strings.TrimSpace(node.CacheEndpoint), "-"),
+					firstNonEmpty(strings.TrimSpace(node.Status), "-"))
+
+			}
+		})
+
 }
 
 func writeImageCacheManifestTable(w io.Writer, manifests []model.ImageCacheManifest) error {
@@ -223,23 +215,21 @@ func writeImageCacheManifestTable(w io.Writer, manifests []model.ImageCacheManif
 		}
 		return sorted[i].Target < sorted[j].Target
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "REPO\tTARGET\tDIGEST\tBYTES\tPINNED\tLAST_SEEN"); err != nil {
-		return err
-	}
-	for _, manifest := range sorted {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\n",
-			firstNonEmpty(strings.TrimSpace(manifest.Repo), "-"),
-			firstNonEmpty(strings.TrimSpace(manifest.Target), "-"),
-			firstNonEmpty(shortDigest(manifest.Digest), "-"),
-			formatBytes(firstNonZeroCLIInt64(manifest.TotalBlobBytes, manifest.ManifestSizeBytes)),
-			manifest.PinnedLocally,
-			formatTime(manifest.LastSeenAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"REPO\tTARGET\tDIGEST\tBYTES\tPINNED\tLAST_SEEN", func(tw *errWriter) {
+
+			for _, manifest := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%t\t%s\n",
+					firstNonEmpty(strings.TrimSpace(manifest.Repo), "-"),
+					firstNonEmpty(strings.TrimSpace(manifest.Target), "-"),
+					firstNonEmpty(shortDigest(manifest.Digest), "-"),
+					formatBytes(firstNonZeroCLIInt64(manifest.TotalBlobBytes, manifest.ManifestSizeBytes)),
+					manifest.PinnedLocally,
+					formatTime(manifest.LastSeenAt))
+
+			}
+		})
+
 }
 
 func writeImageCachePrunePlan(w io.Writer, plan model.ImageCachePrunePlan) error {
@@ -293,49 +283,45 @@ func writeImageCachePrunePlan(w io.Writer, plan model.ImageCachePrunePlan) error
 }
 
 func writeImageCachePruneCandidateTable(w io.Writer, candidates []model.ImageCachePruneCandidate) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NODE\tREPO\tTARGET\tDIGEST\tREASON\tPROTECTED\tSKIP\tDETAILS\tMATCHES\tBYTES\tBLOBS\tLAST_SEEN"); err != nil {
-		return err
-	}
-	for _, candidate := range candidates {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\t%s\t%d/%s\t%s\n",
-			firstNonEmpty(strings.TrimSpace(candidate.NodeName), "-"),
-			firstNonEmpty(strings.TrimSpace(candidate.Repo), "-"),
-			firstNonEmpty(strings.TrimSpace(candidate.Target), "-"),
-			firstNonEmpty(shortDigest(candidate.Digest), "-"),
-			firstNonEmpty(strings.TrimSpace(candidate.Reason), "-"),
-			candidate.Protected,
-			firstNonEmpty(strings.TrimSpace(candidate.SkipReason), "-"),
-			formatImageCacheSkipDetails(candidate.SkipDetails),
-			formatImageCacheCandidateMatches(candidate),
-			formatBytes(candidate.PlannedDeleteBytes),
-			candidate.ReferencedBlobCount,
-			formatBytes(candidate.ReferencedBlobBytes),
-			firstNonEmpty(strings.TrimSpace(candidate.LastSeenAt), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NODE\tREPO\tTARGET\tDIGEST\tREASON\tPROTECTED\tSKIP\tDETAILS\tMATCHES\tBYTES\tBLOBS\tLAST_SEEN", func(tw *errWriter) {
+
+			for _, candidate := range candidates {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\t%s\t%d/%s\t%s\n",
+					firstNonEmpty(strings.TrimSpace(candidate.NodeName), "-"),
+					firstNonEmpty(strings.TrimSpace(candidate.Repo), "-"),
+					firstNonEmpty(strings.TrimSpace(candidate.Target), "-"),
+					firstNonEmpty(shortDigest(candidate.Digest), "-"),
+					firstNonEmpty(strings.TrimSpace(candidate.Reason), "-"),
+					candidate.Protected,
+					firstNonEmpty(strings.TrimSpace(candidate.SkipReason), "-"),
+					formatImageCacheSkipDetails(candidate.SkipDetails),
+					formatImageCacheCandidateMatches(candidate),
+					formatBytes(candidate.PlannedDeleteBytes),
+					candidate.ReferencedBlobCount,
+					formatBytes(candidate.ReferencedBlobBytes),
+					firstNonEmpty(strings.TrimSpace(candidate.LastSeenAt), "-"))
+
+			}
+		})
+
 }
 
 func writeImageCacheBlobCandidateTable(w io.Writer, candidates []model.ImageCachePruneBlobCandidate) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NODE\tDIGEST\tREASON\tBYTES\tLAST_SEEN"); err != nil {
-		return err
-	}
-	for _, candidate := range candidates {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
-			firstNonEmpty(strings.TrimSpace(candidate.NodeName), "-"),
-			firstNonEmpty(shortDigest(candidate.Digest), "-"),
-			firstNonEmpty(strings.TrimSpace(candidate.Reason), "-"),
-			formatBytes(firstNonZeroCLIInt64(candidate.PlannedDeleteBytes, candidate.SizeBytes)),
-			firstNonEmpty(strings.TrimSpace(candidate.LastSeenAt), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NODE\tDIGEST\tREASON\tBYTES\tLAST_SEEN", func(tw *errWriter) {
+
+			for _, candidate := range candidates {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+					firstNonEmpty(strings.TrimSpace(candidate.NodeName), "-"),
+					firstNonEmpty(shortDigest(candidate.Digest), "-"),
+					firstNonEmpty(strings.TrimSpace(candidate.Reason), "-"),
+					formatBytes(firstNonZeroCLIInt64(candidate.PlannedDeleteBytes, candidate.SizeBytes)),
+					firstNonEmpty(strings.TrimSpace(candidate.LastSeenAt), "-"))
+
+			}
+		})
+
 }
 
 func formatImageCacheSkipDetails(details []string) string {

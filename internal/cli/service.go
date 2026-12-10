@@ -99,21 +99,18 @@ func (c *CLI) newServiceListCommand() *cobra.Command {
 }
 
 func (c *CLI) newServicePostgresCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "postgres",
-		Aliases: []string{"pg"},
-		Short:   "Manage postgres backing services",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("postgres",
+
+		"Manage postgres backing services", []string{"pg"},
+
 		c.newServicePostgresCreateCommand(),
 		c.newServicePostgresResizeCommand(),
 		c.newServicePostgresMigrateImageCommand(),
 		c.newServicePostgresRetireSourceCommand(),
 		c.newServicePostgresRetireReplicaCommand(),
 		c.newServicePostgresRecoverCommand(),
-		c.newServicePostgresOrphanCommand(),
-	)
-	return cmd
+		c.newServicePostgresOrphanCommand())
+
 }
 
 func (c *CLI) newServicePostgresCreateCommand() *cobra.Command {
@@ -193,10 +190,10 @@ func (c *CLI) createPostgresService(name string, opts postgresServiceCreateOptio
 	if err != nil {
 		return err
 	}
-	if c.wantsJSON() {
-		return c.writeJSON(map[string]any{"backing_service": redactBackingServiceForOutput(service)})
-	}
-	return c.renderBackingServiceDetail(client, service)
+	return c.renderJSONOr(map[string]any{"backing_service": redactBackingServiceForOutput(service)}, func() error {
+
+		return c.renderBackingServiceDetail(client, service)
+	})
 }
 
 func (c *CLI) newServiceShowCommand() *cobra.Command {

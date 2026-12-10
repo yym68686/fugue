@@ -10,17 +10,14 @@ import (
 )
 
 func (c *CLI) newAppCommandCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "command",
-		Aliases: []string{"cmd"},
-		Short:   "Inspect and update the app startup command",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("command",
+
+		"Inspect and update the app startup command", []string{"cmd"},
+
 		c.newAppCommandShowCommand(),
 		c.newAppCommandSetCommand(),
-		c.newAppCommandClearCommand(),
-	)
-	return cmd
+		c.newAppCommandClearCommand())
+
 }
 
 func (c *CLI) newAppCommandShowCommand() *cobra.Command {

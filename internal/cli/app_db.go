@@ -15,12 +15,10 @@ const (
 )
 
 func (c *CLI) newAppDatabaseCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "db",
-		Aliases: []string{"database"},
-		Short:   "Inspect and manage an app-owned managed Postgres database",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("db",
+
+		"Inspect and manage an app-owned managed Postgres database", []string{"database"},
+
 		c.newAppDatabaseShowCommand(),
 		c.newAppDatabaseTablesCommand(),
 		c.newAppDatabaseSchemaCommand(),
@@ -33,9 +31,8 @@ func (c *CLI) newAppDatabaseCommand() *cobra.Command {
 		c.newAppDatabaseSwitchoverCommand(),
 		c.newAppDatabaseLocalizeCommand(),
 		c.newAppDatabaseRecoverCommand(),
-		c.newAppDatabaseRestoreCommand(),
-	)
-	return cmd
+		c.newAppDatabaseRestoreCommand())
+
 }
 
 func (c *CLI) newAppDatabaseRecoverCommand() *cobra.Command {

@@ -38,10 +38,10 @@ func (c *CLI) newStaticEdgeRegistryListCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if c.wantsJSON() {
-			return c.writeJSON(response)
-		}
-		return c.renderResourceResult(response)
+		return c.renderJSONOr(response, func() error {
+
+			return c.renderResourceResult(response)
+		})
 	}}
 	cmd.Flags().StringVar(&tenantID, "tenant-id", "", "Platform-admin tenant filter")
 	cmd.Flags().StringVar(&projectID, "project-id", "", "Project filter")

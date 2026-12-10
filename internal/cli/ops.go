@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
-	"text/tabwriter"
+
 	"time"
 
 	climonitor "fugue/internal/cli/monitor"
@@ -20,12 +20,10 @@ import (
 )
 
 func (c *CLI) newOpsCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:     "operation",
-		Aliases: []string{"ops", "operations"},
-		Short:   "Inspect operations and audit activity",
-	}
-	cmd.AddCommand(
+	return newGroupCmd("operation",
+
+		"Inspect operations and audit activity", []string{"ops", "operations"},
+
 		c.newOpsListCommand(),
 		c.newOperationRecoverCommand(),
 		c.newOpsShowCommand(),
@@ -37,9 +35,8 @@ func (c *CLI) newOpsCommand() *cobra.Command {
 		c.newOpsDebugBundleCommand(),
 		c.newOpsWatchCommand(),
 		c.newOperationWaitCommand(),
-		c.newOpsAuditCommand(),
-	)
-	return cmd
+		c.newOpsAuditCommand())
+
 }
 
 func (c *CLI) newOpsCancelCommand() *cobra.Command {
@@ -88,10 +85,10 @@ func (c *CLI) newOpsEvidenceCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"evidence": evidence})
-			}
-			return writeOperationEvidenceTable(c.stdout, evidence)
+			return c.renderJSONOr(map[string]any{"evidence": evidence}, func() error {
+
+				return writeOperationEvidenceTable(c.stdout, evidence)
+			})
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.IncludePayload, "include-payload", false, "Include structured evidence payloads")
@@ -111,10 +108,10 @@ func (c *CLI) newOpsTimelineCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"timeline": timeline})
-			}
-			return writeOperationTimelineTable(c.stdout, timeline)
+			return c.renderJSONOr(map[string]any{"timeline": timeline}, func() error {
+
+				return writeOperationTimelineTable(c.stdout, timeline)
+			})
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.IncludePayload, "include-payload", false, "Include structured timeline payloads")
@@ -487,10 +484,10 @@ func (c *CLI) newOpsAuditCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"audit_events": events})
-			}
-			return writeAuditEventTable(c.stdout, events)
+			return c.renderJSONOr(map[string]any{"audit_events": events}, func() error {
+
+				return writeAuditEventTable(c.stdout, events)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&requestID, "request-id", "", "Filter by the exact server-issued request ID")
@@ -531,52 +528,44 @@ func redactOperationsForOutput(operations []model.Operation) []model.Operation {
 }
 
 func writeOperationEvidenceTable(w io.Writer, evidence []model.OperationEvidence) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "COLLECTED_AT\tEVIDENCE\tTYPE\tSEVERITY\tCONFIDENCE\tSUBJECT\tSUMMARY"); err != nil {
-		return err
-	}
-	for _, item := range evidence {
-		subject := firstNonEmpty(item.PodName, item.DeploymentName, item.ReplicaSetName, item.SubjectName, item.OperationID)
-		if item.ContainerName != "" {
-			subject += "/" + item.ContainerName
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			formatTime(item.CollectedAt),
-			item.ID,
-			item.Type,
-			item.Severity,
-			item.Confidence,
-			subject,
-			oneLine(item.Summary),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"COLLECTED_AT\tEVIDENCE\tTYPE\tSEVERITY\tCONFIDENCE\tSUBJECT\tSUMMARY", func(tw *errWriter) {
+
+			for _, item := range evidence {
+				subject := firstNonEmpty(item.PodName, item.DeploymentName, item.ReplicaSetName, item.SubjectName, item.OperationID)
+				if item.ContainerName != "" {
+					subject += "/" + item.ContainerName
+				}
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					formatTime(item.CollectedAt),
+					item.ID,
+					item.Type,
+					item.Severity,
+					item.Confidence,
+					subject,
+					oneLine(item.Summary))
+
+			}
+		})
+
 }
 
 func writeOperationTimelineTable(w io.Writer, timeline []model.OperationTimelineEntry) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "AT\tTYPE\tSEVERITY\tCONFIDENCE\tEVIDENCE\tSUMMARY"); err != nil {
-		return err
-	}
-	for _, entry := range timeline {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\n",
-			formatTime(entry.At),
-			entry.Type,
-			entry.Severity,
-			entry.Confidence,
-			entry.EvidenceID,
-			oneLine(entry.Summary),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"AT\tTYPE\tSEVERITY\tCONFIDENCE\tEVIDENCE\tSUMMARY", func(tw *errWriter) {
+
+			for _, entry := range timeline {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n",
+					formatTime(entry.At),
+					entry.Type,
+					entry.Severity,
+					entry.Confidence,
+					entry.EvidenceID,
+					oneLine(entry.Summary))
+
+			}
+		})
+
 }
 
 func writeBytesFile(path string, data []byte) error {
@@ -800,30 +789,26 @@ func writeOperationControllerLane(w io.Writer, lane model.OperationControllerLan
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "OPERATION\tTYPE\tSTATUS\tAPP\tSERVICE\tELAPSED\tEST_REMAINING"); err != nil {
-		return err
-	}
-	for _, occupant := range lane.Active {
-		remaining := "-"
-		if occupant.EstimatedSecondsRemaining != nil {
-			remaining = formatDurationSeconds(*occupant.EstimatedSecondsRemaining)
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			strings.TrimSpace(occupant.OperationID),
-			strings.TrimSpace(occupant.Type),
-			strings.TrimSpace(occupant.Status),
-			firstNonEmpty(strings.TrimSpace(occupant.AppName), strings.TrimSpace(occupant.AppID), "-"),
-			firstNonEmpty(strings.TrimSpace(occupant.Service), "-"),
-			formatDurationSeconds(int(occupant.ElapsedSeconds)),
-			remaining,
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"OPERATION\tTYPE\tSTATUS\tAPP\tSERVICE\tELAPSED\tEST_REMAINING", func(tw *errWriter) {
+
+			for _, occupant := range lane.Active {
+				remaining := "-"
+				if occupant.EstimatedSecondsRemaining != nil {
+					remaining = formatDurationSeconds(*occupant.EstimatedSecondsRemaining)
+				}
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					strings.TrimSpace(occupant.OperationID),
+					strings.TrimSpace(occupant.Type),
+					strings.TrimSpace(occupant.Status),
+					firstNonEmpty(strings.TrimSpace(occupant.AppName), strings.TrimSpace(occupant.AppID), "-"),
+					firstNonEmpty(strings.TrimSpace(occupant.Service), "-"),
+					formatDurationSeconds(int(occupant.ElapsedSeconds)),
+					remaining)
+
+			}
+		})
+
 }
 
 func formatOperationTimingSegments(segments []model.OperationControllerTimingSegment) string {
@@ -902,24 +887,20 @@ func writeBuilderReservationTable(w io.Writer, reservations []model.BuilderPlace
 		}
 		return sorted[i].Name < sorted[j].Name
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tNODE\tRENEWED\tEXPIRES\tDEMAND"); err != nil {
-		return err
-	}
-	for _, reservation := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\n",
-			strings.TrimSpace(reservation.Name),
-			firstNonEmpty(strings.TrimSpace(reservation.NodeName), "-"),
-			firstNonEmpty(formatOptionalTimePtr(reservation.RenewedAt), "-"),
-			firstNonEmpty(formatOptionalTimePtr(reservation.ExpiresAt), "-"),
-			firstNonEmpty(formatBuilderResourceSnapshot(reservation.Demand), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NAME\tNODE\tRENEWED\tEXPIRES\tDEMAND", func(tw *errWriter) {
+
+			for _, reservation := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+					strings.TrimSpace(reservation.Name),
+					firstNonEmpty(strings.TrimSpace(reservation.NodeName), "-"),
+					firstNonEmpty(formatOptionalTimePtr(reservation.RenewedAt), "-"),
+					firstNonEmpty(formatOptionalTimePtr(reservation.ExpiresAt), "-"),
+					firstNonEmpty(formatBuilderResourceSnapshot(reservation.Demand), "-"))
+
+			}
+		})
+
 }
 
 func writeBuilderLockTable(w io.Writer, locks []model.BuilderPlacementLockInspection) error {
@@ -930,54 +911,46 @@ func writeBuilderLockTable(w io.Writer, locks []model.BuilderPlacementLockInspec
 		}
 		return sorted[i].Name < sorted[j].Name
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "NAME\tNODE\tHOLDER\tRENEWED\tEXPIRES"); err != nil {
-		return err
-	}
-	for _, lock := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\n",
-			strings.TrimSpace(lock.Name),
-			firstNonEmpty(strings.TrimSpace(lock.NodeName), "-"),
-			firstNonEmpty(strings.TrimSpace(lock.HolderIdentity), "-"),
-			firstNonEmpty(formatOptionalTimePtr(lock.RenewedAt), "-"),
-			firstNonEmpty(formatOptionalTimePtr(lock.ExpiresAt), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"NAME\tNODE\tHOLDER\tRENEWED\tEXPIRES", func(tw *errWriter) {
+
+			for _, lock := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+					strings.TrimSpace(lock.Name),
+					firstNonEmpty(strings.TrimSpace(lock.NodeName), "-"),
+					firstNonEmpty(strings.TrimSpace(lock.HolderIdentity), "-"),
+					firstNonEmpty(formatOptionalTimePtr(lock.RenewedAt), "-"),
+					firstNonEmpty(formatOptionalTimePtr(lock.ExpiresAt), "-"))
+
+			}
+		})
+
 }
 
 func writeBuilderNodeInspectionTable(w io.Writer, nodes []model.BuilderPlacementNodeInspection) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "RANK\tNODE\tHOST\tELIGIBLE\tREADY\tDISK\tMODE\tAVAILABLE\tREMAINING\tREASONS"); err != nil {
-		return err
-	}
-	for _, node := range nodes {
-		rank := ""
-		if node.Rank > 0 {
-			rank = formatInt(node.Rank)
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			rank,
-			strings.TrimSpace(node.NodeName),
-			firstNonEmpty(strings.TrimSpace(node.Hostname), "-"),
-			builderBoolLabel(node.Eligible),
-			builderBoolLabel(node.Ready),
-			builderDiskPressureLabel(node.DiskPressure),
-			firstNonEmpty(strings.TrimSpace(node.NodeMode), "-"),
-			firstNonEmpty(formatBuilderResourceSnapshot(node.Available), "-"),
-			firstNonEmpty(formatBuilderResourceSnapshot(node.Remaining), "-"),
-			firstNonEmpty(strings.Join(node.Reasons, "; "), "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"RANK\tNODE\tHOST\tELIGIBLE\tREADY\tDISK\tMODE\tAVAILABLE\tREMAINING\tREASONS", func(tw *errWriter) {
+
+			for _, node := range nodes {
+				rank := ""
+				if node.Rank > 0 {
+					rank = formatInt(node.Rank)
+				}
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					rank,
+					strings.TrimSpace(node.NodeName),
+					firstNonEmpty(strings.TrimSpace(node.Hostname), "-"),
+					builderBoolLabel(node.Eligible),
+					builderBoolLabel(node.Ready),
+					builderDiskPressureLabel(node.DiskPressure),
+					firstNonEmpty(strings.TrimSpace(node.NodeMode), "-"),
+					firstNonEmpty(formatBuilderResourceSnapshot(node.Available), "-"),
+					firstNonEmpty(formatBuilderResourceSnapshot(node.Remaining), "-"),
+					firstNonEmpty(strings.Join(node.Reasons, "; "), "-"))
+
+			}
+		})
+
 }
 
 func builderBoolLabel(value bool) string {

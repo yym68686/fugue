@@ -5,7 +5,7 @@ import (
 	"io"
 	"net"
 	"strings"
-	"text/tabwriter"
+
 	"time"
 
 	"fugue/internal/model"
@@ -15,16 +15,11 @@ import (
 )
 
 func (c *CLI) newAdminDNSACMECommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "acme",
-		Short: "Manage temporary DNS-01 ACME TXT challenges",
-	}
-	cmd.AddCommand(
-		c.newAdminDNSACMEListCommand(),
+	return newGroupCmd("acme",
+		"Manage temporary DNS-01 ACME TXT challenges", nil, c.newAdminDNSACMEListCommand(),
 		c.newAdminDNSACMEPresentCommand(),
-		c.newAdminDNSACMECleanupCommand(),
-	)
-	return cmd
+		c.newAdminDNSACMECleanupCommand())
+
 }
 
 func (c *CLI) newAdminDNSACMEListCommand() *cobra.Command {
@@ -43,10 +38,10 @@ func (c *CLI) newAdminDNSACMEListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeDNSACMEChallengeTable(c.stdout, response.Challenges)
+			return c.renderJSONOr(response, func() error {
+
+				return writeDNSACMEChallengeTable(c.stdout, response.Challenges)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", opts.Zone, "DNS zone to list")
@@ -101,10 +96,10 @@ func (c *CLI) newAdminDNSACMEPresentCommand() *cobra.Command {
 					return err
 				}
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeDNSACMEChallenge(c.stdout, response.Challenge)
+			return c.renderJSONOr(response, func() error {
+
+				return writeDNSACMEChallenge(c.stdout, response.Challenge)
+			})
 		},
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", opts.Zone, "DNS zone containing the challenge")
@@ -134,10 +129,10 @@ func (c *CLI) newAdminDNSACMECleanupCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if c.wantsJSON() {
-					return c.writeJSON(response)
-				}
-				return writeDNSACMEChallenge(c.stdout, response.Challenge)
+				return c.renderJSONOr(response, func() error {
+
+					return writeDNSACMEChallenge(c.stdout, response.Challenge)
+				})
 			}
 			if strings.TrimSpace(opts.Name) == "" || strings.TrimSpace(opts.Value) == "" {
 				return fmt.Errorf("pass a challenge id, or pass both --name and --value")
@@ -159,10 +154,10 @@ func (c *CLI) newAdminDNSACMECleanupCommand() *cobra.Command {
 			if len(deleted) == 0 {
 				return fmt.Errorf("no matching ACME challenge found")
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"deleted": true, "challenges": deleted})
-			}
-			return writeDNSACMEChallengeTable(c.stdout, deleted)
+			return c.renderJSONOr(map[string]any{"deleted": true, "challenges": deleted}, func() error {
+
+				return writeDNSACMEChallengeTable(c.stdout, deleted)
+			})
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", opts.Zone, "DNS zone containing the challenge")
@@ -172,23 +167,21 @@ func (c *CLI) newAdminDNSACMECleanupCommand() *cobra.Command {
 }
 
 func writeDNSACMEChallengeTable(w io.Writer, challenges []model.DNSACMEChallenge) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "ID\tZONE\tNAME\tTTL\tEXPIRES_AT\tUPDATED_AT"); err != nil {
-		return err
-	}
-	for _, challenge := range challenges {
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\n",
-			challenge.ID,
-			challenge.Zone,
-			challenge.Name,
-			challenge.TTL,
-			formatTime(challenge.ExpiresAt),
-			formatTime(challenge.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"ID\tZONE\tNAME\tTTL\tEXPIRES_AT\tUPDATED_AT", func(tw *errWriter) {
+
+			for _, challenge := range challenges {
+				tw.Printf("%s\t%s\t%s\t%d\t%s\t%s\n",
+					challenge.ID,
+					challenge.Zone,
+					challenge.Name,
+					challenge.TTL,
+					formatTime(challenge.ExpiresAt),
+					formatTime(challenge.UpdatedAt))
+
+			}
+		})
+
 }
 
 func writeDNSACMEChallenge(w io.Writer, challenge model.DNSACMEChallenge) error {

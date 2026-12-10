@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
-	"text/tabwriter"
+
 	"time"
 
 	climonitor "fugue/internal/cli/monitor"
@@ -37,10 +37,10 @@ func (c *CLI) newProjectOverviewCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if c.wantsJSON() {
-					return c.writeJSON(gallery)
-				}
-				return writeConsoleProjectTable(c.stdout, gallery.Projects)
+				return c.renderJSONOr(gallery, func() error {
+
+					return writeConsoleProjectTable(c.stdout, gallery.Projects)
+				})
 			}
 
 			summary, detail, status, err := c.loadConsoleProjectOverview(client, args[0], opts.Live)
@@ -100,10 +100,10 @@ func (c *CLI) newProjectAppsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"apps": detail.Apps})
-			}
-			return writeAppTable(c.stdout, detail.Apps)
+			return c.renderJSONOr(map[string]any{"apps": detail.Apps}, func() error {
+
+				return writeAppTable(c.stdout, detail.Apps)
+			})
 		}),
 	}
 }
@@ -119,10 +119,10 @@ func (c *CLI) newProjectOpsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"operations": detail.Operations})
-			}
-			return writeOperationTableWithApps(c.stdout, detail.Operations, mapAppNames(detail.Apps))
+			return c.renderJSONOr(map[string]any{"operations": detail.Operations}, func() error {
+
+				return writeOperationTableWithApps(c.stdout, detail.Operations, mapAppNames(detail.Apps))
+			})
 		}),
 	}
 }
@@ -535,26 +535,22 @@ func renderProjectOverviewExtras(w io.Writer, extras projectOverviewExtras) erro
 }
 
 func writeProjectDatabaseInventoryTable(w io.Writer, rows []projectDatabaseInventoryRow) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "APP\tSERVICE\tSTATUS\tDATABASE\tUSER\tRUNTIME\tSTORAGE"); err != nil {
-		return err
-	}
-	for _, row := range rows {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			firstNonEmpty(row.AppName, row.AppID, "-"),
-			firstNonEmpty(row.ServiceName, row.ServiceID, "-"),
-			firstNonEmpty(row.Status, "-"),
-			firstNonEmpty(row.Database, "-"),
-			firstNonEmpty(row.User, "-"),
-			firstNonEmpty(row.RuntimeID, "-"),
-			firstNonEmpty(row.StorageSize, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"APP\tSERVICE\tSTATUS\tDATABASE\tUSER\tRUNTIME\tSTORAGE", func(tw *errWriter) {
+
+			for _, row := range rows {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					firstNonEmpty(row.AppName, row.AppID, "-"),
+					firstNonEmpty(row.ServiceName, row.ServiceID, "-"),
+					firstNonEmpty(row.Status, "-"),
+					firstNonEmpty(row.Database, "-"),
+					firstNonEmpty(row.User, "-"),
+					firstNonEmpty(row.RuntimeID, "-"),
+					firstNonEmpty(row.StorageSize, "-"))
+
+			}
+		})
+
 }
 
 func writeConsoleProjectTable(w io.Writer, projects []consoleProjectSummary) error {
@@ -562,26 +558,22 @@ func writeConsoleProjectTable(w io.Writer, projects []consoleProjectSummary) err
 	sort.Slice(sorted, func(i, j int) bool {
 		return strings.Compare(sorted[i].Name, sorted[j].Name) < 0
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "PROJECT\tLIFECYCLE\tSYNC\tAPPS\tSERVICES\tUSAGE\tBADGES"); err != nil {
-		return err
-	}
-	for _, project := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
-			project.Name,
-			project.Lifecycle.Label,
-			project.Lifecycle.SyncMode,
-			project.AppCount,
-			project.ServiceCount,
-			formatResourceUsageSummary(&project.ResourceUsageSnapshot),
-			formatConsoleBadges(project.ServiceBadges),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"PROJECT\tLIFECYCLE\tSYNC\tAPPS\tSERVICES\tUSAGE\tBADGES", func(tw *errWriter) {
+
+			for _, project := range sorted {
+				tw.Printf("%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
+					project.Name,
+					project.Lifecycle.Label,
+					project.Lifecycle.SyncMode,
+					project.AppCount,
+					project.ServiceCount,
+					formatResourceUsageSummary(&project.ResourceUsageSnapshot),
+					formatConsoleBadges(project.ServiceBadges))
+
+			}
+		})
+
 }
 
 func renderConsoleProjectOverview(w io.Writer, summary *consoleProjectSummary, detail consoleProjectDetailResponse, status *projectStatusResponse) error {
@@ -667,29 +659,25 @@ func writeOperationTableWithApps(w io.Writer, operations []model.Operation, appN
 	sort.Slice(sorted, func(i, j int) bool {
 		return sorted[i].CreatedAt.After(sorted[j].CreatedAt)
 	})
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "OPERATION\tSTATUS\tTYPE\tAPP\tTARGET\tUPDATED"); err != nil {
-		return err
-	}
-	for _, op := range sorted {
-		appLabel := strings.TrimSpace(appNames[op.AppID])
-		if appLabel == "" {
-			appLabel = strings.TrimSpace(op.AppID)
-		}
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\n",
-			op.ID,
-			op.Status,
-			op.Type,
-			appLabel,
-			firstNonEmpty(op.TargetRuntimeID, op.AssignedRuntimeID),
-			formatTime(op.UpdatedAt),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"OPERATION\tSTATUS\tTYPE\tAPP\tTARGET\tUPDATED", func(tw *errWriter) {
+
+			for _, op := range sorted {
+				appLabel := strings.TrimSpace(appNames[op.AppID])
+				if appLabel == "" {
+					appLabel = strings.TrimSpace(op.AppID)
+				}
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n",
+					op.ID,
+					op.Status,
+					op.Type,
+					appLabel,
+					firstNonEmpty(op.TargetRuntimeID, op.AssignedRuntimeID),
+					formatTime(op.UpdatedAt))
+
+			}
+		})
+
 }
 
 func mapAppNames(apps []model.App) map[string]string {

@@ -191,10 +191,10 @@ func (c *CLI) newAdminDiagnosticsListCommand(opts *platformDiagnosticCommandOpti
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderPlatformDiagnosticSessions(c.stdout, response.Sessions)
+			return c.renderJSONOr(response, func() error {
+
+				return renderPlatformDiagnosticSessions(c.stdout, response.Sessions)
+			})
 		},
 	}
 }
@@ -252,10 +252,10 @@ func (c *CLI) newAdminDiagnosticsReportCommand(opts *platformDiagnosticCommandOp
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return renderPlatformDiagnosticReport(c.stdout, response)
+			return c.renderJSONOr(response, func() error {
+
+				return renderPlatformDiagnosticReport(c.stdout, response)
+			})
 		},
 	}
 }
@@ -284,32 +284,32 @@ func (c *CLI) newAdminDiagnosticsCancelCommand(opts *platformDiagnosticCommandOp
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(response)
-			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "diagnostic_session", Value: response.Session.ID},
-				kvPair{Key: "canceled", Value: strconv.FormatBool(response.Canceled)},
-			)
+			return c.renderJSONOr(response, func() error {
+
+				return writeKeyValues(c.stdout,
+					kvPair{Key: "diagnostic_session", Value: response.Session.ID},
+					kvPair{Key: "canceled", Value: strconv.FormatBool(response.Canceled)},
+				)
+			})
 		},
 	}
 }
 
 func (c *CLI) renderPlatformDiagnosticSession(session platformDiagnosticSession) error {
-	if c.wantsJSON() {
-		return c.writeJSON(platformDiagnosticSessionResponse{Session: session})
-	}
-	return writeKeyValues(c.stdout,
-		kvPair{Key: "diagnostic_session", Value: session.ID},
-		kvPair{Key: "status", Value: session.Status},
-		kvPair{Key: "kind", Value: string(session.Kind)},
-		kvPair{Key: "target", Value: formatPlatformDiagnosticTarget(session.Target)},
-		kvPair{Key: "node", Value: session.Target.Node},
-		kvPair{Key: "control_path", Value: session.ControlPath},
-		kvPair{Key: "duration_seconds", Value: formatInt(session.DurationSeconds)},
-		kvPair{Key: "sample_interval_ms", Value: formatInt(session.SampleIntervalMilliseconds)},
-		kvPair{Key: "failure_reason", Value: session.FailureReason},
-	)
+	return c.renderJSONOr(platformDiagnosticSessionResponse{Session: session}, func() error {
+
+		return writeKeyValues(c.stdout,
+			kvPair{Key: "diagnostic_session", Value: session.ID},
+			kvPair{Key: "status", Value: session.Status},
+			kvPair{Key: "kind", Value: string(session.Kind)},
+			kvPair{Key: "target", Value: formatPlatformDiagnosticTarget(session.Target)},
+			kvPair{Key: "node", Value: session.Target.Node},
+			kvPair{Key: "control_path", Value: session.ControlPath},
+			kvPair{Key: "duration_seconds", Value: formatInt(session.DurationSeconds)},
+			kvPair{Key: "sample_interval_ms", Value: formatInt(session.SampleIntervalMilliseconds)},
+			kvPair{Key: "failure_reason", Value: session.FailureReason},
+		)
+	})
 }
 
 func renderPlatformDiagnosticSessions(w io.Writer, sessions []platformDiagnosticSession) error {

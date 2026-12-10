@@ -7,7 +7,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"fugue/internal/model"
 
@@ -15,15 +14,10 @@ import (
 )
 
 func (c *CLI) newAdminActionContractCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "action-contract",
-		Short: "Inspect bounded automatic action contracts",
-	}
-	cmd.AddCommand(
-		c.newAdminActionContractListCommand(),
-		c.newAdminActionContractShowCommand(),
-	)
-	return cmd
+	return newGroupCmd("action-contract",
+		"Inspect bounded automatic action contracts", nil, c.newAdminActionContractListCommand(),
+		c.newAdminActionContractShowCommand())
+
 }
 
 func (c *CLI) newAdminActionContractListCommand() *cobra.Command {
@@ -37,10 +31,10 @@ func (c *CLI) newAdminActionContractListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"contracts": contracts})
-			}
-			return writeAutomaticActionContractTable(c.stdout, contracts)
+			return c.renderJSONOr(map[string]any{"contracts": contracts}, func() error {
+
+				return writeAutomaticActionContractTable(c.stdout, contracts)
+			})
 		}),
 	}
 }
@@ -55,21 +49,18 @@ func (c *CLI) newAdminActionContractShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"contract": contract})
-			}
-			return writeAutomaticActionContract(c.stdout, contract)
+			return c.renderJSONOr(map[string]any{"contract": contract}, func() error {
+
+				return writeAutomaticActionContract(c.stdout, contract)
+			})
 		}),
 	}
 }
 
 func (c *CLI) newAdminActionSafetyCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "action-safety",
-		Short: "Dry-run the central automatic action safety evaluator",
-	}
-	cmd.AddCommand(c.newAdminActionSafetyEvaluateCommand())
-	return cmd
+	return newGroupCmd("action-safety",
+		"Dry-run the central automatic action safety evaluator", nil, c.newAdminActionSafetyEvaluateCommand())
+
 }
 
 func (c *CLI) newAdminActionSafetyEvaluateCommand() *cobra.Command {
@@ -96,10 +87,10 @@ func (c *CLI) newAdminActionSafetyEvaluateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"decision": decision})
-			}
-			return writeActionSafetyDecision(c.stdout, decision)
+			return c.renderJSONOr(map[string]any{"decision": decision}, func() error {
+
+				return writeActionSafetyDecision(c.stdout, decision)
+			})
 		},
 	}
 	cmd.Flags().StringVarP(&opts.File, "file", "f", "", "ActionSafetyRequest JSON file, or - for stdin")
@@ -130,27 +121,23 @@ func readActionSafetyRequest(path string, stdin io.Reader) (model.ActionSafetyRe
 func writeAutomaticActionContractTable(w io.Writer, contracts []model.AutomaticActionContract) error {
 	sorted := append([]model.AutomaticActionContract(nil), contracts...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "CONTRACT\tACTION\tSCOPE\tGATE\tTTL\tENABLE_ENV\tKILL_SWITCH\tRUNBOOK"); err != nil {
-		return err
-	}
-	for _, contract := range sorted {
-		if _, err := fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			firstNonEmpty(contract.ID, "-"),
-			firstNonEmpty(contract.ActionType, "-"),
-			firstNonEmpty(contract.Scope, "-"),
-			firstNonEmpty(contract.GatePolicyID, "-"),
-			firstNonEmpty(contract.TTL, "-"),
-			firstNonEmpty(contract.EnableEnv, "-"),
-			firstNonEmpty(contract.KillSwitchEnv, "-"),
-			firstNonEmpty(contract.RunbookRef, "-"),
-		); err != nil {
-			return err
-		}
-	}
-	return tw.Flush()
+	return writeTabTable(w,
+		"CONTRACT\tACTION\tSCOPE\tGATE\tTTL\tENABLE_ENV\tKILL_SWITCH\tRUNBOOK", func(tw *errWriter) {
+
+			for _, contract := range sorted {
+				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					firstNonEmpty(contract.ID, "-"),
+					firstNonEmpty(contract.ActionType, "-"),
+					firstNonEmpty(contract.Scope, "-"),
+					firstNonEmpty(contract.GatePolicyID, "-"),
+					firstNonEmpty(contract.TTL, "-"),
+					firstNonEmpty(contract.EnableEnv, "-"),
+					firstNonEmpty(contract.KillSwitchEnv, "-"),
+					firstNonEmpty(contract.RunbookRef, "-"))
+
+			}
+		})
+
 }
 
 func writeAutomaticActionContract(w io.Writer, contract model.AutomaticActionContract) error {

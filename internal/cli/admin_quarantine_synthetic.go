@@ -14,30 +14,27 @@ import (
 )
 
 func (c *CLI) newAdminQuarantineCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "quarantine",
-		Short: "Explain node or edge quarantine state",
-	}
-	cmd.AddCommand(&cobra.Command{
-		Use:   "explain <node-or-edge>",
-		Short: "Explain the latest quarantine/deep-health record for a node or edge",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			results, err := client.ListNodeDeepHealthResults()
-			if err != nil {
-				return err
-			}
-			result, ok := nodeDeepHealthResultByRef(results, args[0])
-			if !ok {
-				return fmt.Errorf("no quarantine/deep-health record found for %s", args[0])
-			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"result": result})
-			}
-			return writeNodeDeepHealth(c.stdout, result)
-		}),
-	})
-	return cmd
+	return newGroupCmd("quarantine",
+		"Explain node or edge quarantine state", nil, &cobra.Command{
+			Use:   "explain <node-or-edge>",
+			Short: "Explain the latest quarantine/deep-health record for a node or edge",
+			Args:  cobra.ExactArgs(1),
+			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+				results, err := client.ListNodeDeepHealthResults()
+				if err != nil {
+					return err
+				}
+				result, ok := nodeDeepHealthResultByRef(results, args[0])
+				if !ok {
+					return fmt.Errorf("no quarantine/deep-health record found for %s", args[0])
+				}
+				return c.renderJSONOr(map[string]any{"result": result}, func() error {
+
+					return writeNodeDeepHealth(c.stdout, result)
+				})
+			}),
+		})
+
 }
 
 func (c *CLI) newAdminSyntheticCommand() *cobra.Command {
@@ -71,10 +68,10 @@ func (c *CLI) newAdminSyntheticCommand() *cobra.Command {
 			if opts.ReleaseID != "" {
 				payload["requested_release_id"] = opts.ReleaseID
 			}
-			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{"synthetic": payload})
-			}
-			return writeStringMapAny(c.stdout, payload)
+			return c.renderJSONOr(map[string]any{"synthetic": payload}, func() error {
+
+				return writeStringMapAny(c.stdout, payload)
+			})
 		},
 	}
 	list.Flags().StringVar(&opts.ReleaseID, "release", "", "Release id")
