@@ -18,21 +18,12 @@ func consumerInputEnvelope(t *testing.T, s *Store, release model.PlatformArtifac
 	now := time.Now().UTC()
 	a, err := s.GetPlatformArtifact(release.ArtifactID)
 	mustNoErr(t, err)
-	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
-		ReleaseSetID: a.ID, ArtifactReleaseID: release.ID, ArtifactKind: a.ArtifactKind,
-		Scope: a.Scope, ScopeKey: a.ScopeKey, Generation: a.Generation, PreparedAt: now,
-		Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "neutral-consumer", EdgeGroupID: "neutral-group"}}},
-	})
+	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: a.ID, ArtifactReleaseID: release.ID, ArtifactKind: a.ArtifactKind, Scope: a.Scope, ScopeKey: a.ScopeKey, Generation: a.Generation, PreparedAt: now, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "neutral-consumer", EdgeGroupID: "neutral-group"}}}})
 	testkit.Require(t, !(err != nil || len(set.Consumers) != 1), set, err)
 	keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "neutral", Keys: map[string]string{"neutral": "synthetic-component-secret"}}
-	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID: "neutral-credential", Component: set.Consumers[0].Component, NodeID: set.Consumers[0].NodeID, ScopeKey: a.ScopeKey, ArtifactKinds: []string{a.ArtifactKind},
-	}, now.Add(-time.Second), time.Minute))(t)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "neutral-credential", Component: set.Consumers[0].Component, NodeID: set.Consumers[0].NodeID, ScopeKey: a.ScopeKey, ArtifactKinds: []string{a.ArtifactKind}}, now.Add(-time.Second), time.Minute))(t)
 	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keys, token, now))(t)
-	h := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
-		FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: now,
-		Nonce: model.NewID("nonce"), GenerationSequence: a.GenerationSequence, ActualGeneration: a.Generation, LKGGeneration: a.Generation, ApplyStatus: "applied", ProbeStatus: "passed",
-	}))(t)
+	h := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: now, Nonce: model.NewID("nonce"), GenerationSequence: a.GenerationSequence, ActualGeneration: a.Generation, LKGGeneration: a.Generation, ApplyStatus: "applied", ProbeStatus: "passed"}))(t)
 	h.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h))(t)
 	return set, claims, h
 }
@@ -130,13 +121,7 @@ func TestConsumerInputPostgresRechecksBeforeBusinessAndAudit(t *testing.T) {
 			testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)))
 			proof, pins, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
 			mustNoErr(t, err)
-			q := map[string]string{
-				"expectation": `UPDATE fugue_platform_expected_consumer_sets SET updated_at=updated_at`,
-				"artifact":    `UPDATE fugue_platform_artifacts SET updated_at=updated_at`,
-				"release":     `UPDATE fugue_platform_artifact_releases SET updated_at=updated_at`,
-				"pin":         `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`,
-				"epoch":       `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`,
-			}[change]
+			q := map[string]string{"expectation": `UPDATE fugue_platform_expected_consumer_sets SET updated_at=updated_at`, "artifact": `UPDATE fugue_platform_artifacts SET updated_at=updated_at`, "release": `UPDATE fugue_platform_artifact_releases SET updated_at=updated_at`, "pin": `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`, "epoch": `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`}[change]
 			if q != "" {
 				testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 			} else {

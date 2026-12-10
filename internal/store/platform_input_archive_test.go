@@ -43,12 +43,7 @@ func resetCompilerInputArchiveTestLedger(t *testing.T, s *Store) {
 		}
 	}
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `DROP FUNCTION IF EXISTS fugue_platform_input_archive_retirement_guard()`)), "reset disposable archive guard function")
-	for _, statement := range []string{
-		`DELETE FROM fugue_platform_input_archive_leases`,
-		`DELETE FROM fugue_platform_input_archive_segments`,
-		`DELETE FROM fugue_platform_input_archives`,
-		`UPDATE fugue_platform_input_archive_control SET epoch=0,writes_fenced=false,retirement_started_at=NULL,retirement_plan_sha256='',retirement_reader_current='',retirement_reader_rollback='',retirement_archive_policy_sha256='' WHERE singleton`,
-	} {
+	for _, statement := range []string{`DELETE FROM fugue_platform_input_archive_leases`, `DELETE FROM fugue_platform_input_archive_segments`, `DELETE FROM fugue_platform_input_archives`, `UPDATE fugue_platform_input_archive_control SET epoch=0,writes_fenced=false,retirement_started_at=NULL,retirement_plan_sha256='',retirement_reader_current='',retirement_reader_rollback='',retirement_archive_policy_sha256='' WHERE singleton`} {
 		testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), statement)), "reset disposable archive ledger")
 	}
 }
@@ -358,15 +353,7 @@ func TestCompilerInputDatabaseWriteFenceBlocksOldWritersAndCanBeReversedBeforeRe
 
 func prepareRetirableCompilerInput(t *testing.T, s *Store) (platformconfig.RuntimeSnapshot, string, *archiveTestObjects, string) {
 	t.Helper()
-	for name, value := range map[string]string{
-		"FUGUE_COMPILER_INPUT_ARCHIVE_ENDPOINT":          "https://archive.example.invalid",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_REGION":            "auto",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_BUCKET":            "compiler-input-test",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_PREFIX":            "compiler-archive-test",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_ACCESS_KEY_ID":     "test-access",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_SECRET_ACCESS_KEY": "test-secret",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_ROUTING_ENABLED":   "true",
-	} {
+	for name, value := range map[string]string{"FUGUE_COMPILER_INPUT_ARCHIVE_ENDPOINT": "https://archive.example.invalid", "FUGUE_COMPILER_INPUT_ARCHIVE_REGION": "auto", "FUGUE_COMPILER_INPUT_ARCHIVE_BUCKET": "compiler-input-test", "FUGUE_COMPILER_INPUT_ARCHIVE_PREFIX": "compiler-archive-test", "FUGUE_COMPILER_INPUT_ARCHIVE_ACCESS_KEY_ID": "test-access", "FUGUE_COMPILER_INPUT_ARCHIVE_SECRET_ACCESS_KEY": "test-secret", "FUGUE_COMPILER_INPUT_ARCHIVE_ROUTING_ENABLED": "true"} {
 		t.Setenv(name, value)
 	}
 	resetArchiveFenceFixture(t, s)
@@ -397,12 +384,7 @@ func TestCompilerInputArchiveStartupRequiresMatchingBackendAfterRetirement(t *te
 	testkit.NoErr(t, tx.Commit())
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_platform_input_archive_control SET retirement_started_at=now() WHERE singleton`)), "mark disposable legacy relation retired")
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `TRUNCATE TABLE fugue_platform_input_chunks RESTRICT`)), "retire disposable legacy relation")
-	for _, name := range []string{
-		"FUGUE_COMPILER_INPUT_ARCHIVE_ENDPOINT", "FUGUE_COMPILER_INPUT_ARCHIVE_REGION",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_BUCKET", "FUGUE_COMPILER_INPUT_ARCHIVE_PREFIX",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_ACCESS_KEY_ID", "FUGUE_COMPILER_INPUT_ARCHIVE_SECRET_ACCESS_KEY",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_ROUTING_ENABLED",
-	} {
+	for _, name := range []string{"FUGUE_COMPILER_INPUT_ARCHIVE_ENDPOINT", "FUGUE_COMPILER_INPUT_ARCHIVE_REGION", "FUGUE_COMPILER_INPUT_ARCHIVE_BUCKET", "FUGUE_COMPILER_INPUT_ARCHIVE_PREFIX", "FUGUE_COMPILER_INPUT_ARCHIVE_ACCESS_KEY_ID", "FUGUE_COMPILER_INPUT_ARCHIVE_SECRET_ACCESS_KEY", "FUGUE_COMPILER_INPUT_ARCHIVE_ROUTING_ENABLED"} {
 		t.Setenv(name, "")
 	}
 	s.compilerInputArchiveObjects = nil
@@ -410,15 +392,7 @@ func TestCompilerInputArchiveStartupRequiresMatchingBackendAfterRetirement(t *te
 	if err := s.ConfigureCompilerInputArchiveFromEnv(); !errors.Is(err, ErrConflict) {
 		t.Fatal("retired relation allowed startup without its archive backend", err)
 	}
-	for name, value := range map[string]string{
-		"FUGUE_COMPILER_INPUT_ARCHIVE_ENDPOINT":          "https://archive.example.invalid",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_REGION":            "auto",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_BUCKET":            "compiler-input-test",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_PREFIX":            "compiler-archive-test",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_ACCESS_KEY_ID":     "test-access",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_SECRET_ACCESS_KEY": "test-secret",
-		"FUGUE_COMPILER_INPUT_ARCHIVE_ROUTING_ENABLED":   "true",
-	} {
+	for name, value := range map[string]string{"FUGUE_COMPILER_INPUT_ARCHIVE_ENDPOINT": "https://archive.example.invalid", "FUGUE_COMPILER_INPUT_ARCHIVE_REGION": "auto", "FUGUE_COMPILER_INPUT_ARCHIVE_BUCKET": "compiler-input-test", "FUGUE_COMPILER_INPUT_ARCHIVE_PREFIX": "compiler-archive-test", "FUGUE_COMPILER_INPUT_ARCHIVE_ACCESS_KEY_ID": "test-access", "FUGUE_COMPILER_INPUT_ARCHIVE_SECRET_ACCESS_KEY": "test-secret", "FUGUE_COMPILER_INPUT_ARCHIVE_ROUTING_ENABLED": "true"} {
 		t.Setenv(name, value)
 	}
 	mustNoErr(t, s.ConfigureCompilerInputArchiveFromEnv())
@@ -546,9 +520,7 @@ func TestCompilerInputArchiveSourceStreamsMultipleBoundedPages(t *testing.T) {
 	got, err := io.ReadAll(stream)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(!bytes.Equal(got, raw) || stream.count != count || stream.size != int64(len(raw))), "archive source reconstruction differs: bytes=%d chunks=%d", len(got), stream.count)
-	if stream.err != nil {
-		t.Fatal(stream.err)
-	}
+	testkit.Require(t, stream.err == nil, stream.err)
 	// A final read forces the empty keyset page and verifies the whole-input
 	// digest; only the caller may accept EOF after this check.
 	var extra [1]byte

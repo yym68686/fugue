@@ -42,11 +42,7 @@ func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 	cutoff := now.Add(-time.Hour)
 	seed := func(id string) {
 		t.Helper()
-		for _, q := range []string{
-			`INSERT INTO fugue_edge_network_samples (edge_id,id,hostname,observed_at,sample_json) VALUES ('neutral',$1,'example.test',$2,'{}')`,
-			`INSERT INTO fugue_edge_performance_samples (id,sampled_at) VALUES ($1,$2)`,
-			`INSERT INTO fugue_resource_usage_samples (id,target_kind,target_id,observed_at) VALUES ($1,'app','synthetic',$2)`,
-		} {
+		for _, q := range []string{`INSERT INTO fugue_edge_network_samples (edge_id,id,hostname,observed_at,sample_json) VALUES ('neutral',$1,'example.test',$2,'{}')`, `INSERT INTO fugue_edge_performance_samples (id,sampled_at) VALUES ($1,$2)`, `INSERT INTO fugue_resource_usage_samples (id,target_kind,target_id,observed_at) VALUES ($1,'app','synthetic',$2)`} {
 			testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, q, id, cutoff.Add(-time.Hour))))
 		}
 	}
@@ -79,12 +75,7 @@ func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 		witness.ID, witness.Source, witness.ServiceTarget, witness.ServiceRTTMS = id+"-witness", "route_tls_witness_v1", "", nil
 		witness.RouteWitness = &model.EdgeNetworkRouteWitness{Address: "203.0.113.5", ValidUntil: now.Add(time.Minute)}
 		performance := model.EdgePerformanceSample{ID: id, EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "example.test", StatusCode: 200, SampleCount: 1, SampledAt: now}
-		for _, err := range []error{
-			s.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{network}, cutoff),
-			s.RecordEdgeNetworkRouteWitnesses(ctx, []model.EdgeNetworkSample{witness}, cutoff),
-			s.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{performance}, cutoff),
-			s.RecordResourceUsageSamples([]model.ResourceUsageSample{fresh}, cutoff),
-		} {
+		for _, err := range []error{s.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{network}, cutoff), s.RecordEdgeNetworkRouteWitnesses(ctx, []model.EdgeNetworkSample{witness}, cutoff), s.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{performance}, cutoff), s.RecordResourceUsageSamples([]model.ResourceUsageSample{fresh}, cutoff)} {
 			mustNoErr(t, err)
 		}
 		assertRetained(id, true)
@@ -112,8 +103,7 @@ func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 	ingest("worker-owned-fresh")
 	assertRetained("retained", true)
 	assertDemand(cutoff)
-	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `UPDATE fugue_meta SET value='invalid-demand' WHERE key=$1`,
-		observationCheckpointKey(observationSampleRetentionDemand+networkSampleRetention))))
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `UPDATE fugue_meta SET value='invalid-demand' WHERE key=$1`, observationCheckpointKey(observationSampleRetentionDemand+networkSampleRetention))))
 	ingest("corrupt-demand-fresh")
 	assertDemand(cutoff)
 	failedIngest := testkit.Must(beginObservationSampleIngestion(ctx, db))(t)

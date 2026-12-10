@@ -62,12 +62,7 @@ func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {
 			mustNoErr(t, s.withPreparedCompilerInputActivation(ctx, second, otherPins, func(context.Context, *sql.Tx) error { return nil }))
 			// Both positive selection and absence still fence changes to this
 			// witness, including SQL outside Fugue's advisory-lock protocol.
-			blocked := []string{
-				`UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`,
-				`DELETE FROM fugue_platform_lkg_snapshots`,
-				`TRUNCATE fugue_platform_lkg_snapshots`,
-				`DROP INDEX idx_fugue_platform_lkg_kind_scope`,
-			}
+			blocked := []string{`UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`, `DELETE FROM fugue_platform_lkg_snapshots`, `TRUNCATE fugue_platform_lkg_snapshots`, `DROP INDEX idx_fugue_platform_lkg_kind_scope`}
 			unrelated := []string{
 				`LOCK TABLE fugue_platform_lkg_snapshots IN SHARE ROW EXCLUSIVE MODE`,
 				`INSERT INTO fugue_platform_lkg_snapshots(id,artifact_id,artifact_kind,scope_key,generation,content_hash,expires_at,created_at,updated_at)

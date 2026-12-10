@@ -67,11 +67,7 @@ func TestCompilerInputWriteFenceExplicitlyUpgradesOriginTriggerAndRejectsReplica
 			t.Error(err)
 		}
 	}()
-	for _, statement := range []string{
-		`UPDATE fugue_platform_input_chunks SET data=data WHERE false`,
-		`DELETE FROM fugue_platform_input_chunks WHERE false`,
-		`INSERT INTO fugue_platform_input_chunks SELECT * FROM fugue_platform_input_chunks WHERE false`,
-	} {
+	for _, statement := range []string{`UPDATE fugue_platform_input_chunks SET data=data WHERE false`, `DELETE FROM fugue_platform_input_chunks WHERE false`, `INSERT INTO fugue_platform_input_chunks SELECT * FROM fugue_platform_input_chunks WHERE false`} {
 		_, err := conn.ExecContext(t.Context(), statement)
 		var pgerr interface{ SQLState() string }
 		testkit.Require(t, !(!errors.As(err, &pgerr) || pgerr.SQLState() != "55000"), "replica writer bypassed the unconditional fence", statement, err)

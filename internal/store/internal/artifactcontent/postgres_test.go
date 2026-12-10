@@ -81,9 +81,7 @@ func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T
 	}
 	testkit.NoErr(t, concurrent.Commit())
 	got := <-complete
-	if got.err != nil || got.content.ContentHash != other.ContentHash || !got.content.CreatedAt.Equal(now) || !got.content.UpdatedAt.Equal(now) {
-		t.Fatal("concurrent committed original was not reused", got.err)
-	}
+	testkit.Require(t, !(got.err != nil || got.content.ContentHash != other.ContentHash || !got.content.CreatedAt.Equal(now) || !got.content.UpdatedAt.Equal(now)), "concurrent committed original was not reused", got.err)
 	for _, corrupt := range []string{"payload", "size"} {
 		testkit.NoErr(t, testkit.Err(tx.Exec(`SAVEPOINT content_corruption`)))
 		statement := `UPDATE fugue_platform_artifact_contents SET content_json='{"corrupt":true}' WHERE content_hash=$1`

@@ -144,11 +144,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 			closeWorker(worker)
 		}
 	}()
-	for _, operation := range []string{
-		`SELECT value FROM public.fugue_meta`,
-		`DELETE FROM public.fugue_edge_network_samples WHERE false`,
-		`UPDATE fugue_observation_maintenance.sample_retention_progress SET total_deleted=0`,
-	} {
+	for _, operation := range []string{`SELECT value FROM public.fugue_meta`, `DELETE FROM public.fugue_edge_network_samples WHERE false`, `UPDATE fugue_observation_maintenance.sample_retention_progress SET total_deleted=0`} {
 		testkit.WantErr(t, testkit.Err(worker.ExecContext(ctx, operation)), "sample worker obtained excess permissions")
 	}
 	adminExec(`INSERT INTO public.fugue_edge_network_samples (edge_id,id,hostname,observed_at,sample_json)

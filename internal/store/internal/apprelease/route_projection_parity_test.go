@@ -17,9 +17,7 @@ import (
 func TestRouteReleaseProjectionPostgresParity(t *testing.T) {
 	db := testkit.Must(sql.Open("pgx", testpostgres.Database(t, "")))(t)
 	t.Cleanup(func() { _ = db.Close() })
-	for _, input := range []string{`null`, `{}`, `{"image":"image","runtime_id":"runtime","replicas":1,"ports":[80],"env":{"secret":"never-export"},"command":["never-export"],"files":[{"content":"never-export"}]}`,
-		`{"image":"image","runtime_id":"runtime","replicas":3,"ports":[443],"network_mode":"internal","workload_generation":"generation","continuity":{"zero_downtime":{"enabled":true,"mode":"safe","strategy":"never-export"}},"ssh":{},"workspace":{},"persistent_storage":{},"data":{},"failover":{},"node_loss":{},"volume_replication":{},"postgres":{}}`,
-		`{"workspace":null,"continuity":{"zero_downtime":null}}`} {
+	for _, input := range []string{`null`, `{}`, `{"image":"image","runtime_id":"runtime","replicas":1,"ports":[80],"env":{"secret":"never-export"},"command":["never-export"],"files":[{"content":"never-export"}]}`, `{"image":"image","runtime_id":"runtime","replicas":3,"ports":[443],"network_mode":"internal","workload_generation":"generation","continuity":{"zero_downtime":{"enabled":true,"mode":"safe","strategy":"never-export"}},"ssh":{},"workspace":{},"persistent_storage":{},"data":{},"failover":{},"node_loss":{},"volume_replication":{},"postgres":{}}`, `{"workspace":null,"continuity":{"zero_downtime":null}}`} {
 		var raw []byte
 		testkit.NoErr(t, db.QueryRowContext(t.Context(), "SELECT "+routeBusinessReleaseSpecSQL+" FROM (SELECT $1::jsonb AS spec_snapshot_json) AS fixture", input).Scan(&raw))
 		var spec, got *model.AppSpec

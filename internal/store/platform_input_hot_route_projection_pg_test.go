@@ -27,16 +27,7 @@ func TestHotRouteReadProjectionPostgresMatchesFullSource(t *testing.T) {
 	above := new(big.Int).Add(new(big.Int).Set(boundary), big.NewInt(1)).String()
 	compiled := compilerInputHotLineageFixture(t, true)
 	for _, source := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.TLSArtifact} {
-		for _, fields := range []string{
-			`"ignored":null`, `"ignored":[1.0,-0,9007199254740993,1e-9999]`,
-			`"ignored":{"nested":[1e309]}`, `"ignored":{"nested":[-1e309]}`,
-			`"ignored":` + below, `"ignored":-` + below,
-			`"ignored":` + boundary.String(), `"ignored":-` + boundary.String(),
-			`"ignored":` + above, `"ignored":-` + above,
-			`"ignored":1e309,"ignored":0`, `"ignored":"1e309"`,
-			`"lineage":null`, `"lineage":[]`, `"policy":null`,
-			`"policy":{"nested":1e309}`, `"policy":{"n":9007199254740993}`,
-		} {
+		for _, fields := range []string{`"ignored":null`, `"ignored":[1.0,-0,9007199254740993,1e-9999]`, `"ignored":{"nested":[1e309]}`, `"ignored":{"nested":[-1e309]}`, `"ignored":` + below, `"ignored":-` + below, `"ignored":` + boundary.String(), `"ignored":-` + boundary.String(), `"ignored":` + above, `"ignored":-` + above, `"ignored":1e309,"ignored":0`, `"ignored":"1e309"`, `"lineage":null`, `"lineage":[]`, `"policy":null`, `"policy":{"nested":1e309}`, `"policy":{"n":9007199254740993}`} {
 			base, _ := json.Marshal(source.Content)
 			content := string(base[:len(base)-1]) + `,"padding":"` + strings.Repeat("x", 80<<10) + `",` + fields + `}`
 			var full, projected []byte
@@ -47,9 +38,7 @@ func TestHotRouteReadProjectionPostgresMatchesFullSource(t *testing.T) {
 			a.Content = nil
 			want, we := referenceHotFullObjectDecode(a, full, metadata, int64(len(full)))
 			got, ge := decodeCompilerInputHotBatchArtifact(a, projected, metadata, int64(len(full)))
-			if (we == nil) != (ge == nil) || we != nil && we.Error() != ge.Error() || we == nil && !reflect.DeepEqual(want, got) {
-				t.Fatalf("%s %s changed dependencies or rejection: %v / %v", a.ArtifactKind, fields, we, ge)
-			}
+			testkit.Requiref(t, !((we == nil) != (ge == nil) || we != nil && we.Error() != ge.Error() || we == nil && !reflect.DeepEqual(want, got)), "%s %s changed dependencies or rejection: %v / %v", a.ArtifactKind, fields, we, ge)
 			// Unsafe ignored numbers must not disappear behind a tiny projection.
 			var parsed map[string]any
 			testkit.Require(t, !(json.Unmarshal(full, &parsed) != nil && string(full) != string(projected)), "unsafe source was projected instead of keeping original rejection")

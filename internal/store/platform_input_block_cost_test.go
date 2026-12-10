@@ -22,14 +22,7 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 		t.Skip("explicit offline cost profile")
 	}
 	for _, churn := range []string{"stable-records", "sliding-window", "all-records-changing"} {
-		for _, profile := range []compilerInputBlockPolicy{
-			{Version: 1, MinimumBytes: 256, BoundaryBits: 0},
-			{Version: 1, MinimumBytes: 2048, BoundaryBits: 0},
-			{Version: 1, MinimumBytes: 4096, BoundaryBits: 0},
-			{Version: 1, MinimumBytes: 8192, BoundaryBits: 0},
-			{Version: 1, MinimumBytes: 256, BoundaryBits: 3},
-			{Version: 1, MinimumBytes: 256, BoundaryBits: 4},
-		} {
+		for _, profile := range []compilerInputBlockPolicy{{Version: 1, MinimumBytes: 256, BoundaryBits: 0}, {Version: 1, MinimumBytes: 2048, BoundaryBits: 0}, {Version: 1, MinimumBytes: 4096, BoundaryBits: 0}, {Version: 1, MinimumBytes: 8192, BoundaryBits: 0}, {Version: 1, MinimumBytes: 256, BoundaryBits: 3}, {Version: 1, MinimumBytes: 256, BoundaryBits: 4}} {
 			t.Run(fmt.Sprintf("%s/min-%d-bits-%d", churn, profile.MinimumBytes, profile.BoundaryBits), func(t *testing.T) {
 				db, address, _ := hotInventoryTestDatabase(t)
 				for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {

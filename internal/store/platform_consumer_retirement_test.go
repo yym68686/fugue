@@ -22,8 +22,7 @@ func consumerRetirementFixture(t *testing.T) (*sql.DB, string, PlatformConsumerR
 		mustNoErr(t, schemamigrate.MigratePlatformConsumerRetirements(t.Context(), address))
 	}
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
-	c := PlatformConsumerRetirementContract{Version: 1, Actor: "test-operator", Reason: "Explicitly abandon the old identity's recovery contract", PermanentlyAbandonRecovery: true,
-		Targets: []PlatformConsumerRetirementTarget{{"edge-worker:neutral-host", "edge_route_bundle", "global"}, {"edge-worker:neutral-host", "caddy_route_config", "global"}}}
+	c := PlatformConsumerRetirementContract{Version: 1, Actor: "test-operator", Reason: "Explicitly abandon the old identity's recovery contract", PermanentlyAbandonRecovery: true, Targets: []PlatformConsumerRetirementTarget{{"edge-worker:neutral-host", "edge_route_bundle", "global"}, {"edge-worker:neutral-host", "caddy_route_config", "global"}}}
 	for _, target := range c.Targets {
 		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_consumer_instances(id,consumer_id,artifact_kind,scope_key,actual_generation,lkg_generation,last_heartbeat_at,updated_at)
  VALUES($1,$2,$3,$4,'old-actual','old-lkg',now()-interval '2 days',now()-interval '2 days')`, "old-"+target.ArtifactKind, target.ConsumerID, target.ArtifactKind, target.ScopeKey)))
@@ -78,9 +77,7 @@ func TestConsumerRetirementPostgresExactAtomicAuditedAndIdempotent(t *testing.T)
 	preview, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
 	testkit.Require(t, !(err != nil || preview.Applied || len(preview.Targets) != 2 || before != retirementCounts(t, db)), "preview changed state", preview, err)
 	r, err := RunPlatformConsumerRetirement(t.Context(), address, c, true, preview.PlanSHA256)
-	if err != nil || !r.Applied || r.Retired != 2 || r.HistoryDeleted || r.NodeExecutionFenced || retirementCounts(t, db) != [4]int64{1, 0, 2, 2} {
-		t.Fatal("exact retirement failed", r, err, retirementCounts(t, db))
-	}
+	testkit.Require(t, !(err != nil || !r.Applied || r.Retired != 2 || r.HistoryDeleted || r.NodeExecutionFenced || retirementCounts(t, db) != [4]int64{1, 0, 2, 2}), "exact retirement failed", r, err, retirementCounts(t, db))
 	var audited int
 	if err = db.QueryRow(`SELECT count(*) FROM fugue_platform_consumer_retirements WHERE consumer_snapshot->>'actual_generation'='old-actual' AND consumer_snapshot->>'lkg_generation'='old-lkg' AND actor=$1 AND reason=$2 AND recovery_permanently_abandoned`, c.Actor, c.Reason).Scan(&audited); err != nil || audited != 2 {
 		t.Fatal("old facts were lost or rewritten", audited, err)
@@ -146,10 +143,7 @@ func TestConsumerRetirementPostgresStalePlanRollsBackWholeBatch(t *testing.T) {
 func seedRetirementExpectation(t *testing.T, db *sql.DB, c PlatformConsumerRetirementContract) {
 	t.Helper()
 	members, _ := json.Marshal([]map[string]string{{"consumer_id": c.Targets[0].ConsumerID}})
-	queries := []string{
-		`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,created_at,updated_at) VALUES('neutral-artifact','edge_route_bundle','global','old','validated','neutral-hash',now(),now())`,
-		`INSERT INTO fugue_platform_artifact_releases(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,released_at,created_at,updated_at) VALUES('neutral-release','neutral-artifact','edge_route_bundle','global','old','full','superseded',now(),now(),now())`,
-	}
+	queries := []string{`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,created_at,updated_at) VALUES('neutral-artifact','edge_route_bundle','global','old','validated','neutral-hash',now(),now())`, `INSERT INTO fugue_platform_artifact_releases(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,released_at,created_at,updated_at) VALUES('neutral-release','neutral-artifact','edge_route_bundle','global','old','full','superseded',now(),now(),now())`}
 	for _, q := range queries {
 		testkit.NoErr(t, testkit.Err(db.Exec(q)))
 	}

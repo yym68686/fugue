@@ -14,11 +14,7 @@ func TestPassiveEdgeNetworkReadIsCrossHostAndEdgeBounded(t *testing.T) {
 	now := time.Now().UTC()
 	makeSample := func(id, host, edge string, at time.Time) model.EdgeNetworkSample {
 		rtt := 5.0
-		return model.EdgeNetworkSample{
-			ID: id, Hostname: host, EdgeID: edge, EdgeGroupID: "group-a", RouteDigest: "sha256:" + strings.Repeat("a", 64),
-			PathPrefix: "/", TrafficClass: "streaming", BundleVersion: "bundle", Source: "public_front_tcp_info_v1", ObservedAt: at,
-			ClientNetwork: &model.EdgeClientNetworkSample{StartedAt: at, ObservedAt: at, ConnectionID: id, Slot: "a", Scope: "tcp_peer:198.51.100.0/24", TCPInfoAvailable: true, RTTMS: &rtt},
-		}
+		return model.EdgeNetworkSample{ID: id, Hostname: host, EdgeID: edge, EdgeGroupID: "group-a", RouteDigest: "sha256:" + strings.Repeat("a", 64), PathPrefix: "/", TrafficClass: "streaming", BundleVersion: "bundle", Source: "public_front_tcp_info_v1", ObservedAt: at, ClientNetwork: &model.EdgeClientNetworkSample{StartedAt: at, ObservedAt: at, ConnectionID: id, Slot: "a", Scope: "tcp_peer:198.51.100.0/24", TCPInfoAvailable: true, RTTMS: &rtt}}
 	}
 	first := makeSample("first", "a.example.test", "edge-a", now.Add(-time.Minute))
 	second := makeSample("second", "b.example.test", "edge-a", now)

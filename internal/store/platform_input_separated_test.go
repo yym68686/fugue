@@ -537,17 +537,13 @@ func TestSeparatedFailureObservationSurvivesSuccessfulWrite(t *testing.T) {
 	before := separatedInputObservation().(map[string]any)
 	testkit.Require(t, !(before["last_failure_phase"] != "encode_components" || before["last_failure_category"] != "canceled"), "failure phase/category unavailable", before)
 	failureProfile, ok := before["last_failure_profile"].(map[string]int64)
-	if !ok || failureProfile["snapshot_bytes"] == 0 || failureProfile["evidence_occurrences"] != int64(len(snapshot.DNSSelections)) || failureProfile["evidence_bytes"] == 0 {
-		t.Fatal("failure did not retain bounded snapshot/evidence progress", before["last_failure_profile"])
-	}
+	testkit.Require(t, !(!ok || failureProfile["snapshot_bytes"] == 0 || failureProfile["evidence_occurrences"] != int64(len(snapshot.DNSSelections)) || failureProfile["evidence_bytes"] == 0), "failure did not retain bounded snapshot/evidence progress", before["last_failure_profile"])
 	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	after := separatedInputObservation().(map[string]any)
 	testkit.Require(t, !(fmt.Sprint(before["last_failure_timings_ms"]) != fmt.Sprint(after["last_failure_timings_ms"]) || before["last_failure_at"] != after["last_failure_at"] || before["last_failure_phase"] != after["last_failure_phase"]), "successful write erased failure evidence")
 	testkit.Require(t, fmt.Sprint(before["last_failure_profile"]) == fmt.Sprint(after["last_failure_profile"]), "successful write erased failure progress")
 	writeProfile, ok := after["last_write_profile"].(map[string]int64)
-	if !ok || writeProfile["snapshot_bytes"] == 0 || writeProfile["snapshot_complete"] != 1 || writeProfile["unique_evidence_components_seen"] == 0 || writeProfile["pack_encode_ms"] < 0 || writeProfile["component_flush_ms"] < 0 {
-		t.Fatal("successful write did not retain bounded profile", after["last_write_profile"])
-	}
+	testkit.Require(t, !(!ok || writeProfile["snapshot_bytes"] == 0 || writeProfile["snapshot_complete"] != 1 || writeProfile["unique_evidence_components_seen"] == 0 || writeProfile["pack_encode_ms"] < 0 || writeProfile["component_flush_ms"] < 0), "successful write did not retain bounded profile", after["last_write_profile"])
 	testkit.Require(t, !(strings.Contains(fmt.Sprint(writeProfile), "measurement-") || strings.Contains(fmt.Sprint(writeProfile), "service.example.test")), "profile leaked snapshot content", writeProfile)
 	assertSeparatedEquivalent(t, s, snapshot, digest)
 }

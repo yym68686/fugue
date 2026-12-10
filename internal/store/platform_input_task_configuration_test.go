@@ -19,11 +19,7 @@ func insertTaskConfigurationLKG(t *testing.T, s *Store, artifact string) {
 	t.Helper()
 	a := testkit.Must(s.GetPlatformArtifact(artifact))(t)
 	now := time.Now().UTC()
-	snapshot := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
-		ID: "task-configuration-lkg", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, Scope: a.Scope, ScopeKey: a.ScopeKey,
-		SchemaVersion: a.SchemaVersion, Generation: a.Generation, GenerationSequence: a.GenerationSequence, ContentHash: a.ContentHash,
-		ArtifactProvenance: a.Provenance, VerifiedByReleaseID: "task-configuration-release", VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
-		ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, s.platformArtifactSigningKeyring()))(t)
+	snapshot := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "task-configuration-lkg", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, Scope: a.Scope, ScopeKey: a.ScopeKey, SchemaVersion: a.SchemaVersion, Generation: a.Generation, GenerationSequence: a.GenerationSequence, ContentHash: a.ContentHash, ArtifactProvenance: a.Provenance, VerifiedByReleaseID: "task-configuration-release", VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, s.platformArtifactSigningKeyring()))(t)
 	testkit.NoErr(t, testkit.Err(pgUpsertPlatformLKGSnapshot(t.Context(), s.db, snapshot)))
 }
 

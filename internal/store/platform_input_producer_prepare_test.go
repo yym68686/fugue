@@ -22,9 +22,7 @@ func producerPreparationFixture(t *testing.T, action string) (servingFixture, Pu
 	f := newServingFixture(t, dsn, true)
 	s := f.s
 	p := producerTestPrincipal()
-	c := PublicationInputPreparationContract{Version: 1, Mode: "release", OperationKey: "neutral-producer-prepare",
-		CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 32, MaxRawBytes: 8 << 20, MaxStoredBytes: 8 << 20, MaxGetBytes: 16 << 20, MaxGetRequests: 32, MaxSeconds: 30},
-		Producer:                       &ProducerInputPreparationIntent{Action: action, PolicyReleaseID: f.authority.ID}}
+	c := PublicationInputPreparationContract{Version: 1, Mode: "release", OperationKey: "neutral-producer-prepare", CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 32, MaxRawBytes: 8 << 20, MaxStoredBytes: 8 << 20, MaxGetBytes: 16 << 20, MaxGetRequests: 32, MaxSeconds: 30}, Producer: &ProducerInputPreparationIntent{Action: action, PolicyReleaseID: f.authority.ID}}
 	if action == "shadow" {
 		candidate := f.candidate(t)
 		c.ArtifactID = candidate.ID
@@ -223,9 +221,7 @@ func TestProducerPreparationPostgresPolicyFenceAndBusinessAuthorityRemainIndepen
 }
 
 func TestProducerPreparationContractDerivesExactOriginalIntent(t *testing.T) {
-	c := PublicationInputPreparationContract{Version: 1, Mode: "release", ArtifactID: "neutral-artifact", OperationKey: "neutral-operation",
-		CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 1, MaxRawBytes: 1, MaxStoredBytes: 1, MaxGetBytes: 1, MaxGetRequests: 1, MaxSeconds: 1},
-		Producer:                       &ProducerInputPreparationIntent{Action: "shadow", PolicyReleaseID: "neutral-policy"}}
+	c := PublicationInputPreparationContract{Version: 1, Mode: "release", ArtifactID: "neutral-artifact", OperationKey: "neutral-operation", CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 1, MaxRawBytes: 1, MaxStoredBytes: 1, MaxGetBytes: 1, MaxGetRequests: 1, MaxSeconds: 1}, Producer: &ProducerInputPreparationIntent{Action: "shadow", PolicyReleaseID: "neutral-policy"}}
 	c.Request, _ = producedShadowIntent(c.ArtifactID, c.Producer.PolicyReleaseID, "")
 	mustNoErr(t, c.Validate(false))
 	for _, field := range []string{"request", "policy", "phase", "baseline", "evidence"} {

@@ -30,11 +30,7 @@ func TestPlatformArtifactScanDoesNotCacheAuthorityOrClaimedHash(t *testing.T) {
 		testkit.NoErr(t, err)
 		metadata, err := json.Marshal(artifact.Metadata)
 		testkit.NoErr(t, err)
-		row := sqlmock.NewRows([]string{
-			"id", "artifact_kind", "scope_key", "scope_json", "schema_version", "generation", "generation_sequence", "status", "content_hash",
-			"content_json", "validation_results_json", "compatibility_floor", "metadata_json",
-			"created_by_type", "created_by_id", "provenance_json", "created_at", "updated_at",
-		}).AddRow(artifact.ID, "", artifact.ScopeKey, []byte("{}"), "", "", 0, artifact.Status, artifact.ContentHash,
+		row := sqlmock.NewRows([]string{"id", "artifact_kind", "scope_key", "scope_json", "schema_version", "generation", "generation_sequence", "status", "content_hash", "content_json", "validation_results_json", "compatibility_floor", "metadata_json", "created_by_type", "created_by_id", "provenance_json", "created_at", "updated_at"}).AddRow(artifact.ID, "", artifact.ScopeKey, []byte("{}"), "", "", 0, artifact.Status, artifact.ContentHash,
 			body, []byte("[]"), "", metadata, "", "", []byte("{}"), artifact.CreatedAt, artifact.UpdatedAt)
 		mock.ExpectQuery("SELECT artifact").WillReturnRows(row)
 		got, err := repository.ScanArtifact(db.QueryRow("SELECT artifact"), Decode)

@@ -26,11 +26,7 @@ func TestReboundOriginGuardPostgresProtectsServingAndRollback(t *testing.T) {
 VALUES ($1,$2,$3,'stable','serving',$4,$4,'revision','revision','{"service_name":"revision","deployment_name":"revision","namespace":"tenant-ns"}')`, release.ID, release.TenantID, release.AppID, now)
 	targetURL := func(name string) string { return "http://" + name + ".tenant-ns.svc.cluster.local:8080" }
 	makeChild := func(id, scope, origin string, enabled bool) model.PlatformArtifact {
-		return model.PlatformArtifact{ID: id, ScopeKey: scope, ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
-			Content: map[string]any{"routes": []platformconfig.CompiledRoute{{RouteIntent: platformconfig.RouteIntent{
-				AppID: release.AppID, TenantID: release.TenantID, Enabled: enabled, UpstreamURL: targetURL("canonical"),
-				Upstreams: []platformconfig.UpstreamIntent{{ReleaseID: release.ID, Role: model.AppReleaseRoleStable, Weight: 100, UpstreamURL: targetURL(origin)}},
-			}}}}}
+		return model.PlatformArtifact{ID: id, ScopeKey: scope, ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Content: map[string]any{"routes": []platformconfig.CompiledRoute{{RouteIntent: platformconfig.RouteIntent{AppID: release.AppID, TenantID: release.TenantID, Enabled: enabled, UpstreamURL: targetURL("canonical"), Upstreams: []platformconfig.UpstreamIntent{{ReleaseID: release.ID, Role: model.AppReleaseRoleStable, Weight: 100, UpstreamURL: targetURL(origin)}}}}}}}
 	}
 	persist := func(a model.PlatformArtifact) {
 		t.Helper()

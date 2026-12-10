@@ -29,9 +29,7 @@ func TestPostgresOperationLifecyclesFailClosedOnIncompleteRows(t *testing.T) {
 				expect.WithArgs(model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent)
 			}
 			streamErr := errors.New("interrupted result stream")
-			expect.WillReturnRows(sqlmock.NewRows([]string{"id", "app_id", "type", "status", "created_at", "started_at", "completed_at"}).
-				AddRow("first", "app", "deploy", "running", time.Now(), nil, nil).
-				AddRow("second", "app", "deploy", "running", time.Now(), nil, nil).RowError(1, streamErr)).RowsWillBeClosed()
+			expect.WillReturnRows(sqlmock.NewRows([]string{"id", "app_id", "type", "status", "created_at", "started_at", "completed_at"}).AddRow("first", "app", "deploy", "running", time.Now(), nil, nil).AddRow("second", "app", "deploy", "running", time.Now(), nil, nil).RowError(1, streamErr)).RowsWillBeClosed()
 			ops, err := s.listOperationLifecycles(activeOnly)
 			testkit.Requiref(t, !(!errors.Is(err, streamErr) || ops != nil), "partial inventory escaped on failure: %v %v", ops, err)
 			mustNoErr(t, mock.ExpectationsWereMet())

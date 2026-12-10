@@ -18,12 +18,7 @@ func TestEdgeActivationWritesStayInTheirRepository(t *testing.T) {
 		// This one-shot schema migration seeds activation and converts legacy rows.
 		"internal/schemamigrate/edge_instance_fencing.go": true,
 	}
-	adapters := map[string]string{
-		"edgeactivationpg.Advance(":                     "internal/store/edge_activation.go",
-		"edgeactivationpg.AdvanceRemediation(":          "internal/store/edge_remediation.go",
-		"edgeactivationpg.UpdateHeartbeat(":             "internal/store/edge_node_instances_pg.go",
-		"edgeactivationpg.ApplyNodeControlToInstances(": "internal/store/edge_nodes_pg.go",
-	}
+	adapters := map[string]string{"edgeactivationpg.Advance(": "internal/store/edge_activation.go", "edgeactivationpg.AdvanceRemediation(": "internal/store/edge_remediation.go", "edgeactivationpg.UpdateHeartbeat(": "internal/store/edge_node_instances_pg.go", "edgeactivationpg.ApplyNodeControlToInstances(": "internal/store/edge_nodes_pg.go"}
 	for _, tree := range []string{"internal", "cmd"} {
 		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {

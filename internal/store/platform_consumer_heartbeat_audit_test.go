@@ -33,12 +33,9 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditIsAtomicAndChained(t *te
 	events := testkit.Must(s.ListAuditEvents("", true, 100))(t)
 	chainID := platformConsumerHeartbeatAuditChainID(second)
 	chain := auditEventsForChain(events, chainID)
-	testkit.Requiref(t, !(len(chain) != 2 || chain[0].ChainSequence != 1 || chain[1].ChainSequence != 2 ||
-		chain[1].PreviousHash != chain[0].EventHash), "unexpected heartbeat audit chain: %+v", chain)
+	testkit.Requiref(t, !(len(chain) != 2 || chain[0].ChainSequence != 1 || chain[1].ChainSequence != 2 || chain[1].PreviousHash != chain[0].EventHash), "unexpected heartbeat audit chain: %+v", chain)
 	mustNoErr(t, platformsafety.VerifyTamperEvidentAuditChain(chain, chainID, keyring))
-	testkit.Requiref(t, !(chain[1].Metadata["heartbeat_sequence"] != "13" ||
-		chain[1].Metadata["evidence_hash"] != second.EvidenceHash ||
-		chain[1].ActorID != claims.CredentialID || chain[1].TargetID != second.ID), "heartbeat audit metadata is incomplete: %+v", chain[1])
+	testkit.Requiref(t, !(chain[1].Metadata["heartbeat_sequence"] != "13" || chain[1].Metadata["evidence_hash"] != second.EvidenceHash || chain[1].ActorID != claims.CredentialID || chain[1].TargetID != second.ID), "heartbeat audit metadata is incomplete: %+v", chain[1])
 }
 
 func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditRollsBackWhenSigningFails(t *testing.T) {
@@ -62,21 +59,7 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditRollsBackWhenSigningFail
 func TestPlatformConsumerHeartbeatAuditSupportsOverlappingKeyRotation(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 7, 11, 6, 30, 0, 0, time.UTC)
-	consumer := model.PlatformConsumerInstance{
-		ID:                    "artifactconsumer-key-rotation",
-		CredentialID:          "credential-key-rotation",
-		TokenID:               "token-key-rotation",
-		Component:             model.PlatformConsumerComponentEdgeWorker,
-		NodeID:                "edge-key-rotation",
-		ArtifactKind:          model.PlatformArtifactKindEdgeRankingPolicy,
-		ScopeKey:              "global",
-		ExpectedConsumerSetID: "expected-key-rotation",
-		Sequence:              1,
-		IssuedAt:              &now,
-		EvidenceHash:          "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		IdentityVerified:      true,
-		LastHeartbeatAt:       now,
-	}
+	consumer := model.PlatformConsumerInstance{ID: "artifactconsumer-key-rotation", CredentialID: "credential-key-rotation", TokenID: "token-key-rotation", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-key-rotation", ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global", ExpectedConsumerSetID: "expected-key-rotation", Sequence: 1, IssuedAt: &now, EvidenceHash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", IdentityVerified: true, LastHeartbeatAt: now}
 	previous := testPlatformConsumerHeartbeatAuditKeyring("audit-v1", "heartbeat-audit:key-v1", "", "")
 	first := testkit.Must(buildPlatformConsumerHeartbeatAuditEvent(consumer, 1, "", previous))(t)
 	rotated := testPlatformConsumerHeartbeatAuditKeyring("audit-v2", "heartbeat-audit:key-v2", "audit-v1", "heartbeat-audit:key-v1")
@@ -99,38 +82,12 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {
 	suffix := model.NewID("heartbeat-audit")
 	nodeID := "edge-" + suffix
 	activationInsertSigned(t, s, "release-"+suffix, model.PlatformArtifactKindEdgeRankingPolicy, map[string]any{"neutral": true}, nil)
-	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
-		ReleaseSetID: "release-" + suffix,
-		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
-		ScopeKey:     "global",
-		Generation:   "release-" + suffix,
-		PreparedAt:   now,
-		Topology:     platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: nodeID, EdgeGroupID: "edge-group-" + suffix, Country: "US"}}},
-	}))(t)
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "release-" + suffix, ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global", Generation: "release-" + suffix, PreparedAt: now, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: nodeID, EdgeGroupID: "edge-group-" + suffix, Country: "US"}}}}))(t)
 	testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)), "create postgres expected consumer set")
 	identityKeyring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "component-key-" + suffix, Keys: map[string]string{"component-key-" + suffix: "component-secret-" + suffix}}
-	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(identityKeyring, platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID:  "credential-" + suffix,
-		Component:     model.PlatformConsumerComponentEdgeWorker,
-		NodeID:        nodeID,
-		ScopeKey:      "global",
-		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
-	}, now.Add(-time.Second), 5*time.Minute))(t)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(identityKeyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential-" + suffix, Component: model.PlatformConsumerComponentEdgeWorker, NodeID: nodeID, ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy}}, now.Add(-time.Second), 5*time.Minute))(t)
 	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(identityKeyring, token, now))(t)
-	heartbeat := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
-		ArtifactKind:       set.ArtifactKind,
-		FencingToken:       1,
-		ProtocolVersion:    model.PlatformConsumerProtocolVersionV1,
-		SchemaVersion:      model.PlatformConsumerSchemaVersionV1,
-		Sequence:           1,
-		IssuedAt:           now,
-		Nonce:              "nonce-" + suffix,
-		GenerationSequence: 1,
-		ActualGeneration:   set.ExpectedGeneration,
-		LKGGeneration:      set.ExpectedGeneration,
-		ApplyStatus:        model.PlatformConsumerApplyStatusApplied,
-		ProbeStatus:        model.PlatformConsumerProbeStatusPassed,
-	}))(t)
+	heartbeat := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{ArtifactKind: set.ArtifactKind, FencingToken: 1, ProtocolVersion: model.PlatformConsumerProtocolVersionV1, SchemaVersion: model.PlatformConsumerSchemaVersionV1, Sequence: 1, IssuedAt: now, Nonce: "nonce-" + suffix, GenerationSequence: 1, ActualGeneration: set.ExpectedGeneration, LKGGeneration: set.ExpectedGeneration, ApplyStatus: model.PlatformConsumerApplyStatusApplied, ProbeStatus: model.PlatformConsumerProbeStatusPassed}))(t)
 	heartbeat.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat))(t)
 	auditKeyring := testPlatformConsumerHeartbeatAuditKeyring("audit-"+suffix, "heartbeat-audit:"+suffix, "", "")
 	consumer := testkit.Must(s.AcceptTrustedPlatformConsumerHeartbeatWithAudit(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, auditKeyring))(t)
@@ -139,14 +96,7 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {
 	failedHeartbeat.IssuedAt = now.Add(time.Second)
 	failedHeartbeat.Nonce = "nonce-failed-" + suffix
 	failedHeartbeat.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(failedHeartbeat))(t)
-	testkit.WantErr(t, testkit.Err(s.AcceptTrustedPlatformConsumerHeartbeatWithAudit(
-		claims,
-		set.ID,
-		failedHeartbeat,
-		now.Add(time.Second),
-		platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
-		bundleauth.Keyring{},
-	)), "postgres heartbeat must roll back when audit signing fails")
+	testkit.WantErr(t, testkit.Err(s.AcceptTrustedPlatformConsumerHeartbeatWithAudit(claims, set.ID, failedHeartbeat, now.Add(time.Second), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, bundleauth.Keyring{})), "postgres heartbeat must roll back when audit signing fails")
 	consumers := testkit.Must(s.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey))(t)
 	foundConsumer := false
 	for _, candidate := range consumers {

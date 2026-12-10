@@ -72,13 +72,7 @@ func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `UPDATE fugue_platform_lkg_snapshots SET updated_at=now() WHERE scope_key='other-scope'`)
 		return err
 	}), "unrelated LKG writer serialized behind publication")
-	for _, query := range []string{
-		`SELECT id FROM fugue_platform_lkg_snapshots WHERE scope_key='global' FOR SHARE`,
-		`UPDATE fugue_platform_lkg_snapshots SET updated_at=now() WHERE scope_key='global'`,
-		`DELETE FROM fugue_platform_lkg_snapshots WHERE scope_key='global'`,
-		`TRUNCATE fugue_platform_lkg_snapshots`,
-		`DROP INDEX idx_fugue_platform_lkg_kind_scope`,
-	} {
+	for _, query := range []string{`SELECT id FROM fugue_platform_lkg_snapshots WHERE scope_key='global' FOR SHARE`, `UPDATE fugue_platform_lkg_snapshots SET updated_at=now() WHERE scope_key='global'`, `DELETE FROM fugue_platform_lkg_snapshots WHERE scope_key='global'`, `TRUNCATE fugue_platform_lkg_snapshots`, `DROP INDEX idx_fugue_platform_lkg_kind_scope`} {
 		tx, err := s.db.BeginTx(ctx, nil)
 		mustNoErr(t, err)
 		if _, err = tx.ExecContext(ctx, `SET LOCAL lock_timeout='50ms'`); err == nil {

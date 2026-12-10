@@ -36,10 +36,7 @@ func TestAdmissionWriterContentionPreservesBudgetAndDoesNotAbortTransaction(t *t
 
 func TestAdmissionBarrierSeparatesActualAndSyntheticLockTimeouts(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
-	for _, pair := range []struct{ lock, want string }{
-		{`SELECT pg_advisory_xact_lock(hashtextextended('fugue.compiler-input-gc.v1',0))`, "admission_gc_shared"},
-		{`SELECT pg_advisory_xact_lock(315609238744290)`, "admission_writer_busy"},
-	} {
+	for _, pair := range []struct{ lock, want string }{{`SELECT pg_advisory_xact_lock(hashtextextended('fugue.compiler-input-gc.v1',0))`, "admission_gc_shared"}, {`SELECT pg_advisory_xact_lock(315609238744290)`, "admission_writer_busy"}} {
 		t.Run(pair.want, func(t *testing.T) {
 			holder, err := db.BeginTx(t.Context(), nil)
 			mustNoErr(t, err)

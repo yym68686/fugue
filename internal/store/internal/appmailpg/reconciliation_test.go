@@ -365,10 +365,7 @@ func newRepositoryFixture(t *testing.T, name string) Repository {
 	db, err := sql.Open("pgx", testpostgres.Database(t, name))
 	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	for _, statement := range []string{
-		"CREATE TABLE IF NOT EXISTS fugue_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
-		PlatformConfigTableSQL, BindingsTableSQL, ReconcileTableSQL, ReconcileIndexSQL, ReconcileEnqueueSQL, ReconcileTriggerSQL,
-	} {
+	for _, statement := range []string{"CREATE TABLE IF NOT EXISTS fugue_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())", PlatformConfigTableSQL, BindingsTableSQL, ReconcileTableSQL, ReconcileIndexSQL, ReconcileEnqueueSQL, ReconcileTriggerSQL} {
 		testkit.NoErr(t, testkit.Err(db.ExecContext(t.Context(), statement)))
 	}
 	return New(db, func(err error) error {

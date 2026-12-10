@@ -31,11 +31,7 @@ func consumerPreparationFixture(t *testing.T, mode string) (*Store, *archiveTest
 	for _, p := range pins {
 		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: p.Key, Digest: p.Digest, ExpectedToken: p.Token, Release: true, Apply: true})))
 	}
-	for _, q := range []string{
-		`INSERT INTO fugue_platform_input_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,ordinal,chunk_hash,data FROM fugue_platform_input_hot_chunks`,
-		`DELETE FROM fugue_platform_input_hot_chunks`,
-		`UPDATE fugue_platform_input_manifests SET storage_location='legacy'`,
-	} {
+	for _, q := range []string{`INSERT INTO fugue_platform_input_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,ordinal,chunk_hash,data FROM fugue_platform_input_hot_chunks`, `DELETE FROM fugue_platform_input_hot_chunks`, `UPDATE fugue_platform_input_manifests SET storage_location='legacy'`} {
 		testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 	}
 	objects := &archiveTestObjects{}

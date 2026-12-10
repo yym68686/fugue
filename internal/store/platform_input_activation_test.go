@@ -74,9 +74,7 @@ func activationInsertSigned(t *testing.T, s *Store, id, kind string, content map
 
 func activationExpectedSet() model.PlatformExpectedConsumerSet {
 	now := time.Now().UTC()
-	return model.PlatformExpectedConsumerSet{ID: "activation-expected", ReleaseSetID: "activation-root", ArtifactReleaseID: "activation-release", ArtifactKind: model.PlatformArtifactKindReleaseSet,
-		ScopeKey: "global", ExpectedGeneration: "activation-root", TopologyRevision: "neutral", Revision: 1,
-		HeartbeatDeadline: now.Add(time.Minute), ConvergenceDeadline: now.Add(time.Minute), CreatedAt: now, UpdatedAt: now}
+	return model.PlatformExpectedConsumerSet{ID: "activation-expected", ReleaseSetID: "activation-root", ArtifactReleaseID: "activation-release", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "global", ExpectedGeneration: "activation-root", TopologyRevision: "neutral", Revision: 1, HeartbeatDeadline: now.Add(time.Minute), ConvergenceDeadline: now.Add(time.Minute), CreatedAt: now, UpdatedAt: now}
 }
 
 func TestActivationPostgresZeroTempRejectsMissingOrChangedGuard(t *testing.T) {
@@ -100,9 +98,7 @@ func TestActivationPostgresZeroTempRejectsMissingOrChangedGuard(t *testing.T) {
 
 func installActivationRoot(ctx context.Context, tx *sql.Tx) error {
 	now := time.Now().UTC()
-	_, err := pgInsertPlatformArtifactRelease(ctx, tx, model.PlatformArtifactRelease{ID: "activation-release", ArtifactID: "activation-root",
-		ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "global", Generation: "activation-root", ReleaseChannel: "shadow", Status: "active",
-		ReleasedAt: now, CreatedAt: now, UpdatedAt: now})
+	_, err := pgInsertPlatformArtifactRelease(ctx, tx, model.PlatformArtifactRelease{ID: "activation-release", ArtifactID: "activation-root", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "global", Generation: "activation-root", ReleaseChannel: "shadow", Status: "active", ReleasedAt: now, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		return err
 	}
@@ -291,8 +287,7 @@ func TestActivationPostgresMixedBatchHasOneByteBudget(t *testing.T) {
 	// rather than receiving a second metadata allowance.
 	var artifactBytes int
 	for i := 0; i < 4; i++ {
-		activationInsertSigned(t, s, fmt.Sprintf("budget-artifact-%d", i), model.PlatformArtifactKindEdgeRouteBundle,
-			map[string]any{"neutral": strings.Repeat("x", (8<<20)-8192)}, nil)
+		activationInsertSigned(t, s, fmt.Sprintf("budget-artifact-%d", i), model.PlatformArtifactKindEdgeRouteBundle, map[string]any{"neutral": strings.Repeat("x", (8<<20)-8192)}, nil)
 		var size int
 		mustNoErr(t, s.db.QueryRow(`SELECT octet_length(content_json::text)+octet_length(scope_json::text)+octet_length(validation_results_json::text)+octet_length(metadata_json::text)+octet_length(provenance_json::text) FROM fugue_platform_artifacts WHERE id=$1`, fmt.Sprintf("budget-artifact-%d", i)).Scan(&size))
 		artifactBytes += size

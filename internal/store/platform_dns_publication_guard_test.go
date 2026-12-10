@@ -20,10 +20,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 	ref := func(a model.PlatformArtifact, r model.PlatformArtifactRelease) *model.PlatformPublicationPrecondition {
 		return &model.PlatformPublicationPrecondition{ArtifactID: a.ID, ContentHash: a.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 	}
-	base := model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", DNSPublicationPrecondition: &model.PlatformDNSPublicationPrecondition{
-		Lanes: map[string]*model.PlatformPublicationPrecondition{"shadow": ref(old, shadow), "gray": ref(old, gray), "full": ref(old, full)},
-		LKGID: lkg.ID, LKGPublication: *ref(old, full), VerificationEvidenceHash: lkg.VerificationEvidenceHash,
-	}}
+	base := model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", DNSPublicationPrecondition: &model.PlatformDNSPublicationPrecondition{Lanes: map[string]*model.PlatformPublicationPrecondition{"shadow": ref(old, shadow), "gray": ref(old, gray), "full": ref(old, full)}, LKGID: lkg.ID, LKGPublication: *ref(old, full), VerificationEvidenceHash: lkg.VerificationEvidenceHash}}
 	save := func(a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
 		a, err := s.CreatePlatformArtifact(a)

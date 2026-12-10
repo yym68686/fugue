@@ -49,12 +49,7 @@ func TestPlatformReleaseBackupContractAndCorruption(t *testing.T) {
 	wire = append(wire, '\n')
 	got, err := DecodePlatformReleaseBackup(bytes.NewReader(wire), c)
 	testkit.Require(t, !(err != nil || !bytes.Equal(got.Rows[0], row)), "exact raw columns lost", err)
-	for _, bad := range [][]byte{
-		wire[:len(wire)-1], wire[:len(wire)/2], append(append([]byte{}, wire...), '\n'),
-		bytes.Replace(wire, []byte(`"rows_sha256":`), []byte(`"unknown":0,"rows_sha256":`), 1),
-		bytes.Replace(wire, []byte(`"schema":`), []byte(`"schema":"duplicate","schema":`), 1),
-		bytes.Replace(wire, []byte(`9007199254740993`), []byte(`9007199254740994`), 1),
-	} {
+	for _, bad := range [][]byte{wire[:len(wire)-1], wire[:len(wire)/2], append(append([]byte{}, wire...), '\n'), bytes.Replace(wire, []byte(`"rows_sha256":`), []byte(`"unknown":0,"rows_sha256":`), 1), bytes.Replace(wire, []byte(`"schema":`), []byte(`"schema":"duplicate","schema":`), 1), bytes.Replace(wire, []byte(`9007199254740993`), []byte(`9007199254740994`), 1)} {
 		testkit.WantErr(t, testkit.Err(DecodePlatformReleaseBackup(bytes.NewReader(bad), c)), "corrupt or truncated backup accepted")
 	}
 	badSelection := c

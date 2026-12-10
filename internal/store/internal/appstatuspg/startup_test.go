@@ -16,10 +16,7 @@ func TestRepairFailedImportsUsesTheStartupTransaction(t *testing.T) {
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
-	for _, statement := range []string{
-		`CREATE TEMP TABLE fugue_apps (id text, status_json jsonb, updated_at timestamptz) ON COMMIT DROP`,
-		`CREATE TEMP TABLE fugue_operations (id text, app_id text, error_message text, type text, status text, updated_at timestamptz, created_at timestamptz) ON COMMIT DROP`,
-	} {
+	for _, statement := range []string{`CREATE TEMP TABLE fugue_apps (id text, status_json jsonb, updated_at timestamptz) ON COMMIT DROP`, `CREATE TEMP TABLE fugue_operations (id text, app_id text, error_message text, type text, status text, updated_at timestamptz, created_at timestamptz) ON COMMIT DROP`} {
 		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, statement)))
 	}
 	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_apps VALUES

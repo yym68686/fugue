@@ -48,12 +48,7 @@ func TestCompilerContractPostgresLedgerCannotBeDisarmedOrTruncated(t *testing.T)
 	s, _, _ := inputActivationFixturePhase(t, 0, false)
 	installCompilerContractTest(t, s)
 	enforceCompilerContractTest(t, s)
-	for _, q := range []string{
-		`UPDATE fugue_platform_compiler_contract SET phase='observe',epoch=epoch+1,plan_sha256='',enforced_at=NULL`,
-		`DELETE FROM fugue_platform_compiler_contract`,
-		`TRUNCATE fugue_platform_compiler_contract`,
-		`UPDATE fugue_platform_compiler_contract SET compiler_version='platform-config-compiler/v39',epoch=epoch+1`,
-	} {
+	for _, q := range []string{`UPDATE fugue_platform_compiler_contract SET phase='observe',epoch=epoch+1,plan_sha256='',enforced_at=NULL`, `DELETE FROM fugue_platform_compiler_contract`, `TRUNCATE fugue_platform_compiler_contract`, `UPDATE fugue_platform_compiler_contract SET compiler_version='platform-config-compiler/v39',epoch=epoch+1`} {
 		testkit.WantErr(t, testkit.Err(s.db.Exec(q)), "ledger was disarmed", q)
 	}
 }
@@ -63,10 +58,7 @@ func TestCompilerContractPostgresOldWriterIsFenced(t *testing.T) {
 	installCompilerContractTest(t, s)
 	activationInsertSigned(t, s, "legacy", model.PlatformArtifactKindEdgeRouteBundle, map[string]any{"neutral": true}, map[string]string{"compiler_version": "platform-config-compiler/v36"})
 	enforceCompilerContractTest(t, s)
-	for _, q := range []string{
-		`UPDATE fugue_platform_artifacts SET metadata_json=jsonb_build_object('compiler_version','platform-config-compiler/v37') WHERE id='activation-root'`,
-		`INSERT INTO fugue_platform_artifact_releases(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,released_at,created_at,updated_at) VALUES('old-release','legacy','edge_route_bundle','global','legacy','full','active',now(),now(),now())`,
-	} {
+	for _, q := range []string{`UPDATE fugue_platform_artifacts SET metadata_json=jsonb_build_object('compiler_version','platform-config-compiler/v37') WHERE id='activation-root'`, `INSERT INTO fugue_platform_artifact_releases(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,released_at,created_at,updated_at) VALUES('old-release','legacy','edge_route_bundle','global','legacy','full','active',now(),now(),now())`} {
 		testkit.WantErr(t, testkit.Err(s.db.Exec(q)), "old direct writer escaped database fence")
 	}
 	// A non-compiler artifact remains compatible with the independent ledger.

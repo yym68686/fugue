@@ -17,9 +17,7 @@ import (
 func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {
 	req, policies, releases, _, _ := celldns.CompletePublication(t, true, true)
 	previous := req.PreviousTrafficPublication
-	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-source-policy", PublicationRole: platformconfig.PublicationRoleCellDNS,
-		AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource,
-		IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *previous.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
+	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-source-policy", PublicationRole: platformconfig.PublicationRoleCellDNS, AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource, IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *previous.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
 	makeArtifact := func(policy platformproducer.Policy) model.PlatformArtifact {
 		raw, err := json.Marshal(policy)
 		var content map[string]any
@@ -28,10 +26,7 @@ func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {
 		return celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: scope}, Generation: policy.Generation, Content: content}, "typed-producer-source", 1)
 	}
 	node, err := compilerInputArtifactHotNode(makeArtifact(p))
-	want := map[inputarchive.HotReference]bool{
-		{Kind: "artifact", ID: previous.ProducerPolicy.ArtifactID, ExpectedHash: previous.ProducerPolicy.ContentHash}: true,
-		{Kind: "release", ID: previous.ProducerPolicy.ReleaseID}:                                                      true,
-	}
+	want := map[inputarchive.HotReference]bool{{Kind: "artifact", ID: previous.ProducerPolicy.ArtifactID, ExpectedHash: previous.ProducerPolicy.ContentHash}: true, {Kind: "release", ID: previous.ProducerPolicy.ReleaseID}: true}
 	testkit.Require(t, !(err != nil || len(node.References) != len(want)), "DNS producer omitted its typed source or invented empty static refs", node, err)
 	for _, ref := range node.References {
 		testkit.Require(t, want[ref], "DNS producer changed exact nested source identity", ref)
@@ -107,9 +102,7 @@ func TestCompilerInputHotTaskReferencesInspectNestedActivitiesAndRefuseInvalidRe
 
 func TestCompilerInputHotDependenciesBindCompositionAndRejectConflictingLineage(t *testing.T) {
 	input := "sha256:" + strings.Repeat("a", 64)
-	artifact := model.PlatformArtifact{ID: "parent-neutral", ArtifactKind: model.PlatformArtifactKindReleaseSet,
-		ContentHash: "sha256:" + strings.Repeat("b", 64), Metadata: map[string]string{"input_snapshot_digest": input},
-		Content: map[string]any{"artifact_ids": []string{"child-a", "child-b"}, "lineage": platformconfig.Lineage{InputSnapshotDigest: input}}}
+	artifact := model.PlatformArtifact{ID: "parent-neutral", ArtifactKind: model.PlatformArtifactKindReleaseSet, ContentHash: "sha256:" + strings.Repeat("b", 64), Metadata: map[string]string{"input_snapshot_digest": input}, Content: map[string]any{"artifact_ids": []string{"child-a", "child-b"}, "lineage": platformconfig.Lineage{InputSnapshotDigest: input}}}
 	node, err := compilerInputArtifactHotNode(artifact)
 	testkit.Require(t, !(err != nil || len(node.References) != 3), "release composition/input edges missing", node, err)
 	artifact.Content["lineage"] = platformconfig.Lineage{InputSnapshotDigest: "sha256:" + strings.Repeat("c", 64)}
@@ -125,9 +118,7 @@ func TestCompilerInputHotDependenciesBindCompositionAndRejectConflictingLineage(
 
 func compilerInputHotLineageFixture(t *testing.T, compact bool) platformconfig.CompileResult {
 	t.Helper()
-	req := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent-neutral"},
-		Policy:          platformconfig.PolicySnapshot{Generation: "policy-neutral"},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"audit": "retained-original"}}}
+	req := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent-neutral"}, Policy: platformconfig.PolicySnapshot{Generation: "policy-neutral"}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"audit": "retained-original"}}}
 	if compact {
 		req.Policy.RuntimeInputMode = platformconfig.RuntimeInputConfigurationV1
 	}
@@ -135,8 +126,7 @@ func compilerInputHotLineageFixture(t *testing.T, compact bool) platformconfig.C
 	for _, artifact := range []*model.PlatformArtifact{&compiled.IntentArtifact, &compiled.PolicyArtifact, &compiled.RouteArtifact, &compiled.DNSArtifact, &compiled.TLSArtifact} {
 		*artifact = testkit.Must(normalizePlatformArtifactForStore(*artifact))(t)
 	}
-	compiled.ReleaseArtifact = testkit.Must(normalizePlatformArtifactForStore(platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet,
-		[]string{compiled.RouteArtifact.ID, compiled.DNSArtifact.ID, compiled.TLSArtifact.ID}, compiled.RouteArtifact.CreatedAt)))(t)
+	compiled.ReleaseArtifact = testkit.Must(normalizePlatformArtifactForStore(platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{compiled.RouteArtifact.ID, compiled.DNSArtifact.ID, compiled.TLSArtifact.ID}, compiled.RouteArtifact.CreatedAt)))(t)
 	return compiled
 }
 

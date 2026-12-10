@@ -37,9 +37,7 @@ func testCompilerPhysicalEvidence(t *testing.T, dsn string) {
 	if dsn != "" {
 		defer state.db.Close()
 	}
-	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", DNSSelections: []platformconfig.DNSSelectionObservation{{
-		NodeID: "dns-a", Hostname: "app.example.test", PhysicalEvidence: json.RawMessage(`{"snapshot":{"z":1,"a":{"z":2,"a":3}},"result":{"z":4,"a":5}}`),
-	}}}
+	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", PhysicalEvidence: json.RawMessage(`{"snapshot":{"z":1,"a":{"z":2,"a":3}},"result":{"z":4,"a":5}}`)}}}
 	digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(t)
 	mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 	stored := testkit.Must(state.GetPlatformArtifactContent(digest))(t)

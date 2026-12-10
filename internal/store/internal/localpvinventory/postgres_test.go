@@ -22,34 +22,9 @@ func testRepository(t *testing.T) Repository {
 func TestLocalPVInventoryUpsertReplacesNodeSnapshot(t *testing.T) {
 	t.Parallel()
 	repo := testRepository(t)
-	first, err := repo.Upsert(model.LocalPVInventory{
-		NodeID:             "machine-1",
-		ClusterNodeName:    "worker-1",
-		VGName:             "fugue-vg",
-		ImagePath:          "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		ImageSizeBytes:     10,
-		LVCount:            1,
-		ActiveLVCount:      1,
-		BoundPVCount:       1,
-		SafeToDecommission: false,
-		UnsafeReasons:      []string{"active_lvs_present"},
-		ObservedAt:         time.Now().UTC().Add(-time.Minute),
-	})
+	first, err := repo.Upsert(model.LocalPVInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", VGName: "fugue-vg", ImagePath: "/var/lib/fugue/lvm-localpv/fugue-vg.img", ImageSizeBytes: 10, LVCount: 1, ActiveLVCount: 1, BoundPVCount: 1, SafeToDecommission: false, UnsafeReasons: []string{"active_lvs_present"}, ObservedAt: time.Now().UTC().Add(-time.Minute)})
 	testkit.NoErrf(t, err, "upsert first inventory: %v", err)
-	second, err := repo.Upsert(model.LocalPVInventory{
-		NodeID:             "machine-1",
-		ClusterNodeName:    "worker-1",
-		VGName:             "fugue-vg",
-		ImagePath:          "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		ImageSizeBytes:     10,
-		LoopDevice:         "/dev/loop9",
-		LoopBackingFile:    "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		LVCount:            0,
-		ActiveLVCount:      0,
-		BoundPVCount:       0,
-		SafeToDecommission: true,
-		ObservedAt:         time.Now().UTC(),
-	})
+	second, err := repo.Upsert(model.LocalPVInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", VGName: "fugue-vg", ImagePath: "/var/lib/fugue/lvm-localpv/fugue-vg.img", ImageSizeBytes: 10, LoopDevice: "/dev/loop9", LoopBackingFile: "/var/lib/fugue/lvm-localpv/fugue-vg.img", LVCount: 0, ActiveLVCount: 0, BoundPVCount: 0, SafeToDecommission: true, ObservedAt: time.Now().UTC()})
 	testkit.NoErrf(t, err, "upsert second inventory: %v", err)
 	testkit.Requiref(t, !(first.ID != second.ID || !first.CreatedAt.Equal(second.CreatedAt)), "expected inventory row replacement, got first=%s second=%s", first.ID, second.ID)
 	inventories, err := repo.List(model.LocalPVInventoryFilter{ClusterNodeName: " worker-1 "})

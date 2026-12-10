@@ -218,9 +218,7 @@ func TestLocalInputPinPostgresReadbackDoesNotHoldWriterAndRechecksEpoch(t *testi
 			}
 			testkit.NoErr(t, testkit.Err(barrier.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, compilerInputArchiveReadLeaseLockID)))
 			out := <-done
-			if out.e == nil || !out.r.Applied || out.r.Verified || out.r.State != "pending" {
-				t.Fatal("changed epoch/cancelled read promoted a pin", out.r, out.e)
-			}
+			testkit.Require(t, !(out.e == nil || !out.r.Applied || out.r.Verified || out.r.State != "pending"), "changed epoch/cancelled read promoted a pin", out.r, out.e)
 			var state string
 			if err = db.QueryRow(`SELECT state FROM fugue_platform_input_local_pins WHERE pin_key='reactivation/neutral'`).Scan(&state); err != nil || state != "pending" {
 				t.Fatal("failed verification lost protective pin", state, err)

@@ -49,16 +49,7 @@ func managedPostgresPlacementMutationFor(
 	expected, desired model.AppPostgresSpec,
 	runtimeID, nodeName string,
 ) ManagedPostgresPlacementMutation {
-	return ManagedPostgresPlacementMutation{
-		Witness: ManagedPostgresPlacementWitness{
-			AppID: f.app.ID, TenantID: f.tenant.ID, ProjectID: f.project.ID,
-			ServiceID: f.service.ID, ServiceName: expected.ServiceName,
-			RuntimeID: runtimeID, NodeName: nodeName,
-			PrimaryPod: expected.ServiceName + "-2", PodIP: "10.0.0.22",
-		},
-		Expected: ManagedPostgresPlacementStateFromSpec(expected),
-		Desired:  ManagedPostgresPlacementStateFromSpec(desired),
-	}
+	return ManagedPostgresPlacementMutation{Witness: ManagedPostgresPlacementWitness{AppID: f.app.ID, TenantID: f.tenant.ID, ProjectID: f.project.ID, ServiceID: f.service.ID, ServiceName: expected.ServiceName, RuntimeID: runtimeID, NodeName: nodeName, PrimaryPod: expected.ServiceName + "-2", PodIP: "10.0.0.22"}, Expected: ManagedPostgresPlacementStateFromSpec(expected), Desired: ManagedPostgresPlacementStateFromSpec(desired)}
 }
 
 func TestSyncObservedManagedPostgresPlacementCorrectsBoundSameRuntimeNode(t *testing.T) {
@@ -69,9 +60,7 @@ func TestSyncObservedManagedPostgresPlacementCorrectsBoundSameRuntimeNode(t *tes
 	desired.PrimaryNodeName = "node-source-current"
 	mutation := managedPostgresPlacementMutationFor(f, current, desired, current.RuntimeID, desired.PrimaryNodeName)
 	updated := testkit.Must(f.store.SyncObservedManagedPostgresPlacement(mutation))(t)
-	if updated.Spec.Postgres != nil {
-		t.Fatalf("bound placement leaked postgres into app spec: %+v", updated.Spec.Postgres)
-	}
+	testkit.Requiref(t, updated.Spec.Postgres == nil, "bound placement leaked postgres into app spec: %+v", updated.Spec.Postgres)
 	stored := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	if got := stored.Spec.Postgres.PrimaryNodeName; got != desired.PrimaryNodeName {
 		t.Fatalf("bound primary node = %q, want %q", got, desired.PrimaryNodeName)

@@ -58,12 +58,7 @@ func TestHistoryPhasePostgresExistingEnforcementSurvivesNewPoolAndCannotDowngrad
 	// A historical persisted state, not a new production enabling workflow.
 	s, _, pins := inputActivationFixture(t, 1)
 	mustNoErr(t, schemamigrate.MigrateCompilerInputArchive(t.Context(), s.databaseURL))
-	for _, q := range []string{
-		`UPDATE fugue_platform_input_history_admission SET phase='capability',plan_sha256='',enforced_at=NULL`,
-		`UPDATE fugue_platform_input_history_admission SET plan_sha256='` + strings.Repeat("b", 64) + `'`,
-		`DELETE FROM fugue_platform_input_history_admission`,
-		`TRUNCATE fugue_platform_input_history_admission`,
-	} {
+	for _, q := range []string{`UPDATE fugue_platform_input_history_admission SET phase='capability',plan_sha256='',enforced_at=NULL`, `UPDATE fugue_platform_input_history_admission SET plan_sha256='` + strings.Repeat("b", 64) + `'`, `DELETE FROM fugue_platform_input_history_admission`, `TRUNCATE fugue_platform_input_history_admission`} {
 		testkit.WantErr(t, testkit.Err(s.db.Exec(q)), "existing enforcement was downgraded or erased", q)
 	}
 	db := testkit.Must(openPostgresDatabase(s.databaseURL))(t)

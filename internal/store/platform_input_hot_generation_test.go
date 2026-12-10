@@ -19,9 +19,7 @@ func TestHotInventoryPostgresProducerGenerationMatchesLedger(t *testing.T) {
 	db, address, _ := hotInventoryTestDatabase(t)
 	installHotIndexTest(t, db, address)
 	req, policies, _, _, _ := celldns.CompletePublication(t, true, true)
-	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-source-generation", PublicationRole: platformconfig.PublicationRoleCellDNS,
-		AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource,
-		IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *req.PreviousTrafficPublication.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
+	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-source-generation", PublicationRole: platformconfig.PublicationRoleCellDNS, AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource, IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *req.PreviousTrafficPublication.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
 	raw, err := json.Marshal(p)
 	var content map[string]any
 	testkit.Require(t, !(err != nil || json.Unmarshal(raw, &content) != nil), err)

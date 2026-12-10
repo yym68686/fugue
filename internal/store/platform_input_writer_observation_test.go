@@ -57,8 +57,7 @@ func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {
 					manifest.WillReturnRows(sqlmock.NewRows([]string{"format", "size", "chunk_size", "count", "created", "location"}).AddRow(inputFormatV1, len(raw), inputChunkBytes, 1, time.Now(), "legacy"))
 					mock.ExpectQuery(regexp.QuoteMeta(`SELECT to_regclass('fugue_platform_input_archives') IS NOT NULL`)).WillReturnRows(sqlmock.NewRows([]string{"installed"}).AddRow(false))
 					hash := sha256.Sum256(raw)
-					mock.ExpectQuery("SELECT ordinal,chunk_hash,octet_length").WithArgs(digest).
-						WillReturnRows(sqlmock.NewRows([]string{"ordinal", "hash", "size", "actual"}).AddRow(0, "sha256:"+hex.EncodeToString(hash[:]), len(raw), hash[:]))
+					mock.ExpectQuery("SELECT ordinal,chunk_hash,octet_length").WithArgs(digest).WillReturnRows(sqlmock.NewRows([]string{"ordinal", "hash", "size", "actual"}).AddRow(0, "sha256:"+hex.EncodeToString(hash[:]), len(raw), hash[:]))
 					commit := mock.ExpectCommit()
 					if scenario == "commit" {
 						commit.WillReturnError(errors.New("synthetic commit failure"))
@@ -98,8 +97,7 @@ func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {
 					wantSource = "non_deadline_failure"
 				}
 				testkit.Require(t, failure.DeadlineSource == wantSource, "driver errors must not be attributed to our deferred cancel", failure)
-				testkit.Require(t, !((failure.WriterBudgetAfterBeginMS >= 0) != (scenario != "begin") ||
-					(failure.WriterBudgetAfterBarrierMS >= 0) != (scenario == "persist" || scenario == "commit")), "an unreached checkpoint was reported as observed", failure)
+				testkit.Require(t, !((failure.WriterBudgetAfterBeginMS >= 0) != (scenario != "begin") || (failure.WriterBudgetAfterBarrierMS >= 0) != (scenario == "persist" || scenario == "commit")), "an unreached checkpoint was reported as observed", failure)
 			}
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
@@ -216,7 +214,5 @@ func TestCompilerInputOuterWriterPanicIsNotASuccessfulReturn(t *testing.T) {
 		_ = (&Store{}).pgEnsureChunkedInput(t.Context(), platformconfig.RuntimeSnapshot{}, "sha256:"+strings.Repeat("a", 64))
 	}()
 	after := compilerInputWriterStats.snapshot()
-	testkit.Requiref(t, !(after["attempts"].(uint64) != before["attempts"].(uint64)+1 ||
-		after["in_flight"] != before["in_flight"] || after["successful_returns"] != before["successful_returns"] ||
-		after["other_failures"].(uint64) != before["other_failures"].(uint64)+1), "before=%v after=%v", before, after)
+	testkit.Requiref(t, !(after["attempts"].(uint64) != before["attempts"].(uint64)+1 || after["in_flight"] != before["in_flight"] || after["successful_returns"] != before["successful_returns"] || after["other_failures"].(uint64) != before["other_failures"].(uint64)+1), "before=%v after=%v", before, after)
 }

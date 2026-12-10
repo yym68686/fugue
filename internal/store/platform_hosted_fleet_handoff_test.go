@@ -15,16 +15,10 @@ import (
 func TestHostedCapacityHandoffChecksSignedDNSChild(t *testing.T) {
 	const kind = model.PlatformArtifactKindDNSAnswerBundle
 	held := []platformproducer.OfflineEdge{{EdgeID: "held-edge", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "quota_exhausted"}}
-	parent := model.PlatformArtifact{ID: "parent", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "global", Content: map[string]any{
-		"artifact_ids":   []any{"route", "dns", "tls"},
-		"artifact_kinds": []any{model.PlatformArtifactKindEdgeRouteBundle, kind, model.PlatformArtifactKindCaddyRouteConfig},
-	}}
+	parent := model.PlatformArtifact{ID: "parent", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "global", Content: map[string]any{"artifact_ids": []any{"route", "dns", "tls"}, "artifact_kinds": []any{model.PlatformArtifactKindEdgeRouteBundle, kind, model.PlatformArtifactKindCaddyRouteConfig}}}
 	for _, scenario := range []string{"valid", "held in probe", "held by address", "unsigned child", "foreign child"} {
 		t.Run(scenario, func(t *testing.T) {
-			p := platformconfig.DNSReadinessPlan{
-				Probes:  []platformconfig.DNSReadinessProbe{{EdgeID: "retained-edge", Address: "9.9.9.9:443"}},
-				Records: []platformconfig.DNSReadinessRecord{{Targets: []platformconfig.DNSReadinessTarget{{EdgeID: "retained-edge", Address: "9.9.9.9"}}}},
-			}
+			p := platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{{EdgeID: "retained-edge", Address: "9.9.9.9:443"}}, Records: []platformconfig.DNSReadinessRecord{{Targets: []platformconfig.DNSReadinessTarget{{EdgeID: "retained-edge", Address: "9.9.9.9"}}}}}
 			if scenario == "held in probe" {
 				p.Probes[0].EdgeID = held[0].EdgeID
 			}
@@ -56,11 +50,7 @@ func TestHostedCapacityHandoffChecksSignedDNSChild(t *testing.T) {
 func TestHostedCustodyHandoffRequiresExactActivationBinding(t *testing.T) {
 	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 	artifact := model.PlatformArtifact{ID: "next", ContentHash: digest("a")}
-	pre := model.PlatformProducerReconfiguration{
-		PreviousPolicy:           model.PlatformPublicationPrecondition{ArtifactID: "previous", ContentHash: digest("b"), ReleaseID: "previous-release", FencingToken: 7},
-		ServingFull:              model.PlatformPublicationPrecondition{ArtifactID: "parent", ContentHash: digest("c"), ReleaseID: "full-release", FencingToken: 29},
-		VerificationEvidenceHash: digest("d"),
-	}
+	pre := model.PlatformProducerReconfiguration{PreviousPolicy: model.PlatformPublicationPrecondition{ArtifactID: "previous", ContentHash: digest("b"), ReleaseID: "previous-release", FencingToken: 7}, ServingFull: model.PlatformPublicationPrecondition{ArtifactID: "parent", ContentHash: digest("c"), ReleaseID: "full-release", FencingToken: 29}, VerificationEvidenceHash: digest("d")}
 	for _, operation := range []string{"edge_offline", "dynamic_quality", "physical_dns"} {
 		t.Run(operation, func(t *testing.T) {
 			activation := pre

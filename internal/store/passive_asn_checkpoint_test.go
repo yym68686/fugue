@@ -85,15 +85,7 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 	api, transfer := newStoreTestDatabase(t, fixture), newStoreTestDatabase(t, fixture)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	sample := model.EdgeNetworkSample{
-		ID: "first", EdgeID: "edge-a", EdgeGroupID: "group-a",
-		ObservedAt: now, Source: model.EdgeNetworkPassiveFrontSource,
-		ClientNetwork: &model.EdgeClientNetworkSample{
-			ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:198.51.100.0/24",
-			StartedAt: now, ObservedAt: now,
-			Backend: &model.EdgeClientNetworkBackend{Namespace: "front", PodName: "pod-a", PodUID: "pod-uid", PodVersion: "1", ServiceName: "service-a", ServiceUID: "service-uid", ServiceVersion: "1", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)},
-		},
-	}
+	sample := model.EdgeNetworkSample{ID: "first", EdgeID: "edge-a", EdgeGroupID: "group-a", ObservedAt: now, Source: model.EdgeNetworkPassiveFrontSource, ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:198.51.100.0/24", StartedAt: now, ObservedAt: now, Backend: &model.EdgeClientNetworkBackend{Namespace: "front", PodName: "pod-a", PodUID: "pod-uid", PodVersion: "1", ServiceName: "service-a", ServiceUID: "service-uid", ServiceVersion: "1", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)}}}
 	batch := []model.EdgeNetworkSample{sample}
 	testkit.Require(t, api.RecordEdgeNetworkSamples(ctx, batch, time.Time{}) != nil, "heartbeat collection bypassed the Passive ASN fence")
 	for range 2 {
@@ -116,12 +108,7 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 	if written, err := api.RecordEdgeAPIPassiveFrontSamples(ctx, batch); err != nil || written {
 		t.Fatalf("old collector wrote after handoff: committed=%t err=%v", written, err)
 	}
-	heartbeat := model.EdgeNetworkSample{
-		ID: "heartbeat", EdgeID: "edge-a", EdgeGroupID: "group-a", Hostname: "app.example.test",
-		PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64),
-		BundleVersion: "bundle-a", ObservedAt: now, Source: "service_endpoint_tcp_info_v1",
-		ServiceTarget: "app.tenant.svc.cluster.local:3000",
-	}
+	heartbeat := model.EdgeNetworkSample{ID: "heartbeat", EdgeID: "edge-a", EdgeGroupID: "group-a", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", ObservedAt: now, Source: "service_endpoint_tcp_info_v1", ServiceTarget: "app.tenant.svc.cluster.local:3000"}
 	if written, err := api.RecordEdgeAPIPassiveFrontSamples(ctx, []model.EdgeNetworkSample{heartbeat}); err == nil || written {
 		t.Fatal("Passive ASN collection accepted heartbeat evidence")
 	}

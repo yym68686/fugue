@@ -85,8 +85,7 @@ func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 	afterService := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	testkit.Requiref(t, !(!reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterService.Spec, baselineService.Spec)), "rejected mutation changed desired state: app_before=%+v app_after=%+v service_before=%+v service_after=%+v", baselineApp.Spec, afterApp.Spec, baselineService.Spec, afterService.Spec)
 	operations := testkit.Must(f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID))(t)
-	testkit.Requiref(t, !(len(operations) != 1 || operations[0].Type != model.OperationTypeDatabaseResize ||
-		!isActiveOperationStatus(operations[0].Status)), "rejected mutations changed active operation set: %+v", operations)
+	testkit.Requiref(t, !(len(operations) != 1 || operations[0].Type != model.OperationTypeDatabaseResize || !isActiveOperationStatus(operations[0].Status)), "rejected mutations changed active operation set: %+v", operations)
 }
 
 func TestManagedPostgresResizeAndDatabaseRestoreAreMutuallyExclusive(t *testing.T) {
@@ -158,11 +157,7 @@ func TestManagedPostgresResizeDependencyCreationRacesAdmitExactlyOneSide(t *test
 				upload, err := f.store.CreateSourceUpload(f.tenant.ID, "race.sql", "application/sql", []byte("select 1;"))
 				mustNoErr(t, err)
 				return func() error {
-						_, err := f.store.CreateAppDatabaseImportJob(model.AppDatabaseImportJob{
-							TenantID: f.tenant.ID, AppID: f.app.ID, SourceUploadID: upload.ID,
-							SourceUploadFilename: upload.Filename, SourceUploadSHA256: upload.SHA256,
-							Format: model.AppDatabaseImportFormatSQL, Status: model.OperationStatusPending,
-						})
+						_, err := f.store.CreateAppDatabaseImportJob(model.AppDatabaseImportJob{TenantID: f.tenant.ID, AppID: f.app.ID, SourceUploadID: upload.ID, SourceUploadFilename: upload.Filename, SourceUploadSHA256: upload.SHA256, Format: model.AppDatabaseImportFormatSQL, Status: model.OperationStatusPending})
 						return err
 					}, func() bool {
 						jobs, err := f.store.ListAppDatabaseImportJobs(f.app.ID)

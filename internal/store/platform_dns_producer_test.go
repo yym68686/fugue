@@ -44,8 +44,7 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 				seedDNSRouteRelease(t, s, releases[i])
 			}
 			seedCellDNSRoutePublications(t, s, &req)
-			p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-owner", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource, PublicationRole: platformconfig.PublicationRoleCellDNS, AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", IntervalSeconds: 30, RefreshSeconds: 120,
-				DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *req.PreviousTrafficPublication.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
+			p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-owner", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource, PublicationRole: platformconfig.PublicationRoleCellDNS, AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *req.PreviousTrafficPublication.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
 			if scenario == "paused" {
 				p.Mode = "paused"
 			}

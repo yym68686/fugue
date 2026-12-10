@@ -106,9 +106,7 @@ func TestEnsurePlatformArtifactJSONSerializesConcurrentWriters(t *testing.T) {
 	createdCount := 0
 	artifactID := ""
 	for result := range results {
-		if result.err != nil {
-			t.Fatalf("concurrent ensure failed: %v", result.err)
-		}
+		testkit.Requiref(t, result.err == nil, "concurrent ensure failed: %v", result.err)
 		if result.created {
 			createdCount++
 		}
@@ -133,9 +131,7 @@ func TestEnsurePlatformArtifactPostgresUsesExactIdentity(t *testing.T) {
 	normalized.GenerationSequence = 7
 	normalized.Status = model.PlatformArtifactStatusValidated
 	normalized = testkit.Must(platformsafety.SignPlatformArtifact(normalized, s.platformArtifactSigningKeyring()))(t)
-	mock.ExpectQuery(`(?s)FROM fugue_platform_artifacts\s+WHERE artifact_kind = \$1 AND scope_key = \$2 AND generation = \$3`).
-		WithArgs(normalized.ArtifactKind, normalized.ScopeKey, normalized.Generation).
-		WillReturnRows(platformArtifactEnsureRows(t, normalized))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_artifacts\s+WHERE artifact_kind = \$1 AND scope_key = \$2 AND generation = \$3`).WithArgs(normalized.ArtifactKind, normalized.ScopeKey, normalized.Generation).WillReturnRows(platformArtifactEnsureRows(t, normalized))
 	ensured, created := testkit.Must2(s.EnsurePlatformArtifact(input))(t)
 	testkit.Requiref(t, !(created || ensured.ID != normalized.ID || ensured.GenerationSequence != 7 || ensured.Status != model.PlatformArtifactStatusValidated), "unexpected Postgres ensure result: created=%t artifact=%+v", created, ensured)
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -152,25 +148,14 @@ func TestEnsurePlatformArtifactPostgresRecoversEquivalentConcurrentInsert(t *tes
 	existing.GenerationSequence = 1
 	existing = testkit.Must(platformsafety.SignPlatformArtifact(existing, s.platformArtifactSigningKeyring()))(t)
 	exactIdentityQuery := `(?s)FROM fugue_platform_artifacts\s+WHERE artifact_kind = \$1 AND scope_key = \$2 AND generation = \$3`
-	mock.ExpectQuery(exactIdentityQuery).
-		WithArgs(existing.ArtifactKind, existing.ScopeKey, existing.Generation).
-		WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(exactIdentityQuery).WithArgs(existing.ArtifactKind, existing.ScopeKey, existing.Generation).WillReturnError(sql.ErrNoRows)
 	mock.ExpectBegin()
-	mock.ExpectExec(`(?s)INSERT INTO fugue_platform_artifact_generation_sequences`).
-		WithArgs(existing.ArtifactKind, existing.ScopeKey, sqlmock.AnyArg()).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)UPDATE fugue_platform_artifact_generation_sequences.*RETURNING last_sequence`).
-		WithArgs(existing.ArtifactKind, existing.ScopeKey, sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"last_sequence"}).AddRow(int64(1)))
-	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_artifact_contents.*RETURNING content_hash`).
-		WithArgs(existing.ContentHash, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
-		WillReturnRows(platformArtifactEnsureContentRows(t, existing))
-	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_artifacts.*RETURNING id`).
-		WillReturnError(&pgconn.PgError{Code: "23505", Message: "concurrent generation"})
+	mock.ExpectExec(`(?s)INSERT INTO fugue_platform_artifact_generation_sequences`).WithArgs(existing.ArtifactKind, existing.ScopeKey, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`(?s)UPDATE fugue_platform_artifact_generation_sequences.*RETURNING last_sequence`).WithArgs(existing.ArtifactKind, existing.ScopeKey, sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"last_sequence"}).AddRow(int64(1)))
+	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_artifact_contents.*RETURNING content_hash`).WithArgs(existing.ContentHash, sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(platformArtifactEnsureContentRows(t, existing))
+	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_artifacts.*RETURNING id`).WillReturnError(&pgconn.PgError{Code: "23505", Message: "concurrent generation"})
 	mock.ExpectRollback()
-	mock.ExpectQuery(exactIdentityQuery).
-		WithArgs(existing.ArtifactKind, existing.ScopeKey, existing.Generation).
-		WillReturnRows(platformArtifactEnsureRows(t, existing))
+	mock.ExpectQuery(exactIdentityQuery).WithArgs(existing.ArtifactKind, existing.ScopeKey, existing.Generation).WillReturnRows(platformArtifactEnsureRows(t, existing))
 	ensured, created := testkit.Must2(s.EnsurePlatformArtifact(input))(t)
 	testkit.Requiref(t, !(created || ensured.ID != existing.ID || ensured.GenerationSequence != existing.GenerationSequence), "concurrent Postgres ensure did not return winner: created=%t artifact=%+v", created, ensured)
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -185,17 +170,7 @@ func newPlatformArtifactEnsureTestStore(t *testing.T) *Store {
 }
 
 func platformArtifactEnsureFixture(generation string, weight int) model.PlatformArtifact {
-	return model.PlatformArtifact{
-		ArtifactKind:       model.PlatformArtifactKindEdgeRouteBundle,
-		Scope:              model.PlatformArtifactScope{ScopeType: "edge", EdgeGroupID: "edge-group-a", EdgeID: "edge-a"},
-		SchemaVersion:      model.PlatformArtifactSchemaVersionV1,
-		Generation:         generation,
-		Content:            map[string]any{"routes": []any{map[string]any{"weight": weight}}},
-		CompatibilityFloor: model.BundleSchemaVersionV1,
-		Metadata:           map[string]string{"source": "rollback-artifact-controller"},
-		CreatedByType:      "controller",
-		CreatedByID:        "rollback-artifact-controller",
-	}
+	return model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Scope: model.PlatformArtifactScope{ScopeType: "edge", EdgeGroupID: "edge-group-a", EdgeID: "edge-a"}, SchemaVersion: model.PlatformArtifactSchemaVersionV1, Generation: generation, Content: map[string]any{"routes": []any{map[string]any{"weight": weight}}}, CompatibilityFloor: model.BundleSchemaVersionV1, Metadata: map[string]string{"source": "rollback-artifact-controller"}, CreatedByType: "controller", CreatedByID: "rollback-artifact-controller"}
 }
 
 func platformArtifactEnsureRows(t *testing.T, artifact model.PlatformArtifact) *sqlmock.Rows {
@@ -204,11 +179,7 @@ func platformArtifactEnsureRows(t *testing.T, artifact model.PlatformArtifact) *
 		raw := testkit.Must(json.Marshal(value))(t)
 		return raw
 	}
-	return sqlmock.NewRows([]string{
-		"id", "artifact_kind", "scope_key", "scope_json", "schema_version", "generation", "generation_sequence", "status", "content_hash",
-		"content_json", "validation_results_json", "compatibility_floor", "metadata_json",
-		"created_by_type", "created_by_id", "provenance_json", "created_at", "updated_at",
-	}).AddRow(
+	return sqlmock.NewRows([]string{"id", "artifact_kind", "scope_key", "scope_json", "schema_version", "generation", "generation_sequence", "status", "content_hash", "content_json", "validation_results_json", "compatibility_floor", "metadata_json", "created_by_type", "created_by_id", "provenance_json", "created_at", "updated_at"}).AddRow(
 		artifact.ID, artifact.ArtifactKind, artifact.ScopeKey, marshal(artifact.Scope), artifact.SchemaVersion, artifact.Generation, artifact.GenerationSequence, artifact.Status, artifact.ContentHash,
 		marshal(artifact.Content), marshal(artifact.ValidationResults), artifact.CompatibilityFloor, marshal(artifact.Metadata),
 		artifact.CreatedByType, artifact.CreatedByID, marshal(artifact.Provenance), artifact.CreatedAt, artifact.UpdatedAt,
@@ -218,6 +189,5 @@ func platformArtifactEnsureRows(t *testing.T, artifact model.PlatformArtifact) *
 func platformArtifactEnsureContentRows(t *testing.T, artifact model.PlatformArtifact) *sqlmock.Rows {
 	t.Helper()
 	raw := testkit.Must(json.Marshal(artifact.Content))(t)
-	return sqlmock.NewRows([]string{"content_hash", "content_json", "size_bytes", "created_at", "updated_at"}).
-		AddRow(artifact.ContentHash, raw, int64(len(raw)), artifact.CreatedAt, artifact.UpdatedAt)
+	return sqlmock.NewRows([]string{"content_hash", "content_json", "size_bytes", "created_at", "updated_at"}).AddRow(artifact.ContentHash, raw, int64(len(raw)), artifact.CreatedAt, artifact.UpdatedAt)
 }

@@ -48,11 +48,7 @@ func TestTaskCreatePostgresRequiresSignedClosureButQueuesColdInputs(t *testing.T
 					insertTaskConfigurationLKG(t, s, "activation-root")
 					taskType, payload = model.NodeUpdateTaskTypeRefreshDesiredState, map[string]string{}
 				}
-				query := map[string]string{
-					"pin":      `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`,
-					"artifact": `UPDATE fugue_platform_artifacts SET content_json='{}' WHERE id='activation-root'`,
-					"legacy":   `UPDATE fugue_platform_input_manifests SET storage_location='legacy'`,
-				}[failure]
+				query := map[string]string{"pin": `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`, "artifact": `UPDATE fugue_platform_artifacts SET content_json='{}' WHERE id='activation-root'`, "legacy": `UPDATE fugue_platform_input_manifests SET storage_location='legacy'`}[failure]
 				if query != "" {
 					testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 				}
@@ -266,8 +262,7 @@ func TestTaskCreatePostgresOrdinaryRoleAndTenantAuthority(t *testing.T) {
 			}
 		}
 	})
-	testkit.NoErr(t, testkit.Err(s.db.Exec("GRANT USAGE ON SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role+
-		"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec("GRANT USAGE ON SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role+"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role)))
 	u, err := url.Parse(s.databaseURL)
 	mustNoErr(t, err)
 	u.User = url.UserPassword("create_role_"+schema, password)

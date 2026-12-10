@@ -15,17 +15,8 @@ import (
 
 func TestImageCacheSnapshotAndPlanSQLStayWithTheirRepository(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
-	owners := map[string]bool{
-		"internal/store/internal/imagecache/postgres.go":       true,
-		"internal/store/postgres.go":                           true,
-		"internal/schemamigrate/image_orphans.go":              true,
-		"internal/schemamigrate/image_cache_manifest_graph.go": true,
-	}
-	writers := map[string]string{
-		"UpsertImageCacheInventory":        "internal/api/image_cache_localpv_admin.go",
-		"UpsertImageCachePrunePlan":        "internal/api/image_cache_localpv_admin.go",
-		"UpsertImageCachePrunePlanSummary": "internal/controller/image_cache_orphan_cleanup.go",
-	}
+	owners := map[string]bool{"internal/store/internal/imagecache/postgres.go": true, "internal/store/postgres.go": true, "internal/schemamigrate/image_orphans.go": true, "internal/schemamigrate/image_cache_manifest_graph.go": true}
+	writers := map[string]string{"UpsertImageCacheInventory": "internal/api/image_cache_localpv_admin.go", "UpsertImageCachePrunePlan": "internal/api/image_cache_localpv_admin.go", "UpsertImageCachePrunePlanSummary": "internal/controller/image_cache_orphan_cleanup.go"}
 	for _, tree := range []string{"internal", "cmd"} {
 		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -49,8 +40,7 @@ func TestImageCacheSnapshotAndPlanSQLStayWithTheirRepository(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			testkit.Checkf(t, !(bytes.Contains(data, []byte(`"fugue/internal/store/internal/imagecache"`)) &&
-				relative != "internal/store/image_cache.go"), "%s: only the Store image-cache adapter may open the private repository", relative)
+			testkit.Checkf(t, !(bytes.Contains(data, []byte(`"fugue/internal/store/internal/imagecache"`)) && relative != "internal/store/image_cache.go"), "%s: only the Store image-cache adapter may open the private repository", relative)
 			if relative != "internal/store/image_cache.go" && bytes.Contains(data, []byte("UpsertImageCache")) {
 				fset := token.NewFileSet()
 				source, err := parser.ParseFile(fset, path, data, parser.SkipObjectResolution)

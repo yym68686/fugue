@@ -17,10 +17,7 @@ func pgPlacementBoundServiceRow(
 	now time.Time,
 	tenantID, projectID, appID, serviceID, runtimeID, nodeName string,
 ) []driver.Value {
-	return pgPlacementBoundServiceRowForSpec(now, tenantID, projectID, appID, serviceID, model.AppPostgresSpec{
-		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
-		RuntimeID: runtimeID, PrimaryNodeName: nodeName, StorageSize: "1Gi", Instances: 1,
-	})
+	return pgPlacementBoundServiceRowForSpec(now, tenantID, projectID, appID, serviceID, model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: runtimeID, PrimaryNodeName: nodeName, StorageSize: "1Gi", Instances: 1})
 }
 
 func pgPlacementBoundServiceRowForSpec(
@@ -29,11 +26,7 @@ func pgPlacementBoundServiceRowForSpec(
 	postgres model.AppPostgresSpec,
 ) []driver.Value {
 	spec, _ := json.Marshal(model.BackingServiceSpec{Postgres: model.CloneAppPostgresSpec(&postgres)})
-	return []driver.Value{
-		"binding_" + serviceID, tenantID, appID, serviceID, "postgres", []byte(`{}`), now, now,
-		serviceID, tenantID, projectID, nil, "demo-postgres", "", model.BackingServiceTypePostgres,
-		model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, spec, nil, nil, now, now,
-	}
+	return []driver.Value{"binding_" + serviceID, tenantID, appID, serviceID, "postgres", []byte(`{}`), now, now, serviceID, tenantID, projectID, nil, "demo-postgres", "", model.BackingServiceTypePostgres, model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, spec, nil, nil, now, now}
 }
 
 func pgPlacementBackingServiceRowsForSpec(
@@ -42,10 +35,7 @@ func pgPlacementBackingServiceRowsForSpec(
 	postgres model.AppPostgresSpec,
 ) *sqlmock.Rows {
 	spec, _ := json.Marshal(model.BackingServiceSpec{Postgres: model.CloneAppPostgresSpec(&postgres)})
-	return sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}).AddRow(
-		serviceID, tenantID, projectID, nil, "demo-postgres", "", model.BackingServiceTypePostgres,
-		model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, spec, nil, nil, now, now,
-	)
+	return sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}).AddRow(serviceID, tenantID, projectID, nil, "demo-postgres", "", model.BackingServiceTypePostgres, model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, spec, nil, nil, now, now)
 }
 
 func expectPGPlacementLockedServiceAndBindingForSpec(
@@ -54,17 +44,9 @@ func expectPGPlacementLockedServiceAndBindingForSpec(
 	tenantID, projectID, appID, serviceID string,
 	postgres model.AppPostgresSpec,
 ) {
-	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE id = \$1.*FOR UPDATE`).
-		WithArgs(serviceID).
-		WillReturnRows(pgPlacementBackingServiceRowsForSpec(now, tenantID, projectID, serviceID, postgres))
-	mock.ExpectQuery(`(?s)FROM fugue_service_bindings.*WHERE app_id = \$1.*service_id = \$2.*FOR UPDATE`).
-		WithArgs(appID, serviceID).
-		WillReturnRows(pgLifecycleBindingRows().AddRow(
-			"binding_"+serviceID, tenantID, appID, serviceID, "postgres", []byte(`{}`), now, now,
-		))
-	mock.ExpectQuery(`(?s)SELECT COUNT\(1\).*FROM fugue_service_bindings.*WHERE service_id = \$1`).
-		WithArgs(serviceID).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
+	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE id = \$1.*FOR UPDATE`).WithArgs(serviceID).WillReturnRows(pgPlacementBackingServiceRowsForSpec(now, tenantID, projectID, serviceID, postgres))
+	mock.ExpectQuery(`(?s)FROM fugue_service_bindings.*WHERE app_id = \$1.*service_id = \$2.*FOR UPDATE`).WithArgs(appID, serviceID).WillReturnRows(pgLifecycleBindingRows().AddRow("binding_"+serviceID, tenantID, appID, serviceID, "postgres", []byte(`{}`), now, now))
+	mock.ExpectQuery(`(?s)SELECT COUNT\(1\).*FROM fugue_service_bindings.*WHERE service_id = \$1`).WithArgs(serviceID).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 }
 
 func pgPlacementMutation(
@@ -72,17 +54,11 @@ func pgPlacementMutation(
 	expected, desired model.AppPostgresSpec,
 	runtimeID, nodeName string,
 ) ManagedPostgresPlacementMutation {
-	return ManagedPostgresPlacementMutation{
-		Witness:  ManagedPostgresPlacementWitness{AppID: appID, TenantID: tenantID, ProjectID: projectID, ServiceID: serviceID, ServiceName: "demo-postgres", RuntimeID: runtimeID, NodeName: nodeName, PrimaryPod: "demo-postgres-2", PodIP: "10.42.0.22"},
-		Expected: ManagedPostgresPlacementStateFromSpec(expected),
-		Desired:  ManagedPostgresPlacementStateFromSpec(desired),
-	}
+	return ManagedPostgresPlacementMutation{Witness: ManagedPostgresPlacementWitness{AppID: appID, TenantID: tenantID, ProjectID: projectID, ServiceID: serviceID, ServiceName: "demo-postgres", RuntimeID: runtimeID, NodeName: nodeName, PrimaryPod: "demo-postgres-2", PodIP: "10.42.0.22"}, Expected: ManagedPostgresPlacementStateFromSpec(expected), Desired: ManagedPostgresPlacementStateFromSpec(desired)}
 }
 
 func expectPGPlacementActiveCount(mock sqlmock.Sqlmock, appID, serviceID string, count int) {
-	mock.ExpectQuery(`(?s)SELECT COUNT\(1\).*FROM fugue_operations.*WHERE \(app_id = \$1 OR \(\$2 <> '' AND service_id = \$2\)\).*status IN \(\$3, \$4, \$5\)`).
-		WithArgs(appID, serviceID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(count))
+	mock.ExpectQuery(`(?s)SELECT COUNT\(1\).*FROM fugue_operations.*WHERE \(app_id = \$1 OR \(\$2 <> '' AND service_id = \$2\)\).*status IN \(\$3, \$4, \$5\)`).WithArgs(appID, serviceID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(count))
 }
 
 func expectPGPlacementLockedServiceAndBinding(
@@ -90,10 +66,7 @@ func expectPGPlacementLockedServiceAndBinding(
 	now time.Time,
 	tenantID, projectID, appID, serviceID, runtimeID, nodeName string,
 ) {
-	expectPGPlacementLockedServiceAndBindingForSpec(mock, now, tenantID, projectID, appID, serviceID, model.AppPostgresSpec{
-		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
-		RuntimeID: runtimeID, PrimaryNodeName: nodeName, StorageSize: "1Gi", Instances: 1,
-	})
+	expectPGPlacementLockedServiceAndBindingForSpec(mock, now, tenantID, projectID, appID, serviceID, model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: runtimeID, PrimaryNodeName: nodeName, StorageSize: "1Gi", Instances: 1})
 }
 
 func expectPGPlacementRuntimeForUpdate(
@@ -101,11 +74,8 @@ func expectPGPlacementRuntimeForUpdate(
 	now time.Time,
 	tenantID, runtimeID, status string,
 ) {
-	mock.ExpectQuery(`(?s)FROM fugue_runtimes.*WHERE id = \$1.*FOR UPDATE`).
-		WithArgs(runtimeID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "name", "machine_name", "type", "access_mode", "public_offer_json", "pool_mode", "connection_mode", "status", "endpoint", "labels_json", "node_key_id", "cluster_node_name", "fingerprint_prefix", "fingerprint_hash", "agent_key_prefix", "agent_key_hash", "last_seen_at", "last_heartbeat_at", "created_at", "updated_at",
-		}).AddRow(
+	mock.ExpectQuery(`(?s)FROM fugue_runtimes.*WHERE id = \$1.*FOR UPDATE`).WithArgs(runtimeID).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "name", "machine_name", "type", "access_mode", "public_offer_json", "pool_mode", "connection_mode", "status", "endpoint", "labels_json", "node_key_id", "cluster_node_name", "fingerprint_prefix", "fingerprint_hash", "agent_key_prefix", "agent_key_hash", "last_seen_at", "last_heartbeat_at", "created_at", "updated_at"}).AddRow(
 			runtimeID, tenantID, "source-runtime", nil, model.RuntimeTypeManagedOwned, nil, []byte(`{}`), nil, nil,
 			status, nil, []byte(`{}`), nil, nil, nil, nil, nil, nil, nil, nil, now, now,
 		))
@@ -127,9 +97,7 @@ func TestPGSyncObservedManagedPostgresPlacementPersistsBoundNodeInOneTransaction
 	desired := *model.CloneAppPostgresSpec(&current)
 	desired.PrimaryNodeName = "node_us_current"
 	mock.ExpectBegin()
-	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1,
-		pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName),
-	)
+	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1, pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName))
 	expectPGPlacementActiveCount(mock, appID, serviceID, 0)
 	expectPGPlacementLockedServiceAndBinding(mock, now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName)
 	mock.ExpectExec(`(?s)UPDATE fugue_backing_services.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
@@ -154,11 +122,7 @@ func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically
 		serviceID = "service_failover_placement"
 	)
 	now := time.Date(2026, time.July, 30, 10, 30, 0, 0, time.UTC)
-	current := model.AppPostgresSpec{
-		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
-		RuntimeID: "runtime_us", FailoverTargetRuntimeID: "runtime_de", PrimaryNodeName: "node_us",
-		StorageSize: "1Gi", Instances: 2, SynchronousReplicas: 1,
-	}
+	current := model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_us", FailoverTargetRuntimeID: "runtime_de", PrimaryNodeName: "node_us", StorageSize: "1Gi", Instances: 2, SynchronousReplicas: 1}
 	desired := *model.CloneAppPostgresSpec(&current)
 	desired.RuntimeID = "runtime_de"
 	desired.FailoverTargetRuntimeID = ""
@@ -167,9 +131,7 @@ func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically
 	desired.SynchronousReplicas = 0
 	desired.PrimaryPlacementPendingRebalance = false
 	mock.ExpectBegin()
-	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1,
-		pgPlacementBoundServiceRowForSpec(now, tenantID, projectID, appID, serviceID, current),
-	)
+	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1, pgPlacementBoundServiceRowForSpec(now, tenantID, projectID, appID, serviceID, current))
 	expectPGPlacementActiveCount(mock, appID, serviceID, 0)
 	expectPGPlacementLockedServiceAndBindingForSpec(mock, now, tenantID, projectID, appID, serviceID, current)
 	expectPGPlacementRuntimeForUpdate(mock, now, tenantID, current.RuntimeID, model.RuntimeStatusOffline)
@@ -179,8 +141,7 @@ func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically
 	expectPGLifecycleAppHydration(mock, appID, pgPlacementBoundServiceRowForSpec(now, tenantID, projectID, appID, serviceID, desired))
 	updated := testkit.Must(s.SyncObservedManagedPostgresPlacement(pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName)))(t)
 	postgres := OwnedManagedPostgresSpec(updated)
-	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.FailoverTargetRuntimeID != "" ||
-		postgres.PrimaryNodeName != desired.PrimaryNodeName), "offline failover was not persisted atomically: %+v", postgres)
+	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.FailoverTargetRuntimeID != "" || postgres.PrimaryNodeName != desired.PrimaryNodeName), "offline failover was not persisted atomically: %+v", postgres)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -205,29 +166,16 @@ func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomica
 	desired.Instances = 2
 	desired.SynchronousReplicas = 1
 	mock.ExpectBegin()
-	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).
-		WithArgs(operationID).
-		WillReturnRows(pgLifecycleOperationRows().AddRow(
-			operationID, tenantID, model.OperationTypeDatabaseSwitchover, model.OperationStatusRunning,
-			model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID,
-			current.RuntimeID, desired.RuntimeID, nil, nil, nil, "switching", "", "", "",
-			now, now, now, nil,
-		))
-	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1,
-		pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName),
-	)
+	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(operationID).WillReturnRows(pgLifecycleOperationRows().AddRow(operationID, tenantID, model.OperationTypeDatabaseSwitchover, model.OperationStatusRunning, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID, current.RuntimeID, desired.RuntimeID, nil, nil, nil, "switching", "", "", "", now, now, now, nil))
+	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1, pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName))
 	expectPGPlacementActiveCount(mock, appID, serviceID, 1)
 	expectPGPlacementLockedServiceAndBinding(mock, now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName)
 	mock.ExpectExec(`(?s)UPDATE fugue_backing_services.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`(?s)UPDATE fugue_operations.*status`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	completed := testkit.Must(s.CompleteManagedPostgresSwitchoverWithPlacement(
-		operationID, "/tmp/switchover.yaml", "switchover complete",
-		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
-	))(t)
-	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil ||
-		completed.TargetRuntimeID != desired.RuntimeID), "PostgreSQL-backed switchover did not complete: %+v", completed)
+	completed := testkit.Must(s.CompleteManagedPostgresSwitchoverWithPlacement(operationID, "/tmp/switchover.yaml", "switchover complete", pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName)))(t)
+	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil || completed.TargetRuntimeID != desired.RuntimeID), "PostgreSQL-backed switchover did not complete: %+v", completed)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -253,23 +201,11 @@ func TestPGCompleteManagedPostgresSwitchoverRejectsCompetingActiveOperationBefor
 	desired.Instances = 2
 	desired.SynchronousReplicas = 1
 	mock.ExpectBegin()
-	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).
-		WithArgs(operationID).
-		WillReturnRows(pgLifecycleOperationRows().AddRow(
-			operationID, tenantID, model.OperationTypeDatabaseSwitchover, model.OperationStatusRunning,
-			model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID,
-			current.RuntimeID, desired.RuntimeID, nil, nil, nil, "switching", "", "", "",
-			now, now, now, nil,
-		))
-	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1,
-		pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName),
-	)
+	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(operationID).WillReturnRows(pgLifecycleOperationRows().AddRow(operationID, tenantID, model.OperationTypeDatabaseSwitchover, model.OperationStatusRunning, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID, current.RuntimeID, desired.RuntimeID, nil, nil, nil, "switching", "", "", "", now, now, now, nil))
+	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1, pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName))
 	expectPGPlacementActiveCount(mock, appID, serviceID, 2)
 	mock.ExpectRollback()
-	_, err = s.CompleteManagedPostgresSwitchoverWithPlacement(
-		operationID, "/tmp/switchover.yaml", "switchover complete",
-		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
-	)
+	_, err = s.CompleteManagedPostgresSwitchoverWithPlacement(operationID, "/tmp/switchover.yaml", "switchover complete", pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName))
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "competing operation completion error = %v, want conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

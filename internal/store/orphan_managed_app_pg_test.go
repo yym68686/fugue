@@ -18,29 +18,16 @@ func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	createdAt := time.Date(2026, time.July, 15, 1, 2, 3, 0, time.UTC)
 	snapshot := model.App{
-		ID:          "app_orphan",
-		TenantID:    "tenant_orphan",
-		ProjectID:   "project_orphan",
-		Name:        "orphan",
-		Description: "retained data",
-		Spec:        model.AppSpec{Image: "ghcr.io/example/orphan:latest", Replicas: 0, RuntimeID: model.DefaultManagedRuntimeID},
-		BackingServices: []model.BackingService{{
-			ID:          "service_orphan",
-			TenantID:    "tenant_orphan",
-			ProjectID:   "project_orphan",
-			OwnerAppID:  "app_orphan",
-			Name:        "orphan-postgres",
-			Description: "Managed postgres for orphan",
-			Type:        model.BackingServiceTypePostgres,
-			Provisioner: model.BackingServiceProvisionerManaged,
-			Status:      model.BackingServiceStatusActive,
-			Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "orphan", User: "orphan", Password: "preserved-secret", ServiceName: "orphan-postgres", RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi", Instances: 1}},
-			CreatedAt:   createdAt,
-			UpdatedAt:   createdAt,
-		}},
-		Bindings:  []model.ServiceBinding{{ID: "binding_orphan", TenantID: "tenant_orphan", AppID: "app_orphan", ServiceID: "service_orphan", Alias: "postgres", CreatedAt: createdAt, UpdatedAt: createdAt}},
-		CreatedAt: createdAt,
-		UpdatedAt: createdAt,
+		ID:              "app_orphan",
+		TenantID:        "tenant_orphan",
+		ProjectID:       "project_orphan",
+		Name:            "orphan",
+		Description:     "retained data",
+		Spec:            model.AppSpec{Image: "ghcr.io/example/orphan:latest", Replicas: 0, RuntimeID: model.DefaultManagedRuntimeID},
+		BackingServices: []model.BackingService{{ID: "service_orphan", TenantID: "tenant_orphan", ProjectID: "project_orphan", OwnerAppID: "app_orphan", Name: "orphan-postgres", Description: "Managed postgres for orphan", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Status: model.BackingServiceStatusActive, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "orphan", User: "orphan", Password: "preserved-secret", ServiceName: "orphan-postgres", RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi", Instances: 1}}, CreatedAt: createdAt, UpdatedAt: createdAt}},
+		Bindings:        []model.ServiceBinding{{ID: "binding_orphan", TenantID: "tenant_orphan", AppID: "app_orphan", ServiceID: "service_orphan", Alias: "postgres", CreatedAt: createdAt, UpdatedAt: createdAt}},
+		CreatedAt:       createdAt,
+		UpdatedAt:       createdAt,
 	}
 	prepared := testkit.Must(prepareOrphanManagedAppAdoption(snapshot, createdAt.Add(time.Minute)))(t)
 	sourceJSON := testkit.Must(marshalAppSourceState(prepared.App))(t)
@@ -50,9 +37,7 @@ func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 	serviceSpecJSON := testkit.Must(marshalJSON(prepared.Services[0].Spec))(t)
 	bindingEnvJSON := testkit.Must(marshalNullableJSON(prepared.Bindings[0].Env))(t)
 	mock.ExpectBegin()
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT EXISTS (SELECT 1 FROM fugue_tenants WHERE id = $1)`)).
-		WithArgs(prepared.App.TenantID).
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT EXISTS (SELECT 1 FROM fugue_tenants WHERE id = $1)`)).WithArgs(prepared.App.TenantID).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT EXISTS (
 	SELECT 1
@@ -75,8 +60,7 @@ FROM fugue_runtimes
 WHERE id = $1
 `)).
 		WithArgs(model.DefaultManagedRuntimeID).
-		WillReturnRows(sqlmock.NewRows([]string{"type", "access_mode", "tenant_id"}).
-			AddRow(model.RuntimeTypeManagedShared, model.RuntimeAccessModePlatformShared, nil))
+		WillReturnRows(sqlmock.NewRows([]string{"type", "access_mode", "tenant_id"}).AddRow(model.RuntimeTypeManagedShared, model.RuntimeAccessModePlatformShared, nil))
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT COUNT(1)
 FROM fugue_operations
@@ -91,19 +75,7 @@ WHERE app_id = $1
 WHERE id = $1
  FOR UPDATE`)).
 		WithArgs(prepared.App.ID).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
-			prepared.App.ID,
-			prepared.App.TenantID,
-			prepared.App.ProjectID,
-			prepared.App.Name,
-			prepared.App.Description,
-			sourceJSON,
-			routeJSON,
-			specJSON,
-			statusJSON,
-			prepared.App.CreatedAt,
-			prepared.App.UpdatedAt,
-		))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(prepared.App.ID, prepared.App.TenantID, prepared.App.ProjectID, prepared.App.Name, prepared.App.Description, sourceJSON, routeJSON, specJSON, statusJSON, prepared.App.CreatedAt, prepared.App.UpdatedAt))
 	mock.ExpectQuery(regexp.QuoteMeta(`
 	SELECT b.id, b.tenant_id, b.app_id, b.service_id, b.alias, b.env_json, b.created_at, b.updated_at,
 	       s.id, s.tenant_id, s.project_id, s.owner_app_id, s.name, s.description, s.type, s.provisioner, s.status, s.spec_json, s.current_runtime_started_at, s.current_runtime_ready_at, s.created_at, s.updated_at
@@ -113,10 +85,7 @@ WHERE b.app_id = $1
 ORDER BY b.created_at ASC, s.created_at ASC
 `)).
 		WithArgs(prepared.App.ID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"binding_id", "binding_tenant_id", "binding_app_id", "binding_service_id", "binding_alias", "binding_env_json", "binding_created_at", "binding_updated_at",
-			"service_id", "service_tenant_id", "service_project_id", "service_owner_app_id", "service_name", "service_description", "service_type", "service_provisioner", "service_status", "service_spec_json", "service_current_runtime_started_at", "service_current_runtime_ready_at", "service_created_at", "service_updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"binding_id", "binding_tenant_id", "binding_app_id", "binding_service_id", "binding_alias", "binding_env_json", "binding_created_at", "binding_updated_at", "service_id", "service_tenant_id", "service_project_id", "service_owner_app_id", "service_name", "service_description", "service_type", "service_provisioner", "service_status", "service_spec_json", "service_current_runtime_started_at", "service_current_runtime_ready_at", "service_created_at", "service_updated_at"}).AddRow(
 			prepared.Bindings[0].ID,
 			prepared.Bindings[0].TenantID,
 			prepared.Bindings[0].AppID,

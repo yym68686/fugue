@@ -65,7 +65,5 @@ func TestManagedPostgresAutomaticResizeSharesDurablePrimaryBlock(t *testing.T) {
 	}
 	wg.Wait()
 	ops, err = peer.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
-	if err != nil || len(ops) != 1 || admissions.Load() != 1 || probes.Load() != 4 {
-		t.Fatalf("recovery must recheck and queue once: ops=%d admissions=%d probes=%d err=%v", len(ops), admissions.Load(), probes.Load(), err)
-	}
+	testkit.Requiref(t, !(err != nil || len(ops) != 1 || admissions.Load() != 1 || probes.Load() != 4), "recovery must recheck and queue once: ops=%d admissions=%d probes=%d err=%v", len(ops), admissions.Load(), probes.Load(), err)
 }

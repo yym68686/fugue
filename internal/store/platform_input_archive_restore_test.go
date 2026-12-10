@@ -110,11 +110,7 @@ func TestCompilerInputArchiveHotRestoreInterruptedPageResumes(t *testing.T) {
 }
 
 func TestCompilerInputArchiveHotRestoreRejectsChangedSourceAndActiveOwner(t *testing.T) {
-	for _, mutation := range []string{
-		`UPDATE fugue_platform_input_archive_control SET epoch=epoch+1 WHERE singleton`,
-		`UPDATE fugue_platform_input_archive_leases SET expires_at=now()+interval '1 minute' WHERE content_hash=$1`,
-		`UPDATE fugue_platform_input_archives SET state='verified',routed_at=NULL WHERE content_hash=$1`,
-	} {
+	for _, mutation := range []string{`UPDATE fugue_platform_input_archive_control SET epoch=epoch+1 WHERE singleton`, `UPDATE fugue_platform_input_archive_leases SET expires_at=now()+interval '1 minute' WHERE content_hash=$1`, `UPDATE fugue_platform_input_archives SET state='verified',routed_at=NULL WHERE content_hash=$1`} {
 		t.Run(strings.Fields(mutation)[1], func(t *testing.T) {
 			s := archiveTestStore(t)
 			digest, objects, backend := prepareVerifiedRoutedArchive(t, s)

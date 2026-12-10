@@ -30,7 +30,5 @@ INSERT INTO fugue_release_steps VALUES
   ('hidden', 'deploy_apply', 'running', '2026-11-19T09:00:00Z');`)
 	mustNoErr(t, err)
 	got, err := st.FirstDeployExecutionStarts(context.Background(), []string{"visible-retried", "visible-next", "visible-no-evidence"})
-	testkit.Requiref(t, !(err != nil || len(got) != 2 ||
-		!got["visible-retried"].Equal(time.Date(2026, 11, 19, 10, 10, 5, 0, time.UTC)) ||
-		!got["visible-next"].Equal(time.Date(2026, 11, 19, 11, 10, 0, 0, time.UTC))), "unexpected batch result: %v (%v)", got, err)
+	testkit.Requiref(t, !(err != nil || len(got) != 2 || !got["visible-retried"].Equal(time.Date(2026, 11, 19, 10, 10, 5, 0, time.UTC)) || !got["visible-next"].Equal(time.Date(2026, 11, 19, 11, 10, 0, 0, time.UTC))), "unexpected batch result: %v (%v)", got, err)
 }

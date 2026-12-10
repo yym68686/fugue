@@ -27,9 +27,7 @@ func TestHotInventoryPostgresReleasePolicyScopeSurvivesAllReadPaths(t *testing.T
 	refs := []inputarchive.HotReference{}
 	for _, scope := range []string{"scope-neutral-a", "scope-neutral-b"} {
 		id := "parent-" + scope
-		a := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
-			Scope: model.PlatformArtifactScope{Key: scope}, Generation: id, Content: map[string]any{"artifact_ids": []string{"child-" + scope}},
-			Metadata: map[string]string{"policy_generation": "shared-policy-generation"}}))(t)
+		a := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet, Scope: model.PlatformArtifactScope{Key: scope}, Generation: id, Content: map[string]any{"artifact_ids": []string{"child-" + scope}}, Metadata: map[string]string{"policy_generation": "shared-policy-generation"}}))(t)
 		refs = append(refs, inputarchive.HotReference{Kind: "artifact", ID: a.ID})
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -40,9 +38,7 @@ func TestHotInventoryPostgresReleasePolicyScopeSurvivesAllReadPaths(t *testing.T
 		testkit.Require(t, !(err != nil || len(batch) != 2), "policy parent transport failed", indexed, batch, err)
 		for i, ref := range refs {
 			single, err := resolveCompilerInputHotNode(t.Context(), tx, ref)
-			if err != nil || !reflect.DeepEqual(single, batch[ref]) {
-				t.Fatal("batch changed scoped promotion policy", indexed, single, batch[ref], err)
-			}
+			testkit.Require(t, !(err != nil || !reflect.DeepEqual(single, batch[ref])), "batch changed scoped promotion policy", indexed, single, batch[ref], err)
 			want := inputarchive.HotReference{Kind: "generation", ID: "shared-policy-generation", ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: []string{"scope-neutral-a", "scope-neutral-b"}[i]}
 			found := false
 			for _, dependency := range single.References {
@@ -79,8 +75,7 @@ func TestHotInventoryPostgresLedgerBatchPreservesScopesRollbackAndSnapshot(t *te
 		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifact_releases(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,
  candidate_generation,serving_unverified_generation,verified_lkg_generation,pinned_rollback_generation,rollback_target_generation,released_at,created_at,updated_at)
  VALUES($1,$2,$3,$4,'shared-generation','stable','superseded','shared-generation','serving','lkg','pinned','rollback',now(),now(),now())`, fmt.Sprintf("release-ledger-%d", i), id, kind, scope)))
-		refs = append(refs, inputarchive.HotReference{Kind: "generation", ID: "shared-generation", ArtifactKind: kind, ScopeKey: scope},
-			inputarchive.HotReference{Kind: "release", ID: fmt.Sprintf("release-ledger-%d", i)})
+		refs = append(refs, inputarchive.HotReference{Kind: "generation", ID: "shared-generation", ArtifactKind: kind, ScopeKey: scope}, inputarchive.HotReference{Kind: "release", ID: fmt.Sprintf("release-ledger-%d", i)})
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	mustNoErr(t, err)
@@ -111,11 +106,7 @@ func TestHotInventoryPostgresLedgerBatchPreservesScopesRollbackAndSnapshot(t *te
 	}
 	testkit.Require(t, singleQueries.queries == 32, "single-identity measurement did not execute all original lookups", singleQueries.queries)
 	t.Logf("actual PostgreSQL metadata reads: single=%d/%s, batched=%d/%s", singleQueries.queries, time.Since(start), batchQueries.queries, batchDuration)
-	missing := []inputarchive.HotReference{
-		{Kind: "generation", ID: "shared-generation", ArtifactKind: "caddy_route_config", ScopeKey: "scope-ledger-0"},
-		{Kind: "generation", ID: "shared-generation", ArtifactKind: "edge_route_bundle", ScopeKey: "scope-missing"},
-		{Kind: "release", ID: "release-missing"},
-	}
+	missing := []inputarchive.HotReference{{Kind: "generation", ID: "shared-generation", ArtifactKind: "caddy_route_config", ScopeKey: "scope-ledger-0"}, {Kind: "generation", ID: "shared-generation", ArtifactKind: "edge_route_bundle", ScopeKey: "scope-missing"}, {Kind: "release", ID: "release-missing"}}
 	if got, err := resolveCompilerInputHotBatch(t.Context(), tx, missing); err != nil || len(got) != 0 {
 		t.Fatal("batch invented missing or cross-scope ledger identities", got, err)
 	}

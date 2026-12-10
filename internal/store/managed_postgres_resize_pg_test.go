@@ -87,9 +87,7 @@ func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 			}), sqlmock.AnyArg(), now, now,
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(`SELECT pg_notify\(\$1, \$2\)`).
-		WithArgs(PostgresOperationChannel, sqlmock.AnyArg()).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`SELECT pg_notify\(\$1, \$2\)`).WithArgs(PostgresOperationChannel, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	maliciousReplicas := 99
 	created, result := testkit.Must2(s.CreateOperationWithResult(model.Operation{
@@ -102,18 +100,9 @@ func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 		RequestedByType: model.ActorTypeAPIKey,
 		RequestedByID:   "requester",
 		DesiredSource:   &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/image"},
-		DesiredSpec: &model.AppSpec{
-			Image:     "ghcr.io/attacker/replaced:latest",
-			Replicas:  99,
-			RuntimeID: "runtime_attacker",
-			Env:       map[string]string{"MUTATED": "true"},
-			Postgres:  &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999}, RuntimeResources: model.CloneResourceSpec(&target)},
-		},
+		DesiredSpec:     &model.AppSpec{Image: "ghcr.io/attacker/replaced:latest", Replicas: 99, RuntimeID: "runtime_attacker", Env: map[string]string{"MUTATED": "true"}, Postgres: &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999}, RuntimeResources: model.CloneResourceSpec(&target)}},
 	}))(t)
-	testkit.Requiref(t, !(!result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged ||
-		created.DesiredSpec == nil || created.DesiredSpec.Postgres == nil ||
-		created.DesiredSpec.Postgres.RuntimeResources == nil || *created.DesiredSpec.Postgres.RuntimeResources != target ||
-		created.DesiredReplicas != nil || created.DesiredSource != nil), "PostgreSQL resize operation was not narrowed: op=%+v result=%+v", created, result)
+	testkit.Requiref(t, !(!result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged || created.DesiredSpec == nil || created.DesiredSpec.Postgres == nil || created.DesiredSpec.Postgres.RuntimeResources == nil || *created.DesiredSpec.Postgres.RuntimeResources != target || created.DesiredReplicas != nil || created.DesiredSource != nil), "PostgreSQL resize operation was not narrowed: op=%+v result=%+v", created, result)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -132,32 +121,10 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 	now := time.Date(2026, time.July, 28, 11, 12, 13, 0, time.UTC)
 	bootstrap := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768}
 	target := model.ResourceSpec{CPUMilliCores: 400, MemoryMebibytes: 512, CPULimitMilliCores: 500, MemoryLimitMebibytes: 768}
-	desiredSpec := testkit.Must(json.Marshal(model.AppSpec{
-		Image:     "ghcr.io/example/original:1",
-		Replicas:  0,
-		RuntimeID: "runtime_us",
-		Postgres: &model.AppPostgresSpec{
-			Database:         "demo",
-			User:             "demo",
-			Password:         "secret",
-			ServiceName:      "demo-postgres",
-			RuntimeID:        "runtime_us",
-			StorageSize:      "1Gi",
-			Instances:        1,
-			Resources:        model.CloneResourceSpec(&bootstrap),
-			RuntimeResources: model.CloneResourceSpec(&target),
-		},
-	}))(t)
+	desiredSpec := testkit.Must(json.Marshal(model.AppSpec{Image: "ghcr.io/example/original:1", Replicas: 0, RuntimeID: "runtime_us", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1, Resources: model.CloneResourceSpec(&bootstrap), RuntimeResources: model.CloneResourceSpec(&target)}}))(t)
 	serviceRow := pgResizeBoundServiceRow(now, tenantID, projectID, appID, serviceID, bootstrap, nil)
 	mock.ExpectBegin()
-	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).
-		WithArgs(opID).
-		WillReturnRows(pgLifecycleOperationRows().AddRow(
-			opID, tenantID, model.OperationTypeDatabaseResize, model.OperationStatusRunning,
-			model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID,
-			"runtime_us", "runtime_us", nil, desiredSpec, []byte("null"), "database resize in progress",
-			"", "", "", now, now, now, nil,
-		))
+	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(opID).WillReturnRows(pgLifecycleOperationRows().AddRow(opID, tenantID, model.OperationTypeDatabaseResize, model.OperationStatusRunning, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID, "runtime_us", "runtime_us", nil, desiredSpec, []byte("null"), "database resize in progress", "", "", "", now, now, now, nil))
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0, serviceRow)
 	expectPGResizeBackingServiceForUpdate(mock, now, tenantID, projectID, appID, serviceID, bootstrap, nil)
 	expectPGResizeTargetBinding(mock, tenantID, appID, serviceID)
@@ -189,22 +156,9 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	malicious := model.AppSpec{
-		Image:     "ghcr.io/attacker/completion:latest",
-		Replicas:  99,
-		RuntimeID: "runtime_attacker",
-		Postgres:  &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999, CPULimitMilliCores: 9999, MemoryLimitMebibytes: 9999}},
-	}
-	completed := testkit.Must(s.CompleteManagedOperationWithResult(
-		opID,
-		"",
-		"database runtime resources persisted",
-		&malicious,
-		&model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/completion"},
-	))(t)
-	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil ||
-		completed.DesiredSpec.Postgres == nil || completed.DesiredSpec.Postgres.RuntimeResources == nil ||
-		*completed.DesiredSpec.Postgres.RuntimeResources != target), "resize completion replaced the stored target: %+v", completed)
+	malicious := model.AppSpec{Image: "ghcr.io/attacker/completion:latest", Replicas: 99, RuntimeID: "runtime_attacker", Postgres: &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999, CPULimitMilliCores: 9999, MemoryLimitMebibytes: 9999}}}
+	completed := testkit.Must(s.CompleteManagedOperationWithResult(opID, "", "database runtime resources persisted", &malicious, &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/completion"}))(t)
+	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil || completed.DesiredSpec.Postgres == nil || completed.DesiredSpec.Postgres.RuntimeResources == nil || *completed.DesiredSpec.Postgres.RuntimeResources != target), "resize completion replaced the stored target: %+v", completed)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -214,16 +168,8 @@ func pgResizeBoundServiceRow(
 	bootstrap model.ResourceSpec,
 	runtimeTarget *model.ResourceSpec,
 ) []driver.Value {
-	spec, _ := json.Marshal(model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{
-		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
-		RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1,
-		Resources: model.CloneResourceSpec(&bootstrap), RuntimeResources: model.CloneResourceSpec(runtimeTarget),
-	}})
-	return []driver.Value{
-		"binding_" + serviceID, tenantID, appID, serviceID, "postgres", []byte(`{}`), now, now,
-		serviceID, tenantID, projectID, appID, "demo-postgres", "", model.BackingServiceTypePostgres,
-		model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, spec, nil, nil, now, now,
-	}
+	spec, _ := json.Marshal(model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1, Resources: model.CloneResourceSpec(&bootstrap), RuntimeResources: model.CloneResourceSpec(runtimeTarget)}})
+	return []driver.Value{"binding_" + serviceID, tenantID, appID, serviceID, "postgres", []byte(`{}`), now, now, serviceID, tenantID, projectID, appID, "demo-postgres", "", model.BackingServiceTypePostgres, model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, spec, nil, nil, now, now}
 }
 
 func expectPGResizeBackingServiceForUpdate(
@@ -234,28 +180,18 @@ func expectPGResizeBackingServiceForUpdate(
 	runtimeTarget *model.ResourceSpec,
 ) {
 	row := pgResizeBoundServiceRow(now, tenantID, projectID, appID, serviceID, bootstrap, runtimeTarget)
-	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE id = \$1.*FOR UPDATE`).
-		WithArgs(serviceID).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}).AddRow(row[8:]...))
+	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE id = \$1.*FOR UPDATE`).WithArgs(serviceID).WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}).AddRow(row[8:]...))
 }
 
 func expectPGResizeTargetBinding(mock sqlmock.Sqlmock, tenantID, appID, serviceID string) {
-	mock.ExpectQuery(`(?s)SELECT tenant_id, app_id.*FROM fugue_service_bindings.*WHERE service_id = \$1.*FOR UPDATE`).
-		WithArgs(serviceID).
-		WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "app_id"}).AddRow(tenantID, appID))
+	mock.ExpectQuery(`(?s)SELECT tenant_id, app_id.*FROM fugue_service_bindings.*WHERE service_id = \$1.*FOR UPDATE`).WithArgs(serviceID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "app_id"}).AddRow(tenantID, appID))
 }
 
 func expectPGNoActiveAppDatabaseRestore(mock sqlmock.Sqlmock, appID string) {
-	mock.ExpectQuery(`(?s)SELECT EXISTS \(.*FROM fugue_backup_restore_runs.*WHERE app_id = \$1.*status IN \(\$2, \$3\)`).
-		WithArgs(appID, model.BackupRestoreStatusPlanned, model.BackupRestoreStatusRunning).
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery(`(?s)SELECT EXISTS \(.*FROM fugue_backup_restore_runs.*WHERE app_id = \$1.*status IN \(\$2, \$3\)`).WithArgs(appID, model.BackupRestoreStatusPlanned, model.BackupRestoreStatusRunning).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 }
 
 func expectPGRuntimeReservationAvailable(mock sqlmock.Sqlmock, runtimeID string) {
-	mock.ExpectExec(`SELECT pg_advisory_xact_lock\(hashtext\(\$1\)::bigint\)`).
-		WithArgs(runtimeID).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)FROM fugue_project_runtime_reservations.*WHERE runtime_id = \$1.*FOR UPDATE`).
-		WithArgs(runtimeID).
-		WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "project_id", "runtime_id", "mode", "created_at", "updated_at"}))
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock\(hashtext\(\$1\)::bigint\)`).WithArgs(runtimeID).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`(?s)FROM fugue_project_runtime_reservations.*WHERE runtime_id = \$1.*FOR UPDATE`).WithArgs(runtimeID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "project_id", "runtime_id", "mode", "created_at", "updated_at"}))
 }

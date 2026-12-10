@@ -75,9 +75,7 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 			}
 		}
 	})
-	testkit.NoErr(t, testkit.Err(s.db.Exec("GRANT USAGE ON SCHEMA "+quotedSchema+" TO "+quotedRole+
-		"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "+quotedSchema+" TO "+quotedRole+
-		"; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA "+quotedSchema+" TO "+quotedRole)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec("GRANT USAGE ON SCHEMA "+quotedSchema+" TO "+quotedRole+"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "+quotedSchema+" TO "+quotedRole+"; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA "+quotedSchema+" TO "+quotedRole)))
 	u, err := url.Parse(s.databaseURL)
 	mustNoErr(t, err)
 	u.User = url.UserPassword(role, password)
@@ -146,13 +144,7 @@ func TestTaskPreparationTicketPostgresConfirmationRejectsRevokedOrChangedState(t
 		t.Run(name, func(t *testing.T) {
 			s, objects, plan := taskTicketFixture(t)
 			testkit.NoErr(t, testkit.Err(restoreNodeTaskInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)))
-			query := map[string]string{
-				"pin":      `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`,
-				"owner":    `INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at) VALUES('other','ready','other','other',now(),now()); UPDATE fugue_node_update_tasks SET node_updater_id='other'`,
-				"epoch":    `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`,
-				"geometry": `UPDATE fugue_platform_input_manifests SET chunk_size=chunk_size-1`,
-				"artifact": `UPDATE fugue_platform_artifacts SET content_json='{}' WHERE id='activation-artifact-000'`,
-			}[name]
+			query := map[string]string{"pin": `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`, "owner": `INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at) VALUES('other','ready','other','other',now(),now()); UPDATE fugue_node_update_tasks SET node_updater_id='other'`, "epoch": `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`, "geometry": `UPDATE fugue_platform_input_manifests SET chunk_size=chunk_size-1`, "artifact": `UPDATE fugue_platform_artifacts SET content_json='{}' WHERE id='activation-artifact-000'`}[name]
 			if query != "" {
 				testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 			} else {

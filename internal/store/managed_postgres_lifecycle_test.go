@@ -16,22 +16,14 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Postgres Lifecycle")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})), "raise billing cap")
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: model.DefaultManagedRuntimeID,
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1024}},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1024}}}))(t)
 	serviceID := app.BackingServices[0].ID
 	zero := 0
 	scale := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(scale.ID, "", "disabled")), "complete disable operation")
 	baseline := testkit.Must(s.GetApp(app.ID))(t)
 	suspend := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseSuspend, AppID: app.ID, ServiceID: serviceID}))(t)
-	if suspend.DesiredSpec == nil || suspend.DesiredSpec.Postgres == nil || !suspend.DesiredSpec.Postgres.Suspended {
-		t.Fatalf("expected suspended desired postgres spec, got %+v", suspend.DesiredSpec)
-	}
+	testkit.Requiref(t, !(suspend.DesiredSpec == nil || suspend.DesiredSpec.Postgres == nil || !suspend.DesiredSpec.Postgres.Suspended), "expected suspended desired postgres spec, got %+v", suspend.DesiredSpec)
 	testkit.Requiref(t, !(suspend.ServiceID != serviceID || suspend.TargetRuntimeID != model.DefaultManagedRuntimeID), "unexpected lifecycle target: %+v", suspend)
 	assertPostgresSuspended(t, s, serviceID, false)
 	queuedApp := testkit.Must(s.GetApp(app.ID))(t)
@@ -48,9 +40,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	assertPostgresSuspended(t, s, serviceID, true)
 	afterSuspend := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, reflect.DeepEqual(afterSuspend.Spec, baseline.Spec), "lifecycle completion changed app spec: before=%+v after=%+v", baseline.Spec, afterSuspend.Spec)
-	if afterSuspend.Source != nil || afterSuspend.BuildSource != nil || afterSuspend.OriginSource != nil {
-		t.Fatalf("lifecycle completion changed app source state: %+v", afterSuspend.Source)
-	}
+	testkit.Requiref(t, !(afterSuspend.Source != nil || afterSuspend.BuildSource != nil || afterSuspend.OriginSource != nil), "lifecycle completion changed app source state: %+v", afterSuspend.Source)
 	commitment := testkit.Must(s.GetTenantResourceCommitment(tenant.ID))(t)
 	testkit.Requiref(t, !(commitment.CPUMilliCores != 0 || commitment.MemoryMebibytes != 0), "suspended database must not reserve compute, got %+v", commitment)
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{StorageGibibytes: 1})), "lower cap to retained storage")
@@ -71,13 +61,7 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	tenant := mustCreateTenant(t, s, "Orphan Adoption")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 50})), "raise billing cap")
-	original := testkit.Must(s.CreateAppWithRoute(tenant.ID, project.ID, "orphan-demo", "retained data", model.AppSpec{
-		Image:     "ghcr.io/example/orphan:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: model.DefaultManagedRuntimeID,
-		Postgres:  &model.AppPostgresSpec{Database: "orphan_demo", User: "orphan_demo", Password: "preserved-secret"},
-	}, model.AppRoute{Hostname: "orphan.example.com", PathPrefix: "/"}))(t)
+	original := testkit.Must(s.CreateAppWithRoute(tenant.ID, project.ID, "orphan-demo", "retained data", model.AppSpec{Image: "ghcr.io/example/orphan:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Postgres: &model.AppPostgresSpec{Database: "orphan_demo", User: "orphan_demo", Password: "preserved-secret"}}, model.AppRoute{Hostname: "orphan.example.com", PathPrefix: "/"}))(t)
 	snapshot := cloneOrphanAdoptedApp(original)
 	observed := time.Now().UTC()
 	snapshot.BackingServices[0].RuntimeStatus = &model.BackingServiceRuntimeStatus{Phase: "active", ReadyInstances: 1, DesiredInstances: 1}
@@ -100,9 +84,7 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	if _, err := s.GetBackingService(original.BackingServices[0].ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("failed takeover must not partially restore service, got %v", err)
 	}
-	nameConflict := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, original.BackingServices[0].Name, "name conflict", model.BackingServiceSpec{
-		Postgres: &model.AppPostgresSpec{Database: "conflict", User: "conflict", Password: "conflict-secret", RuntimeID: model.DefaultManagedRuntimeID},
-	}))(t)
+	nameConflict := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, original.BackingServices[0].Name, "name conflict", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "conflict", User: "conflict", Password: "conflict-secret", RuntimeID: model.DefaultManagedRuntimeID}}))(t)
 	if _, _, err := s.AdoptOrphanManagedApp(snapshot); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected backing service conflict to reject takeover, got %v", err)
 	}
@@ -116,9 +98,7 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	adopted, already := testkit.Must2(s.AdoptOrphanManagedApp(snapshot))(t)
 	testkit.Require(t, !already, "first adoption must not report already adopted")
 	testkit.Requiref(t, !(adopted.ID != original.ID || adopted.Name != original.Name || adopted.Spec.Replicas != 0), "unexpected adopted app identity/state: %+v", adopted)
-	if adopted.Route != nil || adopted.Status.Phase != "disabled" || adopted.Status.CurrentReplicas != 0 {
-		t.Fatalf("adopted app must remain non-serving: route=%+v status=%+v", adopted.Route, adopted.Status)
-	}
+	testkit.Requiref(t, !(adopted.Route != nil || adopted.Status.Phase != "disabled" || adopted.Status.CurrentReplicas != 0), "adopted app must remain non-serving: route=%+v status=%+v", adopted.Route, adopted.Status)
 	testkit.Requiref(t, !(len(adopted.BackingServices) != 1 || adopted.BackingServices[0].ID != original.BackingServices[0].ID), "backing service ID was not restored: %+v", adopted.BackingServices)
 	service := adopted.BackingServices[0]
 	testkit.Requiref(t, !(service.OwnerAppID != original.ID || service.RuntimeStatus != nil || service.CurrentRuntimeStartedAt != nil || service.CurrentRuntimeReadyAt != nil), "expected ownership restored and observed fields cleared: %+v", service)
@@ -142,23 +122,13 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 func TestPrepareOrphanManagedAppAdoptionRejectsUnsafeSnapshots(t *testing.T) {
 	t.Parallel()
 	base := model.App{
-		ID:        "app_orphan",
-		TenantID:  "tenant_orphan",
-		ProjectID: "project_orphan",
-		Name:      "orphan",
-		Spec:      model.AppSpec{Image: "ghcr.io/example/orphan:latest", Replicas: 0, RuntimeID: model.DefaultManagedRuntimeID},
-		BackingServices: []model.BackingService{{
-			ID:          "service_orphan",
-			TenantID:    "tenant_orphan",
-			ProjectID:   "project_orphan",
-			OwnerAppID:  "app_orphan",
-			Name:        "orphan-postgres",
-			Type:        model.BackingServiceTypePostgres,
-			Provisioner: model.BackingServiceProvisionerManaged,
-			Status:      model.BackingServiceStatusActive,
-			Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "orphan", User: "orphan", Password: "preserved-secret", RuntimeID: model.DefaultManagedRuntimeID}},
-		}},
-		Bindings: []model.ServiceBinding{{ID: "binding_orphan", TenantID: "tenant_orphan", AppID: "app_orphan", ServiceID: "service_orphan", Alias: "postgres"}},
+		ID:              "app_orphan",
+		TenantID:        "tenant_orphan",
+		ProjectID:       "project_orphan",
+		Name:            "orphan",
+		Spec:            model.AppSpec{Image: "ghcr.io/example/orphan:latest", Replicas: 0, RuntimeID: model.DefaultManagedRuntimeID},
+		BackingServices: []model.BackingService{{ID: "service_orphan", TenantID: "tenant_orphan", ProjectID: "project_orphan", OwnerAppID: "app_orphan", Name: "orphan-postgres", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Status: model.BackingServiceStatusActive, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "orphan", User: "orphan", Password: "preserved-secret", RuntimeID: model.DefaultManagedRuntimeID}}}},
+		Bindings:        []model.ServiceBinding{{ID: "binding_orphan", TenantID: "tenant_orphan", AppID: "app_orphan", ServiceID: "service_orphan", Alias: "postgres"}},
 	}
 	tests := []struct {
 		name   string
@@ -193,7 +163,5 @@ func TestPrepareOrphanManagedAppAdoptionRejectsUnsafeSnapshots(t *testing.T) {
 func assertPostgresSuspended(t *testing.T, s *Store, serviceID string, want bool) {
 	t.Helper()
 	service := testkit.Must(s.GetBackingService(serviceID))(t)
-	if service.Spec.Postgres == nil || service.Spec.Postgres.Suspended != want {
-		t.Fatalf("expected postgres suspended=%v, got %+v", want, service.Spec.Postgres)
-	}
+	testkit.Requiref(t, !(service.Spec.Postgres == nil || service.Spec.Postgres.Suspended != want), "expected postgres suspended=%v, got %+v", want, service.Spec.Postgres)
 }

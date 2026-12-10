@@ -41,9 +41,7 @@ func assertHotRouteDecodeEquivalent(t testing.TB, a model.PlatformArtifact, cont
 	}
 	want, we := referenceHotFullObjectDecode(clone(), content, metadata, originalBytes)
 	got, ge := decodeCompilerInputHotBatchArtifact(clone(), content, metadata, originalBytes)
-	if (we == nil) != (ge == nil) || we != nil && we.Error() != ge.Error() || we == nil && !reflect.DeepEqual(want, got) {
-		t.Fatalf("kind=%s sourceBytes=%d originalBytes=%d result changed: want=%+v/%v got=%+v/%v", a.ArtifactKind, len(content), originalBytes, want, we, got, ge)
-	}
+	testkit.Requiref(t, !((we == nil) != (ge == nil) || we != nil && we.Error() != ge.Error() || we == nil && !reflect.DeepEqual(want, got)), "kind=%s sourceBytes=%d originalBytes=%d result changed: want=%+v/%v got=%+v/%v", a.ArtifactKind, len(content), originalBytes, want, we, got, ge)
 }
 
 func TestHotRouteDecodeMatchesFullObject(t *testing.T) {

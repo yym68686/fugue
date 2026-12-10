@@ -32,30 +32,7 @@ ORDER BY created_at ASC
 FOR UPDATE
 `)).
 		WithArgs(model.RuntimeTypeManagedShared, managedSharedLocationRuntimeIDPrefix+"%").
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id",
-			"tenant_id",
-			"name",
-			"machine_name",
-			"type",
-			"access_mode",
-			"public_offer_json",
-			"pool_mode",
-			"connection_mode",
-			"status",
-			"endpoint",
-			"labels_json",
-			"node_key_id",
-			"cluster_node_name",
-			"fingerprint_prefix",
-			"fingerprint_hash",
-			"agent_key_prefix",
-			"agent_key_hash",
-			"last_seen_at",
-			"last_heartbeat_at",
-			"created_at",
-			"updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "name", "machine_name", "type", "access_mode", "public_offer_json", "pool_mode", "connection_mode", "status", "endpoint", "labels_json", "node_key_id", "cluster_node_name", "fingerprint_prefix", "fingerprint_hash", "agent_key_prefix", "agent_key_hash", "last_seen_at", "last_heartbeat_at", "created_at", "updated_at"}).AddRow(
 			managedSharedLocationRuntimeID("region:us-west1"),
 			nil,
 			managedSharedLocationRuntimeName("region:us-west1"),

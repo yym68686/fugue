@@ -162,9 +162,7 @@ func compactOnlyStoreFixture(t *testing.T, s *Store) (platformconfig.CompileResu
 	t.Helper()
 	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("synthetic-compact-key", "compact", "", "", nil))
 	at := time.Now().UTC().Add(-time.Minute)
-	c := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{OmitOriginalInput: true,
-		Intent: platformconfig.PlatformIntent{Generation: "intent"}, Policy: platformconfig.PolicySnapshot{Generation: "policy"},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"replay": strings.Repeat("audit", 1000)}}}))(t)
+	c := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{OmitOriginalInput: true, Intent: platformconfig.PlatformIntent{Generation: "intent"}, Policy: platformconfig.PolicySnapshot{Generation: "policy"}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"replay": strings.Repeat("audit", 1000)}}}))(t)
 	mustNoErr(t, s.EnsurePlatformCompilationInputsContext(t.Context(), c))
 	var ids []string
 	for _, a := range []model.PlatformArtifact{c.IntentArtifact, c.PolicyArtifact, c.RouteArtifact, c.DNSArtifact, c.TLSArtifact} {
@@ -226,8 +224,7 @@ func TestCompactOnlyPostgresNeverPersistsOriginalAndPoolSurvivesColdStore(t *tes
 		t.Fatal("new generation created legacy audit obligation", bindings, err)
 	}
 	at := time.Now().UTC().Add(-time.Minute)
-	quality := platformconfig.RuntimeSnapshot{IntentGeneration: "intent", PolicyGeneration: "policy", CapturedAt: &at,
-		DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", ObservedAt: at, PhysicalEvidence: json.RawMessage(`{"original":true}`)}}}
+	quality := platformconfig.RuntimeSnapshot{IntentGeneration: "intent", PolicyGeneration: "policy", CapturedAt: &at, DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", ObservedAt: at, PhysicalEvidence: json.RawMessage(`{"original":true}`)}}}
 	digest, _ := platformconfig.RuntimeSnapshotDigest(quality)
 	mustNoErr(t, s.qualityEvidence.Admit(t.Context(), db, quality, digest, time.Now()))
 	parent.Metadata[platformconfig.QualityEvidenceDigestMetadata] = digest

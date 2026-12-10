@@ -111,12 +111,7 @@ func TestTaskClaimPostgresRejectsChangesBetweenPrepareAndClaim(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			s, _ := inputTaskAdmissionFixture(t, 1)
 			proof, pins := testkit.Must2(s.prepareNodeTaskInputAdmission(t.Context(), "admission-task"))(t)
-			query := map[string]string{
-				"payload":  `UPDATE fugue_node_update_tasks SET payload_json='{}'`,
-				"owner":    `INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at) VALUES('other','ready','other','other',now(),now()); UPDATE fugue_node_update_tasks SET node_updater_id='other'`,
-				"terminal": `UPDATE fugue_node_update_tasks SET status='completed'`,
-				"pin":      `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`,
-			}[change]
+			query := map[string]string{"payload": `UPDATE fugue_node_update_tasks SET payload_json='{}'`, "owner": `INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at) VALUES('other','ready','other','other',now(),now()); UPDATE fugue_node_update_tasks SET node_updater_id='other'`, "terminal": `UPDATE fugue_node_update_tasks SET status='completed'`, "pin": `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`}[change]
 			if query != "" {
 				testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 			} else {
@@ -199,11 +194,7 @@ func TestTaskClaimPostgresPreservesOwnershipAndUnreferencedTasks(t *testing.T) {
 
 func TestTaskClaimPostgresUnrelatedMaintenanceDoesNotRequireArchiveAdmission(t *testing.T) {
 	s, _ := inputTaskAdmissionFixture(t, 0)
-	for _, q := range []string{
-		`UPDATE fugue_node_update_tasks SET payload_json='{"diagnostic":"bounded-maintenance"}'`,
-		`UPDATE fugue_platform_input_archive_control SET writes_fenced=true`,
-		`DROP TABLE fugue_platform_input_local_pins`,
-	} {
+	for _, q := range []string{`UPDATE fugue_node_update_tasks SET payload_json='{"diagnostic":"bounded-maintenance"}'`, `UPDATE fugue_platform_input_archive_control SET writes_fenced=true`, `DROP TABLE fugue_platform_input_local_pins`} {
 		testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 	}
 	s.ConfigurePlatformArtifactSigning(bundleauth.Keyring{})
@@ -225,11 +216,7 @@ func coldTaskAdmissionFixture(t *testing.T) (*Store, *archiveTestObjects, string
 	for _, pin := range pins {
 		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pin.Key, Digest: pin.Digest, ExpectedToken: pin.Token, Release: true, Apply: true})))
 	}
-	for _, q := range []string{
-		`INSERT INTO fugue_platform_input_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,ordinal,chunk_hash,data FROM fugue_platform_input_hot_chunks`,
-		`DELETE FROM fugue_platform_input_hot_chunks`,
-		`UPDATE fugue_platform_input_manifests SET storage_location='legacy'`,
-	} {
+	for _, q := range []string{`INSERT INTO fugue_platform_input_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,ordinal,chunk_hash,data FROM fugue_platform_input_hot_chunks`, `DELETE FROM fugue_platform_input_hot_chunks`, `UPDATE fugue_platform_input_manifests SET storage_location='legacy'`} {
 		testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 	}
 	objects := &archiveTestObjects{}

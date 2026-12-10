@@ -19,17 +19,7 @@ func TestImageCacheIncompleteGraphEvidenceIsOptInAndNeverCarriesBytes(t *testing
 	node := model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", ObservedAt: now, SnapshotComplete: true}
 	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{
 		{Repo: "fugue-apps/demo", Target: "complete", Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ManifestSizeBytes: 10, TotalBlobBytes: 20, Present: true},
-		{
-			Repo:               "fugue-apps/demo",
-			Target:             "incomplete",
-			Digest:             "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			ManifestSizeBytes:  999,
-			TotalBlobBytes:     999,
-			ReferencedBlobs:    []string{"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
-			GraphStatus:        imagecacheevidence.GraphStatusIncomplete,
-			GraphFailureReason: imagecacheevidence.ReasonMissingBlob,
-			Present:            true,
-		},
+		{Repo: "fugue-apps/demo", Target: "incomplete", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", ManifestSizeBytes: 999, TotalBlobBytes: 999, ReferencedBlobs: []string{"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, GraphStatus: imagecacheevidence.GraphStatusIncomplete, GraphFailureReason: imagecacheevidence.ReasonMissingBlob, Present: true},
 	})), "upsert image-cache inventory")
 	defaultList, err := s.ListImageCacheManifests(model.ImageCacheManifestFilter{PresentOnly: true})
 	testkit.NoErrf(t, err, "list default manifests: %v", err)
@@ -52,23 +42,9 @@ func TestImageCacheInventoryUpsertAndStaleFilters(t *testing.T) {
 	s := testRepository(t)
 	oldSeen := time.Now().UTC().Add(-3 * time.Hour)
 	newSeen := time.Now().UTC()
-	node := model.ImageCacheNodeInventory{
-		NodeID:          "machine-1",
-		ClusterNodeName: "worker-1",
-		RuntimeID:       "runtime-1",
-		CacheEndpoint:   "http://worker-1:5000",
-		CacheBytes:      123,
-		ManifestCount:   2,
-		ObservedAt:      newSeen,
-		Status:          "reported",
-	}
-	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{
-		{Repo: "fugue-apps/demo", Target: "old", Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", LastSeenAt: oldSeen, Present: true},
-		{Repo: "fugue-apps/demo", Target: "new", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", LastSeenAt: newSeen, TotalBlobBytes: 10, Present: true},
-	})), "upsert inventory")
-	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{
-		{Repo: "fugue-apps/demo", Target: "new", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", LastSeenAt: newSeen.Add(time.Minute), TotalBlobBytes: 20, Present: true},
-	})), "upsert inventory replacement")
+	node := model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1", CacheEndpoint: "http://worker-1:5000", CacheBytes: 123, ManifestCount: 2, ObservedAt: newSeen, Status: "reported"}
+	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{{Repo: "fugue-apps/demo", Target: "old", Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", LastSeenAt: oldSeen, Present: true}, {Repo: "fugue-apps/demo", Target: "new", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", LastSeenAt: newSeen, TotalBlobBytes: 10, Present: true}})), "upsert inventory")
+	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{{Repo: "fugue-apps/demo", Target: "new", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", LastSeenAt: newSeen.Add(time.Minute), TotalBlobBytes: 20, Present: true}})), "upsert inventory replacement")
 	nodes, err := s.ListImageCacheNodeInventories(model.ImageCacheNodeInventoryFilter{ClusterNodeName: "worker-1", StaleAfter: time.Now().UTC().Add(-time.Hour)})
 	testkit.NoErrf(t, err, "list nodes: %v", err)
 	testkit.Requiref(t, !(len(nodes) != 1 || nodes[0].ManifestCount != 2), "unexpected nodes: %+v", nodes)
@@ -83,11 +59,7 @@ func TestImageCacheInventoryCompleteSnapshotMarksMissingManifestsAbsent(t *testi
 	firstSeen := time.Now().UTC().Add(-time.Hour)
 	secondSeen := time.Now().UTC()
 	node := model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1", ManifestCount: 3, ObservedAt: firstSeen, Status: "reported", SnapshotComplete: true}
-	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{
-		{Repo: "fugue-apps/demo", Target: "keep-a", Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Present: true},
-		{Repo: "fugue-apps/demo", Target: "keep-b", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Present: true},
-		{Repo: "fugue-apps/demo", Target: "gone", Digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", Present: true},
-	})), "upsert first inventory")
+	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{{Repo: "fugue-apps/demo", Target: "keep-a", Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Present: true}, {Repo: "fugue-apps/demo", Target: "keep-b", Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Present: true}, {Repo: "fugue-apps/demo", Target: "gone", Digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", Present: true}})), "upsert first inventory")
 	chunkNode := node
 	chunkNode.ManifestCount = 2
 	chunkNode.ObservedAt = secondSeen

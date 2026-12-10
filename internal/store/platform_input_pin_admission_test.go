@@ -81,14 +81,7 @@ func TestVerifiedPinAdmissionPostgresDurableAcrossConnectionsAndNoReleaseRace(t 
 }
 
 func TestVerifiedPinAdmissionPostgresRejectsEveryChangedWitness(t *testing.T) {
-	for name, change := range map[string]string{
-		"pending":          `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`,
-		"epoch":            `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`,
-		"representation":   `UPDATE fugue_platform_input_manifests SET chunk_size=chunk_size-1`,
-		"legacy-source":    `UPDATE fugue_platform_input_manifests SET storage_location='legacy'`,
-		"missing-pin":      `DELETE FROM fugue_platform_input_local_pins`,
-		"schema-reference": `ALTER TABLE fugue_platform_input_local_pins DROP CONSTRAINT fugue_platform_input_local_pins_protected_content_hash_fkey`,
-	} {
+	for name, change := range map[string]string{"pending": `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`, "epoch": `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`, "representation": `UPDATE fugue_platform_input_manifests SET chunk_size=chunk_size-1`, "legacy-source": `UPDATE fugue_platform_input_manifests SET storage_location='legacy'`, "missing-pin": `DELETE FROM fugue_platform_input_local_pins`, "schema-reference": `ALTER TABLE fugue_platform_input_local_pins DROP CONSTRAINT fugue_platform_input_local_pins_protected_content_hash_fkey`} {
 		t.Run(name, func(t *testing.T) {
 			db, _, binding := verifiedPinAdmissionFixture(t)
 			testkit.NoErr(t, testkit.Err(db.Exec(change)))

@@ -93,25 +93,10 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	exec("REVOKE EXECUTE ON " + function + " FROM PUBLIC")
 	exec("GRANT EXECUTE ON " + function + " TO " + role)
 	mustNoErr(t, schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn))
-	for _, forbidden := range []string{
-		`SELECT * FROM public.fugue_platform_artifacts`,
-		`SELECT * FROM public.fugue_meta`,
-		`SELECT * FROM fugue_platform_ownership.route_projection_install_source_v1('fixture',1,1)`,
-		`SELECT * FROM fugue_platform_ownership.route_projection_install_intent`,
-		`SELECT * FROM fugue_platform_ownership.read_route_projection_v1()`,
-		`DELETE FROM fugue_platform_ownership.route_projection`,
-		`SELECT fugue_platform_ownership.arm_route_checkpoints_v1(ARRAY['fixture'])`,
-	} {
+	for _, forbidden := range []string{`SELECT * FROM public.fugue_platform_artifacts`, `SELECT * FROM public.fugue_meta`, `SELECT * FROM fugue_platform_ownership.route_projection_install_source_v1('fixture',1,1)`, `SELECT * FROM fugue_platform_ownership.route_projection_install_intent`, `SELECT * FROM fugue_platform_ownership.read_route_projection_v1()`, `DELETE FROM fugue_platform_ownership.route_projection`, `SELECT fugue_platform_ownership.arm_route_checkpoints_v1(ARRAY['fixture'])`} {
 		mustDeny(installer, forbidden)
 	}
-	for _, forbidden := range []string{
-		call,
-		`SELECT * FROM public.fugue_platform_artifacts`,
-		`SELECT * FROM public.fugue_meta`,
-		`SELECT * FROM fugue_platform_ownership.route_projection_install_source_v1('fixture',1,1)`,
-		`SELECT * FROM fugue_platform_ownership.route_projection_install_intent`,
-		`DELETE FROM fugue_platform_ownership.route_projection`,
-	} {
+	for _, forbidden := range []string{call, `SELECT * FROM public.fugue_platform_artifacts`, `SELECT * FROM public.fugue_meta`, `SELECT * FROM fugue_platform_ownership.route_projection_install_source_v1('fixture',1,1)`, `SELECT * FROM fugue_platform_ownership.route_projection_install_intent`, `DELETE FROM fugue_platform_ownership.route_projection`} {
 		mustDeny(authorizer, forbidden)
 	}
 	mustDeny(installer, `SELECT * FROM fugue_platform_ownership.read_route_projection_authorization_v1('fixture',1,1)`)
@@ -123,12 +108,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		mustNoErr(t, json.Unmarshal(raw, &body))
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		digest := testkit.Must(platformconfig.Digest(body))(t)
-		a := testkit.Must(platformsafety.SignPlatformArtifact(model.PlatformArtifact{
-			ID: id, ArtifactKind: kind, ScopeKey: scope, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope},
-			SchemaVersion: model.PlatformArtifactSchemaVersionV1, Generation: generation, GenerationSequence: 1,
-			Status: model.PlatformArtifactStatusValidated, Content: body, ContentHash: digest,
-			CreatedByType: model.ActorTypeBootstrap, CreatedByID: "fixture", CreatedAt: now, UpdatedAt: now,
-		}, keys))(t)
+		a := testkit.Must(platformsafety.SignPlatformArtifact(model.PlatformArtifact{ID: id, ArtifactKind: kind, ScopeKey: scope, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, SchemaVersion: model.PlatformArtifactSchemaVersionV1, Generation: generation, GenerationSequence: 1, Status: model.PlatformArtifactStatusValidated, Content: body, ContentHash: digest, CreatedByType: model.ActorTypeBootstrap, CreatedByID: "fixture", CreatedAt: now, UpdatedAt: now}, keys))(t)
 		reference := id == "fixture-dns"
 		if reference {
 			exec(`INSERT INTO public.fugue_platform_artifact_contents
@@ -138,13 +118,8 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		a = testkit.Must(pgInsertPlatformArtifact(ctx, db, a, reference))(t)
 		return a
 	}
-	hold := platformproducer.OfflineEdge{EdgeID: "fixture-edge", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance",
-		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
-	static := create("fixture-static", model.PlatformArtifactKindPlatformIntent, "global", "static-v1", platformconfig.PlatformIntent{
-		SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "static-v1",
-		DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: hold.EdgeGroupID, Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}},
-		Routes:       []platformconfig.RouteIntent{{Hostname: hold.Recovery.Hostname, Kind: model.EdgeRouteKindPlatform, UpstreamURL: "http://127.0.0.1:8080", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}},
-	})
+	hold := platformproducer.OfflineEdge{EdgeID: "fixture-edge", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance", Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
+	static := create("fixture-static", model.PlatformArtifactKindPlatformIntent, "global", "static-v1", platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "static-v1", DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: hold.EdgeGroupID, Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}, Routes: []platformconfig.RouteIntent{{Hostname: hold.Recovery.Hostname, Kind: model.EdgeRouteKindPlatform, UpstreamURL: "http://127.0.0.1:8080", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}}})
 	probe := &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 8, MaxProbes: 4096}
 	dns := create("fixture-dns", model.PlatformArtifactKindPolicySnapshot, "global", "dns-v1", platformproducer.ProjectionPolicyInput{
 		SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "dns-v1",
@@ -155,11 +130,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		Clients:     []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}},
 		Cohorts:     []platformconfig.TrafficRolloutCohort{{ID: "fixture", EdgeGroupIDs: []string{hold.EdgeGroupID}}},
 	})
-	gate := create("fixture-gate", model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "producer-v1", platformproducer.Policy{
-		SchemaVersion: platformproducer.Schema, Mode: "shadow", Generation: "producer-v1",
-		TargetScope: "global", InputSource: "business-static-intent", IntervalSeconds: 30, RefreshSeconds: 120,
-		StaticIntentArtifactID: static.ID, StaticIntentDigest: static.ContentHash, DNSPolicyArtifactID: dns.ID, DNSPolicyDigest: dns.ContentHash,
-	})
+	gate := create("fixture-gate", model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "producer-v1", platformproducer.Policy{SchemaVersion: platformproducer.Schema, Mode: "shadow", Generation: "producer-v1", TargetScope: "global", InputSource: "business-static-intent", IntervalSeconds: 30, RefreshSeconds: 120, StaticIntentArtifactID: static.ID, StaticIntentDigest: static.ContentHash, DNSPolicyArtifactID: dns.ID, DNSPolicyDigest: dns.ContentHash})
 	const lane = "policy_snapshot|platform-config-producer|shadow"
 	exec(`INSERT INTO fugue_platform_artifact_releases
 		(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,released_at,created_at,updated_at,lane_key,version,fencing_token)
@@ -179,14 +150,12 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	// The API baseline must yield a nonempty schedule before any projection
 	// has been installed. The sign-only command must not have stored it.
 	got, err := PreviewAPIRouteRecovery(ctx, db, keys, false)
-	testkit.Requiref(t, !(err != nil || got.Binding != want || got.At.IsZero() || got.Schedule.Declarations != 1 || got.Schedule.Due != 1 ||
-		!platformproducer.ValidDigest(got.Schedule.InputDigest) || !platformproducer.ValidDigest(got.Schedule.DueDigest)), "unexpected baseline: %+v, %v", got, err)
+	testkit.Requiref(t, !(err != nil || got.Binding != want || got.At.IsZero() || got.Schedule.Declarations != 1 || got.Schedule.Due != 1 || !platformproducer.ValidDigest(got.Schedule.InputDigest) || !platformproducer.ValidDigest(got.Schedule.DueDigest)), "unexpected baseline: %+v, %v", got, err)
 	if _, err := checkpointpg.ReadProjection(ctx, db, public, got.At); !errors.Is(err, checkpointpg.ErrProjectionUnavailable) {
 		t.Fatalf("preview or signer installed a projection: %v", err)
 	}
 	projection, err := offlinerecovery.VerifyRouteProjection(public, time.Now(), want, signed.Body, signed.Signature)
-	testkit.Requiref(t, !(err != nil || projection.Binding != want || len(projection.RouteHolds) != 1 || len(projection.RouteKeys) != 1 ||
-		projection.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold) || projection.IssuedAt.After(got.At)), "unexpected signed projection: %+v, %v", projection, err)
+	testkit.Requiref(t, !(err != nil || projection.Binding != want || len(projection.RouteHolds) != 1 || len(projection.RouteKeys) != 1 || projection.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold) || projection.IssuedAt.After(got.At)), "unexpected signed projection: %+v, %v", projection, err)
 	authorize := func(envelope SignedRouteRecoveryProjection) error {
 		_, err := AuthorizeRouteRecoveryProjection(ctx, authorizer, public, keys, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence, envelope)
 		return err
@@ -223,11 +192,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	exec(`UPDATE public.fugue_platform_artifacts SET metadata_json=$2::jsonb WHERE id=$1`, dns.ID, metadata)
 	// A writer that already holds the lane or an artifact prevents the
 	// installer from persisting a projection derived from the old snapshot.
-	for _, locked := range []string{
-		`SELECT 1 FROM fugue_platform_release_lanes WHERE lane_key='policy_snapshot|platform-config-producer|shadow' FOR UPDATE`,
-		`SELECT 1 FROM fugue_platform_artifact_contents WHERE content_hash=(SELECT content_ref_hash FROM fugue_platform_artifacts WHERE id='fixture-dns') FOR UPDATE`,
-		`SELECT 1 FROM fugue_platform_artifacts WHERE id='fixture-dns' FOR UPDATE`,
-	} {
+	for _, locked := range []string{`SELECT 1 FROM fugue_platform_release_lanes WHERE lane_key='policy_snapshot|platform-config-producer|shadow' FOR UPDATE`, `SELECT 1 FROM fugue_platform_artifact_contents WHERE content_hash=(SELECT content_ref_hash FROM fugue_platform_artifacts WHERE id='fixture-dns') FOR UPDATE`, `SELECT 1 FROM fugue_platform_artifacts WHERE id='fixture-dns' FOR UPDATE`} {
 		func() {
 			tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 			defer tx.Rollback()

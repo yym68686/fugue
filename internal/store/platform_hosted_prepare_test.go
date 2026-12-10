@@ -30,10 +30,7 @@ func TestHostedPreparationOfferPostgresCAS(t *testing.T) {
 	defer db.Close()
 	tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
-	for _, q := range []string{
-		`CREATE TEMP TABLE fugue_platform_artifacts(id text,content_hash text,artifact_kind text,scope_key text,status text,updated_at timestamptz) ON COMMIT DROP`,
-		`SET LOCAL search_path TO pg_temp`, schemamigrate.HostedPrepareOffersSQL, schemamigrate.HostedProgramImagesSQL,
-	} {
+	for _, q := range []string{`CREATE TEMP TABLE fugue_platform_artifacts(id text,content_hash text,artifact_kind text,scope_key text,status text,updated_at timestamptz) ON COMMIT DROP`, `SET LOCAL search_path TO pg_temp`, schemamigrate.HostedPrepareOffersSQL, schemamigrate.HostedProgramImagesSQL} {
 		testkit.NoErr(t, testkit.Err(tx.Exec(q)))
 	}
 	d := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }

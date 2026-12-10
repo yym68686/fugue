@@ -29,11 +29,7 @@ func publicationPreparationFixture(t *testing.T, mode string) (*Store, *archiveT
 	for _, p := range pins {
 		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: p.Key, Digest: p.Digest, ExpectedToken: p.Token, Release: true, Apply: true})))
 	}
-	for _, q := range []string{
-		`INSERT INTO fugue_platform_input_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,ordinal,chunk_hash,data FROM fugue_platform_input_hot_chunks`,
-		`DELETE FROM fugue_platform_input_hot_chunks`,
-		`UPDATE fugue_platform_input_manifests SET storage_location='legacy'`,
-	} {
+	for _, q := range []string{`INSERT INTO fugue_platform_input_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,ordinal,chunk_hash,data FROM fugue_platform_input_hot_chunks`, `DELETE FROM fugue_platform_input_hot_chunks`, `UPDATE fugue_platform_input_manifests SET storage_location='legacy'`} {
 		testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 	}
 	objects := &archiveTestObjects{}
@@ -43,8 +39,7 @@ func publicationPreparationFixture(t *testing.T, mode string) (*Store, *archiveT
 		testkit.NoErr(t, testkit.Err(routeCompilerInputArchive(t.Context(), s.db, objects, backend, p.Digest)))
 	}
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks`)))
-	c := PublicationInputPreparationContract{Version: 1, Mode: mode, ArtifactID: "activation-artifact-001", OperationKey: "neutral-publication-prepare",
-		CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 2, MaxRawBytes: 2048, MaxStoredBytes: 2048, MaxGetBytes: 65536, MaxGetRequests: 2, MaxSeconds: 30}}
+	c := PublicationInputPreparationContract{Version: 1, Mode: mode, ArtifactID: "activation-artifact-001", OperationKey: "neutral-publication-prepare", CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 2, MaxRawBytes: 2048, MaxStoredBytes: 2048, MaxGetBytes: 65536, MaxGetRequests: 2, MaxSeconds: 30}}
 	switch mode {
 	case "release":
 		c.Request = model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}
@@ -109,13 +104,7 @@ func TestPublicationPreparationPostgresRefusesStaleBeforeGETAndAfterRestore(t *t
 				case "keyring":
 					s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("changed", "changed", "", "", nil))
 				default:
-					q := map[string]string{
-						"artifact": `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id='activation-artifact-001'`,
-						"lkg":      `UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`,
-						"epoch":    `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`,
-						"geometry": `UPDATE fugue_platform_input_manifests SET created_at=created_at+interval '1 second'`,
-						"pin":      `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`,
-					}[change]
+					q := map[string]string{"artifact": `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id='activation-artifact-001'`, "lkg": `UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`, "epoch": `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`, "geometry": `UPDATE fugue_platform_input_manifests SET created_at=created_at+interval '1 second'`, "pin": `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`}[change]
 					testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 				}
 				before := publicationInputCounts(t, s)

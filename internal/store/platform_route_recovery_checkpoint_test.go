@@ -108,11 +108,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	}
 	exec(admin, arm, []string{route, empty})
 	exec(admin, arm, []string{route}) // idempotent; never reimports the tombstone
-	for _, q := range []string{
-		`UPDATE public.fugue_meta SET value='old completion' WHERE key=$1`,
-		`DELETE FROM public.fugue_meta WHERE key=$1`,
-		`UPDATE public.fugue_meta SET key='other' WHERE key=$1`,
-	} {
+	for _, q := range []string{`UPDATE public.fugue_meta SET value='old completion' WHERE key=$1`, `DELETE FROM public.fugue_meta WHERE key=$1`, `UPDATE public.fugue_meta SET key='other' WHERE key=$1`} {
 		_, err := apiDB.ExecContext(ctx, q, rawKey)
 		sqlState(err, "42501")
 	}
@@ -145,8 +141,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	transfer := func(from, to string, epoch int64, receipt string) {
 		t.Helper()
 		var next int64
-		err := admin.QueryRowContext(ctx, `SELECT fugue_platform_ownership.transfer_v1('offline-recovery',$1,$2,$3,$4)`,
-			epoch, from, to, "sha256:"+strings.Repeat(receipt, 64)).Scan(&next)
+		err := admin.QueryRowContext(ctx, `SELECT fugue_platform_ownership.transfer_v1('offline-recovery',$1,$2,$3,$4)`, epoch, from, to, "sha256:"+strings.Repeat(receipt, 64)).Scan(&next)
 		testkit.Requiref(t, !(err != nil || next != epoch+1), "transfer %d: %d, %v", epoch, next, err)
 	}
 	const put = `SELECT fugue_platform_ownership.put_route_checkpoint_v1($1,$2,$3,$4)`
@@ -213,10 +208,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	// The hosted selector loads recovery evidence in the same snapshot as
 	// physical inventory and retirement; it must not read the tombstone.
 	now := time.Now().UTC()
-	hold := platformproducer.OfflineEdge{
-		EdgeID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "192.0.2.1", Reason: "maintenance",
-		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800},
-	}
+	hold := platformproducer.OfflineEdge{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "192.0.2.1", Reason: "maintenance", Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
 	digest := platformproducer.OfflineRecoveryDigest(hold)
 	body := testkit.Must(json.Marshal(platformproducer.OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: digest, LastSuccess: now, LastAttempt: now, ProofValidUntil: now.Add(time.Hour), Successes: 3, Admitted: true}))(t)
 	exec(apiDB, legacyWrite, observationCheckpointKey(platformproducer.OfflineRecoveryKey(hold)), string(body))
@@ -225,11 +217,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	proposal := platformconfig.HostedScopeProposal{Physical: []platformconfig.HostedAddressHold{physical}, Eligible: []platformconfig.HostedAddressHold{physical}}
 	hosted := testkit.Must(admin.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}))(t)
 	defer hosted.Rollback()
-	for _, statement := range []string{
-		`CREATE TEMP TABLE fugue_edge_nodes(id text PRIMARY KEY, edge_group_id text, public_ipv4 text, public_ipv6 text)`,
-		`CREATE TEMP TABLE fugue_platform_consumer_retirements(consumer_id text, artifact_kind text, scope_key text)`,
-		`INSERT INTO pg_temp.fugue_edge_nodes VALUES('edge-a','edge-group-a','192.0.2.1','')`,
-	} {
+	for _, statement := range []string{`CREATE TEMP TABLE fugue_edge_nodes(id text PRIMARY KEY, edge_group_id text, public_ipv4 text, public_ipv6 text)`, `CREATE TEMP TABLE fugue_platform_consumer_retirements(consumer_id text, artifact_kind text, scope_key text)`, `INSERT INTO pg_temp.fugue_edge_nodes VALUES('edge-a','edge-group-a','192.0.2.1','')`} {
 		testkit.NoErr(t, testkit.Err(hosted.ExecContext(ctx, statement)))
 	}
 	mustNoErr(t, pgCheckHostedPhysicalWithRecovery(ctx, hosted, proposal, []platformproducer.OfflineEdge{hold}, now, true))

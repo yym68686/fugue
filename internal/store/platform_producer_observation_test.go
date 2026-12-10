@@ -57,10 +57,7 @@ func TestProducerGuardObservationDNSOutputIsBoundedAndOwned(t *testing.T) {
 	observe(platformproducer.DNSOutputStageCount, time.Hour, platformproducer.DNSOutputCacheMiss)
 	trace.finish()
 	receipt := mutation.producerGuardObservation()
-	testkit.Require(t, !(len(receipt.DNSOutput) != 2 || receipt.DNSOutput[0].Stage != "fingerprint" ||
-		receipt.DNSOutput[0].Calls != 100 || receipt.DNSOutput[0].ElapsedMS != 60 ||
-		receipt.DNSOutput[1].Stage != "cache_lookup" || receipt.DNSOutput[1].Calls != 101 ||
-		receipt.DNSOutput[1].ElapsedMS != 103), "unexpected timing partition", receipt.DNSOutput)
+	testkit.Require(t, !(len(receipt.DNSOutput) != 2 || receipt.DNSOutput[0].Stage != "fingerprint" || receipt.DNSOutput[0].Calls != 100 || receipt.DNSOutput[0].ElapsedMS != 60 || receipt.DNSOutput[1].Stage != "cache_lookup" || receipt.DNSOutput[1].Calls != 101 || receipt.DNSOutput[1].ElapsedMS != 103), "unexpected timing partition", receipt.DNSOutput)
 	testkit.Require(t, *receipt.DNSCache == (platformProducerDNSCacheCounts{Hit: 100, Miss: 1, NotApplicable: 100}), "unexpected cache results", *receipt.DNSCache)
 	observe(platformproducer.DNSOutputFingerprint, time.Millisecond, platformproducer.DNSOutputCacheNotApplicable)
 	testkit.Require(t, !(receipt.DNSOutput[0].Calls != 100 || receipt.DNSCache.NotApplicable != 100), "observation changed after projection")

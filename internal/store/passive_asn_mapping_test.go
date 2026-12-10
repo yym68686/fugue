@@ -35,22 +35,14 @@ func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T)
 	source := create("global", "mapping-input", map[string]any{"dns_client_policies": want})
 	activate := func(generation, mode string) model.PlatformArtifact {
 		t.Helper()
-		policy := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: generation,
-			Mode: mode, TargetScope: "global", InputSource: "business-static-intent",
-			StaticIntentArtifactID: "fixture-static", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64),
-			DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash, IntervalSeconds: 60, RefreshSeconds: 300}
+		policy := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: generation, Mode: mode, TargetScope: "global", InputSource: "business-static-intent", StaticIntentArtifactID: "fixture-static", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64), DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash, IntervalSeconds: 60, RefreshSeconds: 300}
 		body := testkit.Must(json.Marshal(policy))(t)
 		var content map[string]any
 		mustNoErr(t, json.Unmarshal(body, &content))
 		gate := create(platformproducer.Scope, generation, content)
 		exec(`UPDATE fugue_platform_artifact_releases SET status='superseded' WHERE status='active'`)
 		now := time.Now().UTC()
-		testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifactRelease(ctx, s.db, model.PlatformArtifactRelease{
-			ID: "release-" + generation, ArtifactID: gate.ID, ArtifactKind: gate.ArtifactKind,
-			ScopeKey: gate.ScopeKey, Scope: gate.Scope, Generation: gate.Generation,
-			ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, Status: model.PlatformArtifactReleaseStatusActive,
-			Version: 1, FencingToken: 2, ReleasedAt: now, CreatedAt: now, UpdatedAt: now,
-		})))
+		testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifactRelease(ctx, s.db, model.PlatformArtifactRelease{ID: "release-" + generation, ArtifactID: gate.ID, ArtifactKind: gate.ArtifactKind, ScopeKey: gate.ScopeKey, Scope: gate.Scope, Generation: gate.Generation, ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, Status: model.PlatformArtifactReleaseStatusActive, Version: 1, FencingToken: 2, ReleasedAt: now, CreatedAt: now, UpdatedAt: now})))
 		return gate
 	}
 	read := func() ([]platformconfig.DNSClientPolicy, error) {

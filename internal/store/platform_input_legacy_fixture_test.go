@@ -27,11 +27,7 @@ func (s *Store) ensureLegacyCompilerInputFixture(snapshot platformconfig.Runtime
 		return err
 	}
 	defer tx.Rollback()
-	for _, statement := range []string{
-		`INSERT INTO fugue_platform_input_chunks SELECT * FROM fugue_platform_input_hot_chunks WHERE content_hash=$1 ON CONFLICT DO NOTHING`,
-		`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`,
-		`UPDATE fugue_platform_input_manifests SET storage_location='legacy' WHERE content_hash=$1 AND format IN ('runtime-snapshot-json-v1','runtime-snapshot-json-chunk-codec-v2')`,
-	} {
+	for _, statement := range []string{`INSERT INTO fugue_platform_input_chunks SELECT * FROM fugue_platform_input_hot_chunks WHERE content_hash=$1 ON CONFLICT DO NOTHING`, `DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, `UPDATE fugue_platform_input_manifests SET storage_location='legacy' WHERE content_hash=$1 AND format IN ('runtime-snapshot-json-v1','runtime-snapshot-json-chunk-codec-v2')`} {
 		if _, err := tx.Exec(statement, digest); err != nil {
 			return err
 		}

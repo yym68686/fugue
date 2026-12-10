@@ -14,12 +14,7 @@ func TestEdgeInventoryFencesLateOldPodAndEnforcesGroupMinimum(t *testing.T) {
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	epoch := model.EdgeActiveEpoch{EdgeGroupID: "edge-group", Slot: model.EdgeSlotA, ReleaseEpoch: "active", FenceSequence: 3, MinHealthyInstances: 1}
 	makeInstance := func(uid, bundle string, age, heartbeat time.Duration) model.EdgeNodeInstance {
-		return model.EdgeNodeInstance{
-			EdgeID: "edge-1", EdgeGroupID: epoch.EdgeGroupID, Slot: epoch.Slot, InstanceUID: uid, ReleaseEpoch: epoch.ReleaseEpoch,
-			CreatedAt: start.Add(age), HealthStateSince: start.Add(age + time.Second), LastHeartbeatAt: start.Add(heartbeat),
-			EffectiveHealthy: true,
-			Node:             model.EdgeNode{ID: "edge-1", EdgeGroupID: epoch.EdgeGroupID, Status: model.EdgeHealthHealthy, RouteBundleVersion: bundle, TokenHash: "must-not-leak"},
-		}
+		return model.EdgeNodeInstance{EdgeID: "edge-1", EdgeGroupID: epoch.EdgeGroupID, Slot: epoch.Slot, InstanceUID: uid, ReleaseEpoch: epoch.ReleaseEpoch, CreatedAt: start.Add(age), HealthStateSince: start.Add(age + time.Second), LastHeartbeatAt: start.Add(heartbeat), EffectiveHealthy: true, Node: model.EdgeNode{ID: "edge-1", EdgeGroupID: epoch.EdgeGroupID, Status: model.EdgeHealthHealthy, RouteBundleVersion: bundle, TokenHash: "must-not-leak"}}
 	}
 	rows := []model.EdgeNodeInstance{makeInstance("pod-old", "stale-bundle", 0, 5*time.Second), makeInstance("pod-new", "current-bundle", 2*time.Second, 4*time.Second)}
 	nodes, groups, err := AggregateActiveNodes(rows, []model.EdgeActiveEpoch{epoch}, nil, epoch.EdgeGroupID)

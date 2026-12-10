@@ -87,8 +87,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	exec(`INSERT INTO fugue_edge_nodes(id,edge_group_id,public_ipv4,status,healthy,caddy_last_error,token_hash,last_heartbeat_at,created_at,updated_at)
 		VALUES ('named','edge-group-a','192.0.2.1','degraded',true,'private error','private hash',now(),now(),now()),
 		('foreign','edge-group-a','192.0.2.2','healthy',true,'','another private hash',now(),now(),now())`)
-	hold := platformproducer.OfflineEdge{EdgeID: "named", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance",
-		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
+	hold := platformproducer.OfflineEdge{EdgeID: "named", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance", Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
 	at := time.Date(2030, 1, 2, 3, 9, 5, 0, time.UTC)
 	namedKey := platformproducer.OfflineRecoveryDigest(hold)
 	foreignKey := digest("e")
@@ -165,13 +164,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	if _, err := checkpointpg.ReadNode(ctx, guardian, "foreign"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("unprojected node was readable: %v", err)
 	}
-	for _, q := range []string{
-		`SELECT token_hash FROM public.fugue_edge_nodes`,
-		`SELECT content_json FROM public.fugue_platform_artifacts`,
-		`SELECT value FROM public.fugue_meta`,
-		`SELECT fugue_platform_ownership.read_route_checkpoint_v1('sha256:')`,
-		`UPDATE fugue_platform_ownership.route_projection SET release_version=4`,
-	} {
+	for _, q := range []string{`SELECT token_hash FROM public.fugue_edge_nodes`, `SELECT content_json FROM public.fugue_platform_artifacts`, `SELECT value FROM public.fugue_meta`, `SELECT fugue_platform_ownership.read_route_checkpoint_v1('sha256:')`, `UPDATE fugue_platform_ownership.route_projection SET release_version=4`} {
 		testkit.WantErrf(t, testkit.Err(guardian.ExecContext(ctx, q)), "Guardian received a base table capability: %s", q)
 	}
 	exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, lane)

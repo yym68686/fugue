@@ -217,13 +217,7 @@ func TestHotInventoryPostgresBatchMatchesSingleIdentityValidation(t *testing.T) 
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	mustNoErr(t, err)
 	defer tx.Rollback()
-	refs := []inputarchive.HotReference{
-		{Kind: "artifact", ID: "artifact-neutral-1"},
-		{Kind: "input", ID: digest},
-		{Kind: "generation", ID: "artifact-neutral-1", ArtifactKind: "edge_route_bundle", ScopeKey: "scope-neutral"},
-		{Kind: "artifact", ID: "artifact-missing-neutral"},
-		{Kind: "input", ID: "sha256:" + strings.Repeat("f", 64)},
-	}
+	refs := []inputarchive.HotReference{{Kind: "artifact", ID: "artifact-neutral-1"}, {Kind: "input", ID: digest}, {Kind: "generation", ID: "artifact-neutral-1", ArtifactKind: "edge_route_bundle", ScopeKey: "scope-neutral"}, {Kind: "artifact", ID: "artifact-missing-neutral"}, {Kind: "input", ID: "sha256:" + strings.Repeat("f", 64)}}
 	batch, err := resolveCompilerInputHotBatch(t.Context(), tx, refs)
 	testkit.Require(t, !(err != nil || len(batch) != 3), "bounded metadata batch coverage changed", batch, err)
 	for _, ref := range refs {
@@ -285,17 +279,13 @@ func TestHotInventoryPostgresLargeRouteDecodeMatchesSingle(t *testing.T) {
 				var cost CompilerInputHotCost
 				got, batchErr := resolveCompilerInputHotBatchWithIndex(t.Context(), tx, []inputarchive.HotReference{ref}, &cost, indexed)
 				_ = tx.Rollback()
-				if batchErr != nil || singleErr != nil && len(got) != 0 || singleErr == nil && !reflect.DeepEqual(want, got[ref]) {
-					t.Fatal("large route/TLS decoder changed single-read semantics", indexed, a.ArtifactKind, variant, singleErr, batchErr)
-				}
+				testkit.Require(t, !(batchErr != nil || singleErr != nil && len(got) != 0 || singleErr == nil && !reflect.DeepEqual(want, got[ref])), "large route/TLS decoder changed single-read semantics", indexed, a.ArtifactKind, variant, singleErr, batchErr)
 				decode := cost.Artifacts.DecodeByKind[a.ArtifactKind]
 				var rejected int64
 				if singleErr != nil {
 					rejected = 1
 				}
-				if decode == nil || decode.Attempts != 1 || decode.SourceBytes < 64<<10 || decode.Rejected != rejected {
-					t.Fatal("large source accounting or rejection changed", indexed, a.ArtifactKind, variant, cost.Artifacts)
-				}
+				testkit.Require(t, !(decode == nil || decode.Attempts != 1 || decode.SourceBytes < 64<<10 || decode.Rejected != rejected), "large source accounting or rejection changed", indexed, a.ArtifactKind, variant, cost.Artifacts)
 				// Safe shallow route/TLS sources transport only dependency fields;
 				// overflow sources retain full bytes for the generic decoder.
 				testkit.Require(t, !(variant == "ignored-overflow" && decode.TransportBytes < 64<<10), "overflow source was projected instead of retaining full bytes", indexed, a.ArtifactKind, cost.Artifacts)

@@ -21,8 +21,7 @@ func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	keys := bundleauth.NewKeyring("test-key-for-hosted-only-registration", "test", "", "", nil)
 	s.ConfigurePlatformArtifactSigning(keys)
-	hold := platformproducer.OfflineEdge{EdgeID: "edge-test", EdgeGroupID: "edge-group-test", PublicIPv4: "8.8.8.8", Reason: "quota_exhausted", KeepHostedRouteTLS: true,
-		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "app.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
+	hold := platformproducer.OfflineEdge{EdgeID: "edge-test", EdgeGroupID: "edge-group-test", PublicIPv4: "8.8.8.8", Reason: "quota_exhausted", KeepHostedRouteTLS: true, Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "app.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
 	sign := func(t *testing.T, a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
 		a.Scope = model.PlatformArtifactScope{ScopeType: "global"}
@@ -105,16 +104,6 @@ func TestPlatformExpectedConsumerSetRejectsInvalidCardinality(t *testing.T) {
 func expectedConsumerSetFixture(t *testing.T, revision int64) model.PlatformExpectedConsumerSet {
 	t.Helper()
 	preparedAt := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
-	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
-		ReleaseSetID:      "release-set-test",
-		ArtifactReleaseID: "artifact-release-test",
-		ArtifactKind:      model.PlatformArtifactKindCaddyRouteConfig,
-		Scope:             model.PlatformArtifactScope{ScopeType: "global"},
-		ScopeKey:          "global",
-		Generation:        "generation-test",
-		Revision:          revision,
-		PreparedAt:        preparedAt.Add(time.Duration(revision-1) * time.Minute),
-		Topology:          platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-test", EdgeGroupID: "edge-group-test", Country: "US"}}},
-	}))(t)
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "release-set-test", ArtifactReleaseID: "artifact-release-test", ArtifactKind: model.PlatformArtifactKindCaddyRouteConfig, Scope: model.PlatformArtifactScope{ScopeType: "global"}, ScopeKey: "global", Generation: "generation-test", Revision: revision, PreparedAt: preparedAt.Add(time.Duration(revision-1) * time.Minute), Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-test", EdgeGroupID: "edge-group-test", Country: "US"}}}}))(t)
 	return set
 }

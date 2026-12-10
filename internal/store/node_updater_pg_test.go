@@ -75,14 +75,7 @@ ORDER BY CASE
 END, created_at ASC, id ASC
 LIMIT $4
 `)
-	mock.ExpectQuery(query).
-		WithArgs("nodeupdater_test", model.NodeUpdateTaskStatusPending, sqlmock.AnyArg(), 1, sqlmock.AnyArg(), sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "node_updater_id", "machine_id", "runtime_id", "node_key_id",
-			"cluster_node_name", "task_type", "status", "payload_json", "result_message",
-			"error_message", "logs_json", "requested_by_type", "requested_by_id", "created_at",
-			"updated_at", "claimed_at", "completed_at",
-		}))
+	mock.ExpectQuery(query).WithArgs("nodeupdater_test", model.NodeUpdateTaskStatusPending, sqlmock.AnyArg(), 1, sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "node_updater_id", "machine_id", "runtime_id", "node_key_id", "cluster_node_name", "task_type", "status", "payload_json", "result_message", "error_message", "logs_json", "requested_by_type", "requested_by_id", "created_at", "updated_at", "claimed_at", "completed_at"}))
 	tasks := testkit.Must(stateStore.ListPendingNodeUpdateTasks("nodeupdater_test", 1))(t)
 	testkit.Requiref(t, len(tasks) == 0, "expected no mocked tasks, got %+v", tasks)
 	mustNoErr(t, mock.ExpectationsWereMet())

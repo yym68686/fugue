@@ -69,8 +69,7 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 	})
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock_shared`).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*RETURNING`).
-		WillReturnRows(platformConsumerRows(t, consumer))
+	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*RETURNING`).WillReturnRows(platformConsumerRows(t, consumer))
 	mock.ExpectCommit()
 	created := testkit.Must(s.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{
 		ConsumerID:                consumer.ConsumerID,
@@ -97,9 +96,7 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 		ProbeStatus:               consumer.ProbeStatus,
 	}))(t)
 	assertPlatformConsumerEnvelope(t, created, issuedAt)
-	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE artifact_kind = \$1 AND scope_key = \$2`).
-		WithArgs(consumer.ArtifactKind, consumer.ScopeKey).
-		WillReturnRows(platformConsumerRows(t, consumer))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE artifact_kind = \$1 AND scope_key = \$2`).WithArgs(consumer.ArtifactKind, consumer.ScopeKey).WillReturnRows(platformConsumerRows(t, consumer))
 	listed := testkit.Must(s.ListPlatformConsumers(consumer.ArtifactKind, consumer.ScopeKey))(t)
 	testkit.Requiref(t, len(listed) == 1, "expected one consumer heartbeat, got %+v", listed)
 	assertPlatformConsumerEnvelope(t, listed[0], issuedAt)
@@ -131,24 +128,14 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 	verified, _ := testkit.Must2(platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}))(t)
 	verified.ID = platformConsumerInstanceID(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey)
 	mock.ExpectBegin()
-	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).
-		WithArgs(claims.ConsumerID(), heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).WithArgs(claims.ConsumerID(), heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock_shared`).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1\s+FOR SHARE`).
-		WithArgs(set.ID).
-		WillReturnRows(expectedConsumerSetRows(t, set))
-	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE consumer_id = \$1 AND artifact_kind = \$2 AND scope_key = \$3\s+FOR UPDATE`).
-		WithArgs(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey).
-		WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
-	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*WHERE NOT fugue_platform_consumer_instances.identity_verified.*EXCLUDED.sequence > fugue_platform_consumer_instances.sequence.*RETURNING`).
-		WillReturnRows(platformConsumerRows(t, verified))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1\s+FOR SHARE`).WithArgs(set.ID).WillReturnRows(expectedConsumerSetRows(t, set))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE consumer_id = \$1 AND artifact_kind = \$2 AND scope_key = \$3\s+FOR UPDATE`).WithArgs(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey).WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
+	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*WHERE NOT fugue_platform_consumer_instances.identity_verified.*EXCLUDED.sequence > fugue_platform_consumer_instances.sequence.*RETURNING`).WillReturnRows(platformConsumerRows(t, verified))
 	mock.ExpectCommit()
-	created := testkit.Must(consumerHeartbeatBusinessTransaction(t, s,
-		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
-	))(t)
-	testkit.Requiref(t, !(!created.IdentityVerified || created.ID != verified.ID || created.Sequence != heartbeat.Sequence ||
-		created.ExpectedConsumerSetID != set.ID || created.CredentialID != claims.CredentialID), "unexpected trusted postgres consumer: %+v", created)
+	created := testkit.Must(consumerHeartbeatBusinessTransaction(t, s, claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil))(t)
+	testkit.Requiref(t, !(!created.IdentityVerified || created.ID != verified.ID || created.Sequence != heartbeat.Sequence || created.ExpectedConsumerSetID != set.ID || created.CredentialID != claims.CredentialID), "unexpected trusted postgres consumer: %+v", created)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -165,38 +152,18 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomicall
 	verified.ID = platformConsumerInstanceID(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey)
 	chainID := platformConsumerHeartbeatAuditChainID(verified)
 	mock.ExpectBegin()
-	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).
-		WithArgs(claims.Component+":"+claims.NodeID, heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).WithArgs(claims.Component+":"+claims.NodeID, heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock_shared`).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1\s+FOR SHARE`).
-		WithArgs(set.ID).
-		WillReturnRows(expectedConsumerSetRows(t, set))
-	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE consumer_id = \$1 AND artifact_kind = \$2 AND scope_key = \$3\s+FOR UPDATE`).
-		WithArgs(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey).
-		WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
-	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*RETURNING`).
-		WillReturnRows(platformConsumerRows(t, verified))
-	mock.ExpectExec(`(?s)INSERT INTO fugue_security_audit_chain_state`).
-		WithArgs(chainID, verified.LastHeartbeatAt).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)SELECT last_sequence, last_hash.*FOR UPDATE`).
-		WithArgs(chainID).
-		WillReturnRows(sqlmock.NewRows([]string{"last_sequence", "last_hash"}).AddRow(0, ""))
-	mock.ExpectExec(`(?s)INSERT INTO fugue_audit_events`).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(`(?s)UPDATE fugue_security_audit_chain_state`).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1\s+FOR SHARE`).WithArgs(set.ID).WillReturnRows(expectedConsumerSetRows(t, set))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE consumer_id = \$1 AND artifact_kind = \$2 AND scope_key = \$3\s+FOR UPDATE`).WithArgs(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey).WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
+	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*RETURNING`).WillReturnRows(platformConsumerRows(t, verified))
+	mock.ExpectExec(`(?s)INSERT INTO fugue_security_audit_chain_state`).WithArgs(chainID, verified.LastHeartbeatAt).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`(?s)SELECT last_sequence, last_hash.*FOR UPDATE`).WithArgs(chainID).WillReturnRows(sqlmock.NewRows([]string{"last_sequence", "last_hash"}).AddRow(0, ""))
+	mock.ExpectExec(`(?s)INSERT INTO fugue_audit_events`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`(?s)UPDATE fugue_security_audit_chain_state`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	audit := bundleauth.NewKeyring("audit-key", "heartbeat-audit:key", "", "", nil)
-	created := testkit.Must(consumerHeartbeatBusinessTransaction(t, s,
-		claims,
-		set.ID,
-		heartbeat,
-		now,
-		platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
-		&audit,
-	))(t)
+	created := testkit.Must(consumerHeartbeatBusinessTransaction(t, s, claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, &audit))(t)
 	testkit.Requiref(t, !(!created.IdentityVerified || created.Sequence != heartbeat.Sequence), "unexpected audited postgres consumer: %+v", created)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -214,22 +181,13 @@ func TestPostgresTrustedHeartbeatRejectsConcurrentReplayAtUpsert(t *testing.T) {
 	bound, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, heartbeat)
 	mustNoErr(t, err)
 	mock.ExpectBegin()
-	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).
-		WithArgs(claims.Component+":"+claims.NodeID, heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).WithArgs(claims.Component+":"+claims.NodeID, heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock_shared`).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1\s+FOR SHARE`).
-		WithArgs(set.ID).
-		WillReturnRows(expectedConsumerSetRows(t, set))
-	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE consumer_id = \$1 AND artifact_kind = \$2 AND scope_key = \$3\s+FOR UPDATE`).
-		WithArgs(bound.ConsumerID, bound.ArtifactKind, bound.ScopeKey).
-		WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
-	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*EXCLUDED.nonce <> fugue_platform_consumer_instances.nonce.*RETURNING`).
-		WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1\s+FOR SHARE`).WithArgs(set.ID).WillReturnRows(expectedConsumerSetRows(t, set))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE consumer_id = \$1 AND artifact_kind = \$2 AND scope_key = \$3\s+FOR UPDATE`).WithArgs(bound.ConsumerID, bound.ArtifactKind, bound.ScopeKey).WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
+	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*EXCLUDED.nonce <> fugue_platform_consumer_instances.nonce.*RETURNING`).WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
 	mock.ExpectRollback()
-	_, err = consumerHeartbeatBusinessTransaction(t, s,
-		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
-	)
+	_, err = consumerHeartbeatBusinessTransaction(t, s, claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil)
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "concurrent replay must lose guarded upsert, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -248,20 +206,12 @@ func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 	mustNoErr(t, err)
 	existing.ID = platformConsumerInstanceID(existing.ConsumerID, existing.ArtifactKind, existing.ScopeKey)
 	mock.ExpectBegin()
-	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).
-		WithArgs(claims.Component+":"+claims.NodeID, heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).
-		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).WithArgs(claims.Component+":"+claims.NodeID, heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock_shared`).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1\s+FOR SHARE`).
-		WithArgs(set.ID).
-		WillReturnRows(expectedConsumerSetRows(t, set))
-	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE consumer_id = \$1 AND artifact_kind = \$2 AND scope_key = \$3\s+FOR UPDATE`).
-		WithArgs(existing.ConsumerID, existing.ArtifactKind, existing.ScopeKey).
-		WillReturnRows(platformConsumerRows(t, existing))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1\s+FOR SHARE`).WithArgs(set.ID).WillReturnRows(expectedConsumerSetRows(t, set))
+	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE consumer_id = \$1 AND artifact_kind = \$2 AND scope_key = \$3\s+FOR UPDATE`).WithArgs(existing.ConsumerID, existing.ArtifactKind, existing.ScopeKey).WillReturnRows(platformConsumerRows(t, existing))
 	mock.ExpectRollback()
-	_, err = consumerHeartbeatBusinessTransaction(t, s,
-		claims, set.ID, heartbeat, now.Add(time.Second), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
-	)
+	_, err = consumerHeartbeatBusinessTransaction(t, s, claims, set.ID, heartbeat, now.Add(time.Second), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil)
 	testkit.Requiref(t, errors.Is(err, platformcontrol.ErrPlatformConsumerHeartbeatReplay), "stored replay must be rejected before write, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -274,8 +224,7 @@ func TestPostgresLegacyHeartbeatCannotOverwriteVerifiedConsumer(t *testing.T) {
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock_shared`).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*WHERE NOT fugue_platform_consumer_instances.identity_verified\s+RETURNING`).
-		WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
+	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*WHERE NOT fugue_platform_consumer_instances.identity_verified\s+RETURNING`).WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
 	mock.ExpectRollback()
 	_, err = s.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{ConsumerID: "edge-worker:edge-node-1", ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global"})
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "legacy postgres heartbeat must not downgrade verified state, got %v", err)
@@ -301,14 +250,7 @@ func platformConsumerRows(t *testing.T, consumer model.PlatformConsumerInstance)
 }
 
 func platformConsumerColumns() []string {
-	return []string{
-		"id", "consumer_id", "credential_id", "token_id", "component", "node_id", "artifact_kind", "scope_key",
-		"release_set_id", "expected_consumer_set_id", "fencing_token", "supported_kinds_json",
-		"protocol_version", "schema_version", "compatibility_capabilities_json",
-		"sequence", "issued_at", "nonce", "generation_sequence", "evidence_hash", "identity_verified",
-		"desired_generation", "actual_generation", "candidate_generation", "lkg_generation", "apply_status", "probe_status",
-		"serving_lkg", "lkg_expired", "last_error", "last_heartbeat_at", "updated_at",
-	}
+	return []string{"id", "consumer_id", "credential_id", "token_id", "component", "node_id", "artifact_kind", "scope_key", "release_set_id", "expected_consumer_set_id", "fencing_token", "supported_kinds_json", "protocol_version", "schema_version", "compatibility_capabilities_json", "sequence", "issued_at", "nonce", "generation_sequence", "evidence_hash", "identity_verified", "desired_generation", "actual_generation", "candidate_generation", "lkg_generation", "apply_status", "probe_status", "serving_lkg", "lkg_expired", "last_error", "last_heartbeat_at", "updated_at"}
 }
 
 func assertPlatformConsumerEnvelope(t *testing.T, consumer model.PlatformConsumerInstance, issuedAt time.Time) {

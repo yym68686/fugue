@@ -45,9 +45,7 @@ func TestListOperationSummariesOmitsDesiredState(t *testing.T) {
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec, ConfigBaseSpec: &desiredSpec, DesiredSource: &desiredSource}))(t)
 	summaries := testkit.Must(s.ListOperationSummariesByApp(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(len(summaries) != 1 || summaries[0].ID != op.ID), "unexpected summaries: %+v", summaries)
-	if summaries[0].DesiredSpec != nil || summaries[0].ConfigBaseSpec != nil || summaries[0].DesiredSource != nil || summaries[0].DesiredOriginSource != nil {
-		t.Fatalf("expected desired state to be omitted from summary, got %+v", summaries[0])
-	}
+	testkit.Requiref(t, !(summaries[0].DesiredSpec != nil || summaries[0].ConfigBaseSpec != nil || summaries[0].DesiredSource != nil || summaries[0].DesiredOriginSource != nil), "expected desired state to be omitted from summary, got %+v", summaries[0])
 	fullOps := testkit.Must(s.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(len(fullOps) != 1 || fullOps[0].DesiredSpec == nil || fullOps[0].DesiredSource == nil), "expected full operation list to keep desired state, got %+v", fullOps)
 }
@@ -65,28 +63,7 @@ WHERE o.tenant_id = $1
   AND o.app_id = $2
 ORDER BY o.created_at ASC, o.id ASC`)).
 		WithArgs("tenant_123", "app_123").
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id",
-			"tenant_id",
-			"type",
-			"status",
-			"execution_mode",
-			"requested_by_type",
-			"requested_by_id",
-			"app_id",
-			"service_id",
-			"source_runtime_id",
-			"target_runtime_id",
-			"desired_replicas",
-			"result_message",
-			"manifest_path",
-			"assigned_runtime_id",
-			"error_message",
-			"created_at",
-			"updated_at",
-			"started_at",
-			"completed_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "type", "status", "execution_mode", "requested_by_type", "requested_by_id", "app_id", "service_id", "source_runtime_id", "target_runtime_id", "desired_replicas", "result_message", "manifest_path", "assigned_runtime_id", "error_message", "created_at", "updated_at", "started_at", "completed_at"}).AddRow(
 			"op_123",
 			"tenant_123",
 			model.OperationTypeDeploy,
@@ -110,11 +87,7 @@ ORDER BY o.created_at ASC, o.id ASC`)).
 		))
 	ops := testkit.Must(s.ListOperationSummariesByApp("tenant_123", false, "app_123"))(t)
 	testkit.Requiref(t, len(ops) == 1, "expected one operation summary, got %+v", ops)
-	if ops[0].DesiredSpec != nil || ops[0].DesiredSource != nil || ops[0].DesiredOriginSource != nil {
-		t.Fatalf("expected desired state to be omitted from summary, got %+v", ops[0])
-	}
-	if ops[0].DesiredReplicas == nil || *ops[0].DesiredReplicas != 2 {
-		t.Fatalf("expected desired replicas summary scalar to be retained, got %+v", ops[0].DesiredReplicas)
-	}
+	testkit.Requiref(t, !(ops[0].DesiredSpec != nil || ops[0].DesiredSource != nil || ops[0].DesiredOriginSource != nil), "expected desired state to be omitted from summary, got %+v", ops[0])
+	testkit.Requiref(t, !(ops[0].DesiredReplicas == nil || *ops[0].DesiredReplicas != 2), "expected desired replicas summary scalar to be retained, got %+v", ops[0].DesiredReplicas)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

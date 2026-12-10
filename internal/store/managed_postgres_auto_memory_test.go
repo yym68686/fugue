@@ -17,9 +17,7 @@ import (
 func autoMemoryBackoffFixture() (time.Time, []model.Operation, []string, map[string]ManagedPostgresAutoMemoryBackoff) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	op := func(service, status string, age time.Duration) model.Operation {
-		return model.Operation{TenantID: "tenant-a", AppID: "app-a", ServiceID: service, Type: model.OperationTypeDatabaseResize,
-			Status: status, RequestedByType: model.ActorTypeSystem, RequestedByID: ManagedPostgresAutoMemoryRequestActorPrefix + "/intent",
-			UpdatedAt: now.Add(-age)}
+		return model.Operation{TenantID: "tenant-a", AppID: "app-a", ServiceID: service, Type: model.OperationTypeDatabaseResize, Status: status, RequestedByType: model.ActorTypeSystem, RequestedByID: ManagedPostgresAutoMemoryRequestActorPrefix + "/intent", UpdatedAt: now.Add(-age)}
 	}
 	ops := []model.Operation{
 		op("old-pending", model.OperationStatusPending, 1000*time.Hour),
@@ -72,8 +70,7 @@ func TestManagedPostgresAutoMemoryBackoffsPostgres(t *testing.T) {
 		requested_by_id text NOT NULL, updated_at timestamptz NOT NULL)`)))
 	now, ops, ids, want := autoMemoryBackoffFixture()
 	for _, op := range ops {
-		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_operations VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			op.TenantID, op.AppID, op.ServiceID, op.Type, op.Status, op.RequestedByType, op.RequestedByID, op.UpdatedAt)))
+		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_operations VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, op.TenantID, op.AppID, op.ServiceID, op.Type, op.Status, op.RequestedByType, op.RequestedByID, op.UpdatedAt)))
 	}
 	assertAutoMemoryBackoffs(t, &Store{db: db, databaseURL: address, dbReady: true}, now, ids, want)
 }
