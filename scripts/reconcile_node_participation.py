@@ -1,20 +1,25 @@
 """Reconcile explicitly authorized intermittent members through normal CI.
 
 This controller never changes placement, DNS, replica counts or group authority.
-Only an inactive Worker may be recreated by the existing recovery primitive.
+An explicitly declared cold start can repair an existing stopped Worker.
 """
 import argparse
+import base64
+import contextlib
 import copy
 import datetime as dt
 import json
 from pathlib import Path
 import re
 import subprocess
+import time
 import urllib.parse
 
 from scripts.configure_edge_release_hold import ANNOTATION, hold, validate_node, validate_reader, validate_retained_workload
-from scripts.edge_node_participation import STATE, STATE_SCHEMA, node_ready, node_service, observe_handoff_participation, participation_owner, read_edge_node, serving_services, verified_dns_exclusion
-from scripts.reconcile_edge_member import Recovery, canonical, now, timestamp, reconcile, without_time
+from scripts.edge_node_participation import STATE, STATE_SCHEMA, items, node_ready, node_service, observe_handoff_participation, participation_owner, read_edge_node, require_isolated_service, serving_services, verified_dns_exclusion
+from scripts.reconcile_edge_member import (ACTIVATION_CAS, Recovery, canonical, digest, now, proof, timestamp, reconcile,
+                                          require_activation_writer, require_front_activation, require_idle_front,
+                                          validate_worker, verified_worker_health, without_time)
 from scripts import run_node_worker_handoff as worker_driver
 
 
@@ -28,7 +33,8 @@ def validate(policy):
         raise ValueError('Bounded members and both code-release readers required')
     seen = set()
     for m in policy['members']:
-        if set(m) != {'node', 'node_uid', 'group', 'component', 'front', 'workers', 'reason', 'adopt_hold', 'stable_seconds', 'probes'} or set(m['workers']) != {'a', 'b'}:
+        required = {'node', 'node_uid', 'group', 'component', 'front', 'workers', 'reason', 'adopt_hold', 'stable_seconds', 'probes'}
+        if not required <= m.keys() <= required | {'cold_start'} or set(m['workers']) != {'a', 'b'}:
             raise ValueError('Exact member identity and both Worker slots required')
         for name in [policy['namespace'], *policy['readers'].values(), m['node'], m['group'], m['component'], m['front'], *m['workers'].values()]:
             if not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,200}', name):
@@ -40,8 +46,90 @@ def validate(policy):
         for p in m['probes']:
             if set(p) != {'host', 'path'} or not re.fullmatch(r'[a-z0-9.-]{1,253}', p['host']) or not p['path'].startswith('/') or any(c in p['path'] for c in '\r\n?#'):
                 raise ValueError('Bounded route probe required')
+        if 'cold_start' in m:
+            validate_cold_start(m['cold_start'], m['group'])
         seen.add(m['node'])
     return policy
+
+
+def validate_cold_start(c, group):
+    if set(c) != {'service_uid', 'front_uid', 'writer_uid', 'worker_daemonset_uid', 'authority_uid', 'authority_record',
+                  'previous_activation', 'old_init_sha256', 'init_script'}:
+        raise ValueError('Exact cold-start declaration required')
+    if any(not re.fullmatch(r'[a-zA-Z0-9-]{1,100}', c[k])
+           for k in ('service_uid', 'front_uid', 'writer_uid', 'worker_daemonset_uid', 'authority_uid')):
+        raise ValueError('Cold start requires physical identities')
+    if not re.fullmatch(r'sha256:[a-f0-9]{64}', c['authority_record']) or not re.fullmatch(r'[a-f0-9]{64}', c['old_init_sha256']):
+        raise ValueError('Cold start requires exact authority and init predecessor digests')
+    if not isinstance(c['init_script'], str) or not 1 <= len(c['init_script']) <= 8192 or digest(c['init_script']) == c['old_init_sha256']:
+        raise ValueError('Cold start requires a different reviewed init command')
+    a = c['previous_activation']
+    required = {'schema', 'edge_group_id', 'generation', 'active_slot', 'bundle_generation',
+                'worker_source_commit', 'worker_image_digest', 'authority', 'operation', 'reason', 'updated_at'}
+    if (not required <= a.keys() <= required | {'previous_slot', 'rollback_of_generation'} or
+            a['schema'] != 'edge-front-group-activation/v1' or a['edge_group_id'] != group or
+            a['authority'] != 'edge-control' or a['operation'] not in ('initialize', 'promote', 'rollback') or
+            type(a['generation']) is not int or not 0 < a['generation'] < 2**64 - 1 or a['active_slot'] not in ('a', 'b') or
+            not re.fullmatch(r'[a-f0-9]{40}', a['worker_source_commit']) or
+            not re.fullmatch(r'sha256:[a-f0-9]{64}', a['worker_image_digest']) or
+            not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,253}', a['bundle_generation'])):
+        raise ValueError('Cold start requires the exact local predecessor activation')
+    if timestamp(a['updated_at']).tzinfo is None:
+        raise ValueError('Cold start predecessor timestamp lacks timezone')
+
+
+def cold_target(c, authority):
+    previous = c['previous_activation']
+    if authority['groupId'] != previous['edge_group_id'] or authority['currentRecordDigest'] != c['authority_record']:
+        raise ValueError('Cold-start group authority changed')
+    target = dict(previous, generation=authority['currentFrontGeneration'], active_slot=authority['currentWorkerSlot'],
+                  bundle_generation=authority['currentBundleGeneration'], worker_source_commit=authority['currentWorkerSourceSha'],
+                  worker_image_digest=authority['currentWorkerImageDigest'])
+    if (type(target['generation']) is not int or not 0 < target['generation'] < 2**64 - 1 or
+            target['active_slot'] not in ('a', 'b') or not re.fullmatch(r'[a-f0-9]{40}', target['worker_source_commit']) or
+            not re.fullmatch(r'sha256:[a-f0-9]{64}', target['worker_image_digest']) or
+            not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,253}', target['bundle_generation'])):
+        raise ValueError('Cold-start committed activation identity is incomplete')
+    if without_time(target) == without_time(previous):
+        return target
+    exact_rollback = (
+        previous['operation'] == 'rollback' and previous.get('rollback_of_generation') == target['generation'] and
+        previous['generation'] == target['generation'] + 1 and previous.get('previous_slot') == target['active_slot'] and
+        previous['active_slot'] == authority.get('previousWorkerSlot') and
+        previous['worker_source_commit'] == authority.get('previousWorkerSourceSha') and
+        previous['worker_image_digest'] == authority.get('previousWorkerImageDigest') and
+        previous['bundle_generation'] in (authority.get('previousBundleGeneration'), target['bundle_generation']))
+    if previous['active_slot'] == target['active_slot'] or (previous['generation'] >= target['generation'] and not exact_rollback):
+        raise ValueError('Cold start lacks an exact committed alternate slot or retained rollback')
+    target.pop('rollback_of_generation', None)
+    return dict(target, previous_slot=previous['active_slot'], operation='promote', reason='Recover cold member to committed authority')
+
+
+def cold_init(spec):
+    found = [(i, c) for i, c in enumerate(spec.get('initContainers', [])) if c['name'] == 'edge-workload-identity']
+    if len(found) != 1 or found[0][1].get('command') != ['/bin/sh', '-ec'] or len(found[0][1].get('args', [])) != 1:
+        raise ValueError('Cold-start identity init ABI changed')
+    return found[0]
+
+
+def stopped_in_init(pod):
+    status = pod['status']
+    init = [i for i in status.get('initContainerStatuses', []) if i['name'] == 'edge-workload-identity']
+    containers = status.get('containerStatuses', [])
+    return (len(init) == 1 and init[0].get('state', {}).get('waiting', {}).get('reason') == 'CrashLoopBackOff' and
+            {c['name'] for c in containers} == {'edge', 'caddy'} and
+            all(not c.get('ready') and c.get('state', {}).get('terminated', {}).get('finishedAt') for c in containers))
+
+
+def activation_mount(spec, container, path):
+    actor = worker_driver.one([c for c in spec['containers'] if c['name'] == container], container)
+    mount = worker_driver.one([v for v in actor.get('volumeMounts', []) if v['mountPath'] == path.rsplit('/', 1)[0]],
+                              'activation mount')
+    volume = worker_driver.one([v for v in spec['volumes'] if v['name'] == mount['name']], 'activation volume')
+    host = volume.get('hostPath', {}).get('path', '')
+    if not host.startswith('/') or mount.get('subPath') or mount.get('subPathExpr'):
+        raise ValueError('Cold-start activation mount is not a shared host directory')
+    return host
 
 
 def owned_pod(pods, workload, node):
@@ -90,9 +178,13 @@ class Participant(Recovery):
         if baseline is None: raise ValueError('No declared group baseline')
         return baseline
 
-    def transition_node(self, node, phase, since=None, remove_hold=False):
+    def transition_node(self, node, phase, since=None, remove_hold=False, completed_cold_start=None):
         annotations = copy.deepcopy(node['metadata'].get('annotations', {}))
-        desired = canonical(dict(schema=STATE_SCHEMA, owner=self.owner, phase=phase, since=since or now().isoformat()))
+        desired = dict(schema=STATE_SCHEMA, owner=self.owner, phase=phase, since=since or now().isoformat())
+        completed = completed_cold_start or json.loads(annotations.get(STATE, '{}')).get('completed_cold_start')
+        if completed is not None:
+            desired['completed_cold_start'] = completed
+        desired = canonical(desired)
         if annotations.get(STATE) == desired and not remove_hold:
             return node
         annotations[STATE] = desired
@@ -163,11 +255,243 @@ class Participant(Recovery):
         excluded = verified_dns_exclusion(value, svc) and intent.get('reason') == self.member['reason']
         if existing is None and not excluded:
             return 'active'
-        # A kubelet can remain Ready even when the Edge data plane cannot
-        # operate. Do not attempt Pod exec while the online API has not
-        # observed a fresh Edge heartbeat for this registered transport.
+        # A signed exclusion lets an explicitly authorized cold start proceed
+        # before the stopped Worker can produce a new heartbeat.
         fresh = observation.get('heartbeat_fresh') is True
-        return 'recovering' if fresh else 'offline'
+        cold_allowed = existing is not None and self.pending_cold_start(node) and excluded and not value.get('draining')
+        return 'recovering' if fresh or cold_allowed else 'offline'
+
+    def pending_cold_start(self, node):
+        declaration = self.member.get('cold_start')
+        state = json.loads(node['metadata'].get('annotations', {}).get(STATE, '{}'))
+        return declaration is not None and state.get('completed_cold_start') != digest(canonical(declaration))
+
+    def cold_inventory(self, public):
+        c, m = self.member['cold_start'], self.member
+        cluster, svc = public
+        if svc['metadata']['uid'] != c['service_uid']:
+            raise ValueError('Cold-start public Service changed')
+        selected = worker_driver.one(cluster.pods(svc['spec']['selector']), 'cold-start public Front')
+        front_meta = selected['metadata']
+        if (front_meta['uid'] != c['front_uid'] or selected['spec']['nodeName'] != m['node'] or
+                front_meta.get('labels', {}).get('fugue.io/edge-group-id') != m['group']):
+            raise ValueError('Cold-start public Front changed')
+        front = worker_driver.process(selected, 'edge-front')
+        state, raw = self.activation(front_meta['name'])
+        owner = self.get('configmap', 'fugue-current-authority-' + m['group'])
+        meta = owner['metadata']
+        if (meta['uid'] != c['authority_uid'] or not meta.get('resourceVersion') or meta.get('deletionTimestamp') or
+                meta.get('labels', {}).get('fugue.pro/authority-store') != 'true'):
+            raise ValueError('Cold-start authority owner changed')
+        target = cold_target(c, json.loads(owner['data']['authority.json']))
+        if state != c['previous_activation'] and without_time(state) != without_time(target):
+            raise ValueError('Cold-start Front activation changed')
+        slot = target['active_slot']
+        ds = self.get('daemonset', m['workers'][slot])
+        validate_retained_workload(ds, m['group'])
+        template = ds['spec']['template']
+        if (ds['metadata']['uid'] != c['worker_daemonset_uid'] or not ds['metadata'].get('resourceVersion') or
+                template['metadata']['labels'].get('fugue.io/edge-slot') != slot or
+                template['metadata'].get('annotations', {}).get('fugue.pro/source-commit') != target['worker_source_commit']):
+            raise ValueError('Cold-start Worker owner or release changed')
+        index, init = cold_init(template['spec'])
+        edge = worker_driver.one([x for x in template['spec']['containers'] if x['name'] == 'edge'], 'cold-start Edge image')
+        if not edge['image'].endswith('@' + target['worker_image_digest']) or init['image'] != edge['image']:
+            raise ValueError('Cold-start Worker executable differs from committed authority')
+        pods = items(json.loads(self.kube('-n', self.policy['namespace'], 'get', 'pods',
+                                         '--field-selector', 'spec.nodeName=' + m['node'], '-o', 'json')))
+        worker = owned_pod(pods, ds, m['node'])
+        writer = owned_pod(pods, self.get('daemonset', m['front']), m['node'])
+        if writer['metadata']['uid'] != c['writer_uid']:
+            raise ValueError('Cold-start activation writer is not the declared Front')
+        path = self.config['activationPath']
+        require_activation_writer(writer, path)
+        mounts = [activation_mount(spec, container, path) for spec, container in
+                  ((selected['spec'], 'edge-front'), (writer['spec'], 'edge-front'),
+                   (template['spec'], 'edge'), (worker['spec'], 'edge'))]
+        if len(set(mounts)) != 1:
+            raise ValueError('Cold-start Fronts and Worker have different activation state')
+        return dict(owner=owner, target=target, state=state, raw=raw, ds=ds, index=index, init=init, pods=pods,
+                    selected=selected, front=front, worker=worker, service=svc, writer=writer,
+                    writer_process=worker_driver.process(writer, 'edge-front'))
+
+    def cold_fence(self, public, observed, annotations, since, *, isolated):
+        node = self.node()
+        ann = node['metadata'].get('annotations', {})
+        if (not node_ready(node) or node['spec'].get('unschedulable') or
+                ann.get(ANNOTATION) != annotations.get(ANNOTATION) or ann.get(STATE) != annotations.get(STATE) or
+                recovery_since(node, json.loads(ann[STATE])['since']) != since):
+            raise ValueError('Cold-start node or participation hold changed')
+        current = self.public_service()
+        if current is None or current[1] != public[1]:
+            raise ValueError('Cold-start public transport changed')
+        if isolated:
+            value = read_edge_node(self.policy, self.member)
+            intent = value.get('observation', {}).get('dns_admission_intent', {})
+            if value.get('draining') or not verified_dns_exclusion(value, current[1]) or intent.get('reason') != self.member['reason']:
+                raise ValueError('Cold start requires current signed DNS exclusion')
+            require_isolated_service(self.config['namespace'], current[1], self.member['node'])
+            for pod in observed['pods']:
+                if pod['status']['phase'] in ('Failed', 'Succeeded') or not any(x['name'] == 'edge-front' for x in pod['spec']['containers']):
+                    continue
+                if pod['metadata'].get('deletionTimestamp') or pod['metadata'].get('labels', {}).get('fugue.io/edge-group-id') != self.member['group']:
+                    raise ValueError('Cold-start Front connection inventory is ambiguous')
+                name = pod['metadata']['name']
+                sockets = self.health(name, 7831, 'edge/tcp-connections')
+                for slot in ('a', 'b'):
+                    require_idle_front(sockets, slot)
+        return node
+
+    def cold_worker_health(self, observed):
+        worker, target = observed['worker'], observed['target']
+        name = worker['metadata']['name']
+        port = {'a':18443, 'b':28443}[target['active_slot']]
+        binding = dict(self.config, worker=name, workerUID=worker['metadata']['uid'], workerPort=port)
+        ip = validate_worker(worker, binding, target)
+        health = self.health(name)
+        if not verified_worker_health(health, binding):
+            raise ValueError('Cold-start Worker has not applied the signed route publication')
+        return ip, port, health['caddy_applied_version']
+
+    def cold_proofs(self, observed, *, public):
+        ip, port, version = self.cold_worker_health(observed)
+        svc = observed['service']
+        for p in self.member['probes']:
+            direct = proof(ip, port, p)
+            if (direct['edge'] != self.member['node'] or direct['group'] != self.member['group'] or direct['version'] != version):
+                raise ValueError('Cold-start route proof differs from the running Worker')
+            if public and worker_driver.front.proof(svc['spec']['externalIPs'][0], p['host'], p['path']) != direct:
+                raise ValueError('Cold-start public Front does not serve the proven Worker')
+
+    def run_cold_start(self, public, annotations, since, apply):
+        c = self.member['cold_start']
+        result = {'node': self.member['node'], 'state': 'recovering', 'changed': False, 'cold_start': 'preview'}
+        # Separate passes allow the existing DaemonSet controller to converge.
+        # Repeated failures on the repaired template never cause repeated deletes.
+        with (self.leases() if apply else contextlib.nullcontext([])) as held:
+            observed = self.cold_inventory(public)
+            ds, init, worker = observed['ds'], observed['init'], observed['worker']
+            worker_init = cold_init(worker['spec'])[1]
+            desired = [c['init_script']]
+            changed = worker_init['args'] != desired
+            state, target = observed['state'], observed['target']
+            switch = without_time(state) != without_time(target)
+            if changed or switch:
+                self.cold_fence(public, observed, annotations, since, isolated=True)
+            if switch:
+                self.require_stopped_predecessor(observed)
+            if changed:
+                if (digest(worker_init['args'][0]) != c['old_init_sha256'] or not stopped_in_init(worker) or
+                        (init['args'] != desired and digest(init['args'][0]) != c['old_init_sha256'])):
+                    raise ValueError('Cold start requires the declared stopped init predecessor')
+                status = ds.get('status', {})
+                if (status.get('observedGeneration') != ds['metadata']['generation'] or
+                        status.get('desiredNumberScheduled') != 1 or status.get('currentNumberScheduled') != 1 or
+                        status.get('numberMisscheduled', 0) != 0):
+                    raise ValueError('Cold start requires the DaemonSet to be scoped to this member')
+                if not apply:
+                    return dict(result, cold_start='replace_stopped_worker')
+                self.renew_leases(held)
+                if init['args'] != desired:
+                    meta = ds['metadata']
+                    path = '/spec/template/spec/initContainers/' + str(observed['index']) + '/args'
+                    patch = [{'op':'test', 'path':'/metadata/uid', 'value':meta['uid']},
+                             {'op':'test', 'path':'/metadata/resourceVersion', 'value':meta['resourceVersion']},
+                             {'op':'replace', 'path':path, 'value':desired}]
+                    self.kube('-n', self.config['namespace'], 'patch', 'daemonset', meta['name'], '--type=json', '-p', canonical(patch))
+                    return dict(result, changed=True, cold_start='init_template_repaired')
+                meta = worker['metadata']
+                self.kube('delete', '--raw', '/api/v1/namespaces/' + self.config['namespace'] + '/pods/' + meta['name'], '-f', '-',
+                          body=canonical({'apiVersion':'v1', 'kind':'DeleteOptions', 'preconditions':
+                                          {'uid':meta['uid'], 'resourceVersion':meta['resourceVersion']}}))
+                return dict(result, changed=True, cold_start='worker_replacement_requested')
+            if switch:
+                running = {s['name'] for s in worker['status'].get('containerStatuses', []) if s.get('state', {}).get('running')}
+                if not {'edge', 'caddy'} <= running:
+                    return dict(result, cold_start='waiting_for_worker_start')
+                if not apply:
+                    return dict(result, cold_start='verify_before_activation')
+                self.activate_cold_worker(public, observed, annotations, since, held)
+                return dict(result, changed=True, cold_start='front_activated')
+            stamp = max(since, timestamp(state['updated_at']),
+                        *(timestamp(worker_driver.process(worker, name)['started_at']) for name in ('edge', 'caddy')),
+                        timestamp(observed['front']['started_at']))
+            if not apply or not self.approved_network_recovery(stamp):
+                return dict(result, cold_start='waiting_for_signed_recovery')
+            selected, _ = public[0].service_front(public[1], self.config['node'])
+            if selected['metadata']['uid'] != c['front_uid']:
+                raise ValueError('Cold-start serving endpoint changed')
+            require_front_activation(self.health(observed['selected']['metadata']['name'], 7831, 'readyz'), state)
+            self.cold_proofs(observed, public=True)
+            self.check_cold_readback(public, observed)
+            if not self.approved_network_recovery(stamp):
+                raise ValueError('Cold-start recovery evidence changed before readmission')
+            node = self.cold_fence(public, observed, annotations, since, isolated=False)
+            public[0].service_front(public[1], self.config['node'])
+            self.renew_leases(held)
+            self.transition_node(node, 'active', remove_hold=True, completed_cold_start=digest(canonical(c)))
+        return dict(result, state='active', changed=True, cold_start='verified')
+
+    def require_stopped_predecessor(self, observed):
+        slot = observed['state']['active_slot']
+        for pod in observed['pods']:
+            if (pod['status']['phase'] not in ('Failed', 'Succeeded') and
+                    pod['metadata'].get('labels', {}).get('fugue.io/edge-slot') == slot and
+                    any(c['name'] == 'caddy' for c in pod['spec']['containers']) and not stopped_in_init(pod)):
+                raise ValueError('Cold-start predecessor may still be serving')
+
+    def check_cold_readback(self, public, before):
+        after = self.cold_inventory(public)
+        for key in ('owner', 'raw', 'front', 'writer_process'):
+            if before[key] != after[key]:
+                raise ValueError('Cold-start authority or Front changed during verification')
+        if (before['worker']['metadata']['uid'] != after['worker']['metadata']['uid'] or
+                worker_driver.worker_process(before['worker']) != worker_driver.worker_process(after['worker']) or
+                before['ds']['metadata']['resourceVersion'] != after['ds']['metadata']['resourceVersion']):
+            raise ValueError('Cold-start Worker changed during verification')
+        return after
+
+    def activate_cold_worker(self, public, observed, annotations, since, held):
+        state, target, writer = observed['state'], observed['target'], observed['writer']
+        name = writer['metadata']['name']
+        worker = observed['worker']['metadata']
+        if self.activation(name)[1] != observed['raw']:
+            raise ValueError('Cold-start activation writer read a different predecessor')
+        self.config['front'] = name
+        self.renew_leases(held)
+        prepared = self.prepare(state, target)
+        expires = timestamp(prepared['expires_at'])
+        until = time.monotonic() + 30
+        while True:
+            # Re-read the Pod after it has had a chance to load preparation.
+            observed['worker'] = self.get('pod', worker['name'])
+            if observed['worker']['metadata']['uid'] != worker['uid']:
+                raise ValueError('Cold-start Worker changed during publication preparation')
+            try:
+                self.cold_proofs(observed, public=False)
+                break
+            except (ValueError, OSError, subprocess.SubprocessError):
+                if time.monotonic() >= until:
+                    raise
+                time.sleep(2)
+        current = self.check_cold_readback(public, observed)
+        self.require_stopped_predecessor(current)
+        self.cold_fence(public, current, annotations, since, isolated=True)
+        preparation = self.kube('-n', self.config['namespace'], 'exec', name, '-c', 'edge-front',
+                                '--', 'cat', self.config['activationPath'] + '.prepared')
+        if (json.loads(preparation) != prepared or prepared.get('schema') != 'edge-worker-publication-preparation/v1' or
+                prepared['previous'] != state or prepared['target_slot'] != target['active_slot'] or
+                any(prepared[key] != target[key] for key in ('bundle_generation', 'worker_source_commit', 'worker_image_digest')) or
+                expires <= now() + dt.timedelta(seconds=15)):
+            raise ValueError('Cold-start publication preparation changed or expired')
+        self.renew_leases(held)
+        target = dict(target, updated_at=now().isoformat().replace('+00:00', 'Z'))
+        payload = base64.b64encode((canonical(target) + '\n').encode()).decode()
+        after = json.loads(self.kube('-n', self.config['namespace'], 'exec', name, '-c', 'edge-front', '--',
+                                     'sh', '-ceu', ACTIVATION_CAS, 'sh', self.config['activationPath'],
+                                     digest(observed['raw']), digest(preparation), payload))
+        if after != target:
+            raise ValueError('Cold-start activation result is indeterminate')
 
     def node_local_snapshot(self, public):
         if public is None:
@@ -301,6 +625,8 @@ class Participant(Recovery):
         since = recovery_since(node, since)
         if now()-since < dt.timedelta(seconds=self.member['stable_seconds']):
             return {'node': self.member['node'], 'state':'recovering', 'changed':False}
+        if public is not None and existing is not None and self.pending_cold_start(node):
+            return self.run_cold_start(public, annotations, since, apply)
         local = self.node_local_snapshot(public)
         if local is not None:
             return self.readmit_node_local(local, annotations, existing, apply, since)

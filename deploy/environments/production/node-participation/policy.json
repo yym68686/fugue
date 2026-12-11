@@ -1,6 +1,6 @@
 {
   "schema": "fugue.automatic-node-participation/v1",
-  "generation": 2,
+  "generation": 3,
   "namespace": "fugue-system",
   "origin": "https://api.fugue.pro",
   "readers": {"guardian": "fugue-release-guardian", "canary-prober": "fugue-release-canary-prober"},
@@ -30,6 +30,31 @@
       "reason": "quota_exhausted",
       "adopt_hold": true,
       "stable_seconds": 300,
+      "cold_start": {
+        "service_uid": "33a28c0e-3dd2-4d49-84d9-c22b5531bfd0",
+        "front_uid": "3a8c3d69-5501-41f1-8f7a-34b62ae94201",
+        "writer_uid": "67624f00-8fd8-426c-a8bc-ba8d608d4c84",
+        "worker_daemonset_uid": "08ca7fcc-bf05-40bd-ab13-415d1474a62a",
+        "authority_uid": "66eaa9de-92aa-4493-82b2-daa9133dce10",
+        "authority_record": "sha256:9d0646115dd46a59524cd870d282dcae05fb6a8ac79c0d40d8fc0c3a91c01f92",
+        "previous_activation": {
+          "schema": "edge-front-group-activation/v1",
+          "edge_group_id": "edge-group-country-us",
+          "generation": 913,
+          "active_slot": "a",
+          "previous_slot": "b",
+          "bundle_generation": "edgegroupbundle_8682fceb651a8718c9f21c6dd9a82df7999e206d61262d0a192eb3ac6129733f.p66625.r185",
+          "worker_source_commit": "86460476e4a1ca2e0075164aead4f04dda7934c2",
+          "worker_image_digest": "sha256:225fc110af84e64f71da4abbe170048342168ae25814b479b537ea99742c760f",
+          "authority": "edge-control",
+          "operation": "rollback",
+          "rollback_of_generation": 912,
+          "reason": "restore exact edge LKG before workload rollback",
+          "updated_at": "2026-11-21T02:18:59.282637413Z"
+        },
+        "old_init_sha256": "9ae33cb844db7eef4f194b27e1c13a1be3f223f0bc043404b97d3c3f807a2d06",
+        "init_script": "umask 022\ntest -n \"${FUGUE_EDGE_IDENTITY_NODE_NAME}\"\nsource_dir=/var/run/fugue/edge-identity-source\nidentity_dir=/var/run/fugue/edge-identity\nfields=\"edge_group_id slot instance_uid release_epoch fault_domain_id edge_pool_id heartbeat_fenced\"\nfor field in $fields; do\n  test -s \"$source_dir/$field\"\ndone\n# Stage replacements for files retained from a previous init run.\nstage=$(mktemp -d \"$identity_dir/.init.XXXXXX\")\ntrap 'rm -rf \"$stage\"' EXIT\nprintf '%s\\n' \"$FUGUE_EDGE_IDENTITY_NODE_NAME\" >\"$stage/edge_id\"\nfor field in $fields; do\n  cat \"$source_dir/$field\" >\"$stage/$field\"\ndone\nchmod 0444 \"$stage/\"*\nfor field in edge_id $fields; do\n  mv -f \"$stage/$field\" \"$identity_dir/$field\"\ndone\n"
+      },
       "probes": [
         {
           "host": "fugue.pro",

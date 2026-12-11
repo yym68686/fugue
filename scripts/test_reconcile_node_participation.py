@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import reconcile_node_participation as p
 
@@ -254,6 +254,103 @@ class ParticipationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'phase changed'):
                 member.run(True)
         self.assertEqual(member.writes, 0)
+
+
+    def test_cold_start_enters_recovery_with_stale_heartbeat_only_with_exclusion(self):
+        member = Participant()
+        member.value['status']['conditions'][0]['status'] = 'True'
+        member.member['cold_start'] = {}
+        public = (object(), {'spec': {'externalIPs': ['192.0.2.10']}})
+        intent = {'state': 'suspended', 'reason': 'network_unavailable', 'serving_evidence': 'excluded_from_verified_full'}
+        value = {'public_ipv4': '192.0.2.10', 'observation': {'heartbeat_fresh': False, 'dns_admission_intent': intent}}
+        hold = p.canonical(p.hold(member.config))
+        with patch.object(p, 'read_edge_node', return_value=value):
+            self.assertEqual(member.recovery_phase(member.value, public, hold), 'recovering')
+            value['draining'] = True
+            self.assertEqual(member.recovery_phase(member.value, public, hold), 'offline')
+            value['draining'] = False
+            intent.pop('serving_evidence')
+            self.assertEqual(member.recovery_phase(member.value, public, hold), 'offline')
+
+    def test_cold_start_binds_the_exact_retained_rollback(self):
+        sha, image = 'a' * 40, 'sha256:' + 'b' * 64
+        state = dict(schema='edge-front-group-activation/v1', edge_group_id='pool-a', generation=8, active_slot='a',
+                     previous_slot='b', operation='rollback', rollback_of_generation=7, bundle_generation='bundle',
+                     worker_source_commit=sha, worker_image_digest=image, authority='edge-control',
+                     reason='verified retained rollback', updated_at='2026-01-01T00:00:00Z')
+        record = 'sha256:' + 'c' * 64
+        declaration = dict(previous_activation=state, authority_record=record)
+        authority = dict(groupId='pool-a', currentRecordDigest=record, currentFrontGeneration=7, currentWorkerSlot='b',
+                         currentBundleGeneration='bundle', currentWorkerSourceSha='b'*40, currentWorkerImageDigest='sha256:'+'c'*64,
+                         previousWorkerSlot='a', previousWorkerSourceSha=sha, previousWorkerImageDigest=image)
+        target = p.cold_target(declaration, authority)
+        self.assertEqual((target['active_slot'], target['generation']), ('b', 7))
+        self.assertNotIn('rollback_of_generation', target)
+        state['rollback_of_generation'] = 6
+        with self.assertRaisesRegex(ValueError, 'retained rollback'):
+            p.cold_target(declaration, authority)
+
+    def test_cold_start_repairs_then_replaces_once_and_waits_for_signed_recovery(self):
+        member = Participant()
+        old, new = 'old init', 'new init'
+        member.member['cold_start'] = dict(old_init_sha256=p.digest(old), init_script=new, front_uid='front')
+        init = {'name':'edge-workload-identity', 'command':['/bin/sh', '-ec'], 'args':[old]}
+        worker = {'metadata':{'name':'worker-b', 'uid':'worker-uid', 'resourceVersion':'5'},
+                  'spec':{'initContainers':[copy.deepcopy(init)]},
+                  'status':{'initContainerStatuses':[{'name':init['name'], 'state':{'waiting':{'reason':'CrashLoopBackOff'}}}],
+                            'containerStatuses':[{'name':name, 'state':{'terminated':{'finishedAt':'at'}}} for name in ('edge','caddy')]}}
+        ds = {'metadata':{'name':'worker-ds', 'uid':'ds-uid', 'resourceVersion':'9', 'generation':1},
+              'status':{'observedGeneration':1, 'desiredNumberScheduled':1, 'currentNumberScheduled':1}}
+        state = {'updated_at':'2026-01-01T00:00:00Z'}
+        observed = {'ds':ds, 'index':0, 'init':init, 'worker':worker, 'state':state, 'target':state,
+                    'front':{'started_at':state['updated_at']}, 'selected':{'metadata':{'name':'front'}}}
+        ingress = Mock()
+        ingress.service_front.return_value = ({'metadata':{'uid':'front'}}, {})
+        public = (ingress, {})
+        since = p.timestamp(state['updated_at'])
+        with patch.object(member, 'cold_inventory', return_value=observed), patch.object(member, 'cold_fence', return_value=member.value) as fence, \
+             patch.object(member, 'kube') as kube, patch.object(member, 'transition_node') as transition, \
+             patch.object(member, 'health'), patch.object(p, 'require_front_activation'), \
+             patch.object(p.worker_driver, 'process', return_value={'started_at':state['updated_at']}), \
+             patch.object(member, 'check_cold_readback'), patch.object(member, 'cold_proofs') as probes:
+            self.assertEqual(member.run_cold_start(public, {}, since, False)['cold_start'], 'replace_stopped_worker')
+            kube.assert_not_called()
+            fence.side_effect = ValueError('Cold start requires current signed DNS exclusion')
+            with self.assertRaisesRegex(ValueError, 'DNS exclusion'):
+                member.run_cold_start(public, {}, since, True)
+            kube.assert_not_called()
+            fence.side_effect = None
+            self.assertEqual(member.run_cold_start(public, {}, since, True)['cold_start'], 'init_template_repaired')
+            init['args'] = [new]
+            self.assertEqual(member.run_cold_start(public, {}, since, True)['cold_start'], 'worker_replacement_requested')
+            request = json.loads(kube.call_args.kwargs['body'])
+            self.assertEqual(request['preconditions'], {'uid':'worker-uid', 'resourceVersion':'5'})
+            worker['spec']['initContainers'][0]['args'] = [new]
+            member.allowed = False
+            self.assertEqual(member.run_cold_start(public, {}, since, True)['cold_start'], 'waiting_for_signed_recovery')
+            self.assertEqual(kube.call_count, 2)
+            transition.assert_not_called()
+            member.allowed = True
+            probes.side_effect = ValueError('wrong route')
+            with self.assertRaisesRegex(ValueError, 'wrong route'):
+                member.run_cold_start(public, {}, since, True)
+            transition.assert_not_called()
+            probes.side_effect = None
+            self.assertEqual(member.run_cold_start(public, {}, since, True)['state'], 'active')
+            transition.assert_called_once_with(member.value, 'active', remove_hold=True,
+                                               completed_cold_start=p.digest(p.canonical(member.member['cold_start'])))
+
+    def test_completed_cold_start_does_not_override_later_outages(self):
+        member = Participant()
+        member.member['cold_start'] = {'init_script': 'new'}
+        self.assertTrue(member.pending_cold_start(member.value))
+        completed = p.digest(p.canonical(member.member['cold_start']))
+        with member.leases():
+            member.transition_node(member.node(), 'active', remove_hold=True, completed_cold_start=completed)
+            member.transition_node(member.node(), 'offline')
+        self.assertFalse(member.pending_cold_start(member.value))
+        member.member['cold_start'] = {'init_script': 'revised'}
+        self.assertTrue(member.pending_cold_start(member.value))
 
 
 if __name__=='__main__':unittest.main()
