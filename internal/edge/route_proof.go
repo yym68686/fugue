@@ -129,6 +129,9 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 		}
 		if digest, err := routeproof.AppTrafficDigest(route); active && err == nil {
 			w.Header().Set(routeproof.AppTrafficHeader, digest)
+			if cap := s.originDispatchCapability(r, route); cap != "" && s.routeIndex.Load() == index {
+				w.Header().Set(routeproof.OriginDispatchCapabilityHeader, cap)
+			}
 			if p := s.originDispatchProof(r, route, version, now); p.Identity != "" && s.routeIndex.Load() == index {
 				w.Header().Set(routeproof.OriginDispatchHeader, p.Identity+" "+p.ObservedAt.Format(time.RFC3339Nano))
 			}

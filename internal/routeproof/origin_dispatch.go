@@ -14,8 +14,17 @@ import (
 const (
 	OriginDispatchAuthorizationHeader = "X-Fugue-Origin-Dispatch-Authorization"
 	OriginDispatchHeader              = "X-Fugue-Origin-Dispatch-Proof"
-	OriginDispatchMaxAge              = 2 * time.Minute
-	OriginDispatchClockSkew           = 5 * time.Second
+	OriginDispatchCapabilityHeader    = "X-Fugue-Origin-Dispatch-Capability"
+
+	OriginDispatchCapabilityReady             = "ready"
+	OriginDispatchCapabilityModeShadow        = "mode_shadow"
+	OriginDispatchCapabilityModeUnconfigured  = "mode_unconfigured"
+	OriginDispatchCapabilityMissingProofKey   = "missing_proof_key"
+	OriginDispatchCapabilityAuthMismatch      = "auth_mismatch"
+	OriginDispatchCapabilityTargetNotEnrolled = "target_not_enrolled"
+	OriginDispatchCapabilityUpstreamNotDirect = "upstream_not_direct"
+	OriginDispatchMaxAge                      = 2 * time.Minute
+	OriginDispatchClockSkew                   = 5 * time.Second
 )
 
 // OriginDispatchIdentity changes when an address, Service, release or logical
@@ -44,6 +53,21 @@ func OriginDispatchAuthorization(key, nonce, host, path string) string {
 	mac.Write([]byte("fugue.edge.origin-dispatch-probe/v1\x00" + nonce + "\x00" +
 		strings.ToLower(strings.TrimSuffix(host, ".")) + "\x00" + path))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func ValidOriginDispatchCapability(raw string) bool {
+	switch strings.TrimSpace(raw) {
+	case OriginDispatchCapabilityReady,
+		OriginDispatchCapabilityModeShadow,
+		OriginDispatchCapabilityModeUnconfigured,
+		OriginDispatchCapabilityMissingProofKey,
+		OriginDispatchCapabilityAuthMismatch,
+		OriginDispatchCapabilityTargetNotEnrolled,
+		OriginDispatchCapabilityUpstreamNotDirect:
+		return true
+	default:
+		return strings.HasPrefix(strings.TrimSpace(raw), "mode_") && len(strings.TrimSpace(raw)) > len("mode_")
+	}
 }
 
 func ValidOriginDispatchAuthorization(key, nonce, host, path, actual string) bool {

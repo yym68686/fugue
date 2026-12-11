@@ -629,3 +629,46 @@ type staticEdgeNodeLister struct {
 func (l staticEdgeNodeLister) ListActiveEdgeNodes(string) ([]model.EdgeNode, []model.EdgeGroup, error) {
 	return l.nodes, nil, nil
 }
+
+func TestWaitForSafeRolloutEdgeRouteBundleFastFailsOnCapabilityMismatch(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	app := model.App{ID: "app", TenantID: "tenant"}
+	release := model.AppRelease{ID: "rel-2", AppID: "app", TenantID: "tenant", Role: model.AppReleaseRoleStable, Port: 8080}
+	digest := appTrafficDigest(app, release, 100)
+	store := &edgeEvidenceFakeStore{
+		app: app, release: release,
+		policy: model.AppTrafficPolicy{
+			AppID: "app", TenantID: "tenant", Mode: model.AppTrafficModeSingle,
+			StableReleaseID: "rel-2", StableWeight: 100, UpdatedAt: now.Add(-5 * time.Second),
+		},
+		nodes: []model.EdgeNode{{
+			ID: "edge-shadow-1", EdgeGroupID: "group-us", PublicIP: "203.0.113.10", Healthy: true, Status: model.EdgeHealthHealthy,
+			LastHeartbeatAt: &now, RouteBundleVersion: "v2", CaddyAppliedVersion: "v2", RouteBundleUpdatedAt: &now,
+		}},
+	}
+	sleepCalls := 0
+	o := Observer{
+		PollInterval: time.Second, Timeout: 10 * time.Minute,
+		OriginDirectTargets:    "tenant/app",
+		OriginDispatchProofKey: "disposable origin proof key for tests",
+		ReadRequiredNodes:      store.readRequiredNodes,
+		ResolveAppTrafficPolicy: store.resolveAppTrafficPolicy,
+		ExpectedOriginDispatch: func(_ context.Context, _ string, _ model.App, _ model.AppRelease, _ string, _ time.Time) (string, error) {
+			return "sha256:" + strings.Repeat("a", 64), nil
+		},
+		ProbeNode: func(_ context.Context, _ model.App, node model.EdgeNode) (routeprobe.Proof, error) {
+			return routeprobe.Proof{
+				EdgeID: node.ID, GroupID: node.EdgeGroupID, Version: "v2",
+				AppTrafficDigest: digest, ValidUntil: now.Add(time.Minute), CheckedAt: now,
+				OriginDispatchCapability: routeproof.OriginDispatchCapabilityModeShadow,
+			}, nil
+		},
+		Now:   func() time.Time { return now },
+		Sleep: func(_ context.Context, _ time.Duration) error { sleepCalls++; return nil },
+	}
+	obs, err := o.WaitForSafeRolloutEdgeRouteBundle(context.Background(), app, release, 100, now.Add(-10*time.Second))
+	testkit.Require(t, err == nil, err)
+	testkit.Requiref(t, sleepCalls == 0, "expected immediate fast-fail without sleeping, got %d sleeps", sleepCalls)
+	testkit.Requiref(t, obs.HasCapabilityMismatch(), "expected HasCapabilityMismatch() true, got %+v", obs)
+	testkit.Requiref(t, len(obs.WaitingNodes) == 1 && obs.WaitingNodes[0] == "edge-shadow-1:origin_vip_worker_capability_mismatch:mode_shadow", "unexpected waiting nodes: %+v", obs.WaitingNodes)
+}

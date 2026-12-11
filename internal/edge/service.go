@@ -1785,6 +1785,7 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 		ModifyResponse: func(resp *http.Response) error {
 			if resp != nil {
 				resp.Header.Del(routeproof.OriginDispatchHeader)
+				resp.Header.Del(routeproof.OriginDispatchCapabilityHeader)
 			}
 			if observed != nil && resp != nil {
 				// The client may omit Accept (or use */*); classify the actual

@@ -59,6 +59,35 @@ func (s *Service) recordOriginDispatch(obs edgeProxyObservation) {
 	}
 }
 
+func (s *Service) originDispatchCapability(r *http.Request, route model.EdgeRouteBinding) string {
+	values := r.Header.Values(routeproof.OriginDispatchAuthorizationHeader)
+	if len(values) == 0 {
+		return ""
+	}
+	mode := s.RouteBundleSource.OriginBindingMode
+	if mode != edgeOriginBindingDirect {
+		if mode == "" {
+			return routeproof.OriginDispatchCapabilityModeUnconfigured
+		}
+		return "mode_" + string(mode)
+	}
+	key := s.RouteBundleSource.OriginDispatchProofKey
+	if len(key) < 32 {
+		return routeproof.OriginDispatchCapabilityMissingProofKey
+	}
+	if len(values) != 1 || !routeproof.ValidOriginDispatchAuthorization(key, r.Header.Get(routeproof.NonceHeader), r.Host, r.URL.Path, values[0]) {
+		return routeproof.OriginDispatchCapabilityAuthMismatch
+	}
+	selected, err := originbinding.SelectApplication(s.RouteBundleSource.OriginDirectTargets, route.TenantID, route.AppID)
+	if err != nil || !selected {
+		return routeproof.OriginDispatchCapabilityTargetNotEnrolled
+	}
+	if _, ok := originbinding.SelectRouteUpstream(route, s.RouteBundleSource.OriginClusterID); !ok {
+		return routeproof.OriginDispatchCapabilityUpstreamNotDirect
+	}
+	return routeproof.OriginDispatchCapabilityReady
+}
+
 func (s *Service) originDispatchProof(r *http.Request, route model.EdgeRouteBinding, version string, now time.Time) routeproof.OriginDispatch {
 	key := s.RouteBundleSource.OriginDispatchProofKey
 	values := r.Header.Values(routeproof.OriginDispatchAuthorizationHeader)
