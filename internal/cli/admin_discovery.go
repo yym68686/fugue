@@ -25,19 +25,7 @@ func (c *CLI) newAdminDiscoveryBundleCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminDiscoveryBundleShowCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "show",
-		Aliases: []string{"get"},
-		Short:   "Show the current signed discovery bundle",
-		Args:    cobra.NoArgs,
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			bundle, err := client.GetDiscoveryBundle()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(bundle, func() error { return writeDiscoveryBundleSummary(c.stdout, bundle) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "show", "Show the current signed discovery bundle", []string{"get"}, cobra.NoArgs, (*Client).GetDiscoveryBundle, "", writeDiscoveryBundleSummary)
 }
 
 func (c *CLI) newAdminDiscoveryBundleDownloadCommand() *cobra.Command {
@@ -81,11 +69,7 @@ func (c *CLI) newAdminDiscoveryBundleDownloadCommand() *cobra.Command {
 				return fmt.Errorf("write discovery bundle: %w", err)
 			}
 			return c.renderJSONOr(map[string]any{"path": outputPath, "generation": bundle.Generation}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "path", Value: outputPath},
-					kvPair{Key: "generation", Value: strings.TrimSpace(bundle.Generation)},
-					kvPair{Key: "valid_until", Value: formatTime(bundle.ValidUntil)},
-				)
+				return writeKVs(c.stdout, "path", outputPath, "generation", strings.TrimSpace(bundle.Generation), "valid_until", formatTime(bundle.ValidUntil))
 			})
 		},
 	}
@@ -140,81 +124,37 @@ func readDiscoveryBundleFile(path string) (model.DiscoveryBundle, error) {
 }
 
 func writeDiscoveryBundleSummary(w io.Writer, bundle model.DiscoveryBundle) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "schema_version", Value: strings.TrimSpace(bundle.SchemaVersion)},
-		kvPair{Key: "generation", Value: strings.TrimSpace(bundle.Generation)},
-		kvPair{Key: "previous_generation", Value: firstNonEmpty(strings.TrimSpace(bundle.PreviousGeneration), "-")},
-		kvPair{Key: "issuer", Value: strings.TrimSpace(bundle.Issuer)},
-		kvPair{Key: "key_id", Value: firstNonEmpty(strings.TrimSpace(bundle.KeyID), "-")},
-		kvPair{Key: "generated_at", Value: formatTime(bundle.GeneratedAt)},
-		kvPair{Key: "valid_until", Value: formatTime(bundle.ValidUntil)},
-		kvPair{Key: "api_endpoints", Value: formatInt(len(bundle.APIEndpoints))},
-		kvPair{Key: "kubernetes", Value: formatInt(len(bundle.Kubernetes))},
-		kvPair{Key: "registry", Value: formatInt(len(bundle.Registry))},
-		kvPair{Key: "edge_groups", Value: formatInt(len(bundle.EdgeGroups))},
-		kvPair{Key: "edge_nodes", Value: formatInt(len(bundle.EdgeNodes))},
-		kvPair{Key: "dns_nodes", Value: formatInt(len(bundle.DNSNodes))},
-		kvPair{Key: "platform_routes", Value: formatInt(len(bundle.PlatformRoutes))},
-	); err != nil {
-		return err
-	}
-	if len(bundle.APIEndpoints) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[api_endpoints]"); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "schema_version", strings.TrimSpace(bundle.SchemaVersion), "generation", strings.TrimSpace(bundle.Generation), "previous_generation", firstNonEmpty(strings.TrimSpace(bundle.PreviousGeneration), "-"), "issuer", strings.TrimSpace(bundle.Issuer), "key_id", firstNonEmpty(strings.TrimSpace(bundle.KeyID), "-"), "generated_at", formatTime(bundle.GeneratedAt), "valid_until", formatTime(bundle.ValidUntil), "api_endpoints", formatInt(len(bundle.APIEndpoints)), "kubernetes", formatInt(len(bundle.Kubernetes)), "registry", formatInt(len(bundle.Registry)), "edge_groups", formatInt(len(bundle.EdgeGroups)), "edge_nodes", formatInt(len(bundle.EdgeNodes)), "dns_nodes", formatInt(len(bundle.DNSNodes)), "platform_routes", formatInt(len(bundle.PlatformRoutes))))
+		if len(bundle.APIEndpoints) > 0 {
+			out.Println("\n[api_endpoints]")
+			out.Do(writeDiscoveryEndpointTable(out, bundle.APIEndpoints))
 		}
-		if err := writeDiscoveryEndpointTable(w, bundle.APIEndpoints); err != nil {
-			return err
+		if len(bundle.Kubernetes) > 0 {
+			out.Println("\n[kubernetes]")
+			out.Do(writeDiscoveryKubernetesTable(out, bundle.Kubernetes))
 		}
-	}
-	if len(bundle.Kubernetes) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[kubernetes]"); err != nil {
-			return err
+		if len(bundle.Registry) > 0 {
+			out.Println("\n[registry]")
+			out.Do(writeDiscoveryRegistryTable(out, bundle.Registry))
 		}
-		if err := writeDiscoveryKubernetesTable(w, bundle.Kubernetes); err != nil {
-			return err
+		if len(bundle.EdgeGroups) > 0 {
+			out.Println("\n[edge_groups]")
+			out.Do(writeEdgeGroupTable(out, bundle.EdgeGroups))
 		}
-	}
-	if len(bundle.Registry) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[registry]"); err != nil {
-			return err
+		if len(bundle.EdgeNodes) > 0 {
+			out.Println("\n[edge_nodes]")
+			out.Do(writeEdgeNodeTable(out, bundle.EdgeNodes))
 		}
-		if err := writeDiscoveryRegistryTable(w, bundle.Registry); err != nil {
-			return err
+		if len(bundle.DNSNodes) > 0 {
+			out.Println("\n[dns_nodes]")
+			out.Do(writeDNSNodeTable(out, bundle.DNSNodes))
 		}
-	}
-	if len(bundle.EdgeGroups) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[edge_groups]"); err != nil {
-			return err
+		if len(bundle.PlatformRoutes) > 0 {
+			out.Println("\n[platform_routes]")
+			out.Do(writeDiscoveryPlatformRouteTable(out, bundle.PlatformRoutes))
 		}
-		if err := writeEdgeGroupTable(w, bundle.EdgeGroups); err != nil {
-			return err
-		}
-	}
-	if len(bundle.EdgeNodes) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[edge_nodes]"); err != nil {
-			return err
-		}
-		if err := writeEdgeNodeTable(w, bundle.EdgeNodes); err != nil {
-			return err
-		}
-	}
-	if len(bundle.DNSNodes) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[dns_nodes]"); err != nil {
-			return err
-		}
-		if err := writeDNSNodeTable(w, bundle.DNSNodes); err != nil {
-			return err
-		}
-	}
-	if len(bundle.PlatformRoutes) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[platform_routes]"); err != nil {
-			return err
-		}
-		if err := writeDiscoveryPlatformRouteTable(w, bundle.PlatformRoutes); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func writeDiscoveryEndpointTable(w io.Writer, endpoints []model.DiscoveryEndpoint) error {
@@ -310,13 +250,7 @@ func jsonValuesEqual(left, right any) bool {
 }
 
 func writeDiscoveryBundleDiff(w io.Writer, localBundle, currentBundle model.DiscoveryBundle, changed []string) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "same", Value: fmt.Sprintf("%t", len(changed) == 0)},
-		kvPair{Key: "local_generation", Value: firstNonEmpty(localBundle.Generation, "-")},
-		kvPair{Key: "current_generation", Value: firstNonEmpty(currentBundle.Generation, "-")},
-		kvPair{Key: "local_valid_until", Value: formatTime(localBundle.ValidUntil)},
-		kvPair{Key: "current_valid_until", Value: formatTime(currentBundle.ValidUntil)},
-	); err != nil {
+	if err := writeKVs(w, "same", fmt.Sprintf("%t", len(changed) == 0), "local_generation", firstNonEmpty(localBundle.Generation, "-"), "current_generation", firstNonEmpty(currentBundle.Generation, "-"), "local_valid_until", formatTime(localBundle.ValidUntil), "current_valid_until", formatTime(currentBundle.ValidUntil)); err != nil {
 		return err
 	}
 	if len(changed) == 0 {

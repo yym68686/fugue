@@ -367,53 +367,33 @@ func (c *CLI) renderAppContinuityResult(appID string, result appContinuityRespon
 			"operation":                redactOperationPtrForOutput(result.Operation),
 		})
 	}
-	pairs := []kvPair{{Key: "app_id", Value: appID}}
+	pairs := []string{"app_id", appID}
 	if result.Operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: result.Operation.ID})
+		pairs = append(pairs, "operation_id", result.Operation.ID)
 	}
 	if result.AlreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
 	if result.AppFailover != nil {
-		pairs = append(pairs,
-			kvPair{Key: "app_failover_enabled", Value: "true"},
-			kvPair{Key: "app_failover_target_runtime_id", Value: result.AppFailover.TargetRuntimeID},
-		)
+		pairs = append(pairs, "app_failover_enabled", "true", "app_failover_target_runtime_id", result.AppFailover.TargetRuntimeID)
 	} else {
-		pairs = append(pairs, kvPair{Key: "app_failover_enabled", Value: "false"})
+		pairs = append(pairs, "app_failover_enabled", "false")
 	}
 	if result.Database != nil && strings.TrimSpace(result.Database.FailoverTargetRuntimeID) != "" {
-		pairs = append(pairs,
-			kvPair{Key: "database_failover_enabled", Value: "true"},
-			kvPair{Key: "database_failover_target_runtime_id", Value: result.Database.FailoverTargetRuntimeID},
-		)
+		pairs = append(pairs, "database_failover_enabled", "true", "database_failover_target_runtime_id", result.Database.FailoverTargetRuntimeID)
 	} else {
-		pairs = append(pairs, kvPair{Key: "database_failover_enabled", Value: "false"})
+		pairs = append(pairs, "database_failover_enabled", "false")
 	}
-	pairs = append(pairs,
-		kvPair{Key: "zero_downtime_enabled", Value: fmt.Sprintf("%t", effective)},
-		kvPair{Key: "zero_downtime_configured", Value: fmt.Sprintf("%t", configured)},
-		kvPair{Key: "zero_downtime_effective", Value: fmt.Sprintf("%t", effective)},
-		kvPair{Key: "zero_downtime_source", Value: source},
-	)
+	pairs = append(pairs, "zero_downtime_enabled", fmt.Sprintf("%t", effective), "zero_downtime_configured", fmt.Sprintf("%t", configured), "zero_downtime_effective", fmt.Sprintf("%t", effective), "zero_downtime_source", source)
 	if configured {
-		pairs = append(pairs,
-			kvPair{Key: "zero_downtime_mode", Value: result.ZeroDowntime.Mode},
-			kvPair{Key: "zero_downtime_strategy", Value: result.ZeroDowntime.Strategy},
-		)
+		pairs = append(pairs, "zero_downtime_mode", result.ZeroDowntime.Mode, "zero_downtime_strategy", result.ZeroDowntime.Strategy)
 		if result.ZeroDowntime.Canary != nil {
-			pairs = append(pairs,
-				kvPair{Key: "zero_downtime_canary_enabled", Value: fmt.Sprintf("%t", result.ZeroDowntime.Canary.Enabled)},
-				kvPair{Key: "zero_downtime_initial_weight", Value: fmt.Sprintf("%d", result.ZeroDowntime.Canary.InitialWeight)},
-			)
+			pairs = append(pairs, "zero_downtime_canary_enabled", fmt.Sprintf("%t", result.ZeroDowntime.Canary.Enabled), "zero_downtime_initial_weight", fmt.Sprintf("%d", result.ZeroDowntime.Canary.InitialWeight))
 		}
 	} else if effective {
-		pairs = append(pairs,
-			kvPair{Key: "zero_downtime_mode", Value: "service_default"},
-			kvPair{Key: "zero_downtime_strategy", Value: "rolling_update"},
-		)
+		pairs = append(pairs, "zero_downtime_mode", "service_default", "zero_downtime_strategy", "rolling_update")
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }
 
 func buildAppFailoverResults(apps []model.App, runtimeByID map[string]*model.Runtime) []appFailoverResult {
@@ -602,22 +582,7 @@ func writeAppFailoverTable(w io.Writer, results []appFailoverResult) error {
 
 func writeAppFailoverStatus(w io.Writer, result appFailoverResult) error {
 	phase, ready, runtimeID, message := appObservedDisplayProjection(result.App)
-	pairs := []kvPair{
-		{Key: "app_id", Value: result.App.ID},
-		{Key: "name", Value: result.App.Name},
-		{Key: "observed_phase", Value: phase},
-		{Key: "classification", Value: result.Assessment.Classification},
-		{Key: "summary", Value: result.Assessment.Summary},
-		{Key: "desired_replicas", Value: fmt.Sprintf("%d", result.App.Spec.Replicas)},
-		{Key: "current_replicas", Value: fmt.Sprintf("%d", ready)},
-		{Key: "runtime_id", Value: firstNonEmptyTrimmed(runtimeID, result.Assessment.RuntimeID)},
-		{Key: "runtime_type", Value: result.Assessment.RuntimeType},
-		{Key: "runtime_status", Value: result.Assessment.RuntimeStatus},
-		{Key: "message", Value: message},
-		{Key: "backup_readiness", Value: result.BackupReadiness},
-		{Key: "blockers", Value: strings.Join(result.Assessment.Blockers, "; ")},
-		{Key: "warnings", Value: strings.Join(result.Assessment.Warnings, "; ")},
-	}
+	pairs := []string{"app_id", result.App.ID, "name", result.App.Name, "observed_phase", phase, "classification", result.Assessment.Classification, "summary", result.Assessment.Summary, "desired_replicas", fmt.Sprintf("%d", result.App.Spec.Replicas), "current_replicas", fmt.Sprintf("%d", ready), "runtime_id", firstNonEmptyTrimmed(runtimeID, result.Assessment.RuntimeID), "runtime_type", result.Assessment.RuntimeType, "runtime_status", result.Assessment.RuntimeStatus, "message", message, "backup_readiness", result.BackupReadiness, "blockers", strings.Join(result.Assessment.Blockers, "; "), "warnings", strings.Join(result.Assessment.Warnings, "; ")}
 	configured := result.ZeroDowntime != nil && result.ZeroDowntime.Enabled
 	effective := configured
 	if result.ZeroDowntimeEffective != nil {
@@ -627,46 +592,20 @@ func writeAppFailoverStatus(w io.Writer, result appFailoverResult) error {
 	if source == "" && configured && effective {
 		source = model.AppZeroDowntimeRequirementSourceServicePolicy
 	}
-	pairs = append(pairs,
-		kvPair{Key: "zero_downtime_enabled", Value: fmt.Sprintf("%t", effective)},
-		kvPair{Key: "zero_downtime_configured", Value: fmt.Sprintf("%t", configured)},
-		kvPair{Key: "zero_downtime_effective", Value: fmt.Sprintf("%t", effective)},
-		kvPair{Key: "zero_downtime_source", Value: source},
-	)
+	pairs = append(pairs, "zero_downtime_enabled", fmt.Sprintf("%t", effective), "zero_downtime_configured", fmt.Sprintf("%t", configured), "zero_downtime_effective", fmt.Sprintf("%t", effective), "zero_downtime_source", source)
 	if configured {
-		pairs = append(pairs,
-			kvPair{Key: "zero_downtime_mode", Value: result.ZeroDowntime.Mode},
-			kvPair{Key: "zero_downtime_strategy", Value: result.ZeroDowntime.Strategy},
-		)
+		pairs = append(pairs, "zero_downtime_mode", result.ZeroDowntime.Mode, "zero_downtime_strategy", result.ZeroDowntime.Strategy)
 		if result.ZeroDowntime.Canary != nil {
-			pairs = append(pairs,
-				kvPair{Key: "zero_downtime_canary_enabled", Value: fmt.Sprintf("%t", result.ZeroDowntime.Canary.Enabled)},
-				kvPair{Key: "zero_downtime_initial_weight", Value: fmt.Sprintf("%d", result.ZeroDowntime.Canary.InitialWeight)},
-				kvPair{Key: "zero_downtime_step_weights", Value: strings.Join(intsToStrings(result.ZeroDowntime.Canary.StepWeights), ",")},
-			)
+			pairs = append(pairs, "zero_downtime_canary_enabled", fmt.Sprintf("%t", result.ZeroDowntime.Canary.Enabled), "zero_downtime_initial_weight", fmt.Sprintf("%d", result.ZeroDowntime.Canary.InitialWeight), "zero_downtime_step_weights", strings.Join(intsToStrings(result.ZeroDowntime.Canary.StepWeights), ","))
 		}
 	} else if effective {
-		pairs = append(pairs,
-			kvPair{Key: "zero_downtime_mode", Value: "service_default"},
-			kvPair{Key: "zero_downtime_strategy", Value: "rolling_update"},
-		)
+		pairs = append(pairs, "zero_downtime_mode", "service_default", "zero_downtime_strategy", "rolling_update")
 	}
 	if result.ReleaseTraffic != nil {
-		pairs = append(pairs,
-			kvPair{Key: "release_traffic_mode", Value: result.ReleaseTraffic.Mode},
-			kvPair{Key: "stable_release_id", Value: result.ReleaseTraffic.StableReleaseID},
-			kvPair{Key: "candidate_release_id", Value: result.ReleaseTraffic.CandidateReleaseID},
-			kvPair{Key: "stable_weight", Value: fmt.Sprintf("%d", result.ReleaseTraffic.StableWeight)},
-			kvPair{Key: "candidate_weight", Value: fmt.Sprintf("%d", result.ReleaseTraffic.CandidateWeight)},
-		)
+		pairs = append(pairs, "release_traffic_mode", result.ReleaseTraffic.Mode, "stable_release_id", result.ReleaseTraffic.StableReleaseID, "candidate_release_id", result.ReleaseTraffic.CandidateReleaseID, "stable_weight", fmt.Sprintf("%d", result.ReleaseTraffic.StableWeight), "candidate_weight", fmt.Sprintf("%d", result.ReleaseTraffic.CandidateWeight))
 	}
-	pairs = append(pairs,
-		kvPair{Key: "active_release_count", Value: fmt.Sprintf("%d", len(result.ActiveReleases))},
-		kvPair{Key: "recent_release_attempt_count", Value: fmt.Sprintf("%d", len(result.RecentReleaseAttempts))},
-		kvPair{Key: "gate_failure_count", Value: fmt.Sprintf("%d", result.GateFailureCount)},
-		kvPair{Key: "last_gate_failure_evidence_id", Value: result.LastGateFailureEvidenceID},
-	)
-	return writeKeyValues(w, pairs...)
+	pairs = append(pairs, "active_release_count", fmt.Sprintf("%d", len(result.ActiveReleases)), "recent_release_attempt_count", fmt.Sprintf("%d", len(result.RecentReleaseAttempts)), "gate_failure_count", fmt.Sprintf("%d", result.GateFailureCount), "last_gate_failure_evidence_id", result.LastGateFailureEvidenceID)
+	return writeKVs(w, pairs...)
 }
 
 func intsToStrings(values []int) []string {

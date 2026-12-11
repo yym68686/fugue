@@ -866,83 +866,37 @@ func finalizeAppConfigVerifyResult(result *appConfigVerifyResult) {
 }
 
 func renderAppConfigVerifyResult(w io.Writer, result appConfigVerifyResult) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "app", Value: formatDisplayName(result.App, result.AppID, false)},
-		kvPair{Key: "path", Value: result.Path},
-		kvPair{Key: "source", Value: result.Source},
-		kvPair{Key: "target", Value: result.Target},
-		kvPair{Key: "namespace", Value: result.Namespace},
-		kvPair{Key: "deployment", Value: result.Deployment},
-		kvPair{Key: "desired_sha256", Value: result.Desired.SHA256},
-		kvPair{Key: "desired_revision", Value: result.Desired.Revision},
-		kvPair{Key: "file_in_sync", Value: fmt.Sprintf("%t", result.FileInSync)},
-		kvPair{Key: "replica_drift", Value: fmt.Sprintf("%t", result.ReplicaDrift)},
-		kvPair{Key: "state_observed", Value: fmt.Sprintf("%t", result.State.StateObserved)},
-		kvPair{Key: "state_in_sync", Value: fmt.Sprintf("%t", result.State.StateInSync)},
-		kvPair{Key: "conclusion_code", Value: result.ConclusionCode},
-		kvPair{Key: "conclusion", Value: result.Conclusion},
-	); err != nil {
-		return err
-	}
-	if len(result.ReadyPods) > 0 {
-		if _, err := fmt.Fprintf(w, "ready_pods=%s\n", strings.Join(result.ReadyPods, ",")); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "app", formatDisplayName(result.App, result.AppID, false), "path", result.Path, "source", result.Source, "target", result.Target, "namespace", result.Namespace, "deployment", result.Deployment, "desired_sha256", result.Desired.SHA256, "desired_revision", result.Desired.Revision, "file_in_sync", fmt.Sprintf("%t", result.FileInSync), "replica_drift", fmt.Sprintf("%t", result.ReplicaDrift), "state_observed", fmt.Sprintf("%t", result.State.StateObserved), "state_in_sync", fmt.Sprintf("%t", result.State.StateInSync), "conclusion_code", result.ConclusionCode, "conclusion", result.Conclusion))
+		if len(result.ReadyPods) > 0 {
+			out.Printf("ready_pods=%s\n", strings.Join(result.ReadyPods, ","))
 		}
-	}
-	if len(result.ServingPods) > 0 {
-		if _, err := fmt.Fprintf(w, "serving_pods=%s\n", strings.Join(result.ServingPods, ",")); err != nil {
-			return err
+		if len(result.ServingPods) > 0 {
+			out.Printf("serving_pods=%s\n", strings.Join(result.ServingPods, ","))
 		}
-	}
-	if len(result.Live) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if len(result.Live) > 0 {
+			out.Println()
+			out.Do(writeAppConfigLiveTable(out, result.Live))
 		}
-		if err := writeAppConfigLiveTable(w, result.Live); err != nil {
-			return err
+		if result.State.StateObserved {
+			out.Println()
+			out.Do(writeKVs(out, "desired_image", result.State.DesiredImage, "live_image", result.State.LiveImage, "image_in_sync", fmt.Sprintf("%t", result.State.ImageInSync), "command_in_sync", fmt.Sprintf("%t", result.State.CommandInSync), "env_in_sync", fmt.Sprintf("%t", result.State.EnvInSync), "mounts_in_sync", fmt.Sprintf("%t", result.State.MountsInSync)))
 		}
-	}
-	if result.State.StateObserved {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		for _, warning := range result.Warnings {
+			out.Printf("warning=%s\n", warning)
 		}
-		if err := writeKeyValues(w,
-			kvPair{Key: "desired_image", Value: result.State.DesiredImage},
-			kvPair{Key: "live_image", Value: result.State.LiveImage},
-			kvPair{Key: "image_in_sync", Value: fmt.Sprintf("%t", result.State.ImageInSync)},
-			kvPair{Key: "command_in_sync", Value: fmt.Sprintf("%t", result.State.CommandInSync)},
-			kvPair{Key: "env_in_sync", Value: fmt.Sprintf("%t", result.State.EnvInSync)},
-			kvPair{Key: "mounts_in_sync", Value: fmt.Sprintf("%t", result.State.MountsInSync)},
-		); err != nil {
-			return err
+		for _, action := range result.NextActions {
+			out.Printf("next_action=%s\n", action)
 		}
-	}
-	for _, warning := range result.Warnings {
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
-		}
-	}
-	for _, action := range result.NextActions {
-		if _, err := fmt.Fprintf(w, "next_action=%s\n", action); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func renderAppConfigReconcileResult(w io.Writer, result appConfigReconcileResult) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "app", Value: formatDisplayName(result.App, result.AppID, false)},
-		kvPair{Key: "operation_id", Value: valueOrEmpty(result.Operation)},
-		kvPair{Key: "restart_token", Value: result.RestartToken},
-		kvPair{Key: "expected_revision", Value: result.ExpectedRevision},
-	); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return renderAppConfigVerifyResult(w, result.Verification)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "app", formatDisplayName(result.App, result.AppID, false), "operation_id", valueOrEmpty(result.Operation), "restart_token", result.RestartToken, "expected_revision", result.ExpectedRevision))
+		out.Println()
+		out.Do(renderAppConfigVerifyResult(out, result.Verification))
+	})
 }
 
 func writeAppConfigLiveTable(w io.Writer, live []appConfigLiveFile) error {

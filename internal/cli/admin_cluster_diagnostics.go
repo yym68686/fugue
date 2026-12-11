@@ -419,218 +419,104 @@ func writeClusterTLSPeerCertificateTable(w io.Writer, certificates []model.Clust
 }
 
 func renderClusterDNSResolveResult(w io.Writer, result model.ClusterDNSResolveResult) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "name", Value: result.Name},
-		kvPair{Key: "server", Value: result.Server},
-		kvPair{Key: "record_type", Value: result.RecordType},
-		kvPair{Key: "answers", Value: strconv.Itoa(len(result.Answers))},
-		kvPair{Key: "error", Value: result.Error},
-		kvPair{Key: "observed_at", Value: formatTime(result.ObservedAt)},
-	); err != nil {
-		return err
-	}
-	if len(result.Answers) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeTabTable(w,
-		"TYPE\tVALUE", func(tw *errWriter) {
-			for _, answer := range result.Answers {
-				tw.Printf("%s\t%s\n", answer.Type, answer.Value)
-			}
-		})
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("name", result.Name, "server", result.Server, "record_type", result.RecordType, "answers", strconv.Itoa(len(result.Answers)), "error", result.Error, "observed_at", formatTime(result.ObservedAt))
+		if len(result.Answers) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeTabTable(out,
+			"TYPE\tVALUE", func(tw *errWriter) {
+				for _, answer := range result.Answers {
+					tw.Printf("%s\t%s\n", answer.Type, answer.Value)
+				}
+			}))
+	})
 }
 
 func renderClusterNetworkConnectResult(w io.Writer, result model.ClusterNetworkConnectResult) error {
-	return writeKeyValues(w,
-		kvPair{Key: "target", Value: result.Target},
-		kvPair{Key: "network", Value: result.Network},
-		kvPair{Key: "success", Value: fmt.Sprintf("%t", result.Success)},
-		kvPair{Key: "remote_addr", Value: result.RemoteAddr},
-		kvPair{Key: "resolved_addresses", Value: strings.Join(result.ResolvedAddresses, ",")},
-		kvPair{Key: "duration_ms", Value: strconv.FormatInt(result.DurationMillis, 10)},
-		kvPair{Key: "error", Value: result.Error},
-		kvPair{Key: "observed_at", Value: formatTime(result.ObservedAt)},
-	)
+	return writeKVs(w, "target", result.Target, "network", result.Network, "success", fmt.Sprintf("%t", result.Success), "remote_addr", result.RemoteAddr, "resolved_addresses", strings.Join(result.ResolvedAddresses, ","), "duration_ms", strconv.FormatInt(result.DurationMillis, 10), "error", result.Error, "observed_at", formatTime(result.ObservedAt))
 }
 
 func renderClusterWebSocketProbeResult(w io.Writer, result model.ClusterWebSocketProbeResult) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "app", Value: result.AppName},
-		kvPair{Key: "app_id", Value: result.AppID},
-		kvPair{Key: "path", Value: result.Path},
-		kvPair{Key: "route_configured", Value: fmt.Sprintf("%t", result.RouteConfigured)},
-		kvPair{Key: "conclusion_code", Value: result.ConclusionCode},
-		kvPair{Key: "conclusion", Value: result.Conclusion},
-		kvPair{Key: "observed_at", Value: formatTime(result.ObservedAt)},
-	); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if err := renderClusterWebSocketProbeAttempt(w, "service", result.Service); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return renderClusterWebSocketProbeAttempt(w, "public_route", result.PublicRoute)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "app", result.AppName, "app_id", result.AppID, "path", result.Path, "route_configured", fmt.Sprintf("%t", result.RouteConfigured), "conclusion_code", result.ConclusionCode, "conclusion", result.Conclusion, "observed_at", formatTime(result.ObservedAt)))
+		out.Println()
+		out.Do(renderClusterWebSocketProbeAttempt(out, "service", result.Service))
+		out.Println()
+		out.Do(renderClusterWebSocketProbeAttempt(out, "public_route", result.PublicRoute))
+	})
 }
 
 func renderClusterWebSocketProbeAttempt(w io.Writer, label string, attempt model.ClusterWebSocketProbeAttempt) error {
-	if _, err := fmt.Fprintln(w, label); err != nil {
-		return err
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "target", Value: attempt.Target},
-		kvPair{Key: "url", Value: attempt.URL},
-		kvPair{Key: "status", Value: attempt.Status},
-		kvPair{Key: "status_code", Value: strconv.Itoa(attempt.StatusCode)},
-		kvPair{Key: "upgraded", Value: fmt.Sprintf("%t", attempt.Upgraded)},
-		kvPair{Key: "duration_ms", Value: strconv.FormatInt(attempt.DurationMillis, 10)},
-		kvPair{Key: "error", Value: attempt.Error},
-	); err != nil {
-		return err
-	}
-	if strings.TrimSpace(attempt.BodyPreview) != "" {
-		if _, err := fmt.Fprintf(w, "body_preview=%s\n", attempt.BodyPreview); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Println(label)
+		out.Do(writeKVs(out, "target", attempt.Target, "url", attempt.URL, "status", attempt.Status, "status_code", strconv.Itoa(attempt.StatusCode), "upgraded", fmt.Sprintf("%t", attempt.Upgraded), "duration_ms", strconv.FormatInt(attempt.DurationMillis, 10), "error", attempt.Error))
+		if strings.TrimSpace(attempt.BodyPreview) != "" {
+			out.Printf("body_preview=%s\n", attempt.BodyPreview)
 		}
-	}
-	if len(attempt.Headers) > 0 {
-		if _, err := fmt.Fprintln(w, "headers"); err != nil {
-			return err
+		if len(attempt.Headers) > 0 {
+			out.Println("headers")
+			out.Do(writeStringMap(out, attempt.Headers))
 		}
-		if err := writeStringMap(w, attempt.Headers); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func renderClusterTLSProbeResult(w io.Writer, result model.ClusterTLSProbeResult) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "target", Value: result.Target},
-		kvPair{Key: "server_name", Value: result.ServerName},
-		kvPair{Key: "success", Value: fmt.Sprintf("%t", result.Success)},
-		kvPair{Key: "version", Value: result.Version},
-		kvPair{Key: "cipher_suite", Value: result.CipherSuite},
-		kvPair{Key: "negotiated_protocol", Value: result.NegotiatedProtocol},
-		kvPair{Key: "verified", Value: fmt.Sprintf("%t", result.Verified)},
-		kvPair{Key: "verification_error", Value: result.VerificationError},
-		kvPair{Key: "duration_ms", Value: strconv.FormatInt(result.DurationMillis, 10)},
-		kvPair{Key: "error", Value: result.Error},
-		kvPair{Key: "observed_at", Value: formatTime(result.ObservedAt)},
-	); err != nil {
-		return err
-	}
-	if len(result.PeerCertificates) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeClusterTLSPeerCertificateTable(w, result.PeerCertificates)
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("target", result.Target, "server_name", result.ServerName, "success", fmt.Sprintf("%t", result.Success), "version", result.Version, "cipher_suite", result.CipherSuite, "negotiated_protocol", result.NegotiatedProtocol, "verified", fmt.Sprintf("%t", result.Verified), "verification_error", result.VerificationError, "duration_ms", strconv.FormatInt(result.DurationMillis, 10), "error", result.Error, "observed_at", formatTime(result.ObservedAt))
+		if len(result.PeerCertificates) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeClusterTLSPeerCertificateTable(out, result.PeerCertificates))
+	})
 }
 
 func renderClusterWorkload(w io.Writer, workload model.ClusterWorkloadDetail) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "api_version", Value: workload.APIVersion},
-		kvPair{Key: "kind", Value: workload.Kind},
-		kvPair{Key: "namespace", Value: workload.Namespace},
-		kvPair{Key: "name", Value: workload.Name},
-		kvPair{Key: "selector", Value: workload.Selector},
-		kvPair{Key: "desired_replicas", Value: formatOptionalInt32(workload.DesiredReplicas)},
-		kvPair{Key: "ready_replicas", Value: formatOptionalInt32(workload.ReadyReplicas)},
-		kvPair{Key: "updated_replicas", Value: formatOptionalInt32(workload.UpdatedReplicas)},
-		kvPair{Key: "available_replicas", Value: formatOptionalInt32(workload.AvailableReplicas)},
-		kvPair{Key: "current_replicas", Value: formatOptionalInt32(workload.CurrentReplicas)},
-		kvPair{Key: "pods", Value: strconv.Itoa(len(workload.Pods))},
-	); err != nil {
-		return err
-	}
-	if len(workload.NodeSelector) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("api_version", workload.APIVersion, "kind", workload.Kind, "namespace", workload.Namespace, "name", workload.Name, "selector", workload.Selector, "desired_replicas", formatOptionalInt32(workload.DesiredReplicas), "ready_replicas", formatOptionalInt32(workload.ReadyReplicas), "updated_replicas", formatOptionalInt32(workload.UpdatedReplicas), "available_replicas", formatOptionalInt32(workload.AvailableReplicas), "current_replicas", formatOptionalInt32(workload.CurrentReplicas), "pods", strconv.Itoa(len(workload.Pods)))
+		if len(workload.NodeSelector) > 0 {
+			out.Println()
+			out.Println("node_selector")
+			out.Do(writeStringMap(out, workload.NodeSelector))
 		}
-		if _, err := fmt.Fprintln(w, "node_selector"); err != nil {
-			return err
-		}
-		if err := writeStringMap(w, workload.NodeSelector); err != nil {
-			return err
-		}
-	}
-	if len(workload.Tolerations) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "tolerations"); err != nil {
-			return err
-		}
-		for _, toleration := range workload.Tolerations {
-			if _, err := fmt.Fprintln(w, toleration); err != nil {
-				return err
+		if len(workload.Tolerations) > 0 {
+			out.Println()
+			out.Println("tolerations")
+			for _, toleration := range workload.Tolerations {
+				out.Println(toleration)
 			}
 		}
-	}
-	if len(workload.Containers) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if len(workload.Containers) > 0 {
+			out.Println()
+			out.Do(writeClusterWorkloadContainerTable(out, "containers", workload.Containers))
 		}
-		if err := writeClusterWorkloadContainerTable(w, "containers", workload.Containers); err != nil {
-			return err
+		if len(workload.InitContainers) > 0 {
+			out.Println()
+			out.Do(writeClusterWorkloadContainerTable(out, "init_containers", workload.InitContainers))
 		}
-	}
-	if len(workload.InitContainers) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if len(workload.Conditions) > 0 {
+			out.Println()
+			out.Do(writeClusterWorkloadConditionTable(out, workload.Conditions))
 		}
-		if err := writeClusterWorkloadContainerTable(w, "init_containers", workload.InitContainers); err != nil {
-			return err
+		if len(workload.Pods) > 0 {
+			out.Println()
+			out.Do(writeClusterPodTable(out, workload.Pods))
+			return
 		}
-	}
-	if len(workload.Conditions) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if err := writeClusterWorkloadConditionTable(w, workload.Conditions); err != nil {
-			return err
-		}
-	}
-	if len(workload.Pods) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		return writeClusterPodTable(w, workload.Pods)
-	}
-	return nil
+	})
 }
 
 func renderClusterRolloutStatus(w io.Writer, rollout model.ClusterRolloutStatus) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "kind", Value: rollout.Kind},
-		kvPair{Key: "namespace", Value: rollout.Namespace},
-		kvPair{Key: "name", Value: rollout.Name},
-		kvPair{Key: "status", Value: rollout.Status},
-		kvPair{Key: "desired_replicas", Value: formatOptionalInt32(rollout.DesiredReplicas)},
-		kvPair{Key: "ready_replicas", Value: formatOptionalInt32(rollout.ReadyReplicas)},
-		kvPair{Key: "updated_replicas", Value: formatOptionalInt32(rollout.UpdatedReplicas)},
-		kvPair{Key: "available_replicas", Value: formatOptionalInt32(rollout.AvailableReplicas)},
-		kvPair{Key: "message", Value: rollout.Message},
-		kvPair{Key: "observed_at", Value: formatTime(rollout.ObservedAt)},
-	); err != nil {
-		return err
-	}
-	if len(rollout.Conditions) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeClusterWorkloadConditionTable(w, rollout.Conditions)
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("kind", rollout.Kind, "namespace", rollout.Namespace, "name", rollout.Name, "status", rollout.Status, "desired_replicas", formatOptionalInt32(rollout.DesiredReplicas), "ready_replicas", formatOptionalInt32(rollout.ReadyReplicas), "updated_replicas", formatOptionalInt32(rollout.UpdatedReplicas), "available_replicas", formatOptionalInt32(rollout.AvailableReplicas), "message", rollout.Message, "observed_at", formatTime(rollout.ObservedAt))
+		if len(rollout.Conditions) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeClusterWorkloadConditionTable(out, rollout.Conditions))
+	})
 }
 
 func sortClusterPodsForCLI(pods []model.ClusterPod) {

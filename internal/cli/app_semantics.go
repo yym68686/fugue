@@ -19,11 +19,7 @@ func (c *CLI) newAppImageCommand() *cobra.Command {
 func (c *CLI) newAppTrafficCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "traffic", Short: "Inspect or update app traffic intent"}
 	var observed bool
-	show := &cobra.Command{Use: "show <app>", Short: "Show stable/candidate traffic intent without changing it", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	show := &cobra.Command{Use: "show <app>", Short: "Show stable/candidate traffic intent without changing it", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		app, err := c.resolveNamedApp(client, args[0])
 		if err != nil {
 			return err
@@ -42,18 +38,14 @@ func (c *CLI) newAppTrafficCommand() *cobra.Command {
 		if err := writeTrafficPolicySummary(c.stdout, response.Traffic); err != nil {
 			return err
 		}
-		return writeKeyValues(c.stdout, kvPair{Key: "evidence_kind", Value: "control_plane_intent"}, kvPair{Key: "observed_state", Value: "unknown (inspect route/consumer evidence separately)"})
-	}}
+		return writeKVs(c.stdout, "evidence_kind", "control_plane_intent", "observed_state", "unknown (inspect route/consumer evidence separately)")
+	})}
 	show.Flags().BoolVar(&observed, "observed", false, "Include recent edge route decision samples; does not infer a global traffic split")
 	cmd.AddCommand(show, renamedCommand(c.newAppReleaseTrafficCommand(), "set <app>"))
 	return cmd
 }
 func (c *CLI) newReleaseVersionsCommand() *cobra.Command {
-	return &cobra.Command{Use: "versions <app>", Short: "List serving deployment versions and their traffic policy", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	return &cobra.Command{Use: "versions <app>", Short: "List serving deployment versions and their traffic policy", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		app, err := c.resolveNamedApp(client, args[0])
 		if err != nil {
 			return err
@@ -69,14 +61,10 @@ func (c *CLI) newReleaseVersionsCommand() *cobra.Command {
 			fmt.Fprintf(c.stdout, "%s\t%s\t%s\t%s\n", r.ID, r.Role, r.Status, r.ResolvedImageRef)
 		}
 		return nil
-	}}
+	})}
 }
 func (c *CLI) newReleaseVersionCommand() *cobra.Command {
-	return &cobra.Command{Use: "version <app> <release-id>", Short: "Show one serving deployment version", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	return &cobra.Command{Use: "version <app> <release-id>", Short: "Show one serving deployment version", Args: cobra.ExactArgs(2), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		app, err := c.resolveNamedApp(client, args[0])
 		if err != nil {
 			return err
@@ -88,12 +76,12 @@ func (c *CLI) newReleaseVersionCommand() *cobra.Command {
 		for _, r := range response.Releases {
 			if r.ID == args[1] {
 				return c.renderJSONOr(map[string]any{"release": r}, func() error {
-					return writeKeyValues(c.stdout, kvPair{Key: "release_id", Value: r.ID}, kvPair{Key: "role", Value: r.Role}, kvPair{Key: "status", Value: r.Status}, kvPair{Key: "image", Value: r.ResolvedImageRef})
+					return writeKVs(c.stdout, "release_id", r.ID, "role", r.Role, "status", r.Status, "image", r.ResolvedImageRef)
 				})
 			}
 		}
 		return withExitCode(fmt.Errorf("release %q not found for app %q", args[1], app.Name), ExitCodeNotFound)
-	}}
+	})}
 }
 func (c *CLI) newReleaseAttemptCommand() *cobra.Command {
 	return newGroupCmd("attempt", "Inspect release execution attempts, timelines and evidence", nil, renamedCommand(c.newAppReleaseAttemptsCommand(), "ls <app>"), c.newAppReleaseStatusCommand(), c.newAppReleaseExplainCommand(), renamedCommand(c.newAppReleaseDebugBundleCommand(), "bundle <app>"))

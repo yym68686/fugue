@@ -331,100 +331,67 @@ func operationStatusInProgress(status string) bool {
 }
 
 func renderAppOverviewDiagnosis(w io.Writer, diagnosis *appOverviewDiagnosis) error {
-	if diagnosis == nil {
-		return nil
-	}
-	pairs := []kvPair{
-		{Key: "category", Value: strings.TrimSpace(diagnosis.Category)},
-		{Key: "summary", Value: strings.TrimSpace(diagnosis.Summary)},
-		{Key: "hint", Value: strings.TrimSpace(diagnosis.Hint)},
-	}
-	if diagnosis.ArtifactSummary != nil {
-		artifact := diagnosis.ArtifactSummary
-		pairs = append(pairs,
-			kvPair{Key: "service", Value: strings.TrimSpace(artifact.Service)},
-			kvPair{Key: "build_operation_id", Value: strings.TrimSpace(artifact.BuildOperationID)},
-			kvPair{Key: "build_status", Value: strings.TrimSpace(artifact.BuildOperationStatus)},
-			kvPair{Key: "deploy_operation_id", Value: strings.TrimSpace(artifact.LinkedDeployOperationID)},
-			kvPair{Key: "deploy_status", Value: strings.TrimSpace(artifact.LinkedDeployStatus)},
-			kvPair{Key: "managed_image_ref", Value: strings.TrimSpace(artifact.ManagedImageRef)},
-			kvPair{Key: "runtime_image_ref", Value: strings.TrimSpace(artifact.RuntimeImageRef)},
-			kvPair{Key: "registry_image_status", Value: strings.TrimSpace(artifact.RegistryImageStatus)},
-			kvPair{Key: "latest_pod_group", Value: strings.TrimSpace(artifact.LatestPodGroup)},
-		)
-		if value := strings.TrimSpace(artifact.RegistryLifecycleState); value != "" {
-			pairs = append(pairs, kvPair{Key: "registry_lifecycle_state", Value: value})
+	return writeOut(w, func(out *errWriter) {
+		if diagnosis == nil {
+			return
 		}
-		if value := strings.TrimSpace(artifact.RegistryLifecycleHint); value != "" {
-			pairs = append(pairs, kvPair{Key: "registry_lifecycle_hint", Value: value})
+		pairs := []string{"category", strings.TrimSpace(diagnosis.Category), "summary", strings.TrimSpace(diagnosis.Summary), "hint", strings.TrimSpace(diagnosis.Hint)}
+		if diagnosis.ArtifactSummary != nil {
+			artifact := diagnosis.ArtifactSummary
+			pairs = append(pairs, "service", strings.TrimSpace(artifact.Service), "build_operation_id", strings.TrimSpace(artifact.BuildOperationID), "build_status", strings.TrimSpace(artifact.BuildOperationStatus), "deploy_operation_id", strings.TrimSpace(artifact.LinkedDeployOperationID), "deploy_status", strings.TrimSpace(artifact.LinkedDeployStatus), "managed_image_ref", strings.TrimSpace(artifact.ManagedImageRef), "runtime_image_ref", strings.TrimSpace(artifact.RuntimeImageRef), "registry_image_status", strings.TrimSpace(artifact.RegistryImageStatus), "latest_pod_group", strings.TrimSpace(artifact.LatestPodGroup))
+			if value := strings.TrimSpace(artifact.RegistryLifecycleState); value != "" {
+				pairs = append(pairs, "registry_lifecycle_state", value)
+			}
+			if value := strings.TrimSpace(artifact.RegistryLifecycleHint); value != "" {
+				pairs = append(pairs, "registry_lifecycle_hint", value)
+			}
 		}
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	for _, evidence := range diagnosis.Evidence {
-		if _, err := fmt.Fprintf(w, "evidence=%s\n", evidence); err != nil {
-			return err
+		out.KVs(pairs...)
+		for _, evidence := range diagnosis.Evidence {
+			out.Printf("evidence=%s\n", evidence)
 		}
-	}
-	return nil
+	})
 }
 
 func renderBuildLogsReport(w io.Writer, logs buildLogsResponse) error {
 	buildMessage := firstNonEmptyTrimmed(strings.TrimSpace(logs.Summary), strings.TrimSpace(logs.ResultMessage), strings.TrimSpace(logs.ErrorMessage))
 	summary := preferredBuildLogsSummary(logs)
-	pairs := []kvPair{
-		{Key: "operation_id", Value: strings.TrimSpace(logs.OperationID)},
-		{Key: "operation_status", Value: strings.TrimSpace(logs.OperationStatus)},
-		{Key: "build_strategy", Value: strings.TrimSpace(logs.BuildStrategy)},
-		{Key: "job_name", Value: firstNonEmptyTrimmed(strings.TrimSpace(logs.JobName), buildLogsFallbackJobName(logs))},
-		{Key: "log_source", Value: strings.TrimSpace(logs.Source)},
-		{Key: "logs_available", Value: formatOptionalBool(boolPtr(logs.Available))},
-		{Key: "summary", Value: summary},
-	}
+	pairs := []string{"operation_id", strings.TrimSpace(logs.OperationID), "operation_status", strings.TrimSpace(logs.OperationStatus), "build_strategy", strings.TrimSpace(logs.BuildStrategy), "job_name", firstNonEmptyTrimmed(strings.TrimSpace(logs.JobName), buildLogsFallbackJobName(logs)), "log_source", strings.TrimSpace(logs.Source), "logs_available", formatOptionalBool(boolPtr(logs.Available)), "summary", summary}
 	if buildMessage != "" && buildMessage != summary {
-		pairs = append(pairs, kvPair{Key: "build_message", Value: buildMessage})
+		pairs = append(pairs, "build_message", buildMessage)
 	}
 	if logs.ArtifactSummary != nil {
 		artifact := logs.ArtifactSummary
-		pairs = append(pairs,
-			kvPair{Key: "service", Value: strings.TrimSpace(artifact.Service)},
-			kvPair{Key: "managed_image_ref", Value: strings.TrimSpace(artifact.ManagedImageRef)},
-			kvPair{Key: "runtime_image_ref", Value: strings.TrimSpace(artifact.RuntimeImageRef)},
-			kvPair{Key: "registry_image_status", Value: strings.TrimSpace(artifact.RegistryImageStatus)},
-			kvPair{Key: "deploy_operation_id", Value: strings.TrimSpace(artifact.LinkedDeployOperationID)},
-			kvPair{Key: "deploy_status", Value: strings.TrimSpace(artifact.LinkedDeployStatus)},
-			kvPair{Key: "latest_pod_group", Value: strings.TrimSpace(artifact.LatestPodGroup)},
-		)
+		pairs = append(pairs, "service", strings.TrimSpace(artifact.Service), "managed_image_ref", strings.TrimSpace(artifact.ManagedImageRef), "runtime_image_ref", strings.TrimSpace(artifact.RuntimeImageRef), "registry_image_status", strings.TrimSpace(artifact.RegistryImageStatus), "deploy_operation_id", strings.TrimSpace(artifact.LinkedDeployOperationID), "deploy_status", strings.TrimSpace(artifact.LinkedDeployStatus), "latest_pod_group", strings.TrimSpace(artifact.LatestPodGroup))
 		if value := strings.TrimSpace(artifact.BuilderNamespace); value != "" {
-			pairs = append(pairs, kvPair{Key: "builder_namespace", Value: value})
+			pairs = append(pairs, "builder_namespace", value)
 		}
 		if len(artifact.BuilderPods) > 0 {
-			pairs = append(pairs, kvPair{Key: "builder_pods", Value: strings.Join(artifact.BuilderPods, ", ")})
+			pairs = append(pairs, "builder_pods", strings.Join(artifact.BuilderPods, ", "))
 		}
 		if len(artifact.BuilderNodes) > 0 {
-			pairs = append(pairs, kvPair{Key: "builder_nodes", Value: strings.Join(artifact.BuilderNodes, ", ")})
+			pairs = append(pairs, "builder_nodes", strings.Join(artifact.BuilderNodes, ", "))
 		}
 		if len(artifact.BuilderContainers) > 0 {
-			pairs = append(pairs, kvPair{Key: "builder_containers", Value: strings.Join(artifact.BuilderContainers, ", ")})
+			pairs = append(pairs, "builder_containers", strings.Join(artifact.BuilderContainers, ", "))
 		}
 		if value := strings.TrimSpace(artifact.BuilderJobState); value != "" {
-			pairs = append(pairs, kvPair{Key: "builder_job_state", Value: value})
+			pairs = append(pairs, "builder_job_state", value)
 		}
 		if value := strings.TrimSpace(artifact.RegistryLifecycleState); value != "" {
-			pairs = append(pairs, kvPair{Key: "registry_lifecycle_state", Value: value})
+			pairs = append(pairs, "registry_lifecycle_state", value)
 		}
 		if value := strings.TrimSpace(artifact.RegistryLifecycleHint); value != "" {
-			pairs = append(pairs, kvPair{Key: "registry_lifecycle_hint", Value: value})
+			pairs = append(pairs, "registry_lifecycle_hint", value)
 		}
 		if value := strings.TrimSpace(artifact.ControllerPod); value != "" {
-			pairs = append(pairs, kvPair{Key: "controller_pod", Value: value})
+			pairs = append(pairs, "controller_pod", value)
 		}
 		if value := strings.TrimSpace(artifact.RegistryPod); value != "" {
-			pairs = append(pairs, kvPair{Key: "registry_pod", Value: value})
+			pairs = append(pairs, "registry_pod", value)
 		}
 	}
-	if err := writeKeyValues(w, pairs...); err != nil {
+	if err := writeKVs(w, pairs...); err != nil {
 		return err
 	}
 	if logs.ArtifactSummary != nil && len(logs.ArtifactSummary.Stages) > 0 {
@@ -563,9 +530,7 @@ func buildArtifactStages(report *appBuildArtifactReport) []buildArtifactStage {
 		stages = append(stages, buildArtifactStage{Name: "deploy", Status: deployStatus, Detail: detail})
 	}
 	runtimeStatus, runtimeDetail := buildArtifactRuntimeStage(report)
-	if runtimeStatus != "" {
-		stages = append(stages, buildArtifactStage{Name: "runtime", Status: runtimeStatus, Detail: runtimeDetail})
-	}
+	appendIf(&stages, runtimeStatus != "", buildArtifactStage{Name: "runtime", Status: runtimeStatus, Detail: runtimeDetail})
 	return stages
 }
 
@@ -819,18 +784,10 @@ func containerCompletedSuccessfully(container model.ClusterPodContainer) bool {
 func buildArtifactEvidence(report *appBuildArtifactReport, deployDiagnosis *model.OperationDiagnosis) []string {
 	evidence := make([]string, 0, 8)
 	if report != nil {
-		if report.BuildOperationID != "" {
-			evidence = append(evidence, fmt.Sprintf("build %s %s", report.BuildOperationID, strings.TrimSpace(report.BuildOperationStatus)))
-		}
-		if report.LinkedDeployOperationID != "" {
-			evidence = append(evidence, fmt.Sprintf("deploy %s %s", report.LinkedDeployOperationID, strings.TrimSpace(report.LinkedDeployStatus)))
-		}
-		if report.ManagedImageRef != "" {
-			evidence = append(evidence, fmt.Sprintf("managed image %s", report.ManagedImageRef))
-		}
-		if report.RuntimeImageRef != "" {
-			evidence = append(evidence, fmt.Sprintf("runtime image %s", report.RuntimeImageRef))
-		}
+		appendIf(&evidence, report.BuildOperationID != "", fmt.Sprintf("build %s %s", report.BuildOperationID, strings.TrimSpace(report.BuildOperationStatus)))
+		appendIf(&evidence, report.LinkedDeployOperationID != "", fmt.Sprintf("deploy %s %s", report.LinkedDeployOperationID, strings.TrimSpace(report.LinkedDeployStatus)))
+		appendIf(&evidence, report.ManagedImageRef != "", fmt.Sprintf("managed image %s", report.ManagedImageRef))
+		appendIf(&evidence, report.RuntimeImageRef != "", fmt.Sprintf("runtime image %s", report.RuntimeImageRef))
 		if status := strings.TrimSpace(report.RegistryImageStatus); status != "" {
 			evidence = append(evidence, fmt.Sprintf("registry image status=%s", status))
 		}

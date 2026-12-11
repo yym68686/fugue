@@ -246,10 +246,7 @@ func appDatabaseExactSearchSQL(column appDatabaseColumnRef, value string) (strin
 
 func renderAppDatabaseSimpleRows(w io.Writer, result appDatabaseQueryResponse, columns []string) error {
 	if len(result.Rows) == 0 {
-		return writeKeyValues(w,
-			kvPair{Key: "database", Value: result.Database},
-			kvPair{Key: "row_count", Value: "0"},
-		)
+		return writeKVs(w, "database", result.Database, "row_count", "0")
 	}
 	return writeTabTable(w, "", func(tw *errWriter) {
 		headers := make([]string, 0, len(columns))
@@ -268,35 +265,26 @@ func renderAppDatabaseSimpleRows(w io.Writer, result appDatabaseQueryResponse, c
 }
 
 func renderAppDatabaseSearchResult(w io.Writer, result appDatabaseSearchResult) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "value", Value: result.Value},
-		kvPair{Key: "column_match", Value: result.ColumnMatch},
-		kvPair{Key: "candidate_columns", Value: fmt.Sprintf("%d", len(result.CandidateColumns))},
-		kvPair{Key: "matches", Value: fmt.Sprintf("%d", len(result.Matches))},
-	); err != nil {
-		return err
-	}
-	if result.Truncated {
-		if err := writeKeyValues(w, kvPair{Key: "truncated", Value: "true"}); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("value", result.Value, "column_match", result.ColumnMatch, "candidate_columns", fmt.Sprintf("%d", len(result.CandidateColumns)), "matches", fmt.Sprintf("%d", len(result.Matches)))
+		if result.Truncated {
+			out.KVs("truncated", "true")
 		}
-	}
-	if len(result.Matches) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeTabTable(w,
-		"TABLE\tCOLUMN\tROW", func(tw *errWriter) {
-			for _, match := range result.Matches {
-				tw.Printf("%s.%s\t%s\t%s\n",
-					match.Schema,
-					match.Table,
-					match.Column,
-					formatInlineTableValue(fmt.Sprintf("%v", match.Row)))
-			}
-		})
+		if len(result.Matches) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeTabTable(out,
+			"TABLE\tCOLUMN\tROW", func(tw *errWriter) {
+				for _, match := range result.Matches {
+					tw.Printf("%s.%s\t%s\t%s\n",
+						match.Schema,
+						match.Table,
+						match.Column,
+						formatInlineTableValue(fmt.Sprintf("%v", match.Row)))
+				}
+			}))
+	})
 }
 
 func splitSQLTableRef(ref string) (string, string) {

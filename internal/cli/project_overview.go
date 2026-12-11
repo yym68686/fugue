@@ -479,38 +479,24 @@ func projectDatabaseInventory(apps []model.App, serviceByID map[string]model.Bac
 }
 
 func renderProjectOverviewExtras(w io.Writer, extras projectOverviewExtras) error {
-	if len(extras.Services) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		if len(extras.Services) > 0 {
+			out.Println()
+			out.Println("[services]")
+			out.Do(writeServiceTable(out, extras.Services))
 		}
-		if _, err := fmt.Fprintln(w, "[services]"); err != nil {
-			return err
+		if len(extras.Domains) > 0 {
+			out.Println()
+			out.Println("[domains]")
+			out.Do(writeDomainTable(out, extras.Domains))
 		}
-		if err := writeServiceTable(w, extras.Services); err != nil {
-			return err
+		if len(extras.Databases) > 0 {
+			out.Println()
+			out.Println("[databases]")
+			out.Do(writeProjectDatabaseInventoryTable(out, extras.Databases))
+			return
 		}
-	}
-	if len(extras.Domains) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "[domains]"); err != nil {
-			return err
-		}
-		if err := writeDomainTable(w, extras.Domains); err != nil {
-			return err
-		}
-	}
-	if len(extras.Databases) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "[databases]"); err != nil {
-			return err
-		}
-		return writeProjectDatabaseInventoryTable(w, extras.Databases)
-	}
-	return nil
+	})
 }
 
 func writeProjectDatabaseInventoryTable(w io.Writer, rows []projectDatabaseInventoryRow) error {
@@ -550,81 +536,44 @@ func writeConsoleProjectTable(w io.Writer, projects []consoleProjectSummary) err
 }
 
 func renderConsoleProjectOverview(w io.Writer, summary *consoleProjectSummary, detail consoleProjectDetailResponse, status *projectStatusResponse) error {
-	projectName := strings.TrimSpace(detail.ProjectName)
-	if projectName == "" && detail.Project != nil {
-		projectName = strings.TrimSpace(detail.Project.Name)
-	}
-	if projectName == "" {
-		projectName = strings.TrimSpace(detail.ProjectID)
-	}
-	pairs := []kvPair{
-		{Key: "project", Value: projectName},
-		{Key: "project_id", Value: detail.ProjectID},
-	}
-	if summary != nil {
-		pairs = append(pairs,
-			kvPair{Key: "lifecycle", Value: summary.Lifecycle.Label},
-			kvPair{Key: "sync_mode", Value: summary.Lifecycle.SyncMode},
-			kvPair{Key: "app_count", Value: fmt.Sprintf("%d", summary.AppCount)},
-			kvPair{Key: "service_count", Value: fmt.Sprintf("%d", summary.ServiceCount)},
-			kvPair{Key: "resource_usage", Value: formatResourceUsageSummary(&summary.ResourceUsageSnapshot)},
-			kvPair{Key: "badges", Value: formatConsoleBadges(summary.ServiceBadges)},
-		)
-	} else {
-		pairs = append(pairs,
-			kvPair{Key: "app_count", Value: fmt.Sprintf("%d", len(detail.Apps))},
-			kvPair{Key: "operation_count", Value: fmt.Sprintf("%d", len(detail.Operations))},
-			kvPair{Key: "cluster_nodes", Value: fmt.Sprintf("%d", len(detail.ClusterNodes))},
-		)
-	}
-	if detail.Project != nil && strings.TrimSpace(detail.Project.Description) != "" {
-		pairs = append(pairs, kvPair{Key: "description", Value: detail.Project.Description})
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	if status != nil && (len(status.Services) > 0 || len(status.Deletes) > 0) {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		projectName := strings.TrimSpace(detail.ProjectName)
+		if projectName == "" && detail.Project != nil {
+			projectName = strings.TrimSpace(detail.Project.Name)
 		}
-		if err := renderProjectStatus(w, status); err != nil {
-			return err
+		if projectName == "" {
+			projectName = strings.TrimSpace(detail.ProjectID)
 		}
-	}
-	if len(detail.Apps) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		pairs := []string{"project", projectName, "project_id", detail.ProjectID}
+		if summary != nil {
+			pairs = append(pairs, "lifecycle", summary.Lifecycle.Label, "sync_mode", summary.Lifecycle.SyncMode, "app_count", fmt.Sprintf("%d", summary.AppCount), "service_count", fmt.Sprintf("%d", summary.ServiceCount), "resource_usage", formatResourceUsageSummary(&summary.ResourceUsageSnapshot), "badges", formatConsoleBadges(summary.ServiceBadges))
+		} else {
+			pairs = append(pairs, "app_count", fmt.Sprintf("%d", len(detail.Apps)), "operation_count", fmt.Sprintf("%d", len(detail.Operations)), "cluster_nodes", fmt.Sprintf("%d", len(detail.ClusterNodes)))
 		}
-		if _, err := fmt.Fprintln(w, "[apps]"); err != nil {
-			return err
+		if detail.Project != nil && strings.TrimSpace(detail.Project.Description) != "" {
+			pairs = append(pairs, "description", detail.Project.Description)
 		}
-		if err := writeAppTable(w, detail.Apps); err != nil {
-			return err
+		out.Do(writeKVs(out, pairs...))
+		if status != nil && (len(status.Services) > 0 || len(status.Deletes) > 0) {
+			out.Println()
+			out.Do(renderProjectStatus(out, status))
 		}
-	}
-	if len(detail.Operations) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if len(detail.Apps) > 0 {
+			out.Println()
+			out.Println("[apps]")
+			out.Do(writeAppTable(out, detail.Apps))
 		}
-		if _, err := fmt.Fprintln(w, "[operations]"); err != nil {
-			return err
+		if len(detail.Operations) > 0 {
+			out.Println()
+			out.Println("[operations]")
+			out.Do(writeOperationTableWithApps(out, detail.Operations, mapAppNames(detail.Apps)))
 		}
-		if err := writeOperationTableWithApps(w, detail.Operations, mapAppNames(detail.Apps)); err != nil {
-			return err
+		if len(detail.ClusterNodes) > 0 {
+			out.Println()
+			out.Println("[cluster_nodes]")
+			out.Do(writeClusterNodeTable(out, detail.ClusterNodes))
 		}
-	}
-	if len(detail.ClusterNodes) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "[cluster_nodes]"); err != nil {
-			return err
-		}
-		if err := writeClusterNodeTable(w, detail.ClusterNodes); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func writeOperationTableWithApps(w io.Writer, operations []model.Operation, appNames map[string]string) error {

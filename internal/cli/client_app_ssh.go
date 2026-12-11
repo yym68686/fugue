@@ -42,26 +42,10 @@ func (c *Client) ListSSHKeys() ([]model.SSHKey, error) {
 	return doOpenAPI[[]model.SSHKey](c, opListSSHKeys, nil)
 }
 
-func (c *Client) CreateSSHKey(request createSSHKeyRequest) (model.SSHKey, error) {
-	return doOpenAPI[model.SSHKey](c, opCreateSSHKey, request)
-}
-
-func (c *Client) DeleteSSHKey(id string) (model.SSHKey, error) {
-	return doOpenAPIQueryField[model.SSHKey](c, opDeleteSSHKey, nil, nil, "ssh_key", id)
-}
-
 func (c *Client) GetAppSSH(appID string) (appSSHResponse, error) {
 	return doOpenAPI[appSSHResponse](c, opGetAppSSH, nil, appID)
 }
 
 func (c *Client) PatchAppSSH(appID string, request patchAppSSHRequest) (appSSHResponse, error) {
 	return doOpenAPI[appSSHResponse](c, opPatchAppSSH, request, appID)
-}
-
-func (c *Client) RotateAppSSHPort(appID string) (appSSHResponse, error) {
-	return doOpenAPI[appSSHResponse](c, opRotateAppSSHPort, nil, appID)
-}
-
-func (c *Client) DiagnoseAppSSH(appID string) (appSSHDiagnosisResponse, error) {
-	return doOpenAPI[appSSHDiagnosisResponse](c, opDiagnoseAppSSH, nil, appID)
 }

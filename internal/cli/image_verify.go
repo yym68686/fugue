@@ -106,7 +106,7 @@ func (c *CLI) newImageVerifyCommand() *cobra.Command {
 				return err
 			}
 		} else {
-			if err := writeKeyValues(c.stdout, kvPair{Key: "image_id", Value: item.ID}, kvPair{Key: "evidence_kind", Value: result.EvidenceKind}, kvPair{Key: "inventory_ready", Value: fmt.Sprint(result.InventoryReady)}, kvPair{Key: "active_target_verified", Value: fmt.Sprint(result.Verified)}, kvPair{Key: "fresh_replicas", Value: fmt.Sprint(len(result.FreshReplicas))}); err != nil {
+			if err := writeKVs(c.stdout, "image_id", item.ID, "evidence_kind", result.EvidenceKind, "inventory_ready", fmt.Sprint(result.InventoryReady), "active_target_verified", fmt.Sprint(result.Verified), "fresh_replicas", fmt.Sprint(len(result.FreshReplicas))); err != nil {
 				return err
 			}
 			if result.Task != nil {

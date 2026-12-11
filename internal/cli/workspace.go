@@ -162,23 +162,20 @@ Use --from-file - to read bytes from stdin.
 			if c.wantsJSON() {
 				return c.writeJSON(response)
 			}
-			pairs := []kvPair{
-				{Key: "path", Value: response.Path},
-				{Key: "size", Value: fmt.Sprintf("%d", response.Size)},
-			}
+			pairs := []string{"path", response.Path, "size", fmt.Sprintf("%d", response.Size)}
 			if value := response.Kind; value != "" {
-				pairs = append(pairs, kvPair{Key: "kind", Value: value})
+				pairs = append(pairs, "kind", value)
 			}
 			if value := formatFileMode(response.Mode); value != "" {
-				pairs = append(pairs, kvPair{Key: "mode", Value: value})
+				pairs = append(pairs, "mode", value)
 			}
 			if value := formatModeTime(response.ModifiedAt); value != "" {
-				pairs = append(pairs, kvPair{Key: "modified_at", Value: value})
+				pairs = append(pairs, "modified_at", value)
 			}
 			if value := response.Pod; value != "" {
-				pairs = append(pairs, kvPair{Key: "pod", Value: value})
+				pairs = append(pairs, "pod", value)
 			}
-			return writeKeyValues(c.stdout, pairs...)
+			return writeKVs(c.stdout, pairs...)
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Content, "content", "", "Inline file content")
@@ -215,22 +212,20 @@ func (c *CLI) newWorkspaceMkdirCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(response)
 			}
-			pairs := []kvPair{
-				{Key: "path", Value: response.Path},
-			}
+			pairs := []string{"path", response.Path}
 			if value := response.Kind; value != "" {
-				pairs = append(pairs, kvPair{Key: "kind", Value: value})
+				pairs = append(pairs, "kind", value)
 			}
 			if value := formatFileMode(response.Mode); value != "" {
-				pairs = append(pairs, kvPair{Key: "mode", Value: value})
+				pairs = append(pairs, "mode", value)
 			}
 			if value := formatModeTime(response.ModifiedAt); value != "" {
-				pairs = append(pairs, kvPair{Key: "modified_at", Value: value})
+				pairs = append(pairs, "modified_at", value)
 			}
 			if value := response.Pod; value != "" {
-				pairs = append(pairs, kvPair{Key: "pod", Value: value})
+				pairs = append(pairs, "pod", value)
 			}
-			return writeKeyValues(c.stdout, pairs...)
+			return writeKVs(c.stdout, pairs...)
 		}),
 	}
 	cmd.Flags().Int32Var(&opts.Mode, "mode", 0, "Optional directory mode")
@@ -266,14 +261,11 @@ func (c *CLI) newWorkspaceRemoveCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(response)
 			}
-			pairs := []kvPair{
-				{Key: "path", Value: response.Path},
-				{Key: "deleted", Value: fmt.Sprintf("%t", response.Deleted)},
-			}
+			pairs := []string{"path", response.Path, "deleted", fmt.Sprintf("%t", response.Deleted)}
 			if value := response.Pod; value != "" {
-				pairs = append(pairs, kvPair{Key: "pod", Value: value})
+				pairs = append(pairs, "pod", value)
 			}
-			return writeKeyValues(c.stdout, pairs...)
+			return writeKVs(c.stdout, pairs...)
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.Recursive, "recursive", false, "Delete directories recursively")

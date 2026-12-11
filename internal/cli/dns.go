@@ -33,7 +33,7 @@ func (c *CLI) newDNSZoneAddCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			zone, err := client.CreateHostedDNSZone(createHostedDNSZoneClientRequest{ZoneName: args[0], TenantID: tenantID, ProjectID: projectID})
+			zone, err := doOpenAPI[model.HostedZone](client, opCreateHostedDNSZone, createHostedDNSZoneClientRequest{ZoneName: args[0], TenantID: tenantID, ProjectID: projectID})
 			if err != nil {
 				return err
 			}
@@ -42,27 +42,15 @@ func (c *CLI) newDNSZoneAddCommand() *cobra.Command {
 			}
 			pairs := hostedDNSZoneKeyValues(zone)
 			if len(zone.ExpectedNameservers) > 0 {
-				pairs = append(pairs, kvPair{Key: "set_nameservers", Value: strings.Join(zone.ExpectedNameservers, ", ")})
+				pairs = append(pairs, "set_nameservers", strings.Join(zone.ExpectedNameservers, ", "))
 			}
-			return writeKeyValues(c.stdout, pairs...)
+			return writeKVs(c.stdout, pairs...)
 		}),
 	}
 }
 
 func (c *CLI) newDNSZoneListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List hosted DNS zones",
-		Args:    cobra.NoArgs,
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			zones, err := client.ListHostedDNSZones()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"zones": zones}, func() error { return writeHostedDNSZoneTable(c.stdout, zones) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "ls", "List hosted DNS zones", []string{"list"}, cobra.NoArgs, (*Client).ListHostedDNSZones, "zones", writeHostedDNSZoneTable)
 }
 
 func (c *CLI) newDNSZoneShowCommand() *cobra.Command {
@@ -75,7 +63,7 @@ func (c *CLI) newDNSZoneShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"zone": zone}, func() error { return writeKeyValues(c.stdout, hostedDNSZoneKeyValues(zone)...) })
+			return c.renderJSONOr(map[string]any{"zone": zone}, func() error { return writeKVs(c.stdout, hostedDNSZoneKeyValues(zone)...) })
 		}),
 	}
 }
@@ -95,7 +83,7 @@ func (c *CLI) newDNSZonePreflightCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(response)
 			}
-			if err := writeKeyValues(c.stdout, hostedDNSZoneKeyValues(response.Zone)...); err != nil {
+			if err := writeKVs(c.stdout, hostedDNSZoneKeyValues(response.Zone)...); err != nil {
 				return err
 			}
 			if _, err := fmt.Fprintln(c.stdout); err != nil {
@@ -115,16 +103,12 @@ func (c *CLI) newDNSZoneDeleteCommand() *cobra.Command {
 		Short:   "Delete a hosted DNS zone",
 		Args:    cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			response, err := client.DeleteHostedDNSZone(args[0])
+			response, err := doOpenAPI[deleteHostedDNSZoneResponse](client, opDeleteHostedDNSZone, nil, args[0])
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "deleted", Value: fmt.Sprintf("%t", response.Deleted)},
-					kvPair{Key: "zone", Value: response.Zone.ZoneName},
-					kvPair{Key: "id", Value: response.Zone.ID},
-				)
+				return writeKVs(c.stdout, "deleted", fmt.Sprintf("%t", response.Deleted), "zone", response.Zone.ZoneName, "id", response.Zone.ID)
 			})
 		}),
 	}
@@ -140,19 +124,7 @@ func (c *CLI) newDNSRecordCommand() *cobra.Command {
 }
 
 func (c *CLI) newDNSRecordListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls <zone>",
-		Aliases: []string{"list"},
-		Short:   "List hosted DNS records",
-		Args:    cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			records, err := client.ListHostedDNSRecords(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"records": records}, func() error { return writeHostedDNSRecordTable(c.stdout, records) })
-		}),
-	}
+	return newClientOneArgCmd(c, "ls <zone>", "List hosted DNS records", []string{"list"}, cobra.ExactArgs(1), false, (*Client).ListHostedDNSRecords, "records", writeHostedDNSRecordTable)
 }
 
 func (c *CLI) newDNSRecordAddCommand() *cobra.Command {
@@ -163,11 +135,11 @@ func (c *CLI) newDNSRecordAddCommand() *cobra.Command {
 		Args:  cobra.MinimumNArgs(4),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			req := opts.createRequest(args[1], args[2], args[3:])
-			record, err := client.CreateHostedDNSRecord(args[0], req)
+			record, err := doOpenAPI[model.DNSRecord](client, opCreateHostedDNSRecord, req, args[0])
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"record": record}, func() error { return writeKeyValues(c.stdout, hostedDNSRecordKeyValues(record)...) })
+			return c.renderJSONOr(map[string]any{"record": record}, func() error { return writeKVs(c.stdout, hostedDNSRecordKeyValues(record)...) })
 		}),
 	}
 	addHostedDNSRecordFlags(cmd, &opts, true)
@@ -190,7 +162,7 @@ func (c *CLI) newDNSRecordEditCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"record": record}, func() error { return writeKeyValues(c.stdout, hostedDNSRecordKeyValues(record)...) })
+			return c.renderJSONOr(map[string]any{"record": record}, func() error { return writeKVs(c.stdout, hostedDNSRecordKeyValues(record)...) })
 		}),
 	}
 	addHostedDNSRecordFlags(cmd, &opts, false)
@@ -210,17 +182,12 @@ func (c *CLI) newDNSRecordDeleteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.DeleteHostedDNSRecord(args[0], recordID)
+			response, err := doOpenAPI[deleteHostedDNSRecordResponse](client, opDeleteHostedDNSRecord, nil, args[0], recordID)
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "deleted", Value: fmt.Sprintf("%t", response.Deleted)},
-					kvPair{Key: "record_id", Value: response.Record.ID},
-					kvPair{Key: "name", Value: response.Record.Name},
-					kvPair{Key: "type", Value: response.Record.Type},
-				)
+				return writeKVs(c.stdout, "deleted", fmt.Sprintf("%t", response.Deleted), "record_id", response.Record.ID, "name", response.Record.Name, "type", response.Record.Type)
 			})
 		}),
 	}
@@ -247,7 +214,7 @@ func (c *CLI) newDNSRecordDiagnoseCommand() *cobra.Command {
 				if record.ID != recordID {
 					continue
 				}
-				return c.renderJSONOr(map[string]any{"record": record}, func() error { return writeKeyValues(c.stdout, hostedDNSRecordKeyValues(record)...) })
+				return c.renderJSONOr(map[string]any{"record": record}, func() error { return writeKVs(c.stdout, hostedDNSRecordKeyValues(record)...) })
 			}
 			return fmt.Errorf("record %s not found", args[1])
 		}),
@@ -356,39 +323,12 @@ func resolveHostedDNSRecordID(client *Client, zone, ident, recordType string) (s
 	return matches[0].ID, nil
 }
 
-func hostedDNSZoneKeyValues(zone model.HostedZone) []kvPair {
-	return []kvPair{
-		{Key: "id", Value: zone.ID},
-		{Key: "zone", Value: zone.ZoneName},
-		{Key: "tenant_id", Value: zone.TenantID},
-		{Key: "status", Value: zone.Status},
-		{Key: "delegation_status", Value: zone.DelegationStatus},
-		{Key: "parent_nameservers", Value: strings.Join(zone.ParentNameservers, ", ")},
-		{Key: "expected_nameservers", Value: strings.Join(zone.ExpectedNameservers, ", ")},
-		{Key: "last_message", Value: zone.LastMessage},
-	}
+func hostedDNSZoneKeyValues(zone model.HostedZone) []string {
+	return []string{"id", zone.ID, "zone", zone.ZoneName, "tenant_id", zone.TenantID, "status", zone.Status, "delegation_status", zone.DelegationStatus, "parent_nameservers", strings.Join(zone.ParentNameservers, ", "), "expected_nameservers", strings.Join(zone.ExpectedNameservers, ", "), "last_message", zone.LastMessage}
 }
 
-func hostedDNSRecordKeyValues(record model.DNSRecord) []kvPair {
-	return []kvPair{
-		{Key: "id", Value: record.ID},
-		{Key: "name", Value: record.Name},
-		{Key: "fqdn", Value: record.FQDN},
-		{Key: "type", Value: record.Type},
-		{Key: "values", Value: strings.Join(record.Values, ", ")},
-		{Key: "ttl", Value: fmt.Sprintf("%d", record.TTL)},
-		{Key: "source", Value: record.Source},
-		{Key: "status", Value: record.Status},
-		{Key: "flatten_mode", Value: record.FlattenMode},
-		{Key: "flatten_target", Value: record.FlattenTarget},
-		{Key: "flatten_status", Value: record.FlattenStatus},
-		{Key: "flattened_a", Value: strings.Join(record.FlattenedA, ", ")},
-		{Key: "flattened_aaaa", Value: strings.Join(record.FlattenedAAAA, ", ")},
-		{Key: "last_resolved_at", Value: formatOptionalTimePtr(record.LastResolvedAt)},
-		{Key: "last_published_at", Value: formatOptionalTimePtr(record.LastPublishedAt)},
-		{Key: "resolve_error", Value: record.ResolveError},
-		{Key: "last_message", Value: record.LastMessage},
-	}
+func hostedDNSRecordKeyValues(record model.DNSRecord) []string {
+	return []string{"id", record.ID, "name", record.Name, "fqdn", record.FQDN, "type", record.Type, "values", strings.Join(record.Values, ", "), "ttl", fmt.Sprintf("%d", record.TTL), "source", record.Source, "status", record.Status, "flatten_mode", record.FlattenMode, "flatten_target", record.FlattenTarget, "flatten_status", record.FlattenStatus, "flattened_a", strings.Join(record.FlattenedA, ", "), "flattened_aaaa", strings.Join(record.FlattenedAAAA, ", "), "last_resolved_at", formatOptionalTimePtr(record.LastResolvedAt), "last_published_at", formatOptionalTimePtr(record.LastPublishedAt), "resolve_error", record.ResolveError, "last_message", record.LastMessage}
 }
 
 func writeHostedDNSZoneTable(w io.Writer, zones []model.HostedZone) error {

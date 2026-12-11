@@ -20,33 +20,11 @@ func (c *CLI) newAdminTrafficOverrideCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminTrafficOverrideListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List staged and revoked traffic overrides",
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			overrides, err := client.ListTrafficOverrides()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"overrides": overrides}, func() error { return writeTrafficOverrideTable(c.stdout, overrides) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "ls", "List staged and revoked traffic overrides", []string{"list"}, nil, (*Client).ListTrafficOverrides, "overrides", writeTrafficOverrideTable)
 }
 
 func (c *CLI) newAdminTrafficOverrideGetCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "get <hostname>",
-		Short: "Show one signed traffic override",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			override, err := client.GetTrafficOverride(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"override": override}, func() error { return writeTrafficOverride(c.stdout, override) })
-		}),
-	}
+	return newClientOneArgCmd(c, "get <hostname>", "Show one signed traffic override", nil, cobra.ExactArgs(1), false, (*Client).GetTrafficOverride, "override", writeTrafficOverride)
 }
 
 func (c *CLI) newAdminTrafficOverrideStageCommand() *cobra.Command {
@@ -76,7 +54,7 @@ func (c *CLI) newAdminTrafficOverrideStageCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			override, err := client.PutTrafficOverride(hostname, trafficOverridePutRequest{
+			override, err := doOpenAPI[model.TrafficOverride](client, opAdminPutTrafficOverride, trafficOverridePutRequest{
 				Answers:            opts.Answers,
 				RequiredHostRoutes: routes,
 				RouteGeneration:    opts.RouteGeneration,
@@ -84,7 +62,7 @@ func (c *CLI) newAdminTrafficOverrideStageCommand() *cobra.Command {
 				ExpiresAt:          time.Now().UTC().Add(opts.ExpiresIn),
 				Reason:             opts.Reason,
 				ExpectedGeneration: opts.ExpectedGeneration,
-			})
+			}, hostname)
 			if err != nil {
 				return err
 			}
@@ -134,17 +112,7 @@ func (c *CLI) newAdminTrafficOverrideSigningKeyCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminTrafficOverrideSigningKeyStatusCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "status",
-		Short: "Show signing key IDs without secret material",
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			status, err := client.GetTrafficOverrideSigningKey()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"signing_key": status}, func() error { return writeTrafficOverrideSigningKey(c.stdout, status) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "status", "Show signing key IDs without secret material", nil, nil, (*Client).GetTrafficOverrideSigningKey, "signing_key", writeTrafficOverrideSigningKey)
 }
 
 func (c *CLI) newAdminTrafficOverrideSigningKeyRotateCommand() *cobra.Command {
@@ -153,7 +121,7 @@ func (c *CLI) newAdminTrafficOverrideSigningKeyRotateCommand() *cobra.Command {
 		Use:   "rotate",
 		Short: "Rotate the signing key and retain one previous verifier key",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			status, err := client.RotateTrafficOverrideSigningKey(expected)
+			status, err := doOpenAPI[model.TrafficOverrideSigningKeyStatus](client, opAdminRotateTrafficOverrideSigningKey, map[string]any{"expected_generation": expected})
 			if err != nil {
 				return err
 			}
@@ -166,20 +134,7 @@ func (c *CLI) newAdminTrafficOverrideSigningKeyRotateCommand() *cobra.Command {
 }
 
 func writeTrafficOverride(w io.Writer, override model.TrafficOverride) error {
-	return writeKeyValues(w,
-		kvPair{Key: "hostname", Value: override.Hostname},
-		kvPair{Key: "generation", Value: fmt.Sprintf("%d", override.Generation)},
-		kvPair{Key: "state", Value: override.State},
-		kvPair{Key: "answers", Value: strings.Join(override.Answers, ", ")},
-		kvPair{Key: "required_host_routes", Value: strings.Join(override.RequiredHostRoutes, ", ")},
-		kvPair{Key: "route_generation", Value: override.RouteGeneration},
-		kvPair{Key: "route_digest", Value: override.RouteDigest},
-		kvPair{Key: "artifact_digest", Value: override.ArtifactDigest},
-		kvPair{Key: "key_id", Value: override.KeyID},
-		kvPair{Key: "expires_at", Value: formatTime(override.ExpiresAt)},
-		kvPair{Key: "operator", Value: override.Operator},
-		kvPair{Key: "reason", Value: override.Reason},
-	)
+	return writeKVs(w, "hostname", override.Hostname, "generation", fmt.Sprintf("%d", override.Generation), "state", override.State, "answers", strings.Join(override.Answers, ", "), "required_host_routes", strings.Join(override.RequiredHostRoutes, ", "), "route_generation", override.RouteGeneration, "route_digest", override.RouteDigest, "artifact_digest", override.ArtifactDigest, "key_id", override.KeyID, "expires_at", formatTime(override.ExpiresAt), "operator", override.Operator, "reason", override.Reason)
 }
 
 func writeTrafficOverrideTable(w io.Writer, overrides []model.TrafficOverride) error {
@@ -192,15 +147,5 @@ func writeTrafficOverrideTable(w io.Writer, overrides []model.TrafficOverride) e
 }
 
 func writeTrafficOverrideSigningKey(w io.Writer, status model.TrafficOverrideSigningKeyStatus) error {
-	return writeKeyValues(w,
-		kvPair{Key: "schema", Value: status.Schema},
-		kvPair{Key: "generation", Value: fmt.Sprintf("%d", status.Generation)},
-		kvPair{Key: "current_key_id", Value: status.CurrentKeyID},
-		kvPair{Key: "current_public_key", Value: status.CurrentPublicKey},
-		kvPair{Key: "previous_key_id", Value: firstNonEmpty(status.PreviousKeyID, "-")},
-		kvPair{Key: "previous_public_key", Value: firstNonEmpty(status.PreviousPublicKey, "-")},
-		kvPair{Key: "created_at", Value: formatTime(status.CreatedAt)},
-		kvPair{Key: "rotated_at", Value: formatTime(status.RotatedAt)},
-		kvPair{Key: "updated_at", Value: formatTime(status.UpdatedAt)},
-	)
+	return writeKVs(w, "schema", status.Schema, "generation", fmt.Sprintf("%d", status.Generation), "current_key_id", status.CurrentKeyID, "current_public_key", status.CurrentPublicKey, "previous_key_id", firstNonEmpty(status.PreviousKeyID, "-"), "previous_public_key", firstNonEmpty(status.PreviousPublicKey, "-"), "created_at", formatTime(status.CreatedAt), "rotated_at", formatTime(status.RotatedAt), "updated_at", formatTime(status.UpdatedAt))
 }

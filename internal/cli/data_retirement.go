@@ -83,15 +83,11 @@ func (c *CLI) newDataWorkspaceRetireCommand() *cobra.Command {
 }
 
 func (c *CLI) newDataWorkspaceRetirementCommand() *cobra.Command {
-	return &cobra.Command{Use: "retirement <job-id>", Short: "Inspect retirement progress, including after workspace metadata deletion", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	return &cobra.Command{Use: "retirement <job-id>", Short: "Inspect retirement progress, including after workspace metadata deletion", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		var job model.StorageMaintenanceJob
-		if err = client.doJSON(http.MethodGet, "/v1/data/workspace-retirements/"+url.PathEscape(args[0]), nil, &job); err != nil {
+		if err := client.doJSON(http.MethodGet, "/v1/data/workspace-retirements/"+url.PathEscape(args[0]), nil, &job); err != nil {
 			return err
 		}
 		return c.renderResourceResult(job)
-	}}
+	})}
 }

@@ -50,11 +50,7 @@ func (c *CLI) newAppRecoveryCommand() *cobra.Command {
 			use += " <recovery-id>"
 			count = 2
 		}
-		root.AddCommand(&cobra.Command{Use: use, Short: map[string]string{"list": "List recoveries", "status": "Show durable recovery status", "release": "Release retained evidence or cancel before cutover", "inspect": "Show exact Pod/container identities and investigation commands"}[action], Args: cobra.ExactArgs(count), RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		root.AddCommand(&cobra.Command{Use: use, Short: map[string]string{"list": "List recoveries", "status": "Show durable recovery status", "release": "Release retained evidence or cancel before cutover", "inspect": "Show exact Pod/container identities and investigation commands"}[action], Args: cobra.ExactArgs(count), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -100,7 +96,7 @@ func (c *CLI) newAppRecoveryCommand() *cobra.Command {
 				}
 			}
 			return nil
-		}})
+		})})
 	}
 	return root
 }

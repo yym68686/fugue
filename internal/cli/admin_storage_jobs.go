@@ -11,17 +11,13 @@ import (
 
 func (c *CLI) newAdminStorageJobsCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "jobs", Short: "Queue and inspect durable storage maintenance; preview by default"}
-	cmd.AddCommand(&cobra.Command{Use: "ls", Short: "List recent storage maintenance jobs and all pending work", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	cmd.AddCommand(&cobra.Command{Use: "ls", Short: "List recent storage maintenance jobs and all pending work", Args: cobra.NoArgs, RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		var out map[string]any
 		if err := client.doJSON(http.MethodGet, "/v1/admin/storage/jobs", nil, &out); err != nil {
 			return err
 		}
 		return c.writeJSON(out)
-	}})
+	})})
 	var scope string
 	var confirm, wait bool
 	var timeout time.Duration

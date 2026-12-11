@@ -67,7 +67,7 @@ func (c *CLI) newAdminDNSACMEPresentCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.UpsertDNSACMEChallenge(upsertDNSACMEChallengeClientRequest{Zone: opts.Zone, Name: args[0], Value: args[1], TTL: opts.TTL, ExpiresInSeconds: expiresInSeconds})
+			response, err := doOpenAPIEnvelope[dnsACMEChallengeResponse](client, opUpsertDNSACMEChallenge, upsertDNSACMEChallengeClientRequest{Zone: opts.Zone, Name: args[0], Value: args[1], TTL: opts.TTL, ExpiresInSeconds: expiresInSeconds})
 			if err != nil {
 				return err
 			}
@@ -153,14 +153,7 @@ func writeDNSACMEChallengeTable(w io.Writer, challenges []model.DNSACMEChallenge
 }
 
 func writeDNSACMEChallenge(w io.Writer, challenge model.DNSACMEChallenge) error {
-	return writeKeyValues(w,
-		kvPair{Key: "id", Value: challenge.ID},
-		kvPair{Key: "zone", Value: challenge.Zone},
-		kvPair{Key: "name", Value: challenge.Name},
-		kvPair{Key: "ttl", Value: fmt.Sprintf("%d", challenge.TTL)},
-		kvPair{Key: "expires_at", Value: formatTime(challenge.ExpiresAt)},
-		kvPair{Key: "updated_at", Value: formatTime(challenge.UpdatedAt)},
-	)
+	return writeKVs(w, "id", challenge.ID, "zone", challenge.Zone, "name", challenge.Name, "ttl", fmt.Sprintf("%d", challenge.TTL), "expires_at", formatTime(challenge.ExpiresAt), "updated_at", formatTime(challenge.UpdatedAt))
 }
 
 func sameDNSName(left, right string) bool {

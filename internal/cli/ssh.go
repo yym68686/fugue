@@ -65,15 +65,12 @@ func (c *CLI) newSSHKeyAddCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			key, err := client.CreateSSHKey(createSSHKeyRequest{TenantID: tenantID, Label: label, PublicKey: publicKey})
+			key, err := doOpenAPI[model.SSHKey](client, opCreateSSHKey, createSSHKeyRequest{TenantID: tenantID, Label: label, PublicKey: publicKey})
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"ssh_key": key}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "ssh_key", Value: formatDisplayName(key.Label, key.ID, c.showIDs())},
-					kvPair{Key: "fingerprint", Value: key.Fingerprint},
-				)
+				return writeKVs(c.stdout, "ssh_key", formatDisplayName(key.Label, key.ID, c.showIDs()), "fingerprint", key.Fingerprint)
 			})
 		}),
 	}
@@ -92,16 +89,12 @@ func (c *CLI) newSSHKeyRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			deleted, err := client.DeleteSSHKey(key.ID)
+			deleted, err := doOpenAPIQueryField[model.SSHKey](client, opDeleteSSHKey, nil, nil, "ssh_key", key.ID)
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"deleted": true, "ssh_key": deleted}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "deleted", Value: "true"},
-					kvPair{Key: "ssh_key", Value: formatDisplayName(deleted.Label, deleted.ID, c.showIDs())},
-					kvPair{Key: "fingerprint", Value: deleted.Fingerprint},
-				)
+				return writeKVs(c.stdout, "deleted", "true", "ssh_key", formatDisplayName(deleted.Label, deleted.ID, c.showIDs()), "fingerprint", deleted.Fingerprint)
 			})
 		}),
 	}
@@ -216,7 +209,7 @@ func (c *CLI) newAppSSHDiagnoseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			resp, err := client.DiagnoseAppSSH(app.ID)
+			resp, err := doOpenAPI[appSSHDiagnosisResponse](client, opDiagnoseAppSSH, nil, app.ID)
 			if err != nil {
 				return err
 			}
@@ -244,7 +237,7 @@ func (c *CLI) newAppSSHRotatePortCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			resp, err := client.RotateAppSSHPort(app.ID)
+			resp, err := doOpenAPI[appSSHResponse](client, opRotateAppSSHPort, nil, app.ID)
 			if err != nil {
 				return err
 			}
@@ -442,38 +435,16 @@ func writeSSHKeyTable(w interface{ Write([]byte) (int, error) }, keys []model.SS
 }
 
 func writeAppSSHStatus(w interface{ Write([]byte) (int, error) }, app model.App, status model.AppSSHStatus, showIDs bool) error {
-	pairs := []kvPair{
-		{Key: "app", Value: formatDisplayName(app.Name, app.ID, showIDs)},
-		{Key: "supported", Value: fmt.Sprintf("%t", status.Supported)},
-		{Key: "ready", Value: fmt.Sprintf("%t", status.Ready)},
-		{Key: "route_configured", Value: fmt.Sprintf("%t", status.RouteConfigured)},
-		{Key: "identity_verified", Value: fmt.Sprintf("%t", status.IdentityVerified)},
-	}
-	if status.IdentityState != "" {
-		pairs = append(pairs, kvPair{Key: "identity_state", Value: status.IdentityState})
-	}
-	if strings.TrimSpace(status.Hostname) != "" {
-		pairs = append(pairs, kvPair{Key: "host", Value: status.Hostname})
-	}
-	if status.PublicPort > 0 {
-		pairs = append(pairs, kvPair{Key: "port", Value: fmt.Sprintf("%d", status.PublicPort)})
-	}
-	if strings.TrimSpace(status.User) != "" {
-		pairs = append(pairs, kvPair{Key: "user", Value: status.User})
-	}
-	if status.TargetPort > 0 {
-		pairs = append(pairs, kvPair{Key: "target_port", Value: fmt.Sprintf("%d", status.TargetPort)})
-	}
-	if strings.TrimSpace(status.HostKeyFingerprint) != "" {
-		pairs = append(pairs, kvPair{Key: "host_key", Value: status.HostKeyFingerprint})
-	}
-	if strings.TrimSpace(status.Message) != "" {
-		pairs = append(pairs, kvPair{Key: "message", Value: status.Message})
-	}
-	if (status.Ready || status.RouteConfigured) && strings.TrimSpace(status.Hostname) != "" && status.PublicPort > 0 {
-		pairs = append(pairs, kvPair{Key: "ssh", Value: appSSHCommand(status, "")})
-	}
-	return writeKeyValues(w, pairs...)
+	pairs := []string{"app", formatDisplayName(app.Name, app.ID, showIDs), "supported", fmt.Sprintf("%t", status.Supported), "ready", fmt.Sprintf("%t", status.Ready), "route_configured", fmt.Sprintf("%t", status.RouteConfigured), "identity_verified", fmt.Sprintf("%t", status.IdentityVerified)}
+	appendIf(&pairs, status.IdentityState != "", "identity_state", status.IdentityState)
+	appendIf(&pairs, strings.TrimSpace(status.Hostname) != "", "host", status.Hostname)
+	appendIf(&pairs, status.PublicPort > 0, "port", fmt.Sprintf("%d", status.PublicPort))
+	appendIf(&pairs, strings.TrimSpace(status.User) != "", "user", status.User)
+	appendIf(&pairs, status.TargetPort > 0, "target_port", fmt.Sprintf("%d", status.TargetPort))
+	appendIf(&pairs, strings.TrimSpace(status.HostKeyFingerprint) != "", "host_key", status.HostKeyFingerprint)
+	appendIf(&pairs, strings.TrimSpace(status.Message) != "", "message", status.Message)
+	appendIf(&pairs, (status.Ready || status.RouteConfigured) && strings.TrimSpace(status.Hostname) != "" && status.PublicPort > 0, "ssh", appSSHCommand(status, ""))
+	return writeKVs(w, pairs...)
 }
 
 func writeAppSSHDiagnosisChecks(w interface{ Write([]byte) (int, error) }, checks []appSSHDiagnosisCheck) error {

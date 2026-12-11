@@ -36,22 +36,6 @@ func (c *Client) GetAppDatabaseImport(id string) (appDatabaseImportResponse, err
 	return doOpenAPI[appDatabaseImportResponse](c, opGetAppDatabaseImport, nil, id)
 }
 
-func (c *Client) RetryAppDatabaseImport(id string, req model.AppDatabaseImportRetryRequest) (appDatabaseImportResponse, error) {
-	return doOpenAPI[appDatabaseImportResponse](c, opRetryAppDatabaseImport, req, id)
-}
-
-func (c *Client) ListAppDatabaseAccessGrants(id string) (appDatabaseAccessResponse, error) {
-	return doOpenAPI[appDatabaseAccessResponse](c, opListAppDatabaseAccessGrants, nil, id)
-}
-
-func (c *Client) CreateAppDatabaseAccessGrant(id string, req model.AppDatabaseAccessGrantCreateRequest) (appDatabaseAccessGrantCreateResponse, error) {
-	return doOpenAPI[appDatabaseAccessGrantCreateResponse](c, opCreateAppDatabaseAccessGrant, req, id)
-}
-
-func (c *Client) RevokeAppDatabaseAccessGrant(id, grantID string) (appDatabaseAccessRevokeResponse, error) {
-	return doOpenAPIEnvelope[appDatabaseAccessRevokeResponse](c, opRevokeAppDatabaseAccessGrant, nil, id, grantID)
-}
-
 func (c *Client) AppDatabaseTunnelWebSocketURL(id, grantID, token string) string {
 	base := c.resolveURL(opConnectAppDatabaseAccessTunnel.buildURL(queryValues("token", token), id, grantID))
 	parsed, err := url.Parse(base)

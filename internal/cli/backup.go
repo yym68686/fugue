@@ -139,7 +139,7 @@ func (c *CLI) newBackupBackendListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List backup backends",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			backends, err := client.ListBackupBackends()
+			backends, err := doOpenAPI[[]model.BackupBackend](client, opListBackupBackends, nil)
 			if err != nil {
 				return err
 			}
@@ -194,7 +194,7 @@ func (c *CLI) newBackupBackendShowCommand() *cobra.Command {
 		Short:   "Show a backup backend",
 		Args:    cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			backend, err := client.GetBackupBackend(args[0])
+			backend, err := doOpenAPI[model.BackupBackend](client, opGetBackupBackend, nil, args[0])
 			if err != nil {
 				return err
 			}
@@ -210,7 +210,7 @@ func (c *CLI) newBackupBackendDeleteCommand() *cobra.Command {
 		Short:   "Delete a backup backend",
 		Args:    cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			backend, err := client.DeleteBackupBackend(args[0])
+			backend, err := doOpenAPI[model.BackupBackend](client, opDeleteBackupBackend, nil, args[0])
 			if err != nil {
 				return err
 			}
@@ -229,7 +229,7 @@ func (c *CLI) newBackupBackendTestCommand() *cobra.Command {
 		Short: "Probe backup backend write/read/list/head/delete behavior",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			resp, err := client.TestBackupBackend(args[0])
+			resp, err := doOpenAPI[backupBackendTestResponse](client, opTestBackupBackend, nil, args[0])
 			if err != nil {
 				return err
 			}
@@ -324,7 +324,7 @@ func (c *CLI) newBackupPolicyListCommand() *cobra.Command {
 			if opts.IncludeDisabled {
 				values.Set("include_disabled", "true")
 			}
-			policies, err := client.ListBackupPolicies(values)
+			policies, err := doOpenAPIQuery[[]model.BackupPolicy](client, opListBackupPolicies, values, nil)
 			if err != nil {
 				return err
 			}
@@ -380,7 +380,7 @@ func (c *CLI) newBackupPolicyDisableCommand() *cobra.Command {
 		Short: "Disable a backup policy",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			policy, err := client.PatchBackupPolicy(args[0], map[string]any{"enabled": false})
+			policy, err := doOpenAPI[model.BackupPolicy](client, opPatchBackupPolicy, map[string]any{"enabled": false}, args[0])
 			if err != nil {
 				return err
 			}
@@ -633,7 +633,7 @@ func (c *CLI) newBackupArtifactListCommand() *cobra.Command {
 				values.Set("include_deleted", "true")
 			}
 			artifacts, err := collectBackupList(values, opts.Limit, opts.All, "artifact", func(query url.Values) ([]model.BackupArtifact, *backupListPageInfo, error) {
-				page, listErr := client.ListBackupArtifactsPage(query)
+				page, listErr := doOpenAPIQuery[backupArtifactListPage](client, opListBackupArtifacts, query, nil)
 				return page.Artifacts, page.PageInfo, listErr
 			}, func(artifact model.BackupArtifact) string {
 				return artifact.ID
@@ -674,7 +674,7 @@ func (c *CLI) newBackupArtifactDeleteCommand() *cobra.Command {
 		Short: "Mark a backup artifact deleted",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			artifact, err := client.DeleteBackupArtifact(args[0])
+			artifact, err := doOpenAPI[model.BackupArtifact](client, opDeleteBackupArtifact, nil, args[0])
 			if err != nil {
 				return err
 			}
@@ -765,17 +765,7 @@ func (c *CLI) newBackupRestoreOfflineControlPlaneCommand() *cobra.Command {
 }
 
 func (c *CLI) newBackupUsageCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "usage",
-		Short: "Show billable and physical backup storage usage",
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			usage, err := client.GetBackupUsage()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"usage": usage}, func() error { return renderBackupUsage(c.stdout, usage) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "usage", "Show billable and physical backup storage usage", nil, nil, (*Client).GetBackupUsage, "usage", renderBackupUsage)
 }
 
 func (c *CLI) newAdminBackupStatusCommand() *cobra.Command {
@@ -894,7 +884,7 @@ func (c *CLI) newAppBackupEnableCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			policy, err := client.CreateAppBackupPolicy(app.ID, req)
+			policy, err := doOpenAPI[model.BackupPolicy](client, opCreateAppBackupPolicy, req, app.ID)
 			if err != nil {
 				return err
 			}
@@ -913,7 +903,7 @@ func (c *CLI) newAppBackupRunCommand() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			resp, err := c.createBackupRunAndMaybeWait(client, backupRunRequestMap(opts), opts.Wait, func(req map[string]any) (backupRunEnvelope, error) {
-				return client.CreateAppBackupRun(app.ID, req)
+				return doOpenAPI[backupRunEnvelope](client, opCreateAppBackupRun, req, app.ID)
 			})
 			if err != nil {
 				return err

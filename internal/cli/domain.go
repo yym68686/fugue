@@ -76,24 +76,12 @@ func (c *CLI) newDomainPrimaryShowCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"app_id": app.ID, "route": app.Route})
 			}
-			pairs := []kvPair{
-				{Key: "app", Value: app.Name},
-				{Key: "app_id", Value: app.ID},
-			}
+			pairs := []string{"app", app.Name, "app_id", app.ID}
 			if app.Route != nil {
-				pairs = append(pairs,
-					kvPair{Key: "hostname", Value: app.Route.Hostname},
-					kvPair{Key: "path_prefix", Value: model.NormalizeAppRoutePathPrefix(app.Route.PathPrefix)},
-					kvPair{Key: "base_domain", Value: app.Route.BaseDomain},
-					kvPair{Key: "public_url", Value: app.Route.PublicURL},
-					kvPair{Key: "domain_name", Value: app.Route.DomainName},
-					kvPair{Key: "entrypoint_name", Value: app.Route.EntrypointName},
-				)
-				if app.Route.ServicePort > 0 {
-					pairs = append(pairs, kvPair{Key: "service_port", Value: fmt.Sprintf("%d", app.Route.ServicePort)})
-				}
+				pairs = append(pairs, "hostname", app.Route.Hostname, "path_prefix", model.NormalizeAppRoutePathPrefix(app.Route.PathPrefix), "base_domain", app.Route.BaseDomain, "public_url", app.Route.PublicURL, "domain_name", app.Route.DomainName, "entrypoint_name", app.Route.EntrypointName)
+				appendIf(&pairs, app.Route.ServicePort > 0, "service_port", fmt.Sprintf("%d", app.Route.ServicePort))
 			}
-			return writeKeyValues(c.stdout, pairs...)
+			return writeKVs(c.stdout, pairs...)
 		}),
 	}
 }
@@ -132,15 +120,7 @@ func (c *CLI) newDomainCheckCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(domainAvailabilityResult{AppID: app.ID, Availability: availability}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: app.ID},
-					kvPair{Key: "input", Value: availability.Input},
-					kvPair{Key: "hostname", Value: availability.Hostname},
-					kvPair{Key: "valid", Value: fmt.Sprintf("%t", availability.Valid)},
-					kvPair{Key: "available", Value: fmt.Sprintf("%t", availability.Available)},
-					kvPair{Key: "current", Value: fmt.Sprintf("%t", availability.Current)},
-					kvPair{Key: "reason", Value: availability.Reason},
-				)
+				return writeKVs(c.stdout, "app_id", app.ID, "input", availability.Input, "hostname", availability.Hostname, "valid", fmt.Sprintf("%t", availability.Valid), "available", fmt.Sprintf("%t", availability.Available), "current", fmt.Sprintf("%t", availability.Current), "reason", availability.Reason)
 			})
 		}),
 	}
@@ -245,87 +225,63 @@ func (c *CLI) renderDomainMutation(result domainMutationResult) error {
 	if c.wantsJSON() {
 		return c.writeJSON(result)
 	}
-	pairs := make([]kvPair, 0, 12)
-	if strings.TrimSpace(result.AppID) != "" {
-		pairs = append(pairs, kvPair{Key: "app_id", Value: result.AppID})
-	}
+	pairs := make([]string, 0, 24)
+	appendIf(&pairs, strings.TrimSpace(result.AppID) != "", "app_id", result.AppID)
 	if result.Domain != nil {
-		pairs = append(pairs, kvPair{Key: "hostname", Value: result.Domain.Hostname})
+		pairs = append(pairs, "hostname", result.Domain.Hostname)
 		if value := strings.TrimSpace(result.Domain.Status); value != "" {
-			pairs = append(pairs, kvPair{Key: "status", Value: value})
+			pairs = append(pairs, "status", value)
 		}
 		if value := strings.TrimSpace(result.Domain.DNSMode); value != "" {
-			pairs = append(pairs, kvPair{Key: "dns_mode", Value: value})
+			pairs = append(pairs, "dns_mode", value)
 		}
 		if value := strings.TrimSpace(result.Domain.DNSZoneID); value != "" {
-			pairs = append(pairs, kvPair{Key: "dns_zone_id", Value: value})
+			pairs = append(pairs, "dns_zone_id", value)
 		}
 		if value := strings.TrimSpace(result.Domain.DNSRecordID); value != "" {
-			pairs = append(pairs, kvPair{Key: "dns_record_id", Value: value})
+			pairs = append(pairs, "dns_record_id", value)
 		}
 		if value := strings.TrimSpace(result.Domain.DNSStatus); value != "" {
-			pairs = append(pairs, kvPair{Key: "dns_status", Value: value})
+			pairs = append(pairs, "dns_status", value)
 		}
 		if value := strings.TrimSpace(result.Domain.DNSRecordKind); value != "" {
-			pairs = append(pairs, kvPair{Key: "dns_record_kind", Value: value})
+			pairs = append(pairs, "dns_record_kind", value)
 		}
 		if value := strings.TrimSpace(result.Domain.TLSStatus); value != "" {
-			pairs = append(pairs, kvPair{Key: "tls_status", Value: value})
+			pairs = append(pairs, "tls_status", value)
 		}
 		if value := strings.TrimSpace(result.Domain.RouteTarget); value != "" {
-			pairs = append(pairs, kvPair{Key: "route_target", Value: value})
+			pairs = append(pairs, "route_target", value)
 		}
 		if value := strings.TrimSpace(result.Domain.LastMessage); value != "" {
-			pairs = append(pairs, kvPair{Key: "last_message", Value: value})
+			pairs = append(pairs, "last_message", value)
 		}
 	}
 	if result.Availability != nil {
-		pairs = append(pairs,
-			kvPair{Key: "available", Value: fmt.Sprintf("%t", result.Availability.Available)},
-			kvPair{Key: "current", Value: fmt.Sprintf("%t", result.Availability.Current)},
-		)
+		pairs = append(pairs, "available", fmt.Sprintf("%t", result.Availability.Available), "current", fmt.Sprintf("%t", result.Availability.Current))
 		if value := strings.TrimSpace(result.Availability.Reason); value != "" {
-			pairs = append(pairs, kvPair{Key: "reason", Value: value})
+			pairs = append(pairs, "reason", value)
 		}
 	}
 	if result.AlreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
 	if result.Verified {
-		pairs = append(pairs, kvPair{Key: "verified", Value: "true"})
+		pairs = append(pairs, "verified", "true")
 	}
 	if result.Removed {
-		pairs = append(pairs, kvPair{Key: "removed", Value: "true"})
+		pairs = append(pairs, "removed", "true")
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }
 
 func (c *CLI) renderDomainDiagnosis(result domainDiagnosisResult) error {
 	if c.wantsJSON() {
 		return c.writeJSON(result)
 	}
-	pairs := []kvPair{
-		{Key: "app_id", Value: result.AppID},
-		{Key: "hostname", Value: result.Diagnosis.Domain.Hostname},
-		{Key: "status", Value: strings.TrimSpace(result.Diagnosis.Domain.Status)},
-		{Key: "dns_mode", Value: strings.TrimSpace(result.Diagnosis.Domain.DNSMode)},
-		{Key: "dns_zone_id", Value: strings.TrimSpace(result.Diagnosis.Domain.DNSZoneID)},
-		{Key: "dns_record_id", Value: strings.TrimSpace(result.Diagnosis.Domain.DNSRecordID)},
-		{Key: "dns_status", Value: strings.TrimSpace(result.Diagnosis.Domain.DNSStatus)},
-		{Key: "dns_record_kind", Value: strings.TrimSpace(result.Diagnosis.Domain.DNSRecordKind)},
-		{Key: "tls_status", Value: strings.TrimSpace(result.Diagnosis.Domain.TLSStatus)},
-		{Key: "route_target", Value: strings.TrimSpace(result.Diagnosis.Domain.RouteTarget)},
-		{Key: "dns_verified", Value: fmt.Sprintf("%t", result.Diagnosis.DNSObservation.Verified)},
-		{Key: "dns_record_kind_observed", Value: strings.TrimSpace(result.Diagnosis.DNSObservation.RecordKind)},
-		{Key: "dns_cname", Value: strings.TrimSpace(result.Diagnosis.DNSObservation.CNAME)},
-		{Key: "dns_matched_target", Value: strings.TrimSpace(result.Diagnosis.DNSObservation.MatchedTarget)},
-		{Key: "dns_message", Value: strings.TrimSpace(result.Diagnosis.DNSObservation.Message)},
-		{Key: "shared_tls_certificate_present", Value: fmt.Sprintf("%t", result.Diagnosis.SharedTLSCertificate.Present)},
-		{Key: "shared_tls_certificate_sha256", Value: strings.TrimSpace(result.Diagnosis.SharedTLSCertificate.CertificateSHA256)},
-		{Key: "shared_tls_issuer_storage", Value: strings.TrimSpace(result.Diagnosis.SharedTLSCertificate.IssuerStorage)},
-	}
+	pairs := []string{"app_id", result.AppID, "hostname", result.Diagnosis.Domain.Hostname, "status", strings.TrimSpace(result.Diagnosis.Domain.Status), "dns_mode", strings.TrimSpace(result.Diagnosis.Domain.DNSMode), "dns_zone_id", strings.TrimSpace(result.Diagnosis.Domain.DNSZoneID), "dns_record_id", strings.TrimSpace(result.Diagnosis.Domain.DNSRecordID), "dns_status", strings.TrimSpace(result.Diagnosis.Domain.DNSStatus), "dns_record_kind", strings.TrimSpace(result.Diagnosis.Domain.DNSRecordKind), "tls_status", strings.TrimSpace(result.Diagnosis.Domain.TLSStatus), "route_target", strings.TrimSpace(result.Diagnosis.Domain.RouteTarget), "dns_verified", fmt.Sprintf("%t", result.Diagnosis.DNSObservation.Verified), "dns_record_kind_observed", strings.TrimSpace(result.Diagnosis.DNSObservation.RecordKind), "dns_cname", strings.TrimSpace(result.Diagnosis.DNSObservation.CNAME), "dns_matched_target", strings.TrimSpace(result.Diagnosis.DNSObservation.MatchedTarget), "dns_message", strings.TrimSpace(result.Diagnosis.DNSObservation.Message), "shared_tls_certificate_present", fmt.Sprintf("%t", result.Diagnosis.SharedTLSCertificate.Present), "shared_tls_certificate_sha256", strings.TrimSpace(result.Diagnosis.SharedTLSCertificate.CertificateSHA256), "shared_tls_issuer_storage", strings.TrimSpace(result.Diagnosis.SharedTLSCertificate.IssuerStorage)}
 	if len(result.Diagnosis.DNSTargets) > 0 {
-		pairs = append(pairs, kvPair{Key: "dns_targets", Value: strings.Join(result.Diagnosis.DNSTargets, ", ")})
+		pairs = append(pairs, "dns_targets", strings.Join(result.Diagnosis.DNSTargets, ", "))
 	}
 	for _, check := range result.Diagnosis.Checks {
 		name := strings.TrimSpace(check.Name)
@@ -336,12 +292,12 @@ func (c *CLI) renderDomainDiagnosis(result domainDiagnosisResult) error {
 		if msg := strings.TrimSpace(check.Message); msg != "" {
 			value += " (" + msg + ")"
 		}
-		pairs = append(pairs, kvPair{Key: "check_" + name, Value: value})
+		pairs = append(pairs, "check_"+name, value)
 	}
 	if len(result.Diagnosis.RecommendedActions) > 0 {
-		pairs = append(pairs, kvPair{Key: "recommended_actions", Value: strings.Join(result.Diagnosis.RecommendedActions, " | ")})
+		pairs = append(pairs, "recommended_actions", strings.Join(result.Diagnosis.RecommendedActions, " | "))
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }
 
 func (c *CLI) renderDomainRepair(result domainRepairResult) error {

@@ -385,25 +385,14 @@ func mergeDNSDelegationRecordSets(records []model.DNSDelegationRecord) []model.D
 }
 
 func writeDNSDelegationCommandPlan(w io.Writer, operation string, dryRun bool, response model.DNSDelegationPreflightResponse, actions []dnsDelegationCloudflareAction) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "operation", Value: operation},
-		kvPair{Key: "dry_run", Value: fmt.Sprintf("%t", dryRun)},
-		kvPair{Key: "preflight_pass", Value: fmt.Sprintf("%t", response.Pass)},
-		kvPair{Key: "zone", Value: response.Zone},
-		kvPair{Key: "healthy_nodes", Value: fmt.Sprintf("%d/%d", response.HealthyNodeCount, response.MinHealthyNodes)},
-		kvPair{Key: "dns_bundle_version", Value: firstNonEmpty(response.DNSBundleVersion, "-")},
-	); err != nil {
-		return err
-	}
-	if dryRun {
-		if _, err := fmt.Fprintln(w, "note=pass --confirm to write Cloudflare records"); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "operation", operation, "dry_run", fmt.Sprintf("%t", dryRun), "preflight_pass", fmt.Sprintf("%t", response.Pass), "zone", response.Zone, "healthy_nodes", fmt.Sprintf("%d/%d", response.HealthyNodeCount, response.MinHealthyNodes), "dns_bundle_version", firstNonEmpty(response.DNSBundleVersion, "-")))
+		if dryRun {
+			out.Println("note=pass --confirm to write Cloudflare records")
 		}
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeDNSDelegationActionTable(w, actions)
+		out.Println()
+		out.Do(writeDNSDelegationActionTable(out, actions))
+	})
 }
 
 func writeDNSDelegationActionTable(w io.Writer, actions []dnsDelegationCloudflareAction) error {

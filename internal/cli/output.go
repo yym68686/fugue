@@ -11,27 +11,10 @@ import (
 	"time"
 )
 
-type kvPair struct {
-	Key   string
-	Value string
-}
-
 func writeJSON(w io.Writer, value any) error {
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(value)
-}
-
-func writeKeyValues(w io.Writer, pairs ...kvPair) error {
-	for _, pair := range pairs {
-		if strings.TrimSpace(pair.Key) == "" {
-			continue
-		}
-		if _, err := fmt.Fprintf(w, "%s=%s\n", pair.Key, pair.Value); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func writeStringMap(w io.Writer, values map[string]string) error {
@@ -178,97 +161,41 @@ func writeAppStatusWithContext(w io.Writer, app model.App, tenantNames, projectN
 	runtimeName := firstNonEmptyTrimmed(runtimeNames[runtimeID], runtimeID)
 	failoverTargetName := firstNonEmptyTrimmed(runtimeNames[failoverTarget], failoverTarget)
 	postgresRuntimeName := firstNonEmptyTrimmed(runtimeNames[postgresRuntime], postgresRuntime)
-	pairs := []kvPair{
-		kvPair{Key: "app", Value: formatDisplayName(app.Name, app.ID, showIDs)},
-		kvPair{Key: "tenant", Value: formatDisplayName(tenantName, app.TenantID, showIDs)},
-		kvPair{Key: "project", Value: formatDisplayName(projectName, app.ProjectID, showIDs)},
-		kvPair{Key: "phase", Value: phase},
-		kvPair{Key: "desired_replicas", Value: fmt.Sprintf("%d", app.Spec.Replicas)},
-		kvPair{Key: "current_replicas", Value: fmt.Sprintf("%d", currentReplicas)},
-		kvPair{Key: "runtime", Value: formatDisplayName(runtimeName, runtimeID, showIDs)},
-		kvPair{Key: "source", Value: sourceType},
-		kvPair{Key: "source_ref", Value: sourceRef(app.Source)},
-		kvPair{Key: "failover_target_runtime", Value: formatDisplayName(failoverTargetName, failoverTarget, showIDs)},
-		kvPair{Key: "workspace_root", Value: workspaceRoot},
-		kvPair{Key: "postgres_runtime", Value: formatDisplayName(postgresRuntimeName, postgresRuntime, showIDs)},
-		kvPair{Key: "current_resource_usage", Value: formatResourceUsageSummary(app.CurrentResourceUsage)},
-		kvPair{Key: "image_mirror_limit", Value: formatImageMirrorLimit(app.Spec.ImageMirrorLimit)},
-		kvPair{Key: "bindings", Value: fmt.Sprintf("%d", len(app.Bindings))},
-		kvPair{Key: "last_operation_id", Value: app.Status.LastOperationID},
-		kvPair{Key: "last_message", Value: app.Status.LastMessage},
-		kvPair{Key: "url", Value: url},
-		kvPair{Key: "release_started_at", Value: formatModeTime(app.Status.CurrentReleaseStartedAt)},
-		kvPair{Key: "release_ready_at", Value: formatModeTime(app.Status.CurrentReleaseReadyAt)},
-		kvPair{Key: "updated_at", Value: formatTime(app.UpdatedAt)},
-	}
+	pairs := []string{"app", formatDisplayName(app.Name, app.ID, showIDs), "tenant", formatDisplayName(tenantName, app.TenantID, showIDs), "project", formatDisplayName(projectName, app.ProjectID, showIDs), "phase", phase, "desired_replicas", fmt.Sprintf("%d", app.Spec.Replicas), "current_replicas", fmt.Sprintf("%d", currentReplicas), "runtime", formatDisplayName(runtimeName, runtimeID, showIDs), "source", sourceType, "source_ref", sourceRef(app.Source), "failover_target_runtime", formatDisplayName(failoverTargetName, failoverTarget, showIDs), "workspace_root", workspaceRoot, "postgres_runtime", formatDisplayName(postgresRuntimeName, postgresRuntime, showIDs), "current_resource_usage", formatResourceUsageSummary(app.CurrentResourceUsage), "image_mirror_limit", formatImageMirrorLimit(app.Spec.ImageMirrorLimit), "bindings", fmt.Sprintf("%d", len(app.Bindings)), "last_operation_id", app.Status.LastOperationID, "last_message", app.Status.LastMessage, "url", url, "release_started_at", formatModeTime(app.Status.CurrentReleaseStartedAt), "release_ready_at", formatModeTime(app.Status.CurrentReleaseReadyAt), "updated_at", formatTime(app.UpdatedAt)}
 	if observed != nil {
-		pairs = append(pairs,
-			kvPair{Key: "observed_fresh", Value: fmt.Sprintf("%t", observed.Fresh)},
-			kvPair{Key: "observed_at", Value: formatTime(observed.ObservedAt)},
-			kvPair{Key: "observed_cluster_id", Value: observed.ClusterID},
-			kvPair{Key: "observed_generation", Value: fmt.Sprintf("%d/%d", observed.ObservedGeneration, observed.Generation)},
-			kvPair{Key: "observed_evidence_source", Value: observed.EvidenceSource},
-			kvPair{Key: "observed_evidence_sources", Value: strings.Join(observed.EvidenceSources, ",")},
-			kvPair{Key: "observed_reason", Value: observed.Reason},
-			kvPair{Key: "observed_invariant_violations", Value: strings.Join(observed.InvariantViolations, ",")},
-		)
+		pairs = append(pairs, "observed_fresh", fmt.Sprintf("%t", observed.Fresh), "observed_at", formatTime(observed.ObservedAt), "observed_cluster_id", observed.ClusterID, "observed_generation", fmt.Sprintf("%d/%d", observed.ObservedGeneration, observed.Generation), "observed_evidence_source", observed.EvidenceSource, "observed_evidence_sources", strings.Join(observed.EvidenceSources, ","), "observed_reason", observed.Reason, "observed_invariant_violations", strings.Join(observed.InvariantViolations, ","))
 		if observed.RuntimeObjectPresent != nil {
-			pairs = append(pairs, kvPair{Key: "runtime_object_present", Value: fmt.Sprintf("%t", *observed.RuntimeObjectPresent)})
+			pairs = append(pairs, "runtime_object_present", fmt.Sprintf("%t", *observed.RuntimeObjectPresent))
 		}
 		if observed.NamespacePresent != nil {
-			pairs = append(pairs, kvPair{Key: "namespace_present", Value: fmt.Sprintf("%t", *observed.NamespacePresent)})
+			pairs = append(pairs, "namespace_present", fmt.Sprintf("%t", *observed.NamespacePresent))
 		}
 		if observed.ServicePresent != nil {
-			pairs = append(pairs, kvPair{Key: "service_present", Value: fmt.Sprintf("%t", *observed.ServicePresent)})
+			pairs = append(pairs, "service_present", fmt.Sprintf("%t", *observed.ServicePresent))
 		}
 		if observed.EndpointPresent != nil {
-			pairs = append(pairs, kvPair{Key: "endpoint_present", Value: fmt.Sprintf("%t", *observed.EndpointPresent)})
+			pairs = append(pairs, "endpoint_present", fmt.Sprintf("%t", *observed.EndpointPresent))
 		}
 		if observed.EndpointReady != nil {
-			pairs = append(pairs, kvPair{Key: "endpoint_ready", Value: fmt.Sprintf("%t", *observed.EndpointReady)})
+			pairs = append(pairs, "endpoint_ready", fmt.Sprintf("%t", *observed.EndpointReady))
 		}
 		if observed.PhysicalReplicas != nil {
-			pairs = append(pairs, kvPair{Key: "physical_replicas", Value: fmt.Sprintf("%d", *observed.PhysicalReplicas)})
+			pairs = append(pairs, "physical_replicas", fmt.Sprintf("%d", *observed.PhysicalReplicas))
 		}
 		if observed.ImagePresent != nil {
-			pairs = append(pairs, kvPair{Key: "image_present", Value: fmt.Sprintf("%t", *observed.ImagePresent)})
+			pairs = append(pairs, "image_present", fmt.Sprintf("%t", *observed.ImagePresent))
 		}
 	}
 	if failure := app.Status.LastFailedOperation; failure != nil {
-		pairs = append(pairs,
-			kvPair{Key: "last_failed_operation_id", Value: failure.ID},
-			kvPair{Key: "last_failed_operation_type", Value: failure.Type},
-			kvPair{Key: "last_failed_operation_error", Value: failure.ErrorMessage},
-			kvPair{Key: "last_failed_operation_at", Value: formatModeTime(failure.CompletedAt)},
-		)
+		pairs = append(pairs, "last_failed_operation_id", failure.ID, "last_failed_operation_type", failure.Type, "last_failed_operation_error", failure.ErrorMessage, "last_failed_operation_at", formatModeTime(failure.CompletedAt))
 	}
 	if app.Route != nil {
-		pairs = append(pairs,
-			kvPair{Key: "route_hostname", Value: strings.TrimSpace(app.Route.Hostname)},
-			kvPair{Key: "route_path_prefix", Value: model.NormalizeAppRoutePathPrefix(app.Route.PathPrefix)},
-			kvPair{Key: "route_base_domain", Value: strings.TrimSpace(app.Route.BaseDomain)},
-			kvPair{Key: "route_public_url", Value: strings.TrimSpace(app.Route.PublicURL)},
-			kvPair{Key: "route_domain_name", Value: strings.TrimSpace(app.Route.DomainName)},
-			kvPair{Key: "route_entrypoint_name", Value: strings.TrimSpace(app.Route.EntrypointName)},
-		)
+		pairs = append(pairs, "route_hostname", strings.TrimSpace(app.Route.Hostname), "route_path_prefix", model.NormalizeAppRoutePathPrefix(app.Route.PathPrefix), "route_base_domain", strings.TrimSpace(app.Route.BaseDomain), "route_public_url", strings.TrimSpace(app.Route.PublicURL), "route_domain_name", strings.TrimSpace(app.Route.DomainName), "route_entrypoint_name", strings.TrimSpace(app.Route.EntrypointName))
 	}
 	if app.Source != nil {
-		pairs = append(pairs,
-			kvPair{Key: "repo_branch", Value: strings.TrimSpace(app.Source.RepoBranch)},
-			kvPair{Key: "commit_sha", Value: strings.TrimSpace(app.Source.CommitSHA)},
-			kvPair{Key: "commit_committed_at", Value: strings.TrimSpace(app.Source.CommitCommittedAt)},
-			kvPair{Key: "image_ref", Value: strings.TrimSpace(app.Source.ImageRef)},
-			kvPair{Key: "resolved_image_ref", Value: strings.TrimSpace(app.Source.ResolvedImageRef)},
-			kvPair{Key: "build_strategy", Value: strings.TrimSpace(app.Source.BuildStrategy)},
-			kvPair{Key: "source_dir", Value: strings.TrimSpace(app.Source.SourceDir)},
-			kvPair{Key: "dockerfile_path", Value: strings.TrimSpace(app.Source.DockerfilePath)},
-			kvPair{Key: "build_context_dir", Value: strings.TrimSpace(app.Source.BuildContextDir)},
-			kvPair{Key: "compose_service", Value: strings.TrimSpace(app.Source.ComposeService)},
-			kvPair{Key: "detected_provider", Value: strings.TrimSpace(app.Source.DetectedProvider)},
-			kvPair{Key: "detected_stack", Value: strings.TrimSpace(app.Source.DetectedStack)},
-		)
+		pairs = append(pairs, "repo_branch", strings.TrimSpace(app.Source.RepoBranch), "commit_sha", strings.TrimSpace(app.Source.CommitSHA), "commit_committed_at", strings.TrimSpace(app.Source.CommitCommittedAt), "image_ref", strings.TrimSpace(app.Source.ImageRef), "resolved_image_ref", strings.TrimSpace(app.Source.ResolvedImageRef), "build_strategy", strings.TrimSpace(app.Source.BuildStrategy), "source_dir", strings.TrimSpace(app.Source.SourceDir), "dockerfile_path", strings.TrimSpace(app.Source.DockerfilePath), "build_context_dir", strings.TrimSpace(app.Source.BuildContextDir), "compose_service", strings.TrimSpace(app.Source.ComposeService), "detected_provider", strings.TrimSpace(app.Source.DetectedProvider), "detected_stack", strings.TrimSpace(app.Source.DetectedStack))
 	}
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }
 
 // Use the same ownership and binding resolution as app db show.

@@ -144,17 +144,7 @@ func (c *CLI) newAppSourceBindGitHubCommand() *cobra.Command {
 					"build_source":      model.AppBuildSource(response.App),
 				})
 			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app", Value: response.App.Name},
-				kvPair{Key: "already_current", Value: strconv.FormatBool(response.AlreadyCurrent)},
-				kvPair{Key: "source_sync_mode", Value: "polling"},
-				kvPair{Key: "source_sync_phase", Value: sourceSyncPhase(response.App.Status.SourceSync)},
-				kvPair{Key: "build_source_note", Value: "last completed build; changes after successful sync"},
-				kvPair{Key: "origin_source_type", Value: sourceField(model.AppOriginSource(response.App), func(source *model.AppSource) string { return source.Type })},
-				kvPair{Key: "origin_source_ref", Value: sourceRef(model.AppOriginSource(response.App))},
-				kvPair{Key: "build_source_type", Value: sourceField(model.AppBuildSource(response.App), func(source *model.AppSource) string { return source.Type })},
-				kvPair{Key: "build_source_ref", Value: sourceRef(model.AppBuildSource(response.App))},
-			)
+			return writeKVs(c.stdout, "app", response.App.Name, "already_current", strconv.FormatBool(response.AlreadyCurrent), "source_sync_mode", "polling", "source_sync_phase", sourceSyncPhase(response.App.Status.SourceSync), "build_source_note", "last completed build; changes after successful sync", "origin_source_type", sourceField(model.AppOriginSource(response.App), func(source *model.AppSource) string { return source.Type }), "origin_source_ref", sourceRef(model.AppOriginSource(response.App)), "build_source_type", sourceField(model.AppBuildSource(response.App), func(source *model.AppSource) string { return source.Type }), "build_source_ref", sourceRef(model.AppBuildSource(response.App)))
 		},
 	}
 	cmd.Flags().BoolVar(&opts.Sync, "sync", false, "Build and deploy immediately after saving the binding")
@@ -203,40 +193,20 @@ func appSourceRepairDefaults(current *model.AppSource) *model.AppSource {
 }
 
 func writeAppSource(w io.Writer, appName string, originSource, buildSource *model.AppSource, imageMirrorLimit int) error {
-	pairs := []kvPair{
-		{Key: "app", Value: strings.TrimSpace(appName)},
-		{Key: "release_retain", Value: formatImageMirrorLimit(imageMirrorLimit)},
-	}
+	pairs := []string{"app", strings.TrimSpace(appName), "release_retain", formatImageMirrorLimit(imageMirrorLimit)}
 	if originSource == nil && buildSource == nil {
-		pairs = append(pairs, kvPair{Key: "source_type", Value: "unknown"})
-		return writeKeyValues(w, pairs...)
+		pairs = append(pairs, "source_type", "unknown")
+		return writeKVs(w, pairs...)
 	}
 	appendSourcePairs := func(prefix string, source *model.AppSource) {
 		if source == nil {
 			return
 		}
-		pairs = append(pairs,
-			kvPair{Key: prefix + "_type", Value: strings.TrimSpace(source.Type)},
-			kvPair{Key: prefix + "_ref", Value: sourceRef(source)},
-			kvPair{Key: prefix + "_upload_id", Value: strings.TrimSpace(source.UploadID)},
-			kvPair{Key: prefix + "_upload_filename", Value: strings.TrimSpace(source.UploadFilename)},
-			kvPair{Key: prefix + "_archive_sha256", Value: strings.TrimSpace(source.ArchiveSHA256)},
-			kvPair{Key: prefix + "_archive_size_bytes", Value: formatBytesCount(source.ArchiveSizeBytes)},
-			kvPair{Key: prefix + "_repo_branch", Value: strings.TrimSpace(source.RepoBranch)},
-			kvPair{Key: prefix + "_commit_sha", Value: strings.TrimSpace(source.CommitSHA)},
-			kvPair{Key: prefix + "_commit_committed_at", Value: strings.TrimSpace(source.CommitCommittedAt)},
-			kvPair{Key: prefix + "_build_strategy", Value: strings.TrimSpace(source.BuildStrategy)},
-			kvPair{Key: prefix + "_source_dir", Value: strings.TrimSpace(source.SourceDir)},
-			kvPair{Key: prefix + "_dockerfile_path", Value: strings.TrimSpace(source.DockerfilePath)},
-			kvPair{Key: prefix + "_build_context_dir", Value: strings.TrimSpace(source.BuildContextDir)},
-			kvPair{Key: prefix + "_compose_service", Value: strings.TrimSpace(source.ComposeService)},
-			kvPair{Key: prefix + "_detected_provider", Value: strings.TrimSpace(source.DetectedProvider)},
-			kvPair{Key: prefix + "_detected_stack", Value: strings.TrimSpace(source.DetectedStack)},
-		)
+		pairs = append(pairs, prefix+"_type", strings.TrimSpace(source.Type), prefix+"_ref", sourceRef(source), prefix+"_upload_id", strings.TrimSpace(source.UploadID), prefix+"_upload_filename", strings.TrimSpace(source.UploadFilename), prefix+"_archive_sha256", strings.TrimSpace(source.ArchiveSHA256), prefix+"_archive_size_bytes", formatBytesCount(source.ArchiveSizeBytes), prefix+"_repo_branch", strings.TrimSpace(source.RepoBranch), prefix+"_commit_sha", strings.TrimSpace(source.CommitSHA), prefix+"_commit_committed_at", strings.TrimSpace(source.CommitCommittedAt), prefix+"_build_strategy", strings.TrimSpace(source.BuildStrategy), prefix+"_source_dir", strings.TrimSpace(source.SourceDir), prefix+"_dockerfile_path", strings.TrimSpace(source.DockerfilePath), prefix+"_build_context_dir", strings.TrimSpace(source.BuildContextDir), prefix+"_compose_service", strings.TrimSpace(source.ComposeService), prefix+"_detected_provider", strings.TrimSpace(source.DetectedProvider), prefix+"_detected_stack", strings.TrimSpace(source.DetectedStack))
 	}
 	appendSourcePairs("origin_source", originSource)
 	appendSourcePairs("build_source", buildSource)
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }
 
 func formatBytesCount(value int64) string {

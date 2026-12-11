@@ -538,82 +538,46 @@ func buildAppRequestStreamNextActions(app model.App, category, layer string, req
 }
 
 func renderAppRequestStreamResult(w io.Writer, result appRequestStreamResult) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "category", Value: strings.TrimSpace(result.Category)},
-		kvPair{Key: "layer", Value: strings.TrimSpace(result.Layer)},
-		kvPair{Key: "summary", Value: strings.TrimSpace(result.Summary)},
-		kvPair{Key: "public_route_configured", Value: fmt.Sprintf("%t", result.PublicRouteConfigured)},
-		kvPair{Key: "request_method", Value: strings.TrimSpace(result.Request.Method)},
-		kvPair{Key: "request_path", Value: strings.TrimSpace(result.Request.Path)},
-		kvPair{Key: "request_query", Value: encodeAppRequestQuery(result.Request.Query)},
-		kvPair{Key: "request_timeout", Value: strings.TrimSpace(result.Request.Timeout)},
-		kvPair{Key: "request_headers", Value: strings.Join(result.Request.HeaderNames, ", ")},
-		kvPair{Key: "accepts", Value: strings.Join(result.Accepts, ", ")},
-	); err != nil {
-		return err
-	}
-	for _, injection := range result.Request.HeaderInjections {
-		if _, err := fmt.Fprintf(w, "request_header_injection=%s\n", formatAppRequestHeaderInjection(injection)); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("category", strings.TrimSpace(result.Category), "layer", strings.TrimSpace(result.Layer), "summary", strings.TrimSpace(result.Summary), "public_route_configured", fmt.Sprintf("%t", result.PublicRouteConfigured), "request_method", strings.TrimSpace(result.Request.Method), "request_path", strings.TrimSpace(result.Request.Path), "request_query", encodeAppRequestQuery(result.Request.Query), "request_timeout", strings.TrimSpace(result.Request.Timeout), "request_headers", strings.Join(result.Request.HeaderNames, ", "), "accepts", strings.Join(result.Accepts, ", "))
+		for _, injection := range result.Request.HeaderInjections {
+			out.Printf("request_header_injection=%s\n", formatAppRequestHeaderInjection(injection))
 		}
-	}
-	for _, requirement := range result.EnvRequirements {
-		if _, err := fmt.Fprintf(w, "env_requirement=%s\n", formatAppRequestEnvRequirement(requirement)); err != nil {
-			return err
+		for _, requirement := range result.EnvRequirements {
+			out.Printf("env_requirement=%s\n", formatAppRequestEnvRequirement(requirement))
 		}
-	}
-	for _, relatedObject := range result.RelatedObjects {
-		if _, err := fmt.Fprintf(w, "related_object=%s\n", formatAppRequestRelatedObject(relatedObject)); err != nil {
-			return err
+		for _, relatedObject := range result.RelatedObjects {
+			out.Printf("related_object=%s\n", formatAppRequestRelatedObject(relatedObject))
 		}
-	}
-	for _, evidence := range result.Evidence {
-		if _, err := fmt.Fprintf(w, "evidence=%s\n", evidence); err != nil {
-			return err
+		for _, evidence := range result.Evidence {
+			out.Printf("evidence=%s\n", evidence)
 		}
-	}
-	for _, nextAction := range result.NextActions {
-		if _, err := fmt.Fprintf(w, "next_action=%s\n", nextAction); err != nil {
-			return err
+		for _, nextAction := range result.NextActions {
+			out.Printf("next_action=%s\n", nextAction)
 		}
-	}
-	if len(result.Probes) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if err := writeAppRequestStreamProbeTable(w, result.Probes); err != nil {
-		return err
-	}
-	for _, probe := range result.Probes {
-		if len(probe.FirstChunks) == 0 {
-			continue
+		if len(result.Probes) == 0 {
+			return
 		}
-		if _, err := fmt.Fprintf(w, "\nprobe target=%s accept=%s\n", probe.Target, probe.Accept); err != nil {
-			return err
-		}
-		for _, sample := range probe.FirstChunks {
-			if _, err := fmt.Fprintf(w, "chunk[%d] kind=%s encoding=%s size=%d", sample.Index, sample.Kind, sample.Encoding, sample.SizeBytes); err != nil {
-				return err
-			}
-			if sample.Truncated {
-				if _, err := fmt.Fprint(w, " truncated=true"); err != nil {
-					return err
-				}
-			}
-			if _, err := fmt.Fprintln(w); err != nil {
-				return err
-			}
-			if strings.TrimSpace(sample.Payload) == "" {
+		out.Println()
+		out.Do(writeAppRequestStreamProbeTable(out, result.Probes))
+		for _, probe := range result.Probes {
+			if len(probe.FirstChunks) == 0 {
 				continue
 			}
-			if _, err := fmt.Fprintln(w, strings.TrimRight(sample.Payload, "\n")); err != nil {
-				return err
+			out.Printf("\nprobe target=%s accept=%s\n", probe.Target, probe.Accept)
+			for _, sample := range probe.FirstChunks {
+				out.Printf("chunk[%d] kind=%s encoding=%s size=%d", sample.Index, sample.Kind, sample.Encoding, sample.SizeBytes)
+				if sample.Truncated {
+					out.Printf(" truncated=true")
+				}
+				out.Println()
+				if strings.TrimSpace(sample.Payload) == "" {
+					continue
+				}
+				out.Println(strings.TrimRight(sample.Payload, "\n"))
 			}
 		}
-	}
-	return nil
+	})
 }
 
 func writeAppRequestStreamProbeTable(w io.Writer, probes []model.HTTPStreamProbe) error {

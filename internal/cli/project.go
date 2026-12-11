@@ -702,19 +702,7 @@ func (c *CLI) renderProjectMoveResult(result projectMoveResult) error {
 	if c.wantsJSON() {
 		return c.writeJSON(result)
 	}
-	if err := writeKeyValues(c.stdout,
-		kvPair{Key: "project", Value: formatDisplayName(result.Project.Name, result.Project.ID, c.showIDs())},
-		kvPair{Key: "target_runtime_id", Value: result.TargetRuntimeID},
-		kvPair{Key: "dry_run", Value: fmt.Sprintf("%t", result.DryRun)},
-		kvPair{Key: "blocked", Value: fmt.Sprintf("%t", result.Blocked)},
-		kvPair{Key: "candidate_apps", Value: fmt.Sprintf("%d", len(result.Apps))},
-		kvPair{Key: "app_preflights", Value: fmt.Sprintf("%d", len(result.AppImpacts))},
-		kvPair{Key: "candidate_services", Value: fmt.Sprintf("%d", len(result.Services))},
-		kvPair{Key: "updated_services", Value: fmt.Sprintf("%d", len(result.UpdatedServices))},
-		kvPair{Key: "queued_operations", Value: fmt.Sprintf("%d", len(result.Operations))},
-		kvPair{Key: "skipped_apps", Value: fmt.Sprintf("%d", len(result.Skipped))},
-		kvPair{Key: "skipped_services", Value: fmt.Sprintf("%d", len(result.SkippedServices))},
-	); err != nil {
+	if err := writeKVs(c.stdout, "project", formatDisplayName(result.Project.Name, result.Project.ID, c.showIDs()), "target_runtime_id", result.TargetRuntimeID, "dry_run", fmt.Sprintf("%t", result.DryRun), "blocked", fmt.Sprintf("%t", result.Blocked), "candidate_apps", fmt.Sprintf("%d", len(result.Apps)), "app_preflights", fmt.Sprintf("%d", len(result.AppImpacts)), "candidate_services", fmt.Sprintf("%d", len(result.Services)), "updated_services", fmt.Sprintf("%d", len(result.UpdatedServices)), "queued_operations", fmt.Sprintf("%d", len(result.Operations)), "skipped_apps", fmt.Sprintf("%d", len(result.Skipped)), "skipped_services", fmt.Sprintf("%d", len(result.SkippedServices))); err != nil {
 		return err
 	}
 	if len(result.UpdatedServices) > 0 {
@@ -790,7 +778,7 @@ func (c *CLI) newProjectRuntimeReservationsListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			reservations, err := client.ListProjectRuntimeReservations(project.ID)
+			reservations, err := doOpenAPI[[]model.ProjectRuntimeReservation](client, opListProjectRuntimeReservations, nil, project.ID)
 			if err != nil {
 				return err
 			}
@@ -827,7 +815,7 @@ func (c *CLI) newProjectRuntimeReservationsAddCommand() *cobra.Command {
 			if strings.TrimSpace(runtimeID) == "" {
 				return fmt.Errorf("runtime is required")
 			}
-			reservation, err := client.ReserveProjectRuntime(project.ID, runtimeID)
+			reservation, err := doOpenAPI[model.ProjectRuntimeReservation](client, opReserveProjectRuntime, map[string]string{"runtime_id": strings.TrimSpace(runtimeID)}, project.ID)
 			if err != nil {
 				return err
 			}
@@ -864,7 +852,7 @@ func (c *CLI) newProjectRuntimeReservationsRemoveCommand() *cobra.Command {
 			if strings.TrimSpace(runtimeID) == "" {
 				return fmt.Errorf("runtime is required")
 			}
-			reservation, err := client.DeleteProjectRuntimeReservation(project.ID, runtimeID)
+			reservation, err := doOpenAPIQueryField[model.ProjectRuntimeReservation](client, opDeleteProjectRuntimeReservation, nil, nil, "runtime_reservation", project.ID, runtimeID)
 			if err != nil {
 				return err
 			}
@@ -1109,7 +1097,7 @@ func (c *CLI) newProjectImageUsageCommand() *cobra.Command {
 		Short: "Show image-usage by project",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			usage, err := client.ListProjectImageUsage()
+			usage, err := doOpenAPI[projectImageUsageResponse](client, opListProjectImageUsage, nil)
 			if err != nil {
 				return err
 			}
@@ -1139,15 +1127,7 @@ func (c *CLI) newProjectImageUsageCommand() *cobra.Command {
 					if len(measurementReasons) == 0 {
 						measurementReasons = usage.MeasurementReasons
 					}
-					if err := writeKeyValues(c.stdout,
-						kvPair{Key: "project", Value: formatDisplayName(projectName, summary.ProjectID, c.showIDs())},
-						kvPair{Key: "image_store_mode", Value: firstNonEmpty(usage.ImageStoreMode, "unknown")},
-						kvPair{Key: "measurement_status", Value: firstNonEmpty(summary.MeasurementStatus, usage.MeasurementStatus)},
-						kvPair{Key: "measurement_reasons", Value: strings.Join(measurementReasons, ",")},
-						kvPair{Key: "version_count", Value: fmt.Sprintf("%d", summary.VersionCount)},
-						kvPair{Key: "total_size", Value: formatBytes(summary.TotalSizeBytes)},
-						kvPair{Key: "reclaimable", Value: formatBytes(summary.ReclaimableSizeBytes)},
-					); err != nil {
+					if err := writeKVs(c.stdout, "project", formatDisplayName(projectName, summary.ProjectID, c.showIDs()), "image_store_mode", firstNonEmpty(usage.ImageStoreMode, "unknown"), "measurement_status", firstNonEmpty(summary.MeasurementStatus, usage.MeasurementStatus), "measurement_reasons", strings.Join(measurementReasons, ","), "version_count", fmt.Sprintf("%d", summary.VersionCount), "total_size", formatBytes(summary.TotalSizeBytes), "reclaimable", formatBytes(summary.ReclaimableSizeBytes)); err != nil {
 						return err
 					}
 					if len(summary.Apps) == 0 {
@@ -1163,13 +1143,7 @@ func (c *CLI) newProjectImageUsageCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(usage)
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "registry_configured", Value: fmt.Sprintf("%t", usage.RegistryConfigured)},
-				kvPair{Key: "reclaim_requires_gc", Value: fmt.Sprintf("%t", usage.ReclaimRequiresGC)},
-				kvPair{Key: "image_store_mode", Value: firstNonEmpty(usage.ImageStoreMode, "unknown")},
-				kvPair{Key: "measurement_status", Value: usage.MeasurementStatus},
-				kvPair{Key: "measurement_reasons", Value: strings.Join(usage.MeasurementReasons, ",")},
-			); err != nil {
+			if err := writeKVs(c.stdout, "registry_configured", fmt.Sprintf("%t", usage.RegistryConfigured), "reclaim_requires_gc", fmt.Sprintf("%t", usage.ReclaimRequiresGC), "image_store_mode", firstNonEmpty(usage.ImageStoreMode, "unknown"), "measurement_status", usage.MeasurementStatus, "measurement_reasons", strings.Join(usage.MeasurementReasons, ",")); err != nil {
 				return err
 			}
 			if len(usage.Projects) == 0 {

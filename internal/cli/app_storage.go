@@ -408,29 +408,20 @@ func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, r
 		}
 		return c.writeJSON(payload)
 	}
-	pairs := []kvPair{
-		{Key: "app_id", Value: view.AppID},
-		{Key: "storage_enabled", Value: fmt.Sprintf("%t", view.Enabled)},
-		{Key: "storage_mode", Value: view.StorageMode},
-	}
+	pairs := []string{"app_id", view.AppID, "storage_enabled", fmt.Sprintf("%t", view.Enabled), "storage_mode", view.StorageMode}
 	if operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: operation.ID})
+		pairs = append(pairs, "operation_id", operation.ID)
 	}
 	if resetRequested {
-		pairs = append(pairs, kvPair{Key: "reset_requested", Value: "true"})
+		pairs = append(pairs, "reset_requested", "true")
 	}
 	switch view.StorageMode {
 	case "persistent_storage":
-		pairs = append(pairs,
-			kvPair{Key: "persistent_mode", Value: strings.TrimSpace(view.PersistentStorage.Mode)},
-			kvPair{Key: "storage_size", Value: strings.TrimSpace(view.PersistentStorage.StorageSize)},
-			kvPair{Key: "storage_class", Value: strings.TrimSpace(view.PersistentStorage.StorageClassName)},
-			kvPair{Key: "mount_count", Value: fmt.Sprintf("%d", len(view.PersistentStorage.Mounts))},
-		)
+		pairs = append(pairs, "persistent_mode", strings.TrimSpace(view.PersistentStorage.Mode), "storage_size", strings.TrimSpace(view.PersistentStorage.StorageSize), "storage_class", strings.TrimSpace(view.PersistentStorage.StorageClassName), "mount_count", fmt.Sprintf("%d", len(view.PersistentStorage.Mounts)))
 	default:
-		pairs = append(pairs, kvPair{Key: "mount_count", Value: "0"})
+		pairs = append(pairs, "mount_count", "0")
 	}
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	if len(view.Mounts) == 0 {
@@ -465,18 +456,14 @@ func (c *CLI) renderAppStorageReplicationState(app model.App, operation *model.O
 			"already_current":    alreadyCurrent,
 		})
 	}
-	pairs := []kvPair{
-		{Key: "app", Value: formatDisplayName(app.Name, app.ID, c.showIDs())},
-		{Key: "volume_replication_mode", Value: mode},
-		{Key: "schedule", Value: firstNonEmpty(schedule, "-")},
-	}
+	pairs := []string{"app", formatDisplayName(app.Name, app.ID, c.showIDs()), "volume_replication_mode", mode, "schedule", firstNonEmpty(schedule, "-")}
 	if operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: operation.ID})
+		pairs = append(pairs, "operation_id", operation.ID)
 	}
 	if alreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }
 
 func writeAppStorageMountTable(w io.Writer, mounts []model.AppPersistentStorageMount) error {

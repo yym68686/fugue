@@ -90,7 +90,7 @@ func (c *CLI) newAdminDiagnosticsStartCommandForTarget(opts *platformDiagnosticC
 			if err != nil {
 				return err
 			}
-			response, err := client.StartPlatformDiagnosticSession(request)
+			response, err := doOpenAPI[platformDiagnosticSessionResponse](client, opStartPlatformDiagnosticSession, request)
 			if err != nil {
 				return err
 			}
@@ -181,7 +181,7 @@ func (c *CLI) newAdminDiagnosticsListCommand(opts *platformDiagnosticCommandOpti
 				if clientErr != nil {
 					return clientErr
 				}
-				response, err = client.ListPlatformDiagnosticSessions()
+				response, err = doOpenAPIEnvelope[platformDiagnosticSessionListResponse](client, opListPlatformDiagnosticSessions, nil)
 			}
 			if err != nil {
 				return err
@@ -268,16 +268,13 @@ func (c *CLI) newAdminDiagnosticsCancelCommand(opts *platformDiagnosticCommandOp
 				if clientErr != nil {
 					return clientErr
 				}
-				response, err = client.CancelPlatformDiagnosticSession(args[0])
+				response, err = doOpenAPI[platformDiagnosticSessionCancelResponse](client, opCancelPlatformDiagnosticSession, nil, args[0])
 			}
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "diagnostic_session", Value: response.Session.ID},
-					kvPair{Key: "canceled", Value: strconv.FormatBool(response.Canceled)},
-				)
+				return writeKVs(c.stdout, "diagnostic_session", response.Session.ID, "canceled", strconv.FormatBool(response.Canceled))
 			})
 		},
 	}
@@ -285,17 +282,7 @@ func (c *CLI) newAdminDiagnosticsCancelCommand(opts *platformDiagnosticCommandOp
 
 func (c *CLI) renderPlatformDiagnosticSession(session platformDiagnosticSession) error {
 	return c.renderJSONOr(platformDiagnosticSessionResponse{Session: session}, func() error {
-		return writeKeyValues(c.stdout,
-			kvPair{Key: "diagnostic_session", Value: session.ID},
-			kvPair{Key: "status", Value: session.Status},
-			kvPair{Key: "kind", Value: string(session.Kind)},
-			kvPair{Key: "target", Value: formatPlatformDiagnosticTarget(session.Target)},
-			kvPair{Key: "node", Value: session.Target.Node},
-			kvPair{Key: "control_path", Value: session.ControlPath},
-			kvPair{Key: "duration_seconds", Value: formatInt(session.DurationSeconds)},
-			kvPair{Key: "sample_interval_ms", Value: formatInt(session.SampleIntervalMilliseconds)},
-			kvPair{Key: "failure_reason", Value: session.FailureReason},
-		)
+		return writeKVs(c.stdout, "diagnostic_session", session.ID, "status", session.Status, "kind", string(session.Kind), "target", formatPlatformDiagnosticTarget(session.Target), "node", session.Target.Node, "control_path", session.ControlPath, "duration_seconds", formatInt(session.DurationSeconds), "sample_interval_ms", formatInt(session.SampleIntervalMilliseconds), "failure_reason", session.FailureReason)
 	})
 }
 
@@ -323,7 +310,7 @@ func formatPlatformDiagnosticTarget(target livediagnostics.Target) string {
 func renderPlatformDiagnosticReport(w io.Writer, response platformDiagnosticReportResponse) error {
 	report := response.Report
 	if quality, ok := report["quality"].(map[string]any); ok {
-		if err := writeKeyValues(w, kvPair{Key: "diagnostic_session", Value: response.Session.ID}, kvPair{Key: "probe", Value: response.Session.ProbeRef}, kvPair{Key: "evidence_quality", Value: fmt.Sprint(quality["status"])}, kvPair{Key: "gaps", Value: fmt.Sprint(quality["gaps"])}); err != nil {
+		if err := writeKVs(w, "diagnostic_session", response.Session.ID, "probe", response.Session.ProbeRef, "evidence_quality", fmt.Sprint(quality["status"]), "gaps", fmt.Sprint(quality["gaps"])); err != nil {
 			return err
 		}
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
@@ -337,16 +324,7 @@ func renderPlatformDiagnosticReport(w io.Writer, response platformDiagnosticRepo
 		}
 		return tw.Flush()
 	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "diagnostic_session", Value: response.Session.ID},
-		kvPair{Key: "status", Value: response.Session.Status},
-		kvPair{Key: "schema", Value: stringValue(report["schema"])},
-		kvPair{Key: "peak_process_rss_bytes", Value: fmt.Sprint(report["peak_process_rss_bytes"])},
-		kvPair{Key: "peak_cgroup_memory_bytes", Value: fmt.Sprint(report["peak_cgroup_memory_bytes"])},
-		kvPair{Key: "oom_events_delta", Value: fmt.Sprint(report["oom_events_delta"])},
-		kvPair{Key: "oom_kills_delta", Value: fmt.Sprint(report["oom_kills_delta"])},
-		kvPair{Key: "go_runtime_profile_available", Value: fmt.Sprint(report["go_runtime_profile_available"])},
-	); err != nil {
+	if err := writeKVs(w, "diagnostic_session", response.Session.ID, "status", response.Session.Status, "schema", stringValue(report["schema"]), "peak_process_rss_bytes", fmt.Sprint(report["peak_process_rss_bytes"]), "peak_cgroup_memory_bytes", fmt.Sprint(report["peak_cgroup_memory_bytes"]), "oom_events_delta", fmt.Sprint(report["oom_events_delta"]), "oom_kills_delta", fmt.Sprint(report["oom_kills_delta"]), "go_runtime_profile_available", fmt.Sprint(report["go_runtime_profile_available"])); err != nil {
 		return err
 	}
 	for _, field := range []struct{ key, title string }{

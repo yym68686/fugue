@@ -33,13 +33,13 @@ func (c *CLI) newAdminControlPlaneDatabaseMigrateCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		m, err := client.CreateDatabaseMigration(map[string]any{"kind": "managed-postgres", "resource_id": "control-plane-postgres", "target_storage_class_name": opts.StorageClass, "storage_size": opts.StorageSize, "temporary_replica_count": opts.Replicas})
+		m, err := doOpenAPIQueryField[model.DatabaseMigration](client, opCreateDatabaseMigration, nil, map[string]any{"kind": "managed-postgres", "resource_id": "control-plane-postgres", "target_storage_class_name": opts.StorageClass, "storage_size": opts.StorageSize, "temporary_replica_count": opts.Replicas}, "migration")
 		if err != nil {
 			return err
 		}
 		if opts.Wait {
 			for {
-				m, err = client.GetDatabaseMigration(m.ID)
+				m, err = doOpenAPI[model.DatabaseMigration](client, opGetDatabaseMigration, nil, m.ID)
 				if err != nil {
 					return err
 				}
@@ -50,7 +50,7 @@ func (c *CLI) newAdminControlPlaneDatabaseMigrateCommand() *cobra.Command {
 			}
 		}
 		return c.renderJSONOr(map[string]any{"migration": m}, func() error {
-			return writeKeyValues(c.stdout, kvPair{Key: "migration_id", Value: m.ID}, kvPair{Key: "status", Value: m.Status}, kvPair{Key: "phase", Value: m.Phase}, kvPair{Key: "message", Value: firstNonEmpty(m.ResultMessage, m.ErrorMessage)})
+			return writeKVs(c.stdout, "migration_id", m.ID, "status", m.Status, "phase", m.Phase, "message", firstNonEmpty(m.ResultMessage, m.ErrorMessage))
 		})
 	}}
 	cmd.Flags().StringVar(&opts.StorageClass, "storage-class", "", "Target storage class")
@@ -61,17 +61,7 @@ func (c *CLI) newAdminControlPlaneDatabaseMigrateCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminControlPlaneStoreStatusCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "status",
-		Short: "Show authoritative store status",
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			status, err := client.GetControlPlaneStoreStatus()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"status": status}, func() error { return writeControlPlaneStoreStatus(c.stdout, status) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "status", "Show authoritative store status", nil, nil, (*Client).GetControlPlaneStoreStatus, "status", writeControlPlaneStoreStatus)
 }
 
 func (c *CLI) newAdminControlPlaneStorePromoteCommand() *cobra.Command {
@@ -87,7 +77,7 @@ func (c *CLI) newAdminControlPlaneStorePromoteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.PromoteControlPlaneStore(opts)
+			response, err := doOpenAPI[storePromotionResponse](client, opPromoteControlPlaneStore, opts)
 			if err != nil {
 				return err
 			}
@@ -111,7 +101,7 @@ func (c *CLI) newAdminRoutesCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List hostname serving modes",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			routes, err := client.ListRouteServingModes()
+			routes, err := doOpenAPIQueryField[[]model.RouteServingMode](client, opListRouteServingModes, nil, nil, "routes")
 			if err != nil {
 				return err
 			}
@@ -154,7 +144,7 @@ func (c *CLI) newAdminPlatformCommand() *cobra.Command {
 		Use:   "status",
 		Short: "Show self-organizing readiness summary",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			status, err := client.GetPlatformAutonomyStatus()
+			status, err := doOpenAPI[model.PlatformAutonomyStatus](client, opGetPlatformAutonomyStatus, nil)
 			if err != nil {
 				return err
 			}
@@ -167,7 +157,7 @@ func (c *CLI) newAdminPlatformCommand() *cobra.Command {
 		Aliases: []string{"drill"},
 		Short:   "Run a non-destructive self-organizing failure drill",
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			report, err := client.RunPlatformFailureDrill(drillOpts)
+			report, err := doOpenAPI[model.PlatformFailureDrillReport](client, opRunPlatformFailureDrill, drillOpts)
 			if err != nil {
 				return err
 			}
@@ -195,7 +185,7 @@ func (c *CLI) newAdminSecurityCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			preflight, err := client.PreflightKeyRotation(opts)
+			preflight, err := doOpenAPI[model.KeyRotationPreflight](client, opPreflightKeyRotation, opts)
 			if err != nil {
 				return err
 			}
@@ -212,15 +202,7 @@ func (c *CLI) newAdminSecurityCommand() *cobra.Command {
 }
 
 func writeControlPlaneStoreStatus(w io.Writer, status model.ControlPlaneStoreStatus) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "authoritative_store", Value: status.AuthoritativeStore},
-		kvPair{Key: "store_generation", Value: status.StoreGeneration},
-		kvPair{Key: "source_fingerprint", Value: status.SourceFingerprint},
-		kvPair{Key: "permission_verification", Value: status.PermissionVerificationStatus},
-		kvPair{Key: "restore_readiness", Value: status.RestoreReadiness},
-		kvPair{Key: "block_rollout", Value: fmt.Sprintf("%t", status.BlockRollout)},
-		kvPair{Key: "gate_reason", Value: firstNonEmpty(status.GateReason, "-")},
-	); err != nil {
+	if err := writeKVs(w, "authoritative_store", status.AuthoritativeStore, "store_generation", status.StoreGeneration, "source_fingerprint", status.SourceFingerprint, "permission_verification", status.PermissionVerificationStatus, "restore_readiness", status.RestoreReadiness, "block_rollout", fmt.Sprintf("%t", status.BlockRollout), "gate_reason", firstNonEmpty(status.GateReason, "-")); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(w)
@@ -228,54 +210,32 @@ func writeControlPlaneStoreStatus(w io.Writer, status model.ControlPlaneStoreSta
 }
 
 func writeStorePromotion(w io.Writer, promotion model.StorePromotion) error {
-	return writeKeyValues(w,
-		kvPair{Key: "id", Value: promotion.ID},
-		kvPair{Key: "target_store", Value: promotion.TargetStore},
-		kvPair{Key: "generation", Value: promotion.Generation},
-		kvPair{Key: "status", Value: promotion.Status},
-		kvPair{Key: "dry_run", Value: fmt.Sprintf("%t", promotion.DryRun)},
-		kvPair{Key: "message", Value: firstNonEmpty(promotion.Message, "-")},
-	)
+	return writeKVs(w, "id", promotion.ID, "target_store", promotion.TargetStore, "generation", promotion.Generation, "status", promotion.Status, "dry_run", fmt.Sprintf("%t", promotion.DryRun), "message", firstNonEmpty(promotion.Message, "-"))
 }
 
 func writeRouteExplain(w io.Writer, explain model.RouteExplainResponse) error {
-	pairs := []kvPair{
-		{Key: "hostname", Value: explain.Hostname},
-		{Key: "serving_mode", Value: explain.ServingMode},
-		{Key: "fallback_chain", Value: stringsJoin(explain.FallbackChain)},
-		{Key: "reasons", Value: stringsJoin(explain.Reasons)},
-	}
-	if publication := explain.TrafficRelease; publication != nil {
-		pairs = append(pairs,
-			kvPair{Key: "published_traffic_release", Value: publication.ReleaseID},
-			kvPair{Key: "published_channel", Value: publication.ReleaseChannel},
-			kvPair{Key: "published_route_sequence", Value: fmt.Sprint(publication.RouteArtifactSequence)},
-		)
-	}
-	for _, selection := range explain.PublishedRoutes {
-		weights := make([]string, 0, len(selection.ReleaseWeights))
-		for _, target := range selection.ReleaseWeights {
-			weights = append(weights, fmt.Sprintf("%s:%d%%", target.ReleaseID, target.Weight))
+	return writeOut(w, func(out *errWriter) {
+		pairs := []string{"hostname", explain.Hostname, "serving_mode", explain.ServingMode, "fallback_chain", stringsJoin(explain.FallbackChain), "reasons", stringsJoin(explain.Reasons)}
+		if publication := explain.TrafficRelease; publication != nil {
+			pairs = append(pairs, "published_traffic_release", publication.ReleaseID, "published_channel", publication.ReleaseChannel, "published_route_sequence", fmt.Sprint(publication.RouteArtifactSequence))
 		}
-		pairs = append(pairs, kvPair{Key: "signed_route_target", Value: fmt.Sprintf("%s status=%s upstream_in_bundle=%t %s", selection.PathPrefix, selection.Status, selection.HasUpstream, stringsJoin(weights))})
-	}
-	if explain.Route != nil {
-		pairs = append(pairs,
-			kvPair{Key: "selected_edge_group", Value: firstNonEmpty(explain.Route.SelectedEdgeGroup, "-")},
-			kvPair{Key: "runtime_edge_group", Value: firstNonEmpty(explain.Route.RuntimeEdgeGroup, "-")},
-			kvPair{Key: "fallback_reason", Value: firstNonEmpty(explain.Route.FallbackReason, "-")},
-		)
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	if len(explain.Routes) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeEdgeRouteBindingTable(w, explain.Routes)
+		for _, selection := range explain.PublishedRoutes {
+			weights := make([]string, 0, len(selection.ReleaseWeights))
+			for _, target := range selection.ReleaseWeights {
+				weights = append(weights, fmt.Sprintf("%s:%d%%", target.ReleaseID, target.Weight))
+			}
+			pairs = append(pairs, "signed_route_target", fmt.Sprintf("%s status=%s upstream_in_bundle=%t %s", selection.PathPrefix, selection.Status, selection.HasUpstream, stringsJoin(weights)))
+		}
+		if explain.Route != nil {
+			pairs = append(pairs, "selected_edge_group", firstNonEmpty(explain.Route.SelectedEdgeGroup, "-"), "runtime_edge_group", firstNonEmpty(explain.Route.RuntimeEdgeGroup, "-"), "fallback_reason", firstNonEmpty(explain.Route.FallbackReason, "-"))
+		}
+		out.KVs(pairs...)
+		if len(explain.Routes) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeEdgeRouteBindingTable(out, explain.Routes))
+	})
 }
 
 func writeEdgeRouteBindingTable(w io.Writer, routes []model.EdgeRouteBinding) error {
@@ -309,29 +269,7 @@ func routeExplainRouteReasons(route model.EdgeRouteBinding) []string {
 }
 
 func writePlatformAutonomyStatus(w io.Writer, status model.PlatformAutonomyStatus) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "pass", Value: fmt.Sprintf("%t", status.Pass)},
-		kvPair{Key: "block_rollout", Value: fmt.Sprintf("%t", status.BlockRollout)},
-		kvPair{Key: "control_plane_store", Value: status.ControlPlaneStore.RestoreReadiness},
-		kvPair{Key: "discovery_bundle", Value: status.DiscoveryBundle},
-		kvPair{Key: "node_policy", Value: status.NodePolicy},
-		kvPair{Key: "edge", Value: status.Edge},
-		kvPair{Key: "dns", Value: status.DNS},
-		kvPair{Key: "registry", Value: status.Registry},
-		kvPair{Key: "headscale", Value: status.Headscale},
-		kvPair{Key: "route_fallback", Value: status.RouteFallback},
-		kvPair{Key: "autonomy_mode", Value: status.Controls.Mode},
-		kvPair{Key: "global_kill_switch", Value: fmt.Sprintf("%t", status.Controls.GlobalKillSwitch)},
-		kvPair{Key: "disabled_nodes", Value: stringsJoin(status.Controls.DisabledNodes)},
-		kvPair{Key: "disabled_services", Value: stringsJoin(status.Controls.DisabledServices)},
-		kvPair{Key: "blast_radius_cap", Value: firstNonEmpty(status.Controls.BlastRadiusCap, "-")},
-		kvPair{Key: "rollback_path", Value: firstNonEmpty(status.Controls.RollbackPath, "-")},
-		kvPair{Key: "automatic_repair", Value: fmt.Sprintf("%t", status.Controls.AutomaticRepairEnabled)},
-		kvPair{Key: "quarantine", Value: fmt.Sprintf("%t", status.Controls.QuarantineEnabled)},
-		kvPair{Key: "dns_filtering", Value: fmt.Sprintf("%t", status.Controls.DNSFilteringEnabled)},
-		kvPair{Key: "peer_overlay", Value: fmt.Sprintf("%t", status.Controls.PeerOverlayEnabled)},
-		kvPair{Key: "endpoint_fallback", Value: fmt.Sprintf("%t", status.Controls.EndpointFallbackEnabled)},
-	); err != nil {
+	if err := writeKVs(w, "pass", fmt.Sprintf("%t", status.Pass), "block_rollout", fmt.Sprintf("%t", status.BlockRollout), "control_plane_store", status.ControlPlaneStore.RestoreReadiness, "discovery_bundle", status.DiscoveryBundle, "node_policy", status.NodePolicy, "edge", status.Edge, "dns", status.DNS, "registry", status.Registry, "headscale", status.Headscale, "route_fallback", status.RouteFallback, "autonomy_mode", status.Controls.Mode, "global_kill_switch", fmt.Sprintf("%t", status.Controls.GlobalKillSwitch), "disabled_nodes", stringsJoin(status.Controls.DisabledNodes), "disabled_services", stringsJoin(status.Controls.DisabledServices), "blast_radius_cap", firstNonEmpty(status.Controls.BlastRadiusCap, "-"), "rollback_path", firstNonEmpty(status.Controls.RollbackPath, "-"), "automatic_repair", fmt.Sprintf("%t", status.Controls.AutomaticRepairEnabled), "quarantine", fmt.Sprintf("%t", status.Controls.QuarantineEnabled), "dns_filtering", fmt.Sprintf("%t", status.Controls.DNSFilteringEnabled), "peer_overlay", fmt.Sprintf("%t", status.Controls.PeerOverlayEnabled), "endpoint_fallback", fmt.Sprintf("%t", status.Controls.EndpointFallbackEnabled)); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(w)
@@ -339,15 +277,7 @@ func writePlatformAutonomyStatus(w io.Writer, status model.PlatformAutonomyStatu
 }
 
 func writePlatformFailureDrill(w io.Writer, report model.PlatformFailureDrillReport) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "id", Value: report.ID},
-		kvPair{Key: "target", Value: report.Target},
-		kvPair{Key: "dry_run", Value: fmt.Sprintf("%t", report.DryRun)},
-		kvPair{Key: "status", Value: report.Status},
-		kvPair{Key: "block_rollout", Value: fmt.Sprintf("%t", report.BlockRollout)},
-		kvPair{Key: "report_ref", Value: report.ReportRef},
-		kvPair{Key: "backlog", Value: stringsJoin(report.Backlog)},
-	); err != nil {
+	if err := writeKVs(w, "id", report.ID, "target", report.Target, "dry_run", fmt.Sprintf("%t", report.DryRun), "status", report.Status, "block_rollout", fmt.Sprintf("%t", report.BlockRollout), "report_ref", report.ReportRef, "backlog", stringsJoin(report.Backlog)); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(w)
@@ -355,17 +285,7 @@ func writePlatformFailureDrill(w io.Writer, report model.PlatformFailureDrillRep
 }
 
 func writeKeyRotationPreflight(w io.Writer, preflight model.KeyRotationPreflight) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "dry_run", Value: fmt.Sprintf("%t", preflight.DryRun)},
-		kvPair{Key: "stage", Value: fmt.Sprintf("%t", preflight.Stage)},
-		kvPair{Key: "confirm_revoke", Value: fmt.Sprintf("%t", preflight.ConfirmRevoke)},
-		kvPair{Key: "current_key_id", Value: preflight.CurrentKeyID},
-		kvPair{Key: "new_key_id", Value: preflight.NewKeyID},
-		kvPair{Key: "previous_key_id", Value: preflight.PreviousKeyID},
-		kvPair{Key: "can_stage", Value: fmt.Sprintf("%t", preflight.CanStage)},
-		kvPair{Key: "can_revoke_previous", Value: fmt.Sprintf("%t", preflight.CanRevokePrevious)},
-		kvPair{Key: "block_rollout", Value: fmt.Sprintf("%t", preflight.BlockRollout)},
-	); err != nil {
+	if err := writeKVs(w, "dry_run", fmt.Sprintf("%t", preflight.DryRun), "stage", fmt.Sprintf("%t", preflight.Stage), "confirm_revoke", fmt.Sprintf("%t", preflight.ConfirmRevoke), "current_key_id", preflight.CurrentKeyID, "new_key_id", preflight.NewKeyID, "previous_key_id", preflight.PreviousKeyID, "can_stage", fmt.Sprintf("%t", preflight.CanStage), "can_revoke_previous", fmt.Sprintf("%t", preflight.CanRevokePrevious), "block_rollout", fmt.Sprintf("%t", preflight.BlockRollout)); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(w)

@@ -17,34 +17,11 @@ func (c *CLI) newAdminGateCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminGateListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List platform gate policies",
-		Args:    cobra.NoArgs,
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			policies, err := client.ListGatePolicies()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"policies": policies}, func() error { return writeGatePolicyTable(c.stdout, policies) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "ls", "List platform gate policies", []string{"list"}, cobra.NoArgs, (*Client).ListGatePolicies, "policies", writeGatePolicyTable)
 }
 
 func (c *CLI) newAdminGateShowCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "show <gate-id>",
-		Short: "Show one gate policy",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			policy, err := client.GetGatePolicy(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"policy": policy}, func() error { return writeGatePolicy(c.stdout, policy) })
-		}),
-	}
+	return newClientOneArgCmd(c, "show <gate-id>", "Show one gate policy", nil, cobra.ExactArgs(1), false, (*Client).GetGatePolicy, "policy", writeGatePolicy)
 }
 
 func (c *CLI) newAdminGatePromoteCommand() *cobra.Command {
@@ -117,23 +94,5 @@ func writeGatePolicyTable(w io.Writer, policies []model.GatePolicy) error {
 }
 
 func writeGatePolicy(w io.Writer, policy model.GatePolicy) error {
-	return writeKeyValues(w,
-		kvPair{Key: "gate_id", Value: firstNonEmpty(policy.ID, "-")},
-		kvPair{Key: "description", Value: firstNonEmpty(policy.Description, "-")},
-		kvPair{Key: "mode", Value: firstNonEmpty(policy.Mode, "-")},
-		kvPair{Key: "default_mode", Value: firstNonEmpty(policy.DefaultMode, "-")},
-		kvPair{Key: "scope", Value: firstNonEmpty(policy.Scope, "-")},
-		kvPair{Key: "introduced_by_release", Value: firstNonEmpty(policy.IntroducedByRelease, "-")},
-		kvPair{Key: "soak_started_at", Value: formatOptionalTimePtr(policy.SoakStartedAt)},
-		kvPair{Key: "soak_min_duration", Value: firstNonEmpty(policy.SoakMinDuration, "-")},
-		kvPair{Key: "minimum_samples", Value: fmt.Sprintf("%d", policy.MinimumSamples)},
-		kvPair{Key: "minimum_failure_domains", Value: fmt.Sprintf("%d", policy.MinimumFailureDomains)},
-		kvPair{Key: "canary_failure_domains", Value: stringsJoin(policy.CanaryFailureDomains)},
-		kvPair{Key: "kill_switch", Value: firstNonEmpty(policy.KillSwitchEnv, "-")},
-		kvPair{Key: "rollback_on", Value: stringsJoin(policy.RollbackOn)},
-		kvPair{Key: "runbook", Value: firstNonEmpty(policy.RunbookRef, "-")},
-		kvPair{Key: "updated_at", Value: formatTime(policy.UpdatedAt)},
-		kvPair{Key: "updated_by", Value: firstNonEmpty(policy.UpdatedBy, "-")},
-		kvPair{Key: "promotion_reason", Value: firstNonEmpty(policy.PromotionReason, "-")},
-	)
+	return writeKVs(w, "gate_id", firstNonEmpty(policy.ID, "-"), "description", firstNonEmpty(policy.Description, "-"), "mode", firstNonEmpty(policy.Mode, "-"), "default_mode", firstNonEmpty(policy.DefaultMode, "-"), "scope", firstNonEmpty(policy.Scope, "-"), "introduced_by_release", firstNonEmpty(policy.IntroducedByRelease, "-"), "soak_started_at", formatOptionalTimePtr(policy.SoakStartedAt), "soak_min_duration", firstNonEmpty(policy.SoakMinDuration, "-"), "minimum_samples", fmt.Sprintf("%d", policy.MinimumSamples), "minimum_failure_domains", fmt.Sprintf("%d", policy.MinimumFailureDomains), "canary_failure_domains", stringsJoin(policy.CanaryFailureDomains), "kill_switch", firstNonEmpty(policy.KillSwitchEnv, "-"), "rollback_on", stringsJoin(policy.RollbackOn), "runbook", firstNonEmpty(policy.RunbookRef, "-"), "updated_at", formatTime(policy.UpdatedAt), "updated_by", firstNonEmpty(policy.UpdatedBy, "-"), "promotion_reason", firstNonEmpty(policy.PromotionReason, "-"))
 }

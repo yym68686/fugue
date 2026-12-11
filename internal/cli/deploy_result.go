@@ -275,60 +275,37 @@ func (c *CLI) renderDeploymentError(err error) error {
 	return &deploymentResultError{Result: result, code: code}
 }
 func renderDeploymentResult(w io.Writer, result deploymentResult) error {
-	if _, err := fmt.Fprintf(w, "outcome=%s\n%s\n", result.Outcome, result.Summary); err != nil {
-		return err
-	}
-	if request := result.Request; request != nil {
-		pairs := []kvPair{{Key: "request_stage", Value: request.Stage}}
-		if request.HTTPStatus > 0 {
-			pairs = append(pairs, kvPair{Key: "http_status", Value: fmt.Sprint(request.HTTPStatus)})
+	return writeOut(w, func(out *errWriter) {
+		out.Printf("outcome=%s\n%s\n", result.Outcome, result.Summary)
+		if request := result.Request; request != nil {
+			pairs := []string{"request_stage", request.Stage}
+			appendIf(&pairs, request.HTTPStatus > 0, "http_status", fmt.Sprint(request.HTTPStatus))
+			appendIf(&pairs, request.RequestID != "", "request_id", request.RequestID)
+			appendIf(&pairs, request.TraceID != "", "trace_id", request.TraceID)
+			out.Do(writeKVs(out, pairs...))
 		}
-		if request.RequestID != "" {
-			pairs = append(pairs, kvPair{Key: "request_id", Value: request.RequestID})
+		for _, op := range result.Operations {
+			out.Printf("operation=%s status=%s\n", op.ID, op.Status)
 		}
-		if request.TraceID != "" {
-			pairs = append(pairs, kvPair{Key: "trace_id", Value: request.TraceID})
-		}
-		if err := writeKeyValues(w, pairs...); err != nil {
-			return err
-		}
-	}
-	for _, op := range result.Operations {
-		if _, err := fmt.Fprintf(w, "operation=%s status=%s\n", op.ID, op.Status); err != nil {
-			return err
-		}
-	}
-	for _, a := range result.Attempts {
-		if _, err := fmt.Fprintf(w, "attempt=%d outcome=%s\n", a.Attempt, a.Outcome); err != nil {
-			return err
-		}
-		for _, code := range a.Causes {
-			if _, err := fmt.Fprintf(w, "  %s\n", model.PublicDeploymentCause(code)); err != nil {
-				return err
+		for _, a := range result.Attempts {
+			out.Printf("attempt=%d outcome=%s\n", a.Attempt, a.Outcome)
+			for _, code := range a.Causes {
+				out.Printf("  %s\n", model.PublicDeploymentCause(code))
+			}
+			if a.EphemeralLimitBytes > 0 {
+				out.Printf("  temporary_storage_limit_bytes=%d\n", a.EphemeralLimitBytes)
 			}
 		}
-		if a.EphemeralLimitBytes > 0 {
-			if _, err := fmt.Fprintf(w, "  temporary_storage_limit_bytes=%d\n", a.EphemeralLimitBytes); err != nil {
-				return err
-			}
+		for _, cause := range result.Causes {
+			out.Printf("cause=%s confidence=%s: %s\n", cause.Code, cause.Confidence, cause.Message)
 		}
-	}
-	for _, cause := range result.Causes {
-		if _, err := fmt.Fprintf(w, "cause=%s confidence=%s: %s\n", cause.Code, cause.Confidence, cause.Message); err != nil {
-			return err
+		if len(result.MissingEvidence) > 0 {
+			out.Printf("missing_evidence=%s\n", strings.Join(result.MissingEvidence, ","))
 		}
-	}
-	if len(result.MissingEvidence) > 0 {
-		if _, err := fmt.Fprintf(w, "missing_evidence=%s\n", strings.Join(result.MissingEvidence, ",")); err != nil {
-			return err
+		for _, action := range result.NextActions {
+			out.Println(action)
 		}
-	}
-	for _, action := range result.NextActions {
-		if _, err := fmt.Fprintln(w, action); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 func (c *CLI) successfulDeploymentResult(bundle importBundle, waited bool) deploymentResult {
 	result := newDeploymentResult("accepted")

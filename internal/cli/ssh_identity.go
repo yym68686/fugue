@@ -64,14 +64,7 @@ func (cli *CLI) newAppSSHIdentityCommand() *cobra.Command {
 				if cli.wantsJSON() {
 					return cli.writeJSON(map[string]any{"identity": identity})
 				}
-				return writeKeyValues(cli.stdout,
-					kvPair{Key: "app", Value: app.Name},
-					kvPair{Key: "identity", Value: identity.ID},
-					kvPair{Key: "generation", Value: strconv.FormatUint(identity.Generation, 10)},
-					kvPair{Key: "fingerprint", Value: identity.Fingerprint},
-					kvPair{Key: "public_key", Value: identity.PublicKey},
-					kvPair{Key: "scope", Value: "prepared identity; activation and client trust require separate verification"},
-				)
+				return writeKVs(cli.stdout, "app", app.Name, "identity", identity.ID, "generation", strconv.FormatUint(identity.Generation, 10), "fingerprint", identity.Fingerprint, "public_key", identity.PublicKey, "scope", "prepared identity; activation and client trust require separate verification")
 			},
 		})
 	}
@@ -99,16 +92,7 @@ func (cli *CLI) newAppSSHIdentityCommand() *cobra.Command {
 			if cli.wantsJSON() {
 				return cli.writeJSON(response)
 			}
-			return writeKeyValues(cli.stdout,
-				kvPair{Key: "identity", Value: response.Identity.ID},
-				kvPair{Key: "expected_fingerprint", Value: response.Identity.Fingerprint},
-				kvPair{Key: "observed_fingerprint", Value: response.Observation.Fingerprint},
-				kvPair{Key: "identity_matched", Value: fmt.Sprint(response.Observation.IdentityMatched)},
-				kvPair{Key: "reason", Value: response.Observation.Reason},
-				kvPair{Key: "scope", Value: response.Observation.Scope},
-				kvPair{Key: "observer", Value: response.Observation.Observer},
-				kvPair{Key: "expires_at", Value: formatTime(response.Observation.ExpiresAt)},
-			)
+			return writeKVs(cli.stdout, "identity", response.Identity.ID, "expected_fingerprint", response.Identity.Fingerprint, "observed_fingerprint", response.Observation.Fingerprint, "identity_matched", fmt.Sprint(response.Observation.IdentityMatched), "reason", response.Observation.Reason, "scope", response.Observation.Scope, "observer", response.Observation.Observer, "expires_at", formatTime(response.Observation.ExpiresAt))
 		},
 	})
 	command.AddCommand(cli.newSSHTrustPlanCommand())
@@ -185,7 +169,7 @@ func (cli *CLI) newSSHTrustPlanCommand() *cobra.Command {
 			if cli.wantsJSON() {
 				return cli.writeJSON(plan)
 			}
-			return writeKeyValues(cli.stdout, kvPair{Key: "identity", Value: identity.ID}, kvPair{Key: "endpoint", Value: target}, kvPair{Key: "fingerprint", Value: identity.Fingerprint}, kvPair{Key: "state", Value: state}, kvPair{Key: "known_hosts", Value: knownHostsPath}, kvPair{Key: "existing_lines", Value: fmt.Sprint(lines)}, kvPair{Key: "proposed_entry", Value: knownhosts.Line([]string{target}, publicKey)}, kvPair{Key: "modified", Value: "false"})
+			return writeKVs(cli.stdout, "identity", identity.ID, "endpoint", target, "fingerprint", identity.Fingerprint, "state", state, "known_hosts", knownHostsPath, "existing_lines", fmt.Sprint(lines), "proposed_entry", knownhosts.Line([]string{target}, publicKey), "modified", "false")
 		},
 	}
 	command.Flags().StringVar(&knownHostsPath, "known-hosts", "", "Known hosts file to inspect without modifying")

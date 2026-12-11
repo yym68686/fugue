@@ -65,24 +65,12 @@ type platformDiagnosticReportResponse struct {
 	Report  map[string]any            `json:"report"`
 }
 
-func (c *Client) StartPlatformDiagnosticSession(request platformDiagnosticStartRequest) (platformDiagnosticSessionResponse, error) {
-	return doOpenAPI[platformDiagnosticSessionResponse](c, opStartPlatformDiagnosticSession, request)
-}
-
-func (c *Client) ListPlatformDiagnosticSessions() (platformDiagnosticSessionListResponse, error) {
-	return doOpenAPIEnvelope[platformDiagnosticSessionListResponse](c, opListPlatformDiagnosticSessions, nil)
-}
-
 func (c *Client) GetPlatformDiagnosticSession(sessionID string) (platformDiagnosticSessionResponse, error) {
 	return doOpenAPIEnvelope[platformDiagnosticSessionResponse](c, opGetPlatformDiagnosticSession, nil, sessionID)
 }
 
 func (c *Client) GetPlatformDiagnosticReport(sessionID string) (platformDiagnosticReportResponse, error) {
 	return doOpenAPI[platformDiagnosticReportResponse](c, opGetPlatformDiagnosticReport, nil, sessionID)
-}
-
-func (c *Client) CancelPlatformDiagnosticSession(sessionID string) (platformDiagnosticSessionCancelResponse, error) {
-	return doOpenAPI[platformDiagnosticSessionCancelResponse](c, opCancelPlatformDiagnosticSession, nil, sessionID)
 }
 
 func (r *platformDiagnosticReportResponse) UnmarshalJSON(raw []byte) error {

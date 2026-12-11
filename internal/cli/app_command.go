@@ -179,18 +179,15 @@ func (c *CLI) renderAppStartupCommandState(app model.App, operation *model.Opera
 		}
 		return c.writeJSON(payload)
 	}
-	pairs := []kvPair{
-		{Key: "app_id", Value: app.ID},
-		{Key: "startup_command", Value: startupCommand},
-	}
+	pairs := []string{"app_id", app.ID, "startup_command", startupCommand}
 	if len(args) > 0 {
-		pairs = append(pairs, kvPair{Key: "args", Value: strings.Join(args, " ")})
+		pairs = append(pairs, "args", strings.Join(args, " "))
 	}
 	if operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: operation.ID})
+		pairs = append(pairs, "operation_id", operation.ID)
 	}
 	if alreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }

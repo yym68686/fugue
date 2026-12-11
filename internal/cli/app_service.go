@@ -29,7 +29,7 @@ func (c *CLI) newAppServiceListCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"app_id": app.ID, "bindings": response.Bindings, "backing_services": response.BackingServices})
 			}
-			if err := writeKeyValues(c.stdout, kvPair{Key: "app_id", Value: app.ID}); err != nil {
+			if err := writeKVs(c.stdout, "app_id", app.ID); err != nil {
 				return err
 			}
 			if len(response.Bindings) == 0 {
@@ -76,14 +76,7 @@ func (c *CLI) newAppServiceAttachCommand() *cobra.Command {
 				"backing_service": redactBackingServiceForOutput(response.BackingService),
 				"operation":       redactOperationForOutput(response.Operation),
 			}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: app.ID},
-					kvPair{Key: "binding_id", Value: response.Binding.ID},
-					kvPair{Key: "service_id", Value: response.Binding.ServiceID},
-					kvPair{Key: "service_name", Value: response.BackingService.Name},
-					kvPair{Key: "alias", Value: response.Binding.Alias},
-					kvPair{Key: "operation_id", Value: response.Operation.ID},
-				)
+				return writeKVs(c.stdout, "app_id", app.ID, "binding_id", response.Binding.ID, "service_id", response.Binding.ServiceID, "service_name", response.BackingService.Name, "alias", response.Binding.Alias, "operation_id", response.Operation.ID)
 			})
 		}),
 	}
@@ -111,7 +104,7 @@ func (c *CLI) newAppServiceDetachCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.DeleteAppBinding(app.ID, binding.ID)
+			response, err := doOpenAPI[appBindingMutationResponse](client, opDeleteAppBinding, nil, app.ID, binding.ID)
 			if err != nil {
 				return err
 			}
@@ -124,13 +117,7 @@ func (c *CLI) newAppServiceDetachCommand() *cobra.Command {
 				"backing_service": redactBackingServiceForOutput(response.BackingService),
 				"operation":       redactOperationForOutput(response.Operation),
 			}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: app.ID},
-					kvPair{Key: "binding_id", Value: binding.ID},
-					kvPair{Key: "service_id", Value: binding.ServiceID},
-					kvPair{Key: "service_name", Value: service.Name},
-					kvPair{Key: "operation_id", Value: response.Operation.ID},
-				)
+				return writeKVs(c.stdout, "app_id", app.ID, "binding_id", binding.ID, "service_id", binding.ServiceID, "service_name", service.Name, "operation_id", response.Operation.ID)
 			})
 		}),
 	}

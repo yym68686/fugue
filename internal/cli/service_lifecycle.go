@@ -56,9 +56,9 @@ func (c *CLI) setServiceSuspended(ref string, suspended, wait bool) error {
 	}
 	var response backingServiceLifecycleResponse
 	if suspended {
-		response, err = client.SuspendBackingService(service.ID)
+		response, err = doOpenAPI[backingServiceLifecycleResponse](client, opSuspendBackingService, nil, service.ID)
 	} else {
-		response, err = client.ResumeBackingService(service.ID)
+		response, err = doOpenAPI[backingServiceLifecycleResponse](client, opResumeBackingService, nil, service.ID)
 	}
 	if err != nil {
 		return err
@@ -85,14 +85,11 @@ func (c *CLI) setServiceSuspended(ref string, suspended, wait bool) error {
 		}
 		return c.writeJSON(payload)
 	}
-	pairs := []kvPair{{Key: "already_current", Value: fmt.Sprintf("%t", response.AlreadyCurrent)}}
+	pairs := []string{"already_current", fmt.Sprintf("%t", response.AlreadyCurrent)}
 	if response.Operation != nil {
-		pairs = append(pairs,
-			kvPair{Key: "operation_id", Value: response.Operation.ID},
-			kvPair{Key: "operation_status", Value: response.Operation.Status},
-		)
+		pairs = append(pairs, "operation_id", response.Operation.ID, "operation_status", response.Operation.Status)
 	}
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(c.stdout); err != nil {
@@ -125,16 +122,13 @@ func (c *CLI) newServicePostgresOrphanLifecycleCommand(action string, suspended 
 		Use:   action + " <app-id>",
 		Short: "Change the retained orphan managed Postgres lifecycle state",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			var response orphanManagedAppLifecycleResponse
+			var err error
 			if suspended {
-				response, err = client.SuspendOrphanManagedApp(strings.TrimSpace(args[0]))
+				response, err = doOpenAPI[orphanManagedAppLifecycleResponse](client, opSuspendManagedPostgresOrphan, nil, strings.TrimSpace(args[0]))
 			} else {
-				response, err = client.ResumeOrphanManagedApp(strings.TrimSpace(args[0]))
+				response, err = doOpenAPI[orphanManagedAppLifecycleResponse](client, opResumeManagedPostgresOrphan, nil, strings.TrimSpace(args[0]))
 			}
 			if err != nil {
 				return err
@@ -148,17 +142,14 @@ func (c *CLI) newServicePostgresOrphanLifecycleCommand(action string, suspended 
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"orphan": response.Orphan, "already_current": response.AlreadyCurrent})
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: response.Orphan.AppID},
-				kvPair{Key: "already_current", Value: fmt.Sprintf("%t", response.AlreadyCurrent)},
-			); err != nil {
+			if err := writeKVs(c.stdout, "app_id", response.Orphan.AppID, "already_current", fmt.Sprintf("%t", response.AlreadyCurrent)); err != nil {
 				return err
 			}
 			if _, err := fmt.Fprintln(c.stdout); err != nil {
 				return err
 			}
 			return writeOrphanManagedAppTable(c.stdout, []orphanManagedApp{response.Orphan})
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the retained database runtime to converge")
 	return cmd
@@ -225,10 +216,7 @@ func (c *CLI) newServicePostgresOrphanDeleteCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: response.AppID},
-					kvPair{Key: "deletion_requested", Value: fmt.Sprintf("%t", response.DeletionRequested)},
-				)
+				return writeKVs(c.stdout, "app_id", response.AppID, "deletion_requested", fmt.Sprintf("%t", response.DeletionRequested))
 			})
 		},
 	}
@@ -238,18 +226,7 @@ func (c *CLI) newServicePostgresOrphanDeleteCommand() *cobra.Command {
 }
 
 func (c *CLI) newServicePostgresOrphanListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List retained orphan managed Postgres resources",
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			orphans, err := client.ListOrphanManagedApps()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"orphans": orphans}, func() error { return writeOrphanManagedAppTable(c.stdout, orphans) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "ls", "List retained orphan managed Postgres resources", []string{"list"}, nil, (*Client).ListOrphanManagedApps, "orphans", writeOrphanManagedAppTable)
 }
 
 func (c *CLI) newServicePostgresOrphanAdoptCommand() *cobra.Command {
@@ -266,20 +243,14 @@ func (c *CLI) newServicePostgresOrphanAdoptCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.AdoptOrphanManagedApp(appID)
+			response, err := doOpenAPI[orphanManagedAppAdoptResponse](client, opAdoptManagedPostgresOrphan, nil, appID)
 			if err != nil {
 				return err
 			}
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"app": redactAppForOutput(response.App), "backing_services": cloneBackingServicesForOutput(response.BackingServices, true), "already_adopted": response.AlreadyAdopted})
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "app", Value: formatDisplayName(response.App.Name, response.App.ID, c.showIDs())},
-				kvPair{Key: "tenant_id", Value: response.App.TenantID},
-				kvPair{Key: "project_id", Value: response.App.ProjectID},
-				kvPair{Key: "already_adopted", Value: fmt.Sprintf("%t", response.AlreadyAdopted)},
-				kvPair{Key: "backing_services", Value: formatInt(len(response.BackingServices))},
-			); err != nil {
+			if err := writeKVs(c.stdout, "app", formatDisplayName(response.App.Name, response.App.ID, c.showIDs()), "tenant_id", response.App.TenantID, "project_id", response.App.ProjectID, "already_adopted", fmt.Sprintf("%t", response.AlreadyAdopted), "backing_services", formatInt(len(response.BackingServices))); err != nil {
 				return err
 			}
 			if len(response.BackingServices) == 0 {

@@ -11,13 +11,9 @@ func (c *CLI) newAdminStorageCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "storage", Short: "Inspect platform R2 buckets, namespace ownership and engine cleanup"}
 	for _, name := range []string{"overview", "ls", "reconcile"} {
 		name := name
-		cmd.AddCommand(&cobra.Command{Use: name, Short: map[string]string{"overview": "Show read-only platform storage inventory and source completeness", "ls": "List provider buckets and configured namespaces", "reconcile": "Audit Longhorn retention and historical physical deletion receipts (read-only)"}[name], Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		cmd.AddCommand(&cobra.Command{Use: name, Short: map[string]string{"overview": "Show read-only platform storage inventory and source completeness", "ls": "List provider buckets and configured namespaces", "reconcile": "Audit Longhorn retention and historical physical deletion receipts (read-only)"}[name], Args: cobra.NoArgs, RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			var out map[string]any
-			if err = client.doJSON(http.MethodGet, "/v1/admin/storage", nil, &out); err != nil {
+			if err := client.doJSON(http.MethodGet, "/v1/admin/storage", nil, &out); err != nil {
 				return err
 			}
 			if c.wantsJSON() {
@@ -33,12 +29,12 @@ func (c *CLI) newAdminStorageCommand() *cobra.Command {
 			}
 			for _, key := range keys {
 				fmt.Fprintf(c.stdout, "\n%s:\n", key)
-				if err = c.writeJSON(out[key]); err != nil {
+				if err := c.writeJSON(out[key]); err != nil {
 					return err
 				}
 			}
 			return nil
-		}})
+		})})
 	}
 	cmd.AddCommand(c.newAdminOrphanManifestCommand())
 	cmd.AddCommand(c.newAdminStorageJobsCommand())

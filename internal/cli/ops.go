@@ -115,7 +115,7 @@ func (c *CLI) newOpsDebugBundleCommand() *cobra.Command {
 		Short: "Export a redacted operation debug bundle",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			bundle, err := client.GetOperationDebugBundle(args[0])
+			bundle, err := doOpenAPI[model.OperationDebugBundle](client, opGetOperationDebugBundle, nil, args[0])
 			if err != nil {
 				return err
 			}
@@ -315,12 +315,9 @@ func (c *CLI) newOpsWatchCommand() *cobra.Command {
 		Use:   "watch [operation]",
 		Short: "Watch an operation until it completes",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			var op model.Operation
+			var err error
 			switch {
 			case len(args) == 1:
 				op, err = client.GetOperation(args[0])
@@ -365,7 +362,7 @@ func (c *CLI) newOpsWatchCommand() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			return c.watchOperationMonitor(ctx, client, op.ID, opts.Monitor, opts.ShowSecrets)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.App, "app", "", "Watch the most recent operation for an app")
 	cmd.Flags().BoolVar(&opts.ShowSecrets, "show-secrets", false, "Show env values, passwords, and other sensitive fields")
@@ -557,121 +554,57 @@ func oneLine(value string) string {
 }
 
 func renderOperationWithDiagnosis(w io.Writer, op model.Operation, diagnosis *model.OperationDiagnosis) error {
-	pairs := []kvPair{
-		{Key: "operation_id", Value: op.ID},
-		{Key: "status", Value: op.Status},
-		{Key: "type", Value: op.Type},
-		{Key: "app_id", Value: op.AppID},
-		{Key: "execution_mode", Value: op.ExecutionMode},
-		{Key: "requested_by_type", Value: op.RequestedByType},
-		{Key: "requested_by_id", Value: op.RequestedByID},
-		{Key: "source_runtime_id", Value: op.SourceRuntimeID},
-		{Key: "target_runtime_id", Value: op.TargetRuntimeID},
-		{Key: "assigned_runtime_id", Value: op.AssignedRuntimeID},
-		{Key: "result_message", Value: op.ResultMessage},
-		{Key: "error_message", Value: op.ErrorMessage},
-		{Key: "created_at", Value: formatTime(op.CreatedAt)},
-		{Key: "updated_at", Value: formatTime(op.UpdatedAt)},
-		{Key: "started_at", Value: formatOptionalTimePtr(op.StartedAt)},
-		{Key: "completed_at", Value: formatOptionalTimePtr(op.CompletedAt)},
-	}
-	if op.DesiredReplicas != nil {
-		pairs = append(pairs, kvPair{Key: "desired_replicas", Value: fmt.Sprintf("%d", *op.DesiredReplicas)})
-	}
-	if timing := formatOperationTimingSegments(op.ControllerTimingSegments); timing != "" {
-		pairs = append(pairs, kvPair{Key: "controller_timing", Value: timing})
-	}
-	if diagnosis != nil {
-		pairs = append(pairs,
-			kvPair{Key: "diagnosis_category", Value: diagnosis.Category},
-			kvPair{Key: "diagnosis_confidence", Value: diagnosis.Confidence},
-			kvPair{Key: "diagnosis_primary_evidence_id", Value: diagnosis.PrimaryEvidenceID},
-			kvPair{Key: "diagnosis_summary", Value: diagnosis.Summary},
-			kvPair{Key: "diagnosis_hint", Value: diagnosis.Hint},
-			kvPair{Key: "diagnosis_service", Value: diagnosis.Service},
-		)
-		if len(diagnosis.DependencyChain) > 0 {
-			pairs = append(pairs, kvPair{Key: "diagnosis_dependency_chain", Value: strings.Join(diagnosis.DependencyChain, " -> ")})
+	return writeOut(w, func(out *errWriter) {
+		pairs := []string{"operation_id", op.ID, "status", op.Status, "type", op.Type, "app_id", op.AppID, "execution_mode", op.ExecutionMode, "requested_by_type", op.RequestedByType, "requested_by_id", op.RequestedByID, "source_runtime_id", op.SourceRuntimeID, "target_runtime_id", op.TargetRuntimeID, "assigned_runtime_id", op.AssignedRuntimeID, "result_message", op.ResultMessage, "error_message", op.ErrorMessage, "created_at", formatTime(op.CreatedAt), "updated_at", formatTime(op.UpdatedAt), "started_at", formatOptionalTimePtr(op.StartedAt), "completed_at", formatOptionalTimePtr(op.CompletedAt)}
+		if op.DesiredReplicas != nil {
+			pairs = append(pairs, "desired_replicas", fmt.Sprintf("%d", *op.DesiredReplicas))
 		}
-		if blockedBy := formatOperationDiagnosisBlockedBy(diagnosis.BlockedBy); blockedBy != "" {
-			pairs = append(pairs, kvPair{Key: "diagnosis_blocked_by", Value: blockedBy})
+		if timing := formatOperationTimingSegments(op.ControllerTimingSegments); timing != "" {
+			pairs = append(pairs, "controller_timing", timing)
 		}
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	if diagnosis == nil {
-		return nil
-	}
-	for _, evidence := range diagnosis.Evidence {
-		if _, err := fmt.Fprintf(w, "evidence=%s\n", evidence); err != nil {
-			return err
+		if diagnosis != nil {
+			pairs = append(pairs, "diagnosis_category", diagnosis.Category, "diagnosis_confidence", diagnosis.Confidence, "diagnosis_primary_evidence_id", diagnosis.PrimaryEvidenceID, "diagnosis_summary", diagnosis.Summary, "diagnosis_hint", diagnosis.Hint, "diagnosis_service", diagnosis.Service)
+			if len(diagnosis.DependencyChain) > 0 {
+				pairs = append(pairs, "diagnosis_dependency_chain", strings.Join(diagnosis.DependencyChain, " -> "))
+			}
+			if blockedBy := formatOperationDiagnosisBlockedBy(diagnosis.BlockedBy); blockedBy != "" {
+				pairs = append(pairs, "diagnosis_blocked_by", blockedBy)
+			}
 		}
-	}
-	if diagnosis.ControllerLane != nil {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		out.KVs(pairs...)
+		if diagnosis == nil {
+			return
 		}
-		if _, err := fmt.Fprintln(w, "[controller_lane]"); err != nil {
-			return err
+		for _, evidence := range diagnosis.Evidence {
+			out.Printf("evidence=%s\n", evidence)
 		}
-		if err := writeOperationControllerLane(w, *diagnosis.ControllerLane); err != nil {
-			return err
+		if diagnosis.ControllerLane != nil {
+			out.Println()
+			out.Println("[controller_lane]")
+			out.Do(writeOperationControllerLane(out, *diagnosis.ControllerLane))
 		}
-	}
-	if diagnosis.BuilderPlacement == nil {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w, "[builder_placement]"); err != nil {
-		return err
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "profile", Value: strings.TrimSpace(diagnosis.BuilderPlacement.Profile)},
-		kvPair{Key: "build_strategy", Value: strings.TrimSpace(diagnosis.BuilderPlacement.BuildStrategy)},
-		kvPair{Key: "demand", Value: formatBuilderResourceSnapshot(diagnosis.BuilderPlacement.Demand)},
-		kvPair{Key: "required_node_labels", Value: formatStringMapInline(diagnosis.BuilderPlacement.RequiredNodeLabels)},
-		kvPair{Key: "active_reservations", Value: formatInt(len(diagnosis.BuilderPlacement.Reservations))},
-		kvPair{Key: "active_locks", Value: formatInt(len(diagnosis.BuilderPlacement.Locks))},
-	); err != nil {
-		return err
-	}
-	if len(diagnosis.BuilderPlacement.Reservations) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if diagnosis.BuilderPlacement == nil {
+			return
 		}
-		if _, err := fmt.Fprintln(w, "[builder_reservations]"); err != nil {
-			return err
+		out.Println()
+		out.Println("[builder_placement]")
+		out.KVs("profile", strings.TrimSpace(diagnosis.BuilderPlacement.Profile), "build_strategy", strings.TrimSpace(diagnosis.BuilderPlacement.BuildStrategy), "demand", formatBuilderResourceSnapshot(diagnosis.BuilderPlacement.Demand), "required_node_labels", formatStringMapInline(diagnosis.BuilderPlacement.RequiredNodeLabels), "active_reservations", formatInt(len(diagnosis.BuilderPlacement.Reservations)), "active_locks", formatInt(len(diagnosis.BuilderPlacement.Locks)))
+		if len(diagnosis.BuilderPlacement.Reservations) > 0 {
+			out.Println()
+			out.Println("[builder_reservations]")
+			out.Do(writeBuilderReservationTable(out, diagnosis.BuilderPlacement.Reservations))
 		}
-		if err := writeBuilderReservationTable(w, diagnosis.BuilderPlacement.Reservations); err != nil {
-			return err
+		if len(diagnosis.BuilderPlacement.Locks) > 0 {
+			out.Println()
+			out.Println("[builder_locks]")
+			out.Do(writeBuilderLockTable(out, diagnosis.BuilderPlacement.Locks))
 		}
-	}
-	if len(diagnosis.BuilderPlacement.Locks) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if len(diagnosis.BuilderPlacement.Nodes) > 0 {
+			out.Println()
+			out.Println("[builder_nodes]")
+			out.Do(writeBuilderNodeInspectionTable(out, diagnosis.BuilderPlacement.Nodes))
 		}
-		if _, err := fmt.Fprintln(w, "[builder_locks]"); err != nil {
-			return err
-		}
-		if err := writeBuilderLockTable(w, diagnosis.BuilderPlacement.Locks); err != nil {
-			return err
-		}
-	}
-	if len(diagnosis.BuilderPlacement.Nodes) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "[builder_nodes]"); err != nil {
-			return err
-		}
-		if err := writeBuilderNodeInspectionTable(w, diagnosis.BuilderPlacement.Nodes); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func (c *CLI) tryLoadOperationDiagnosis(client *Client, op model.Operation) (*model.OperationDiagnosis, error) {
@@ -730,47 +663,39 @@ func formatOperationDiagnosisBlockedBy(blockers []model.OperationDiagnosisBlocke
 }
 
 func writeOperationControllerLane(w io.Writer, lane model.OperationControllerLane) error {
-	pairs := []kvPair{
-		{Key: "lane", Value: strings.TrimSpace(lane.Lane)},
-	}
-	if lane.QueuePosition > 0 {
-		pairs = append(pairs, kvPair{Key: "queue_position", Value: formatInt(lane.QueuePosition)})
-	}
-	if lane.EstimatedSecondsRemaining != nil {
-		pairs = append(pairs, kvPair{Key: "estimated_remaining", Value: formatDurationSeconds(*lane.EstimatedSecondsRemaining)})
-	}
-	if lane.MedianCompletedSeconds != nil {
-		pairs = append(pairs, kvPair{Key: "median_completed", Value: formatDurationSeconds(*lane.MedianCompletedSeconds)})
-	}
-	if lane.SampleSize > 0 {
-		pairs = append(pairs, kvPair{Key: "sample_size", Value: formatInt(lane.SampleSize)})
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	if len(lane.Active) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeTabTable(w,
-		"OPERATION\tTYPE\tSTATUS\tAPP\tSERVICE\tELAPSED\tEST_REMAINING", func(tw *errWriter) {
-			for _, occupant := range lane.Active {
-				remaining := "-"
-				if occupant.EstimatedSecondsRemaining != nil {
-					remaining = formatDurationSeconds(*occupant.EstimatedSecondsRemaining)
+	return writeOut(w, func(out *errWriter) {
+		pairs := []string{"lane", strings.TrimSpace(lane.Lane)}
+		appendIf(&pairs, lane.QueuePosition > 0, "queue_position", formatInt(lane.QueuePosition))
+		if lane.EstimatedSecondsRemaining != nil {
+			pairs = append(pairs, "estimated_remaining", formatDurationSeconds(*lane.EstimatedSecondsRemaining))
+		}
+		if lane.MedianCompletedSeconds != nil {
+			pairs = append(pairs, "median_completed", formatDurationSeconds(*lane.MedianCompletedSeconds))
+		}
+		appendIf(&pairs, lane.SampleSize > 0, "sample_size", formatInt(lane.SampleSize))
+		out.KVs(pairs...)
+		if len(lane.Active) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeTabTable(out,
+			"OPERATION\tTYPE\tSTATUS\tAPP\tSERVICE\tELAPSED\tEST_REMAINING", func(tw *errWriter) {
+				for _, occupant := range lane.Active {
+					remaining := "-"
+					if occupant.EstimatedSecondsRemaining != nil {
+						remaining = formatDurationSeconds(*occupant.EstimatedSecondsRemaining)
+					}
+					tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+						strings.TrimSpace(occupant.OperationID),
+						strings.TrimSpace(occupant.Type),
+						strings.TrimSpace(occupant.Status),
+						firstNonEmpty(strings.TrimSpace(occupant.AppName), strings.TrimSpace(occupant.AppID), "-"),
+						firstNonEmpty(strings.TrimSpace(occupant.Service), "-"),
+						formatDurationSeconds(int(occupant.ElapsedSeconds)),
+						remaining)
 				}
-				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					strings.TrimSpace(occupant.OperationID),
-					strings.TrimSpace(occupant.Type),
-					strings.TrimSpace(occupant.Status),
-					firstNonEmpty(strings.TrimSpace(occupant.AppName), strings.TrimSpace(occupant.AppID), "-"),
-					firstNonEmpty(strings.TrimSpace(occupant.Service), "-"),
-					formatDurationSeconds(int(occupant.ElapsedSeconds)),
-					remaining)
-			}
-		})
+			}))
+	})
 }
 
 func formatOperationTimingSegments(segments []model.OperationControllerTimingSegment) string {
@@ -813,15 +738,9 @@ func formatDurationSeconds(seconds int) string {
 
 func formatBuilderResourceSnapshot(value model.BuilderResourceSnapshot) string {
 	parts := []string{}
-	if value.CPUMilli != 0 {
-		parts = append(parts, fmt.Sprintf("%dm CPU", value.CPUMilli))
-	}
-	if value.MemoryBytes != 0 {
-		parts = append(parts, fmt.Sprintf("%s RAM", formatBytes(value.MemoryBytes)))
-	}
-	if value.EphemeralBytes != 0 {
-		parts = append(parts, fmt.Sprintf("%s eph", formatBytes(value.EphemeralBytes)))
-	}
+	appendIf(&parts, value.CPUMilli != 0, fmt.Sprintf("%dm CPU", value.CPUMilli))
+	appendIf(&parts, value.MemoryBytes != 0, fmt.Sprintf("%s RAM", formatBytes(value.MemoryBytes)))
+	appendIf(&parts, value.EphemeralBytes != 0, fmt.Sprintf("%s eph", formatBytes(value.EphemeralBytes)))
 	return strings.Join(parts, ", ")
 }
 

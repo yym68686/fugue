@@ -78,41 +78,29 @@ func loadSQLStatement(statement, file string) (string, error) {
 }
 
 func renderAppDatabaseQueryResult(w io.Writer, result appDatabaseQueryResponse) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "database", Value: result.Database},
-		kvPair{Key: "host", Value: result.Host},
-		kvPair{Key: "user", Value: result.User},
-		kvPair{Key: "row_count", Value: fmt.Sprintf("%d", result.RowCount)},
-		kvPair{Key: "max_rows", Value: fmt.Sprintf("%d", result.MaxRows)},
-		kvPair{Key: "read_only", Value: fmt.Sprintf("%t", result.ReadOnly)},
-		kvPair{Key: "duration_ms", Value: fmt.Sprintf("%d", result.DurationMS)},
-	); err != nil {
-		return err
-	}
-	if result.Truncated {
-		if err := writeKeyValues(w, kvPair{Key: "truncated", Value: "true"}); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("database", result.Database, "host", result.Host, "user", result.User, "row_count", fmt.Sprintf("%d", result.RowCount), "max_rows", fmt.Sprintf("%d", result.MaxRows), "read_only", fmt.Sprintf("%t", result.ReadOnly), "duration_ms", fmt.Sprintf("%d", result.DurationMS))
+		if result.Truncated {
+			out.KVs("truncated", "true")
 		}
-	}
-	if len(result.Columns) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeTabTable(w, "", func(tw *errWriter) {
-		header := make([]string, 0, len(result.Columns))
-		for _, column := range result.Columns {
-			header = append(header, column.Name)
+		if len(result.Columns) == 0 {
+			return
 		}
-		tw.Println(strings.Join(header, "\t"))
-		for _, row := range result.Rows {
-			values := make([]string, 0, len(result.Columns))
+		out.Println()
+		out.Do(writeTabTable(out, "", func(tw *errWriter) {
+			header := make([]string, 0, len(result.Columns))
 			for _, column := range result.Columns {
-				values = append(values, formatInlineTableValue(formatDatabaseCell(row[column.Name])))
+				header = append(header, column.Name)
 			}
-			tw.Println(strings.Join(values, "\t"))
-		}
+			tw.Println(strings.Join(header, "\t"))
+			for _, row := range result.Rows {
+				values := make([]string, 0, len(result.Columns))
+				for _, column := range result.Columns {
+					values = append(values, formatInlineTableValue(formatDatabaseCell(row[column.Name])))
+				}
+				tw.Println(strings.Join(values, "\t"))
+			}
+		}))
 	})
 }
 

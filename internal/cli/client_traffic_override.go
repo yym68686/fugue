@@ -24,10 +24,6 @@ func (c *Client) GetTrafficOverride(hostname string) (model.TrafficOverride, err
 	return doOpenAPI[model.TrafficOverride](c, opAdminGetTrafficOverride, nil, hostname)
 }
 
-func (c *Client) PutTrafficOverride(hostname string, request trafficOverridePutRequest) (model.TrafficOverride, error) {
-	return doOpenAPI[model.TrafficOverride](c, opAdminPutTrafficOverride, request, hostname)
-}
-
 func (c *Client) RevokeTrafficOverride(hostname, reason string, expectedGeneration uint64) (model.TrafficOverride, error) {
 	body := map[string]any{"reason": strings.TrimSpace(reason), "expected_generation": expectedGeneration}
 	return doOpenAPI[model.TrafficOverride](c, opAdminRevokeTrafficOverride, body, hostname)
@@ -35,8 +31,4 @@ func (c *Client) RevokeTrafficOverride(hostname, reason string, expectedGenerati
 
 func (c *Client) GetTrafficOverrideSigningKey() (model.TrafficOverrideSigningKeyStatus, error) {
 	return doOpenAPI[model.TrafficOverrideSigningKeyStatus](c, opAdminGetTrafficOverrideSigningKey, nil)
-}
-
-func (c *Client) RotateTrafficOverrideSigningKey(expectedGeneration uint64) (model.TrafficOverrideSigningKeyStatus, error) {
-	return doOpenAPI[model.TrafficOverrideSigningKeyStatus](c, opAdminRotateTrafficOverrideSigningKey, map[string]any{"expected_generation": expectedGeneration})
 }

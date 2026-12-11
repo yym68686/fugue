@@ -711,15 +711,11 @@ func (c *CLI) runDeployGitHub(repoURL string, opts deployGitHubOptions, workingD
 		if c.wantsJSON() {
 			return c.writeJSON(response)
 		}
-		pairs := []kvPair{{Key: "request_in_progress", Value: "true"}}
+		pairs := []string{"request_in_progress", "true"}
 		if response.Idempotency != nil {
-			pairs = append(pairs,
-				kvPair{Key: "idempotency_key", Value: response.Idempotency.Key},
-				kvPair{Key: "idempotency_status", Value: response.Idempotency.Status},
-				kvPair{Key: "idempotency_replayed", Value: fmt.Sprintf("%t", response.Idempotency.Replayed)},
-			)
+			pairs = append(pairs, "idempotency_key", response.Idempotency.Key, "idempotency_status", response.Idempotency.Status, "idempotency_replayed", fmt.Sprintf("%t", response.Idempotency.Replayed))
 		}
-		return writeKeyValues(c.stdout, pairs...)
+		return writeKVs(c.stdout, pairs...)
 	}
 	return c.finishImportBundle(client, bundleFromGitHubResponse(response), opts.Wait)
 }
@@ -821,7 +817,7 @@ func (c *CLI) runDeployImage(imageRef string, opts deployImageOptions) error {
 		c.deployment.requestStarted = true
 		c.deployment.client = client
 	}
-	response, err := client.ImportImage(request)
+	response, err := doOpenAPI[importImageResponse](client, opImportImageApp, request)
 	if err != nil {
 		return err
 	}
@@ -870,13 +866,7 @@ func (c *CLI) runDeployImageExistingApp(imageRef, appRef string, opts deployImag
 		"build":     response.Build,
 		"result":    c.successfulDeploymentResult(importBundle{Operations: []model.Operation{*finalOp}}, opts.Wait),
 	}, func() error {
-		return writeKeyValues(c.stdout,
-			kvPair{Key: "app_id", Value: app.ID},
-			kvPair{Key: "operation_id", Value: finalOp.ID},
-			kvPair{Key: "source_type", Value: response.Build.SourceType},
-			kvPair{Key: "build_strategy", Value: response.Build.BuildStrategy},
-			kvPair{Key: "image_ref", Value: firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef)},
-		)
+		return writeKVs(c.stdout, "app_id", app.ID, "operation_id", finalOp.ID, "source_type", response.Build.SourceType, "build_strategy", response.Build.BuildStrategy, "image_ref", firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef))
 	})
 }
 
@@ -1146,26 +1136,22 @@ func (c *CLI) renderImportBundle(bundle importBundle, waited bool, diagnosis *ap
 		}
 		return c.writeJSON(payload)
 	}
-	pairs := make([]kvPair, 0, 4)
+	pairs := make([]string, 0, 8)
 	finalResult := c.successfulDeploymentResult(bundle, waited)
-	pairs = append(pairs, kvPair{Key: "outcome", Value: finalResult.Outcome})
+	pairs = append(pairs, "outcome", finalResult.Outcome)
 	if strings.TrimSpace(bundle.PrimaryApp.ID) != "" {
-		pairs = append(pairs, kvPair{Key: "app_id", Value: bundle.PrimaryApp.ID})
+		pairs = append(pairs, "app_id", bundle.PrimaryApp.ID)
 	}
 	if strings.TrimSpace(bundle.PrimaryOp.ID) != "" {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: bundle.PrimaryOp.ID})
+		pairs = append(pairs, "operation_id", bundle.PrimaryOp.ID)
 	}
 	if bundle.Idempotency != nil {
-		pairs = append(pairs,
-			kvPair{Key: "idempotency_key", Value: bundle.Idempotency.Key},
-			kvPair{Key: "idempotency_status", Value: bundle.Idempotency.Status},
-			kvPair{Key: "idempotency_replayed", Value: fmt.Sprintf("%t", bundle.Idempotency.Replayed)},
-		)
+		pairs = append(pairs, "idempotency_key", bundle.Idempotency.Key, "idempotency_status", bundle.Idempotency.Status, "idempotency_replayed", fmt.Sprintf("%t", bundle.Idempotency.Replayed))
 	}
 	if waited && bundle.PrimaryApp.Route != nil && strings.TrimSpace(bundle.PrimaryApp.Route.PublicURL) != "" {
-		pairs = append(pairs, kvPair{Key: "url", Value: bundle.PrimaryApp.Route.PublicURL})
+		pairs = append(pairs, "url", bundle.PrimaryApp.Route.PublicURL)
 	}
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	if bundle.Plan != nil {

@@ -49,11 +49,7 @@ func (c *CLI) newAppDriftCommand() *cobra.Command {
 	for _, mode := range []string{"show", "check"} {
 		mode := mode
 		var scope string
-		child := &cobra.Command{Use: mode + " <app>", Short: "Inspect runtime drift; check requires complete evidence and matching state", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		child := &cobra.Command{Use: mode + " <app>", Short: "Inspect runtime drift; check requires complete evidence and matching state", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -82,7 +78,7 @@ func (c *CLI) newAppDriftCommand() *cobra.Command {
 				return runtimeDriftError(result)
 			}
 			return nil
-		}}
+		})}
 		child.Flags().StringVar(&scope, "scope", "all", "Inspection scope: all includes route decision samples; runtime checks processes and endpoints")
 		cmd.AddCommand(child)
 	}

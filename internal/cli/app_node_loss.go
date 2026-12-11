@@ -29,23 +29,19 @@ func (c *CLI) newAppNodeLossCommand() *cobra.Command {
 				}
 			}
 		}
-		pairs := []kvPair{{Key: "app_id", Value: app.ID}, {Key: "node_loss_mode", Value: mode}, {Key: "toleration_seconds", Value: seconds}}
+		pairs := []string{"app_id", app.ID, "node_loss_mode", mode, "toleration_seconds", seconds}
 		if operation != nil {
-			pairs = append(pairs, kvPair{Key: "operation_id", Value: operation.ID})
+			pairs = append(pairs, "operation_id", operation.ID)
 		}
-		return writeKeyValues(c.stdout, pairs...)
+		return writeKVs(c.stdout, pairs...)
 	}
-	show := &cobra.Command{Use: "show <app>", Args: cobra.ExactArgs(1), Short: "Show the configured node loss policy", RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	show := &cobra.Command{Use: "show <app>", Args: cobra.ExactArgs(1), Short: "Show the configured node loss policy", RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		app, err := c.resolveNamedApp(client, args[0])
 		if err != nil {
 			return err
 		}
 		return render(app, nil)
-	}}
+	})}
 	var mode string
 	var seconds int64
 	wait := true

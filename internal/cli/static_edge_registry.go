@@ -28,17 +28,13 @@ func (c *CLI) newStaticEdgeRegistryCommand() *cobra.Command {
 
 func (c *CLI) newStaticEdgeRegistryListCommand() *cobra.Command {
 	var tenantID, projectID string
-	cmd := &cobra.Command{Use: "ls", Aliases: []string{"list"}, Short: "List visible static-edge registrations", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
-		response, err := client.ListStaticEdgeRegistrations(tenantID, projectID)
+	cmd := &cobra.Command{Use: "ls", Aliases: []string{"list"}, Short: "List visible static-edge registrations", Args: cobra.NoArgs, RunE: c.runWithClient(func(cmd *cobra.Command, _ []string, client *Client) error {
+		response, err := doOpenAPIQuery[model.StaticEdgeRegistrationListResponse](client, opListStaticEdgeRegistrations, queryValues("tenant_id", tenantID, "project_id", projectID), nil)
 		if err != nil {
 			return err
 		}
 		return c.renderJSONOr(response, func() error { return c.renderResourceResult(response) })
-	}}
+	})}
 	cmd.Flags().StringVar(&tenantID, "tenant-id", "", "Platform-admin tenant filter")
 	cmd.Flags().StringVar(&projectID, "project-id", "", "Project filter")
 	return cmd
@@ -72,7 +68,7 @@ func (c *CLI) newStaticEdgeRegistryRegisterCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		registration, err := client.CreateStaticEdgeRegistration(request)
+		registration, err := doOpenAPI[model.StaticEdgeRegistration](client, opCreateStaticEdgeRegistration, request)
 		if err != nil {
 			return err
 		}
@@ -91,17 +87,13 @@ func (c *CLI) newStaticEdgeRegistryRegisterCommand() *cobra.Command {
 }
 
 func (c *CLI) newStaticEdgeRegistryGetCommand() *cobra.Command {
-	return &cobra.Command{Use: "show <registration-id>", Aliases: []string{"get"}, Short: "Show one static-edge registration", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	return &cobra.Command{Use: "show <registration-id>", Aliases: []string{"get"}, Short: "Show one static-edge registration", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		registration, err := client.GetStaticEdgeRegistration(args[0])
 		if err != nil {
 			return err
 		}
 		return c.renderResourceResult(registration)
-	}}
+	})}
 }
 
 func (c *CLI) newStaticEdgeRegistryProofCommand() *cobra.Command {
@@ -127,7 +119,7 @@ func (c *CLI) newStaticEdgeRegistryProofCommand() *cobra.Command {
 			return errors.New("registration does not match independent manager identity and transport")
 		}
 		request.PossessionProofDigest = digest
-		registration, err := client.UpdateStaticEdgePossessionProof(args[0], request)
+		registration, err := doOpenAPI[model.StaticEdgeRegistration](client, opUpdateStaticEdgePossessionProof, request, args[0])
 		if err != nil {
 			return err
 		}
@@ -172,15 +164,11 @@ func observeStaticEdgeForRegistry(ctx context.Context, contextName string) (stat
 }
 
 func (c *CLI) newStaticEdgeRegistryRevokeCommand() *cobra.Command {
-	return &cobra.Command{Use: "revoke <registration-id>", Short: "Revoke a static-edge registration", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
-		registration, err := client.RevokeStaticEdgeRegistration(args[0])
+	return &cobra.Command{Use: "revoke <registration-id>", Short: "Revoke a static-edge registration", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+		registration, err := doOpenAPI[model.StaticEdgeRegistration](client, opRevokeStaticEdgeRegistration, nil, args[0])
 		if err != nil {
 			return err
 		}
 		return c.renderResourceResult(registration)
-	}}
+	})}
 }

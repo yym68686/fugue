@@ -59,9 +59,7 @@ func (e *backingServiceResizeClientError) Error() string {
 		return "managed Postgres resize request failed"
 	}
 	parts := []string{"managed Postgres resize request failed"}
-	if e.StatusCode > 0 {
-		parts = append(parts, fmt.Sprintf("status=%d", e.StatusCode))
-	}
+	appendIf(&parts, e.StatusCode > 0, fmt.Sprintf("status=%d", e.StatusCode))
 	return strings.Join(parts, " ")
 }
 
@@ -250,15 +248,11 @@ func (c *CLI) newServicePostgresResizeCommand() *cobra.Command {
 				}
 				return c.writeJSON(payload)
 			}
-			pairs := []kvPair{
-				{Key: "operation_id", Value: operation.ID},
-				{Key: "operation_status", Value: operation.Status},
-				{Key: "requested_runtime_resources", Value: formatResourceSpec(&target)},
-			}
+			pairs := []string{"operation_id", operation.ID, "operation_status", operation.Status, "requested_runtime_resources", formatResourceSpec(&target)}
 			if !operationMonitorDone(operation) {
-				pairs = append(pairs, kvPair{Key: "next_step", Value: "fugue operation watch " + operation.ID})
+				pairs = append(pairs, "next_step", "fugue operation watch "+operation.ID)
 			}
-			if err := writeKeyValues(c.stdout, pairs...); err != nil {
+			if err := writeKVs(c.stdout, pairs...); err != nil {
 				return err
 			}
 			if _, err := fmt.Fprintln(c.stdout); err != nil {

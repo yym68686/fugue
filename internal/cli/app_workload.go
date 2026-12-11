@@ -125,16 +125,12 @@ func (c *CLI) renderAppWorkloadState(app model.App, operation *model.Operation, 
 			"already_current":          alreadyCurrent,
 		})
 	}
-	pairs := []kvPair{
-		{Key: "app", Value: formatDisplayName(app.Name, app.ID, c.showIDs())},
-		{Key: "workload_class", Value: firstNonEmpty(strings.TrimSpace(app.Spec.WorkloadClass), "-")},
-		{Key: "effective_workload_class", Value: model.EffectiveWorkloadClass(app.Spec)},
-	}
+	pairs := []string{"app", formatDisplayName(app.Name, app.ID, c.showIDs()), "workload_class", firstNonEmpty(strings.TrimSpace(app.Spec.WorkloadClass), "-"), "effective_workload_class", model.EffectiveWorkloadClass(app.Spec)}
 	if operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: operation.ID})
+		pairs = append(pairs, "operation_id", operation.ID)
 	}
 	if alreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }

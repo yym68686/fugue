@@ -20,22 +20,6 @@ type updateStaticEdgePossessionProofRequest struct {
 	Ready                 bool   `json:"ready"`
 }
 
-func (c *Client) ListStaticEdgeRegistrations(tenantID, projectID string) (model.StaticEdgeRegistrationListResponse, error) {
-	return doOpenAPIQuery[model.StaticEdgeRegistrationListResponse](c, opListStaticEdgeRegistrations, queryValues("tenant_id", tenantID, "project_id", projectID), nil)
-}
-
-func (c *Client) CreateStaticEdgeRegistration(request createStaticEdgeRegistrationRequest) (model.StaticEdgeRegistration, error) {
-	return doOpenAPI[model.StaticEdgeRegistration](c, opCreateStaticEdgeRegistration, request)
-}
-
 func (c *Client) GetStaticEdgeRegistration(id string) (model.StaticEdgeRegistration, error) {
 	return doOpenAPI[model.StaticEdgeRegistration](c, opGetStaticEdgeRegistration, nil, id)
-}
-
-func (c *Client) UpdateStaticEdgePossessionProof(id string, request updateStaticEdgePossessionProofRequest) (model.StaticEdgeRegistration, error) {
-	return doOpenAPI[model.StaticEdgeRegistration](c, opUpdateStaticEdgePossessionProof, request, id)
-}
-
-func (c *Client) RevokeStaticEdgeRegistration(id string) (model.StaticEdgeRegistration, error) {
-	return doOpenAPI[model.StaticEdgeRegistration](c, opRevokeStaticEdgeRegistration, nil, id)
 }

@@ -188,39 +188,28 @@ func buildProjectServiceStatus(app model.App, report *appBuildArtifactReport, di
 }
 
 func renderProjectStatus(w io.Writer, status *projectStatusResponse) error {
-	if status == nil {
-		return nil
-	}
-	if len(status.Services) > 0 {
-		if _, err := fmt.Fprintln(w, "[service_status]"); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		if status == nil {
+			return
 		}
-		if err := writeProjectServiceStatusTable(w, status.Services); err != nil {
-			return err
-		}
-	}
-	if len(status.Deletes) > 0 {
 		if len(status.Services) > 0 {
-			if _, err := fmt.Fprintln(w); err != nil {
-				return err
+			out.Println("[service_status]")
+			out.Do(writeProjectServiceStatusTable(out, status.Services))
+		}
+		if len(status.Deletes) > 0 {
+			if len(status.Services) > 0 {
+				out.Println()
 			}
+			out.Println("[delete_operations]")
+			out.Do(writeProjectDeleteStatusTable(out, status.Deletes))
 		}
-		if _, err := fmt.Fprintln(w, "[delete_operations]"); err != nil {
-			return err
+		for _, warning := range status.Warnings {
+			if strings.TrimSpace(warning) == "" {
+				continue
+			}
+			out.Printf("warning=%s\n", warning)
 		}
-		if err := writeProjectDeleteStatusTable(w, status.Deletes); err != nil {
-			return err
-		}
-	}
-	for _, warning := range status.Warnings {
-		if strings.TrimSpace(warning) == "" {
-			continue
-		}
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func writeProjectServiceStatusTable(w io.Writer, services []projectServiceStatus) error {

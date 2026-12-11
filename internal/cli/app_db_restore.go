@@ -443,25 +443,11 @@ func (c *CLI) renderAppDatabaseRestorePlan(plan appDatabaseRestorePlan) error {
 	if c.wantsJSON() {
 		return c.writeJSON(plan)
 	}
-	pairs := []kvPair{
-		{Key: "app_id", Value: plan.AppID},
-		{Key: "app_name", Value: plan.AppName},
-		{Key: "restore_mode", Value: plan.RestoreMode},
-		{Key: "source_node", Value: plan.SourceNode},
-		{Key: "source_pgdata", Value: plan.SourcePGData},
-		{Key: "expected_system_id", Value: plan.ExpectedSystemID},
-		{Key: "service_name", Value: plan.ServiceName},
-		{Key: "database", Value: plan.Database},
-		{Key: "runtime_id", Value: plan.RuntimeID},
-	}
+	pairs := []string{"app_id", plan.AppID, "app_name", plan.AppName, "restore_mode", plan.RestoreMode, "source_node", plan.SourceNode, "source_pgdata", plan.SourcePGData, "expected_system_id", plan.ExpectedSystemID, "service_name", plan.ServiceName, "database", plan.Database, "runtime_id", plan.RuntimeID}
 	if plan.CurrentProbe != nil {
-		pairs = append(pairs,
-			kvPair{Key: "current_database_reachable", Value: fmt.Sprintf("%t", plan.CurrentProbe.Reachable)},
-			kvPair{Key: "current_database", Value: plan.CurrentProbe.Database},
-			kvPair{Key: "current_user_table_count", Value: fmt.Sprintf("%d", plan.CurrentProbe.UserTableCount)},
-		)
+		pairs = append(pairs, "current_database_reachable", fmt.Sprintf("%t", plan.CurrentProbe.Reachable), "current_database", plan.CurrentProbe.Database, "current_user_table_count", fmt.Sprintf("%d", plan.CurrentProbe.UserTableCount))
 	}
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	return renderAppDatabaseRestoreSections(c.stdout, plan.Checks, plan.PostRestoreChecks, plan.Actions, plan.Warnings)
@@ -471,11 +457,7 @@ func (c *CLI) renderAppDatabaseRestoreVerifyResult(result appDatabaseRestoreVeri
 	if c.wantsJSON() {
 		return c.writeJSON(result)
 	}
-	if err := writeKeyValues(c.stdout,
-		kvPair{Key: "app_id", Value: result.AppID},
-		kvPair{Key: "app_name", Value: result.AppName},
-		kvPair{Key: "checks_passed", Value: fmt.Sprintf("%t", appDatabaseRestoreChecksPass(result.Checks))},
-	); err != nil {
+	if err := writeKVs(c.stdout, "app_id", result.AppID, "app_name", result.AppName, "checks_passed", fmt.Sprintf("%t", appDatabaseRestoreChecksPass(result.Checks))); err != nil {
 		return err
 	}
 	for _, check := range result.Checks {

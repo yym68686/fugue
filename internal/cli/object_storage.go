@@ -114,11 +114,7 @@ func (c *CLI) newObjectStorageCommand() *cobra.Command {
 		return c.writeJSON(out)
 	}}
 	status.Flags().StringVar(&statusProvider, "provider", "cloudflare-r2", "cloudflare-r2 or backblaze-b2")
-	cmd.AddCommand(configure, status, &cobra.Command{Use: "ls", Aliases: []string{"list"}, Short: "List object stores in the selected account/project", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	cmd.AddCommand(configure, status, &cobra.Command{Use: "ls", Aliases: []string{"list"}, Short: "List object stores in the selected account/project", Args: cobra.NoArgs, RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		tenant, project, err := c.resolveFilterSelections(client)
 		if err != nil {
 			return err
@@ -128,14 +124,10 @@ func (c *CLI) newObjectStorageCommand() *cobra.Command {
 			return err
 		}
 		return c.writeJSON(map[string]any{"stores": items})
-	}})
+	})})
 	var quota int64
 	var createProvider string
-	create := &cobra.Command{Use: "create <name>", Short: "Explicitly create a private bucket for the selected project", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	create := &cobra.Command{Use: "create <name>", Short: "Explicitly create a private bucket for the selected project", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		tenant, project, err := c.resolveFilterSelections(client)
 		if err != nil {
 			return err
@@ -156,15 +148,11 @@ func (c *CLI) newObjectStorageCommand() *cobra.Command {
 			return err
 		}
 		return c.writeJSON(out)
-	}}
+	})}
 	create.Flags().Int64Var(&quota, "quota-bytes", 0, "Soft storage budget in bytes; 0 disables the budget")
 	create.Flags().StringVar(&createProvider, "provider", "", "cloudflare-r2 (default for new stores) or backblaze-b2")
 	cmd.AddCommand(create)
-	plan := &cobra.Command{Use: "deletion-plan <store>", Short: "Show a read-only, cached deletion plan (no provider calls)", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	plan := &cobra.Command{Use: "deletion-plan <store>", Short: "Show a read-only, cached deletion plan (no provider calls)", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		v, err := c.findObjectStore(client, args[0])
 		if err != nil {
 			return err
@@ -174,7 +162,7 @@ func (c *CLI) newObjectStorageCommand() *cobra.Command {
 			return err
 		}
 		return c.writeJSON(out)
-	}}
+	})}
 	cmd.AddCommand(plan)
 	var confirmBucket, planSHA256 string
 	var execute, ackExternal, wait bool
@@ -250,11 +238,7 @@ func (c *CLI) newObjectStorageCommand() *cobra.Command {
 	cmd.AddCommand(deleteCmd)
 	for _, action := range []string{"show", "enable", "disable", "usage"} {
 		action := action
-		cmd.AddCommand(&cobra.Command{Use: action + " <store>", Short: map[string]string{"show": "Show connection metadata without secrets", "enable": "Enable issuing new credentials", "disable": "Revoke all credentials and retain objects", "usage": "Measure bucket size and object count"}[action], Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		cmd.AddCommand(&cobra.Command{Use: action + " <store>", Short: map[string]string{"show": "Show connection metadata without secrets", "enable": "Enable issuing new credentials", "disable": "Revoke all credentials and retain objects", "usage": "Measure bucket size and object count"}[action], Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			v, err := c.findObjectStore(client, args[0])
 			if err != nil {
 				return err
@@ -275,7 +259,7 @@ func (c *CLI) newObjectStorageCommand() *cobra.Command {
 				return err
 			}
 			return c.writeJSON(out)
-		}})
+		})})
 	}
 	var appRef, credentialName, permission, envFile string
 	var bind bool
@@ -321,11 +305,7 @@ func (c *CLI) newObjectStorageCommand() *cobra.Command {
 	credential.Flags().StringVar(&permission, "permission", "read-only", "read-only or read-write")
 	credential.Flags().StringVar(&envFile, "env-file", "", "Create a private env file (never overwrite an existing file)")
 	credential.Flags().BoolVar(&bind, "bind", false, "Merge credentials into the selected application's environment")
-	cmd.AddCommand(credential, &cobra.Command{Use: "credentials <store>", Short: "List issued credentials without secrets", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	cmd.AddCommand(credential, &cobra.Command{Use: "credentials <store>", Short: "List issued credentials without secrets", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		v, err := c.findObjectStore(client, args[0])
 		if err != nil {
 			return err
@@ -335,11 +315,7 @@ func (c *CLI) newObjectStorageCommand() *cobra.Command {
 			return err
 		}
 		return c.writeJSON(out)
-	}}, &cobra.Command{Use: "revoke <store> <credential-id>", Short: "Revoke one application credential at the storage provider", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	})}, &cobra.Command{Use: "revoke <store> <credential-id>", Short: "Revoke one application credential at the storage provider", Args: cobra.ExactArgs(2), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		v, err := c.findObjectStore(client, args[0])
 		if err != nil {
 			return err
@@ -349,7 +325,7 @@ func (c *CLI) newObjectStorageCommand() *cobra.Command {
 			return err
 		}
 		return c.writeJSON(out)
-	}})
+	})})
 	return cmd
 }
 

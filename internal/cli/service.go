@@ -175,7 +175,7 @@ func (c *CLI) createPostgresService(name string, opts postgresServiceCreateOptio
 			SynchronousReplicas: opts.SynchronousReplicas,
 		},
 	}
-	service, err := client.CreateBackingService(createBackingServiceRequest{TenantID: tenantID, ProjectID: projectID, Name: name, Description: opts.Description, Spec: spec})
+	service, err := doOpenAPIQueryField[model.BackingService](client, opCreateBackingService, nil, createBackingServiceRequest{TenantID: tenantID, ProjectID: projectID, Name: name, Description: opts.Description, Spec: spec}, "backing_service")
 	if err != nil {
 		return err
 	}
@@ -375,13 +375,7 @@ func (c *CLI) newServiceLocalizeCommand() *cobra.Command {
 				}
 			}
 			if response.Operation != nil {
-				if err := writeKeyValues(c.stdout,
-					kvPair{Key: "operation_id", Value: response.Operation.ID},
-					kvPair{Key: "target_runtime_id", Value: strings.TrimSpace(response.Operation.TargetRuntimeID)},
-					kvPair{Key: "target_node_name", Value: strings.TrimSpace(opts.NodeName)},
-					kvPair{Key: "storage_size", Value: strings.TrimSpace(opts.StorageSize)},
-					kvPair{Key: "storage_class", Value: strings.TrimSpace(opts.StorageClassName)},
-				); err != nil {
+				if err := writeKVs(c.stdout, "operation_id", response.Operation.ID, "target_runtime_id", strings.TrimSpace(response.Operation.TargetRuntimeID), "target_node_name", strings.TrimSpace(opts.NodeName), "storage_size", strings.TrimSpace(opts.StorageSize), "storage_class", strings.TrimSpace(opts.StorageClassName)); err != nil {
 					return err
 				}
 				if _, err := fmt.Fprintln(c.stdout); err != nil {
@@ -412,7 +406,7 @@ func (c *CLI) newServiceRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			service, err = client.DeleteBackingService(service.ID)
+			service, err = doOpenAPIQueryField[model.BackingService](client, opDeleteBackingService, nil, nil, "backing_service", service.ID)
 			if err != nil {
 				return err
 			}

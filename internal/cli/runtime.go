@@ -149,7 +149,7 @@ func (c *CLI) runRuntimeAccessShow(runtimeRef string) error {
 	if err != nil {
 		return err
 	}
-	response, err := client.GetRuntimeSharing(runtimeObj.ID)
+	response, err := doOpenAPI[runtimeSharingResponse](client, opGetRuntimeSharing, nil, runtimeObj.ID)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (c *CLI) newRuntimeAccessSetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			runtimeObj, err = client.SetRuntimeAccessMode(runtimeObj.ID, args[1])
+			runtimeObj, err = doOpenAPI[model.Runtime](client, opSetRuntimeAccessMode, map[string]string{"access_mode": strings.TrimSpace(args[1])}, runtimeObj.ID)
 			if err != nil {
 				return err
 			}
@@ -208,7 +208,7 @@ func (c *CLI) newRuntimeAccessGrantCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			grant, err := client.GrantRuntimeAccess(runtimeObj.ID, tenant.ID)
+			grant, err := doOpenAPI[model.RuntimeAccessGrant](client, opGrantRuntimeAccess, map[string]string{"tenant_id": strings.TrimSpace(tenant.ID)}, runtimeObj.ID)
 			if err != nil {
 				return err
 			}
@@ -217,11 +217,7 @@ func (c *CLI) newRuntimeAccessGrantCommand() *cobra.Command {
 			}
 			runtimeLabel := formatDisplayName(runtimeObj.Name, runtimeObj.ID, c.showIDs())
 			tenantLabel := formatDisplayName(firstNonEmptyTrimmed(tenant.Name, tenant.Slug, tenant.ID), tenant.ID, c.showIDs())
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "runtime", Value: runtimeLabel},
-				kvPair{Key: "tenant", Value: tenantLabel},
-				kvPair{Key: "created_at", Value: formatTime(grant.CreatedAt)},
-			)
+			return writeKVs(c.stdout, "runtime", runtimeLabel, "tenant", tenantLabel, "created_at", formatTime(grant.CreatedAt))
 		}),
 	}
 }
@@ -241,7 +237,7 @@ func (c *CLI) newRuntimeAccessRevokeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			removed, err := client.RevokeRuntimeAccess(runtimeObj.ID, tenant.ID)
+			removed, err := doOpenAPI[bool](client, opRevokeRuntimeAccess, nil, runtimeObj.ID, tenant.ID)
 			if err != nil {
 				return err
 			}
@@ -250,11 +246,7 @@ func (c *CLI) newRuntimeAccessRevokeCommand() *cobra.Command {
 			}
 			runtimeLabel := formatDisplayName(runtimeObj.Name, runtimeObj.ID, c.showIDs())
 			tenantLabel := formatDisplayName(firstNonEmptyTrimmed(tenant.Name, tenant.Slug, tenant.ID), tenant.ID, c.showIDs())
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "runtime", Value: runtimeLabel},
-				kvPair{Key: "tenant", Value: tenantLabel},
-				kvPair{Key: "removed", Value: fmt.Sprintf("%t", removed)},
-			)
+			return writeKVs(c.stdout, "runtime", runtimeLabel, "tenant", tenantLabel, "removed", fmt.Sprintf("%t", removed))
 		}),
 	}
 }
@@ -290,7 +282,7 @@ func (c *CLI) newRuntimePoolSetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.SetRuntimePoolMode(runtimeObj.ID, args[1])
+			response, err := doOpenAPI[runtimePoolModeResponse](client, opSetRuntimePoolMode, map[string]string{"pool_mode": strings.TrimSpace(args[1])}, runtimeObj.ID)
 			if err != nil {
 				return err
 			}
@@ -356,14 +348,14 @@ func (c *CLI) newRuntimeOfferSetCommand() *cobra.Command {
 			if !opts.Free && !opts.FreeCPU && !opts.FreeMemory && !opts.FreeStorage && monthlyPrice <= 0 {
 				return fmt.Errorf("one of --monthly-usd, --free, --free-cpu, --free-memory, or --free-storage is required")
 			}
-			runtimeObj, err = client.SetRuntimePublicOffer(runtimeObj.ID, setRuntimePublicOfferRequest{
+			runtimeObj, err = doOpenAPI[model.Runtime](client, opSetRuntimePublicOffer, setRuntimePublicOfferRequest{
 				ReferenceBundle:                 model.BillingResourceSpec{CPUMilliCores: opts.CPU, MemoryMebibytes: opts.Memory, StorageGibibytes: opts.Storage},
 				ReferenceMonthlyPriceMicroCents: monthlyPrice,
 				Free:                            opts.Free,
 				FreeCPU:                         opts.FreeCPU,
 				FreeMemory:                      opts.FreeMemory,
 				FreeStorage:                     opts.FreeStorage,
-			})
+			}, runtimeObj.ID)
 			if err != nil {
 				return err
 			}
@@ -434,17 +426,7 @@ func (c *CLI) newRuntimeAttachCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"enrollment_token": response.EnrollmentToken, "secret": response.Secret, "install_script": scriptURL})
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "token_id", Value: response.EnrollmentToken.ID},
-				kvPair{Key: "label", Value: response.EnrollmentToken.Label},
-				kvPair{Key: "prefix", Value: response.EnrollmentToken.Prefix},
-				kvPair{Key: "expires_at", Value: formatTime(response.EnrollmentToken.ExpiresAt)},
-				kvPair{Key: "secret", Value: response.Secret},
-				kvPair{Key: "install_script", Value: scriptURL},
-				kvPair{Key: "export_token", Value: "export FUGUE_ENROLL_TOKEN=<paste-secret-above>"},
-				kvPair{Key: "join_command", Value: "curl -fsSL " + scriptURL + " | sudo bash"},
-				kvPair{Key: "next_step", Value: "curl -fsSL " + scriptURL + " | sudo FUGUE_ENROLL_TOKEN=<paste-secret-above> bash"},
-			); err != nil {
+			if err := writeKVs(c.stdout, "token_id", response.EnrollmentToken.ID, "label", response.EnrollmentToken.Label, "prefix", response.EnrollmentToken.Prefix, "expires_at", formatTime(response.EnrollmentToken.ExpiresAt), "secret", response.Secret, "install_script", scriptURL, "export_token", "export FUGUE_ENROLL_TOKEN=<paste-secret-above>", "join_command", "curl -fsSL "+scriptURL+" | sudo bash", "next_step", "curl -fsSL "+scriptURL+" | sudo FUGUE_ENROLL_TOKEN=<paste-secret-above> bash"); err != nil {
 				return err
 			}
 			return nil
@@ -488,11 +470,7 @@ func (c *CLI) newRuntimeDoctorCommand() *cobra.Command {
 			if err := c.renderRuntimeDetail(client, runtimeObj); err != nil {
 				return err
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "last_seen_at", Value: formatOptionalTimePtr(runtimeObj.LastSeenAt)},
-				kvPair{Key: "cluster_nodes", Value: fmt.Sprintf("%d", len(matchingNodes))},
-				kvPair{Key: "warnings", Value: strings.Join(warnings, "; ")},
-			); err != nil {
+			if err := writeKVs(c.stdout, "last_seen_at", formatOptionalTimePtr(runtimeObj.LastSeenAt), "cluster_nodes", fmt.Sprintf("%d", len(matchingNodes)), "warnings", strings.Join(warnings, "; ")); err != nil {
 				return err
 			}
 			if len(matchingNodes) == 0 {
@@ -540,7 +518,7 @@ func (c *CLI) newRuntimeDeleteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.DeleteRuntime(runtimeObj.ID)
+			response, err := doOpenAPI[runtimeDeleteResponse](client, opDeleteRuntime, nil, runtimeObj.ID)
 			if err != nil {
 				return err
 			}
@@ -550,33 +528,21 @@ func (c *CLI) newRuntimeDeleteCommand() *cobra.Command {
 			if err := c.renderRuntimeDetail(client, response.Runtime); err != nil {
 				return err
 			}
-			return writeKeyValues(c.stdout, kvPair{Key: "deleted", Value: fmt.Sprintf("%t", response.Deleted)})
+			return writeKVs(c.stdout, "deleted", fmt.Sprintf("%t", response.Deleted))
 		}),
 	}
 }
 
 func (c *CLI) renderRuntimeOffer(client *Client, runtimeObj model.Runtime) error {
 	tenantName := firstNonEmptyTrimmed(c.loadTenantNames(client)[runtimeObj.TenantID], runtimeObj.TenantID)
-	pairs := []kvPair{
-		{Key: "runtime", Value: formatDisplayName(runtimeObj.Name, runtimeObj.ID, c.showIDs())},
-		{Key: "tenant", Value: formatDisplayName(tenantName, runtimeObj.TenantID, c.showIDs())},
-	}
+	pairs := []string{"runtime", formatDisplayName(runtimeObj.Name, runtimeObj.ID, c.showIDs()), "tenant", formatDisplayName(tenantName, runtimeObj.TenantID, c.showIDs())}
 	if runtimeObj.PublicOffer == nil {
-		pairs = append(pairs, kvPair{Key: "published", Value: "false"})
-		return writeKeyValues(c.stdout, pairs...)
+		pairs = append(pairs, "published", "false")
+		return writeKVs(c.stdout, pairs...)
 	}
 	offer := runtimeObj.PublicOffer
-	pairs = append(pairs,
-		kvPair{Key: "published", Value: "true"},
-		kvPair{Key: "reference_bundle", Value: formatBillingResourceSpec(offer.ReferenceBundle)},
-		kvPair{Key: "reference_monthly_price", Value: formatCurrencyMicroCents(offer.ReferenceMonthlyPriceMicroCents, offer.PriceBook.Currency)},
-		kvPair{Key: "free", Value: fmt.Sprintf("%t", offer.Free)},
-		kvPair{Key: "free_cpu", Value: fmt.Sprintf("%t", offer.FreeCPU)},
-		kvPair{Key: "free_memory", Value: fmt.Sprintf("%t", offer.FreeMemory)},
-		kvPair{Key: "free_storage", Value: fmt.Sprintf("%t", offer.FreeStorage)},
-		kvPair{Key: "updated_at", Value: formatTime(offer.UpdatedAt)},
-	)
-	return writeKeyValues(c.stdout, pairs...)
+	pairs = append(pairs, "published", "true", "reference_bundle", formatBillingResourceSpec(offer.ReferenceBundle), "reference_monthly_price", formatCurrencyMicroCents(offer.ReferenceMonthlyPriceMicroCents, offer.PriceBook.Currency), "free", fmt.Sprintf("%t", offer.Free), "free_cpu", fmt.Sprintf("%t", offer.FreeCPU), "free_memory", fmt.Sprintf("%t", offer.FreeMemory), "free_storage", fmt.Sprintf("%t", offer.FreeStorage), "updated_at", formatTime(offer.UpdatedAt))
+	return writeKVs(c.stdout, pairs...)
 }
 
 func parseRuntimeOfferMonthlyUSD(raw string) (int64, error) {

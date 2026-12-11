@@ -106,7 +106,7 @@ func (c *CLI) loadArtifactStateOnce(client *Client, id, channel string, requireC
 			}
 		}
 	}
-	assessments, err := client.ListPlatformConsumerConvergence(filter)
+	assessments, err := doOpenAPIQueryField[[]model.PlatformConsumerConvergenceStatus](client, opListPlatformConsumerConvergence, expectedConsumerSetFilterQuery(filter), nil, "convergence")
 	if err != nil {
 		result.MissingEvidence = append(result.MissingEvidence, "authoritative_consumer_convergence")
 	} else {
@@ -262,11 +262,7 @@ func (c *CLI) newAdminStateCommand() *cobra.Command {
 }
 func (c *CLI) newAdminArtifactPlanCommand() *cobra.Command {
 	var channel string
-	cmd := &cobra.Command{Use: "plan <artifact-id-or-generation>", Short: "Validate and compare an artifact with its current scope without publishing", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	cmd := &cobra.Command{Use: "plan <artifact-id-or-generation>", Short: "Validate and compare an artifact with its current scope without publishing", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		view, err := c.loadArtifactState(client, args[0], channel)
 		if err != nil {
 			return err
@@ -286,7 +282,7 @@ func (c *CLI) newAdminArtifactPlanCommand() *cobra.Command {
 			return withExitCode(fmt.Errorf("artifact validation failed"), ExitCodeUserInput)
 		}
 		return nil
-	}}
+	})}
 	cmd.Flags().StringVar(&channel, "channel", "full", "Channel to compare; this command never publishes")
 	return cmd
 }

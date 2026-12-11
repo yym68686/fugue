@@ -67,7 +67,7 @@ func (c *CLI) runAdminRobustnessCheck(subject string) error {
 	if err != nil {
 		return err
 	}
-	status, err := client.CheckRobustnessSubject(subject)
+	status, err := doOpenAPI[model.RobustnessStatus](client, opCheckRobustnessSubject, nil, subject)
 	if err != nil {
 		return err
 	}
@@ -152,36 +152,19 @@ func (c *CLI) newAdminRobustnessRepairCommand() *cobra.Command {
 }
 
 func writeRobustnessStatus(w io.Writer, status model.RobustnessStatus) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "pass", Value: fmt.Sprintf("%t", status.Pass)},
-		kvPair{Key: "block_rollout", Value: fmt.Sprintf("%t", status.BlockRollout)},
-		kvPair{Key: "subject", Value: firstNonEmpty(status.Subject, "-")},
-		kvPair{Key: "checks", Value: fmt.Sprintf("%d", len(status.Checks))},
-		kvPair{Key: "incidents", Value: fmt.Sprintf("%d", len(status.Incidents))},
-		kvPair{Key: "generated_at", Value: formatTime(status.GeneratedAt)},
-	); err != nil {
-		return err
-	}
-	if len(status.Incidents) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "pass", fmt.Sprintf("%t", status.Pass), "block_rollout", fmt.Sprintf("%t", status.BlockRollout), "subject", firstNonEmpty(status.Subject, "-"), "checks", fmt.Sprintf("%d", len(status.Checks)), "incidents", fmt.Sprintf("%d", len(status.Incidents)), "generated_at", formatTime(status.GeneratedAt)))
+		if len(status.Incidents) > 0 {
+			out.Println()
+			out.Do(writeRobustnessIncidentTable(out, status.Incidents))
 		}
-		if err := writeRobustnessIncidentTable(w, status.Incidents); err != nil {
-			return err
+		if consumers := robustnessInterestingPlatformConsumers(status.PlatformConsumers); len(consumers) > 0 {
+			out.Println()
+			out.Do(writeRobustnessPlatformConsumers(out, consumers))
 		}
-	}
-	if consumers := robustnessInterestingPlatformConsumers(status.PlatformConsumers); len(consumers) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if err := writeRobustnessPlatformConsumers(w, consumers); err != nil {
-			return err
-		}
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeRobustnessCheckTable(w, status.Checks)
+		out.Println()
+		out.Do(writeRobustnessCheckTable(out, status.Checks))
+	})
 }
 
 func writeRobustnessCheckTable(w io.Writer, checks []model.RobustnessCheck) error {
@@ -215,18 +198,7 @@ func writeRobustnessIncidentTable(w io.Writer, incidents []model.RobustnessIncid
 }
 
 func writeRobustnessIncident(w io.Writer, incident model.RobustnessIncident) error {
-	return writeKeyValues(w,
-		kvPair{Key: "id", Value: incident.ID},
-		kvPair{Key: "severity", Value: incident.Severity},
-		kvPair{Key: "status", Value: incident.Status},
-		kvPair{Key: "subject", Value: incident.Subject},
-		kvPair{Key: "check", Value: incident.CheckName},
-		kvPair{Key: "title", Value: incident.Title},
-		kvPair{Key: "expected", Value: firstNonEmpty(incident.Expected, "-")},
-		kvPair{Key: "observed", Value: firstNonEmpty(incident.Observed, "-")},
-		kvPair{Key: "message", Value: firstNonEmpty(incident.Message, "-")},
-		kvPair{Key: "repair_hint", Value: firstNonEmpty(incident.RepairHint, "-")},
-	)
+	return writeKVs(w, "id", incident.ID, "severity", incident.Severity, "status", incident.Status, "subject", incident.Subject, "check", incident.CheckName, "title", incident.Title, "expected", firstNonEmpty(incident.Expected, "-"), "observed", firstNonEmpty(incident.Observed, "-"), "message", firstNonEmpty(incident.Message, "-"), "repair_hint", firstNonEmpty(incident.RepairHint, "-"))
 }
 
 func robustnessInterestingPlatformConsumers(consumers []model.PlatformConsumerInstance) []model.PlatformConsumerInstance {
@@ -261,32 +233,23 @@ func writeRobustnessPlatformConsumers(w io.Writer, consumers []model.PlatformCon
 }
 
 func writeRobustnessRepairPlan(w io.Writer, plan model.RobustnessRepairPlan) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "incident_id", Value: plan.IncidentID},
-		kvPair{Key: "status", Value: plan.Status},
-		kvPair{Key: "safe", Value: fmt.Sprintf("%t", plan.Safe)},
-		kvPair{Key: "dry_run", Value: fmt.Sprintf("%t", plan.DryRun)},
-		kvPair{Key: "message", Value: firstNonEmpty(plan.Message, "-")},
-		kvPair{Key: "generated_at", Value: formatTime(plan.GeneratedAt)},
-	); err != nil {
-		return err
-	}
-	if len(plan.Actions) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeTabTable(w,
-		"KIND\tSUBJECT\tAUTOMATIC\tRISK\tDESCRIPTION\tCOMMAND", func(tw *errWriter) {
-			for _, action := range plan.Actions {
-				tw.Printf("%s\t%s\t%t\t%s\t%s\t%s\n",
-					action.Kind,
-					firstNonEmpty(action.Subject, "-"),
-					action.Automatic,
-					firstNonEmpty(action.Risk, "-"),
-					strings.TrimSpace(action.Description),
-					firstNonEmpty(action.Command, "-"))
-			}
-		})
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("incident_id", plan.IncidentID, "status", plan.Status, "safe", fmt.Sprintf("%t", plan.Safe), "dry_run", fmt.Sprintf("%t", plan.DryRun), "message", firstNonEmpty(plan.Message, "-"), "generated_at", formatTime(plan.GeneratedAt))
+		if len(plan.Actions) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeTabTable(out,
+			"KIND\tSUBJECT\tAUTOMATIC\tRISK\tDESCRIPTION\tCOMMAND", func(tw *errWriter) {
+				for _, action := range plan.Actions {
+					tw.Printf("%s\t%s\t%t\t%s\t%s\t%s\n",
+						action.Kind,
+						firstNonEmpty(action.Subject, "-"),
+						action.Automatic,
+						firstNonEmpty(action.Risk, "-"),
+						strings.TrimSpace(action.Description),
+						firstNonEmpty(action.Command, "-"))
+				}
+			}))
+	})
 }

@@ -77,18 +77,12 @@ func (c *CLI) loadAppNames(client *Client) map[string]string {
 
 func renderProjectWithContext(w io.Writer, project model.Project, tenantNames, runtimeNames map[string]string, showIDs bool) error {
 	tenantName := firstNonEmptyTrimmed(tenantNames[project.TenantID], project.TenantID)
-	pairs := []kvPair{
-		kvPair{Key: "project", Value: formatDisplayName(project.Name, project.ID, showIDs)},
-		kvPair{Key: "tenant", Value: formatDisplayName(tenantName, project.TenantID, showIDs)},
-		kvPair{Key: "slug", Value: project.Slug},
-		kvPair{Key: "description", Value: project.Description},
-		kvPair{Key: "updated_at", Value: formatTime(project.UpdatedAt)},
-	}
+	pairs := []string{"project", formatDisplayName(project.Name, project.ID, showIDs), "tenant", formatDisplayName(tenantName, project.TenantID, showIDs), "slug", project.Slug, "description", project.Description, "updated_at", formatTime(project.UpdatedAt)}
 	if runtimeID := strings.TrimSpace(project.DefaultRuntimeID); runtimeID != "" {
 		runtimeName := firstNonEmptyTrimmed(runtimeNames[runtimeID], runtimeID)
-		pairs = append(pairs, kvPair{Key: "default_runtime", Value: formatDisplayName(runtimeName, runtimeID, showIDs)})
+		pairs = append(pairs, "default_runtime", formatDisplayName(runtimeName, runtimeID, showIDs))
 	}
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }
 
 func renderRuntimeWithContext(w io.Writer, runtimeObj model.Runtime, tenantNames map[string]string, showIDs bool) error {
@@ -97,20 +91,7 @@ func renderRuntimeWithContext(w io.Writer, runtimeObj model.Runtime, tenantNames
 	if runtimeObj.PublicOffer != nil {
 		publicOffer = "published"
 	}
-	return writeKeyValues(w,
-		kvPair{Key: "runtime", Value: formatDisplayName(runtimeObj.Name, runtimeObj.ID, showIDs)},
-		kvPair{Key: "tenant", Value: formatDisplayName(tenantName, runtimeObj.TenantID, showIDs)},
-		kvPair{Key: "type", Value: runtimeObj.Type},
-		kvPair{Key: "access_mode", Value: runtimeObj.AccessMode},
-		kvPair{Key: "pool_mode", Value: runtimeObj.PoolMode},
-		kvPair{Key: "status", Value: runtimeObj.Status},
-		kvPair{Key: "connection_mode", Value: runtimeObj.ConnectionMode},
-		kvPair{Key: "public_offer", Value: publicOffer},
-		kvPair{Key: "endpoint", Value: runtimeObj.Endpoint},
-		kvPair{Key: "cluster_node", Value: runtimeObj.ClusterNodeName},
-		kvPair{Key: "last_seen_at", Value: formatOptionalTimePtr(runtimeObj.LastSeenAt)},
-		kvPair{Key: "updated_at", Value: formatTime(runtimeObj.UpdatedAt)},
-	)
+	return writeKVs(w, "runtime", formatDisplayName(runtimeObj.Name, runtimeObj.ID, showIDs), "tenant", formatDisplayName(tenantName, runtimeObj.TenantID, showIDs), "type", runtimeObj.Type, "access_mode", runtimeObj.AccessMode, "pool_mode", runtimeObj.PoolMode, "status", runtimeObj.Status, "connection_mode", runtimeObj.ConnectionMode, "public_offer", publicOffer, "endpoint", runtimeObj.Endpoint, "cluster_node", runtimeObj.ClusterNodeName, "last_seen_at", formatOptionalTimePtr(runtimeObj.LastSeenAt), "updated_at", formatTime(runtimeObj.UpdatedAt))
 }
 
 func renderBackingServiceWithContext(w io.Writer, service model.BackingService, projectNames, appNames, runtimeNames map[string]string, showIDs bool) error {
@@ -121,42 +102,12 @@ func renderBackingServiceWithContext(w io.Writer, service model.BackingService, 
 		runtimeID = strings.TrimSpace(service.Spec.Postgres.RuntimeID)
 	}
 	runtimeName := firstNonEmptyTrimmed(runtimeNames[runtimeID], runtimeID)
-	pairs := []kvPair{
-		{Key: "service", Value: formatDisplayName(service.Name, service.ID, showIDs)},
-		{Key: "project", Value: formatDisplayName(projectName, service.ProjectID, showIDs)},
-		{Key: "owner_app", Value: formatDisplayName(ownerAppName, service.OwnerAppID, showIDs)},
-		{Key: "type", Value: service.Type},
-		{Key: "provisioner", Value: service.Provisioner},
-		{Key: "status", Value: service.Status},
-		{Key: "description", Value: service.Description},
-		{Key: "runtime", Value: formatDisplayName(runtimeName, runtimeID, showIDs)},
-		{Key: "current_resource_usage", Value: formatResourceUsageSummary(service.CurrentResourceUsage)},
-		{Key: "updated_at", Value: formatTime(service.UpdatedAt)},
-	}
+	pairs := []string{"service", formatDisplayName(service.Name, service.ID, showIDs), "project", formatDisplayName(projectName, service.ProjectID, showIDs), "owner_app", formatDisplayName(ownerAppName, service.OwnerAppID, showIDs), "type", service.Type, "provisioner", service.Provisioner, "status", service.Status, "description", service.Description, "runtime", formatDisplayName(runtimeName, runtimeID, showIDs), "current_resource_usage", formatResourceUsageSummary(service.CurrentResourceUsage), "updated_at", formatTime(service.UpdatedAt)}
 	if service.Spec.Postgres != nil {
 		resourceView, _ := backingServicePostgresResourcesForOutput(service)
-		pairs = append(pairs,
-			kvPair{Key: "database", Value: service.Spec.Postgres.Database},
-			kvPair{Key: "user", Value: service.Spec.Postgres.User},
-			kvPair{Key: "service_name", Value: service.Spec.Postgres.ServiceName},
-			kvPair{Key: "storage_size", Value: service.Spec.Postgres.StorageSize},
-			kvPair{Key: "desired_suspended", Value: strconv.FormatBool(service.Spec.Postgres.Suspended)},
-			kvPair{Key: "bootstrap_resources_status", Value: resourceView.Bootstrap.Status},
-			kvPair{Key: "bootstrap_resources", Value: formatPostgresResourceEnvelopeForOutput(resourceView.Bootstrap)},
-			kvPair{Key: "bootstrap_resources_missing", Value: strings.Join(resourceView.Bootstrap.MissingFields, ",")},
-			kvPair{Key: "bootstrap_resources_issues", Value: strings.Join(resourceView.Bootstrap.Issues, ",")},
-			kvPair{Key: "runtime_resources_status", Value: resourceView.Runtime.Status},
-			kvPair{Key: "runtime_resources", Value: formatPostgresResourceEnvelopeForOutput(resourceView.Runtime)},
-			kvPair{Key: "runtime_resources_missing", Value: strings.Join(resourceView.Runtime.MissingFields, ",")},
-			kvPair{Key: "runtime_resources_issues", Value: strings.Join(resourceView.Runtime.Issues, ",")},
-			kvPair{Key: "live_resources_status", Value: resourceView.Live.Status},
-		)
-		if service.Spec.Postgres.Instances > 0 {
-			pairs = append(pairs, kvPair{Key: "instances", Value: formatInt(service.Spec.Postgres.Instances)})
-		}
-		if service.Spec.Postgres.SynchronousReplicas > 0 {
-			pairs = append(pairs, kvPair{Key: "sync_replicas", Value: formatInt(service.Spec.Postgres.SynchronousReplicas)})
-		}
+		pairs = append(pairs, "database", service.Spec.Postgres.Database, "user", service.Spec.Postgres.User, "service_name", service.Spec.Postgres.ServiceName, "storage_size", service.Spec.Postgres.StorageSize, "desired_suspended", strconv.FormatBool(service.Spec.Postgres.Suspended), "bootstrap_resources_status", resourceView.Bootstrap.Status, "bootstrap_resources", formatPostgresResourceEnvelopeForOutput(resourceView.Bootstrap), "bootstrap_resources_missing", strings.Join(resourceView.Bootstrap.MissingFields, ","), "bootstrap_resources_issues", strings.Join(resourceView.Bootstrap.Issues, ","), "runtime_resources_status", resourceView.Runtime.Status, "runtime_resources", formatPostgresResourceEnvelopeForOutput(resourceView.Runtime), "runtime_resources_missing", strings.Join(resourceView.Runtime.MissingFields, ","), "runtime_resources_issues", strings.Join(resourceView.Runtime.Issues, ","), "live_resources_status", resourceView.Live.Status)
+		appendIf(&pairs, service.Spec.Postgres.Instances > 0, "instances", formatInt(service.Spec.Postgres.Instances))
+		appendIf(&pairs, service.Spec.Postgres.SynchronousReplicas > 0, "sync_replicas", formatInt(service.Spec.Postgres.SynchronousReplicas))
 		runtimePhase := "unknown"
 		runtimeInstances := "unknown"
 		runtimeMessage := ""
@@ -165,13 +116,9 @@ func renderBackingServiceWithContext(w io.Writer, service model.BackingService, 
 			runtimeInstances = strconv.Itoa(service.RuntimeStatus.ReadyInstances) + "/" + strconv.Itoa(service.RuntimeStatus.DesiredInstances)
 			runtimeMessage = service.RuntimeStatus.Message
 		}
-		pairs = append(pairs,
-			kvPair{Key: "runtime_status_phase", Value: runtimePhase},
-			kvPair{Key: "runtime_status_instances", Value: runtimeInstances},
-			kvPair{Key: "runtime_status_message", Value: runtimeMessage},
-		)
+		pairs = append(pairs, "runtime_status_phase", runtimePhase, "runtime_status_instances", runtimeInstances, "runtime_status_message", runtimeMessage)
 	}
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }
 
 func formatInt(value int) string {

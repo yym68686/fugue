@@ -32,11 +32,7 @@ func (c *CLI) newAdminNodeUpdaterRolloutStatusCommand() *cobra.Command {
 		Use:   "status",
 		Short: "Show node-updater rollout status",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			updaters, err := client.ListNodeUpdaters()
 			if err != nil {
 				return err
@@ -48,7 +44,7 @@ func (c *CLI) newAdminNodeUpdaterRolloutStatusCommand() *cobra.Command {
 			return c.renderJSONOr(map[string]any{"target_generation": model.NodeUpdaterCurrentVersion, "gate": gate, "node_updaters": updaters}, func() error {
 				return writeNodeUpdaterRolloutStatus(c.stdout, gate, updaters)
 			})
-		},
+		}),
 	}
 }
 
@@ -58,17 +54,13 @@ func (c *CLI) newAdminNodeUpdaterRolloutPauseCommand() *cobra.Command {
 		Use:   "pause",
 		Short: "Pause node-updater generation rollout",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.PromoteGatePolicy("node_updater.generation_rollout", model.GatePolicyPromoteRequest{Mode: model.GatePolicyModeDisabled, Reason: firstNonEmpty(opts.Reason, "pause node-updater rollout")})
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(response, func() error { return writeGatePolicy(c.stdout, response.Policy) })
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Pause reason")
 	return cmd
@@ -83,11 +75,7 @@ func (c *CLI) newAdminNodeUpdaterRolloutResumeCommand() *cobra.Command {
 		Use:   "resume",
 		Short: "Resume node-updater generation rollout in canary mode",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			canary := opts.Canary
 			if len(canary) == 0 {
 				canary = []string{"single-node"}
@@ -97,7 +85,7 @@ func (c *CLI) newAdminNodeUpdaterRolloutResumeCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(response, func() error { return writeGatePolicy(c.stdout, response.Policy) })
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Resume reason")
 	cmd.Flags().StringArrayVar(&opts.Canary, "canary-scope", nil, "Canary failure-domain scope (repeatable)")
@@ -105,23 +93,7 @@ func (c *CLI) newAdminNodeUpdaterRolloutResumeCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminNodeUpdaterListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List registered host node updaters",
-		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			updaters, err := client.ListNodeUpdaters()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"node_updaters": updaters}, func() error { return writeNodeUpdaterTable(c.stdout, updaters) })
-		},
-	}
+	return newClientZeroArgCmd(c, "ls", "List registered host node updaters", []string{"list"}, cobra.NoArgs, (*Client).ListNodeUpdaters, "node_updaters", writeNodeUpdaterTable)
 }
 
 func (c *CLI) newAdminNodeUpdaterTaskCommand() *cobra.Command {
@@ -141,11 +113,7 @@ func (c *CLI) newAdminNodeUpdaterRepairHistoryCommand() *cobra.Command {
 		Use:   "repair-history",
 		Short: "Show node-local autonomy and repair task history",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tasks, err := client.ListNodeUpdateTasks(opts.NodeUpdaterID, opts.Status)
 			if err != nil {
 				return err
@@ -157,7 +125,7 @@ func (c *CLI) newAdminNodeUpdaterRepairHistoryCommand() *cobra.Command {
 				}
 			}
 			return c.renderJSONOr(map[string]any{"tasks": filtered}, func() error { return writeNodeUpdateTaskTable(c.stdout, filtered) })
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.NodeUpdaterID, "node-updater", "", "Filter by node updater ID")
 	cmd.Flags().StringVar(&opts.Status, "status", "", "Filter by task status")
@@ -171,33 +139,25 @@ func (c *CLI) newAdminNodeUpdaterHealthCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List latest node deep health reports",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			results, err := client.ListNodeDeepHealthResults()
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"results": results}, func() error { return writeNodeDeepHealthTable(c.stdout, results) })
-		},
+		}),
 	}
 	show := &cobra.Command{
 		Use:   "show <node-updater-id>",
 		Short: "Show one node deep health report",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			result, err := client.GetNodeDeepHealthResult(args[0])
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+			result, err := doOpenAPI[model.NodeDeepHealthResult](client, opGetNodeDeepHealth, nil, args[0])
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"result": result}, func() error { return writeNodeDeepHealth(c.stdout, result) })
-		},
+		}),
 	}
 	cmd.AddCommand(list, show)
 	return cmd
@@ -215,17 +175,13 @@ func (c *CLI) newAdminNodeUpdaterTaskListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List host maintenance tasks",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tasks, err := client.ListNodeUpdateTasksWithOptions(opts.NodeUpdaterID, opts.Status, "", opts.Limit, opts.Details)
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"tasks": tasks}, func() error { return writeNodeUpdateTaskTable(c.stdout, tasks) })
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.NodeUpdaterID, "node-updater", "", "Filter by node updater ID")
 	cmd.Flags().StringVar(&opts.NodeUpdaterID, "node-updater-id", "", "Filter by node updater ID")
@@ -238,11 +194,7 @@ func (c *CLI) newAdminNodeUpdaterTaskListCommand() *cobra.Command {
 
 func (c *CLI) newAdminNodeUpdaterTaskShowCommand() *cobra.Command {
 	return &cobra.Command{Use: "show <task-id>", Short: "Read one exact maintenance task without downloading task history", Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tasks, err := client.ListNodeUpdateTasksWithOptions("", "", args[0], 1, true)
 			if err != nil {
 				return err
@@ -251,7 +203,7 @@ func (c *CLI) newAdminNodeUpdaterTaskShowCommand() *cobra.Command {
 				return fmt.Errorf("task %s not found or exact task lookup unsupported by server", args[0])
 			}
 			return c.renderJSONOr(map[string]any{"task": tasks[0]}, func() error { return writeNodeUpdateTask(c.stdout, tasks[0]) })
-		}}
+		})}
 }
 
 func (c *CLI) newAdminNodeUpdaterTaskCreateCommand() *cobra.Command {
@@ -420,35 +372,24 @@ func writeNodeUpdaterTable(w io.Writer, updaters []model.NodeUpdater) error {
 }
 
 func writeNodeUpdaterRolloutStatus(w io.Writer, gate model.GatePolicy, updaters []model.NodeUpdater) error {
-	current := 0
-	outdated := 0
-	missing := 0
-	for _, updater := range updaters {
-		switch strings.TrimSpace(updater.UpdaterVersion) {
-		case model.NodeUpdaterCurrentVersion:
-			current++
-		case "":
-			missing++
-		default:
-			outdated++
+	return writeOut(w, func(out *errWriter) {
+		current := 0
+		outdated := 0
+		missing := 0
+		for _, updater := range updaters {
+			switch strings.TrimSpace(updater.UpdaterVersion) {
+			case model.NodeUpdaterCurrentVersion:
+				current++
+			case "":
+				missing++
+			default:
+				outdated++
+			}
 		}
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "target_generation", Value: model.NodeUpdaterCurrentVersion},
-		kvPair{Key: "gate_mode", Value: firstNonEmpty(gate.Mode, "-")},
-		kvPair{Key: "canary_scopes", Value: stringsJoin(gate.CanaryFailureDomains)},
-		kvPair{Key: "total_nodes", Value: fmt.Sprintf("%d", len(updaters))},
-		kvPair{Key: "current", Value: fmt.Sprintf("%d", current)},
-		kvPair{Key: "outdated", Value: fmt.Sprintf("%d", outdated)},
-		kvPair{Key: "missing_version", Value: fmt.Sprintf("%d", missing)},
-		kvPair{Key: "kill_switch", Value: firstNonEmpty(gate.KillSwitchEnv, "-")},
-	); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeNodeUpdaterTable(w, updaters)
+		out.Do(writeKVs(out, "target_generation", model.NodeUpdaterCurrentVersion, "gate_mode", firstNonEmpty(gate.Mode, "-"), "canary_scopes", stringsJoin(gate.CanaryFailureDomains), "total_nodes", fmt.Sprintf("%d", len(updaters)), "current", fmt.Sprintf("%d", current), "outdated", fmt.Sprintf("%d", outdated), "missing_version", fmt.Sprintf("%d", missing), "kill_switch", firstNonEmpty(gate.KillSwitchEnv, "-")))
+		out.Println()
+		out.Do(writeNodeUpdaterTable(out, updaters))
+	})
 }
 
 func writeNodeDeepHealthTable(w io.Writer, results []model.NodeDeepHealthResult) error {
@@ -479,53 +420,35 @@ func writeNodeDeepHealthTable(w io.Writer, results []model.NodeDeepHealthResult)
 }
 
 func writeNodeDeepHealth(w io.Writer, result model.NodeDeepHealthResult) error {
-	expires := "-"
-	if result.QuarantineExpiresAt != nil {
-		expires = formatTime(*result.QuarantineExpiresAt)
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "node_updater", Value: firstNonEmpty(strings.TrimSpace(result.NodeUpdaterID), "-")},
-		kvPair{Key: "cluster_node", Value: firstNonEmpty(strings.TrimSpace(result.ClusterNodeName), "-")},
-		kvPair{Key: "runtime", Value: firstNonEmpty(strings.TrimSpace(result.RuntimeID), "-")},
-		kvPair{Key: "machine", Value: firstNonEmpty(strings.TrimSpace(result.MachineID), "-")},
-		kvPair{Key: "observed_only", Value: fmt.Sprintf("%t", result.ObservedOnly)},
-		kvPair{Key: "overall_status", Value: firstNonEmpty(strings.TrimSpace(result.OverallStatus), "-")},
-		kvPair{Key: "quarantine_state", Value: firstNonEmpty(strings.TrimSpace(result.QuarantineState), "-")},
-		kvPair{Key: "quarantine_reason", Value: firstNonEmpty(strings.TrimSpace(result.QuarantineReason), "-")},
-		kvPair{Key: "quarantine_expires", Value: expires},
-		kvPair{Key: "reported_at", Value: formatTime(result.ReportedAt)},
-		kvPair{Key: "updated_at", Value: formatTime(result.UpdatedAt)},
-	); err != nil {
-		return err
-	}
-	if len(result.RecoveryConditions) > 0 {
-		if _, err := fmt.Fprintln(w, "\nRecovery conditions:"); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		expires := "-"
+		if result.QuarantineExpiresAt != nil {
+			expires = formatTime(*result.QuarantineExpiresAt)
 		}
-		for _, condition := range result.RecoveryConditions {
-			if _, err := fmt.Fprintf(w, "- %s\n", strings.TrimSpace(condition)); err != nil {
-				return err
+		out.KVs("node_updater", firstNonEmpty(strings.TrimSpace(result.NodeUpdaterID), "-"), "cluster_node", firstNonEmpty(strings.TrimSpace(result.ClusterNodeName), "-"), "runtime", firstNonEmpty(strings.TrimSpace(result.RuntimeID), "-"), "machine", firstNonEmpty(strings.TrimSpace(result.MachineID), "-"), "observed_only", fmt.Sprintf("%t", result.ObservedOnly), "overall_status", firstNonEmpty(strings.TrimSpace(result.OverallStatus), "-"), "quarantine_state", firstNonEmpty(strings.TrimSpace(result.QuarantineState), "-"), "quarantine_reason", firstNonEmpty(strings.TrimSpace(result.QuarantineReason), "-"), "quarantine_expires", expires, "reported_at", formatTime(result.ReportedAt), "updated_at", formatTime(result.UpdatedAt))
+		if len(result.RecoveryConditions) > 0 {
+			out.Println("\nRecovery conditions:")
+			for _, condition := range result.RecoveryConditions {
+				out.Printf("- %s\n", strings.TrimSpace(condition))
 			}
 		}
-	}
-	if len(result.Checks) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w, "\nChecks:"); err != nil {
-		return err
-	}
-	return writeTabTable(w,
-		"STATUS\tHARD\tCATEGORY\tCHECK\tOBSERVED\tMESSAGE", func(tw *errWriter) {
-			for _, check := range result.Checks {
-				tw.Printf("%s\t%t\t%s\t%s\t%s\t%s\n",
-					firstNonEmpty(strings.TrimSpace(check.Status), "-"),
-					check.HardFail,
-					firstNonEmpty(strings.TrimSpace(check.Category), "-"),
-					firstNonEmpty(strings.TrimSpace(check.Name), "-"),
-					firstNonEmpty(strings.TrimSpace(check.Observed), "-"),
-					firstNonEmpty(strings.TrimSpace(check.Message), "-"))
-			}
-		})
+		if len(result.Checks) == 0 {
+			return
+		}
+		out.Println("\nChecks:")
+		out.Do(writeTabTable(out,
+			"STATUS\tHARD\tCATEGORY\tCHECK\tOBSERVED\tMESSAGE", func(tw *errWriter) {
+				for _, check := range result.Checks {
+					tw.Printf("%s\t%t\t%s\t%s\t%s\t%s\n",
+						firstNonEmpty(strings.TrimSpace(check.Status), "-"),
+						check.HardFail,
+						firstNonEmpty(strings.TrimSpace(check.Category), "-"),
+						firstNonEmpty(strings.TrimSpace(check.Name), "-"),
+						firstNonEmpty(strings.TrimSpace(check.Observed), "-"),
+						firstNonEmpty(strings.TrimSpace(check.Message), "-"))
+				}
+			}))
+	})
 }
 
 func writeNodeUpdateTaskTable(w io.Writer, tasks []model.NodeUpdateTask) error {
@@ -550,27 +473,14 @@ func writeNodeUpdateTaskTable(w io.Writer, tasks []model.NodeUpdateTask) error {
 }
 
 func writeNodeUpdateTask(w io.Writer, task model.NodeUpdateTask) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "task", Value: strings.TrimSpace(task.ID)},
-		kvPair{Key: "type", Value: strings.TrimSpace(task.Type)},
-		kvPair{Key: "status", Value: strings.TrimSpace(task.Status)},
-		kvPair{Key: "node_updater", Value: firstNonEmpty(strings.TrimSpace(task.NodeUpdaterID), "-")},
-		kvPair{Key: "cluster_node", Value: firstNonEmpty(strings.TrimSpace(task.ClusterNodeName), "-")},
-		kvPair{Key: "runtime", Value: firstNonEmpty(strings.TrimSpace(task.RuntimeID), "-")},
-		kvPair{Key: "created_at", Value: formatTime(task.CreatedAt)},
-		kvPair{Key: "updated_at", Value: formatTime(task.UpdatedAt)},
-		kvPair{Key: "result", Value: firstNonEmpty(strings.TrimSpace(task.ResultMessage), "-")},
-		kvPair{Key: "error", Value: firstNonEmpty(strings.TrimSpace(task.ErrorMessage), "-")},
-	); err != nil {
-		return err
-	}
-	if len(task.Payload) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w, "\n[payload]"); err != nil {
-		return err
-	}
-	return writeStringMap(w, task.Payload)
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("task", strings.TrimSpace(task.ID), "type", strings.TrimSpace(task.Type), "status", strings.TrimSpace(task.Status), "node_updater", firstNonEmpty(strings.TrimSpace(task.NodeUpdaterID), "-"), "cluster_node", firstNonEmpty(strings.TrimSpace(task.ClusterNodeName), "-"), "runtime", firstNonEmpty(strings.TrimSpace(task.RuntimeID), "-"), "created_at", formatTime(task.CreatedAt), "updated_at", formatTime(task.UpdatedAt), "result", firstNonEmpty(strings.TrimSpace(task.ResultMessage), "-"), "error", firstNonEmpty(strings.TrimSpace(task.ErrorMessage), "-"))
+		if len(task.Payload) == 0 {
+			return
+		}
+		out.Println("\n[payload]")
+		out.Do(writeStringMap(out, task.Payload))
+	})
 }
 
 func nodeUpdateTaskIsRepairHistory(task model.NodeUpdateTask) bool {

@@ -92,18 +92,10 @@ func (c *Client) ListDNSNodes(edgeGroupID string) (dnsNodeListResponse, error) {
 	return doOpenAPIEnvelopeQuery[dnsNodeListResponse](c, opListDNSNodes, queryValues("edge_group_id", edgeGroupID), nil)
 }
 
-func (c *Client) GetDNSNode(dnsNodeID string) (dnsNodeResponse, error) {
-	return doOpenAPIEnvelope[dnsNodeResponse](c, opGetDNSNode, nil, dnsNodeID)
-}
-
 func (c *Client) ListDNSACMEChallenges(zone string, includeExpired bool) (dnsACMEChallengeListResponse, error) {
 	q := queryValues("zone", zone)
 	setBoolTrueQuery(q, "include_expired", includeExpired)
 	return doOpenAPIEnvelopeQuery[dnsACMEChallengeListResponse](c, opListDNSACMEChallenges, q, nil)
-}
-
-func (c *Client) UpsertDNSACMEChallenge(req upsertDNSACMEChallengeClientRequest) (dnsACMEChallengeResponse, error) {
-	return doOpenAPIEnvelope[dnsACMEChallengeResponse](c, opUpsertDNSACMEChallenge, req)
 }
 
 func (c *Client) DeleteDNSACMEChallenge(challengeID string) (deleteDNSACMEChallengeResponse, error) {
@@ -120,16 +112,8 @@ func (c *Client) ListHostedDNSZones() ([]model.HostedZone, error) {
 	return doOpenAPI[[]model.HostedZone](c, opListHostedDNSZones, nil)
 }
 
-func (c *Client) CreateHostedDNSZone(req createHostedDNSZoneClientRequest) (model.HostedZone, error) {
-	return doOpenAPI[model.HostedZone](c, opCreateHostedDNSZone, req)
-}
-
 func (c *Client) GetHostedDNSZone(zone string) (model.HostedZone, error) {
 	return doOpenAPI[model.HostedZone](c, opGetHostedDNSZone, nil, zone)
-}
-
-func (c *Client) DeleteHostedDNSZone(zone string) (deleteHostedDNSZoneResponse, error) {
-	return doOpenAPI[deleteHostedDNSZoneResponse](c, opDeleteHostedDNSZone, nil, zone)
 }
 
 func (c *Client) HostedDNSZonePreflight(zone string, minHealthyNodes int) (hostedDNSZonePreflightResponse, error) {
@@ -142,14 +126,6 @@ func (c *Client) ListHostedDNSRecords(zone string) ([]model.DNSRecord, error) {
 	return doOpenAPI[[]model.DNSRecord](c, opListHostedDNSRecords, nil, zone)
 }
 
-func (c *Client) CreateHostedDNSRecord(zone string, req createHostedDNSRecordClientRequest) (model.DNSRecord, error) {
-	return doOpenAPI[model.DNSRecord](c, opCreateHostedDNSRecord, req, zone)
-}
-
 func (c *Client) PatchHostedDNSRecord(zone, recordID string, req patchHostedDNSRecordClientRequest) (model.DNSRecord, error) {
 	return doOpenAPI[model.DNSRecord](c, opPatchHostedDNSRecord, req, zone, recordID)
-}
-
-func (c *Client) DeleteHostedDNSRecord(zone, recordID string) (deleteHostedDNSRecordResponse, error) {
-	return doOpenAPI[deleteHostedDNSRecordResponse](c, opDeleteHostedDNSRecord, nil, zone, recordID)
 }

@@ -83,7 +83,7 @@ func (c *CLI) newAppReleaseExplainCommand() *cobra.Command {
 				}
 				attemptID = attempts[0].ID
 			}
-			attempt, err := client.GetAppReleaseAttempt(app.ID, attemptID)
+			attempt, err := doOpenAPI[model.ReleaseAttempt](client, opGetAppReleaseAttempt, nil, app.ID, attemptID)
 			if err != nil {
 				return err
 			}
@@ -147,7 +147,7 @@ func (c *CLI) newAppReleaseDebugBundleCommand() *cobra.Command {
 				}
 				attemptID = attempts[0].ID
 			}
-			bundle, err := client.GetAppReleaseAttemptDebugBundle(app.ID, attemptID)
+			bundle, err := doOpenAPI[model.ReleaseDebugBundle](client, opGetAppReleaseAttemptDebugBundle, nil, app.ID, attemptID)
 			if err != nil {
 				return err
 			}
@@ -205,14 +205,14 @@ func (c *CLI) newAppReleaseCanaryStartCommand() *cobra.Command {
 			if strings.TrimSpace(opts.UpstreamURL) == "" {
 				status = model.AppReleaseStatusCreating
 			}
-			created, err := client.CreateAppRelease(app.ID, appReleaseCreateCLIRequest{
+			created, err := doOpenAPI[appReleaseCLIResponse](client, opCreateAppRelease, appReleaseCreateCLIRequest{
 				Role:             model.AppReleaseRoleCandidate,
 				SourceRef:        opts.SourceRef,
 				ResolvedImageRef: opts.ResolvedImageRef,
 				UpstreamURL:      opts.UpstreamURL,
 				RuntimeID:        opts.RuntimeID,
 				Status:           status,
-			})
+			}, app.ID)
 			if err != nil {
 				return err
 			}
@@ -229,13 +229,7 @@ func (c *CLI) newAppReleaseCanaryStartCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"release": created.Release, "traffic": traffic.Traffic}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: app.ID},
-					kvPair{Key: "candidate_release_id", Value: created.Release.ID},
-					kvPair{Key: "candidate_status", Value: created.Release.Status},
-					kvPair{Key: "stable_weight", Value: fmt.Sprintf("%d", traffic.Traffic.StableWeight)},
-					kvPair{Key: "candidate_weight", Value: fmt.Sprintf("%d", traffic.Traffic.CandidateWeight)},
-				)
+				return writeKVs(c.stdout, "app_id", app.ID, "candidate_release_id", created.Release.ID, "candidate_status", created.Release.Status, "stable_weight", fmt.Sprintf("%d", traffic.Traffic.StableWeight), "candidate_weight", fmt.Sprintf("%d", traffic.Traffic.CandidateWeight))
 			})
 		}),
 	}
@@ -424,10 +418,7 @@ func (c *CLI) newAppReleaseTrackingCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			if response.Tracking == nil {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: app.ID},
-					kvPair{Key: "enabled", Value: "false"},
-				)
+				return writeKVs(c.stdout, "app_id", app.ID, "enabled", "false")
 			}
 			return writeAppImageTrackingSummary(c.stdout, *response.Tracking)
 		}),
@@ -471,7 +462,7 @@ func (c *CLI) newAppReleaseTrackingSetCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			if response.Tracking == nil {
-				return writeKeyValues(c.stdout, kvPair{Key: "app_id", Value: app.ID}, kvPair{Key: "enabled", Value: "false"})
+				return writeKVs(c.stdout, "app_id", app.ID, "enabled", "false")
 			}
 			return writeAppImageTrackingSummary(c.stdout, *response.Tracking)
 		},
@@ -502,7 +493,7 @@ func (c *CLI) newAppReleaseTrackingDisableCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			if response.Tracking == nil {
-				return writeKeyValues(c.stdout, kvPair{Key: "app_id", Value: app.ID}, kvPair{Key: "enabled", Value: "false"})
+				return writeKVs(c.stdout, "app_id", app.ID, "enabled", "false")
 			}
 			return writeAppImageTrackingSummary(c.stdout, *response.Tracking)
 		}),
@@ -525,36 +516,24 @@ func (c *CLI) newAppReleaseTrackingSyncCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(response)
 			}
-			pairs := []kvPair{
-				{Key: "app_id", Value: app.ID},
-				{Key: "digest", Value: response.Digest},
-				{Key: "changed", Value: fmt.Sprintf("%t", response.Changed)},
-				{Key: "already_current", Value: fmt.Sprintf("%t", response.AlreadyCurrent)},
-			}
+			pairs := []string{"app_id", app.ID, "digest", response.Digest, "changed", fmt.Sprintf("%t", response.Changed), "already_current", fmt.Sprintf("%t", response.AlreadyCurrent)}
 			if response.RolloutPending {
-				pairs = append(pairs, kvPair{Key: "rollout_pending", Value: "true"})
+				pairs = append(pairs, "rollout_pending", "true")
 			}
-			if strings.TrimSpace(response.AppPhase) != "" {
-				pairs = append(pairs, kvPair{Key: "app_phase", Value: strings.TrimSpace(response.AppPhase)})
-			}
+			appendIf(&pairs, strings.TrimSpace(response.AppPhase) != "", "app_phase", strings.TrimSpace(response.AppPhase))
 			if response.ReleaseAttempt != nil {
-				pairs = append(pairs,
-					kvPair{Key: "release_attempt_id", Value: response.ReleaseAttempt.ID},
-					kvPair{Key: "release_attempt_status", Value: response.ReleaseAttempt.Status},
-				)
+				pairs = append(pairs, "release_attempt_id", response.ReleaseAttempt.ID, "release_attempt_status", response.ReleaseAttempt.Status)
 			}
 			if response.Operation != nil {
-				pairs = append(pairs, kvPair{Key: "operation_id", Value: response.Operation.ID})
+				pairs = append(pairs, "operation_id", response.Operation.ID)
 				if strings.EqualFold(response.Operation.Type, model.OperationTypeImport) {
-					pairs = append(pairs, kvPair{Key: "phase", Value: "image_import"})
+					pairs = append(pairs, "phase", "image_import")
 				} else if strings.EqualFold(response.Operation.Type, model.OperationTypeDeploy) {
-					pairs = append(pairs, kvPair{Key: "phase", Value: "deploy_rollout"})
+					pairs = append(pairs, "phase", "deploy_rollout")
 				}
 			}
-			if strings.TrimSpace(response.Message) != "" {
-				pairs = append(pairs, kvPair{Key: "message", Value: response.Message})
-			}
-			return writeKeyValues(c.stdout, pairs...)
+			appendIf(&pairs, strings.TrimSpace(response.Message) != "", "message", response.Message)
+			return writeKVs(c.stdout, pairs...)
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for queued operation completion")
@@ -587,7 +566,7 @@ func (c *CLI) newAppReleaseTrackingDiagnoseCommand() *cobra.Command {
 		Short: "Explain the current image tracking state for an app",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.GetAppImageTrackingDiagnosis(app.ID)
+			response, err := doOpenAPI[appImageTrackingDiagnosisResponse](client, opGetAppImageTrackingDiagnosis, nil, app.ID)
 			if err != nil {
 				return err
 			}
@@ -732,14 +711,7 @@ func (c *CLI) newAppReleaseListCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(inventory)
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: inventory.AppID},
-				kvPair{Key: "registry_configured", Value: fmt.Sprintf("%t", inventory.RegistryConfigured)},
-				kvPair{Key: "measurement_status", Value: inventory.MeasurementStatus},
-				kvPair{Key: "measurement_reasons", Value: strings.Join(inventory.MeasurementReasons, ",")},
-				kvPair{Key: "version_count", Value: fmt.Sprintf("%d", inventory.Summary.VersionCount)},
-				kvPair{Key: "reclaimable", Value: formatBytes(inventory.Summary.ReclaimableSizeBytes)},
-			); err != nil {
+			if err := writeKVs(c.stdout, "app_id", inventory.AppID, "registry_configured", fmt.Sprintf("%t", inventory.RegistryConfigured), "measurement_status", inventory.MeasurementStatus, "measurement_reasons", strings.Join(inventory.MeasurementReasons, ","), "version_count", fmt.Sprintf("%d", inventory.Summary.VersionCount), "reclaimable", formatBytes(inventory.Summary.ReclaimableSizeBytes)); err != nil {
 				return err
 			}
 			if len(inventory.Versions) == 0 {
@@ -814,13 +786,7 @@ func (c *CLI) newAppReleaseRebuildCommand() *cobra.Command {
 				"build":     response.Build,
 				"result":    c.successfulDeploymentResult(importBundle{Operations: []model.Operation{response.Operation}}, opts.Wait),
 			}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: app.ID},
-					kvPair{Key: "operation_id", Value: response.Operation.ID},
-					kvPair{Key: "source_type", Value: response.Build.SourceType},
-					kvPair{Key: "build_strategy", Value: response.Build.BuildStrategy},
-					kvPair{Key: "image_ref", Value: firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef)},
-				)
+				return writeKVs(c.stdout, "app_id", app.ID, "operation_id", response.Operation.ID, "source_type", response.Build.SourceType, "build_strategy", response.Build.BuildStrategy, "image_ref", firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef))
 			})
 		}),
 	}
@@ -1022,7 +988,7 @@ func (c *CLI) newAppReleasePruneCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"app_id": app.ID, "deleted": results})
 			}
 			if len(candidates) == 0 {
-				return writeKeyValues(c.stdout, kvPair{Key: "app_id", Value: app.ID}, kvPair{Key: "deleted_images", Value: "0"})
+				return writeKVs(c.stdout, "app_id", app.ID, "deleted_images", "0")
 			}
 			deleted := 0
 			reclaimed := int64(0)
@@ -1036,11 +1002,7 @@ func (c *CLI) newAppReleasePruneCommand() *cobra.Command {
 					reclaimed += result.ReclaimedSizeBytes
 				}
 			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "deleted_images", Value: fmt.Sprintf("%d", deleted)},
-				kvPair{Key: "reclaimed", Value: formatBytes(reclaimed)},
-			)
+			return writeKVs(c.stdout, "app_id", app.ID, "deleted_images", fmt.Sprintf("%d", deleted), "reclaimed", formatBytes(reclaimed))
 		}),
 	}
 }
@@ -1066,10 +1028,7 @@ func (c *CLI) newAppReleasePolicyShowCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"app": app, "image_mirror_limit": model.EffectiveAppImageMirrorLimit(app.Spec.ImageMirrorLimit)}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app", Value: app.Name},
-					kvPair{Key: "release_retain", Value: formatImageMirrorLimit(app.Spec.ImageMirrorLimit)},
-				)
+				return writeKVs(c.stdout, "app", app.Name, "release_retain", formatImageMirrorLimit(app.Spec.ImageMirrorLimit))
 			})
 		}),
 	}
@@ -1084,18 +1043,14 @@ func (c *CLI) newAppReleasePolicySetCommand() *cobra.Command {
 		Short: "Set how many release images Fugue retains",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.SetAppImageMirrorLimit(app.ID, opts.Retain)
+			response, err := doOpenAPI[appPatchResponse](client, opPatchApp, map[string]int{"image_mirror_limit": opts.Retain}, app.ID)
 			if err != nil {
 				return err
 			}
 			if c.wantsJSON() {
 				return c.writeJSON(response)
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "app", Value: response.App.Name},
-				kvPair{Key: "release_retain", Value: formatImageMirrorLimit(response.App.Spec.ImageMirrorLimit)},
-				kvPair{Key: "already_current", Value: fmt.Sprintf("%t", response.AlreadyCurrent)},
-			); err != nil {
+			if err := writeKVs(c.stdout, "app", response.App.Name, "release_retain", formatImageMirrorLimit(response.App.Spec.ImageMirrorLimit), "already_current", fmt.Sprintf("%t", response.AlreadyCurrent)); err != nil {
 				return err
 			}
 			return nil
@@ -1182,70 +1137,32 @@ func resolveCLIReleaseID(client *Client, appID string, args []string, role strin
 }
 
 func writeTrafficPolicySummary(w interface{ Write([]byte) (int, error) }, policy model.AppTrafficPolicy) error {
-	return writeKeyValues(w,
-		kvPair{Key: "app_id", Value: policy.AppID},
-		kvPair{Key: "mode", Value: policy.Mode},
-		kvPair{Key: "stable_release_id", Value: policy.StableReleaseID},
-		kvPair{Key: "candidate_release_id", Value: policy.CandidateReleaseID},
-		kvPair{Key: "stable_weight", Value: fmt.Sprintf("%d", policy.StableWeight)},
-		kvPair{Key: "candidate_weight", Value: fmt.Sprintf("%d", policy.CandidateWeight)},
-	)
+	return writeKVs(w, "app_id", policy.AppID, "mode", policy.Mode, "stable_release_id", policy.StableReleaseID, "candidate_release_id", policy.CandidateReleaseID, "stable_weight", fmt.Sprintf("%d", policy.StableWeight), "candidate_weight", fmt.Sprintf("%d", policy.CandidateWeight))
 }
 
 func writeProbeResults(w interface{ Write([]byte) (int, error) }, status string, results []model.AppReleaseProbeResult) error {
-	pairs := []kvPair{{Key: "status", Value: status}, {Key: "probe_count", Value: fmt.Sprintf("%d", len(results))}}
+	pairs := []string{"status", status, "probe_count", fmt.Sprintf("%d", len(results))}
 	for idx, result := range results {
 		prefix := fmt.Sprintf("probe_%d", idx+1)
-		pairs = append(pairs,
-			kvPair{Key: prefix + "_name", Value: firstNonEmpty(result.Name, result.Path)},
-			kvPair{Key: prefix + "_status", Value: result.Status},
-			kvPair{Key: prefix + "_status_code", Value: fmt.Sprintf("%d", result.StatusCode)},
-			kvPair{Key: prefix + "_ttfb_ms", Value: fmt.Sprintf("%d", result.TTFBMillis)},
-			kvPair{Key: prefix + "_duration_ms", Value: fmt.Sprintf("%d", result.DurationMillis)},
-		)
-		if strings.TrimSpace(result.Error) != "" {
-			pairs = append(pairs, kvPair{Key: prefix + "_error", Value: result.Error})
-		}
+		pairs = append(pairs, prefix+"_name", firstNonEmpty(result.Name, result.Path), prefix+"_status", result.Status, prefix+"_status_code", fmt.Sprintf("%d", result.StatusCode), prefix+"_ttfb_ms", fmt.Sprintf("%d", result.TTFBMillis), prefix+"_duration_ms", fmt.Sprintf("%d", result.DurationMillis))
+		appendIf(&pairs, strings.TrimSpace(result.Error) != "", prefix+"_error", result.Error)
 	}
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }
 
 func writeGateSummary(w interface{ Write([]byte) (int, error) }, gate model.AppReleaseGateResult) error {
-	pairs := []kvPair{
-		{Key: "status", Value: gate.Status},
-		{Key: "release_id", Value: gate.ReleaseID},
-		{Key: "role", Value: gate.Role},
-		{Key: "window", Value: gate.Window},
-		{Key: "failure_count", Value: fmt.Sprintf("%d", len(gate.Failures))},
-		{Key: "warning_count", Value: fmt.Sprintf("%d", len(gate.Warnings))},
-	}
+	pairs := []string{"status", gate.Status, "release_id", gate.ReleaseID, "role", gate.Role, "window", gate.Window, "failure_count", fmt.Sprintf("%d", len(gate.Failures)), "warning_count", fmt.Sprintf("%d", len(gate.Warnings))}
 	for idx, failure := range gate.Failures {
-		pairs = append(pairs, kvPair{Key: fmt.Sprintf("failure_%d", idx+1), Value: failure})
+		pairs = append(pairs, fmt.Sprintf("failure_%d", idx+1), failure)
 	}
 	for idx, warning := range gate.Warnings {
-		pairs = append(pairs, kvPair{Key: fmt.Sprintf("warning_%d", idx+1), Value: warning})
+		pairs = append(pairs, fmt.Sprintf("warning_%d", idx+1), warning)
 	}
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }
 
 func writeReleaseAttemptSummary(w io.Writer, attempt model.ReleaseAttempt) error {
-	return writeKeyValues(w,
-		kvPair{Key: "release_attempt_id", Value: attempt.ID},
-		kvPair{Key: "app_id", Value: attempt.AppID},
-		kvPair{Key: "status", Value: attempt.Status},
-		kvPair{Key: "confidence", Value: attempt.Confidence},
-		kvPair{Key: "trigger_type", Value: attempt.TriggerType},
-		kvPair{Key: "root_operation_id", Value: attempt.RootOperationID},
-		kvPair{Key: "source_operation_id", Value: attempt.SourceOperationID},
-		kvPair{Key: "image_ref", Value: attempt.ImageRef},
-		kvPair{Key: "target_digest", Value: shortDigest(attempt.TargetDigest)},
-		kvPair{Key: "previous_digest", Value: shortDigest(attempt.PreviousDigest)},
-		kvPair{Key: "failure_operation_id", Value: attempt.FailureOperationID},
-		kvPair{Key: "failure_evidence_id", Value: attempt.FailureEvidenceID},
-		kvPair{Key: "summary", Value: attempt.Summary},
-		kvPair{Key: "started_at", Value: formatTime(attempt.StartedAt)},
-		kvPair{Key: "finished_at", Value: formatOptionalTimePtr(attempt.FinishedAt)},
-	)
+	return writeKVs(w, "release_attempt_id", attempt.ID, "app_id", attempt.AppID, "status", attempt.Status, "confidence", attempt.Confidence, "trigger_type", attempt.TriggerType, "root_operation_id", attempt.RootOperationID, "source_operation_id", attempt.SourceOperationID, "image_ref", attempt.ImageRef, "target_digest", shortDigest(attempt.TargetDigest), "previous_digest", shortDigest(attempt.PreviousDigest), "failure_operation_id", attempt.FailureOperationID, "failure_evidence_id", attempt.FailureEvidenceID, "summary", attempt.Summary, "started_at", formatTime(attempt.StartedAt), "finished_at", formatOptionalTimePtr(attempt.FinishedAt))
 }
 
 func writeReleaseAttemptTable(w io.Writer, attempts []model.ReleaseAttempt) error {

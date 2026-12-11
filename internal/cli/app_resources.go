@@ -317,26 +317,19 @@ func (c *CLI) renderAppResourcesState(app model.App, operation *model.Operation,
 			"already_current": alreadyCurrent,
 		})
 	}
-	pairs := []kvPair{
-		{Key: "app", Value: formatDisplayName(app.Name, app.ID, c.showIDs())},
-		{Key: "resources", Value: firstNonEmpty(formatResourceSpec(app.Spec.Resources), "-")},
-	}
+	pairs := []string{"app", formatDisplayName(app.Name, app.ID, c.showIDs()), "resources", firstNonEmpty(formatResourceSpec(app.Spec.Resources), "-")}
 	if app.Spec.RightSizing != nil {
-		pairs = append(pairs,
-			kvPair{Key: "right_sizing_mode", Value: app.Spec.RightSizing.Mode},
-			kvPair{Key: "right_sizing_window_hours", Value: fmt.Sprintf("%d", app.Spec.RightSizing.WindowHours)},
-			kvPair{Key: "right_sizing_min_samples", Value: fmt.Sprintf("%d", app.Spec.RightSizing.MinSamples)},
-		)
+		pairs = append(pairs, "right_sizing_mode", app.Spec.RightSizing.Mode, "right_sizing_window_hours", fmt.Sprintf("%d", app.Spec.RightSizing.WindowHours), "right_sizing_min_samples", fmt.Sprintf("%d", app.Spec.RightSizing.MinSamples))
 	} else {
-		pairs = append(pairs, kvPair{Key: "right_sizing_mode", Value: model.AppRightSizingModeDisabled})
+		pairs = append(pairs, "right_sizing_mode", model.AppRightSizingModeDisabled)
 	}
 	if operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: operation.ID})
+		pairs = append(pairs, "operation_id", operation.ID)
 	}
 	if alreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }
 
 func writeResourceRecommendationTable(w io.Writer, recommendation model.AppRightSizingRecommendation) error {
@@ -370,12 +363,8 @@ func formatCapacitySpec(spec *model.ResourceSpec) string {
 		return ""
 	}
 	parts := make([]string, 0, 2)
-	if spec.CPUMilliCores > 0 {
-		parts = append(parts, fmt.Sprintf("%dm CPU", spec.CPUMilliCores))
-	}
-	if spec.MemoryMebibytes > 0 {
-		parts = append(parts, fmt.Sprintf("%dMi RAM", spec.MemoryMebibytes))
-	}
+	appendIf(&parts, spec.CPUMilliCores > 0, fmt.Sprintf("%dm CPU", spec.CPUMilliCores))
+	appendIf(&parts, spec.MemoryMebibytes > 0, fmt.Sprintf("%dMi RAM", spec.MemoryMebibytes))
 	return strings.Join(parts, " / ")
 }
 
@@ -384,17 +373,9 @@ func formatResourceSpec(spec *model.ResourceSpec) string {
 		return ""
 	}
 	parts := make([]string, 0, 4)
-	if spec.CPUMilliCores > 0 {
-		parts = append(parts, fmt.Sprintf("%dm CPU req", spec.CPUMilliCores))
-	}
-	if spec.CPULimitMilliCores > 0 {
-		parts = append(parts, fmt.Sprintf("%dm CPU limit", spec.CPULimitMilliCores))
-	}
-	if spec.MemoryMebibytes > 0 {
-		parts = append(parts, fmt.Sprintf("%dMi RAM req", spec.MemoryMebibytes))
-	}
-	if spec.MemoryLimitMebibytes > 0 {
-		parts = append(parts, fmt.Sprintf("%dMi RAM limit", spec.MemoryLimitMebibytes))
-	}
+	appendIf(&parts, spec.CPUMilliCores > 0, fmt.Sprintf("%dm CPU req", spec.CPUMilliCores))
+	appendIf(&parts, spec.CPULimitMilliCores > 0, fmt.Sprintf("%dm CPU limit", spec.CPULimitMilliCores))
+	appendIf(&parts, spec.MemoryMebibytes > 0, fmt.Sprintf("%dMi RAM req", spec.MemoryMebibytes))
+	appendIf(&parts, spec.MemoryLimitMebibytes > 0, fmt.Sprintf("%dMi RAM limit", spec.MemoryLimitMebibytes))
 	return strings.Join(parts, " / ")
 }

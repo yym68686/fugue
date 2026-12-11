@@ -16,34 +16,11 @@ func (c *CLI) newAdminInvariantCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminInvariantListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List registered platform invariants",
-		Args:    cobra.NoArgs,
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			invariants, err := client.ListInvariantDefinitions()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"invariants": invariants}, func() error { return writeInvariantDefinitionTable(c.stdout, invariants) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "ls", "List registered platform invariants", []string{"list"}, cobra.NoArgs, (*Client).ListInvariantDefinitions, "invariants", writeInvariantDefinitionTable)
 }
 
 func (c *CLI) newAdminInvariantShowCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "show <invariant-id>",
-		Short: "Show one registered platform invariant",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			invariant, err := client.GetInvariantDefinition(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"invariant": invariant}, func() error { return writeInvariantDefinition(c.stdout, invariant) })
-		}),
-	}
+	return newClientOneArgCmd(c, "show <invariant-id>", "Show one registered platform invariant", nil, cobra.ExactArgs(1), false, (*Client).GetInvariantDefinition, "invariant", writeInvariantDefinition)
 }
 
 func (c *CLI) newAdminInvariantInventoryCommand() *cobra.Command {
@@ -52,24 +29,14 @@ func (c *CLI) newAdminInvariantInventoryCommand() *cobra.Command {
 		Short: "Show the platform control-loop implementation inventory",
 		Args:  cobra.NoArgs,
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			inventory, err := client.GetPlatformControlInventory()
+			inventory, err := doOpenAPI[model.PlatformControlInventory](client, opGetPlatformControlInventory, nil)
 			if err != nil {
 				return err
 			}
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"inventory": inventory})
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "artifact_kinds", Value: fmt.Sprintf("%d", len(inventory.ArtifactKinds))},
-				kvPair{Key: "consumers", Value: fmt.Sprintf("%d", len(inventory.Consumers))},
-				kvPair{Key: "gate_policies", Value: fmt.Sprintf("%d", len(inventory.GatePolicies))},
-				kvPair{Key: "automatic_actions", Value: fmt.Sprintf("%d", len(inventory.AutomaticActions))},
-				kvPair{Key: "release_signals", Value: fmt.Sprintf("%d", len(inventory.ReleaseSignals))},
-				kvPair{Key: "synthetic_probes", Value: fmt.Sprintf("%d", len(inventory.SyntheticProbes))},
-				kvPair{Key: "lkg_policies", Value: fmt.Sprintf("%d", len(inventory.LKGPolicies))},
-				kvPair{Key: "mechanisms", Value: fmt.Sprintf("%d", len(inventory.Mechanisms))},
-				kvPair{Key: "generated_at", Value: formatTime(inventory.GeneratedAt)},
-			); err != nil {
+			if err := writeKVs(c.stdout, "artifact_kinds", fmt.Sprintf("%d", len(inventory.ArtifactKinds)), "consumers", fmt.Sprintf("%d", len(inventory.Consumers)), "gate_policies", fmt.Sprintf("%d", len(inventory.GatePolicies)), "automatic_actions", fmt.Sprintf("%d", len(inventory.AutomaticActions)), "release_signals", fmt.Sprintf("%d", len(inventory.ReleaseSignals)), "synthetic_probes", fmt.Sprintf("%d", len(inventory.SyntheticProbes)), "lkg_policies", fmt.Sprintf("%d", len(inventory.LKGPolicies)), "mechanisms", fmt.Sprintf("%d", len(inventory.Mechanisms)), "generated_at", formatTime(inventory.GeneratedAt)); err != nil {
 				return err
 			}
 			if _, err := fmt.Fprintln(c.stdout); err != nil {
@@ -105,27 +72,7 @@ func writeInvariantDefinitionTable(w io.Writer, invariants []model.InvariantDefi
 }
 
 func writeInvariantDefinition(w io.Writer, invariant model.InvariantDefinition) error {
-	return writeKeyValues(w,
-		kvPair{Key: "invariant_id", Value: firstNonEmpty(invariant.ID, "-")},
-		kvPair{Key: "category", Value: firstNonEmpty(invariant.Category, "-")},
-		kvPair{Key: "scope", Value: firstNonEmpty(invariant.Scope, "-")},
-		kvPair{Key: "subject", Value: firstNonEmpty(invariant.Subject, "-")},
-		kvPair{Key: "owner", Value: firstNonEmpty(invariant.Owner, "-")},
-		kvPair{Key: "description", Value: firstNonEmpty(invariant.Description, "-")},
-		kvPair{Key: "severity", Value: firstNonEmpty(invariant.Severity, "-")},
-		kvPair{Key: "default_mode", Value: firstNonEmpty(invariant.DefaultMode, "-")},
-		kvPair{Key: "hard_gate", Value: fmt.Sprintf("%t", invariant.HardGate)},
-		kvPair{Key: "evidence_sources", Value: stringsJoin(invariant.EvidenceSources)},
-		kvPair{Key: "evidence_max_age", Value: firstNonEmpty(invariant.EvidenceFreshnessPolicy.MaxAge, "-")},
-		kvPair{Key: "minimum_sources", Value: fmt.Sprintf("%d", invariant.EvidenceFreshnessPolicy.MinimumSources)},
-		kvPair{Key: "minimum_failure_domains", Value: fmt.Sprintf("%d", invariant.EvidenceFreshnessPolicy.MinimumFailureDomains)},
-		kvPair{Key: "unknown_behavior", Value: firstNonEmpty(invariant.UnknownBehavior, "-")},
-		kvPair{Key: "stale_behavior", Value: firstNonEmpty(invariant.StaleBehavior, "-")},
-		kvPair{Key: "gate_policy", Value: firstNonEmpty(invariant.GatePolicyID, "-")},
-		kvPair{Key: "automatic_action_contract", Value: firstNonEmpty(invariant.AutomaticActionContractID, "-")},
-		kvPair{Key: "non_bypassable", Value: fmt.Sprintf("%t", invariant.NonBypassable)},
-		kvPair{Key: "runbook", Value: firstNonEmpty(invariant.RunbookRef, "-")},
-	)
+	return writeKVs(w, "invariant_id", firstNonEmpty(invariant.ID, "-"), "category", firstNonEmpty(invariant.Category, "-"), "scope", firstNonEmpty(invariant.Scope, "-"), "subject", firstNonEmpty(invariant.Subject, "-"), "owner", firstNonEmpty(invariant.Owner, "-"), "description", firstNonEmpty(invariant.Description, "-"), "severity", firstNonEmpty(invariant.Severity, "-"), "default_mode", firstNonEmpty(invariant.DefaultMode, "-"), "hard_gate", fmt.Sprintf("%t", invariant.HardGate), "evidence_sources", stringsJoin(invariant.EvidenceSources), "evidence_max_age", firstNonEmpty(invariant.EvidenceFreshnessPolicy.MaxAge, "-"), "minimum_sources", fmt.Sprintf("%d", invariant.EvidenceFreshnessPolicy.MinimumSources), "minimum_failure_domains", fmt.Sprintf("%d", invariant.EvidenceFreshnessPolicy.MinimumFailureDomains), "unknown_behavior", firstNonEmpty(invariant.UnknownBehavior, "-"), "stale_behavior", firstNonEmpty(invariant.StaleBehavior, "-"), "gate_policy", firstNonEmpty(invariant.GatePolicyID, "-"), "automatic_action_contract", firstNonEmpty(invariant.AutomaticActionContractID, "-"), "non_bypassable", fmt.Sprintf("%t", invariant.NonBypassable), "runbook", firstNonEmpty(invariant.RunbookRef, "-"))
 }
 
 func writePlatformControlMechanismTable(w io.Writer, mechanisms []model.PlatformControlMechanism) error {

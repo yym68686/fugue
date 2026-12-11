@@ -18,34 +18,11 @@ func (c *CLI) newAdminActionContractCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminActionContractListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List registered automatic action contracts",
-		Args:    cobra.NoArgs,
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			contracts, err := client.ListAutomaticActionContracts()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"contracts": contracts}, func() error { return writeAutomaticActionContractTable(c.stdout, contracts) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "ls", "List registered automatic action contracts", []string{"list"}, cobra.NoArgs, (*Client).ListAutomaticActionContracts, "contracts", writeAutomaticActionContractTable)
 }
 
 func (c *CLI) newAdminActionContractShowCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "show <contract-id>",
-		Short: "Show one automatic action contract",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			contract, err := client.GetAutomaticActionContract(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"contract": contract}, func() error { return writeAutomaticActionContract(c.stdout, contract) })
-		}),
-	}
+	return newClientOneArgCmd(c, "show <contract-id>", "Show one automatic action contract", nil, cobra.ExactArgs(1), false, (*Client).GetAutomaticActionContract, "contract", writeAutomaticActionContract)
 }
 
 func (c *CLI) newAdminActionSafetyCommand() *cobra.Command {
@@ -73,7 +50,7 @@ func (c *CLI) newAdminActionSafetyEvaluateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			decision, err := client.EvaluateActionSafety(request)
+			decision, err := doOpenAPI[model.ActionSafetyDecision](client, opEvaluateActionSafety, request)
 			if err != nil {
 				return err
 			}
@@ -125,58 +102,18 @@ func writeAutomaticActionContractTable(w io.Writer, contracts []model.AutomaticA
 }
 
 func writeAutomaticActionContract(w io.Writer, contract model.AutomaticActionContract) error {
-	return writeKeyValues(w,
-		kvPair{Key: "contract_id", Value: firstNonEmpty(contract.ID, "-")},
-		kvPair{Key: "action_type", Value: firstNonEmpty(contract.ActionType, "-")},
-		kvPair{Key: "scope", Value: firstNonEmpty(contract.Scope, "-")},
-		kvPair{Key: "trigger_invariant", Value: firstNonEmpty(contract.TriggerInvariant, "-")},
-		kvPair{Key: "required_evidence", Value: stringsJoin(contract.RequiredEvidence)},
-		kvPair{Key: "gate_policy", Value: firstNonEmpty(contract.GatePolicyID, "-")},
-		kvPair{Key: "ttl", Value: firstNonEmpty(contract.TTL, "-")},
-		kvPair{Key: "minimum_samples", Value: fmt.Sprintf("%d", contract.MinimumSamples)},
-		kvPair{Key: "minimum_failure_domains", Value: fmt.Sprintf("%d", contract.MinimumFailureDomains)},
-		kvPair{Key: "soak_min_duration", Value: firstNonEmpty(contract.SoakMinDuration, "-")},
-		kvPair{Key: "recovery_condition", Value: firstNonEmpty(contract.RecoveryCondition, "-")},
-		kvPair{Key: "rollback_action", Value: firstNonEmpty(contract.RollbackAction, "-")},
-		kvPair{Key: "enable_env", Value: firstNonEmpty(contract.EnableEnv, "-")},
-		kvPair{Key: "kill_switch", Value: firstNonEmpty(contract.KillSwitchEnv, "-")},
-		kvPair{Key: "allowed_modes", Value: stringsJoin(contract.AllowedModes)},
-		kvPair{Key: "requires_rollback_target", Value: fmt.Sprintf("%t", contract.RequiresRollbackTarget)},
-		kvPair{Key: "requires_audit", Value: fmt.Sprintf("%t", contract.RequiresAudit)},
-		kvPair{Key: "requires_wal", Value: fmt.Sprintf("%t", contract.RequiresWAL)},
-		kvPair{Key: "requires_idempotency_key", Value: fmt.Sprintf("%t", contract.RequiresIdempotencyKey)},
-		kvPair{Key: "requires_fencing_token", Value: fmt.Sprintf("%t", contract.RequiresFencingToken)},
-		kvPair{Key: "runbook", Value: firstNonEmpty(contract.RunbookRef, "-")},
-	)
+	return writeKVs(w, "contract_id", firstNonEmpty(contract.ID, "-"), "action_type", firstNonEmpty(contract.ActionType, "-"), "scope", firstNonEmpty(contract.Scope, "-"), "trigger_invariant", firstNonEmpty(contract.TriggerInvariant, "-"), "required_evidence", stringsJoin(contract.RequiredEvidence), "gate_policy", firstNonEmpty(contract.GatePolicyID, "-"), "ttl", firstNonEmpty(contract.TTL, "-"), "minimum_samples", fmt.Sprintf("%d", contract.MinimumSamples), "minimum_failure_domains", fmt.Sprintf("%d", contract.MinimumFailureDomains), "soak_min_duration", firstNonEmpty(contract.SoakMinDuration, "-"), "recovery_condition", firstNonEmpty(contract.RecoveryCondition, "-"), "rollback_action", firstNonEmpty(contract.RollbackAction, "-"), "enable_env", firstNonEmpty(contract.EnableEnv, "-"), "kill_switch", firstNonEmpty(contract.KillSwitchEnv, "-"), "allowed_modes", stringsJoin(contract.AllowedModes), "requires_rollback_target", fmt.Sprintf("%t", contract.RequiresRollbackTarget), "requires_audit", fmt.Sprintf("%t", contract.RequiresAudit), "requires_wal", fmt.Sprintf("%t", contract.RequiresWAL), "requires_idempotency_key", fmt.Sprintf("%t", contract.RequiresIdempotencyKey), "requires_fencing_token", fmt.Sprintf("%t", contract.RequiresFencingToken), "runbook", firstNonEmpty(contract.RunbookRef, "-"))
 }
 
 func writeActionSafetyDecision(w io.Writer, decision model.ActionSafetyDecision) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "pass", Value: fmt.Sprintf("%t", decision.Pass)},
-		kvPair{Key: "allowed", Value: fmt.Sprintf("%t", decision.Allowed)},
-		kvPair{Key: "would_action", Value: fmt.Sprintf("%t", decision.WouldAction)},
-		kvPair{Key: "production_mutation_allowed", Value: fmt.Sprintf("%t", decision.ProductionMutationAllowed)},
-		kvPair{Key: "effective_mode", Value: firstNonEmpty(decision.EffectiveMode, "-")},
-		kvPair{Key: "contract_id", Value: firstNonEmpty(decision.ContractID, "-")},
-		kvPair{Key: "gate_policy", Value: firstNonEmpty(decision.GatePolicyID, "-")},
-		kvPair{Key: "subject", Value: firstNonEmpty(decision.Subject, "-")},
-		kvPair{Key: "expires_at", Value: formatOptionalTimePtr(decision.ExpiresAt)},
-		kvPair{Key: "blast_radius_pass", Value: fmt.Sprintf("%t", decision.BlastRadius.Pass)},
-		kvPair{Key: "blast_radius_reason", Value: firstNonEmpty(decision.BlastRadius.Reason, "-")},
-		kvPair{Key: "generated_at", Value: formatTime(decision.GeneratedAt)},
-	); err != nil {
-		return err
-	}
-	if len(decision.Violations) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w, "violations:"); err != nil {
-		return err
-	}
-	for _, violation := range decision.Violations {
-		if _, err := fmt.Fprintf(w, "- %s: %s\n", violation.Code, violation.Message); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("pass", fmt.Sprintf("%t", decision.Pass), "allowed", fmt.Sprintf("%t", decision.Allowed), "would_action", fmt.Sprintf("%t", decision.WouldAction), "production_mutation_allowed", fmt.Sprintf("%t", decision.ProductionMutationAllowed), "effective_mode", firstNonEmpty(decision.EffectiveMode, "-"), "contract_id", firstNonEmpty(decision.ContractID, "-"), "gate_policy", firstNonEmpty(decision.GatePolicyID, "-"), "subject", firstNonEmpty(decision.Subject, "-"), "expires_at", formatOptionalTimePtr(decision.ExpiresAt), "blast_radius_pass", fmt.Sprintf("%t", decision.BlastRadius.Pass), "blast_radius_reason", firstNonEmpty(decision.BlastRadius.Reason, "-"), "generated_at", formatTime(decision.GeneratedAt))
+		if len(decision.Violations) == 0 {
+			return
 		}
-	}
-	return nil
+		out.Println("violations:")
+		for _, violation := range decision.Violations {
+			out.Printf("- %s: %s\n", violation.Code, violation.Message)
+		}
+	})
 }

@@ -123,7 +123,7 @@ func (c *CLI) moveProjectWithOfflineRecovery(client *Client, project model.Proje
 		}
 		var queued operationResponse
 		if offlineVolume {
-			queued, err = client.MigrateAppWithOfflineStorage(app.ID, targetRuntimeID, storageClass)
+			queued, err = doOpenAPI[operationResponse](client, opMigrateApp, map[string]any{"target_runtime_id": targetRuntimeID, "offline_storage_class_name": storageClass}, app.ID)
 		} else {
 			queued, err = client.MigrateApp(app.ID, targetRuntimeID)
 		}

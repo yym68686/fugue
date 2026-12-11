@@ -205,7 +205,7 @@ func (c *CLI) newDataWorkspaceAccessCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				grants, err := client.ListDataWorkspaceAccessGrants(resp.Workspace.ID)
+				grants, err := doOpenAPIQueryField[[]model.DataWorkspaceAccessGrant](client, opListDataWorkspaceAccess, nil, nil, "grants", resp.Workspace.ID)
 				if err != nil {
 					return err
 				}
@@ -263,12 +263,7 @@ func (c *CLI) newDataWorkspaceShareCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"workspace": resp.Workspace, "grant": grant}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "data_workspace", Value: resp.Workspace.Name},
-					kvPair{Key: "subject", Value: label},
-					kvPair{Key: "role", Value: grant.Role},
-					kvPair{Key: "updated_at", Value: formatTime(grant.UpdatedAt)},
-				)
+				return writeKVs(c.stdout, "data_workspace", resp.Workspace.Name, "subject", label, "role", grant.Role, "updated_at", formatTime(grant.UpdatedAt))
 			})
 		}),
 	}
@@ -297,16 +292,12 @@ func (c *CLI) newDataWorkspaceUnshareCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			removed, err := client.RevokeDataWorkspaceAccess(resp.Workspace.ID, subjectType, subjectID)
+			removed, err := doOpenAPIQueryField[bool](client, opRevokeDataWorkspaceAccess, nil, nil, "removed", resp.Workspace.ID, subjectType, subjectID)
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"workspace": resp.Workspace, "removed": removed}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "data_workspace", Value: resp.Workspace.Name},
-					kvPair{Key: "subject", Value: label},
-					kvPair{Key: "removed", Value: fmt.Sprintf("%t", removed)},
-				)
+				return writeKVs(c.stdout, "data_workspace", resp.Workspace.Name, "subject", label, "removed", fmt.Sprintf("%t", removed))
 			})
 		}),
 	}
@@ -419,7 +410,7 @@ func (c *CLI) newDataSnapshotCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				snapshots, err := client.ListDataSnapshots(workspace.ID)
+				snapshots, err := doOpenAPIQueryField[[]model.DataSnapshot](client, opListDataSnapshots, nil, nil, "snapshots", workspace.ID)
 				if err != nil {
 					return err
 				}
@@ -588,7 +579,7 @@ func (c *CLI) newDataGrantCommand() *cobra.Command {
 `),
 		Args: cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			resp, err := client.RevokeDataGrant(args[0])
+			resp, err := doOpenAPI[map[string]any](client, opRevokeDataGrant, nil, args[0])
 			if err != nil {
 				return err
 			}
@@ -626,7 +617,7 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
 `),
 			Args: cobra.NoArgs,
 			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-				transfers, err := client.ListDataTransfers()
+				transfers, err := doOpenAPI[[]model.DataTransfer](client, opListDataTransfers, nil)
 				if err != nil {
 					return err
 				}
@@ -654,7 +645,7 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
 `),
 			Args: cobra.ExactArgs(1),
 			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-				transfer, err := client.GetDataTransfer(args[0])
+				transfer, err := doOpenAPIQuery[map[string]any](client, opGetDataTransfer, queryValues("summary", "true"), nil, args[0])
 				if err != nil {
 					return err
 				}
@@ -669,7 +660,7 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
 `),
 			Args: cobra.ExactArgs(1),
 			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-				resp, err := client.CancelDataTransfer(args[0])
+				resp, err := doOpenAPI[map[string]any](client, opCancelDataTransfer, nil, args[0])
 				if err != nil {
 					return err
 				}
@@ -679,11 +670,7 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
 	)
 	watch := &cobra.Command{Use: "watch <transfer-id>", Short: "Watch a data transfer", Example: strings.TrimSpace(`
   fugue data transfer watch data_transfer_123
-`), Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+`), Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		lastWidth := 0
@@ -719,7 +706,7 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
 			}
 			<-ticker.C
 		}
-	}}
+	})}
 	cmd.AddCommand(watch)
 	var resumeConcurrency int
 	resumeHashConcurrency := defaultDataHashWorkerCount()
@@ -904,7 +891,7 @@ func (c *CLI) newDataBackendCommand() *cobra.Command {
 `),
 			Args: cobra.ExactArgs(1),
 			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-				backend, err := client.GetDataBackend(args[0])
+				backend, err := doOpenAPIQueryField[model.DataBackend](client, opGetDataBackend, nil, nil, "backend", args[0])
 				if err != nil {
 					return err
 				}
@@ -919,7 +906,7 @@ func (c *CLI) newDataBackendCommand() *cobra.Command {
 `),
 			Args: cobra.ExactArgs(1),
 			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-				resp, err := client.DeleteDataBackend(args[0])
+				resp, err := doOpenAPI[map[string]any](client, opDeleteDataBackend, nil, args[0])
 				if err != nil {
 					return err
 				}
@@ -1094,7 +1081,7 @@ func (c *CLI) newDataBackendRollbackCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			resp, err := client.RollbackDataBackendMigration(args[0], args[1])
+			resp, err := doOpenAPI[dataBackendMigrationResponse](client, opRollbackDataBackendMigration, nil, args[0], args[1])
 			if err != nil {
 				return err
 			}

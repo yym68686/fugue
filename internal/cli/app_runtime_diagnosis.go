@@ -52,41 +52,22 @@ func (c *CLI) newAppDiagnosisCommand() *cobra.Command {
 }
 
 func renderAppDiagnosis(w io.Writer, diagnosis appDiagnosis) error {
-	pairs := []kvPair{
-		{Key: "category", Value: strings.TrimSpace(diagnosis.Category)},
-		{Key: "summary", Value: strings.TrimSpace(diagnosis.Summary)},
-		{Key: "hint", Value: strings.TrimSpace(diagnosis.Hint)},
-		{Key: "component", Value: strings.TrimSpace(diagnosis.Component)},
-		{Key: "namespace", Value: strings.TrimSpace(diagnosis.Namespace)},
-		{Key: "selector", Value: strings.TrimSpace(diagnosis.Selector)},
-		{Key: "implicated_node", Value: strings.TrimSpace(diagnosis.ImplicatedNode)},
-		{Key: "implicated_pod", Value: strings.TrimSpace(diagnosis.ImplicatedPod)},
-		{Key: "live_pods", Value: formatInt(diagnosis.LivePods)},
-		{Key: "ready_pods", Value: formatInt(diagnosis.ReadyPods)},
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	for _, evidence := range diagnosis.Evidence {
-		if _, err := fmt.Fprintf(w, "evidence=%s\n", evidence); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		pairs := []string{"category", strings.TrimSpace(diagnosis.Category), "summary", strings.TrimSpace(diagnosis.Summary), "hint", strings.TrimSpace(diagnosis.Hint), "component", strings.TrimSpace(diagnosis.Component), "namespace", strings.TrimSpace(diagnosis.Namespace), "selector", strings.TrimSpace(diagnosis.Selector), "implicated_node", strings.TrimSpace(diagnosis.ImplicatedNode), "implicated_pod", strings.TrimSpace(diagnosis.ImplicatedPod), "live_pods", formatInt(diagnosis.LivePods), "ready_pods", formatInt(diagnosis.ReadyPods)}
+		out.KVs(pairs...)
+		for _, evidence := range diagnosis.Evidence {
+			out.Printf("evidence=%s\n", evidence)
 		}
-	}
-	for _, warning := range diagnosis.Warnings {
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
+		for _, warning := range diagnosis.Warnings {
+			out.Printf("warning=%s\n", warning)
 		}
-	}
-	if len(diagnosis.Events) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w, "events"); err != nil {
-		return err
-	}
-	return writeClusterEventTable(w, diagnosis.Events)
+		if len(diagnosis.Events) == 0 {
+			return
+		}
+		out.Println()
+		out.Println("events")
+		out.Do(writeClusterEventTable(out, diagnosis.Events))
+	})
 }
 
 func appDiagnosisToOverviewDiagnosis(diagnosis *appDiagnosis) *appOverviewDiagnosis {

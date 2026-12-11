@@ -40,10 +40,6 @@ func (c *Client) SweepDataWorkspaceGC(workspaceID string, retentionDays int, dry
 	return doOpenAPI[dataGCSweepResponse](c, opSweepDataWorkspaceGC, req, workspaceID)
 }
 
-func (c *Client) ListDataSnapshots(workspaceID string) ([]model.DataSnapshot, error) {
-	return doOpenAPIQueryField[[]model.DataSnapshot](c, opListDataSnapshots, nil, nil, "snapshots", workspaceID)
-}
-
 func (c *Client) GetDataSnapshot(workspaceID, snapshotID string) (dataSnapshotEnvelope, error) {
 	return doOpenAPI[dataSnapshotEnvelope](c, opGetDataSnapshot, nil, workspaceID, snapshotID)
 }
@@ -215,10 +211,6 @@ func dataControlPlaneRetryDelay(attempt int) time.Duration {
 		return 5 * time.Second
 	}
 	return delay
-}
-
-func (c *Client) ListDataMultipartParts(transferID, sha256Digest string) ([]model.DataTransferPart, error) {
-	return doOpenAPIQueryField[[]model.DataTransferPart](c, opListDataMultipartParts, queryValues("sha256", sha256Digest), nil, "parts", transferID)
 }
 
 func (c *Client) CompleteDataMultipartUpload(transferID, sha256Digest, uploadID string, parts []model.DataTransferPart) (map[string]any, error) {
@@ -741,20 +733,8 @@ func isFugueManagedDataBlobURL(rawURL string) bool {
 	return strings.Contains(parsed.Path, "/v1/data/blobs/")
 }
 
-func (c *Client) ListDataTransfers() ([]model.DataTransfer, error) {
-	return doOpenAPI[[]model.DataTransfer](c, opListDataTransfers, nil)
-}
-
-func (c *Client) GetDataTransfer(id string) (map[string]any, error) {
-	return doOpenAPIQuery[map[string]any](c, opGetDataTransfer, queryValues("summary", "true"), nil, id)
-}
-
 func (c *Client) GetDataTransferModel(id string) (model.DataTransfer, error) {
 	return doOpenAPIQueryField[model.DataTransfer](c, opGetDataTransfer, queryValues("summary", "true"), nil, "transfer", id)
-}
-
-func (c *Client) CancelDataTransfer(id string) (map[string]any, error) {
-	return doOpenAPI[map[string]any](c, opCancelDataTransfer, nil, id)
 }
 
 func (c *Client) ListDataBackends() ([]model.DataBackend, error) {
@@ -763,14 +743,6 @@ func (c *Client) ListDataBackends() ([]model.DataBackend, error) {
 
 func (c *Client) CreateDataBackend(req map[string]any) (model.DataBackend, error) {
 	return doOpenAPIQueryField[model.DataBackend](c, opCreateDataBackend, nil, req, "backend")
-}
-
-func (c *Client) GetDataBackend(id string) (model.DataBackend, error) {
-	return doOpenAPIQueryField[model.DataBackend](c, opGetDataBackend, nil, nil, "backend", id)
-}
-
-func (c *Client) DeleteDataBackend(id string) (map[string]any, error) {
-	return doOpenAPI[map[string]any](c, opDeleteDataBackend, nil, id)
 }
 
 func (c *Client) RotateDataBackendCredentials(id string, credentials model.DataBackendCredentials) (model.DataBackend, error) {
@@ -782,30 +754,14 @@ func (c *Client) CreateDataBackendMigration(workspaceID, targetBackendID string,
 	return doOpenAPI[dataBackendMigrationResponse](c, opCreateDataBackendMigration, req, workspaceID)
 }
 
-func (c *Client) RollbackDataBackendMigration(workspaceID, transferID string) (dataBackendMigrationResponse, error) {
-	return doOpenAPI[dataBackendMigrationResponse](c, opRollbackDataBackendMigration, nil, workspaceID, transferID)
-}
-
 func (c *Client) CreateDataGrant(workspaceID, snapshotID, mode string, expiresInMinutes int) (map[string]any, error) {
 	req := map[string]any{"snapshot_id": snapshotID, "mode": mode, "expires_in_minutes": expiresInMinutes}
 	return doOpenAPI[map[string]any](c, opCreateDataGrant, req, workspaceID)
 }
 
-func (c *Client) RevokeDataGrant(id string) (map[string]any, error) {
-	return doOpenAPI[map[string]any](c, opRevokeDataGrant, nil, id)
-}
-
-func (c *Client) ListDataWorkspaceAccessGrants(workspaceID string) ([]model.DataWorkspaceAccessGrant, error) {
-	return doOpenAPIQueryField[[]model.DataWorkspaceAccessGrant](c, opListDataWorkspaceAccess, nil, nil, "grants", workspaceID)
-}
-
 func (c *Client) GrantDataWorkspaceAccess(workspaceID, subjectType, subjectID, role string) (model.DataWorkspaceAccessGrant, error) {
 	req := map[string]any{"subject_type": subjectType, "subject_id": subjectID, "role": role}
 	return doOpenAPIQueryField[model.DataWorkspaceAccessGrant](c, opGrantDataWorkspaceAccess, nil, req, "grant", workspaceID)
-}
-
-func (c *Client) RevokeDataWorkspaceAccess(workspaceID, subjectType, subjectID string) (bool, error) {
-	return doOpenAPIQueryField[bool](c, opRevokeDataWorkspaceAccess, nil, nil, "removed", workspaceID, subjectType, subjectID)
 }
 
 var errDataAuthorizationExpired = errors.New("data object authorization expired")

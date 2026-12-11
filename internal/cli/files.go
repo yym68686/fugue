@@ -238,10 +238,10 @@ func (c *CLI) renderFilesListResult(result filesResult) error {
 		if strings.TrimSpace(result.AppID) == "" {
 			return nil
 		}
-		return writeKeyValues(c.stdout, kvPair{Key: "app_id", Value: result.AppID})
+		return writeKVs(c.stdout, "app_id", result.AppID)
 	}
 	if strings.TrimSpace(result.AppID) != "" {
-		if err := writeKeyValues(c.stdout, kvPair{Key: "app_id", Value: result.AppID}); err != nil {
+		if err := writeKVs(c.stdout, "app_id", result.AppID); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintln(c.stdout); err != nil {
@@ -255,17 +255,15 @@ func (c *CLI) renderFilesMutationResult(result filesResult, focusPaths ...string
 	if c.wantsJSON() {
 		return c.writeJSON(result)
 	}
-	pairs := make([]kvPair, 0, 3)
-	if strings.TrimSpace(result.AppID) != "" {
-		pairs = append(pairs, kvPair{Key: "app_id", Value: result.AppID})
-	}
+	pairs := make([]string, 0, 6)
+	appendIf(&pairs, strings.TrimSpace(result.AppID) != "", "app_id", result.AppID)
 	if result.Operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: result.Operation.ID})
+		pairs = append(pairs, "operation_id", result.Operation.ID)
 	}
 	if result.AlreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	focus := filterAppFilesByPath(result.Files, focusPaths)

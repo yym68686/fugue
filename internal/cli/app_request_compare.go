@@ -495,99 +495,55 @@ func installAppRequestEdgeDialOverride(transport *http.Transport, override appRe
 }
 
 func renderAppRequestCompareResult(w io.Writer, result appRequestCompareResult) error {
-	requestQuery := encodeAppRequestQuery(result.Request.Query)
-	pairs := []kvPair{
-		{Key: "category", Value: strings.TrimSpace(result.Category)},
-		{Key: "summary", Value: strings.TrimSpace(result.Summary)},
-		{Key: "public_route_configured", Value: fmt.Sprintf("%t", result.PublicRouteConfigured)},
-		{Key: "request_method", Value: strings.TrimSpace(result.Request.Method)},
-		{Key: "request_path", Value: strings.TrimSpace(result.Request.Path)},
-		{Key: "request_query", Value: requestQuery},
-		{Key: "request_body_bytes", Value: formatInt(result.Request.BodyBytes)},
-		{Key: "request_content_type", Value: strings.TrimSpace(result.Request.ContentType)},
-		{Key: "request_timeout", Value: strings.TrimSpace(result.Request.Timeout)},
-		{Key: "request_headers", Value: strings.Join(result.Request.HeaderNames, ", ")},
-	}
-	if strings.TrimSpace(result.Request.EdgeIP) != "" {
-		pairs = append(pairs, kvPair{Key: "request_edge_ip", Value: strings.TrimSpace(result.Request.EdgeIP)})
-	}
-	if strings.TrimSpace(result.Request.EdgeGroup) != "" {
-		pairs = append(pairs, kvPair{Key: "request_edge_group", Value: strings.TrimSpace(result.Request.EdgeGroup)})
-	}
-	if len(result.Request.Resolve) > 0 {
-		pairs = append(pairs, kvPair{Key: "request_resolve", Value: strings.Join(result.Request.Resolve, ", ")})
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	for _, injection := range result.Request.HeaderInjections {
-		if _, err := fmt.Fprintf(w, "request_header_injection=%s\n", formatAppRequestHeaderInjection(injection)); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		requestQuery := encodeAppRequestQuery(result.Request.Query)
+		pairs := []string{"category", strings.TrimSpace(result.Category), "summary", strings.TrimSpace(result.Summary), "public_route_configured", fmt.Sprintf("%t", result.PublicRouteConfigured), "request_method", strings.TrimSpace(result.Request.Method), "request_path", strings.TrimSpace(result.Request.Path), "request_query", requestQuery, "request_body_bytes", formatInt(result.Request.BodyBytes), "request_content_type", strings.TrimSpace(result.Request.ContentType), "request_timeout", strings.TrimSpace(result.Request.Timeout), "request_headers", strings.Join(result.Request.HeaderNames, ", ")}
+		if strings.TrimSpace(result.Request.EdgeIP) != "" {
+			pairs = append(pairs, "request_edge_ip", strings.TrimSpace(result.Request.EdgeIP))
 		}
-	}
-	for _, requirement := range result.EnvRequirements {
-		if _, err := fmt.Fprintf(w, "env_requirement=%s\n", formatAppRequestEnvRequirement(requirement)); err != nil {
-			return err
+		if strings.TrimSpace(result.Request.EdgeGroup) != "" {
+			pairs = append(pairs, "request_edge_group", strings.TrimSpace(result.Request.EdgeGroup))
 		}
-	}
-	for _, relatedObject := range result.RelatedObjects {
-		if _, err := fmt.Fprintf(w, "related_object=%s\n", formatAppRequestRelatedObject(relatedObject)); err != nil {
-			return err
+		if len(result.Request.Resolve) > 0 {
+			pairs = append(pairs, "request_resolve", strings.Join(result.Request.Resolve, ", "))
 		}
-	}
-	for _, evidence := range result.Evidence {
-		if _, err := fmt.Fprintf(w, "evidence=%s\n", evidence); err != nil {
-			return err
+		out.Do(writeKVs(out, pairs...))
+		for _, injection := range result.Request.HeaderInjections {
+			out.Printf("request_header_injection=%s\n", formatAppRequestHeaderInjection(injection))
 		}
-	}
-	for _, nextAction := range result.NextActions {
-		if _, err := fmt.Fprintf(w, "next_action=%s\n", nextAction); err != nil {
-			return err
+		for _, requirement := range result.EnvRequirements {
+			out.Printf("env_requirement=%s\n", formatAppRequestEnvRequirement(requirement))
 		}
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w, "public_route"); err != nil {
-		return err
-	}
-	if err := renderAppHTTPProbe(w, result.Public); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w, "internal_service"); err != nil {
-		return err
-	}
-	return renderAppHTTPProbe(w, result.Internal)
+		for _, relatedObject := range result.RelatedObjects {
+			out.Printf("related_object=%s\n", formatAppRequestRelatedObject(relatedObject))
+		}
+		for _, evidence := range result.Evidence {
+			out.Printf("evidence=%s\n", evidence)
+		}
+		for _, nextAction := range result.NextActions {
+			out.Printf("next_action=%s\n", nextAction)
+		}
+		out.Println()
+		out.Println("public_route")
+		out.Do(renderAppHTTPProbe(out, result.Public))
+		out.Println()
+		out.Println("internal_service")
+		out.Do(renderAppHTTPProbe(out, result.Internal))
+	})
 }
 
 func renderAppHTTPProbe(w io.Writer, probe appHTTPProbe) error {
-	pairs := []kvPair{
-		{Key: "target", Value: strings.TrimSpace(probe.Target)},
-		{Key: "method", Value: strings.TrimSpace(probe.Method)},
-		{Key: "url", Value: strings.TrimSpace(probe.URL)},
-		{Key: "status", Value: strings.TrimSpace(probe.Status)},
-		{Key: "error", Value: strings.TrimSpace(probe.Error)},
-		{Key: "body_bytes", Value: formatInt(probe.BodySize)},
-		{Key: "body_encoding", Value: strings.TrimSpace(probe.BodyEncoding)},
-		{Key: "dns", Value: strings.TrimSpace(probe.Timing.DNS)},
-		{Key: "connect", Value: strings.TrimSpace(probe.Timing.Connect)},
-		{Key: "tls", Value: strings.TrimSpace(probe.Timing.TLS)},
-		{Key: "ttfb", Value: strings.TrimSpace(probe.Timing.TTFB)},
-		{Key: "total", Value: strings.TrimSpace(probe.Timing.Total)},
-	}
+	pairs := []string{"target", strings.TrimSpace(probe.Target), "method", strings.TrimSpace(probe.Method), "url", strings.TrimSpace(probe.URL), "status", strings.TrimSpace(probe.Status), "error", strings.TrimSpace(probe.Error), "body_bytes", formatInt(probe.BodySize), "body_encoding", strings.TrimSpace(probe.BodyEncoding), "dns", strings.TrimSpace(probe.Timing.DNS), "connect", strings.TrimSpace(probe.Timing.Connect), "tls", strings.TrimSpace(probe.Timing.TLS), "ttfb", strings.TrimSpace(probe.Timing.TTFB), "total", strings.TrimSpace(probe.Timing.Total)}
 	if probe.Timing.ReusedConnection {
-		pairs = append(pairs, kvPair{Key: "reused_connection", Value: "true"})
+		pairs = append(pairs, "reused_connection", "true")
 	}
 	if strings.TrimSpace(probe.ServerTiming) != "" {
-		pairs = append(pairs, kvPair{Key: "server_timing", Value: strings.TrimSpace(probe.ServerTiming)})
+		pairs = append(pairs, "server_timing", strings.TrimSpace(probe.ServerTiming))
 	}
 	if probe.Truncated {
-		pairs = append(pairs, kvPair{Key: "body_truncated", Value: "true"})
+		pairs = append(pairs, "body_truncated", "true")
 	}
-	if err := writeKeyValues(w, pairs...); err != nil {
+	if err := writeKVs(w, pairs...); err != nil {
 		return err
 	}
 	if len(probe.Headers) == 0 && strings.TrimSpace(probe.Body) == "" {

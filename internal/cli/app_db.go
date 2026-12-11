@@ -383,7 +383,7 @@ func (c *CLI) newAppDatabaseSwitchoverCommand() *cobra.Command {
 			case targetRuntimeID == "":
 				return fmt.Errorf("target runtime is required; pass one explicitly or configure database failover first")
 			}
-			response, err := client.SwitchoverAppDatabase(app.ID, targetRuntimeID)
+			response, err := doOpenAPI[operationResponse](client, opSwitchoverAppDatabase, map[string]string{"target_runtime_id": strings.TrimSpace(targetRuntimeID)}, app.ID)
 			if err != nil {
 				return err
 			}
@@ -401,11 +401,7 @@ func (c *CLI) newAppDatabaseSwitchoverCommand() *cobra.Command {
 				payload := map[string]any{"app": redactAppForOutput(finalApp), "operation": redactOperationForOutput(response.Operation), "target_runtime_id": targetRuntimeID}
 				return c.writeJSON(payload)
 			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "operation_id", Value: response.Operation.ID},
-				kvPair{Key: "target_runtime_id", Value: targetRuntimeID},
-			)
+			return writeKVs(c.stdout, "app_id", app.ID, "operation_id", response.Operation.ID, "target_runtime_id", targetRuntimeID)
 		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "to", "", "Target runtime name")
@@ -468,14 +464,7 @@ func (c *CLI) newAppDatabaseLocalizeCommand() *cobra.Command {
 				}
 				return c.writeJSON(payload)
 			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "operation_id", Value: response.Operation.ID},
-				kvPair{Key: "target_runtime_id", Value: strings.TrimSpace(response.Operation.TargetRuntimeID)},
-				kvPair{Key: "target_node_name", Value: strings.TrimSpace(opts.TargetNodeName)},
-				kvPair{Key: "storage_size", Value: strings.TrimSpace(opts.StorageSize)},
-				kvPair{Key: "storage_class", Value: strings.TrimSpace(opts.StorageClassName)},
-			)
+			return writeKVs(c.stdout, "app_id", app.ID, "operation_id", response.Operation.ID, "target_runtime_id", strings.TrimSpace(response.Operation.TargetRuntimeID), "target_node_name", strings.TrimSpace(opts.TargetNodeName), "storage_size", strings.TrimSpace(opts.StorageSize), "storage_class", strings.TrimSpace(opts.StorageClassName))
 		}),
 	}
 	cmd.Flags().StringVar(&opts.TargetNodeName, "node", "", "Explicit Kubernetes node name for the localized Postgres primary")
@@ -511,64 +500,34 @@ func (c *CLI) renderAppDatabaseState(app model.App, operation *model.Operation, 
 		}
 		return c.writeJSON(payload)
 	}
-	pairs := []kvPair{
-		{Key: "app_id", Value: app.ID},
-		{Key: "database_enabled", Value: fmt.Sprintf("%t", database != nil)},
-	}
+	pairs := []string{"app_id", app.ID, "database_enabled", fmt.Sprintf("%t", database != nil)}
 	if operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: operation.ID})
+		pairs = append(pairs, "operation_id", operation.ID)
 	}
 	if alreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
 	if database != nil {
-		pairs = append(pairs,
-			kvPair{Key: "runtime_id", Value: strings.TrimSpace(database.RuntimeID)},
-			kvPair{Key: "database", Value: strings.TrimSpace(database.Database)},
-			kvPair{Key: "user", Value: strings.TrimSpace(database.User)},
-			kvPair{Key: "service_name", Value: strings.TrimSpace(database.ServiceName)},
-			kvPair{Key: "storage_size", Value: strings.TrimSpace(database.StorageSize)},
-			kvPair{Key: "storage_class", Value: strings.TrimSpace(database.StorageClassName)},
-			kvPair{Key: "cpu_millicores", Value: formatAppDatabaseResourceValue(database.Resources, func(resources *model.ResourceSpec) int64 { return resources.CPUMilliCores })},
-			kvPair{Key: "memory_mebibytes", Value: formatAppDatabaseResourceValue(database.Resources, func(resources *model.ResourceSpec) int64 { return resources.MemoryMebibytes })},
-			kvPair{Key: "cpu_limit_millicores", Value: formatAppDatabaseResourceValue(database.Resources, func(resources *model.ResourceSpec) int64 { return resources.CPULimitMilliCores })},
-			kvPair{Key: "memory_limit_mebibytes", Value: formatAppDatabaseResourceValue(database.Resources, func(resources *model.ResourceSpec) int64 { return resources.MemoryLimitMebibytes })},
-			kvPair{Key: "instances", Value: fmt.Sprintf("%d", database.Instances)},
-			kvPair{Key: "sync_replicas", Value: fmt.Sprintf("%d", database.SynchronousReplicas)},
-			kvPair{Key: "failover_target_runtime_id", Value: strings.TrimSpace(database.FailoverTargetRuntimeID)},
-			kvPair{Key: "primary_node_name", Value: strings.TrimSpace(database.PrimaryNodeName)},
-			kvPair{Key: "pending_rebalance", Value: fmt.Sprintf("%t", database.PrimaryPlacementPendingRebalance)},
-			kvPair{Key: "image", Value: strings.TrimSpace(database.Image)},
-		)
+		pairs = append(pairs, "runtime_id", strings.TrimSpace(database.RuntimeID), "database", strings.TrimSpace(database.Database), "user", strings.TrimSpace(database.User), "service_name", strings.TrimSpace(database.ServiceName), "storage_size", strings.TrimSpace(database.StorageSize), "storage_class", strings.TrimSpace(database.StorageClassName), "cpu_millicores", formatAppDatabaseResourceValue(database.Resources, func(resources *model.ResourceSpec) int64 { return resources.CPUMilliCores }), "memory_mebibytes", formatAppDatabaseResourceValue(database.Resources, func(resources *model.ResourceSpec) int64 { return resources.MemoryMebibytes }), "cpu_limit_millicores", formatAppDatabaseResourceValue(database.Resources, func(resources *model.ResourceSpec) int64 { return resources.CPULimitMilliCores }), "memory_limit_mebibytes", formatAppDatabaseResourceValue(database.Resources, func(resources *model.ResourceSpec) int64 { return resources.MemoryLimitMebibytes }), "instances", fmt.Sprintf("%d", database.Instances), "sync_replicas", fmt.Sprintf("%d", database.SynchronousReplicas), "failover_target_runtime_id", strings.TrimSpace(database.FailoverTargetRuntimeID), "primary_node_name", strings.TrimSpace(database.PrimaryNodeName), "pending_rebalance", fmt.Sprintf("%t", database.PrimaryPlacementPendingRebalance), "image", strings.TrimSpace(database.Image))
 	}
 	if status != nil && status.Enabled {
 		if value := strings.TrimSpace(status.RuntimeID); value != "" {
-			pairs = append(pairs, kvPair{Key: "status_runtime_id", Value: value})
+			pairs = append(pairs, "status_runtime_id", value)
 		}
 		if value := strings.TrimSpace(status.StorageSize); value != "" {
-			pairs = append(pairs, kvPair{Key: "status_storage_size", Value: value})
+			pairs = append(pairs, "status_storage_size", value)
 		}
 		if value := strings.TrimSpace(status.StorageClassName); value != "" {
-			pairs = append(pairs, kvPair{Key: "status_storage_class", Value: value})
+			pairs = append(pairs, "status_storage_class", value)
 		}
-		if status.Instances > 0 {
-			pairs = append(pairs, kvPair{Key: "status_instances", Value: fmt.Sprintf("%d", status.Instances)})
-		}
-		if status.SynchronousReplicas > 0 {
-			pairs = append(pairs, kvPair{Key: "status_sync_replicas", Value: fmt.Sprintf("%d", status.SynchronousReplicas)})
-		}
+		appendIf(&pairs, status.Instances > 0, "status_instances", fmt.Sprintf("%d", status.Instances))
+		appendIf(&pairs, status.SynchronousReplicas > 0, "status_sync_replicas", fmt.Sprintf("%d", status.SynchronousReplicas))
 		if value := strings.TrimSpace(status.PrimaryNodeName); value != "" {
-			pairs = append(pairs, kvPair{Key: "status_primary_node_name", Value: value})
+			pairs = append(pairs, "status_primary_node_name", value)
 		}
-		pairs = append(pairs,
-			kvPair{Key: "backup_status", Value: status.BackupStatus},
-			kvPair{Key: "last_backup", Value: status.LastBackup},
-			kvPair{Key: "restore_status", Value: status.RestoreStatus},
-			kvPair{Key: "last_restore", Value: status.LastRestore},
-			kvPair{Key: "grant_verification", Value: status.GrantVerification},
-		)
+		pairs = append(pairs, "backup_status", status.BackupStatus, "last_backup", status.LastBackup, "restore_status", status.RestoreStatus, "last_restore", status.LastRestore, "grant_verification", status.GrantVerification)
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }
 
 func ownedManagedPostgresSpec(app model.App) *model.AppPostgresSpec {

@@ -127,92 +127,53 @@ func (c *CLI) newAdminClusterNodeMetricsCommand() *cobra.Command {
 }
 
 func renderClusterNodeDiagnosis(w io.Writer, diagnosis clusterNodeDiagnosis) error {
-	if err := writeClusterNodeDiagnosisHeader(w, diagnosis); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w, "disk"); err != nil {
-		return err
-	}
-	if err := renderClusterNodeDiskDiagnosis(w, diagnosis); err != nil {
-		return err
-	}
-	if diagnosis.Metrics != nil {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeClusterNodeDiagnosisHeader(out, diagnosis))
+		out.Println()
+		out.Println("disk")
+		out.Do(renderClusterNodeDiskDiagnosis(out, diagnosis))
+		if diagnosis.Metrics != nil {
+			out.Println()
+			out.Println("metrics")
+			out.Do(renderClusterNodeMetricsDiagnosis(out, diagnosis))
 		}
-		if _, err := fmt.Fprintln(w, "metrics"); err != nil {
-			return err
+		if diagnosis.ControlPlaneIncident != nil {
+			out.Println()
+			out.Println("control_plane_incident")
+			out.Do(renderClusterNodeControlPlaneIncident(out, diagnosis.ControlPlaneIncident))
 		}
-		if err := renderClusterNodeMetricsDiagnosis(w, diagnosis); err != nil {
-			return err
+		if len(diagnosis.Journal) > 0 {
+			out.Println()
+			out.Println("journal")
+			out.Do(renderClusterNodeJournalDiagnosis(out, diagnosis))
 		}
-	}
-	if diagnosis.ControlPlaneIncident != nil {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if len(diagnosis.Events) > 0 {
+			out.Println()
+			out.Println("events")
+			out.Do(writeClusterEventTable(out, diagnosis.Events))
+			return
 		}
-		if _, err := fmt.Fprintln(w, "control_plane_incident"); err != nil {
-			return err
-		}
-		if err := renderClusterNodeControlPlaneIncident(w, diagnosis.ControlPlaneIncident); err != nil {
-			return err
-		}
-	}
-	if len(diagnosis.Journal) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "journal"); err != nil {
-			return err
-		}
-		if err := renderClusterNodeJournalDiagnosis(w, diagnosis); err != nil {
-			return err
-		}
-	}
-	if len(diagnosis.Events) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "events"); err != nil {
-			return err
-		}
-		return writeClusterEventTable(w, diagnosis.Events)
-	}
-	return nil
+	})
 }
 
 func writeClusterNodeDiagnosisHeader(w io.Writer, diagnosis clusterNodeDiagnosis) error {
-	nodeName := ""
-	nodeStatus := ""
-	nodeRegion := ""
-	nodeRuntime := ""
-	if diagnosis.Node != nil {
-		nodeName = strings.TrimSpace(diagnosis.Node.Name)
-		nodeStatus = strings.TrimSpace(diagnosis.Node.Status)
-		nodeRegion = strings.TrimSpace(diagnosis.Node.Region)
-		nodeRuntime = strings.TrimSpace(diagnosis.Node.RuntimeID)
-	}
-	pairs := []kvPair{
-		{Key: "node", Value: nodeName},
-		{Key: "status", Value: nodeStatus},
-		{Key: "region", Value: nodeRegion},
-		{Key: "runtime_id", Value: nodeRuntime},
-		{Key: "summary", Value: strings.TrimSpace(diagnosis.Summary)},
-		{Key: "janitor_namespace", Value: strings.TrimSpace(diagnosis.JanitorNamespace)},
-		{Key: "janitor_pod", Value: strings.TrimSpace(diagnosis.JanitorPod)},
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	for _, warning := range diagnosis.Warnings {
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		nodeName := ""
+		nodeStatus := ""
+		nodeRegion := ""
+		nodeRuntime := ""
+		if diagnosis.Node != nil {
+			nodeName = strings.TrimSpace(diagnosis.Node.Name)
+			nodeStatus = strings.TrimSpace(diagnosis.Node.Status)
+			nodeRegion = strings.TrimSpace(diagnosis.Node.Region)
+			nodeRuntime = strings.TrimSpace(diagnosis.Node.RuntimeID)
 		}
-	}
-	return nil
+		pairs := []string{"node", nodeName, "status", nodeStatus, "region", nodeRegion, "runtime_id", nodeRuntime, "summary", strings.TrimSpace(diagnosis.Summary), "janitor_namespace", strings.TrimSpace(diagnosis.JanitorNamespace), "janitor_pod", strings.TrimSpace(diagnosis.JanitorPod)}
+		out.Do(writeKVs(out, pairs...))
+		for _, warning := range diagnosis.Warnings {
+			out.Printf("warning=%s\n", warning)
+		}
+	})
 }
 
 func renderClusterNodeDiskDiagnosis(w io.Writer, diagnosis clusterNodeDiagnosis) error {
@@ -254,46 +215,29 @@ func renderClusterNodeDiskDiagnosis(w io.Writer, diagnosis clusterNodeDiagnosis)
 }
 
 func renderClusterNodeControlPlaneIncident(w io.Writer, incident *clusterNodeControlPlaneIncident) error {
-	if incident == nil {
-		return nil
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "name", Value: strings.TrimSpace(incident.Name)},
-		kvPair{Key: "primary_failure_signal", Value: strings.TrimSpace(incident.PrimaryFailureSignal)},
-		kvPair{Key: "root_cause_status", Value: strings.TrimSpace(incident.RootCauseStatus)},
-		kvPair{Key: "archive_path", Value: strings.TrimSpace(incident.ArchivePath)},
-		kvPair{Key: "path", Value: strings.TrimSpace(incident.Path)},
-		kvPair{Key: "baseline_first", Value: strings.TrimSpace(incident.BaselineFirst)},
-		kvPair{Key: "baseline_last", Value: strings.TrimSpace(incident.BaselineLast)},
-	); err != nil {
-		return err
-	}
-	if len(incident.EvidenceCounts) > 0 {
-		if _, err := fmt.Fprintln(w, "evidence_counts"); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		if incident == nil {
+			return
 		}
-		keys := make([]string, 0, len(incident.EvidenceCounts))
-		for key := range incident.EvidenceCounts {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if _, err := fmt.Fprintf(w, "%s=%d\n", key, incident.EvidenceCounts[key]); err != nil {
-				return err
+		out.KVs("name", strings.TrimSpace(incident.Name), "primary_failure_signal", strings.TrimSpace(incident.PrimaryFailureSignal), "root_cause_status", strings.TrimSpace(incident.RootCauseStatus), "archive_path", strings.TrimSpace(incident.ArchivePath), "path", strings.TrimSpace(incident.Path), "baseline_first", strings.TrimSpace(incident.BaselineFirst), "baseline_last", strings.TrimSpace(incident.BaselineLast))
+		if len(incident.EvidenceCounts) > 0 {
+			out.Println("evidence_counts")
+			keys := make([]string, 0, len(incident.EvidenceCounts))
+			for key := range incident.EvidenceCounts {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				out.Printf("%s=%d\n", key, incident.EvidenceCounts[key])
 			}
 		}
-	}
-	for _, evidence := range incident.SelectedEvidence {
-		if _, err := fmt.Fprintf(w, "evidence=%s\n", strings.TrimSpace(evidence)); err != nil {
-			return err
+		for _, evidence := range incident.SelectedEvidence {
+			out.Printf("evidence=%s\n", strings.TrimSpace(evidence))
 		}
-	}
-	for _, check := range incident.NextChecks {
-		if _, err := fmt.Fprintf(w, "next_check=%s\n", strings.TrimSpace(check)); err != nil {
-			return err
+		for _, check := range incident.NextChecks {
+			out.Printf("next_check=%s\n", strings.TrimSpace(check))
 		}
-	}
-	return nil
+	})
 }
 
 func renderClusterNodeJournalDiagnosis(w io.Writer, diagnosis clusterNodeDiagnosis) error {
@@ -313,13 +257,7 @@ func renderClusterNodeJournalDiagnosis(w io.Writer, diagnosis clusterNodeDiagnos
 }
 
 func writeClusterServiceDetail(w io.Writer, service model.ClusterServiceDetail) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "namespace", Value: service.Namespace},
-		kvPair{Key: "name", Value: service.Name},
-		kvPair{Key: "type", Value: firstNonEmpty(service.Type, "-")},
-		kvPair{Key: "cluster_ip", Value: firstNonEmpty(service.ClusterIP, "-")},
-		kvPair{Key: "external_name", Value: firstNonEmpty(service.ExternalName, "-")},
-	); err != nil {
+	if err := writeKVs(w, "namespace", service.Namespace, "name", service.Name, "type", firstNonEmpty(service.Type, "-"), "cluster_ip", firstNonEmpty(service.ClusterIP, "-"), "external_name", firstNonEmpty(service.ExternalName, "-")); err != nil {
 		return err
 	}
 	if len(service.Ports) > 0 {
@@ -369,28 +307,20 @@ func writeClusterServiceDetail(w io.Writer, service model.ClusterServiceDetail) 
 }
 
 func renderClusterNodeMetricsDiagnosis(w io.Writer, diagnosis clusterNodeDiagnosis) error {
-	if diagnosis.Metrics == nil {
-		return nil
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "status", Value: strings.TrimSpace(diagnosis.Metrics.Status)},
-		kvPair{Key: "summary", Value: strings.TrimSpace(diagnosis.Metrics.Summary)},
-	); err != nil {
-		return err
-	}
-	evidence := append([]string(nil), diagnosis.Metrics.Evidence...)
-	sort.Strings(evidence)
-	for _, item := range evidence {
-		if _, err := fmt.Fprintf(w, "evidence=%s\n", item); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		if diagnosis.Metrics == nil {
+			return
 		}
-	}
-	for _, warning := range diagnosis.Metrics.Warnings {
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
+		out.KVs("status", strings.TrimSpace(diagnosis.Metrics.Status), "summary", strings.TrimSpace(diagnosis.Metrics.Summary))
+		evidence := append([]string(nil), diagnosis.Metrics.Evidence...)
+		sort.Strings(evidence)
+		for _, item := range evidence {
+			out.Printf("evidence=%s\n", item)
 		}
-	}
-	return nil
+		for _, warning := range diagnosis.Metrics.Warnings {
+			out.Printf("warning=%s\n", warning)
+		}
+	})
 }
 
 func formatOptionalBytes(value *int64) string {

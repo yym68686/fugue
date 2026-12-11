@@ -87,7 +87,7 @@ func (c *CLI) newAutomationListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.ListUserAutomationPolicies(tenantID, projectID)
+			response, err := doOpenAPIQuery[model.AutomationPolicyListResponse](client, opListUserAutomationPolicies, queryValues("tenant_id", tenantID, "project_id", projectID), nil)
 			if err != nil {
 				return err
 			}
@@ -148,7 +148,7 @@ fugue automation create api --name "API unavailable recovery" --mode shadow --wi
 			if err != nil {
 				return err
 			}
-			policy, err := client.CreateUserAutomationPolicy(request)
+			policy, err := doOpenAPI[model.AutomationPolicy](client, opCreateUserAutomationPolicy, request)
 			if err != nil {
 				return err
 			}
@@ -286,11 +286,7 @@ func (c *CLI) newAutomationDeleteCommand() *cobra.Command {
 				return fmt.Errorf("automation delete returned policy %q instead of %q", response.Policy.ID, policyID)
 			}
 			return c.renderJSONOr(response, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "deleted", Value: fmt.Sprintf("%t", response.Deleted)},
-					kvPair{Key: "policy_id", Value: firstNonEmpty(response.Policy.ID, "-")},
-					kvPair{Key: "generation", Value: fmt.Sprintf("%d", response.Policy.Generation)},
-				)
+				return writeKVs(c.stdout, "deleted", fmt.Sprintf("%t", response.Deleted), "policy_id", firstNonEmpty(response.Policy.ID, "-"), "generation", fmt.Sprintf("%d", response.Policy.Generation))
 			})
 		},
 	}

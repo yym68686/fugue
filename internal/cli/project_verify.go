@@ -153,41 +153,35 @@ func (c *CLI) verifyProjectHTTP(detail consoleProjectDetailResponse, paths, serv
 }
 
 func renderProjectVerifyResults(w io.Writer, results []projectVerifyResult) error {
-	okCount := 0
-	for _, result := range results {
-		if result.OK {
-			okCount++
-		}
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "checks", Value: fmt.Sprintf("%d", len(results))},
-		kvPair{Key: "passed", Value: fmt.Sprintf("%d", okCount)},
-		kvPair{Key: "failed", Value: fmt.Sprintf("%d", len(results)-okCount)},
-	); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeTabTable(w,
-		"SERVICE\tPATH\tSTATUS\tDURATION\tRESULT", func(tw *errWriter) {
-			for _, result := range results {
-				status := "-"
-				if result.StatusCode > 0 {
-					status = fmt.Sprintf("%d", result.StatusCode)
-				}
-				outcome := "ok"
-				if !result.OK {
-					outcome = firstNonEmptyTrimmed(result.Error, "failed")
-				}
-				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
-					displayProjectStatusValue(result.Service),
-					displayProjectStatusValue(result.Path),
-					displayProjectStatusValue(status),
-					displayProjectStatusValue(result.ResponseTime),
-					displayProjectStatusValue(outcome))
+	return writeOut(w, func(out *errWriter) {
+		okCount := 0
+		for _, result := range results {
+			if result.OK {
+				okCount++
 			}
-		})
+		}
+		out.KVs("checks", fmt.Sprintf("%d", len(results)), "passed", fmt.Sprintf("%d", okCount), "failed", fmt.Sprintf("%d", len(results)-okCount))
+		out.Println()
+		out.Do(writeTabTable(out,
+			"SERVICE\tPATH\tSTATUS\tDURATION\tRESULT", func(tw *errWriter) {
+				for _, result := range results {
+					status := "-"
+					if result.StatusCode > 0 {
+						status = fmt.Sprintf("%d", result.StatusCode)
+					}
+					outcome := "ok"
+					if !result.OK {
+						outcome = firstNonEmptyTrimmed(result.Error, "failed")
+					}
+					tw.Printf("%s\t%s\t%s\t%s\t%s\n",
+						displayProjectStatusValue(result.Service),
+						displayProjectStatusValue(result.Path),
+						displayProjectStatusValue(status),
+						displayProjectStatusValue(result.ResponseTime),
+						displayProjectStatusValue(outcome))
+				}
+			}))
+	})
 }
 
 func resolveVerifyTarget(baseURL, pathValue string) (string, error) {

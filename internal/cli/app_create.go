@@ -102,7 +102,7 @@ to prepare the first release artifact.
 			} else if projectSel.Create != nil {
 				return fmt.Errorf("app create does not support creating a project implicitly; create the project first or pass an existing --project")
 			}
-			app, err := client.CreateApp(request)
+			app, err := doOpenAPIQueryField[model.App](client, opCreateApp, nil, request, "app")
 			if err != nil {
 				return err
 			}
@@ -227,19 +227,9 @@ func applyCLIStartupCommand(spec *model.AppSpec, raw string) {
 }
 
 func (c *CLI) renderAppCreateResult(app model.App) error {
-	pairs := []kvPair{
-		{Key: "app", Value: app.Name},
-		{Key: "phase", Value: strings.TrimSpace(app.Status.Phase)},
-		{Key: "source", Value: sourceTypeForSync(app.Source)},
-		{Key: "source_ref", Value: sourceRef(app.Source)},
-		{Key: "next_step", Value: fmt.Sprintf("fugue app build %s", app.Name)},
-	}
+	pairs := []string{"app", app.Name, "phase", strings.TrimSpace(app.Status.Phase), "source", sourceTypeForSync(app.Source), "source_ref", sourceRef(app.Source), "next_step", fmt.Sprintf("fugue app build %s", app.Name)}
 	if c.showIDs() {
-		pairs = append(pairs,
-			kvPair{Key: "app_id", Value: app.ID},
-			kvPair{Key: "project_id", Value: app.ProjectID},
-			kvPair{Key: "tenant_id", Value: app.TenantID},
-		)
+		pairs = append(pairs, "app_id", app.ID, "project_id", app.ProjectID, "tenant_id", app.TenantID)
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }

@@ -70,11 +70,7 @@ func (c *CLI) newAppEdgeRouteDecisionsCommand() *cobra.Command {
 			if err := renderAppObservabilityHeader(c.stdout, response.Source, response.Window); err != nil {
 				return err
 			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "domain", Value: response.Domain},
-				kvPair{Key: "decisions", Value: formatInt(len(response.Decisions))},
-				kvPair{Key: "missing_links", Value: formatInt(len(response.MissingLinks))},
-			)
+			return writeKVs(c.stdout, "domain", response.Domain, "decisions", formatInt(len(response.Decisions)), "missing_links", formatInt(len(response.MissingLinks)))
 		},
 	}
 	addAppObservabilityWindowFlags(cmd, &opts.appObservabilityWindowOptions)
@@ -248,136 +244,87 @@ func addAppObservabilityWindowFlags(cmd *cobra.Command, opts *appObservabilityWi
 }
 
 func renderAppObservabilityMetricsSummary(w io.Writer, response appObservabilityMetricsSummaryResponse) error {
-	if err := renderAppObservabilityHeader(w, response.Source, response.Window); err != nil {
-		return err
-	}
-	if err := writeKeyValues(w, kvPair{Key: "metrics", Value: formatInt(len(response.Metrics))}); err != nil {
-		return err
-	}
-	if len(response.Metrics) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeGenericMapTable(w, response.Metrics)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(renderAppObservabilityHeader(out, response.Source, response.Window))
+		out.KVs("metrics", formatInt(len(response.Metrics)))
+		if len(response.Metrics) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeGenericMapTable(out, response.Metrics))
+	})
 }
 
 func renderAppObservabilityMetricsQuery(w io.Writer, response appObservabilityMetricsQueryResponse) error {
-	if err := renderAppObservabilityHeader(w, response.Source, response.Window); err != nil {
-		return err
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "query", Value: strings.TrimSpace(response.Query)},
-		kvPair{Key: "metrics", Value: formatInt(len(response.Metrics))},
-	); err != nil {
-		return err
-	}
-	if len(response.Metrics) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeGenericMapTable(w, response.Metrics)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(renderAppObservabilityHeader(out, response.Source, response.Window))
+		out.KVs("query", strings.TrimSpace(response.Query), "metrics", formatInt(len(response.Metrics)))
+		if len(response.Metrics) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeGenericMapTable(out, response.Metrics))
+	})
 }
 
 func renderAppObservabilityLogs(w io.Writer, response appObservabilityLogsQueryResponse) error {
-	if err := renderAppObservabilityHeader(w, response.Source, response.Window); err != nil {
-		return err
-	}
-	if err := writeKeyValues(w, kvPair{Key: "logs", Value: formatInt(len(response.Logs))}); err != nil {
-		return err
-	}
-	if len(response.Logs) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeGenericMapTable(w, response.Logs)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(renderAppObservabilityHeader(out, response.Source, response.Window))
+		out.KVs("logs", formatInt(len(response.Logs)))
+		if len(response.Logs) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeGenericMapTable(out, response.Logs))
+	})
 }
 
 func renderAppObservabilityRequests(w io.Writer, response appObservabilityRequestsResponse, fields []string) error {
-	if err := renderAppObservabilityHeader(w, response.Source, response.Window); err != nil {
-		return err
-	}
-	if err := writeKeyValues(w, kvPair{Key: "requests", Value: formatInt(len(response.Requests))}); err != nil {
-		return err
-	}
-	if len(response.Requests) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if len(fields) > 0 {
-		return writeAppObservabilityRequestFieldTable(w, response.Requests, fields)
-	}
-	return writeGenericMapTable(w, response.Requests)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(renderAppObservabilityHeader(out, response.Source, response.Window))
+		out.KVs("requests", formatInt(len(response.Requests)))
+		if len(response.Requests) == 0 {
+			return
+		}
+		out.Println()
+		if len(fields) > 0 {
+			out.Do(writeAppObservabilityRequestFieldTable(out, response.Requests, fields))
+			return
+		}
+		out.Do(writeGenericMapTable(out, response.Requests))
+	})
 }
 
 func renderAppObservabilityTrace(w io.Writer, response appObservabilityTraceResponse) error {
-	if err := renderAppObservabilityHeader(w, response.Source, appObservabilityWindow{}); err != nil {
-		return err
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "trace_id", Value: response.TraceID},
-		kvPair{Key: "spans", Value: formatInt(len(response.Spans))},
-	); err != nil {
-		return err
-	}
-	if len(response.Spans) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeGenericMapTable(w, response.Spans)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(renderAppObservabilityHeader(out, response.Source, appObservabilityWindow{}))
+		out.KVs("trace_id", response.TraceID, "spans", formatInt(len(response.Spans)))
+		if len(response.Spans) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeGenericMapTable(out, response.Spans))
+	})
 }
 
 func renderAppObservabilityDiagnosis(w io.Writer, response appObservabilityDiagnosisResponse) error {
-	if err := renderAppObservabilityHeader(w, response.Source, response.Window); err != nil {
-		return err
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "bottleneck", Value: strings.TrimSpace(response.Diagnosis.Bottleneck)},
-		kvPair{Key: "confidence", Value: fmt.Sprintf("%.2f", response.Diagnosis.Confidence)},
-	); err != nil {
-		return err
-	}
-	for _, evidence := range response.Diagnosis.Evidence {
-		if _, err := fmt.Fprintf(w, "evidence=%s\n", strings.TrimSpace(evidence)); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(renderAppObservabilityHeader(out, response.Source, response.Window))
+		out.Do(writeKVs(out, "bottleneck", strings.TrimSpace(response.Diagnosis.Bottleneck), "confidence", fmt.Sprintf("%.2f", response.Diagnosis.Confidence)))
+		for _, evidence := range response.Diagnosis.Evidence {
+			out.Printf("evidence=%s\n", strings.TrimSpace(evidence))
 		}
-	}
-	for _, action := range response.Diagnosis.NextActions {
-		if _, err := fmt.Fprintf(w, "next_action=%s\n", strings.TrimSpace(action)); err != nil {
-			return err
+		for _, action := range response.Diagnosis.NextActions {
+			out.Printf("next_action=%s\n", strings.TrimSpace(action))
 		}
-	}
-	return nil
+	})
 }
 
 func renderAppObservabilityHeader(w io.Writer, source appObservabilitySourceStatus, window appObservabilityWindow) error {
-	pairs := []kvPair{
-		{Key: "observability_status", Value: strings.TrimSpace(source.Status)},
-		{Key: "available", Value: fmt.Sprintf("%t", source.Available)},
-		{Key: "mode", Value: strings.TrimSpace(source.Mode)},
-		{Key: "retention", Value: strings.TrimSpace(source.Retention)},
-		{Key: "active_exporters", Value: strings.Join(source.ActiveExporters, ",")},
-		{Key: "reason", Value: strings.TrimSpace(source.Reason)},
-	}
-	if strings.TrimSpace(source.Freshness) != "" {
-		pairs = append(pairs, kvPair{Key: "freshness", Value: strings.TrimSpace(source.Freshness)})
-	}
-	if strings.TrimSpace(window.Since) != "" || strings.TrimSpace(window.Until) != "" {
-		pairs = append(pairs,
-			kvPair{Key: "since", Value: strings.TrimSpace(window.Since)},
-			kvPair{Key: "until", Value: strings.TrimSpace(window.Until)},
-		)
-	}
-	return writeKeyValues(w, pairs...)
+	pairs := []string{"observability_status", strings.TrimSpace(source.Status), "available", fmt.Sprintf("%t", source.Available), "mode", strings.TrimSpace(source.Mode), "retention", strings.TrimSpace(source.Retention), "active_exporters", strings.Join(source.ActiveExporters, ","), "reason", strings.TrimSpace(source.Reason)}
+	appendIf(&pairs, strings.TrimSpace(source.Freshness) != "", "freshness", strings.TrimSpace(source.Freshness))
+	appendIf(&pairs, strings.TrimSpace(window.Since) != "" || strings.TrimSpace(window.Until) != "", "since", strings.TrimSpace(window.Since), "until", strings.TrimSpace(window.Until))
+	return writeKVs(w, pairs...)
 }
 
 func writeGenericMapTable(w io.Writer, rows []map[string]any) error {

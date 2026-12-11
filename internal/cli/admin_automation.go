@@ -23,7 +23,7 @@ func (c *CLI) newAdminAutomationListCommand() *cobra.Command {
 		Short:   "List managed automation policies",
 		Args:    cobra.NoArgs,
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			response, err := client.ListAutomationPolicies()
+			response, err := doOpenAPI[model.AutomationPolicyListResponse](client, opListAutomationPolicies, nil)
 			if err != nil {
 				return err
 			}
@@ -38,7 +38,7 @@ func (c *CLI) newAdminAutomationShowCommand() *cobra.Command {
 		Short: "Show one managed automation policy",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			policy, err := client.GetAutomationPolicy(args[0])
+			policy, err := doOpenAPI[model.AutomationPolicy](client, opGetAutomationPolicy, nil, args[0])
 			if err != nil {
 				return err
 			}
@@ -69,84 +69,31 @@ func writeAutomationPolicyTable(w io.Writer, policies []model.AutomationPolicy) 
 }
 
 func writeAutomationPolicy(w io.Writer, policy model.AutomationPolicy) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "policy_id", Value: firstNonEmpty(policy.ID, "-")},
-		kvPair{Key: "name", Value: firstNonEmpty(policy.Name, "-")},
-		kvPair{Key: "description", Value: firstNonEmpty(policy.Description, "-")},
-		kvPair{Key: "kind", Value: firstNonEmpty(policy.Kind, "-")},
-		kvPair{Key: "owner_type", Value: firstNonEmpty(policy.OwnerType, "-")},
-		kvPair{Key: "tenant_id", Value: firstNonEmpty(policy.TenantID, "-")},
-		kvPair{Key: "project_id", Value: firstNonEmpty(policy.ProjectID, "-")},
-		kvPair{Key: "scope", Value: automationScopeDisplay(policy.Scope)},
-		kvPair{Key: "mode", Value: firstNonEmpty(policy.Mode, "-")},
-		kvPair{Key: "priority", Value: fmt.Sprintf("%d", policy.Priority)},
-		kvPair{Key: "managed", Value: fmt.Sprintf("%t", policy.Managed)},
-		kvPair{Key: "source_ref", Value: firstNonEmpty(policy.SourceRef, "-")},
-		kvPair{Key: "generation", Value: fmt.Sprintf("%d", policy.Generation)},
-		kvPair{Key: "created_at", Value: formatTime(policy.CreatedAt)},
-		kvPair{Key: "updated_at", Value: formatTime(policy.UpdatedAt)},
-	); err != nil {
-		return err
-	}
-	if len(policy.Metadata) > 0 {
-		if _, err := fmt.Fprintln(w, "metadata:"); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "policy_id", firstNonEmpty(policy.ID, "-"), "name", firstNonEmpty(policy.Name, "-"), "description", firstNonEmpty(policy.Description, "-"), "kind", firstNonEmpty(policy.Kind, "-"), "owner_type", firstNonEmpty(policy.OwnerType, "-"), "tenant_id", firstNonEmpty(policy.TenantID, "-"), "project_id", firstNonEmpty(policy.ProjectID, "-"), "scope", automationScopeDisplay(policy.Scope), "mode", firstNonEmpty(policy.Mode, "-"), "priority", fmt.Sprintf("%d", policy.Priority), "managed", fmt.Sprintf("%t", policy.Managed), "source_ref", firstNonEmpty(policy.SourceRef, "-"), "generation", fmt.Sprintf("%d", policy.Generation), "created_at", formatTime(policy.CreatedAt), "updated_at", formatTime(policy.UpdatedAt)))
+		if len(policy.Metadata) > 0 {
+			out.Println("metadata:")
+			out.Do(writeStringMap(out, policy.Metadata))
 		}
-		if err := writeStringMap(w, policy.Metadata); err != nil {
-			return err
-		}
-	}
-	for index, rule := range policy.Rules {
-		if _, err := fmt.Fprintf(w, "\nrule[%d]:\n", index); err != nil {
-			return err
-		}
-		requestMetric := "-"
-		requestWindow := "-"
-		requestStatusCodes := "-"
-		requestErrorClasses := "-"
-		if selector := rule.Trigger.RequestMetric; selector != nil {
-			requestMetric = firstNonEmpty(selector.Metric, "-")
-			requestWindow = firstNonEmpty(selector.Window, "-")
-			requestStatusCodes = automationStatusCodesDisplay(selector.StatusCodes)
-			requestErrorClasses = stringsJoin(selector.ErrorClasses)
-		}
-		if err := writeKeyValues(w,
-			kvPair{Key: "id", Value: firstNonEmpty(rule.ID, "-")},
-			kvPair{Key: "description", Value: firstNonEmpty(rule.Description, "-")},
-			kvPair{Key: "trigger_type", Value: firstNonEmpty(rule.Trigger.Type, "-")},
-			kvPair{Key: "trigger_source", Value: firstNonEmpty(rule.Trigger.Source, "-")},
-			kvPair{Key: "request_metric", Value: requestMetric},
-			kvPair{Key: "request_window", Value: requestWindow},
-			kvPair{Key: "request_status_codes", Value: requestStatusCodes},
-			kvPair{Key: "request_error_classes", Value: requestErrorClasses},
-			kvPair{Key: "invariant_id", Value: firstNonEmpty(rule.Trigger.InvariantID, "-")},
-			kvPair{Key: "required_evidence", Value: stringsJoin(rule.Trigger.RequiredEvidence)},
-			kvPair{Key: "minimum_samples", Value: fmt.Sprintf("%d", rule.Trigger.MinimumSamples)},
-			kvPair{Key: "minimum_failure_domains", Value: fmt.Sprintf("%d", rule.Trigger.MinimumFailureDomains)},
-			kvPair{Key: "action_type", Value: firstNonEmpty(rule.Action.Type, "-")},
-			kvPair{Key: "gate_policy", Value: firstNonEmpty(rule.Safety.GatePolicyID, "-")},
-			kvPair{Key: "action_contract", Value: firstNonEmpty(rule.Safety.ActionContractID, "-")},
-			kvPair{Key: "ttl", Value: firstNonEmpty(rule.Safety.TTL, "-")},
-			kvPair{Key: "recovery_condition", Value: firstNonEmpty(rule.Safety.RecoveryCondition, "-")},
-			kvPair{Key: "rollback_action", Value: firstNonEmpty(rule.Safety.RollbackAction, "-")},
-			kvPair{Key: "requires_rollback_target", Value: fmt.Sprintf("%t", rule.Safety.RequiresRollbackTarget)},
-			kvPair{Key: "requires_audit", Value: fmt.Sprintf("%t", rule.Safety.RequiresAudit)},
-			kvPair{Key: "requires_wal", Value: fmt.Sprintf("%t", rule.Safety.RequiresWAL)},
-			kvPair{Key: "requires_idempotency_key", Value: fmt.Sprintf("%t", rule.Safety.RequiresIdempotencyKey)},
-			kvPair{Key: "requires_fencing_token", Value: fmt.Sprintf("%t", rule.Safety.RequiresFencingToken)},
-		); err != nil {
-			return err
-		}
-		if len(rule.Action.Parameters) > 0 {
-			if _, err := fmt.Fprintln(w, "action_parameters:"); err != nil {
-				return err
+		for index, rule := range policy.Rules {
+			out.Printf("\nrule[%d]:\n", index)
+			requestMetric := "-"
+			requestWindow := "-"
+			requestStatusCodes := "-"
+			requestErrorClasses := "-"
+			if selector := rule.Trigger.RequestMetric; selector != nil {
+				requestMetric = firstNonEmpty(selector.Metric, "-")
+				requestWindow = firstNonEmpty(selector.Window, "-")
+				requestStatusCodes = automationStatusCodesDisplay(selector.StatusCodes)
+				requestErrorClasses = stringsJoin(selector.ErrorClasses)
 			}
-			if err := writeStringMap(w, rule.Action.Parameters); err != nil {
-				return err
+			out.Do(writeKVs(out, "id", firstNonEmpty(rule.ID, "-"), "description", firstNonEmpty(rule.Description, "-"), "trigger_type", firstNonEmpty(rule.Trigger.Type, "-"), "trigger_source", firstNonEmpty(rule.Trigger.Source, "-"), "request_metric", requestMetric, "request_window", requestWindow, "request_status_codes", requestStatusCodes, "request_error_classes", requestErrorClasses, "invariant_id", firstNonEmpty(rule.Trigger.InvariantID, "-"), "required_evidence", stringsJoin(rule.Trigger.RequiredEvidence), "minimum_samples", fmt.Sprintf("%d", rule.Trigger.MinimumSamples), "minimum_failure_domains", fmt.Sprintf("%d", rule.Trigger.MinimumFailureDomains), "action_type", firstNonEmpty(rule.Action.Type, "-"), "gate_policy", firstNonEmpty(rule.Safety.GatePolicyID, "-"), "action_contract", firstNonEmpty(rule.Safety.ActionContractID, "-"), "ttl", firstNonEmpty(rule.Safety.TTL, "-"), "recovery_condition", firstNonEmpty(rule.Safety.RecoveryCondition, "-"), "rollback_action", firstNonEmpty(rule.Safety.RollbackAction, "-"), "requires_rollback_target", fmt.Sprintf("%t", rule.Safety.RequiresRollbackTarget), "requires_audit", fmt.Sprintf("%t", rule.Safety.RequiresAudit), "requires_wal", fmt.Sprintf("%t", rule.Safety.RequiresWAL), "requires_idempotency_key", fmt.Sprintf("%t", rule.Safety.RequiresIdempotencyKey), "requires_fencing_token", fmt.Sprintf("%t", rule.Safety.RequiresFencingToken)))
+			if len(rule.Action.Parameters) > 0 {
+				out.Println("action_parameters:")
+				out.Do(writeStringMap(out, rule.Action.Parameters))
 			}
 		}
-	}
-	return nil
+	})
 }
 
 func automationScopeDisplay(scope model.AutomationScope) string {

@@ -56,7 +56,7 @@ fugue app move-project api --to backend --include-bound-services --on-conflict r
 			if err := requireConfirmedProjectMove(opts.DryRun, opts.Confirm, "app move-project"); err != nil {
 				return err
 			}
-			plan, err := client.MoveAppProject(app.ID, appProjectMoveRequest{
+			plan, err := doOpenAPI[projectMovePlan](client, opMoveAppProject, appProjectMoveRequest{
 				TargetProjectID:      targetProjectID,
 				TargetProjectName:    targetProjectName,
 				CreateProject:        opts.CreateProject,
@@ -64,7 +64,7 @@ fugue app move-project api --to backend --include-bound-services --on-conflict r
 				IncludeBoundServices: opts.IncludeBoundServices,
 				OnConflict:           opts.OnConflict,
 				DryRun:               opts.DryRun,
-			})
+			}, app.ID)
 			if err != nil {
 				return err
 			}
@@ -104,7 +104,7 @@ fugue service move-project shared-db --to analytics --on-conflict rename --confi
 			if err := requireConfirmedProjectMove(opts.DryRun, opts.Confirm, "service move-project"); err != nil {
 				return err
 			}
-			plan, err := client.MoveBackingServiceProject(service.ID, serviceProjectMoveRequest{TargetProjectID: targetProjectID, TargetProjectName: targetProjectName, CreateProject: opts.CreateProject, OnConflict: opts.OnConflict, DryRun: opts.DryRun})
+			plan, err := doOpenAPI[projectMovePlan](client, opMoveBackingServiceProject, serviceProjectMoveRequest{TargetProjectID: targetProjectID, TargetProjectName: targetProjectName, CreateProject: opts.CreateProject, OnConflict: opts.OnConflict, DryRun: opts.DryRun}, service.ID)
 			if err != nil {
 				return err
 			}
@@ -199,7 +199,7 @@ func (c *CLI) runProjectSplit(projectRef string, opts projectSplitCommandOptions
 	if dryRun {
 		plan, err = client.PlanProjectSplit(project.ID, request)
 	} else {
-		plan, err = client.SplitProject(project.ID, request)
+		plan, err = doOpenAPI[projectMovePlan](client, opSplitProject, request, project.ID)
 	}
 	if err != nil {
 		return err
@@ -323,17 +323,7 @@ func (c *CLI) renderProjectMovePlan(plan projectMovePlan) error {
 		return c.writeJSON(map[string]any{"plan": redactProjectMovePlanForOutput(plan)})
 	}
 	projectNames := mapProjectNamesByID(append(append([]model.Project{plan.SourceProject}, plan.TargetProjects...), plan.CreatedProjects...))
-	if err := writeKeyValues(c.stdout,
-		kvPair{Key: "dry_run", Value: fmt.Sprintf("%t", plan.DryRun)},
-		kvPair{Key: "source_project", Value: formatDisplayName(firstNonEmptyTrimmed(plan.SourceProject.Name, plan.SourceProject.ID), plan.SourceProject.ID, c.showIDs())},
-		kvPair{Key: "target_projects", Value: formatProjectMoveProjectList(plan.TargetProjects, c.showIDs())},
-		kvPair{Key: "created_projects", Value: formatProjectMoveProjectList(plan.CreatedProjects, c.showIDs())},
-		kvPair{Key: "apps", Value: fmt.Sprintf("%d", len(plan.Apps))},
-		kvPair{Key: "backing_services", Value: fmt.Sprintf("%d", len(plan.BackingServices))},
-		kvPair{Key: "binding_updates", Value: fmt.Sprintf("%d", len(plan.Bindings))},
-		kvPair{Key: "warnings", Value: fmt.Sprintf("%d", len(plan.Warnings))},
-		kvPair{Key: "blockers", Value: fmt.Sprintf("%d", len(plan.Blockers))},
-	); err != nil {
+	if err := writeKVs(c.stdout, "dry_run", fmt.Sprintf("%t", plan.DryRun), "source_project", formatDisplayName(firstNonEmptyTrimmed(plan.SourceProject.Name, plan.SourceProject.ID), plan.SourceProject.ID, c.showIDs()), "target_projects", formatProjectMoveProjectList(plan.TargetProjects, c.showIDs()), "created_projects", formatProjectMoveProjectList(plan.CreatedProjects, c.showIDs()), "apps", fmt.Sprintf("%d", len(plan.Apps)), "backing_services", fmt.Sprintf("%d", len(plan.BackingServices)), "binding_updates", fmt.Sprintf("%d", len(plan.Bindings)), "warnings", fmt.Sprintf("%d", len(plan.Warnings)), "blockers", fmt.Sprintf("%d", len(plan.Blockers))); err != nil {
 		return err
 	}
 	if len(plan.Apps) > 0 {

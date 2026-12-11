@@ -312,24 +312,12 @@ func appImageRedeployStatus(version appImageVersion) string {
 }
 
 func writeAppImageTrackingSummary(w io.Writer, tracking model.AppImageTracking) error {
-	return writeKeyValues(w,
-		kvPair{Key: "app_id", Value: tracking.AppID},
-		kvPair{Key: "image_ref", Value: tracking.ImageRef},
-		kvPair{Key: "enabled", Value: fmt.Sprintf("%t", tracking.Enabled)},
-		kvPair{Key: "last_seen_digest", Value: tracking.LastSeenDigest},
-		kvPair{Key: "last_queued_digest", Value: tracking.LastQueuedDigest},
-		kvPair{Key: "last_deployed_digest", Value: tracking.LastDeployedDigest},
-		kvPair{Key: "last_operation_id", Value: tracking.LastOperationID},
-		kvPair{Key: "last_event", Value: tracking.LastEvent},
-		kvPair{Key: "last_checked_at", Value: formatOptionalTimePtr(tracking.LastCheckedAt)},
-		kvPair{Key: "last_triggered_at", Value: formatOptionalTimePtr(tracking.LastTriggeredAt)},
-		kvPair{Key: "last_error", Value: tracking.LastError},
-	)
+	return writeKVs(w, "app_id", tracking.AppID, "image_ref", tracking.ImageRef, "enabled", fmt.Sprintf("%t", tracking.Enabled), "last_seen_digest", tracking.LastSeenDigest, "last_queued_digest", tracking.LastQueuedDigest, "last_deployed_digest", tracking.LastDeployedDigest, "last_operation_id", tracking.LastOperationID, "last_event", tracking.LastEvent, "last_checked_at", formatOptionalTimePtr(tracking.LastCheckedAt), "last_triggered_at", formatOptionalTimePtr(tracking.LastTriggeredAt), "last_error", tracking.LastError)
 }
 
 func writeAppImageTrackingHistory(w io.Writer, response appImageTrackingHistoryResponse) error {
 	if response.Tracking == nil {
-		if err := writeKeyValues(w, kvPair{Key: "app_id", Value: response.AppID}, kvPair{Key: "tracking", Value: "not_configured"}); err != nil {
+		if err := writeKVs(w, "app_id", response.AppID, "tracking", "not_configured"); err != nil {
 			return err
 		}
 	} else if err := writeAppImageTrackingSummary(w, *response.Tracking); err != nil {
@@ -358,37 +346,22 @@ func writeAppImageTrackingHistory(w io.Writer, response appImageTrackingHistoryR
 }
 
 func writeAppImageTrackingDiagnosis(w io.Writer, diagnosis appImageTrackingDiagnosis) error {
-	pairs := []kvPair{
-		{Key: "category", Value: strings.TrimSpace(diagnosis.Category)},
-		{Key: "summary", Value: strings.TrimSpace(diagnosis.Summary)},
-		{Key: "hint", Value: strings.TrimSpace(diagnosis.Hint)},
-		{Key: "app_id", Value: strings.TrimSpace(diagnosis.AppID)},
-		{Key: "remote_digest", Value: shortImageTrackingDigest(diagnosis.RemoteDigest)},
-		{Key: "current_app_digest", Value: shortImageTrackingDigest(diagnosis.CurrentAppDigest)},
-	}
-	if diagnosis.ActiveOperation != nil {
-		pairs = append(pairs, kvPair{Key: "active_operation_id", Value: diagnosis.ActiveOperation.ID})
-	}
-	if diagnosis.LatestCheck != nil {
-		pairs = append(pairs,
-			kvPair{Key: "latest_decision", Value: diagnosis.LatestCheck.Decision},
-			kvPair{Key: "latest_checked_at", Value: formatTime(diagnosis.LatestCheck.CheckedAt)},
-		)
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	for _, evidence := range diagnosis.Evidence {
-		if _, err := fmt.Fprintf(w, "evidence=%s\n", evidence); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		pairs := []string{"category", strings.TrimSpace(diagnosis.Category), "summary", strings.TrimSpace(diagnosis.Summary), "hint", strings.TrimSpace(diagnosis.Hint), "app_id", strings.TrimSpace(diagnosis.AppID), "remote_digest", shortImageTrackingDigest(diagnosis.RemoteDigest), "current_app_digest", shortImageTrackingDigest(diagnosis.CurrentAppDigest)}
+		if diagnosis.ActiveOperation != nil {
+			pairs = append(pairs, "active_operation_id", diagnosis.ActiveOperation.ID)
 		}
-	}
-	for _, warning := range diagnosis.Warnings {
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
+		if diagnosis.LatestCheck != nil {
+			pairs = append(pairs, "latest_decision", diagnosis.LatestCheck.Decision, "latest_checked_at", formatTime(diagnosis.LatestCheck.CheckedAt))
 		}
-	}
-	return nil
+		out.Do(writeKVs(out, pairs...))
+		for _, evidence := range diagnosis.Evidence {
+			out.Printf("evidence=%s\n", evidence)
+		}
+		for _, warning := range diagnosis.Warnings {
+			out.Printf("warning=%s\n", warning)
+		}
+	})
 }
 
 func shortImageTrackingDigest(value string) string {
@@ -614,42 +587,14 @@ func writeClusterNodePolicyStatusTable(w io.Writer, statuses []model.ClusterNode
 }
 
 func writeClusterNodePolicyDetails(w io.Writer, status model.ClusterNodePolicyStatus) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "node", Value: status.NodeName},
-		kvPair{Key: "runtime", Value: firstNonEmpty(status.RuntimeID, "-")},
-		kvPair{Key: "tenant", Value: firstNonEmpty(status.TenantID, "-")},
-		kvPair{Key: "machine", Value: firstNonEmpty(status.MachineID, "-")},
-		kvPair{Key: "ready", Value: clusterNodeBoolLabel(status.Ready)},
-		kvPair{Key: "disk_pressure", Value: clusterNodeBoolLabel(status.DiskPressure)},
-		kvPair{Key: "filesystem_pressure", Value: clusterNodeBoolLabel(status.FilesystemPressure)},
-		kvPair{Key: "filesystem_usage", Value: clusterNodeFilesystemUsageLabel(status)},
-		kvPair{Key: "filesystem_pressure_reason", Value: firstNonEmpty(status.FilesystemReason, "-")},
-		kvPair{Key: "node_schedulable", Value: clusterNodeBoolLabel(status.NodeSchedulable)},
-		kvPair{Key: "reconciled", Value: clusterNodeBoolLabel(status.Reconciled)},
-		kvPair{Key: "block_rollout", Value: clusterNodeBoolLabel(status.BlockRollout)},
-		kvPair{Key: "gate_reason", Value: firstNonEmpty(status.GateReason, "-")},
-		kvPair{Key: "suggested_fix_command", Value: firstNonEmpty(status.SuggestedFixCommand, "-")},
-		kvPair{Key: "reconcile_reasons", Value: firstNonEmpty(strings.Join(status.ReconcileReasons, "; "), "-")},
-	); err != nil {
+	if err := writeKVs(w, "node", status.NodeName, "runtime", firstNonEmpty(status.RuntimeID, "-"), "tenant", firstNonEmpty(status.TenantID, "-"), "machine", firstNonEmpty(status.MachineID, "-"), "ready", clusterNodeBoolLabel(status.Ready), "disk_pressure", clusterNodeBoolLabel(status.DiskPressure), "filesystem_pressure", clusterNodeBoolLabel(status.FilesystemPressure), "filesystem_usage", clusterNodeFilesystemUsageLabel(status), "filesystem_pressure_reason", firstNonEmpty(status.FilesystemReason, "-"), "node_schedulable", clusterNodeBoolLabel(status.NodeSchedulable), "reconciled", clusterNodeBoolLabel(status.Reconciled), "block_rollout", clusterNodeBoolLabel(status.BlockRollout), "gate_reason", firstNonEmpty(status.GateReason, "-"), "suggested_fix_command", firstNonEmpty(status.SuggestedFixCommand, "-"), "reconcile_reasons", firstNonEmpty(strings.Join(status.ReconcileReasons, "; "), "-")); err != nil {
 		return err
 	}
 	if status.Policy != nil {
 		if _, err := fmt.Fprintln(w, "\n[policy]"); err != nil {
 			return err
 		}
-		if err := writeKeyValues(w,
-			kvPair{Key: "app_runtime", Value: formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowAppRuntime }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveAppRuntime })},
-			kvPair{Key: "builds", Value: formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowBuilds }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveBuilds })},
-			kvPair{Key: "shared_pool", Value: formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowSharedPool }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveSharedPool })},
-			kvPair{Key: "edge", Value: formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowEdge }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveEdge })},
-			kvPair{Key: "dns", Value: formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowDNS }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveDNS })},
-			kvPair{Key: "internal_maintenance", Value: formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowInternalMaintenance }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveInternalMaintenance })},
-			kvPair{Key: "dedicated_mode", Value: firstNonEmpty(clusterNodePolicyDedicatedMode(status.Policy), "-")},
-			kvPair{Key: "effective_dedicated_mode", Value: firstNonEmpty(strings.TrimSpace(status.Policy.EffectiveDedicatedMode), "-")},
-			kvPair{Key: "control_plane", Value: clusterNodePolicyControlPlane(status.Policy)},
-			kvPair{Key: "node_mode", Value: firstNonEmpty(status.Policy.NodeMode, "-")},
-			kvPair{Key: "node_health", Value: firstNonEmpty(status.Policy.NodeHealth, "-")},
-		); err != nil {
+		if err := writeKVs(w, "app_runtime", formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowAppRuntime }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveAppRuntime }), "builds", formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowBuilds }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveBuilds }), "shared_pool", formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowSharedPool }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveSharedPool }), "edge", formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowEdge }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveEdge }), "dns", formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowDNS }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveDNS }), "internal_maintenance", formatClusterNodePolicyToggle(status.Policy, func(policy *model.ClusterNodePolicy) bool { return policy.AllowInternalMaintenance }, func(policy *model.ClusterNodePolicy) bool { return policy.EffectiveInternalMaintenance }), "dedicated_mode", firstNonEmpty(clusterNodePolicyDedicatedMode(status.Policy), "-"), "effective_dedicated_mode", firstNonEmpty(strings.TrimSpace(status.Policy.EffectiveDedicatedMode), "-"), "control_plane", clusterNodePolicyControlPlane(status.Policy), "node_mode", firstNonEmpty(status.Policy.NodeMode, "-"), "node_health", firstNonEmpty(status.Policy.NodeHealth, "-")); err != nil {
 			return err
 		}
 	}

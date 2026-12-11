@@ -265,70 +265,33 @@ func findAdminUser(users []adminUserView, email string) (adminUserView, bool) {
 }
 
 func renderAdminUsersSnapshot(w io.Writer, snapshot adminUsersPageSnapshot) error {
-	pairs := []kvPair{
-		{Key: "users", Value: fmt.Sprintf("%d", len(snapshot.Users))},
-		{Key: "enrichment_state", Value: firstNonEmpty(snapshot.EnrichmentState, "pending")},
-		{Key: "admins", Value: fmt.Sprintf("%d", snapshot.Summary.AdminCount)},
-		{Key: "blocked", Value: fmt.Sprintf("%d", snapshot.Summary.BlockedCount)},
-		{Key: "deleted", Value: fmt.Sprintf("%d", snapshot.Summary.DeletedCount)},
-	}
-	if len(snapshot.Errors) > 0 {
-		pairs = append(pairs, kvPair{Key: "errors", Value: strings.Join(snapshot.Errors, " | ")})
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeAdminUsersTable(w, snapshot.Users)
+	return writeOut(w, func(out *errWriter) {
+		pairs := []string{"users", fmt.Sprintf("%d", len(snapshot.Users)), "enrichment_state", firstNonEmpty(snapshot.EnrichmentState, "pending"), "admins", fmt.Sprintf("%d", snapshot.Summary.AdminCount), "blocked", fmt.Sprintf("%d", snapshot.Summary.BlockedCount), "deleted", fmt.Sprintf("%d", snapshot.Summary.DeletedCount)}
+		if len(snapshot.Errors) > 0 {
+			pairs = append(pairs, "errors", strings.Join(snapshot.Errors, " | "))
+		}
+		out.Do(writeKVs(out, pairs...))
+		out.Println()
+		out.Do(writeAdminUsersTable(out, snapshot.Users))
+	})
 }
 
 func renderAdminUser(w io.Writer, errors []string, user adminUserView) error {
-	pairs := []kvPair{
-		{Key: "email", Value: user.Email},
-		{Key: "name", Value: user.Name},
-		{Key: "status", Value: user.Status},
-		{Key: "provider", Value: user.Provider},
-		{Key: "admin", Value: fmt.Sprintf("%t", user.IsAdmin)},
-		{Key: "verified", Value: fmt.Sprintf("%t", user.Verified)},
-		{Key: "last_login", Value: firstNonEmpty(user.LastLoginLabel, user.LastLoginExact)},
-		{Key: "service_count", Value: fmt.Sprintf("%d", user.ServiceCount)},
-		{Key: "usage", Value: summarizeAdminUserUsage(user.Usage)},
-		{Key: "billing_limit", Value: firstNonEmpty(user.Billing.LimitLabel, "unavailable")},
-		{Key: "billing_balance", Value: firstNonEmpty(user.Billing.BalanceLabel, "unavailable")},
-		{Key: "billing_monthly_estimate", Value: firstNonEmpty(user.Billing.MonthlyEstimateLabel, "unavailable")},
-		{Key: "billing_status", Value: firstNonEmpty(user.Billing.StatusLabel, "unavailable")},
-		{Key: "tenant_id", Value: firstNonEmpty(user.Billing.TenantID, workspaceTenantID(user.Workspace))},
-		{Key: "workspace", Value: workspaceTenantName(user.Workspace)},
-		{Key: "default_project", Value: workspaceDefaultProject(user.Workspace)},
-		{Key: "first_app_id", Value: workspaceFirstAppID(user.Workspace)},
-	}
-	if user.Billing.StatusReason != "" {
-		pairs = append(pairs, kvPair{Key: "billing_reason", Value: user.Billing.StatusReason})
-	}
-	if user.Billing.LoadError != "" {
-		pairs = append(pairs, kvPair{Key: "billing_error", Value: user.Billing.LoadError})
-	}
+	pairs := []string{"email", user.Email, "name", user.Name, "status", user.Status, "provider", user.Provider, "admin", fmt.Sprintf("%t", user.IsAdmin), "verified", fmt.Sprintf("%t", user.Verified), "last_login", firstNonEmpty(user.LastLoginLabel, user.LastLoginExact), "service_count", fmt.Sprintf("%d", user.ServiceCount), "usage", summarizeAdminUserUsage(user.Usage), "billing_limit", firstNonEmpty(user.Billing.LimitLabel, "unavailable"), "billing_balance", firstNonEmpty(user.Billing.BalanceLabel, "unavailable"), "billing_monthly_estimate", firstNonEmpty(user.Billing.MonthlyEstimateLabel, "unavailable"), "billing_status", firstNonEmpty(user.Billing.StatusLabel, "unavailable"), "tenant_id", firstNonEmpty(user.Billing.TenantID, workspaceTenantID(user.Workspace)), "workspace", workspaceTenantName(user.Workspace), "default_project", workspaceDefaultProject(user.Workspace), "first_app_id", workspaceFirstAppID(user.Workspace)}
+	appendIf(&pairs, user.Billing.StatusReason != "", "billing_reason", user.Billing.StatusReason)
+	appendIf(&pairs, user.Billing.LoadError != "", "billing_error", user.Billing.LoadError)
 	if len(errors) > 0 {
-		pairs = append(pairs, kvPair{Key: "snapshot_errors", Value: strings.Join(errors, " | ")})
+		pairs = append(pairs, "snapshot_errors", strings.Join(errors, " | "))
 	}
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }
 
 func renderAdminUserResolve(w io.Writer, errors []string, user adminUserView) error {
-	pairs := []kvPair{
-		{Key: "email", Value: user.Email},
-		{Key: "tenant_id", Value: firstNonEmpty(user.Billing.TenantID, workspaceTenantID(user.Workspace))},
-		{Key: "tenant_name", Value: workspaceTenantName(user.Workspace)},
-		{Key: "default_project", Value: workspaceDefaultProject(user.Workspace)},
-		{Key: "first_app_id", Value: workspaceFirstAppID(user.Workspace)},
-		{Key: "workspace_admin_key", Value: workspaceAdminKeyLabel(user.Workspace)},
-	}
+	pairs := []string{"email", user.Email, "tenant_id", firstNonEmpty(user.Billing.TenantID, workspaceTenantID(user.Workspace)), "tenant_name", workspaceTenantName(user.Workspace), "default_project", workspaceDefaultProject(user.Workspace), "first_app_id", workspaceFirstAppID(user.Workspace), "workspace_admin_key", workspaceAdminKeyLabel(user.Workspace)}
 	if len(errors) > 0 {
-		pairs = append(pairs, kvPair{Key: "snapshot_errors", Value: strings.Join(errors, " | ")})
+		pairs = append(pairs, "snapshot_errors", strings.Join(errors, " | "))
 	}
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }
 
 func renderAdminUsersUsageSnapshot(w io.Writer, snapshot adminUsersUsageSnapshot) error {

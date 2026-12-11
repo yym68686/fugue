@@ -66,24 +66,8 @@ func (c *Client) GetControlPlaneStoreStatus() (model.ControlPlaneStoreStatus, er
 	return doOpenAPI[model.ControlPlaneStoreStatus](c, opGetControlPlaneStoreStatus, nil)
 }
 
-func (c *Client) PromoteControlPlaneStore(request cliStorePromoteRequest) (storePromotionResponse, error) {
-	return doOpenAPI[storePromotionResponse](c, opPromoteControlPlaneStore, request)
-}
-
 func (c *Client) ExplainRoute(hostname string) (model.RouteExplainResponse, error) {
 	return doOpenAPI[model.RouteExplainResponse](c, opExplainRoute, nil, hostname)
-}
-
-func (c *Client) ListRouteServingModes() ([]model.RouteServingMode, error) {
-	return doOpenAPIQueryField[[]model.RouteServingMode](c, opListRouteServingModes, nil, nil, "routes")
-}
-
-func (c *Client) GetPlatformAutonomyStatus() (model.PlatformAutonomyStatus, error) {
-	return doOpenAPI[model.PlatformAutonomyStatus](c, opGetPlatformAutonomyStatus, nil)
-}
-
-func (c *Client) RunPlatformFailureDrill(request model.PlatformFailureDrillRequest) (model.PlatformFailureDrillReport, error) {
-	return doOpenAPI[model.PlatformFailureDrillReport](c, opRunPlatformFailureDrill, request)
 }
 
 func (c *Client) GetReleaseGuardStatus(subject string) (model.ReleaseGuardStatus, error) {
@@ -110,20 +94,12 @@ func (c *Client) GetInvariantDefinition(invariantID string) (model.InvariantDefi
 	return doOpenAPI[model.InvariantDefinition](c, opGetInvariantDefinition, nil, invariantID)
 }
 
-func (c *Client) GetPlatformControlInventory() (model.PlatformControlInventory, error) {
-	return doOpenAPI[model.PlatformControlInventory](c, opGetPlatformControlInventory, nil)
-}
-
 func (c *Client) ListAutomaticActionContracts() ([]model.AutomaticActionContract, error) {
 	return doOpenAPIQueryField[[]model.AutomaticActionContract](c, opListAutomaticActionContracts, nil, nil, "contracts")
 }
 
 func (c *Client) GetAutomaticActionContract(contractID string) (model.AutomaticActionContract, error) {
 	return doOpenAPI[model.AutomaticActionContract](c, opGetAutomaticActionContract, nil, contractID)
-}
-
-func (c *Client) EvaluateActionSafety(request model.ActionSafetyRequest) (model.ActionSafetyDecision, error) {
-	return doOpenAPI[model.ActionSafetyDecision](c, opEvaluateActionSafety, request)
 }
 
 func (c *Client) ExplainTrafficSafety(hostname string, minHealthyEdges int) (model.ServiceTrafficSafetyState, error) {
@@ -136,10 +112,6 @@ func (c *Client) ExplainRequest(requestID, since string) (model.RequestExplainRe
 	return doOpenAPIQuery[model.RequestExplainResponse](c, opExplainRequest, queryValues("since", since), nil, requestID)
 }
 
-func (c *Client) PreflightKeyRotation(request model.KeyRotationPreflightRequest) (model.KeyRotationPreflight, error) {
-	return doOpenAPI[model.KeyRotationPreflight](c, opPreflightKeyRotation, request)
-}
-
 func (c *Client) DNSFullZonePreflight(zone, dnssecStatus string, minHealthyNodes int) (model.DNSFullZonePreflightResponse, error) {
 	q := queryValues("zone", zone, "dnssec_status", dnssecStatus)
 	setPositiveIntQuery(q, "min_healthy_nodes", minHealthyNodes)
@@ -148,10 +120,6 @@ func (c *Client) DNSFullZonePreflight(zone, dnssecStatus string, minHealthyNodes
 
 func (c *Client) GetRobustnessStatus(subject string) (model.RobustnessStatus, error) {
 	return doOpenAPIQuery[model.RobustnessStatus](c, opGetRobustnessStatus, queryValues("subject", subject), nil)
-}
-
-func (c *Client) CheckRobustnessSubject(subject string) (model.RobustnessStatus, error) {
-	return doOpenAPI[model.RobustnessStatus](c, opCheckRobustnessSubject, nil, subject)
 }
 
 func (c *Client) ListRobustnessIncidents(subject string) ([]model.RobustnessIncident, error) {
@@ -196,14 +164,6 @@ func (c *Client) ReleasePlatformArtifact(id string, req model.PlatformArtifactRe
 	return doOpenAPI[platformArtifactReleaseEnvelope](c, opReleasePlatformArtifact, req, id)
 }
 
-func (c *Client) VerifyPlatformArtifactReleaseLKG(releaseID string, req platformArtifactVerifyLKGWireRequest) (platformArtifactReleaseEnvelope, error) {
-	return doOpenAPI[platformArtifactReleaseEnvelope](c, opVerifyPlatformArtifactReleaseLKG, req, releaseID)
-}
-
-func (c *Client) RollbackPlatformArtifact(id string, req model.PlatformArtifactRollbackRequest) (platformArtifactReleaseEnvelope, error) {
-	return doOpenAPI[platformArtifactReleaseEnvelope](c, opRollbackPlatformArtifact, req, id)
-}
-
 func (c *Client) ListPlatformArtifactConsumers(id string) ([]model.PlatformConsumerInstance, error) {
 	return doOpenAPIQueryField[[]model.PlatformConsumerInstance](c, opListPlatformArtifactConsumers, nil, nil, "consumers", id)
 }
@@ -225,22 +185,10 @@ func (c *Client) ListPlatformExpectedConsumerSets(filter model.PlatformExpectedC
 	return doOpenAPIQueryField[[]model.PlatformExpectedConsumerSet](c, opListPlatformExpectedConsumerSets, expectedConsumerSetFilterQuery(filter), nil, "expected_consumer_sets")
 }
 
-func (c *Client) ListPlatformConsumerConvergence(filter model.PlatformExpectedConsumerSetFilter) ([]model.PlatformConsumerConvergenceStatus, error) {
-	return doOpenAPIQueryField[[]model.PlatformConsumerConvergenceStatus](c, opListPlatformConsumerConvergence, expectedConsumerSetFilterQuery(filter), nil, "convergence")
-}
-
 func (c *Client) GetPlatformArtifactLKG(id string) (*model.PlatformLKGSnapshot, error) {
 	return doOpenAPI[*model.PlatformLKGSnapshot](c, opGetPlatformArtifactLKG, nil, id)
 }
 
 func (c *Client) GetPlatformStateArtifact(kind, scopeKey, channel string) (platformStateArtifactEnvelope, error) {
 	return doOpenAPIQuery[platformStateArtifactEnvelope](c, opGetPlatformStateArtifact, queryValues("scope_key", scopeKey, "channel", channel), nil, kind)
-}
-
-func (c *Client) ListSubsystemFailureContracts() ([]model.SubsystemFailureContract, error) {
-	return doOpenAPIQueryField[[]model.SubsystemFailureContract](c, opListSubsystemFailureContracts, nil, nil, "contracts")
-}
-
-func (c *Client) GetSubsystemFailureContract(subsystem string) (model.SubsystemFailureContract, error) {
-	return doOpenAPI[model.SubsystemFailureContract](c, opGetSubsystemFailureContract, nil, subsystem)
 }

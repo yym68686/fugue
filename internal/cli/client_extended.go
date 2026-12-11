@@ -637,22 +637,10 @@ func (c *Client) PatchProjectFields(id string, name, description, defaultRuntime
 	return doOpenAPI[model.Project](c, opPatchProject, request, id)
 }
 
-func (c *Client) DeleteProject(id string) (model.Project, error) {
-	response, err := c.DeleteProjectDetailed(id, false)
-	if err != nil {
-		return model.Project{}, err
-	}
-	return response.Project, nil
-}
-
 func (c *Client) DeleteProjectDetailed(id string, cascade bool) (projectDeleteResponse, error) {
 	query := url.Values{}
 	setBoolTrueQuery(query, "cascade", cascade)
 	return doOpenAPIQuery[projectDeleteResponse](c, opDeleteProject, query, nil, id)
-}
-
-func (c *Client) SplitProject(id string, request projectSplitRequest) (projectMovePlan, error) {
-	return doOpenAPI[projectMovePlan](c, opSplitProject, request, id)
 }
 
 func (c *Client) PlanProjectSplit(id string, request projectSplitRequest) (projectMovePlan, error) {
@@ -660,33 +648,9 @@ func (c *Client) PlanProjectSplit(id string, request projectSplitRequest) (proje
 	return doOpenAPI[projectMovePlan](c, opPlanProjectSplit, request, id)
 }
 
-func (c *Client) ListProjectRuntimeReservations(projectID string) ([]model.ProjectRuntimeReservation, error) {
-	return doOpenAPI[[]model.ProjectRuntimeReservation](c, opListProjectRuntimeReservations, nil, projectID)
-}
-
-func (c *Client) ReserveProjectRuntime(projectID, runtimeID string) (model.ProjectRuntimeReservation, error) {
-	return doOpenAPI[model.ProjectRuntimeReservation](c, opReserveProjectRuntime, map[string]string{"runtime_id": strings.TrimSpace(runtimeID)}, projectID)
-}
-
-func (c *Client) DeleteProjectRuntimeReservation(projectID, runtimeID string) (model.ProjectRuntimeReservation, error) {
-	return doOpenAPIQueryField[model.ProjectRuntimeReservation](c, opDeleteProjectRuntimeReservation, nil, nil, "runtime_reservation", projectID, runtimeID)
-}
-
-func (c *Client) ListProjectImageUsage() (projectImageUsageResponse, error) {
-	return doOpenAPI[projectImageUsageResponse](c, opListProjectImageUsage, nil)
-}
-
-func (c *Client) GetProjectRouteTable(projectID string) (projectRouteTableResponse, error) {
-	return doOpenAPI[projectRouteTableResponse](c, opGetProjectRoutes, nil, projectID)
-}
-
 func (c *Client) PutProjectRouteTable(projectID string, table model.ProjectRouteTable) (projectRouteTableResponse, error) {
 	request := map[string]any{"domains": table.Domains, "entrypoints": table.Entrypoints}
 	return doOpenAPI[projectRouteTableResponse](c, opPutProjectRoutes, request, projectID)
-}
-
-func (c *Client) DeleteProjectRouteTable(projectID string) (projectRouteTableResponse, error) {
-	return doOpenAPI[projectRouteTableResponse](c, opDeleteProjectRoutes, nil, projectID)
 }
 
 func (c *Client) GetAppRouteAvailability(id, hostname, pathPrefix string) (appRouteAvailability, error) {
@@ -716,10 +680,6 @@ func (c *Client) CreateAppBinding(id, serviceID, alias string, env map[string]st
 	return doOpenAPI[appBindingMutationResponse](c, opCreateAppBinding, request, id)
 }
 
-func (c *Client) DeleteAppBinding(id, bindingID string) (appBindingMutationResponse, error) {
-	return doOpenAPI[appBindingMutationResponse](c, opDeleteAppBinding, nil, id, bindingID)
-}
-
 func (c *Client) GetAppImages(id string) (appImageInventoryResponse, error) {
 	return doOpenAPI[appImageInventoryResponse](c, opGetAppImages, nil, id)
 }
@@ -732,10 +692,6 @@ func (c *Client) GetAppImageTrackingHistory(id string, limit int) (appImageTrack
 	query := url.Values{}
 	setPositiveIntQuery(query, "limit", limit)
 	return doOpenAPIQuery[appImageTrackingHistoryResponse](c, opGetAppImageTrackingHistory, query, nil, id)
-}
-
-func (c *Client) GetAppImageTrackingDiagnosis(id string) (appImageTrackingDiagnosisResponse, error) {
-	return doOpenAPI[appImageTrackingDiagnosisResponse](c, opGetAppImageTrackingDiagnosis, nil, id)
 }
 
 func (c *Client) PutAppImageTracking(id, imageRef string, enabled bool) (appImageTrackingResponse, error) {
@@ -862,14 +818,6 @@ func (c *Client) PatchAppOriginSource(id string, originSource *model.AppSource) 
 	return doOpenAPI[appPatchResponse](c, opPatchAppSource, request, id)
 }
 
-func (c *Client) DisableApp(id string) (appDisableResponse, error) {
-	return doOpenAPI[appDisableResponse](c, opDisableApp, nil, id)
-}
-
-func (c *Client) MoveAppProject(id string, request appProjectMoveRequest) (projectMovePlan, error) {
-	return doOpenAPI[projectMovePlan](c, opMoveAppProject, request, id)
-}
-
 func (c *Client) FailoverApp(id, targetRuntimeID string) (operationResponse, error) {
 	var body any
 	if trimmed := strings.TrimSpace(targetRuntimeID); trimmed != "" {
@@ -880,10 +828,6 @@ func (c *Client) FailoverApp(id, targetRuntimeID string) (operationResponse, err
 
 func (c *Client) PatchAppContinuity(id string, request patchAppContinuityRequest) (appContinuityResponse, error) {
 	return doOpenAPI[appContinuityResponse](c, opPatchAppContinuity, request, id)
-}
-
-func (c *Client) SwitchoverAppDatabase(id, targetRuntimeID string) (operationResponse, error) {
-	return doOpenAPI[operationResponse](c, opSwitchoverAppDatabase, map[string]string{"target_runtime_id": strings.TrimSpace(targetRuntimeID)}, id)
 }
 
 type databaseLocalizeRequest struct {
@@ -940,14 +884,6 @@ func (c *Client) GetBackingService(id string) (model.BackingService, error) {
 	return doOpenAPIQueryField[model.BackingService](c, opGetBackingService, nil, nil, "backing_service", id)
 }
 
-func (c *Client) CreateBackingService(request createBackingServiceRequest) (model.BackingService, error) {
-	return doOpenAPIQueryField[model.BackingService](c, opCreateBackingService, nil, request, "backing_service")
-}
-
-func (c *Client) DeleteBackingService(id string) (model.BackingService, error) {
-	return doOpenAPIQueryField[model.BackingService](c, opDeleteBackingService, nil, nil, "backing_service", id)
-}
-
 func (c *Client) MigrateBackingService(id, targetRuntimeID string) (backingServiceMigrateResponse, error) {
 	return c.migrateBackingService(id, targetRuntimeID, false)
 }
@@ -964,36 +900,12 @@ func (c *Client) migrateBackingService(id, targetRuntimeID string, dryRun bool) 
 	return doOpenAPI[backingServiceMigrateResponse](c, opMigrateBackingService, request, id)
 }
 
-func (c *Client) SuspendBackingService(id string) (backingServiceLifecycleResponse, error) {
-	return doOpenAPI[backingServiceLifecycleResponse](c, opSuspendBackingService, nil, id)
-}
-
-func (c *Client) ResumeBackingService(id string) (backingServiceLifecycleResponse, error) {
-	return doOpenAPI[backingServiceLifecycleResponse](c, opResumeBackingService, nil, id)
-}
-
 func (c *Client) ListOrphanManagedApps() ([]orphanManagedApp, error) {
 	return doOpenAPI[[]orphanManagedApp](c, opListManagedPostgresOrphans, nil)
 }
 
-func (c *Client) AdoptOrphanManagedApp(appID string) (orphanManagedAppAdoptResponse, error) {
-	return doOpenAPI[orphanManagedAppAdoptResponse](c, opAdoptManagedPostgresOrphan, nil, appID)
-}
-
-func (c *Client) SuspendOrphanManagedApp(appID string) (orphanManagedAppLifecycleResponse, error) {
-	return doOpenAPI[orphanManagedAppLifecycleResponse](c, opSuspendManagedPostgresOrphan, nil, appID)
-}
-
-func (c *Client) ResumeOrphanManagedApp(appID string) (orphanManagedAppLifecycleResponse, error) {
-	return doOpenAPI[orphanManagedAppLifecycleResponse](c, opResumeManagedPostgresOrphan, nil, appID)
-}
-
 func (c *Client) DeleteOrphanManagedApp(appID, backupArtifactID string) (orphanManagedAppDeleteResponse, error) {
 	return doOpenAPI[orphanManagedAppDeleteResponse](c, opDeleteManagedPostgresOrphan, map[string]string{"confirm_app_id": appID, "backup_artifact_id": backupArtifactID}, appID)
-}
-
-func (c *Client) MoveBackingServiceProject(id string, request serviceProjectMoveRequest) (projectMovePlan, error) {
-	return doOpenAPI[projectMovePlan](c, opMoveBackingServiceProject, request, id)
 }
 
 func (c *Client) LocalizeBackingService(id, targetRuntimeID, targetNodeName string) (backingServiceMigrateResponse, error) {
@@ -1081,28 +993,12 @@ func (c *Client) CreateAPIKey(tenantID, label string, scopes []string) (apiKeySe
 	return doOpenAPI[apiKeySecretResponse](c, opCreateAPIKey, request)
 }
 
-func (c *Client) PatchAPIKey(id string, request patchAPIKeyRequest) (model.APIKey, error) {
-	return doOpenAPI[model.APIKey](c, opPatchAPIKey, request, id)
-}
-
 func (c *Client) RotateAPIKey(id string, request *rotateAPIKeyRequest) (apiKeySecretResponse, error) {
 	var body any
 	if request != nil {
 		body = request
 	}
 	return doOpenAPI[apiKeySecretResponse](c, opRotateAPIKey, body, id)
-}
-
-func (c *Client) DisableAPIKey(id string) (model.APIKey, error) {
-	return doOpenAPI[model.APIKey](c, opDisableAPIKey, nil, id)
-}
-
-func (c *Client) EnableAPIKey(id string) (model.APIKey, error) {
-	return doOpenAPI[model.APIKey](c, opEnableAPIKey, nil, id)
-}
-
-func (c *Client) DeleteAPIKey(id string) (deleteAPIKeyResponse, error) {
-	return doOpenAPI[deleteAPIKeyResponse](c, opDeleteAPIKey, nil, id)
 }
 
 func (c *Client) ListNodeKeys() ([]model.NodeKey, error) {
@@ -1124,48 +1020,8 @@ func (c *Client) CreateNodeKey(tenantID, label string) (nodeKeySecretResponse, e
 	return doOpenAPI[nodeKeySecretResponse](c, opCreateNodeKey, body)
 }
 
-func (c *Client) GetNodeKeyUsages(id string) (nodeKeyUsagesResponse, error) {
-	return doOpenAPI[nodeKeyUsagesResponse](c, opGetNodeKeyUsages, nil, id)
-}
-
-func (c *Client) RevokeNodeKey(id string) (revokeNodeKeyResponse, error) {
-	return doOpenAPI[revokeNodeKeyResponse](c, opRevokeNodeKey, nil, id)
-}
-
 func (c *Client) GetRuntime(id string) (model.Runtime, error) {
 	return doOpenAPIQueryField[model.Runtime](c, opGetRuntime, nil, nil, "runtime", id)
-}
-
-func (c *Client) CreateRuntime(request createRuntimeRequest) (runtimeCreateResponse, error) {
-	return doOpenAPI[runtimeCreateResponse](c, opCreateRuntime, request)
-}
-
-func (c *Client) DeleteRuntime(id string) (runtimeDeleteResponse, error) {
-	return doOpenAPI[runtimeDeleteResponse](c, opDeleteRuntime, nil, id)
-}
-
-func (c *Client) GetRuntimeSharing(id string) (runtimeSharingResponse, error) {
-	return doOpenAPI[runtimeSharingResponse](c, opGetRuntimeSharing, nil, id)
-}
-
-func (c *Client) GrantRuntimeAccess(id, tenantID string) (model.RuntimeAccessGrant, error) {
-	return doOpenAPI[model.RuntimeAccessGrant](c, opGrantRuntimeAccess, map[string]string{"tenant_id": strings.TrimSpace(tenantID)}, id)
-}
-
-func (c *Client) RevokeRuntimeAccess(id, tenantID string) (bool, error) {
-	return doOpenAPI[bool](c, opRevokeRuntimeAccess, nil, id, tenantID)
-}
-
-func (c *Client) SetRuntimeAccessMode(id, accessMode string) (model.Runtime, error) {
-	return doOpenAPI[model.Runtime](c, opSetRuntimeAccessMode, map[string]string{"access_mode": strings.TrimSpace(accessMode)}, id)
-}
-
-func (c *Client) SetRuntimePublicOffer(id string, request setRuntimePublicOfferRequest) (model.Runtime, error) {
-	return doOpenAPI[model.Runtime](c, opSetRuntimePublicOffer, request, id)
-}
-
-func (c *Client) SetRuntimePoolMode(id, poolMode string) (runtimePoolModeResponse, error) {
-	return doOpenAPI[runtimePoolModeResponse](c, opSetRuntimePoolMode, map[string]string{"pool_mode": strings.TrimSpace(poolMode)}, id)
 }
 
 func (c *Client) ListEnrollmentTokens(tenantID string) ([]model.EnrollmentToken, error) {
@@ -1240,10 +1096,6 @@ func (c *Client) ListNodeDeepHealthResults() ([]model.NodeDeepHealthResult, erro
 	return doOpenAPIQueryField[[]model.NodeDeepHealthResult](c, opListNodeDeepHealth, nil, nil, "results")
 }
 
-func (c *Client) GetNodeDeepHealthResult(nodeUpdaterID string) (model.NodeDeepHealthResult, error) {
-	return doOpenAPI[model.NodeDeepHealthResult](c, opGetNodeDeepHealth, nil, nodeUpdaterID)
-}
-
 func (c *Client) ListNodeUpdateTasks(nodeUpdaterID, status string) ([]model.NodeUpdateTask, error) {
 	return c.ListNodeUpdateTasksWithOptions(nodeUpdaterID, status, "", 0, true)
 }
@@ -1256,10 +1108,6 @@ func (c *Client) ListNodeUpdateTasksWithOptions(nodeUpdaterID, status, taskID st
 
 func (c *Client) CreateNodeUpdateTask(request nodeUpdateTaskCreateRequest) (model.NodeUpdateTask, error) {
 	return doOpenAPI[model.NodeUpdateTask](c, opCreateNodeUpdateTask, request)
-}
-
-func (c *Client) GetBilling(tenantID string) (model.TenantBillingSummary, error) {
-	return doOpenAPIQuery[model.TenantBillingSummary](c, opGetBilling, queryValues("tenant_id", tenantID), nil)
 }
 
 func (c *Client) UpdateBilling(tenantID string, managedCap model.BillingResourceSpec) (model.TenantBillingSummary, error) {
@@ -1290,10 +1138,6 @@ func (c *Client) TopUpBilling(tenantID string, amountCents int64, note string) (
 		request["note"] = trimmed
 	}
 	return doOpenAPI[model.TenantBillingSummary](c, opTopUpBilling, request)
-}
-
-func (c *Client) DeleteTenant(id string) (deleteTenantResponse, error) {
-	return doOpenAPI[deleteTenantResponse](c, opDeleteTenant, nil, id)
 }
 
 func (c *Client) InspectGitHubTemplate(request inspectGitHubTemplateRequest) (inspectGitHubTemplateResponse, error) {

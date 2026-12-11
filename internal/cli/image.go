@@ -88,11 +88,7 @@ func (c *Client) listImageTransfers(query url.Values) ([]model.ImageReplicationT
 func (c *CLI) newImageCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "image", Short: "Manage immutable images, replicas, pins and replication tasks"}
 	var appRef string
-	ls := &cobra.Command{Use: "ls", Aliases: []string{"list"}, Short: "List authorized image inventory", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	ls := &cobra.Command{Use: "ls", Aliases: []string{"list"}, Short: "List authorized image inventory", Args: cobra.NoArgs, RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		tenant, project, err := c.resolveFilterSelections(client)
 		if err != nil {
 			return err
@@ -122,24 +118,20 @@ func (c *CLI) newImageCommand() *cobra.Command {
 			fmt.Fprintf(c.stdout, "%s\t%s\t%s\t%s\n", item.ID, item.ImageRef, item.CanonicalDigest, item.LifecycleState)
 		}
 		return nil
-	}}
+	})}
 	ls.Flags().StringVar(&appRef, "app", "", "Filter by app name or ID")
 	cmd.AddCommand(ls, c.newImageReadCommand("show"), c.newImageReadCommand("replicas"), c.newImageReadCommand("pins"), c.newImagePinCommand(), c.newImageUnpinCommand(), c.newImageReplicateCommand(), c.newImageVerifyCommand(), c.newImageTransferCommand())
 	return cmd
 }
 func (c *CLI) newImageReadCommand(kind string) *cobra.Command {
-	return &cobra.Command{Use: kind + " <image>", Short: "Show image " + kind + " inventory", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	return &cobra.Command{Use: kind + " <image>", Short: "Show image " + kind + " inventory", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		item, err := c.resolveImage(client, args[0])
 		if err != nil {
 			return err
 		}
 		if kind == "show" {
 			return c.renderJSONOr(map[string]any{"image": item}, func() error {
-				return writeKeyValues(c.stdout, kvPair{Key: "image_id", Value: item.ID}, kvPair{Key: "image_ref", Value: item.ImageRef}, kvPair{Key: "digest", Value: item.CanonicalDigest})
+				return writeKVs(c.stdout, "image_id", item.ID, "image_ref", item.ImageRef, "digest", item.CanonicalDigest)
 			})
 		}
 		var result map[string]any
@@ -147,7 +139,7 @@ func (c *CLI) newImageReadCommand(kind string) *cobra.Command {
 			return err
 		}
 		return c.renderResourceResult(result)
-	}}
+	})}
 }
 func (c *CLI) newImagePinCommand() *cobra.Command {
 	var ttl time.Duration
@@ -179,11 +171,7 @@ func (c *CLI) newImagePinCommand() *cobra.Command {
 	return cmd
 }
 func (c *CLI) newImageUnpinCommand() *cobra.Command {
-	return &cobra.Command{Use: "unpin <image> <pin-id>", Short: "Remove a pin subject to server retention guards", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	return &cobra.Command{Use: "unpin <image> <pin-id>", Short: "Remove a pin subject to server retention guards", Args: cobra.ExactArgs(2), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		item, err := c.resolveImage(client, args[0])
 		if err != nil {
 			return err
@@ -192,7 +180,7 @@ func (c *CLI) newImageUnpinCommand() *cobra.Command {
 			return err
 		}
 		return c.renderResourceResult(map[string]any{"image_id": item.ID, "pin_id": args[1], "deleted": true, "objects_reclaimed": false})
-	}}
+	})}
 }
 func (c *CLI) newImageReplicateCommand() *cobra.Command {
 	var runtimeRef, node string
@@ -248,11 +236,7 @@ func (c *CLI) newImageReplicateCommand() *cobra.Command {
 func (c *CLI) newImageTransferCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "transfer", Short: "Inspect image replication tasks"}
 	var status, imageRef string
-	ls := &cobra.Command{Use: "ls", Short: "List image replication tasks", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	ls := &cobra.Command{Use: "ls", Short: "List image replication tasks", Args: cobra.NoArgs, RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		tenant, project, err := c.resolveFilterSelections(client)
 		if err != nil {
 			return err
@@ -270,7 +254,7 @@ func (c *CLI) newImageTransferCommand() *cobra.Command {
 			return err
 		}
 		return c.renderResourceResult(map[string]any{"tasks": tasks})
-	}}
+	})}
 	ls.Flags().StringVar(&status, "status", "", "Task status")
 	ls.Flags().StringVar(&imageRef, "image", "", "Image name, digest or ID")
 	var timeout time.Duration

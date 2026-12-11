@@ -454,70 +454,31 @@ func sanitizeFilesystemDiagnosisResult(result filesystemDiagnosisResult, redact 
 }
 
 func renderFilesystemDiagnosisResult(w io.Writer, result filesystemDiagnosisResult) error {
-	pairs := []kvPair{
-		{Key: "schema_version", Value: result.SchemaVersion},
-		{Key: "app", Value: result.App},
-		{Key: "app_id", Value: result.AppID},
-		{Key: "phase", Value: result.Phase},
-		{Key: "component", Value: result.Component},
-		{Key: "source", Value: result.Source},
-		{Key: "access_mode", Value: result.AccessMode},
-		{Key: "path", Value: result.Path},
-		{Key: "mount_root", Value: result.MountRoot},
-		{Key: "namespace", Value: result.Namespace},
-		{Key: "probe_status", Value: result.ProbeStatus},
-		{Key: "probe_kind", Value: result.ProbeKind},
-		{Key: "selected_pod", Value: result.SelectedPod},
-		{Key: "selected_container", Value: result.SelectedContainer},
-		{Key: "failure_class", Value: result.FailureClass},
-		{Key: "summary", Value: result.Summary},
-		{Key: "raw_error", Value: result.RawError},
-		{Key: "raw_exec_error", Value: result.RawExecError},
-		{Key: "redacted", Value: fmt.Sprintf("%t", result.Redacted)},
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	for _, warning := range result.Warnings {
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		pairs := []string{"schema_version", result.SchemaVersion, "app", result.App, "app_id", result.AppID, "phase", result.Phase, "component", result.Component, "source", result.Source, "access_mode", result.AccessMode, "path", result.Path, "mount_root", result.MountRoot, "namespace", result.Namespace, "probe_status", result.ProbeStatus, "probe_kind", result.ProbeKind, "selected_pod", result.SelectedPod, "selected_container", result.SelectedContainer, "failure_class", result.FailureClass, "summary", result.Summary, "raw_error", result.RawError, "raw_exec_error", result.RawExecError, "redacted", fmt.Sprintf("%t", result.Redacted)}
+		out.Do(writeKVs(out, pairs...))
+		for _, warning := range result.Warnings {
+			out.Printf("warning=%s\n", warning)
 		}
-	}
-	if result.RuntimeDiagnosis != nil {
-		if _, err := fmt.Fprintln(w, "\nruntime_diagnosis"); err != nil {
-			return err
+		if result.RuntimeDiagnosis != nil {
+			out.Println("\nruntime_diagnosis")
+			out.Do(renderAppDiagnosis(out, *result.RuntimeDiagnosis))
 		}
-		if err := renderAppDiagnosis(w, *result.RuntimeDiagnosis); err != nil {
-			return err
+		if len(result.Pods) > 0 {
+			out.Println("\npods")
+			out.Do(writeFilesystemPodSnapshotTable(out, result.Pods))
 		}
-	}
-	if len(result.Pods) > 0 {
-		if _, err := fmt.Fprintln(w, "\npods"); err != nil {
-			return err
-		}
-		if err := writeFilesystemPodSnapshotTable(w, result.Pods); err != nil {
-			return err
-		}
-	}
-	if len(result.LogEvidence) > 0 {
-		if _, err := fmt.Fprintln(w, "\nlog_evidence"); err != nil {
-			return err
-		}
-		for _, line := range result.LogEvidence {
-			if _, err := fmt.Fprintln(w, line); err != nil {
-				return err
+		if len(result.LogEvidence) > 0 {
+			out.Println("\nlog_evidence")
+			for _, line := range result.LogEvidence {
+				out.Println(line)
 			}
 		}
-	}
-	if len(result.Events) > 0 {
-		if _, err := fmt.Fprintln(w, "\nevents"); err != nil {
-			return err
+		if len(result.Events) > 0 {
+			out.Println("\nevents")
+			out.Do(writeClusterEventTable(out, result.Events))
 		}
-		if err := writeClusterEventTable(w, result.Events); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func writeFilesystemPodSnapshotTable(w io.Writer, pods []filesystemPodSnapshot) error {

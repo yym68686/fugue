@@ -11,19 +11,11 @@ import (
 
 func (c *CLI) renderProjectDeleteResult(response projectDeleteResponse, waited bool) error {
 	finalDeleted := response.Deleted || waited
-	pairs := []kvPair{
-		{Key: "project", Value: response.Project.Name},
-		{Key: "project_id", Value: response.Project.ID},
-		{Key: "deleted", Value: fmt.Sprintf("%t", finalDeleted)},
-		{Key: "delete_requested", Value: fmt.Sprintf("%t", response.DeleteRequested)},
-		{Key: "queued_operations", Value: fmt.Sprintf("%d", response.QueuedOperations)},
-		{Key: "already_deleting_apps", Value: fmt.Sprintf("%d", response.AlreadyDeletingApps)},
-		{Key: "deleted_backing_services", Value: fmt.Sprintf("%d", response.DeletedBackingServices)},
-	}
+	pairs := []string{"project", response.Project.Name, "project_id", response.Project.ID, "deleted", fmt.Sprintf("%t", finalDeleted), "delete_requested", fmt.Sprintf("%t", response.DeleteRequested), "queued_operations", fmt.Sprintf("%d", response.QueuedOperations), "already_deleting_apps", fmt.Sprintf("%d", response.AlreadyDeletingApps), "deleted_backing_services", fmt.Sprintf("%d", response.DeletedBackingServices)}
 	if waited {
-		pairs = append(pairs, kvPair{Key: "final_state", Value: "deleted"})
+		pairs = append(pairs, "final_state", "deleted")
 	}
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	if len(response.Operations) > 0 {
@@ -97,13 +89,8 @@ func (c *CLI) waitForProjectDelete(client *Client, project model.Project, interv
 }
 
 func (c *CLI) renderProjectDeleteProgress(detail consoleProjectDetailResponse, status *projectStatusResponse) error {
-	pairs := []kvPair{
-		{Key: "project", Value: firstNonEmptyTrimmed(detail.ProjectName, detail.ProjectID)},
-		{Key: "remaining_apps", Value: fmt.Sprintf("%d", len(detail.Apps))},
-		{Key: "active_operations", Value: fmt.Sprintf("%d", countActiveProjectOperations(detail.Operations))},
-		{Key: "delete_operations", Value: fmt.Sprintf("%d", countProjectDeleteOperations(detail.Operations))},
-	}
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	pairs := []string{"project", firstNonEmptyTrimmed(detail.ProjectName, detail.ProjectID), "remaining_apps", fmt.Sprintf("%d", len(detail.Apps)), "active_operations", fmt.Sprintf("%d", countActiveProjectOperations(detail.Operations)), "delete_operations", fmt.Sprintf("%d", countProjectDeleteOperations(detail.Operations))}
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	return renderProjectStatus(c.stdout, status)

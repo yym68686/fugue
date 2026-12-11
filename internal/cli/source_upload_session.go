@@ -165,24 +165,16 @@ func (client *Client) recoverUploadResult(v model.SourceUploadSession) (importUp
 	return out, nil
 }
 func (c *CLI) newSourceUploadStatusCommand() *cobra.Command {
-	return &cobra.Command{Use: "status <session>", Short: "Inspect durable upload chunks and exact submission effects", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	return &cobra.Command{Use: "status <session>", Short: "Inspect durable upload chunks and exact submission effects", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		v, err := client.getUploadSession(args[0])
 		if err != nil {
 			return err
 		}
 		return c.renderResourceResult(map[string]any{"session": v})
-	}}
+	})}
 }
 func (c *CLI) newSourceUploadResumeCommand() *cobra.Command {
-	return &cobra.Command{Use: "resume <session> <archive.tgz>", Short: "Resume missing chunks from the original archive; does not deploy", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	return &cobra.Command{Use: "resume <session> <archive.tgz>", Short: "Resume missing chunks from the original archive; does not deploy", Args: cobra.ExactArgs(2), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		v, err := client.getUploadSession(args[0])
 		if err != nil {
 			return err
@@ -203,7 +195,7 @@ func (c *CLI) newSourceUploadResumeCommand() *cobra.Command {
 			return outputErr
 		}
 		return err
-	}}
+	})}
 }
 func (c *CLI) newOperationRecoverCommand() *cobra.Command {
 	var requestID string

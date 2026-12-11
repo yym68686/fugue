@@ -218,17 +218,14 @@ func (c *CLI) renderAppNetworkState(app model.App, operation *model.Operation, a
 			"already_current": alreadyCurrent,
 		})
 	}
-	pairs := []kvPair{
-		{Key: "app", Value: formatDisplayName(app.Name, app.ID, c.showIDs())},
-		{Key: "network_mode", Value: mode},
-	}
+	pairs := []string{"app", formatDisplayName(app.Name, app.ID, c.showIDs()), "network_mode", mode}
 	if operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: operation.ID})
+		pairs = append(pairs, "operation_id", operation.ID)
 	}
 	if alreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	if app.Spec.NetworkPolicy == nil {
@@ -241,30 +238,22 @@ func (c *CLI) renderAppNetworkState(app model.App, operation *model.Operation, a
 }
 
 func writeAppNetworkPolicy(w io.Writer, policy model.AppNetworkPolicySpec) error {
-	if err := writeAppNetworkDirection(w, "egress", policy.Egress); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeAppNetworkDirection(w, "ingress", policy.Ingress)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeAppNetworkDirection(out, "egress", policy.Egress))
+		out.Println()
+		out.Do(writeAppNetworkDirection(out, "ingress", policy.Ingress))
+	})
 }
 
 func writeAppNetworkDirection(w io.Writer, label string, direction *model.AppNetworkPolicyDirectionSpec) error {
 	if direction == nil {
-		return writeKeyValues(w, kvPair{Key: label + "_mode", Value: "off"})
+		return writeKVs(w, label+"_mode", "off")
 	}
 	peerStrings := make([]string, 0, len(direction.AllowApps))
 	for _, peer := range direction.AllowApps {
 		peerStrings = append(peerStrings, formatAppNetworkPeer(peer))
 	}
-	return writeKeyValues(w,
-		kvPair{Key: label + "_mode", Value: firstNonEmpty(direction.Mode, "restricted")},
-		kvPair{Key: label + "_allow_dns", Value: fmt.Sprintf("%t", direction.AllowDNS)},
-		kvPair{Key: label + "_allow_public_internet", Value: fmt.Sprintf("%t", direction.AllowPublicInternet)},
-		kvPair{Key: label + "_allow_backing_services", Value: fmt.Sprintf("%t", direction.AllowBackingServices)},
-		kvPair{Key: label + "_allow_apps", Value: strings.Join(peerStrings, "; ")},
-	)
+	return writeKVs(w, label+"_mode", firstNonEmpty(direction.Mode, "restricted"), label+"_allow_dns", fmt.Sprintf("%t", direction.AllowDNS), label+"_allow_public_internet", fmt.Sprintf("%t", direction.AllowPublicInternet), label+"_allow_backing_services", fmt.Sprintf("%t", direction.AllowBackingServices), label+"_allow_apps", strings.Join(peerStrings, "; "))
 }
 
 func updateAppNetworkPolicyDirection(existing *model.AppNetworkPolicyDirectionSpec, presetRaw string, presetChanged bool, dnsRaw string, dnsChanged bool, publicRaw string, publicChanged bool, backingServicesRaw string, backingServicesChanged bool, allowApps []model.AppNetworkPolicyAppPeer) (*model.AppNetworkPolicyDirectionSpec, error) {

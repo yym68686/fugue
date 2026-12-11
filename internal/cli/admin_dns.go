@@ -65,7 +65,7 @@ func (c *CLI) newAdminDNSNodesGetCommand() *cobra.Command {
 		Short:   "Show one registered DNS node",
 		Args:    cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			response, err := client.GetDNSNode(args[0])
+			response, err := doOpenAPIEnvelope[dnsNodeResponse](client, opGetDNSNode, nil, args[0])
 			if err != nil {
 				return err
 			}
@@ -179,79 +179,27 @@ func writeDNSNodeTable(w io.Writer, nodes []model.DNSNode) error {
 }
 
 func writeDNSNode(w io.Writer, node model.DNSNode) error {
-	return writeKeyValues(w,
-		kvPair{Key: "id", Value: node.ID},
-		kvPair{Key: "edge_group", Value: node.EdgeGroupID},
-		kvPair{Key: "zone", Value: node.Zone},
-		kvPair{Key: "status", Value: node.Status},
-		kvPair{Key: "healthy", Value: fmt.Sprintf("%t", node.Healthy)},
-		kvPair{Key: "public_hostname", Value: firstNonEmpty(node.PublicHostname, "-")},
-		kvPair{Key: "public_ipv4", Value: firstNonEmpty(node.PublicIPv4, "-")},
-		kvPair{Key: "public_ipv6", Value: firstNonEmpty(node.PublicIPv6, "-")},
-		kvPair{Key: "mesh_ip", Value: firstNonEmpty(node.MeshIP, "-")},
-		kvPair{Key: "dns_bundle_version", Value: firstNonEmpty(node.DNSBundleVersion, "-")},
-		kvPair{Key: "record_count", Value: fmt.Sprintf("%d", node.RecordCount)},
-		kvPair{Key: "cache_status", Value: firstNonEmpty(node.CacheStatus, "-")},
-		kvPair{Key: "cache_write_errors", Value: fmt.Sprintf("%d", node.CacheWriteErrors)},
-		kvPair{Key: "cache_load_errors", Value: fmt.Sprintf("%d", node.CacheLoadErrors)},
-		kvPair{Key: "bundle_sync_errors", Value: fmt.Sprintf("%d", node.BundleSyncErrors)},
-		kvPair{Key: "query_count", Value: fmt.Sprintf("%d", node.QueryCount)},
-		kvPair{Key: "query_error_count", Value: fmt.Sprintf("%d", node.QueryErrorCount)},
-		kvPair{Key: "listen_addr", Value: firstNonEmpty(node.ListenAddr, "-")},
-		kvPair{Key: "udp_addr", Value: firstNonEmpty(node.UDPAddr, "-")},
-		kvPair{Key: "tcp_addr", Value: firstNonEmpty(node.TCPAddr, "-")},
-		kvPair{Key: "udp_listen", Value: fmt.Sprintf("%t", node.UDPListen)},
-		kvPair{Key: "tcp_listen", Value: fmt.Sprintf("%t", node.TCPListen)},
-		kvPair{Key: "last_error", Value: firstNonEmpty(node.LastError, "-")},
-		kvPair{Key: "last_seen", Value: formatOptionalTime(node.LastSeenAt)},
-		kvPair{Key: "last_heartbeat", Value: formatOptionalTime(node.LastHeartbeatAt)},
-		kvPair{Key: "created", Value: formatTime(node.CreatedAt)},
-		kvPair{Key: "updated", Value: formatTime(node.UpdatedAt)},
-	)
+	return writeKVs(w, "id", node.ID, "edge_group", node.EdgeGroupID, "zone", node.Zone, "status", node.Status, "healthy", fmt.Sprintf("%t", node.Healthy), "public_hostname", firstNonEmpty(node.PublicHostname, "-"), "public_ipv4", firstNonEmpty(node.PublicIPv4, "-"), "public_ipv6", firstNonEmpty(node.PublicIPv6, "-"), "mesh_ip", firstNonEmpty(node.MeshIP, "-"), "dns_bundle_version", firstNonEmpty(node.DNSBundleVersion, "-"), "record_count", fmt.Sprintf("%d", node.RecordCount), "cache_status", firstNonEmpty(node.CacheStatus, "-"), "cache_write_errors", fmt.Sprintf("%d", node.CacheWriteErrors), "cache_load_errors", fmt.Sprintf("%d", node.CacheLoadErrors), "bundle_sync_errors", fmt.Sprintf("%d", node.BundleSyncErrors), "query_count", fmt.Sprintf("%d", node.QueryCount), "query_error_count", fmt.Sprintf("%d", node.QueryErrorCount), "listen_addr", firstNonEmpty(node.ListenAddr, "-"), "udp_addr", firstNonEmpty(node.UDPAddr, "-"), "tcp_addr", firstNonEmpty(node.TCPAddr, "-"), "udp_listen", fmt.Sprintf("%t", node.UDPListen), "tcp_listen", fmt.Sprintf("%t", node.TCPListen), "last_error", firstNonEmpty(node.LastError, "-"), "last_seen", formatOptionalTime(node.LastSeenAt), "last_heartbeat", formatOptionalTime(node.LastHeartbeatAt), "created", formatTime(node.CreatedAt), "updated", formatTime(node.UpdatedAt))
 }
 
 func writeDNSDelegationPreflight(w io.Writer, response model.DNSDelegationPreflightResponse) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "pass", Value: fmt.Sprintf("%t", response.Pass)},
-		kvPair{Key: "zone", Value: response.Zone},
-		kvPair{Key: "probe_name", Value: response.ProbeName},
-		kvPair{Key: "healthy_nodes", Value: fmt.Sprintf("%d/%d", response.HealthyNodeCount, response.MinHealthyNodes)},
-		kvPair{Key: "dns_bundle_version", Value: firstNonEmpty(response.DNSBundleVersion, "-")},
-		kvPair{Key: "generated_at", Value: formatTime(response.GeneratedAt)},
-	); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if err := writeDNSPreflightCheckTable(w, response.Checks); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if err := writeDNSPreflightNodeTable(w, response.Nodes); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeDNSDelegationPlan(w, response.DelegationPlan)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "pass", fmt.Sprintf("%t", response.Pass), "zone", response.Zone, "probe_name", response.ProbeName, "healthy_nodes", fmt.Sprintf("%d/%d", response.HealthyNodeCount, response.MinHealthyNodes), "dns_bundle_version", firstNonEmpty(response.DNSBundleVersion, "-"), "generated_at", formatTime(response.GeneratedAt)))
+		out.Println()
+		out.Do(writeDNSPreflightCheckTable(out, response.Checks))
+		out.Println()
+		out.Do(writeDNSPreflightNodeTable(out, response.Nodes))
+		out.Println()
+		out.Do(writeDNSDelegationPlan(out, response.DelegationPlan))
+	})
 }
 
 func writeDNSFullZonePreflight(w io.Writer, response model.DNSFullZonePreflightResponse) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "pass", Value: fmt.Sprintf("%t", response.Pass)},
-		kvPair{Key: "zone", Value: response.Zone},
-		kvPair{Key: "dnssec_status", Value: response.DNSSECStatus},
-		kvPair{Key: "generated_at", Value: formatTime(response.GeneratedAt)},
-	); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeDNSPreflightCheckTable(w, response.Checks)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "pass", fmt.Sprintf("%t", response.Pass), "zone", response.Zone, "dnssec_status", response.DNSSECStatus, "generated_at", formatTime(response.GeneratedAt)))
+		out.Println()
+		out.Do(writeDNSPreflightCheckTable(out, response.Checks))
+	})
 }
 
 type dnsAnswerCheckReport struct {
@@ -506,59 +454,28 @@ func (c *CLI) checkDNSAnswersWithQueryName(client *Client, hostname, explicitQue
 }
 
 func writeDNSAnswerCheck(w io.Writer, report dnsAnswerCheckReport) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "hostname", Value: report.Hostname},
-		kvPair{Key: "query_name", Value: firstNonEmpty(report.QueryName, "-")},
-		kvPair{Key: "client_ip", Value: firstNonEmpty(report.ClientIP, "-")},
-		kvPair{Key: "policy_reason", Value: firstNonEmpty(report.PolicyReason, "-")},
-		kvPair{Key: "pass", Value: fmt.Sprintf("%t", report.Pass)},
-		kvPair{Key: "authoritative_consistent", Value: fmt.Sprintf("%t", report.AuthoritativeConsistent)},
-		kvPair{Key: "failure_reasons", Value: strings.Join(report.FailureReasons, " | ")},
-		kvPair{Key: "route_ready_edge_groups", Value: strings.Join(report.RouteReadyEdgeGroups, ", ")},
-		kvPair{Key: "generated_at", Value: formatTime(report.GeneratedAt)},
-	); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if err := writeRouteExplain(w, report.RouteExplain); err != nil {
-		return err
-	}
-	if len(report.Nodes) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if err := writeDNSAuthoritativeAnswerSetTable(w, report.AuthoritativeAnswerSets); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if err := writeDNSAnswerCheckHostProbeTable(w, report.HostProbes); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	if err := writeDNSAnswerCheckTable(w, report.Nodes); err != nil {
-		return err
-	}
-	for _, snapshot := range report.DNSDecisions {
-		for _, receipt := range snapshot.Receipts {
-			if _, err := fmt.Fprintf(w, "\nRetained DNS receipt: %s node=%s observed=%s rrset=%s\n", receipt.DecisionID, receipt.NodeID, formatTime(receipt.ObservedAt), strings.Join(receipt.RRSet, "; ")); err != nil {
-				return err
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("hostname", report.Hostname, "query_name", firstNonEmpty(report.QueryName, "-"), "client_ip", firstNonEmpty(report.ClientIP, "-"), "policy_reason", firstNonEmpty(report.PolicyReason, "-"), "pass", fmt.Sprintf("%t", report.Pass), "authoritative_consistent", fmt.Sprintf("%t", report.AuthoritativeConsistent), "failure_reasons", strings.Join(report.FailureReasons, " | "), "route_ready_edge_groups", strings.Join(report.RouteReadyEdgeGroups, ", "), "generated_at", formatTime(report.GeneratedAt))
+		out.Println()
+		out.Do(writeRouteExplain(out, report.RouteExplain))
+		if len(report.Nodes) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeDNSAuthoritativeAnswerSetTable(out, report.AuthoritativeAnswerSets))
+		out.Println()
+		out.Do(writeDNSAnswerCheckHostProbeTable(out, report.HostProbes))
+		out.Println()
+		out.Do(writeDNSAnswerCheckTable(out, report.Nodes))
+		for _, snapshot := range report.DNSDecisions {
+			for _, receipt := range snapshot.Receipts {
+				out.Printf("\nRetained DNS receipt: %s node=%s observed=%s rrset=%s\n", receipt.DecisionID, receipt.NodeID, formatTime(receipt.ObservedAt), strings.Join(receipt.RRSet, "; "))
 			}
 		}
-	}
-	for _, message := range report.ExplanationErrors {
-		if _, err := fmt.Fprintf(w, "\nDNS explanation unavailable: %s\n", message); err != nil {
-			return err
+		for _, message := range report.ExplanationErrors {
+			out.Printf("\nDNS explanation unavailable: %s\n", message)
 		}
-	}
-	return nil
+	})
 }
 
 func addDNSDecisionExplanation(client *Client, report *dnsAnswerCheckReport) {

@@ -25,16 +25,5 @@ sees one visible tenant.
 }
 
 func (c *CLI) newTenantListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List visible tenants",
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			tenants, err := client.ListTenants()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"tenants": tenants}, func() error { return writeTenantTable(c.stdout, tenants) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "ls", "List visible tenants", []string{"list"}, nil, (*Client).ListTenants, "tenants", writeTenantTable)
 }

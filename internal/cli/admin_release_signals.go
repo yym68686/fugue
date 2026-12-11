@@ -267,24 +267,12 @@ func writeReleaseSignalTable(w io.Writer, signals []model.ReleaseSignal) error {
 }
 
 func writeReleaseSignalPublish(w io.Writer, artifact model.PlatformArtifact, release model.PlatformArtifactRelease, policy model.ReleaseSignalPolicy) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "artifact", Value: artifact.ID},
-		kvPair{Key: "generation", Value: artifact.Generation},
-		kvPair{Key: "status", Value: artifact.Status},
-		kvPair{Key: "release", Value: release.ID},
-		kvPair{Key: "release_channel", Value: release.ReleaseChannel},
-		kvPair{Key: "verification_state", Value: firstNonEmpty(release.VerificationState, "-")},
-		kvPair{Key: "fencing_token", Value: fmt.Sprintf("%d", release.FencingToken)},
-		kvPair{Key: "verify_command", Value: fmt.Sprintf("fugue admin artifact verify-lkg %s --fencing-token %d --reason %q", release.ID, release.FencingToken, "release guard policy evidence verified")},
-		kvPair{Key: "signals", Value: fmt.Sprintf("%d", len(policy.Signals))},
-	); err != nil {
-		return err
-	}
-	if len(policy.Signals) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeReleaseSignalTable(w, policy.Signals)
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("artifact", artifact.ID, "generation", artifact.Generation, "status", artifact.Status, "release", release.ID, "release_channel", release.ReleaseChannel, "verification_state", firstNonEmpty(release.VerificationState, "-"), "fencing_token", fmt.Sprintf("%d", release.FencingToken), "verify_command", fmt.Sprintf("fugue admin artifact verify-lkg %s --fencing-token %d --reason %q", release.ID, release.FencingToken, "release guard policy evidence verified"), "signals", fmt.Sprintf("%d", len(policy.Signals)))
+		if len(policy.Signals) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeReleaseSignalTable(out, policy.Signals))
+	})
 }

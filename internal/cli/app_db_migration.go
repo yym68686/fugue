@@ -72,7 +72,7 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 		Short: "Retry the latest failed app database import job",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.RetryAppDatabaseImport(app.ID, model.AppDatabaseImportRetryRequest{})
+			response, err := doOpenAPI[appDatabaseImportResponse](client, opRetryAppDatabaseImport, model.AppDatabaseImportRetryRequest{}, app.ID)
 			if err != nil {
 				return err
 			}
@@ -98,12 +98,7 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 				payload := map[string]any{"app": app, "result": response}
 				return c.writeJSON(payload)
 			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "app_id", Value: app.ID},
-				kvPair{Key: "database", Value: response.Database},
-				kvPair{Key: "host", Value: response.Host},
-				kvPair{Key: "row_count", Value: fmt.Sprintf("%d", response.RowCount)},
-			)
+			return writeKVs(c.stdout, "app_id", app.ID, "database", response.Database, "host", response.Host, "row_count", fmt.Sprintf("%d", response.RowCount))
 		}),
 	}
 	cmd.AddCommand(statusCmd, retryCmd, verifyCmd)
@@ -121,7 +116,7 @@ func (c *CLI) newAppDatabaseAccessShowCommand() *cobra.Command {
 		Short: "Show app database access grants",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.ListAppDatabaseAccessGrants(app.ID)
+			response, err := doOpenAPI[appDatabaseAccessResponse](client, opListAppDatabaseAccessGrants, nil, app.ID)
 			if err != nil {
 				return err
 			}
@@ -147,7 +142,7 @@ func (c *CLI) newAppDatabaseAccessCreateCommand() *cobra.Command {
 			if mode == "" {
 				return fmt.Errorf("mode must be read-write")
 			}
-			response, err := client.CreateAppDatabaseAccessGrant(app.ID, model.AppDatabaseAccessGrantCreateRequest{Label: strings.TrimSpace(opts.Label), Mode: mode, ExpiresInMinutes: opts.ExpiresMinutes})
+			response, err := doOpenAPI[appDatabaseAccessGrantCreateResponse](client, opCreateAppDatabaseAccessGrant, model.AppDatabaseAccessGrantCreateRequest{Label: strings.TrimSpace(opts.Label), Mode: mode, ExpiresInMinutes: opts.ExpiresMinutes}, app.ID)
 			if err != nil {
 				return err
 			}
@@ -167,16 +162,12 @@ func (c *CLI) newAppDatabaseAccessRevokeCommand() *cobra.Command {
 		Short: "Revoke an app database access grant",
 		Args:  cobra.ExactArgs(2),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.RevokeAppDatabaseAccessGrant(app.ID, args[1])
+			response, err := doOpenAPIEnvelope[appDatabaseAccessRevokeResponse](client, opRevokeAppDatabaseAccessGrant, nil, app.ID, args[1])
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"app": redactAppForOutput(app), "removed": response.Removed, "grant_id": strings.TrimSpace(args[1])}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: app.ID},
-					kvPair{Key: "grant_id", Value: strings.TrimSpace(args[1])},
-					kvPair{Key: "removed", Value: fmt.Sprintf("%t", response.Removed)},
-				)
+				return writeKVs(c.stdout, "app_id", app.ID, "grant_id", strings.TrimSpace(args[1]), "removed", fmt.Sprintf("%t", response.Removed))
 			})
 		}),
 	}
@@ -233,57 +224,30 @@ func (c *CLI) renderAppDatabaseImportStatus(app model.App, job *model.AppDatabas
 		payload := map[string]any{"app": redactAppForOutput(app), "job": job, "action": action}
 		return c.writeJSON(payload)
 	}
-	pairs := []kvPair{
-		{Key: "app_id", Value: app.ID},
-		{Key: "action", Value: action},
-	}
+	pairs := []string{"app_id", app.ID, "action", action}
 	if job != nil {
-		pairs = append(pairs,
-			kvPair{Key: "job_id", Value: job.ID},
-			kvPair{Key: "status", Value: job.Status},
-			kvPair{Key: "format", Value: job.Format},
-			kvPair{Key: "source_upload_id", Value: job.SourceUploadID},
-			kvPair{Key: "retry_count", Value: fmt.Sprintf("%d", job.RetryCount)},
-			kvPair{Key: "message", Value: job.ResultMessage},
-			kvPair{Key: "error", Value: job.ErrorMessage},
-		)
+		pairs = append(pairs, "job_id", job.ID, "status", job.Status, "format", job.Format, "source_upload_id", job.SourceUploadID, "retry_count", fmt.Sprintf("%d", job.RetryCount), "message", job.ResultMessage, "error", job.ErrorMessage)
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }
 
 func (c *CLI) renderAppDatabaseAccessResponse(app model.App, grants []model.AppDatabaseAccessGrant) error {
 	if c.wantsJSON() {
 		return c.writeJSON(map[string]any{"app": redactAppForOutput(app), "grants": grants})
 	}
-	pairs := []kvPair{
-		{Key: "app_id", Value: app.ID},
-		{Key: "grant_count", Value: fmt.Sprintf("%d", len(grants))},
-	}
+	pairs := []string{"app_id", app.ID, "grant_count", fmt.Sprintf("%d", len(grants))}
 	if len(grants) > 0 {
 		latest := grants[0]
-		pairs = append(pairs,
-			kvPair{Key: "grant_id", Value: latest.ID},
-			kvPair{Key: "grant_status", Value: latest.Status},
-			kvPair{Key: "grant_mode", Value: latest.Mode},
-			kvPair{Key: "grant_label", Value: latest.Label},
-		)
+		pairs = append(pairs, "grant_id", latest.ID, "grant_status", latest.Status, "grant_mode", latest.Mode, "grant_label", latest.Label)
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }
 
 func (c *CLI) renderAppDatabaseAccessGrantCreate(app model.App, response appDatabaseAccessGrantCreateResponse, listen string) error {
 	grant := response.Grant
 	tunnelCommand := fmt.Sprintf("fugue app db access tunnel %s --grant-id %s --token %s --listen %s", app.Name, grant.ID, response.Secret, strings.TrimSpace(listen))
 	return c.renderJSONOr(map[string]any{"app": redactAppForOutput(app), "grant": grant, "secret": response.Secret, "listen": strings.TrimSpace(listen), "tunnel_command": tunnelCommand}, func() error {
-		return writeKeyValues(c.stdout,
-			kvPair{Key: "app_id", Value: app.ID},
-			kvPair{Key: "grant_id", Value: grant.ID},
-			kvPair{Key: "grant_status", Value: grant.Status},
-			kvPair{Key: "grant_mode", Value: grant.Mode},
-			kvPair{Key: "secret", Value: response.Secret},
-			kvPair{Key: "listen", Value: strings.TrimSpace(listen)},
-			kvPair{Key: "tunnel_command", Value: tunnelCommand},
-		)
+		return writeKVs(c.stdout, "app_id", app.ID, "grant_id", grant.ID, "grant_status", grant.Status, "grant_mode", grant.Mode, "secret", response.Secret, "listen", strings.TrimSpace(listen), "tunnel_command", tunnelCommand)
 	})
 }
 

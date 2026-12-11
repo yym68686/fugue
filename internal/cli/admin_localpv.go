@@ -81,45 +81,21 @@ func writeLocalPVInventoryTable(w io.Writer, inventories []model.LocalPVInventor
 }
 
 func writeLocalPVInventoryDetail(w io.Writer, inventory model.LocalPVInventory) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "node", Value: firstNonEmpty(strings.TrimSpace(inventory.ClusterNodeName), strings.TrimSpace(inventory.NodeID), "-")},
-		kvPair{Key: "eligibility", Value: localPVEligibility(inventory)},
-		kvPair{Key: "vg_name", Value: firstNonEmpty(strings.TrimSpace(inventory.VGName), "-")},
-		kvPair{Key: "image_path", Value: firstNonEmpty(strings.TrimSpace(inventory.ImagePath), "-")},
-		kvPair{Key: "image_size", Value: formatBytes(inventory.ImageSizeBytes)},
-		kvPair{Key: "loop_device", Value: firstNonEmpty(strings.TrimSpace(inventory.LoopDevice), "-")},
-		kvPair{Key: "loop_backing_file", Value: firstNonEmpty(strings.TrimSpace(inventory.LoopBackingFile), "-")},
-		kvPair{Key: "pv_size", Value: formatBytes(inventory.PVSizeBytes)},
-		kvPair{Key: "pv_free", Value: formatBytes(inventory.PVFreeBytes)},
-		kvPair{Key: "lv_count", Value: formatInt(inventory.LVCount)},
-		kvPair{Key: "active_lv_count", Value: formatInt(inventory.ActiveLVCount)},
-		kvPair{Key: "bound_pv_count", Value: localPVBoundCount(inventory)},
-		kvPair{Key: "observed_at", Value: formatTime(inventory.ObservedAt)},
-		kvPair{Key: "unsafe_reasons", Value: firstNonEmpty(strings.Join(inventory.UnsafeReasons, ","), "-")},
-	); err != nil {
-		return err
-	}
-	if len(inventory.LVNames) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[lv_names]"); err != nil {
-			return err
-		}
-		for _, name := range inventory.LVNames {
-			if _, err := fmt.Fprintf(w, "- %s\n", name); err != nil {
-				return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "node", firstNonEmpty(strings.TrimSpace(inventory.ClusterNodeName), strings.TrimSpace(inventory.NodeID), "-"), "eligibility", localPVEligibility(inventory), "vg_name", firstNonEmpty(strings.TrimSpace(inventory.VGName), "-"), "image_path", firstNonEmpty(strings.TrimSpace(inventory.ImagePath), "-"), "image_size", formatBytes(inventory.ImageSizeBytes), "loop_device", firstNonEmpty(strings.TrimSpace(inventory.LoopDevice), "-"), "loop_backing_file", firstNonEmpty(strings.TrimSpace(inventory.LoopBackingFile), "-"), "pv_size", formatBytes(inventory.PVSizeBytes), "pv_free", formatBytes(inventory.PVFreeBytes), "lv_count", formatInt(inventory.LVCount), "active_lv_count", formatInt(inventory.ActiveLVCount), "bound_pv_count", localPVBoundCount(inventory), "observed_at", formatTime(inventory.ObservedAt), "unsafe_reasons", firstNonEmpty(strings.Join(inventory.UnsafeReasons, ","), "-")))
+		if len(inventory.LVNames) > 0 {
+			out.Println("\n[lv_names]")
+			for _, name := range inventory.LVNames {
+				out.Printf("- %s\n", name)
 			}
 		}
-	}
-	if len(inventory.BoundPVCRefs) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[bound_pvcs]"); err != nil {
-			return err
-		}
-		for _, ref := range inventory.BoundPVCRefs {
-			if _, err := fmt.Fprintf(w, "- %s\n", ref); err != nil {
-				return err
+		if len(inventory.BoundPVCRefs) > 0 {
+			out.Println("\n[bound_pvcs]")
+			for _, ref := range inventory.BoundPVCRefs {
+				out.Printf("- %s\n", ref)
 			}
 		}
-	}
-	return nil
+	})
 }
 
 func newestLocalPVInventory(inventories []model.LocalPVInventory) model.LocalPVInventory {

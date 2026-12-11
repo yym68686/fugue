@@ -213,7 +213,7 @@ func (c *CLI) newAdminAPIKeyUpdateCommand() *cobra.Command {
 				scopes := model.NormalizeScopes(opts.Scopes)
 				request.Scopes = &scopes
 			}
-			key, err = client.PatchAPIKey(key.ID, request)
+			key, err = doOpenAPI[model.APIKey](client, opPatchAPIKey, request, key.ID)
 			if err != nil {
 				return err
 			}
@@ -290,9 +290,9 @@ func (c *CLI) newAdminAPIKeyStateCommand(mode string) *cobra.Command {
 			}
 			switch mode {
 			case "disable":
-				key, err = client.DisableAPIKey(key.ID)
+				key, err = doOpenAPI[model.APIKey](client, opDisableAPIKey, nil, key.ID)
 			default:
-				key, err = client.EnableAPIKey(key.ID)
+				key, err = doOpenAPI[model.APIKey](client, opEnableAPIKey, nil, key.ID)
 			}
 			if err != nil {
 				return err
@@ -314,7 +314,7 @@ func (c *CLI) newAdminAPIKeyRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.DeleteAPIKey(key.ID)
+			response, err := doOpenAPI[deleteAPIKeyResponse](client, opDeleteAPIKey, nil, key.ID)
 			if err != nil {
 				return err
 			}
@@ -397,7 +397,7 @@ func (c *CLI) newAdminNodeKeyUsageCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.GetNodeKeyUsages(key.ID)
+			response, err := doOpenAPI[nodeKeyUsagesResponse](client, opGetNodeKeyUsages, nil, key.ID)
 			if err != nil {
 				return err
 			}
@@ -431,7 +431,7 @@ func (c *CLI) newAdminNodeKeyRevokeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.RevokeNodeKey(key.ID)
+			response, err := doOpenAPI[revokeNodeKeyResponse](client, opRevokeNodeKey, nil, key.ID)
 			if err != nil {
 				return err
 			}
@@ -441,11 +441,7 @@ func (c *CLI) newAdminNodeKeyRevokeCommand() *cobra.Command {
 			if err := renderNodeKey(c.stdout, response.NodeKey); err != nil {
 				return err
 			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "deleted_cluster_nodes", Value: strings.Join(response.Cleanup.DeletedClusterNodes, ",")},
-				kvPair{Key: "detached_runtime_ids", Value: strings.Join(response.Cleanup.DetachedRuntimeIDs, ",")},
-				kvPair{Key: "warnings", Value: strings.Join(response.Cleanup.Warnings, "; ")},
-			)
+			return writeKVs(c.stdout, "deleted_cluster_nodes", strings.Join(response.Cleanup.DeletedClusterNodes, ","), "detached_runtime_ids", strings.Join(response.Cleanup.DetachedRuntimeIDs, ","), "warnings", strings.Join(response.Cleanup.Warnings, "; "))
 		}),
 	}
 }
@@ -521,12 +517,9 @@ func (c *CLI) newAdminRuntimeCreateCommand() *cobra.Command {
 		Use:   "create <name>",
 		Short: "Create a runtime record",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			var tenantID string
+			var err error
 			if !strings.EqualFold(strings.TrimSpace(opts.Type), model.RuntimeTypeManagedShared) {
 				tenantID, err = c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 				if err != nil {
@@ -537,7 +530,7 @@ func (c *CLI) newAdminRuntimeCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.CreateRuntime(createRuntimeRequest{TenantID: tenantID, Name: args[0], Type: strings.TrimSpace(opts.Type), Endpoint: strings.TrimSpace(opts.Endpoint), Labels: labels})
+			response, err := doOpenAPI[runtimeCreateResponse](client, opCreateRuntime, createRuntimeRequest{TenantID: tenantID, Name: args[0], Type: strings.TrimSpace(opts.Type), Endpoint: strings.TrimSpace(opts.Endpoint), Labels: labels})
 			if err != nil {
 				return err
 			}
@@ -552,7 +545,7 @@ func (c *CLI) newAdminRuntimeCreateCommand() *cobra.Command {
 				return err
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Type, "type", opts.Type, "Runtime type")
 	cmd.Flags().StringVar(&opts.Endpoint, "endpoint", "", "Runtime endpoint")
@@ -605,12 +598,7 @@ func (c *CLI) newAdminRuntimeTokenCreateCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(response)
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "token_id", Value: response.EnrollmentToken.ID},
-				kvPair{Key: "label", Value: response.EnrollmentToken.Label},
-				kvPair{Key: "prefix", Value: response.EnrollmentToken.Prefix},
-				kvPair{Key: "expires_at", Value: formatTime(response.EnrollmentToken.ExpiresAt)},
-			); err != nil {
+			if err := writeKVs(c.stdout, "token_id", response.EnrollmentToken.ID, "label", response.EnrollmentToken.Label, "prefix", response.EnrollmentToken.Prefix, "expires_at", formatTime(response.EnrollmentToken.ExpiresAt)); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(c.stdout, "secret=%s\n", response.Secret)
@@ -651,33 +639,11 @@ func (c *CLI) newAdminClusterNodePolicyCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminClusterNodePolicyListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List node policy desired and effective state",
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			statuses, err := client.ListClusterNodePolicies()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"node_policies": statuses}, func() error { return writeClusterNodePolicyStatusTable(c.stdout, statuses) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "ls", "List node policy desired and effective state", []string{"list"}, nil, (*Client).ListClusterNodePolicies, "node_policies", writeClusterNodePolicyStatusTable)
 }
 
 func (c *CLI) newAdminClusterNodePolicyGetCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "get <node>",
-		Short: "Show one node policy reconciliation detail",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			status, err := client.GetClusterNodePolicy(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"node_policy": status}, func() error { return writeClusterNodePolicyDetails(c.stdout, status) })
-		}),
-	}
+	return newClientOneArgCmd(c, "get <node>", "Show one node policy reconciliation detail", nil, cobra.ExactArgs(1), false, (*Client).GetClusterNodePolicy, "node_policy", writeClusterNodePolicyDetails)
 }
 
 func (c *CLI) newAdminClusterNodePolicyStatusCommand() *cobra.Command {
@@ -692,15 +658,7 @@ func (c *CLI) newAdminClusterNodePolicyStatusCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"summary": summary, "node_policies": statuses})
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "total", Value: formatInt(summary.Total)},
-				kvPair{Key: "reconciled", Value: formatInt(summary.Reconciled)},
-				kvPair{Key: "drifted", Value: formatInt(summary.Drifted)},
-				kvPair{Key: "ready", Value: formatInt(summary.Ready)},
-				kvPair{Key: "disk_pressure", Value: formatInt(summary.DiskPressure)},
-				kvPair{Key: "filesystem_pressure", Value: formatInt(summary.FilesystemPressure)},
-				kvPair{Key: "blocked_by_health", Value: formatInt(summary.BlockedByHealth)},
-			); err != nil {
+			if err := writeKVs(c.stdout, "total", formatInt(summary.Total), "reconciled", formatInt(summary.Reconciled), "drifted", formatInt(summary.Drifted), "ready", formatInt(summary.Ready), "disk_pressure", formatInt(summary.DiskPressure), "filesystem_pressure", formatInt(summary.FilesystemPressure), "blocked_by_health", formatInt(summary.BlockedByHealth)); err != nil {
 				return err
 			}
 			if len(statuses) == 0 {
@@ -798,14 +756,11 @@ func (c *CLI) newAdminClusterNodePolicySetCommand() *cobra.Command {
 			if err := writeClusterNodeTable(c.stdout, []model.ClusterNode{response.ClusterNode}); err != nil {
 				return err
 			}
-			pairs := []kvPair{
-				kvPair{Key: "node_reconciled", Value: fmt.Sprintf("%t", response.NodeReconciled)},
-				kvPair{Key: "reconcile_error", Value: firstNonEmpty(response.ReconcileError, "-")},
-			}
+			pairs := []string{"node_reconciled", fmt.Sprintf("%t", response.NodeReconciled), "reconcile_error", firstNonEmpty(response.ReconcileError, "-")}
 			if enrollEdge {
-				pairs = append(pairs, kvPair{Key: "edge_ready", Value: strconv.FormatBool(edgeReady)}, kvPair{Key: "edge_group_id", Value: edgeGroup})
+				pairs = append(pairs, "edge_ready", strconv.FormatBool(edgeReady), "edge_group_id", edgeGroup)
 			}
-			return writeKeyValues(c.stdout, pairs...)
+			return writeKVs(c.stdout, pairs...)
 		},
 	}
 	cmd.Flags().StringVar(&opts.AppRuntime, "app-runtime", "", "Set app runtime allowance: on or off")
@@ -822,17 +777,7 @@ func (c *CLI) newAdminClusterNodePolicySetCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminClusterNodesCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "nodes",
-		Short: "List cluster nodes",
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			nodes, err := client.ListClusterNodes()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"cluster_nodes": nodes}, func() error { return writeClusterNodeTable(c.stdout, nodes) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "nodes", "List cluster nodes", nil, nil, (*Client).ListClusterNodes, "cluster_nodes", writeClusterNodeTable)
 }
 
 func (c *CLI) newAdminClusterStatusCommand() *cobra.Command {
@@ -847,46 +792,16 @@ func (c *CLI) newAdminClusterStatusCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"control_plane": status})
 			}
-			if err := writeKeyValues(c.stdout,
-				kvPair{Key: "namespace", Value: status.Namespace},
-				kvPair{Key: "release_instance", Value: status.ReleaseInstance},
-				kvPair{Key: "version", Value: status.Version},
-				kvPair{Key: "live_version", Value: status.LiveVersion},
-				kvPair{Key: "status", Value: status.Status},
-				kvPair{Key: "observed_at", Value: formatTime(status.ObservedAt)},
-			); err != nil {
+			if err := writeKVs(c.stdout, "namespace", status.Namespace, "release_instance", status.ReleaseInstance, "version", status.Version, "live_version", status.LiveVersion, "status", status.Status, "observed_at", formatTime(status.ObservedAt)); err != nil {
 				return err
 			}
 			if status.Topology != nil {
-				if err := writeKeyValues(c.stdout,
-					kvPair{Key: "topology_mode", Value: status.Topology.Mode},
-					kvPair{Key: "topology_status", Value: status.Topology.Status},
-					kvPair{Key: "control_plane_capable_nodes", Value: fmt.Sprintf("%d", status.Topology.ControlPlaneCapableNodes)},
-					kvPair{Key: "ready_control_plane_capable_nodes", Value: fmt.Sprintf("%d", status.Topology.ReadyControlPlaneCapableNodes)},
-					kvPair{Key: "etcd_voter_capable_nodes", Value: fmt.Sprintf("%d", status.Topology.EtcdVoterCapableNodes)},
-					kvPair{Key: "release_runner_capable_nodes", Value: fmt.Sprintf("%d", status.Topology.ReleaseRunnerCapableNodes)},
-					kvPair{Key: "endpoint_mode", Value: status.Topology.EndpointMode},
-					kvPair{Key: "quorum_ready", Value: fmt.Sprintf("%t", status.Topology.QuorumReady)},
-					kvPair{Key: "ha_ready", Value: fmt.Sprintf("%t", status.Topology.HAReady)},
-					kvPair{Key: "failure_domains", Value: stringsJoin(status.Topology.FailureDomains)},
-					kvPair{Key: "risk_warnings", Value: stringsJoin(status.Topology.RiskWarnings)},
-					kvPair{Key: "missing_redundancy", Value: stringsJoin(status.Topology.MissingRedundancy)},
-				); err != nil {
+				if err := writeKVs(c.stdout, "topology_mode", status.Topology.Mode, "topology_status", status.Topology.Status, "control_plane_capable_nodes", fmt.Sprintf("%d", status.Topology.ControlPlaneCapableNodes), "ready_control_plane_capable_nodes", fmt.Sprintf("%d", status.Topology.ReadyControlPlaneCapableNodes), "etcd_voter_capable_nodes", fmt.Sprintf("%d", status.Topology.EtcdVoterCapableNodes), "release_runner_capable_nodes", fmt.Sprintf("%d", status.Topology.ReleaseRunnerCapableNodes), "endpoint_mode", status.Topology.EndpointMode, "quorum_ready", fmt.Sprintf("%t", status.Topology.QuorumReady), "ha_ready", fmt.Sprintf("%t", status.Topology.HAReady), "failure_domains", stringsJoin(status.Topology.FailureDomains), "risk_warnings", stringsJoin(status.Topology.RiskWarnings), "missing_redundancy", stringsJoin(status.Topology.MissingRedundancy)); err != nil {
 					return err
 				}
 			}
 			if status.DeployWorkflow != nil {
-				if err := writeKeyValues(c.stdout,
-					kvPair{Key: "deploy_workflow_repository", Value: status.DeployWorkflow.Repository},
-					kvPair{Key: "deploy_workflow", Value: status.DeployWorkflow.Workflow},
-					kvPair{Key: "deploy_workflow_status", Value: status.DeployWorkflow.Status},
-					kvPair{Key: "deploy_workflow_conclusion", Value: status.DeployWorkflow.Conclusion},
-					kvPair{Key: "deploy_workflow_run_number", Value: formatInt(status.DeployWorkflow.RunNumber)},
-					kvPair{Key: "deploy_workflow_head_sha", Value: status.DeployWorkflow.HeadSHA},
-					kvPair{Key: "deploy_workflow_head_branch", Value: status.DeployWorkflow.HeadBranch},
-					kvPair{Key: "deploy_workflow_url", Value: status.DeployWorkflow.HTMLURL},
-					kvPair{Key: "deploy_workflow_error", Value: status.DeployWorkflow.Error},
-				); err != nil {
+				if err := writeKVs(c.stdout, "deploy_workflow_repository", status.DeployWorkflow.Repository, "deploy_workflow", status.DeployWorkflow.Workflow, "deploy_workflow_status", status.DeployWorkflow.Status, "deploy_workflow_conclusion", status.DeployWorkflow.Conclusion, "deploy_workflow_run_number", formatInt(status.DeployWorkflow.RunNumber), "deploy_workflow_head_sha", status.DeployWorkflow.HeadSHA, "deploy_workflow_head_branch", status.DeployWorkflow.HeadBranch, "deploy_workflow_url", status.DeployWorkflow.HTMLURL, "deploy_workflow_error", status.DeployWorkflow.Error); err != nil {
 					return err
 				}
 			}
@@ -1027,7 +942,7 @@ func (c *CLI) newAdminBillingShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			billing, err := client.GetBilling(tenantID)
+			billing, err := doOpenAPIQuery[model.TenantBillingSummary](client, opGetBilling, queryValues("tenant_id", tenantID), nil)
 			if err != nil {
 				return err
 			}
@@ -1131,18 +1046,7 @@ func (c *CLI) newAdminTenantListCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminTenantCreateCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "create <name>",
-		Short: "Create a tenant",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			tenant, err := client.CreateTenant(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"tenant": tenant}, func() error { return renderTenant(c.stdout, tenant) })
-		}),
-	}
+	return newClientOneArgCmd(c, "create <name>", "Create a tenant", nil, cobra.ExactArgs(1), false, (*Client).CreateTenant, "tenant", renderTenant)
 }
 
 func (c *CLI) newAdminTenantRemoveCommand() *cobra.Command {
@@ -1156,7 +1060,7 @@ func (c *CLI) newAdminTenantRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.DeleteTenant(tenant.ID)
+			response, err := doOpenAPI[deleteTenantResponse](client, opDeleteTenant, nil, tenant.ID)
 			if err != nil {
 				return err
 			}
@@ -1166,80 +1070,36 @@ func (c *CLI) newAdminTenantRemoveCommand() *cobra.Command {
 			if err := renderTenant(c.stdout, response.Tenant); err != nil {
 				return err
 			}
-			return writeKeyValues(c.stdout,
-				kvPair{Key: "namespace", Value: response.Cleanup.Namespace},
-				kvPair{Key: "namespace_delete_requested", Value: fmt.Sprintf("%t", response.Cleanup.NamespaceDeleteRequested)},
-				kvPair{Key: "owned_nodes", Value: fmt.Sprintf("%d", response.Cleanup.OwnedNodes)},
-				kvPair{Key: "warnings", Value: strings.Join(response.Cleanup.Warnings, "; ")},
-			)
+			return writeKVs(c.stdout, "namespace", response.Cleanup.Namespace, "namespace_delete_requested", fmt.Sprintf("%t", response.Cleanup.NamespaceDeleteRequested), "owned_nodes", fmt.Sprintf("%d", response.Cleanup.OwnedNodes), "warnings", strings.Join(response.Cleanup.Warnings, "; "))
 		}),
 	}
 }
 
 func renderAPIKey(w io.Writer, key model.APIKey) error {
-	return writeKeyValues(w,
-		kvPair{Key: "api_key_id", Value: key.ID},
-		kvPair{Key: "tenant_id", Value: key.TenantID},
-		kvPair{Key: "label", Value: key.Label},
-		kvPair{Key: "prefix", Value: key.Prefix},
-		kvPair{Key: "status", Value: key.Status},
-		kvPair{Key: "scopes", Value: strings.Join(key.Scopes, ",")},
-	)
+	return writeKVs(w, "api_key_id", key.ID, "tenant_id", key.TenantID, "label", key.Label, "prefix", key.Prefix, "status", key.Status, "scopes", strings.Join(key.Scopes, ","))
 }
 
 func renderNodeKey(w io.Writer, key model.NodeKey) error {
-	return writeKeyValues(w,
-		kvPair{Key: "node_key_id", Value: key.ID},
-		kvPair{Key: "tenant_id", Value: key.TenantID},
-		kvPair{Key: "label", Value: key.Label},
-		kvPair{Key: "prefix", Value: key.Prefix},
-		kvPair{Key: "status", Value: key.Status},
-	)
+	return writeKVs(w, "node_key_id", key.ID, "tenant_id", key.TenantID, "label", key.Label, "prefix", key.Prefix, "status", key.Status)
 }
 
 func renderRuntime(w io.Writer, runtimeObj model.Runtime) error {
-	return writeKeyValues(w,
-		kvPair{Key: "runtime_id", Value: runtimeObj.ID},
-		kvPair{Key: "tenant_id", Value: runtimeObj.TenantID},
-		kvPair{Key: "name", Value: runtimeObj.Name},
-		kvPair{Key: "type", Value: runtimeObj.Type},
-		kvPair{Key: "access_mode", Value: runtimeObj.AccessMode},
-		kvPair{Key: "pool_mode", Value: runtimeObj.PoolMode},
-		kvPair{Key: "status", Value: runtimeObj.Status},
-		kvPair{Key: "endpoint", Value: runtimeObj.Endpoint},
-	)
+	return writeKVs(w, "runtime_id", runtimeObj.ID, "tenant_id", runtimeObj.TenantID, "name", runtimeObj.Name, "type", runtimeObj.Type, "access_mode", runtimeObj.AccessMode, "pool_mode", runtimeObj.PoolMode, "status", runtimeObj.Status, "endpoint", runtimeObj.Endpoint)
 }
 
 func renderTenant(w io.Writer, tenant model.Tenant) error {
-	return writeKeyValues(w,
-		kvPair{Key: "tenant_id", Value: tenant.ID},
-		kvPair{Key: "name", Value: tenant.Name},
-		kvPair{Key: "slug", Value: tenant.Slug},
-		kvPair{Key: "status", Value: tenant.Status},
-	)
+	return writeKVs(w, "tenant_id", tenant.ID, "name", tenant.Name, "slug", tenant.Slug, "status", tenant.Status)
 }
 
 func renderBillingSummary(w io.Writer, billing model.TenantBillingSummary) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "tenant_id", Value: billing.TenantID},
-		kvPair{Key: "status", Value: billing.Status},
-		kvPair{Key: "managed_cap", Value: formatBillingResourceSpec(billing.ManagedCap)},
-		kvPair{Key: "managed_committed", Value: formatBillingResourceSpec(billing.ManagedCommitted)},
-		kvPair{Key: "managed_recovery_reserved", Value: formatBillingResourceSpec(billing.ManagedRecoveryReserved)},
-		kvPair{Key: "managed_available", Value: formatBillingResourceSpec(billing.ManagedAvailable)},
-		kvPair{Key: "balance", Value: formatCurrencyMicroCents(billing.BalanceMicroCents, billing.PriceBook.Currency)},
-		kvPair{Key: "hourly_rate", Value: formatCurrencyMicroCents(billing.HourlyRateMicroCents, billing.PriceBook.Currency)},
-		kvPair{Key: "monthly_estimate", Value: formatCurrencyMicroCents(billing.MonthlyEstimateMicroCents, billing.PriceBook.Currency)},
-	); err != nil {
-		return err
-	}
-	if len(billing.Events) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeBillingEventsTable(w, billing.Events, billing.PriceBook.Currency)
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("tenant_id", billing.TenantID, "status", billing.Status, "managed_cap", formatBillingResourceSpec(billing.ManagedCap), "managed_committed", formatBillingResourceSpec(billing.ManagedCommitted), "managed_recovery_reserved", formatBillingResourceSpec(billing.ManagedRecoveryReserved), "managed_available", formatBillingResourceSpec(billing.ManagedAvailable), "balance", formatCurrencyMicroCents(billing.BalanceMicroCents, billing.PriceBook.Currency), "hourly_rate", formatCurrencyMicroCents(billing.HourlyRateMicroCents, billing.PriceBook.Currency), "monthly_estimate", formatCurrencyMicroCents(billing.MonthlyEstimateMicroCents, billing.PriceBook.Currency))
+		if len(billing.Events) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeBillingEventsTable(out, billing.Events, billing.PriceBook.Currency))
+	})
 }
 
 func parseCurrencyAmount(raw string) (int64, error) {

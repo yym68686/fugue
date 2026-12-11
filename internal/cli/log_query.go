@@ -720,53 +720,24 @@ func containsLogsQueryToken(value, token string) bool {
 }
 
 func renderLogsQueryResult(w io.Writer, result logsQueryResult) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "app", Value: formatDisplayName(result.App, result.AppID, false)},
-		kvPair{Key: "component", Value: result.Component},
-		kvPair{Key: "namespace", Value: result.Namespace},
-		kvPair{Key: "selector", Value: result.Selector},
-		kvPair{Key: "container", Value: result.Container},
-		kvPair{Key: "since", Value: result.Since},
-		kvPair{Key: "until", Value: result.Until},
-		kvPair{Key: "backend_status", Value: result.BackendStatus},
-		kvPair{Key: "result_status", Value: result.ResultStatus},
-		kvPair{Key: "matched_entries", Value: formatInt(result.MatchedEntries)},
-		kvPair{Key: "returned_entries", Value: formatInt(result.ReturnedEntries)},
-		kvPair{Key: "truncated", Value: fmt.Sprintf("%t", result.Truncated)},
-		kvPair{Key: "summary", Value: result.Summary},
-	); err != nil {
-		return err
-	}
-	if filtersText := formatLogsQueryFilters(result.Filters); filtersText != "" {
-		if _, err := fmt.Fprintf(w, "filters=%s\n", filtersText); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "app", formatDisplayName(result.App, result.AppID, false), "component", result.Component, "namespace", result.Namespace, "selector", result.Selector, "container", result.Container, "since", result.Since, "until", result.Until, "backend_status", result.BackendStatus, "result_status", result.ResultStatus, "matched_entries", formatInt(result.MatchedEntries), "returned_entries", formatInt(result.ReturnedEntries), "truncated", fmt.Sprintf("%t", result.Truncated), "summary", result.Summary))
+		if filtersText := formatLogsQueryFilters(result.Filters); filtersText != "" {
+			out.Printf("filters=%s\n", filtersText)
 		}
-	}
-	for _, warning := range result.Warnings {
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
+		for _, warning := range result.Warnings {
+			out.Printf("warning=%s\n", warning)
 		}
-	}
-	if len(result.Entries) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if len(result.Entries) > 0 {
+			out.Println()
+			out.Do(writeLogsQueryEntryTable(out, result.Entries))
 		}
-		if err := writeLogsQueryEntryTable(w, result.Entries); err != nil {
-			return err
+		if len(result.RequestCorrelations) > 0 {
+			out.Println()
+			out.Println("request_correlations")
+			out.Do(writeLogsQueryCorrelationTable(out, result.RequestCorrelations))
 		}
-	}
-	if len(result.RequestCorrelations) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "request_correlations"); err != nil {
-			return err
-		}
-		if err := writeLogsQueryCorrelationTable(w, result.RequestCorrelations); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func writeLogsQueryEntryTable(w io.Writer, entries []logsQueryEntry) error {

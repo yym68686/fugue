@@ -47,45 +47,16 @@ type appBackupStatusResponse struct {
 	Posture   []model.BackupPosture  `json:"posture"`
 }
 
-func (c *Client) ListBackupBackends() ([]model.BackupBackend, error) {
-	return doOpenAPI[[]model.BackupBackend](c, opListBackupBackends, nil)
-}
-
 func (c *Client) CreateBackupBackend(req map[string]any) (model.BackupBackend, error) {
 	return doOpenAPI[model.BackupBackend](c, opCreateBackupBackend, req)
-}
-
-func (c *Client) GetBackupBackend(id string) (model.BackupBackend, error) {
-	return doOpenAPI[model.BackupBackend](c, opGetBackupBackend, nil, id)
-}
-
-func (c *Client) DeleteBackupBackend(id string) (model.BackupBackend, error) {
-	return doOpenAPI[model.BackupBackend](c, opDeleteBackupBackend, nil, id)
-}
-
-func (c *Client) TestBackupBackend(id string) (backupBackendTestResponse, error) {
-	return doOpenAPI[backupBackendTestResponse](c, opTestBackupBackend, nil, id)
-}
-
-func (c *Client) ListBackupPolicies(values url.Values) ([]model.BackupPolicy, error) {
-	return doOpenAPIQuery[[]model.BackupPolicy](c, opListBackupPolicies, values, nil)
 }
 
 func (c *Client) UpsertBackupPolicy(req map[string]any) (model.BackupPolicy, error) {
 	return doOpenAPI[model.BackupPolicy](c, opUpsertBackupPolicy, req)
 }
 
-func (c *Client) PatchBackupPolicy(id string, req map[string]any) (model.BackupPolicy, error) {
-	return doOpenAPI[model.BackupPolicy](c, opPatchBackupPolicy, req, id)
-}
-
 func (c *Client) GetBackupPolicy(id string) (model.BackupPolicy, error) {
 	return doOpenAPI[model.BackupPolicy](c, opGetBackupPolicy, nil, id)
-}
-
-func (c *Client) ListBackupRuns(values url.Values) ([]model.BackupRun, error) {
-	page, err := c.ListBackupRunsPage(values)
-	return page.Runs, err
 }
 
 func (c *Client) ListBackupRunsPage(values url.Values) (backupRunListPage, error) {
@@ -100,21 +71,8 @@ func (c *Client) GetBackupRun(id string) (backupRunEnvelope, error) {
 	return doOpenAPI[backupRunEnvelope](c, opGetBackupRun, nil, id)
 }
 
-func (c *Client) ListBackupArtifacts(values url.Values) ([]model.BackupArtifact, error) {
-	page, err := c.ListBackupArtifactsPage(values)
-	return page.Artifacts, err
-}
-
-func (c *Client) ListBackupArtifactsPage(values url.Values) (backupArtifactListPage, error) {
-	return doOpenAPIQuery[backupArtifactListPage](c, opListBackupArtifacts, values, nil)
-}
-
 func (c *Client) GetBackupArtifact(id string) (model.BackupArtifact, error) {
 	return doOpenAPI[model.BackupArtifact](c, opGetBackupArtifact, nil, id)
-}
-
-func (c *Client) DeleteBackupArtifact(id string) (model.BackupArtifact, error) {
-	return doOpenAPI[model.BackupArtifact](c, opDeleteBackupArtifact, nil, id)
 }
 
 func (c *Client) CreateBackupRestorePlan(req map[string]any) (model.BackupRestorePlan, error) {
@@ -139,12 +97,4 @@ func (c *Client) GetAdminBackupStatus() (adminBackupStatusResponse, error) {
 
 func (c *Client) GetAppBackupStatus(appID string) (appBackupStatusResponse, error) {
 	return doOpenAPI[appBackupStatusResponse](c, opGetAppBackupStatus, nil, appID)
-}
-
-func (c *Client) CreateAppBackupPolicy(appID string, req map[string]any) (model.BackupPolicy, error) {
-	return doOpenAPI[model.BackupPolicy](c, opCreateAppBackupPolicy, req, appID)
-}
-
-func (c *Client) CreateAppBackupRun(appID string, req map[string]any) (backupRunEnvelope, error) {
-	return doOpenAPI[backupRunEnvelope](c, opCreateAppBackupRun, req, appID)
 }

@@ -757,7 +757,7 @@ func (c *CLI) uploadMultipartDataBlob(client *Client, sourcePath, transferID str
 	parts := append([]model.DataTransferPart(nil), blob.Parts...)
 	sort.Slice(parts, func(i, j int) bool { return parts[i].PartNumber < parts[j].PartNumber })
 	if resume {
-		if remoteParts, err := client.ListDataMultipartParts(transferID, blob.SHA256); err == nil {
+		if remoteParts, err := doOpenAPIQueryField[[]model.DataTransferPart](client, opListDataMultipartParts, queryValues("sha256", blob.SHA256), nil, "parts", transferID); err == nil {
 			remoteByNumber := map[int32]model.DataTransferPart{}
 			for _, part := range remoteParts {
 				remoteByNumber[part.PartNumber] = part

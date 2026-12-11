@@ -77,7 +77,7 @@ func (c *CLI) newOperationWaitCommand() *cobra.Command {
 					return err
 				}
 			} else {
-				if err := writeKeyValues(c.stdout, kvPair{Key: "operation_id", Value: id}, kvPair{Key: "status", Value: op.Status}, kvPair{Key: "outcome", Value: outcome}); err != nil {
+				if err := writeKVs(c.stdout, "operation_id", id, "status", op.Status, "outcome", outcome); err != nil {
 					return err
 				}
 				if waitErr != nil {

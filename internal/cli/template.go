@@ -148,134 +148,56 @@ func renderTemplatePlan(w io.Writer, view templateInspectionView) error {
 }
 
 func renderTemplateView(w io.Writer, view templateInspectionView, mode string) error {
-	pairs := []kvPair{
-		{Key: "mode", Value: firstNonEmpty(strings.TrimSpace(mode), "inspect")},
-		{Key: "source", Value: view.sourceKind()},
-		{Key: "default_app_name", Value: view.defaultAppName()},
-		{Key: "topology", Value: view.topologyKind()},
-		{Key: "topology_path", Value: view.topologyPath()},
-		{Key: "primary_service", Value: view.primaryService()},
-		{Key: "domain_count", Value: fmt.Sprintf("%d", len(view.domains()))},
-		{Key: "entrypoint_count", Value: fmt.Sprintf("%d", len(view.entrypoints()))},
-		{Key: "route_count", Value: fmt.Sprintf("%d", view.routeCount())},
-		{Key: "service_count", Value: fmt.Sprintf("%d", len(view.services()))},
-		{Key: "warning_count", Value: fmt.Sprintf("%d", len(view.warnings()))},
-		{Key: "inference_count", Value: fmt.Sprintf("%d", len(view.inferenceReport()))},
-	}
-	if view.Repository != nil {
-		pairs = append(pairs,
-			kvPair{Key: "repo_url", Value: view.Repository.RepoURL},
-			kvPair{Key: "repo_visibility", Value: view.Repository.RepoVisibility},
-			kvPair{Key: "repo_owner", Value: view.Repository.RepoOwner},
-			kvPair{Key: "repo_name", Value: view.Repository.RepoName},
-			kvPair{Key: "branch", Value: view.Repository.Branch},
-			kvPair{Key: "commit_sha", Value: view.Repository.CommitSHA},
-			kvPair{Key: "commit_committed_at", Value: view.Repository.CommitCommittedAt},
-		)
-	}
-	if view.Upload != nil {
-		pairs = append(pairs,
-			kvPair{Key: "archive_filename", Value: view.Upload.ArchiveFilename},
-			kvPair{Key: "archive_sha256", Value: view.Upload.ArchiveSHA256},
-			kvPair{Key: "archive_size_bytes", Value: fmt.Sprintf("%d", view.Upload.ArchiveSizeBytes)},
-			kvPair{Key: "source_kind", Value: view.Upload.SourceKind},
-			kvPair{Key: "source_path", Value: view.Upload.SourcePath},
-		)
-	}
-	if view.Template != nil {
-		pairs = append(pairs,
-			kvPair{Key: "template_name", Value: view.Template.Name},
-			kvPair{Key: "template_slug", Value: view.Template.Slug},
-			kvPair{Key: "template_description", Value: view.Template.Description},
-			kvPair{Key: "template_source_mode", Value: view.Template.SourceMode},
-			kvPair{Key: "template_default_runtime", Value: view.Template.DefaultRuntime},
-			kvPair{Key: "template_demo_url", Value: view.Template.DemoURL},
-			kvPair{Key: "template_docs_url", Value: view.Template.DocsURL},
-		)
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	if domains := view.domains(); len(domains) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		pairs := []string{"mode", firstNonEmpty(strings.TrimSpace(mode), "inspect"), "source", view.sourceKind(), "default_app_name", view.defaultAppName(), "topology", view.topologyKind(), "topology_path", view.topologyPath(), "primary_service", view.primaryService(), "domain_count", fmt.Sprintf("%d", len(view.domains())), "entrypoint_count", fmt.Sprintf("%d", len(view.entrypoints())), "route_count", fmt.Sprintf("%d", view.routeCount()), "service_count", fmt.Sprintf("%d", len(view.services())), "warning_count", fmt.Sprintf("%d", len(view.warnings())), "inference_count", fmt.Sprintf("%d", len(view.inferenceReport()))}
+		if view.Repository != nil {
+			pairs = append(pairs, "repo_url", view.Repository.RepoURL, "repo_visibility", view.Repository.RepoVisibility, "repo_owner", view.Repository.RepoOwner, "repo_name", view.Repository.RepoName, "branch", view.Repository.Branch, "commit_sha", view.Repository.CommitSHA, "commit_committed_at", view.Repository.CommitCommittedAt)
 		}
-		if _, err := fmt.Fprintln(w, "[domains]"); err != nil {
-			return err
+		if view.Upload != nil {
+			pairs = append(pairs, "archive_filename", view.Upload.ArchiveFilename, "archive_sha256", view.Upload.ArchiveSHA256, "archive_size_bytes", fmt.Sprintf("%d", view.Upload.ArchiveSizeBytes), "source_kind", view.Upload.SourceKind, "source_path", view.Upload.SourcePath)
 		}
-		if err := writeTemplateDomainTable(w, domains); err != nil {
-			return err
+		if view.Template != nil {
+			pairs = append(pairs, "template_name", view.Template.Name, "template_slug", view.Template.Slug, "template_description", view.Template.Description, "template_source_mode", view.Template.SourceMode, "template_default_runtime", view.Template.DefaultRuntime, "template_demo_url", view.Template.DemoURL, "template_docs_url", view.Template.DocsURL)
 		}
-	}
-	if entrypoints := view.entrypoints(); len(entrypoints) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		out.Do(writeKVs(out, pairs...))
+		if domains := view.domains(); len(domains) > 0 {
+			out.Println()
+			out.Println("[domains]")
+			out.Do(writeTemplateDomainTable(out, domains))
 		}
-		if _, err := fmt.Fprintln(w, "[entrypoints]"); err != nil {
-			return err
+		if entrypoints := view.entrypoints(); len(entrypoints) > 0 {
+			out.Println()
+			out.Println("[entrypoints]")
+			out.Do(writeTemplateEntrypointTable(out, entrypoints))
 		}
-		if err := writeTemplateEntrypointTable(w, entrypoints); err != nil {
-			return err
+		if services := view.services(); len(services) > 0 {
+			out.Println()
+			out.Println("[services]")
+			out.Do(writeTemplateServiceTable(out, services))
 		}
-	}
-	if services := view.services(); len(services) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if view.Template != nil && len(view.Template.Variables) > 0 {
+			out.Println()
+			out.Println("[template_variables]")
+			out.Do(writeTemplateVariableTable(out, view.Template.Variables))
 		}
-		if _, err := fmt.Fprintln(w, "[services]"); err != nil {
-			return err
+		if hasTemplateSeedFiles(view.services()) {
+			out.Println()
+			out.Println("[persistent_storage_seed_files]")
+			out.Do(writeTemplateSeedFileTable(out, view.services()))
 		}
-		if err := writeTemplateServiceTable(w, services); err != nil {
-			return err
-		}
-	}
-	if view.Template != nil && len(view.Template.Variables) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "[template_variables]"); err != nil {
-			return err
-		}
-		if err := writeTemplateVariableTable(w, view.Template.Variables); err != nil {
-			return err
-		}
-	}
-	if hasTemplateSeedFiles(view.services()) {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "[persistent_storage_seed_files]"); err != nil {
-			return err
-		}
-		if err := writeTemplateSeedFileTable(w, view.services()); err != nil {
-			return err
-		}
-	}
-	if warnings := view.warnings(); len(warnings) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "[warnings]"); err != nil {
-			return err
-		}
-		for _, warning := range warnings {
-			if _, err := fmt.Fprintln(w, warning); err != nil {
-				return err
+		if warnings := view.warnings(); len(warnings) > 0 {
+			out.Println()
+			out.Println("[warnings]")
+			for _, warning := range warnings {
+				out.Println(warning)
 			}
 		}
-	}
-	if report := view.inferenceReport(); len(report) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		if report := view.inferenceReport(); len(report) > 0 {
+			out.Println()
+			out.Println("[inference_report]")
+			out.Do(writeTemplateInferenceTable(out, report))
 		}
-		if _, err := fmt.Fprintln(w, "[inference_report]"); err != nil {
-			return err
-		}
-		if err := writeTemplateInferenceTable(w, report); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func (view templateInspectionView) sourceKind() string {

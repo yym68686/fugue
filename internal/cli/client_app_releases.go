@@ -67,10 +67,6 @@ func (c *Client) ListAppReleases(appID string) (appReleaseListCLIResponse, error
 	return doOpenAPI[appReleaseListCLIResponse](c, opListAppReleases, nil, appID)
 }
 
-func (c *Client) CreateAppRelease(appID string, req appReleaseCreateCLIRequest) (appReleaseCLIResponse, error) {
-	return doOpenAPI[appReleaseCLIResponse](c, opCreateAppRelease, req, appID)
-}
-
 func (c *Client) GetAppTrafficPolicy(appID string) (appTrafficCLIResponse, error) {
 	return doOpenAPI[appTrafficCLIResponse](c, opGetAppTrafficPolicy, nil, appID)
 }
@@ -112,10 +108,6 @@ func (c *Client) ListAppReleaseAttempts(appID string) ([]model.ReleaseAttempt, e
 	return doOpenAPI[[]model.ReleaseAttempt](c, opListAppReleaseAttempts, nil, appID)
 }
 
-func (c *Client) GetAppReleaseAttempt(appID, attemptID string) (model.ReleaseAttempt, error) {
-	return doOpenAPI[model.ReleaseAttempt](c, opGetAppReleaseAttempt, nil, appID, attemptID)
-}
-
 func (c *Client) GetAppReleaseAttemptTimeline(appID, attemptID string) ([]model.ReleaseTimelineEntry, error) {
 	return doOpenAPI[[]model.ReleaseTimelineEntry](c, opGetAppReleaseAttemptTimeline, nil, appID, attemptID)
 }
@@ -128,8 +120,4 @@ func (c *Client) GetAppReleaseAttemptEvidence(appID, attemptID string, includePa
 
 func (c *Client) GetAppReleaseAttemptDebugBundleZip(appID, attemptID string) ([]byte, error) {
 	return c.doJSONRaw(opGetAppReleaseAttemptDebugBundle.Method, opGetAppReleaseAttemptDebugBundle.buildURL(queryValues("format", "zip"), appID, attemptID), nil)
-}
-
-func (c *Client) GetAppReleaseAttemptDebugBundle(appID, attemptID string) (model.ReleaseDebugBundle, error) {
-	return doOpenAPI[model.ReleaseDebugBundle](c, opGetAppReleaseAttemptDebugBundle, nil, appID, attemptID)
 }

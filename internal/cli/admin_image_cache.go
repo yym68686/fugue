@@ -221,53 +221,21 @@ func writeImageCacheManifestTable(w io.Writer, manifests []model.ImageCacheManif
 }
 
 func writeImageCachePrunePlan(w io.Writer, plan model.ImageCachePrunePlan) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "plan", Value: firstNonEmpty(strings.TrimSpace(plan.ID), "-")},
-		kvPair{Key: "mode", Value: firstNonEmpty(strings.TrimSpace(plan.Mode), "-")},
-		kvPair{Key: "node", Value: firstNonEmpty(strings.TrimSpace(plan.ClusterNodeName), strings.TrimSpace(plan.NodeID), "-")},
-		kvPair{Key: "status", Value: firstNonEmpty(strings.TrimSpace(plan.Status), "-")},
-		kvPair{Key: "candidate_manifests", Value: formatInt(plan.CandidateManifestCount)},
-		kvPair{Key: "candidate_blobs", Value: formatInt(plan.CandidateBlobCount)},
-		kvPair{Key: "candidate_blob_bytes", Value: formatBytes(plan.CandidateBlobBytes)},
-		kvPair{Key: "protected_manifests", Value: formatInt(plan.ProtectedManifestCount)},
-		kvPair{Key: "protected_blobs", Value: formatInt(plan.ProtectedBlobCount)},
-		kvPair{Key: "planned_delete_bytes", Value: formatBytes(plan.PlannedDeleteBytes)},
-		kvPair{Key: "max_delete_bytes", Value: formatBytes(plan.MaxDeleteBytes)},
-		kvPair{Key: "min_manifest_age", Value: firstNonEmpty(strings.TrimSpace(plan.MinManifestAge), "-")},
-		kvPair{Key: "node_pressure", Value: fmt.Sprintf("%t", plan.NodePressure)},
-		kvPair{Key: "budget_exhausted", Value: fmt.Sprintf("%t", plan.BudgetExhausted)},
-		kvPair{Key: "protection_summary", Value: formatImageCacheSummary(plan.ProtectionSummary)},
-		kvPair{Key: "candidate_summary", Value: formatImageCacheSummary(plan.CandidateSummary)},
-		kvPair{Key: "created_at", Value: formatTime(plan.CreatedAt)},
-		kvPair{Key: "error", Value: firstNonEmpty(strings.TrimSpace(plan.Error), "-")},
-	); err != nil {
-		return err
-	}
-	if len(plan.Candidates) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[candidates]"); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeKVs(out, "plan", firstNonEmpty(strings.TrimSpace(plan.ID), "-"), "mode", firstNonEmpty(strings.TrimSpace(plan.Mode), "-"), "node", firstNonEmpty(strings.TrimSpace(plan.ClusterNodeName), strings.TrimSpace(plan.NodeID), "-"), "status", firstNonEmpty(strings.TrimSpace(plan.Status), "-"), "candidate_manifests", formatInt(plan.CandidateManifestCount), "candidate_blobs", formatInt(plan.CandidateBlobCount), "candidate_blob_bytes", formatBytes(plan.CandidateBlobBytes), "protected_manifests", formatInt(plan.ProtectedManifestCount), "protected_blobs", formatInt(plan.ProtectedBlobCount), "planned_delete_bytes", formatBytes(plan.PlannedDeleteBytes), "max_delete_bytes", formatBytes(plan.MaxDeleteBytes), "min_manifest_age", firstNonEmpty(strings.TrimSpace(plan.MinManifestAge), "-"), "node_pressure", fmt.Sprintf("%t", plan.NodePressure), "budget_exhausted", fmt.Sprintf("%t", plan.BudgetExhausted), "protection_summary", formatImageCacheSummary(plan.ProtectionSummary), "candidate_summary", formatImageCacheSummary(plan.CandidateSummary), "created_at", formatTime(plan.CreatedAt), "error", firstNonEmpty(strings.TrimSpace(plan.Error), "-")))
+		if len(plan.Candidates) > 0 {
+			out.Println("\n[candidates]")
+			out.Do(writeImageCachePruneCandidateTable(out, plan.Candidates))
 		}
-		if err := writeImageCachePruneCandidateTable(w, plan.Candidates); err != nil {
-			return err
+		if len(plan.SkippedManifests) > 0 {
+			out.Println("\n[protected_manifests]")
+			out.Do(writeImageCachePruneCandidateTable(out, plan.SkippedManifests))
 		}
-	}
-	if len(plan.SkippedManifests) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[protected_manifests]"); err != nil {
-			return err
+		if len(plan.UnreferencedBlobs) > 0 {
+			out.Println("\n[unreferenced_blobs]")
+			out.Do(writeImageCacheBlobCandidateTable(out, plan.UnreferencedBlobs))
 		}
-		if err := writeImageCachePruneCandidateTable(w, plan.SkippedManifests); err != nil {
-			return err
-		}
-	}
-	if len(plan.UnreferencedBlobs) > 0 {
-		if _, err := fmt.Fprintln(w, "\n[unreferenced_blobs]"); err != nil {
-			return err
-		}
-		if err := writeImageCacheBlobCandidateTable(w, plan.UnreferencedBlobs); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func writeImageCachePruneCandidateTable(w io.Writer, candidates []model.ImageCachePruneCandidate) error {

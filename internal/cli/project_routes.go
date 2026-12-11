@@ -31,7 +31,7 @@ func (c *CLI) newProjectRoutesShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.GetProjectRouteTable(project.ID)
+			response, err := doOpenAPI[projectRouteTableResponse](client, opGetProjectRoutes, nil, project.ID)
 			if err != nil {
 				return err
 			}
@@ -96,7 +96,7 @@ func (c *CLI) newProjectRoutesDeleteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.DeleteProjectRouteTable(project.ID)
+			response, err := doOpenAPI[projectRouteTableResponse](client, opDeleteProjectRoutes, nil, project.ID)
 			if err != nil {
 				return err
 			}
@@ -192,14 +192,7 @@ func convertProjectRouteEntrypoints(items []projectRouteEntrypointFile) []model.
 }
 
 func renderProjectRouteTable(w io.Writer, table model.ProjectRouteTable, showIDs bool) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "project_id", Value: table.ProjectID},
-		kvPair{Key: "tenant_id", Value: table.TenantID},
-		kvPair{Key: "legacy", Value: fmt.Sprintf("%t", table.Legacy)},
-		kvPair{Key: "domains", Value: fmt.Sprintf("%d", len(table.Domains))},
-		kvPair{Key: "entrypoints", Value: fmt.Sprintf("%d", len(table.Entrypoints))},
-		kvPair{Key: "routes", Value: fmt.Sprintf("%d", len(table.Bindings))},
-	); err != nil {
+	if err := writeKVs(w, "project_id", table.ProjectID, "tenant_id", table.TenantID, "legacy", fmt.Sprintf("%t", table.Legacy), "domains", fmt.Sprintf("%d", len(table.Domains)), "entrypoints", fmt.Sprintf("%d", len(table.Entrypoints)), "routes", fmt.Sprintf("%d", len(table.Bindings))); err != nil {
 		return err
 	}
 	if len(table.Bindings) == 0 {

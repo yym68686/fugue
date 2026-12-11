@@ -57,38 +57,23 @@ func (c *CLI) newAppSyncStatusCommand() *cobra.Command {
 				}
 				return c.writeJSON(payload)
 			}
-			pairs := []kvPair{
-				{Key: "app_id", Value: app.ID},
-				{Key: "sync_supported", Value: fmt.Sprintf("%t", originSource != nil)},
-				{Key: "source_type", Value: sourceTypeForSync(originSource)},
-				{Key: "source_ref", Value: sourceRef(originSource)},
-				{Key: "repo_branch", Value: sourceField(originSource, func(source *model.AppSource) string { return source.RepoBranch })},
-				{Key: "commit_sha", Value: sourceField(originSource, func(source *model.AppSource) string { return source.CommitSHA })},
-				{Key: "build_strategy", Value: sourceField(originSource, func(source *model.AppSource) string { return source.BuildStrategy })},
-			}
+			pairs := []string{"app_id", app.ID, "sync_supported", fmt.Sprintf("%t", originSource != nil), "source_type", sourceTypeForSync(originSource), "source_ref", sourceRef(originSource), "repo_branch", sourceField(originSource, func(source *model.AppSource) string { return source.RepoBranch }), "commit_sha", sourceField(originSource, func(source *model.AppSource) string { return source.CommitSHA }), "build_strategy", sourceField(originSource, func(source *model.AppSource) string { return source.BuildStrategy })}
 			if originSource != nil && model.IsGitHubAppSourceType(originSource.Type) {
-				pairs = append(pairs, kvPair{Key: "source_sync_mode", Value: "polling"})
+				pairs = append(pairs, "source_sync_mode", "polling")
 				if app.Status.SourceSync == nil {
-					pairs = append(pairs, kvPair{Key: "source_sync_phase", Value: "pending"})
+					pairs = append(pairs, "source_sync_phase", "pending")
 				}
 			}
 			if app.Status.SourceSync != nil {
 				pairs = append(pairs, appSourceSyncStatusPairs(app.Status.SourceSync)...)
 			}
 			if release != nil {
-				pairs = append(pairs,
-					kvPair{Key: "sync_release_operation_type", Value: release.Type},
-					kvPair{Key: "sync_release_operation_status", Value: release.Status},
-					kvPair{Key: "sync_release_operation_updated_at", Value: formatTime(release.UpdatedAt)},
-				)
+				pairs = append(pairs, "sync_release_operation_type", release.Type, "sync_release_operation_status", release.Status, "sync_release_operation_updated_at", formatTime(release.UpdatedAt))
 			}
 			if deploy != nil {
-				pairs = append(pairs,
-					kvPair{Key: "sync_deploy_operation_id", Value: deploy.ID},
-					kvPair{Key: "sync_deploy_operation_status", Value: deploy.Status},
-				)
+				pairs = append(pairs, "sync_deploy_operation_id", deploy.ID, "sync_deploy_operation_status", deploy.Status)
 			}
-			return writeKeyValues(c.stdout, pairs...)
+			return writeKVs(c.stdout, pairs...)
 		}),
 	}
 }
@@ -182,13 +167,7 @@ func (c *CLI) newAppSyncRunCommand() *cobra.Command {
 			}
 			response.Operation = finalOperation
 			return c.renderJSONOr(map[string]any{"app": redactAppForOutput(app), "operation": redactOperationForOutput(response.Operation), "build": response.Build}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: app.ID},
-					kvPair{Key: "operation_id", Value: response.Operation.ID},
-					kvPair{Key: "source_type", Value: response.Build.SourceType},
-					kvPair{Key: "build_strategy", Value: response.Build.BuildStrategy},
-					kvPair{Key: "image_ref", Value: firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef)},
-				)
+				return writeKVs(c.stdout, "app_id", app.ID, "operation_id", response.Operation.ID, "source_type", response.Build.SourceType, "build_strategy", response.Build.BuildStrategy, "image_ref", firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef))
 			})
 		}),
 	}
@@ -228,11 +207,7 @@ func (c *CLI) newAppSyncResumeCommand() *cobra.Command {
 			return c.renderJSONOr(map[string]any{
 				"app": response.App,
 			}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: response.App.ID},
-					kvPair{Key: "source_ref", Value: sourceRef(model.AppOriginSource(response.App))},
-					kvPair{Key: "source_sync_phase", Value: sourceSyncPhase(response.App.Status.SourceSync)},
-				)
+				return writeKVs(c.stdout, "app_id", response.App.ID, "source_ref", sourceRef(model.AppOriginSource(response.App)), "source_sync_phase", sourceSyncPhase(response.App.Status.SourceSync))
 			})
 		}),
 	}
@@ -252,26 +227,11 @@ func sourceField(source *model.AppSource, fn func(*model.AppSource) string) stri
 	return strings.TrimSpace(fn(source))
 }
 
-func appSourceSyncStatusPairs(status *model.AppSourceSyncStatus) []kvPair {
+func appSourceSyncStatusPairs(status *model.AppSourceSyncStatus) []string {
 	if status == nil {
 		return nil
 	}
-	return []kvPair{
-		{Key: "source_sync_provider", Value: strings.TrimSpace(status.Provider)},
-		{Key: "source_sync_phase", Value: strings.TrimSpace(status.Phase)},
-		{Key: "source_sync_failures", Value: fmt.Sprintf("%d", status.ConsecutiveFailures)},
-		{Key: "source_sync_last_checked_at", Value: formatOptionalTimePtr(status.LastCheckedAt)},
-		{Key: "source_sync_last_checked_commit_sha", Value: status.LastCheckedCommitSHA},
-		{Key: "sync_release_operation_id", Value: status.LastReleaseOperationID},
-		{Key: "sync_release_commit_sha", Value: status.LastReleaseCommitSHA},
-		{Key: "source_sync_last_success_at", Value: formatOptionalTimePtr(status.LastSuccessAt)},
-		{Key: "source_sync_last_error_at", Value: formatOptionalTimePtr(status.LastErrorAt)},
-		{Key: "source_sync_last_error_code", Value: strings.TrimSpace(status.LastErrorCode)},
-		{Key: "source_sync_last_error", Value: strings.TrimSpace(status.LastErrorMessage)},
-		{Key: "source_sync_next_check_at", Value: formatOptionalTimePtr(status.NextCheckAt)},
-		{Key: "source_sync_suspended_at", Value: formatOptionalTimePtr(status.SuspendedAt)},
-		{Key: "source_sync_needs_user_action", Value: fmt.Sprintf("%t", status.NeedsUserAction)},
-	}
+	return []string{"source_sync_provider", strings.TrimSpace(status.Provider), "source_sync_phase", strings.TrimSpace(status.Phase), "source_sync_failures", fmt.Sprintf("%d", status.ConsecutiveFailures), "source_sync_last_checked_at", formatOptionalTimePtr(status.LastCheckedAt), "source_sync_last_checked_commit_sha", status.LastCheckedCommitSHA, "sync_release_operation_id", status.LastReleaseOperationID, "sync_release_commit_sha", status.LastReleaseCommitSHA, "source_sync_last_success_at", formatOptionalTimePtr(status.LastSuccessAt), "source_sync_last_error_at", formatOptionalTimePtr(status.LastErrorAt), "source_sync_last_error_code", strings.TrimSpace(status.LastErrorCode), "source_sync_last_error", strings.TrimSpace(status.LastErrorMessage), "source_sync_next_check_at", formatOptionalTimePtr(status.NextCheckAt), "source_sync_suspended_at", formatOptionalTimePtr(status.SuspendedAt), "source_sync_needs_user_action", fmt.Sprintf("%t", status.NeedsUserAction)}
 }
 
 func sourceSyncPhase(status *model.AppSourceSyncStatus) string {

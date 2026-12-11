@@ -129,10 +129,6 @@ func (c *Client) GetEdgeRoutePolicy(hostname string) (model.EdgeRoutePolicy, err
 	return doOpenAPI[model.EdgeRoutePolicy](c, opGetEdgeRoutePolicy, nil, hostname)
 }
 
-func (c *Client) PutEdgeRoutePolicy(hostname, edgeGroupID, routePolicy string) (model.EdgeRoutePolicy, error) {
-	return c.PutEdgeRoutePolicyUpdate(hostname, edgeRoutePolicyUpdate{EdgeGroupID: strings.TrimSpace(edgeGroupID), RoutePolicy: strings.TrimSpace(routePolicy)})
-}
-
 func (c *Client) PutEdgeRoutePolicyUpdate(hostname string, update edgeRoutePolicyUpdate) (model.EdgeRoutePolicy, error) {
 	request := putEdgeRoutePolicyRequest{
 		EdgeGroupID:                 strings.TrimSpace(update.EdgeGroupID),
@@ -167,14 +163,6 @@ func (c *Client) GetPlatformDomainBinding(hostname string) (model.PlatformDomain
 	return doOpenAPI[model.PlatformDomainBinding](c, opGetPlatformDomainBinding, nil, hostname)
 }
 
-func (c *Client) PutPlatformDomainBinding(hostname string, request putPlatformDomainBindingRequest) (model.PlatformDomainBinding, error) {
-	return doOpenAPI[model.PlatformDomainBinding](c, opPutPlatformDomainBinding, request, hostname)
-}
-
-func (c *Client) DeletePlatformDomainBinding(hostname string) (platformDomainBindingDeleteResponse, error) {
-	return doOpenAPI[platformDomainBindingDeleteResponse](c, opDeletePlatformDomainBinding, nil, hostname)
-}
-
 func (c *Client) ListEdgeNodes(edgeGroupID string) (edgeNodeListResponse, error) {
 	return doOpenAPIQuery[edgeNodeListResponse](c, opListEdgeNodes, queryValues("edge_group_id", edgeGroupID), nil)
 }
@@ -187,20 +175,12 @@ func (c *Client) GetEdgeNodeQuality(edgeID, since string) (model.EdgeNodeQuality
 	return doOpenAPIQuery[model.EdgeNodeQualityResponse](c, opGetEdgeNodeQuality, queryValues("since", since), nil, edgeID)
 }
 
-func (c *Client) CreateEdgeNodeToken(edgeID string, request createEdgeNodeTokenRequest) (createEdgeNodeTokenResponse, error) {
-	return doOpenAPI[createEdgeNodeTokenResponse](c, opCreateEdgeNodeToken, request, edgeID)
-}
-
 func (c *Client) GetAdminEdgeNodeDesiredState(edgeID string) (edgeNodeDesiredStateResponse, error) {
 	return doOpenAPIEnvelope[edgeNodeDesiredStateResponse](c, opAdminGetEdgeNodeDesiredState, nil, edgeID)
 }
 
 func (c *Client) ProbeEdgeNode(edgeID string) (edgeNodeControlResponse, error) {
 	return doOpenAPI[edgeNodeControlResponse](c, opAdminProbeEdgeNode, nil, edgeID)
-}
-
-func (c *Client) SetEdgeNodeCanary(edgeID string, request setEdgeNodeCanaryRequest) (edgeNodeControlResponse, error) {
-	return doOpenAPI[edgeNodeControlResponse](c, opAdminSetEdgeNodeCanary, request, edgeID)
 }
 
 func (c *Client) DrainEdgeNode(edgeID string) (edgeNodeControlResponse, error) {

@@ -88,53 +88,29 @@ func emitTopologyPlanWarnings(c *CLI, plan *model.TopologyDeployPlan) {
 }
 
 func renderTopologyDeployPlan(w io.Writer, plan *model.TopologyDeployPlan) error {
-	if plan == nil {
-		return nil
-	}
-	pairs := []kvPair{
-		{Key: "mode", Value: strings.TrimSpace(plan.Mode)},
-		{Key: "project_id", Value: strings.TrimSpace(plan.ProjectID)},
-		{Key: "project", Value: strings.TrimSpace(plan.ProjectName)},
-		{Key: "primary_service", Value: strings.TrimSpace(plan.PrimaryService)},
-		{Key: "service_count", Value: fmt.Sprintf("%d", len(plan.Services))},
-		{Key: "delete_missing", Value: fmt.Sprintf("%t", plan.DeleteMissing)},
-		{Key: "delete_candidate_count", Value: fmt.Sprintf("%d", len(plan.DeleteCandidates))},
-		{Key: "dry_run", Value: fmt.Sprintf("%t", plan.DryRun)},
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	if len(plan.Services) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		if plan == nil {
+			return
 		}
-		if _, err := fmt.Fprintln(w, "[services]"); err != nil {
-			return err
+		pairs := []string{"mode", strings.TrimSpace(plan.Mode), "project_id", strings.TrimSpace(plan.ProjectID), "project", strings.TrimSpace(plan.ProjectName), "primary_service", strings.TrimSpace(plan.PrimaryService), "service_count", fmt.Sprintf("%d", len(plan.Services)), "delete_missing", fmt.Sprintf("%t", plan.DeleteMissing), "delete_candidate_count", fmt.Sprintf("%d", len(plan.DeleteCandidates)), "dry_run", fmt.Sprintf("%t", plan.DryRun)}
+		out.KVs(pairs...)
+		if len(plan.Services) > 0 {
+			out.Println()
+			out.Println("[services]")
+			out.Do(writeTopologyDeployPlanTable(out, plan.Services))
 		}
-		if err := writeTopologyDeployPlanTable(w, plan.Services); err != nil {
-			return err
+		for _, warning := range plan.Warnings {
+			if strings.TrimSpace(warning) == "" {
+				continue
+			}
+			out.Printf("warning=%s\n", warning)
 		}
-	}
-	for _, warning := range plan.Warnings {
-		if strings.TrimSpace(warning) == "" {
-			continue
+		if len(plan.DeleteCandidates) > 0 {
+			out.Println()
+			out.Println("[delete_candidates]")
+			out.Do(writeTopologyDeleteCandidateTable(out, plan.DeleteCandidates))
 		}
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
-		}
-	}
-	if len(plan.DeleteCandidates) > 0 {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(w, "[delete_candidates]"); err != nil {
-			return err
-		}
-		if err := writeTopologyDeleteCandidateTable(w, plan.DeleteCandidates); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func writeTopologyDeployPlanTable(w io.Writer, services []model.TopologyDeployPlanService) error {

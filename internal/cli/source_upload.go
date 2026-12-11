@@ -20,19 +20,7 @@ func (c *CLI) newSourceUploadCommand() *cobra.Command {
 }
 
 func (c *CLI) newSourceUploadShowCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "show <upload-id>",
-		Aliases: []string{"get", "status"},
-		Short:   "Show uploaded source metadata and referencing operations",
-		Args:    cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			inspection, err := client.GetSourceUpload(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"source_upload": inspection}, func() error { return renderSourceUploadInspection(c.stdout, inspection) })
-		}),
-	}
+	return newClientOneArgCmd(c, "show <upload-id>", "Show uploaded source metadata and referencing operations", []string{"get", "status"}, cobra.ExactArgs(1), false, (*Client).GetSourceUpload, "source_upload", renderSourceUploadInspection)
 }
 
 func (c *CLI) newSourceUploadDownloadCommand() *cobra.Command {
@@ -77,12 +65,7 @@ inspection still uses the current API key, but the archive bytes require
 				return fmt.Errorf("write archive %s: %w", outputPath, err)
 			}
 			return c.renderJSONOr(map[string]any{"source_upload": upload, "archive": outputPath, "bytes": len(archiveBytes)}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "upload_id", Value: strings.TrimSpace(upload.ID)},
-					kvPair{Key: "archive", Value: outputPath},
-					kvPair{Key: "bytes", Value: fmt.Sprintf("%d", len(archiveBytes))},
-					kvPair{Key: "archive_sha256", Value: strings.TrimSpace(upload.SHA256)},
-				)
+				return writeKVs(c.stdout, "upload_id", strings.TrimSpace(upload.ID), "archive", outputPath, "bytes", fmt.Sprintf("%d", len(archiveBytes)), "archive_sha256", strings.TrimSpace(upload.SHA256))
 			})
 		},
 	}
@@ -92,25 +75,14 @@ inspection still uses the current API key, but the archive bytes require
 }
 
 func renderSourceUploadInspection(w io.Writer, inspection model.SourceUploadInspection) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "upload_id", Value: strings.TrimSpace(inspection.Upload.ID)},
-		kvPair{Key: "tenant_id", Value: strings.TrimSpace(inspection.Upload.TenantID)},
-		kvPair{Key: "filename", Value: strings.TrimSpace(inspection.Upload.Filename)},
-		kvPair{Key: "content_type", Value: strings.TrimSpace(inspection.Upload.ContentType)},
-		kvPair{Key: "archive_sha256", Value: strings.TrimSpace(inspection.Upload.SHA256)},
-		kvPair{Key: "archive_size_bytes", Value: fmt.Sprintf("%d", inspection.Upload.SizeBytes)},
-		kvPair{Key: "created_at", Value: formatTime(inspection.Upload.CreatedAt)},
-		kvPair{Key: "updated_at", Value: formatTime(inspection.Upload.UpdatedAt)},
-	); err != nil {
-		return err
-	}
-	if len(inspection.References) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeSourceUploadReferenceTable(w, inspection.References)
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("upload_id", strings.TrimSpace(inspection.Upload.ID), "tenant_id", strings.TrimSpace(inspection.Upload.TenantID), "filename", strings.TrimSpace(inspection.Upload.Filename), "content_type", strings.TrimSpace(inspection.Upload.ContentType), "archive_sha256", strings.TrimSpace(inspection.Upload.SHA256), "archive_size_bytes", fmt.Sprintf("%d", inspection.Upload.SizeBytes), "created_at", formatTime(inspection.Upload.CreatedAt), "updated_at", formatTime(inspection.Upload.UpdatedAt))
+		if len(inspection.References) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeSourceUploadReferenceTable(out, inspection.References))
+	})
 }
 
 func writeSourceUploadReferenceTable(w io.Writer, references []model.SourceUploadReference) error {

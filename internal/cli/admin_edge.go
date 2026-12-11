@@ -47,18 +47,7 @@ func (c *CLI) newAdminEdgeReleaseEvidenceCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminEdgeRouteCheckCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "route-check <hostname>",
-		Short: "Explain edge readiness for a hostname",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			explain, err := client.ExplainRoute(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"explain": explain}, func() error { return writeRouteExplain(c.stdout, explain) })
-		}),
-	}
+	return newClientOneArgCmd(c, "route-check <hostname>", "Explain edge readiness for a hostname", nil, cobra.ExactArgs(1), false, (*Client).ExplainRoute, "explain", writeRouteExplain)
 }
 
 func (c *CLI) newAdminEdgeNodesCommand() *cobra.Command {
@@ -168,7 +157,7 @@ func (c *CLI) newAdminEdgeNodesTokenCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.CreateEdgeNodeToken(args[0], opts)
+			response, err := doOpenAPI[createEdgeNodeTokenResponse](client, opCreateEdgeNodeToken, opts, args[0])
 			if err != nil {
 				return err
 			}
@@ -212,18 +201,7 @@ func (c *CLI) newAdminEdgeNodesDesiredStateCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminEdgeNodesProbeCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "probe <edge-id>",
-		Short: "Probe public 80/443 reachability for one edge node",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			response, err := client.ProbeEdgeNode(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(response, func() error { return writeEdgeNodeControlResult(c.stdout, response) })
-		}),
-	}
+	return newClientOneArgCmd(c, "probe <edge-id>", "Probe public 80/443 reachability for one edge node", nil, cobra.ExactArgs(1), false, (*Client).ProbeEdgeNode, "", writeEdgeNodeControlResult)
 }
 
 func (c *CLI) newAdminEdgeNodesCanaryCommand() *cobra.Command {
@@ -234,7 +212,7 @@ func (c *CLI) newAdminEdgeNodesCanaryCommand() *cobra.Command {
 		Short: "Set one edge node canary state and weight",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			response, err := client.SetEdgeNodeCanary(args[0], opts)
+			response, err := doOpenAPI[edgeNodeControlResponse](client, opAdminSetEdgeNodeCanary, opts, args[0])
 			if err != nil {
 				return err
 			}
@@ -248,33 +226,11 @@ func (c *CLI) newAdminEdgeNodesCanaryCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminEdgeNodesDrainCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "drain <edge-id>",
-		Short: "Drain one edge node from DNS answers",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			response, err := client.DrainEdgeNode(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(response, func() error { return writeEdgeNodeControlResult(c.stdout, response) })
-		}),
-	}
+	return newClientOneArgCmd(c, "drain <edge-id>", "Drain one edge node from DNS answers", nil, cobra.ExactArgs(1), false, (*Client).DrainEdgeNode, "", writeEdgeNodeControlResult)
 }
 
 func (c *CLI) newAdminEdgeNodesUndrainCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "undrain <edge-id>",
-		Short: "Return one drained edge node to canary eligibility",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			response, err := client.UndrainEdgeNode(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(response, func() error { return writeEdgeNodeControlResult(c.stdout, response) })
-		}),
-	}
+	return newClientOneArgCmd(c, "undrain <edge-id>", "Return one drained edge node to canary eligibility", nil, cobra.ExactArgs(1), false, (*Client).UndrainEdgeNode, "", writeEdgeNodeControlResult)
 }
 
 func (c *CLI) newAdminEdgeRoutePolicyCommand() *cobra.Command {
@@ -302,34 +258,11 @@ nodes and edge groups from serving that hostname.
 }
 
 func (c *CLI) newAdminEdgeRoutePolicyListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List configured edge route policies",
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			policies, err := client.ListEdgeRoutePolicies()
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"policies": policies}, func() error { return writeEdgeRoutePolicyTable(c.stdout, policies) })
-		}),
-	}
+	return newClientZeroArgCmd(c, "ls", "List configured edge route policies", []string{"list"}, nil, (*Client).ListEdgeRoutePolicies, "policies", writeEdgeRoutePolicyTable)
 }
 
 func (c *CLI) newAdminEdgeRoutePolicyShowCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "show <hostname>",
-		Aliases: []string{"get", "status"},
-		Short:   "Show one hostname edge route policy",
-		Args:    cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			policy, err := client.GetEdgeRoutePolicy(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"policy": policy}, func() error { return writeEdgeRoutePolicy(c.stdout, policy) })
-		}),
-	}
+	return newClientOneArgCmd(c, "show <hostname>", "Show one hostname edge route policy", []string{"get", "status"}, cobra.ExactArgs(1), false, (*Client).GetEdgeRoutePolicy, "policy", writeEdgeRoutePolicy)
 }
 
 func (c *CLI) newAdminEdgeRoutePolicySetCommand() *cobra.Command {
@@ -678,11 +611,7 @@ func writeEdgeRoutePolicyMutation(w io.Writer, result edgeRoutePolicyMutationRes
 		return err
 	}
 	if result.TrafficSafety != nil {
-		if err := writeKeyValues(w,
-			kvPair{Key: "traffic_safety", Value: edgeRoutePolicyTrafficSafetyStatus(*result.TrafficSafety)},
-			kvPair{Key: "healthy_edges", Value: fmt.Sprintf("%d/%d", result.TrafficSafety.HealthyEdgeCount, result.TrafficSafety.MinHealthyEdgeCount)},
-			kvPair{Key: "traffic_safety_blockers", Value: stringsJoin(result.TrafficSafety.Blockers)},
-		); err != nil {
+		if err := writeKVs(w, "traffic_safety", edgeRoutePolicyTrafficSafetyStatus(*result.TrafficSafety), "healthy_edges", fmt.Sprintf("%d/%d", result.TrafficSafety.HealthyEdgeCount, result.TrafficSafety.MinHealthyEdgeCount), "traffic_safety_blockers", stringsJoin(result.TrafficSafety.Blockers)); err != nil {
 			return err
 		}
 	}
@@ -701,26 +630,7 @@ func edgeRoutePolicyTrafficSafetyStatus(state model.ServiceTrafficSafetyState) s
 }
 
 func writeEdgeRoutePolicy(w io.Writer, policy model.EdgeRoutePolicy) error {
-	return writeKeyValues(w,
-		kvPair{Key: "hostname", Value: strings.TrimSpace(policy.Hostname)},
-		kvPair{Key: "app", Value: strings.TrimSpace(policy.AppID)},
-		kvPair{Key: "tenant", Value: strings.TrimSpace(policy.TenantID)},
-		kvPair{Key: "edge_group", Value: strings.TrimSpace(policy.EdgeGroupID)},
-		kvPair{Key: "excluded_edges", Value: strings.Join(policy.ExcludedEdgeIDs, ",")},
-		kvPair{Key: "excluded_edge_groups", Value: strings.Join(policy.ExcludedEdgeGroupIDs, ",")},
-		kvPair{Key: "exclusion_reason", Value: strings.TrimSpace(policy.ExclusionReason)},
-		kvPair{Key: "exclusion_expires", Value: formatOptionalEdgeTime(policy.ExclusionExpiresAt)},
-		kvPair{Key: "exclusion_lifecycle", Value: strings.TrimSpace(policy.ExclusionLifecycle)},
-		kvPair{Key: "exclusion_scope", Value: strings.TrimSpace(policy.ExclusionScope)},
-		kvPair{Key: "exclusion_owner", Value: strings.TrimSpace(policy.ExclusionOwnerDigest)},
-		kvPair{Key: "exclusion_generation", Value: fmt.Sprintf("%d", policy.ExclusionGeneration)},
-		kvPair{Key: "exclusion_evidence_fresh", Value: fmt.Sprintf("%t", policy.ExclusionEvidenceFresh)},
-		kvPair{Key: "exclusion_evidence_reason", Value: strings.TrimSpace(policy.ExclusionEvidenceReason)},
-		kvPair{Key: "min_healthy_edges", Value: fmt.Sprintf("%d", policy.MinHealthyEdgeNodes)},
-		kvPair{Key: "route_policy", Value: strings.TrimSpace(policy.RoutePolicy)},
-		kvPair{Key: "enabled", Value: fmt.Sprintf("%t", policy.Enabled)},
-		kvPair{Key: "updated", Value: formatTime(policy.UpdatedAt)},
-	)
+	return writeKVs(w, "hostname", strings.TrimSpace(policy.Hostname), "app", strings.TrimSpace(policy.AppID), "tenant", strings.TrimSpace(policy.TenantID), "edge_group", strings.TrimSpace(policy.EdgeGroupID), "excluded_edges", strings.Join(policy.ExcludedEdgeIDs, ","), "excluded_edge_groups", strings.Join(policy.ExcludedEdgeGroupIDs, ","), "exclusion_reason", strings.TrimSpace(policy.ExclusionReason), "exclusion_expires", formatOptionalEdgeTime(policy.ExclusionExpiresAt), "exclusion_lifecycle", strings.TrimSpace(policy.ExclusionLifecycle), "exclusion_scope", strings.TrimSpace(policy.ExclusionScope), "exclusion_owner", strings.TrimSpace(policy.ExclusionOwnerDigest), "exclusion_generation", fmt.Sprintf("%d", policy.ExclusionGeneration), "exclusion_evidence_fresh", fmt.Sprintf("%t", policy.ExclusionEvidenceFresh), "exclusion_evidence_reason", strings.TrimSpace(policy.ExclusionEvidenceReason), "min_healthy_edges", fmt.Sprintf("%d", policy.MinHealthyEdgeNodes), "route_policy", strings.TrimSpace(policy.RoutePolicy), "enabled", fmt.Sprintf("%t", policy.Enabled), "updated", formatTime(policy.UpdatedAt))
 }
 
 func writeEdgeRoutePolicyTable(w io.Writer, policies []model.EdgeRoutePolicy) error {
@@ -749,81 +659,28 @@ func writeEdgeRoutePolicyTable(w io.Writer, policies []model.EdgeRoutePolicy) er
 }
 
 func writeEdgeNode(w io.Writer, node model.EdgeNode) error {
-	fields := []kvPair{
-		kvPair{Key: "edge_id", Value: strings.TrimSpace(node.ID)},
-		kvPair{Key: "edge_group", Value: strings.TrimSpace(node.EdgeGroupID)},
-		kvPair{Key: "workload_mode", Value: cliEdgeNodeWorkloadMode(node)},
-		kvPair{Key: "canary_state", Value: cliEdgeNodeCanaryState(node)},
-		kvPair{Key: "canary_weight", Value: fmt.Sprintf("%d", cliEdgeNodeCanaryWeight(node))},
-		kvPair{Key: "public_probe", Value: cliEdgeNodePublicProbeStatus(node)},
-		kvPair{Key: "dns_eligible", Value: fmt.Sprintf("%t", cliEdgeNodeDNSEligible(node))},
-		kvPair{Key: "dns_gate_reason", Value: cliEdgeNodeDNSGateReason(node)},
-		kvPair{Key: "status", Value: strings.TrimSpace(node.Status)},
-		kvPair{Key: "healthy", Value: fmt.Sprintf("%t", node.Healthy)},
-		kvPair{Key: "draining", Value: fmt.Sprintf("%t", node.Draining)},
-		kvPair{Key: "region", Value: strings.TrimSpace(node.Region)},
-		kvPair{Key: "country", Value: strings.TrimSpace(node.Country)},
-		kvPair{Key: "public_ipv4", Value: strings.TrimSpace(node.PublicIPv4)},
-		kvPair{Key: "public_ipv6", Value: strings.TrimSpace(node.PublicIPv6)},
-		kvPair{Key: "mesh_ip", Value: strings.TrimSpace(node.MeshIP)},
-		kvPair{Key: "route_bundle", Value: strings.TrimSpace(node.RouteBundleVersion)},
-		kvPair{Key: "dns_bundle", Value: strings.TrimSpace(node.DNSBundleVersion)},
-		kvPair{Key: "caddy_routes", Value: fmt.Sprintf("%d", node.CaddyRouteCount)},
-		kvPair{Key: "caddy_applied", Value: strings.TrimSpace(node.CaddyAppliedVersion)},
-		kvPair{Key: "cache_status", Value: strings.TrimSpace(node.CacheStatus)},
-		kvPair{Key: "tls_status", Value: strings.TrimSpace(node.TLSStatus)},
-		kvPair{Key: "tls_last_message", Value: strings.TrimSpace(node.TLSLastMessage)},
-		kvPair{Key: "tls_ready", Value: formatOptionalEdgeTime(node.TLSReadyAt)},
-		kvPair{Key: "last_seen", Value: formatOptionalEdgeTime(node.LastSeenAt)},
-		kvPair{Key: "last_heartbeat", Value: formatOptionalEdgeTime(node.LastHeartbeatAt)},
-		kvPair{Key: "updated", Value: formatTime(node.UpdatedAt)},
-	}
+	fields := []string{"edge_id", strings.TrimSpace(node.ID), "edge_group", strings.TrimSpace(node.EdgeGroupID), "workload_mode", cliEdgeNodeWorkloadMode(node), "canary_state", cliEdgeNodeCanaryState(node), "canary_weight", fmt.Sprintf("%d", cliEdgeNodeCanaryWeight(node)), "public_probe", cliEdgeNodePublicProbeStatus(node), "dns_eligible", fmt.Sprintf("%t", cliEdgeNodeDNSEligible(node)), "dns_gate_reason", cliEdgeNodeDNSGateReason(node), "status", strings.TrimSpace(node.Status), "healthy", fmt.Sprintf("%t", node.Healthy), "draining", fmt.Sprintf("%t", node.Draining), "region", strings.TrimSpace(node.Region), "country", strings.TrimSpace(node.Country), "public_ipv4", strings.TrimSpace(node.PublicIPv4), "public_ipv6", strings.TrimSpace(node.PublicIPv6), "mesh_ip", strings.TrimSpace(node.MeshIP), "route_bundle", strings.TrimSpace(node.RouteBundleVersion), "dns_bundle", strings.TrimSpace(node.DNSBundleVersion), "caddy_routes", fmt.Sprintf("%d", node.CaddyRouteCount), "caddy_applied", strings.TrimSpace(node.CaddyAppliedVersion), "cache_status", strings.TrimSpace(node.CacheStatus), "tls_status", strings.TrimSpace(node.TLSStatus), "tls_last_message", strings.TrimSpace(node.TLSLastMessage), "tls_ready", formatOptionalEdgeTime(node.TLSReadyAt), "last_seen", formatOptionalEdgeTime(node.LastSeenAt), "last_heartbeat", formatOptionalEdgeTime(node.LastHeartbeatAt), "updated", formatTime(node.UpdatedAt)}
 	fields = append(fields, edgeNodeObservationFields(node.Observation)...)
-	return writeKeyValues(w, fields...)
+	return writeKVs(w, fields...)
 }
 
 func writeEdgeNodeDesiredState(w io.Writer, state edgeNodeDesiredState) error {
-	fields := []kvPair{
-		kvPair{Key: "edge_id", Value: strings.TrimSpace(state.EdgeID)},
-		kvPair{Key: "edge_group", Value: strings.TrimSpace(state.EdgeGroupID)},
-		kvPair{Key: "workload_mode", Value: strings.TrimSpace(state.WorkloadMode)},
-		kvPair{Key: "canary_state", Value: strings.TrimSpace(state.CanaryState)},
-		kvPair{Key: "canary_weight", Value: fmt.Sprintf("%d", state.CanaryWeight)},
-		kvPair{Key: "public_probe", Value: strings.TrimSpace(state.PublicProbeStatus)},
-		kvPair{Key: "dns_eligible", Value: fmt.Sprintf("%t", state.DNSEligible)},
-		kvPair{Key: "draining", Value: fmt.Sprintf("%t", state.Draining)},
-		kvPair{Key: "route_ready", Value: fmt.Sprintf("%t", state.RouteReady)},
-		kvPair{Key: "tls_ready", Value: fmt.Sprintf("%t", state.TLSReady)},
-		kvPair{Key: "token_prefix", Value: strings.TrimSpace(state.TokenPrefix)},
-		kvPair{Key: "last_heartbeat", Value: formatOptionalEdgeTime(state.LastHeartbeatAt)},
-	}
+	fields := []string{"edge_id", strings.TrimSpace(state.EdgeID), "edge_group", strings.TrimSpace(state.EdgeGroupID), "workload_mode", strings.TrimSpace(state.WorkloadMode), "canary_state", strings.TrimSpace(state.CanaryState), "canary_weight", fmt.Sprintf("%d", state.CanaryWeight), "public_probe", strings.TrimSpace(state.PublicProbeStatus), "dns_eligible", fmt.Sprintf("%t", state.DNSEligible), "draining", fmt.Sprintf("%t", state.Draining), "route_ready", fmt.Sprintf("%t", state.RouteReady), "tls_ready", fmt.Sprintf("%t", state.TLSReady), "token_prefix", strings.TrimSpace(state.TokenPrefix), "last_heartbeat", formatOptionalEdgeTime(state.LastHeartbeatAt)}
 	fields = append(fields, edgeNodeObservationFields(state.Observation)...)
-	return writeKeyValues(w, fields...)
+	return writeKVs(w, fields...)
 }
 
 // This is presentation only. Preserve the legacy admission field and display
 // server-provided inventory, current signed exclusion, and recovery separately.
-func edgeNodeObservationFields(o *model.EdgeNodeInventoryObservation) []kvPair {
+func edgeNodeObservationFields(o *model.EdgeNodeInventoryObservation) []string {
 	if o == nil {
 		return nil
 	}
-	fields := []kvPair{
-		{Key: "inventory_eligible", Value: fmt.Sprintf("%t", o.Eligible)},
-		{Key: "inventory_reason", Value: o.Reason},
-		{Key: "inventory_heartbeat_fresh", Value: fmt.Sprintf("%t", o.HeartbeatFresh)},
-	}
+	fields := []string{"inventory_eligible", fmt.Sprintf("%t", o.Eligible), "inventory_reason", o.Reason, "inventory_heartbeat_fresh", fmt.Sprintf("%t", o.HeartbeatFresh)}
 	if d := o.DNSAdmissionIntent; d != nil {
-		fields = append(fields,
-			kvPair{Key: "global_dns_intent", Value: d.State},
-			kvPair{Key: "global_dns_serving_evidence", Value: d.ServingEvidence},
-			kvPair{Key: "global_dns_reason", Value: d.Reason},
-			kvPair{Key: "recovery_state", Value: d.RecoveryState},
-			kvPair{Key: "recovery_last_attempt", Value: formatOptionalEdgeTime(d.RecoveryLastProbeAt)},
-			kvPair{Key: "recovery_attempt_result", Value: d.RecoveryLastResult},
-			kvPair{Key: "recovery_last_success", Value: formatOptionalEdgeTime(d.RecoveryLastSuccessAt)},
-		)
+		fields = append(fields, "global_dns_intent", d.State, "global_dns_serving_evidence", d.ServingEvidence, "global_dns_reason", d.Reason, "recovery_state", d.RecoveryState, "recovery_last_attempt", formatOptionalEdgeTime(d.RecoveryLastProbeAt), "recovery_attempt_result", d.RecoveryLastResult, "recovery_last_success", formatOptionalEdgeTime(d.RecoveryLastSuccessAt))
 		if d.RecoveryCapacityEvidenceDigest != "" && d.RecoveryLastSuccessAt != nil && d.RecoveryCapacityBytesPerSecond > 0 {
-			fields = append(fields, kvPair{Key: "last_successful_capacity_sample_bytes_per_second", Value: fmt.Sprintf("%.0f", d.RecoveryCapacityBytesPerSecond)})
+			fields = append(fields, "last_successful_capacity_sample_bytes_per_second", fmt.Sprintf("%.0f", d.RecoveryCapacityBytesPerSecond))
 		}
 	}
 	return fields
@@ -837,70 +694,23 @@ func edgeNodeDNSTableFields(o *model.EdgeNodeInventoryObservation) (intent, evid
 }
 
 func writeEdgeNodeControlResult(w io.Writer, response edgeNodeControlResponse) error {
-	if err := writeEdgeNode(w, response.Node); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeEdgeNodeDesiredState(w, response.DesiredState)
+	return writeOut(w, func(out *errWriter) {
+		out.Do(writeEdgeNode(out, response.Node))
+		out.Println()
+		out.Do(writeEdgeNodeDesiredState(out, response.DesiredState))
+	})
 }
 
 func writeEdgeNodeQuality(w io.Writer, response model.EdgeNodeQualityResponse) error {
-	summary := response.Summary
-	if err := writeKeyValues(w,
-		kvPair{Key: "edge_id", Value: strings.TrimSpace(summary.EdgeID)},
-		kvPair{Key: "edge_group", Value: strings.TrimSpace(summary.EdgeGroupID)},
-		kvPair{Key: "status", Value: strings.TrimSpace(response.Node.Status)},
-		kvPair{Key: "healthy", Value: fmt.Sprintf("%t", response.Node.Healthy)},
-		kvPair{Key: "draining", Value: fmt.Sprintf("%t", response.Node.Draining)},
-		kvPair{Key: "since", Value: formatTime(summary.Since)},
-		kvPair{Key: "sample_records", Value: fmt.Sprintf("%d", summary.SampleRecordCount)},
-		kvPair{Key: "requests", Value: fmt.Sprintf("%d", summary.RequestCount)},
-		kvPair{Key: "errors", Value: fmt.Sprintf("%d", summary.ErrorCount)},
-		kvPair{Key: "error_rate", Value: formatEdgeNodeQualityRate(summary.ErrorRate)},
-		kvPair{Key: "avg_ttfb_ms", Value: formatEdgeNodeQualityMetric(summary.AvgTTFBMS)},
-		kvPair{Key: "avg_tls_ms", Value: formatEdgeNodeQualityMetric(summary.AvgTLSHandshakeMS)},
-		kvPair{Key: "avg_upstream_ms", Value: formatEdgeNodeQualityMetric(summary.AvgUpstreamMS)},
-		kvPair{Key: "avg_total_ms", Value: formatEdgeNodeQualityMetric(summary.AvgTotalMS)},
-		kvPair{Key: "avg_upload_bps", Value: formatEdgeNodeQualityMetric(summary.AvgUploadBPS)},
-		kvPair{Key: "min_upload_bps", Value: fmt.Sprintf("%d", summary.MinUploadBPS)},
-		kvPair{Key: "avg_body_read_ms", Value: formatEdgeNodeQualityMetric(summary.AvgBodyReadMS)},
-		kvPair{Key: "avg_max_read_gap_ms", Value: formatEdgeNodeQualityMetric(summary.AvgMaxReadGapMS)},
-		kvPair{Key: "body_incomplete", Value: fmt.Sprintf("%d", summary.BodyIncompleteCount)},
-		kvPair{Key: "body_read_errors", Value: fmt.Sprintf("%d", summary.BodyReadErrorCount)},
-		kvPair{Key: "avg_response_egress_bps", Value: formatEdgeNodeQualityMetric(summary.AvgResponseEgressBPS)},
-		kvPair{Key: "avg_response_write_ms", Value: formatEdgeNodeQualityMetric(summary.AvgResponseWriteMS)},
-		kvPair{Key: "avg_origin_dns_ms", Value: formatEdgeNodeQualityMetric(summary.AvgOriginDNSMS)},
-		kvPair{Key: "avg_origin_connect_ms", Value: formatEdgeNodeQualityMetric(summary.AvgOriginConnectMS)},
-		kvPair{Key: "avg_origin_write_ms", Value: formatEdgeNodeQualityMetric(summary.AvgOriginWriteMS)},
-		kvPair{Key: "avg_origin_wait_ms", Value: formatEdgeNodeQualityMetric(summary.AvgOriginWaitMS)},
-		kvPair{Key: "avg_origin_ttfb_ms", Value: formatEdgeNodeQualityMetric(summary.AvgOriginTTFBMS)},
-		kvPair{Key: "avg_origin_total_ms", Value: formatEdgeNodeQualityMetric(summary.AvgOriginTotalMS)},
-		kvPair{Key: "avg_active_requests", Value: formatEdgeNodeQualityMetric(summary.AvgActiveRequests)},
-		kvPair{Key: "avg_active_body_buffers", Value: formatEdgeNodeQualityMetric(summary.AvgActiveBodyBuffers)},
-		kvPair{Key: "avg_client_tcp_rtt_ms", Value: formatEdgeNodeQualityMetric(summary.AvgClientTCPRTTMS)},
-		kvPair{Key: "avg_client_tcp_rttvar_ms", Value: formatEdgeNodeQualityMetric(summary.AvgClientTCPRTTVarMS)},
-		kvPair{Key: "client_tcp_retrans_rate", Value: formatEdgeNodeQualityRate(summary.ClientTCPRetransRate)},
-		kvPair{Key: "client_tcp_rto_rate", Value: formatEdgeNodeQualityRate(summary.ClientTCPRTORate)},
-		kvPair{Key: "cache_hit_rate", Value: formatEdgeNodeQualityRate(summary.CacheHitRate)},
-		kvPair{Key: "tls_status", Value: strings.TrimSpace(summary.TLSStatus)},
-		kvPair{Key: "cache_status", Value: strings.TrimSpace(summary.CacheStatus)},
-		kvPair{Key: "caddy_routes", Value: fmt.Sprintf("%d", summary.CaddyRouteCount)},
-		kvPair{Key: "route_bundle", Value: strings.TrimSpace(summary.RouteBundleVersion)},
-		kvPair{Key: "dns_bundle", Value: strings.TrimSpace(summary.DNSBundleVersion)},
-		kvPair{Key: "last_sampled", Value: formatOptionalEdgeTime(summary.LastSampledAt)},
-		kvPair{Key: "generated_at", Value: formatTime(response.GeneratedAt)},
-	); err != nil {
-		return err
-	}
-	if len(response.Routes) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeEdgeNodeQualityRouteTable(w, response.Routes)
+	return writeOut(w, func(out *errWriter) {
+		summary := response.Summary
+		out.KVs("edge_id", strings.TrimSpace(summary.EdgeID), "edge_group", strings.TrimSpace(summary.EdgeGroupID), "status", strings.TrimSpace(response.Node.Status), "healthy", fmt.Sprintf("%t", response.Node.Healthy), "draining", fmt.Sprintf("%t", response.Node.Draining), "since", formatTime(summary.Since), "sample_records", fmt.Sprintf("%d", summary.SampleRecordCount), "requests", fmt.Sprintf("%d", summary.RequestCount), "errors", fmt.Sprintf("%d", summary.ErrorCount), "error_rate", formatEdgeNodeQualityRate(summary.ErrorRate), "avg_ttfb_ms", formatEdgeNodeQualityMetric(summary.AvgTTFBMS), "avg_tls_ms", formatEdgeNodeQualityMetric(summary.AvgTLSHandshakeMS), "avg_upstream_ms", formatEdgeNodeQualityMetric(summary.AvgUpstreamMS), "avg_total_ms", formatEdgeNodeQualityMetric(summary.AvgTotalMS), "avg_upload_bps", formatEdgeNodeQualityMetric(summary.AvgUploadBPS), "min_upload_bps", fmt.Sprintf("%d", summary.MinUploadBPS), "avg_body_read_ms", formatEdgeNodeQualityMetric(summary.AvgBodyReadMS), "avg_max_read_gap_ms", formatEdgeNodeQualityMetric(summary.AvgMaxReadGapMS), "body_incomplete", fmt.Sprintf("%d", summary.BodyIncompleteCount), "body_read_errors", fmt.Sprintf("%d", summary.BodyReadErrorCount), "avg_response_egress_bps", formatEdgeNodeQualityMetric(summary.AvgResponseEgressBPS), "avg_response_write_ms", formatEdgeNodeQualityMetric(summary.AvgResponseWriteMS), "avg_origin_dns_ms", formatEdgeNodeQualityMetric(summary.AvgOriginDNSMS), "avg_origin_connect_ms", formatEdgeNodeQualityMetric(summary.AvgOriginConnectMS), "avg_origin_write_ms", formatEdgeNodeQualityMetric(summary.AvgOriginWriteMS), "avg_origin_wait_ms", formatEdgeNodeQualityMetric(summary.AvgOriginWaitMS), "avg_origin_ttfb_ms", formatEdgeNodeQualityMetric(summary.AvgOriginTTFBMS), "avg_origin_total_ms", formatEdgeNodeQualityMetric(summary.AvgOriginTotalMS), "avg_active_requests", formatEdgeNodeQualityMetric(summary.AvgActiveRequests), "avg_active_body_buffers", formatEdgeNodeQualityMetric(summary.AvgActiveBodyBuffers), "avg_client_tcp_rtt_ms", formatEdgeNodeQualityMetric(summary.AvgClientTCPRTTMS), "avg_client_tcp_rttvar_ms", formatEdgeNodeQualityMetric(summary.AvgClientTCPRTTVarMS), "client_tcp_retrans_rate", formatEdgeNodeQualityRate(summary.ClientTCPRetransRate), "client_tcp_rto_rate", formatEdgeNodeQualityRate(summary.ClientTCPRTORate), "cache_hit_rate", formatEdgeNodeQualityRate(summary.CacheHitRate), "tls_status", strings.TrimSpace(summary.TLSStatus), "cache_status", strings.TrimSpace(summary.CacheStatus), "caddy_routes", fmt.Sprintf("%d", summary.CaddyRouteCount), "route_bundle", strings.TrimSpace(summary.RouteBundleVersion), "dns_bundle", strings.TrimSpace(summary.DNSBundleVersion), "last_sampled", formatOptionalEdgeTime(summary.LastSampledAt), "generated_at", formatTime(response.GeneratedAt))
+		if len(response.Routes) == 0 {
+			return
+		}
+		out.Println()
+		out.Do(writeEdgeNodeQualityRouteTable(out, response.Routes))
+	})
 }
 
 func writeEdgeNodeQualityRouteTable(w io.Writer, routes []model.EdgeNodeQualityRoute) error {
@@ -951,16 +761,7 @@ func formatEdgeNodeQualityMetric(value float64) string {
 }
 
 func writeEdgeGroup(w io.Writer, group model.EdgeGroup) error {
-	return writeKeyValues(w,
-		kvPair{Key: "edge_group", Value: strings.TrimSpace(group.ID)},
-		kvPair{Key: "status", Value: strings.TrimSpace(group.Status)},
-		kvPair{Key: "region", Value: strings.TrimSpace(group.Region)},
-		kvPair{Key: "country", Value: strings.TrimSpace(group.Country)},
-		kvPair{Key: "nodes", Value: fmt.Sprintf("%d", group.NodeCount)},
-		kvPair{Key: "healthy_nodes", Value: fmt.Sprintf("%d", group.HealthyNodeCount)},
-		kvPair{Key: "has_healthy_nodes", Value: fmt.Sprintf("%t", group.HasHealthyNodes)},
-		kvPair{Key: "last_seen", Value: formatOptionalEdgeTime(group.LastSeenAt)},
-	)
+	return writeKVs(w, "edge_group", strings.TrimSpace(group.ID), "status", strings.TrimSpace(group.Status), "region", strings.TrimSpace(group.Region), "country", strings.TrimSpace(group.Country), "nodes", fmt.Sprintf("%d", group.NodeCount), "healthy_nodes", fmt.Sprintf("%d", group.HealthyNodeCount), "has_healthy_nodes", fmt.Sprintf("%t", group.HasHealthyNodes), "last_seen", formatOptionalEdgeTime(group.LastSeenAt))
 }
 
 func writeEdgeNodeTable(w io.Writer, nodes []model.EdgeNode) error {

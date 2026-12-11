@@ -68,7 +68,3 @@ func (c *Client) TryGetConsoleProjectWithLiveStatus(id string, includeLiveStatus
 func (c *Client) StreamConsoleGallery(includeLiveStatus bool, handler func(sseEvent) error) error {
 	return c.streamSSE(opStreamConsoleGallery.buildURL(includeLiveStatusQuery(includeLiveStatus)), handler)
 }
-
-func (c *Client) SetAppImageMirrorLimit(id string, limit int) (appPatchResponse, error) {
-	return doOpenAPI[appPatchResponse](c, opPatchApp, map[string]int{"image_mirror_limit": limit}, id)
-}

@@ -215,13 +215,7 @@ func writeDiagnosticBundleArchive(archivePath string, evidence diagnosticEvidenc
 }
 
 func renderDebugBundleResult(w io.Writer, result debugBundleResult) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "schema_version", Value: result.SchemaVersion},
-		kvPair{Key: "archive", Value: result.Archive},
-		kvPair{Key: "summary", Value: result.Summary},
-		kvPair{Key: "redacted", Value: fmt.Sprintf("%t", result.Redacted)},
-		kvPair{Key: "files", Value: fmt.Sprintf("%d", len(result.Manifest.Files))},
-	); err != nil {
+	if err := writeKVs(w, "schema_version", result.SchemaVersion, "archive", result.Archive, "summary", result.Summary, "redacted", fmt.Sprintf("%t", result.Redacted), "files", fmt.Sprintf("%d", len(result.Manifest.Files))); err != nil {
 		return err
 	}
 	if len(result.Manifest.Files) == 0 {

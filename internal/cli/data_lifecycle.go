@@ -10,11 +10,7 @@ import (
 
 func (c *CLI) newDataWorkspaceDeleteCommand() *cobra.Command {
 	var confirm bool
-	cmd := &cobra.Command{Use: "delete <workspace>", Short: "Delete unreferenced workspace metadata; object storage is not immediately reclaimed", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := c.newClient()
-		if err != nil {
-			return err
-		}
+	cmd := &cobra.Command{Use: "delete <workspace>", Short: "Delete unreferenced workspace metadata; object storage is not immediately reclaimed", Args: cobra.ExactArgs(1), RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 		workspace, err := client.GetDataWorkspace(args[0])
 		if err != nil {
 			return err
@@ -36,9 +32,9 @@ func (c *CLI) newDataWorkspaceDeleteCommand() *cobra.Command {
 		}
 		result["objects_reclaimed"] = false
 		return c.renderJSONOr(result, func() error {
-			return writeKeyValues(c.stdout, kvPair{Key: "workspace", Value: workspace.Workspace.Name}, kvPair{Key: "metadata_deleted", Value: "true"}, kvPair{Key: "objects_reclaimed", Value: "false"})
+			return writeKVs(c.stdout, "workspace", workspace.Workspace.Name, "metadata_deleted", "true", "objects_reclaimed", "false")
 		})
-	}}
+	})}
 	cmd.Flags().BoolVar(&confirm, "confirm", false, "Confirm metadata deletion; server reference guards remain enforced")
 	return cmd
 }
@@ -78,7 +74,7 @@ func (c *CLI) newDataSnapshotDeleteCommand() *cobra.Command {
 		}
 		result["objects_reclaimed"] = false
 		return c.renderJSONOr(result, func() error {
-			return writeKeyValues(c.stdout, kvPair{Key: "snapshot", Value: args[0]}, kvPair{Key: "deleted", Value: "true"}, kvPair{Key: "objects_reclaimed", Value: "false"})
+			return writeKVs(c.stdout, "snapshot", args[0], "deleted", "true", "objects_reclaimed", "false")
 		})
 	}}
 	cmd.Flags().StringVar(&workspaceRef, "workspace", "", "Workspace name or ID; defaults to the local data binding")

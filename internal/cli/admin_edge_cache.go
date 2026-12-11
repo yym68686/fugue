@@ -193,26 +193,20 @@ func (c *CLI) resolveEdgeCacheOverride(client *Client, parsedURL *url.URL, opts 
 }
 
 func writeEdgeCacheCheck(w io.Writer, report edgeCacheCheckReport) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "url", Value: report.URL},
-		kvPair{Key: "edge_target", Value: firstNonEmpty(report.EdgeTarget, "-")},
-		kvPair{Key: "pass", Value: fmt.Sprintf("%t", report.Pass)},
-	); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return err
-	}
-	return writeTabTable(w,
-		"ATTEMPT\tSTATUS\tCACHE\tCACHE_CONTROL\tDURATION\tERROR", func(tw *errWriter) {
-			for _, attempt := range report.Attempts {
-				tw.Printf("%d\t%s\t%s\t%s\t%s\t%s\n",
-					attempt.Index,
-					firstNonEmpty(attempt.Status, "-"),
-					firstNonEmpty(attempt.CacheStatus, "-"),
-					firstNonEmpty(attempt.CacheControl, "-"),
-					attempt.Duration.Truncate(time.Millisecond),
-					firstNonEmpty(attempt.Error, "-"))
-			}
-		})
+	return writeOut(w, func(out *errWriter) {
+		out.KVs("url", report.URL, "edge_target", firstNonEmpty(report.EdgeTarget, "-"), "pass", fmt.Sprintf("%t", report.Pass))
+		out.Println()
+		out.Do(writeTabTable(out,
+			"ATTEMPT\tSTATUS\tCACHE\tCACHE_CONTROL\tDURATION\tERROR", func(tw *errWriter) {
+				for _, attempt := range report.Attempts {
+					tw.Printf("%d\t%s\t%s\t%s\t%s\t%s\n",
+						attempt.Index,
+						firstNonEmpty(attempt.Status, "-"),
+						firstNonEmpty(attempt.CacheStatus, "-"),
+						firstNonEmpty(attempt.CacheControl, "-"),
+						attempt.Duration.Truncate(time.Millisecond),
+						firstNonEmpty(attempt.Error, "-"))
+				}
+			}))
+	})
 }

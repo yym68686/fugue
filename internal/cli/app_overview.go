@@ -212,12 +212,7 @@ func (c *CLI) renderAppOverviewSnapshot(client *Client, snapshot appOverviewSnap
 		if _, err := fmt.Fprintln(c.stdout, "images"); err != nil {
 			return err
 		}
-		if err := writeKeyValues(c.stdout,
-			kvPair{Key: "versions", Value: formatInt(snapshot.Images.Summary.VersionCount)},
-			kvPair{Key: "current", Value: formatInt(snapshot.Images.Summary.CurrentVersionCount)},
-			kvPair{Key: "stale", Value: formatInt(snapshot.Images.Summary.StaleVersionCount)},
-			kvPair{Key: "reclaimable", Value: formatBytes(snapshot.Images.Summary.ReclaimableSizeBytes)},
-		); err != nil {
+		if err := writeKVs(c.stdout, "versions", formatInt(snapshot.Images.Summary.VersionCount), "current", formatInt(snapshot.Images.Summary.CurrentVersionCount), "stale", formatInt(snapshot.Images.Summary.StaleVersionCount), "reclaimable", formatBytes(snapshot.Images.Summary.ReclaimableSizeBytes)); err != nil {
 			return err
 		}
 		if len(snapshot.Images.Versions) > 0 {
@@ -266,26 +261,12 @@ func (c *CLI) renderAppOverviewSnapshot(client *Client, snapshot appOverviewSnap
 }
 
 func writeAppOverviewImageTracking(w io.Writer, app model.App, tracking model.AppImageTracking) error {
-	pairs := []kvPair{
-		{Key: "enabled", Value: fmt.Sprintf("%t", tracking.Enabled)},
-		{Key: "image_ref", Value: tracking.ImageRef},
-		{Key: "last_seen_digest", Value: tracking.LastSeenDigest},
-		{Key: "last_queued_digest", Value: tracking.LastQueuedDigest},
-		{Key: "last_deployed_digest", Value: tracking.LastDeployedDigest},
-		{Key: "last_operation_id", Value: tracking.LastOperationID},
-		{Key: "last_event", Value: tracking.LastEvent},
-		{Key: "last_checked_at", Value: formatOptionalTimePtr(tracking.LastCheckedAt)},
-		{Key: "last_triggered_at", Value: formatOptionalTimePtr(tracking.LastTriggeredAt)},
-	}
-	if strings.TrimSpace(tracking.LastDeliveryID) != "" {
-		pairs = append(pairs, kvPair{Key: "last_delivery_id", Value: tracking.LastDeliveryID})
-	}
-	if strings.TrimSpace(tracking.LastError) != "" {
-		pairs = append(pairs, kvPair{Key: "last_error", Value: tracking.LastError})
-	}
+	pairs := []string{"enabled", fmt.Sprintf("%t", tracking.Enabled), "image_ref", tracking.ImageRef, "last_seen_digest", tracking.LastSeenDigest, "last_queued_digest", tracking.LastQueuedDigest, "last_deployed_digest", tracking.LastDeployedDigest, "last_operation_id", tracking.LastOperationID, "last_event", tracking.LastEvent, "last_checked_at", formatOptionalTimePtr(tracking.LastCheckedAt), "last_triggered_at", formatOptionalTimePtr(tracking.LastTriggeredAt)}
+	appendIf(&pairs, strings.TrimSpace(tracking.LastDeliveryID) != "", "last_delivery_id", tracking.LastDeliveryID)
+	appendIf(&pairs, strings.TrimSpace(tracking.LastError) != "", "last_error", tracking.LastError)
 	if tracking.Enabled {
 		appRef := firstNonEmptyTrimmed(app.Name, tracking.AppID)
-		pairs = append(pairs, kvPair{Key: "sync_now", Value: "fugue app image tracking sync " + shellSingleQuote(appRef)})
+		pairs = append(pairs, "sync_now", "fugue app image tracking sync "+shellSingleQuote(appRef))
 	}
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }

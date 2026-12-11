@@ -537,69 +537,31 @@ func redactIfPresent(value string) string {
 }
 
 func renderDiagnosticEvidenceResult(w io.Writer, result diagnosticEvidenceResult) error {
-	pairs := []kvPair{
-		{Key: "schema_version", Value: result.SchemaVersion},
-		{Key: "app", Value: result.App},
-		{Key: "app_id", Value: result.AppID},
-		{Key: "observed_at", Value: formatTime(result.ObservedAt)},
-		{Key: "since", Value: result.Since},
-		{Key: "until", Value: result.Until},
-		{Key: "request_id", Value: result.RequestID},
-		{Key: "resource_id", Value: result.ResourceID},
-		{Key: "operation_id", Value: result.OperationID},
-		{Key: "summary", Value: result.Summary},
-		{Key: "redacted", Value: fmt.Sprintf("%t", result.Redacted)},
-	}
-	if err := writeKeyValues(w, pairs...); err != nil {
-		return err
-	}
-	for _, warning := range result.Warnings {
-		if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		pairs := []string{"schema_version", result.SchemaVersion, "app", result.App, "app_id", result.AppID, "observed_at", formatTime(result.ObservedAt), "since", result.Since, "until", result.Until, "request_id", result.RequestID, "resource_id", result.ResourceID, "operation_id", result.OperationID, "summary", result.Summary, "redacted", fmt.Sprintf("%t", result.Redacted)}
+		out.Do(writeKVs(out, pairs...))
+		for _, warning := range result.Warnings {
+			out.Printf("warning=%s\n", warning)
 		}
-	}
-	if len(result.Timeline) > 0 {
-		if _, err := fmt.Fprintln(w, "\ntimeline"); err != nil {
-			return err
+		if len(result.Timeline) > 0 {
+			out.Println("\ntimeline")
+			out.Do(writeDiagnosticTimelineTable(out, result.Timeline))
 		}
-		if err := writeDiagnosticTimelineTable(w, result.Timeline); err != nil {
-			return err
-		}
-	}
-	for _, source := range result.Logs {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintf(w, "log_source %s\n", source.Name); err != nil {
-			return err
-		}
-		if err := writeKeyValues(w,
-			kvPair{Key: "category", Value: source.Category},
-			kvPair{Key: "status", Value: source.Status},
-			kvPair{Key: "namespace", Value: source.Namespace},
-			kvPair{Key: "pods", Value: strings.Join(source.Pods, ",")},
-			kvPair{Key: "container", Value: source.Container},
-			kvPair{Key: "summary", Value: source.Summary},
-		); err != nil {
-			return err
-		}
-		for _, warning := range source.Warnings {
-			if _, err := fmt.Fprintf(w, "warning=%s\n", warning); err != nil {
-				return err
+		for _, source := range result.Logs {
+			out.Println()
+			out.Printf("log_source %s\n", source.Name)
+			out.Do(writeKVs(out, "category", source.Category, "status", source.Status, "namespace", source.Namespace, "pods", strings.Join(source.Pods, ","), "container", source.Container, "summary", source.Summary))
+			for _, warning := range source.Warnings {
+				out.Printf("warning=%s\n", warning)
 			}
-		}
-		if len(source.Lines) > 0 {
-			if _, err := fmt.Fprintln(w, "\nlines:"); err != nil {
-				return err
-			}
-			for _, line := range source.Lines {
-				if _, err := fmt.Fprintln(w, line); err != nil {
-					return err
+			if len(source.Lines) > 0 {
+				out.Println("\nlines:")
+				for _, line := range source.Lines {
+					out.Println(line)
 				}
 			}
 		}
-	}
-	return nil
+	})
 }
 
 func writeDiagnosticTimelineTable(w io.Writer, entries []diagnosticTimelineEntry) error {

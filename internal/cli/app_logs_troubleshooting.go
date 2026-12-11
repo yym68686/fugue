@@ -343,59 +343,30 @@ func sqlStringLiteral(value string) string {
 }
 
 func renderAppRuntimePodInventory(w io.Writer, inventory model.AppRuntimePodInventory) error {
-	groupCount := len(inventory.Groups)
-	livePodCount := 0
-	for _, group := range inventory.Groups {
-		livePodCount += len(group.Pods)
-	}
-	if err := writeKeyValues(w,
-		kvPair{Key: "component", Value: inventory.Component},
-		kvPair{Key: "namespace", Value: inventory.Namespace},
-		kvPair{Key: "selector", Value: inventory.Selector},
-		kvPair{Key: "container", Value: inventory.Container},
-		kvPair{Key: "group_count", Value: formatInt(groupCount)},
-		kvPair{Key: "live_pods", Value: formatInt(livePodCount)},
-	); err != nil {
-		return err
-	}
-	if groupCount == 0 {
-		return nil
-	}
-	for _, group := range inventory.Groups {
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		groupCount := len(inventory.Groups)
+		livePodCount := 0
+		for _, group := range inventory.Groups {
+			livePodCount += len(group.Pods)
 		}
-		pairs := []kvPair{
-			{Key: "owner", Value: strings.TrimSpace(group.OwnerKind) + "/" + strings.TrimSpace(group.OwnerName)},
-			{Key: "revision", Value: strings.TrimSpace(group.Revision)},
-			{Key: "created_at", Value: formatOptionalTime(group.CreatedAt)},
-			{Key: "desired_replicas", Value: formatOptionalInt32(group.DesiredReplicas)},
-			{Key: "current_replicas", Value: formatOptionalInt32(group.CurrentReplicas)},
-			{Key: "ready_replicas", Value: formatOptionalInt32(group.ReadyReplicas)},
-			{Key: "available_replicas", Value: formatOptionalInt32(group.AvailableReplicas)},
-			{Key: "containers", Value: formatRuntimePodGroupContainers(group.Containers)},
-			{Key: "pods", Value: formatInt(len(group.Pods))},
+		out.KVs("component", inventory.Component, "namespace", inventory.Namespace, "selector", inventory.Selector, "container", inventory.Container, "group_count", formatInt(groupCount), "live_pods", formatInt(livePodCount))
+		if groupCount == 0 {
+			return
 		}
-		if group.Parent != nil {
-			pairs = append([]kvPair{
-				{Key: "owner", Value: strings.TrimSpace(group.OwnerKind) + "/" + strings.TrimSpace(group.OwnerName)},
-				{Key: "parent", Value: clusterPodOwnerLabel(group.Parent)},
-			}, pairs[1:]...)
+		for _, group := range inventory.Groups {
+			out.Println()
+			pairs := []string{"owner", strings.TrimSpace(group.OwnerKind) + "/" + strings.TrimSpace(group.OwnerName), "revision", strings.TrimSpace(group.Revision), "created_at", formatOptionalTime(group.CreatedAt), "desired_replicas", formatOptionalInt32(group.DesiredReplicas), "current_replicas", formatOptionalInt32(group.CurrentReplicas), "ready_replicas", formatOptionalInt32(group.ReadyReplicas), "available_replicas", formatOptionalInt32(group.AvailableReplicas), "containers", formatRuntimePodGroupContainers(group.Containers), "pods", formatInt(len(group.Pods))}
+			if group.Parent != nil {
+				pairs = append([]string{"owner", strings.TrimSpace(group.OwnerKind) + "/" + strings.TrimSpace(group.OwnerName), "parent", clusterPodOwnerLabel(group.Parent)}, pairs[2:]...)
+			}
+			out.KVs(pairs...)
+			if len(group.Pods) == 0 {
+				continue
+			}
+			out.Println()
+			out.Do(writeClusterPodTable(out, group.Pods))
 		}
-		if err := writeKeyValues(w, pairs...); err != nil {
-			return err
-		}
-		if len(group.Pods) == 0 {
-			continue
-		}
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
-		}
-		if err := writeClusterPodTable(w, group.Pods); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 func formatRuntimePodGroupContainers(containers []model.ClusterWorkloadContainer) string {

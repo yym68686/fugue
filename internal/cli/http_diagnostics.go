@@ -396,28 +396,15 @@ func toTimingView(metrics httpTimingMetrics) httpTimingView {
 }
 
 func renderRawHTTPDiagnostic(w io.Writer, response rawHTTPDiagnostic) error {
-	pairs := []kvPair{
-		{Key: "method", Value: response.Method},
-		{Key: "url", Value: response.URL},
-		{Key: "status", Value: response.Status},
-		{Key: "body_bytes", Value: fmt.Sprintf("%d", response.BodySize)},
-		{Key: "body_encoding", Value: response.BodyEncoding},
-		{Key: "dns", Value: response.Timing.DNS},
-		{Key: "connect", Value: response.Timing.Connect},
-		{Key: "tls", Value: response.Timing.TLS},
-		{Key: "ttfb", Value: response.Timing.TTFB},
-		{Key: "total", Value: response.Timing.Total},
-	}
+	pairs := []string{"method", response.Method, "url", response.URL, "status", response.Status, "body_bytes", fmt.Sprintf("%d", response.BodySize), "body_encoding", response.BodyEncoding, "dns", response.Timing.DNS, "connect", response.Timing.Connect, "tls", response.Timing.TLS, "ttfb", response.Timing.TTFB, "total", response.Timing.Total}
 	if response.Timing.ReusedConnection {
-		pairs = append(pairs, kvPair{Key: "reused_connection", Value: "true"})
+		pairs = append(pairs, "reused_connection", "true")
 	}
-	if response.ServerTiming != "" {
-		pairs = append(pairs, kvPair{Key: "server_timing", Value: response.ServerTiming})
-	}
+	appendIf(&pairs, response.ServerTiming != "", "server_timing", response.ServerTiming)
 	if response.Truncated {
-		pairs = append(pairs, kvPair{Key: "body_truncated", Value: "true"})
+		pairs = append(pairs, "body_truncated", "true")
 	}
-	if err := writeKeyValues(w, pairs...); err != nil {
+	if err := writeKVs(w, pairs...); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(w, "\nheaders:"); err != nil {
@@ -482,50 +469,44 @@ func (c *timingCollector) views() []timingRequestView {
 }
 
 func renderTimingCommandResult(w io.Writer, result timingCommandResult) error {
-	if _, err := fmt.Fprintf(w, "command=%s\n", strings.Join(result.Command, " ")); err != nil {
-		return err
-	}
-	if result.Error != "" {
-		if _, err := fmt.Fprintf(w, "error=%s\n", result.Error); err != nil {
-			return err
+	return writeOut(w, func(out *errWriter) {
+		out.Printf("command=%s\n", strings.Join(result.Command, " "))
+		if result.Error != "" {
+			out.Printf("error=%s\n", result.Error)
 		}
-	}
-	if len(result.Requests) == 0 {
-		if _, err := fmt.Fprintln(w, "requests=0"); err != nil {
-			return err
+		if len(result.Requests) == 0 {
+			out.Println("requests=0")
+			return
 		}
-		return nil
-	}
-	if _, err := fmt.Fprintf(w, "requests=%d\n", len(result.Requests)); err != nil {
-		return err
-	}
-	return writeTabTable(w,
-		"#\tMETHOD\tSTATUS\tHOST\tPATH\tDNS\tCONNECT\tTLS\tTTFB\tTOTAL\tSERVER-TIMING", func(tw *errWriter) {
-			for index, request := range result.Requests {
-				host, requestPath := splitRequestURL(request.URL)
-				status := ""
-				switch {
-				case request.Error != "":
-					status = "error"
-				case request.StatusCode > 0:
-					status = fmt.Sprintf("%d", request.StatusCode)
-				default:
-					status = "-"
+		out.Printf("requests=%d\n", len(result.Requests))
+		out.Do(writeTabTable(out,
+			"#\tMETHOD\tSTATUS\tHOST\tPATH\tDNS\tCONNECT\tTLS\tTTFB\tTOTAL\tSERVER-TIMING", func(tw *errWriter) {
+				for index, request := range result.Requests {
+					host, requestPath := splitRequestURL(request.URL)
+					status := ""
+					switch {
+					case request.Error != "":
+						status = "error"
+					case request.StatusCode > 0:
+						status = fmt.Sprintf("%d", request.StatusCode)
+					default:
+						status = "-"
+					}
+					tw.Printf("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+						index+1,
+						request.Method,
+						status,
+						host,
+						requestPath,
+						request.Timing.DNS,
+						request.Timing.Connect,
+						request.Timing.TLS,
+						request.Timing.TTFB,
+						request.Timing.Total,
+						request.ServerTiming)
 				}
-				tw.Printf("%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					index+1,
-					request.Method,
-					status,
-					host,
-					requestPath,
-					request.Timing.DNS,
-					request.Timing.Connect,
-					request.Timing.TLS,
-					request.Timing.TTFB,
-					request.Timing.Total,
-					request.ServerTiming)
-			}
-		})
+			}))
+	})
 }
 
 func splitRequestURL(raw string) (string, string) {

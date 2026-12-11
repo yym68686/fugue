@@ -137,13 +137,9 @@ func (c *CLI) newAppListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List apps",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			tenantID := ""
-			projectID := ""
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+			var tenantID, projectID string
+			var err error
 			if allTenants {
 				projectID, err = resolveProjectReference(client, "", c.effectiveProjectID(), c.effectiveProjectName())
 				if err != nil {
@@ -176,7 +172,7 @@ func (c *CLI) newAppListCommand() *cobra.Command {
 				c.progressf("warning=runtime inventory unavailable: %v", err)
 			}
 			return writeAppTableWithRuntimeNames(c.stdout, filtered, mapRuntimeNames(runtimes), c.showIDs())
-		},
+		}),
 	}
 	cmd.Flags().StringVarP(&search, "search", "q", "", "Filter apps by id, name, route, project, tenant, or source metadata")
 	cmd.Flags().StringVar(&domain, "domain", "", "Filter apps by route or custom domain hostname")
@@ -502,7 +498,7 @@ func (c *CLI) newAppStopCommand() *cobra.Command {
 		Short: "Stop an app without deleting it",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.DisableApp(app.ID)
+			response, err := doOpenAPI[appDisableResponse](client, opDisableApp, nil, app.ID)
 			if err != nil {
 				return err
 			}
@@ -898,19 +894,7 @@ func appMoveNeedsOwnedManagedPostgresLocalize(app model.App, targetRuntimeID str
 }
 
 func writeAppMoveImpact(w io.Writer, impact model.AppMoveImpact) error {
-	return writeKeyValues(w,
-		kvPair{Key: "app_id", Value: impact.AppID},
-		kvPair{Key: "target_runtime_id", Value: impact.TargetRuntimeID},
-		kvPair{Key: "pass", Value: fmt.Sprintf("%t", impact.Pass)},
-		kvPair{Key: "rollback_ref", Value: impact.RollbackRef},
-		kvPair{Key: "operation_chain", Value: strings.Join(impact.OperationChain, ",")},
-		kvPair{Key: "volumes", Value: fmt.Sprintf("%d", len(impact.Volumes))},
-		kvPair{Key: "databases", Value: fmt.Sprintf("%d", len(impact.Databases))},
-		kvPair{Key: "services", Value: strings.Join(impact.Services, ",")},
-		kvPair{Key: "routes", Value: strings.Join(impact.Routes, ",")},
-		kvPair{Key: "dns", Value: strings.Join(impact.DNS, ",")},
-		kvPair{Key: "blockers", Value: strings.Join(impact.Blockers, "; ")},
-	)
+	return writeKVs(w, "app_id", impact.AppID, "target_runtime_id", impact.TargetRuntimeID, "pass", fmt.Sprintf("%t", impact.Pass), "rollback_ref", impact.RollbackRef, "operation_chain", strings.Join(impact.OperationChain, ","), "volumes", fmt.Sprintf("%d", len(impact.Volumes)), "databases", fmt.Sprintf("%d", len(impact.Databases)), "services", strings.Join(impact.Services, ","), "routes", strings.Join(impact.Routes, ","), "dns", strings.Join(impact.DNS, ","), "blockers", strings.Join(impact.Blockers, "; "))
 }
 
 func (c *CLI) renderAppCommandResult(result appCommandResult) error {
@@ -934,32 +918,30 @@ func (c *CLI) renderAppCommandResult(result appCommandResult) error {
 		}
 		return c.writeJSON(out)
 	}
-	pairs := make([]kvPair, 0, 6)
+	pairs := make([]string, 0, 12)
 	if result.App != nil {
 		phase, _, runtimeID, _ := appObservedDisplayProjection(*result.App)
-		pairs = append(pairs, kvPair{Key: "app", Value: formatDisplayName(result.App.Name, result.App.ID, c.showIDs())})
-		pairs = append(pairs, kvPair{Key: "phase", Value: phase})
-		pairs = append(pairs, kvPair{Key: "runtime", Value: runtimeID})
+		pairs = append(pairs, "app", formatDisplayName(result.App.Name, result.App.ID, c.showIDs()))
+		pairs = append(pairs, "phase", phase)
+		pairs = append(pairs, "runtime", runtimeID)
 		if result.App.Route != nil && strings.TrimSpace(result.App.Route.PublicURL) != "" {
-			pairs = append(pairs, kvPair{Key: "url", Value: result.App.Route.PublicURL})
+			pairs = append(pairs, "url", result.App.Route.PublicURL)
 		}
 	}
 	if result.Operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: result.Operation.ID})
+		pairs = append(pairs, "operation_id", result.Operation.ID)
 	}
-	if result.RestartToken != "" {
-		pairs = append(pairs, kvPair{Key: "restart_token", Value: result.RestartToken})
-	}
+	appendIf(&pairs, result.RestartToken != "", "restart_token", result.RestartToken)
 	if result.AlreadyDisabled {
-		pairs = append(pairs, kvPair{Key: "already_disabled", Value: "true"})
+		pairs = append(pairs, "already_disabled", "true")
 	}
 	if result.Deleted {
-		pairs = append(pairs, kvPair{Key: "deleted", Value: "true"})
+		pairs = append(pairs, "deleted", "true")
 	}
 	if result.AlreadyDeleting {
-		pairs = append(pairs, kvPair{Key: "already_deleting", Value: "true"})
+		pairs = append(pairs, "already_deleting", "true")
 	}
-	return writeKeyValues(c.stdout, pairs...)
+	return writeKVs(c.stdout, pairs...)
 }
 
 func (c *CLI) runWithNamedApp(fn func(cmd *cobra.Command, args []string, client *Client, app model.App) error) func(*cobra.Command, []string) error {

@@ -54,19 +54,7 @@ func (c *CLI) newAdminDomainsListCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminDomainsGetCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "get <hostname>",
-		Aliases: []string{"show", "status"},
-		Short:   "Show one platform-owned domain binding",
-		Args:    cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			binding, err := client.GetPlatformDomainBinding(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"binding": binding}, func() error { return writePlatformDomainBinding(c.stdout, binding) })
-		}),
-	}
+	return newClientOneArgCmd(c, "get <hostname>", "Show one platform-owned domain binding", []string{"show", "status"}, cobra.ExactArgs(1), false, (*Client).GetPlatformDomainBinding, "binding", writePlatformDomainBinding)
 }
 
 func (c *CLI) newAdminDomainsBindCommand() *cobra.Command {
@@ -109,7 +97,7 @@ func (c *CLI) newAdminDomainsBindCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			binding, err := client.PutPlatformDomainBinding(args[0], putPlatformDomainBindingRequest{AppID: app.ID, RoutePolicy: policy, EdgeGroupID: opts.EdgeGroupID})
+			binding, err := doOpenAPI[model.PlatformDomainBinding](client, opPutPlatformDomainBinding, putPlatformDomainBindingRequest{AppID: app.ID, RoutePolicy: policy, EdgeGroupID: opts.EdgeGroupID}, args[0])
 			if err != nil {
 				return err
 			}
@@ -129,7 +117,7 @@ func (c *CLI) newAdminDomainsUnbindCommand() *cobra.Command {
 		Short:   "Remove a platform-owned domain binding",
 		Args:    cobra.ExactArgs(1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			response, err := client.DeletePlatformDomainBinding(args[0])
+			response, err := doOpenAPI[platformDomainBindingDeleteResponse](client, opDeletePlatformDomainBinding, nil, args[0])
 			if err != nil {
 				return err
 			}
@@ -146,20 +134,7 @@ func (c *CLI) newAdminDomainsUnbindCommand() *cobra.Command {
 }
 
 func writePlatformDomainBinding(w io.Writer, binding model.PlatformDomainBinding) error {
-	return writeKeyValues(w,
-		kvPair{Key: "hostname", Value: strings.TrimSpace(binding.Hostname)},
-		kvPair{Key: "zone", Value: strings.TrimSpace(binding.Zone)},
-		kvPair{Key: "app", Value: strings.TrimSpace(firstNonEmptyTrimmed(binding.AppName, binding.AppID))},
-		kvPair{Key: "app_id", Value: strings.TrimSpace(binding.AppID)},
-		kvPair{Key: "project", Value: strings.TrimSpace(binding.ProjectID)},
-		kvPair{Key: "tenant", Value: strings.TrimSpace(binding.TenantID)},
-		kvPair{Key: "status", Value: strings.TrimSpace(binding.Status)},
-		kvPair{Key: "tls", Value: strings.TrimSpace(binding.TLSStatus)},
-		kvPair{Key: "route_policy", Value: strings.TrimSpace(binding.RoutePolicy)},
-		kvPair{Key: "edge_group", Value: strings.TrimSpace(binding.EdgeGroupID)},
-		kvPair{Key: "dns_kind", Value: strings.TrimSpace(binding.DNSKind)},
-		kvPair{Key: "updated", Value: formatTime(binding.UpdatedAt)},
-	)
+	return writeKVs(w, "hostname", strings.TrimSpace(binding.Hostname), "zone", strings.TrimSpace(binding.Zone), "app", strings.TrimSpace(firstNonEmptyTrimmed(binding.AppName, binding.AppID)), "app_id", strings.TrimSpace(binding.AppID), "project", strings.TrimSpace(binding.ProjectID), "tenant", strings.TrimSpace(binding.TenantID), "status", strings.TrimSpace(binding.Status), "tls", strings.TrimSpace(binding.TLSStatus), "route_policy", strings.TrimSpace(binding.RoutePolicy), "edge_group", strings.TrimSpace(binding.EdgeGroupID), "dns_kind", strings.TrimSpace(binding.DNSKind), "updated", formatTime(binding.UpdatedAt))
 }
 
 func writePlatformDomainBindingTable(w io.Writer, bindings []model.PlatformDomainBinding) error {

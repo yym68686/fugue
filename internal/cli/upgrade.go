@@ -201,42 +201,20 @@ func currentCLIBuildInfo() cliBuildInfo {
 }
 
 func renderCLIVersionResult(w io.Writer, result cliVersionCommandResult) error {
-	pairs := []kvPair{
-		{Key: "version", Value: result.Version},
-		{Key: "commit", Value: result.Commit},
-		{Key: "built_at", Value: result.BuiltAt},
-	}
+	pairs := []string{"version", result.Version, "commit", result.Commit, "built_at", result.BuiltAt}
 	if result.LatestVersion != "" {
-		pairs = append(pairs,
-			kvPair{Key: "latest_version", Value: result.LatestVersion},
-			kvPair{Key: "update_available", Value: strconv.FormatBool(result.UpdateAvailable)},
-		)
-		if result.ReleaseURL != "" {
-			pairs = append(pairs, kvPair{Key: "release_url", Value: result.ReleaseURL})
-		}
+		pairs = append(pairs, "latest_version", result.LatestVersion, "update_available", strconv.FormatBool(result.UpdateAvailable))
+		appendIf(&pairs, result.ReleaseURL != "", "release_url", result.ReleaseURL)
 	}
-	return writeKeyValues(w, pairs...)
+	return writeKVs(w, pairs...)
 }
 
 func renderCLIUpgradeResult(w io.Writer, result cliUpgradeResult) error {
-	pairs := []kvPair{
-		{Key: "from_version", Value: result.FromVersion},
-		{Key: "to_version", Value: result.ToVersion},
-		{Key: "status", Value: result.Status},
-	}
-	if result.Status == "" {
-		pairs = append(pairs,
-			kvPair{Key: "update_available", Value: strconv.FormatBool(result.UpdateAvailable)},
-			kvPair{Key: "up_to_date", Value: strconv.FormatBool(result.UpToDate)},
-		)
-	}
-	if result.BinaryPath != "" {
-		pairs = append(pairs, kvPair{Key: "binary_path", Value: result.BinaryPath})
-	}
-	if result.ReleaseURL != "" {
-		pairs = append(pairs, kvPair{Key: "release_url", Value: result.ReleaseURL})
-	}
-	return writeKeyValues(w, pairs...)
+	pairs := []string{"from_version", result.FromVersion, "to_version", result.ToVersion, "status", result.Status}
+	appendIf(&pairs, result.Status == "", "update_available", strconv.FormatBool(result.UpdateAvailable), "up_to_date", strconv.FormatBool(result.UpToDate))
+	appendIf(&pairs, result.BinaryPath != "", "binary_path", result.BinaryPath)
+	appendIf(&pairs, result.ReleaseURL != "", "release_url", result.ReleaseURL)
+	return writeKVs(w, pairs...)
 }
 
 func (c *CLI) maybeWarnAboutCLIUpdate(cmd *cobra.Command) {

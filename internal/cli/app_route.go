@@ -67,19 +67,7 @@ func (c *CLI) newAppRouteCheckCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"app_id": app.ID, "availability": availability}, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "app_id", Value: app.ID},
-					kvPair{Key: "input", Value: availability.Input},
-					kvPair{Key: "label", Value: availability.Label},
-					kvPair{Key: "hostname", Value: availability.Hostname},
-					kvPair{Key: "path_prefix", Value: availability.PathPrefix},
-					kvPair{Key: "base_domain", Value: availability.BaseDomain},
-					kvPair{Key: "public_url", Value: availability.PublicURL},
-					kvPair{Key: "valid", Value: fmt.Sprintf("%t", availability.Valid)},
-					kvPair{Key: "available", Value: fmt.Sprintf("%t", availability.Available)},
-					kvPair{Key: "current", Value: fmt.Sprintf("%t", availability.Current)},
-					kvPair{Key: "reason", Value: availability.Reason},
-				)
+				return writeKVs(c.stdout, "app_id", app.ID, "input", availability.Input, "label", availability.Label, "hostname", availability.Hostname, "path_prefix", availability.PathPrefix, "base_domain", availability.BaseDomain, "public_url", availability.PublicURL, "valid", fmt.Sprintf("%t", availability.Valid), "available", fmt.Sprintf("%t", availability.Available), "current", fmt.Sprintf("%t", availability.Current), "reason", availability.Reason)
 			})
 		}),
 	}
@@ -107,21 +95,14 @@ func (c *CLI) newAppRouteSetCommand() *cobra.Command {
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"app_id": app.ID, "app": response.App, "availability": response.Availability, "already_current": response.AlreadyCurrent})
 			}
-			pairs := []kvPair{
-				{Key: "app_id", Value: response.App.ID},
-				{Key: "hostname", Value: response.Availability.Hostname},
-				{Key: "path_prefix", Value: response.Availability.PathPrefix},
-				{Key: "public_url", Value: response.Availability.PublicURL},
-				{Key: "available", Value: fmt.Sprintf("%t", response.Availability.Available)},
-				{Key: "current", Value: fmt.Sprintf("%t", response.Availability.Current)},
-			}
+			pairs := []string{"app_id", response.App.ID, "hostname", response.Availability.Hostname, "path_prefix", response.Availability.PathPrefix, "public_url", response.Availability.PublicURL, "available", fmt.Sprintf("%t", response.Availability.Available), "current", fmt.Sprintf("%t", response.Availability.Current)}
 			if response.AlreadyCurrent {
-				pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+				pairs = append(pairs, "already_current", "true")
 			}
 			if value := strings.TrimSpace(response.Availability.Reason); value != "" {
-				pairs = append(pairs, kvPair{Key: "reason", Value: value})
+				pairs = append(pairs, "reason", value)
 			}
-			return writeKeyValues(c.stdout, pairs...)
+			return writeKVs(c.stdout, pairs...)
 		}),
 	}
 	cmd.Flags().StringVar(&opts.PathPrefix, "path-prefix", "", "Route path prefix to assign (default /)")

@@ -105,19 +105,7 @@ func (c *CLI) newAdminArtifactListCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminArtifactShowCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:     "show <artifact-id-or-generation>",
-		Aliases: []string{"inspect"},
-		Short:   "Show platform artifact metadata",
-		Args:    cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			artifact, err := client.GetPlatformArtifact(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"artifact": artifact}, func() error { return writePlatformArtifact(c.stdout, artifact) })
-		}),
-	}
+	return newClientOneArgCmd(c, "show <artifact-id-or-generation>", "Show platform artifact metadata", []string{"inspect"}, cobra.ExactArgs(1), false, (*Client).GetPlatformArtifact, "artifact", writePlatformArtifact)
 }
 
 func (c *CLI) newAdminArtifactDiffCommand() *cobra.Command {
@@ -236,7 +224,7 @@ func (c *CLI) newAdminArtifactVerifyLKGCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.VerifyPlatformArtifactReleaseLKG(args[0], request)
+			response, err := doOpenAPI[platformArtifactReleaseEnvelope](client, opVerifyPlatformArtifactReleaseLKG, request, args[0])
 			if err != nil {
 				return err
 			}
@@ -301,7 +289,7 @@ func (c *CLI) newAdminArtifactRollbackCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.RollbackPlatformArtifact(args[0], opts)
+			response, err := doOpenAPI[platformArtifactReleaseEnvelope](client, opRollbackPlatformArtifact, opts, args[0])
 			if err != nil {
 				return err
 			}
@@ -321,33 +309,11 @@ func (c *CLI) newAdminArtifactRollbackCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminArtifactConsumersCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "consumers <artifact-id-or-generation>",
-		Short: "List consumers for an artifact scope",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			consumers, err := client.ListPlatformArtifactConsumers(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"consumers": consumers}, func() error { return writePlatformConsumers(c.stdout, consumers) })
-		}),
-	}
+	return newClientOneArgCmd(c, "consumers <artifact-id-or-generation>", "List consumers for an artifact scope", nil, cobra.ExactArgs(1), false, (*Client).ListPlatformArtifactConsumers, "consumers", writePlatformConsumers)
 }
 
 func (c *CLI) newAdminArtifactLKGCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "lkg <artifact-id-or-generation>",
-		Short: "Show last-known-good snapshot for an artifact scope",
-		Args:  cobra.ExactArgs(1),
-		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-			lkg, err := client.GetPlatformArtifactLKG(args[0])
-			if err != nil {
-				return err
-			}
-			return c.renderJSONOr(map[string]any{"lkg": lkg}, func() error { return writePlatformLKG(c.stdout, lkg) })
-		}),
-	}
+	return newClientOneArgCmd(c, "lkg <artifact-id-or-generation>", "Show last-known-good snapshot for an artifact scope", nil, cobra.ExactArgs(1), false, (*Client).GetPlatformArtifactLKG, "lkg", writePlatformLKG)
 }
 
 func (c *CLI) newAdminFailureContractCommand() *cobra.Command {
@@ -358,7 +324,7 @@ func (c *CLI) newAdminFailureContractCommand() *cobra.Command {
 			Aliases: []string{"list"},
 			Short:   "List subsystem failure contracts",
 			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-				contracts, err := client.ListSubsystemFailureContracts()
+				contracts, err := doOpenAPIQueryField[[]model.SubsystemFailureContract](client, opListSubsystemFailureContracts, nil, nil, "contracts")
 				if err != nil {
 					return err
 				}
@@ -370,7 +336,7 @@ func (c *CLI) newAdminFailureContractCommand() *cobra.Command {
 			Short: "Show one subsystem failure contract",
 			Args:  cobra.ExactArgs(1),
 			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-				contract, err := client.GetSubsystemFailureContract(args[0])
+				contract, err := doOpenAPI[model.SubsystemFailureContract](client, opGetSubsystemFailureContract, nil, args[0])
 				if err != nil {
 					return err
 				}
@@ -396,18 +362,7 @@ func writePlatformArtifactTable(w io.Writer, artifacts []model.PlatformArtifact)
 }
 
 func writePlatformArtifact(w io.Writer, artifact model.PlatformArtifact) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "id", Value: artifact.ID},
-		kvPair{Key: "kind", Value: artifact.ArtifactKind},
-		kvPair{Key: "scope", Value: firstNonEmpty(artifact.ScopeKey, "-")},
-		kvPair{Key: "generation", Value: artifact.Generation},
-		kvPair{Key: "status", Value: artifact.Status},
-		kvPair{Key: "content_hash", Value: artifact.ContentHash},
-		kvPair{Key: "compatibility_floor", Value: firstNonEmpty(artifact.CompatibilityFloor, "-")},
-		kvPair{Key: "top_level_keys", Value: strings.Join(platformArtifactTopLevelKeys(artifact), ",")},
-		kvPair{Key: "created_at", Value: formatTime(artifact.CreatedAt)},
-		kvPair{Key: "updated_at", Value: formatTime(artifact.UpdatedAt)},
-	); err != nil {
+	if err := writeKVs(w, "id", artifact.ID, "kind", artifact.ArtifactKind, "scope", firstNonEmpty(artifact.ScopeKey, "-"), "generation", artifact.Generation, "status", artifact.Status, "content_hash", artifact.ContentHash, "compatibility_floor", firstNonEmpty(artifact.CompatibilityFloor, "-"), "top_level_keys", strings.Join(platformArtifactTopLevelKeys(artifact), ","), "created_at", formatTime(artifact.CreatedAt), "updated_at", formatTime(artifact.UpdatedAt)); err != nil {
 		return err
 	}
 	if len(artifact.ValidationResults) == 0 {
@@ -418,12 +373,7 @@ func writePlatformArtifact(w io.Writer, artifact model.PlatformArtifact) error {
 }
 
 func writePlatformArtifactValidation(w io.Writer, response platformArtifactValidationEnvelope) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "artifact", Value: response.Artifact.ID},
-		kvPair{Key: "generation", Value: response.Artifact.Generation},
-		kvPair{Key: "pass", Value: fmt.Sprintf("%t", response.Pass)},
-		kvPair{Key: "dry_run", Value: fmt.Sprintf("%t", response.DryRun)},
-	); err != nil {
+	if err := writeKVs(w, "artifact", response.Artifact.ID, "generation", response.Artifact.Generation, "pass", fmt.Sprintf("%t", response.Pass), "dry_run", fmt.Sprintf("%t", response.DryRun)); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(w)
@@ -440,21 +390,7 @@ func writePlatformArtifactValidationResults(w io.Writer, results []model.Platfor
 }
 
 func writePlatformArtifactRelease(w io.Writer, response platformArtifactReleaseEnvelope) error {
-	return writeKeyValues(w,
-		kvPair{Key: "artifact", Value: response.Artifact.ID},
-		kvPair{Key: "generation", Value: response.Artifact.Generation},
-		kvPair{Key: "release", Value: response.Release.ID},
-		kvPair{Key: "channel", Value: response.Release.ReleaseChannel},
-		kvPair{Key: "status", Value: response.Release.Status},
-		kvPair{Key: "verification_state", Value: firstNonEmpty(response.Release.VerificationState, "-")},
-		kvPair{Key: "fencing_token", Value: fmt.Sprintf("%d", response.Release.FencingToken)},
-		kvPair{Key: "pinned_rollback_generation", Value: firstNonEmpty(response.Release.PinnedRollbackGeneration, "-")},
-		kvPair{Key: "override_mode", Value: firstNonEmpty(response.Release.OverrideMode, "none")},
-		kvPair{Key: "override_expires_at", Value: formatPlatformOptionalTime(response.Release.OverrideExpiresAt)},
-		kvPair{Key: "bypassed_invariants", Value: strings.Join(response.Release.BypassedInvariants, ",")},
-		kvPair{Key: "message", Value: response.Message.ID},
-		kvPair{Key: "lkg_generation", Value: platformLKGGeneration(response.LKG)},
-	)
+	return writeKVs(w, "artifact", response.Artifact.ID, "generation", response.Artifact.Generation, "release", response.Release.ID, "channel", response.Release.ReleaseChannel, "status", response.Release.Status, "verification_state", firstNonEmpty(response.Release.VerificationState, "-"), "fencing_token", fmt.Sprintf("%d", response.Release.FencingToken), "pinned_rollback_generation", firstNonEmpty(response.Release.PinnedRollbackGeneration, "-"), "override_mode", firstNonEmpty(response.Release.OverrideMode, "none"), "override_expires_at", formatPlatformOptionalTime(response.Release.OverrideExpiresAt), "bypassed_invariants", strings.Join(response.Release.BypassedInvariants, ","), "message", response.Message.ID, "lkg_generation", platformLKGGeneration(response.LKG))
 }
 
 func formatPlatformOptionalTime(value *time.Time) string {
@@ -466,17 +402,7 @@ func formatPlatformOptionalTime(value *time.Time) string {
 
 func writePlatformArtifactDiff(w io.Writer, left, right model.PlatformArtifact) error {
 	diff := platformArtifactSafeDiff(left, right)
-	return writeKeyValues(w,
-		kvPair{Key: "left_generation", Value: left.Generation},
-		kvPair{Key: "right_generation", Value: right.Generation},
-		kvPair{Key: "left_hash", Value: left.ContentHash},
-		kvPair{Key: "right_hash", Value: right.ContentHash},
-		kvPair{Key: "hash_equal", Value: fmt.Sprintf("%t", left.ContentHash == right.ContentHash)},
-		kvPair{Key: "added_keys", Value: strings.Join(diff["added_keys"], ",")},
-		kvPair{Key: "removed_keys", Value: strings.Join(diff["removed_keys"], ",")},
-		kvPair{Key: "common_keys", Value: strings.Join(diff["common_keys"], ",")},
-		kvPair{Key: "values", Value: "redacted"},
-	)
+	return writeKVs(w, "left_generation", left.Generation, "right_generation", right.Generation, "left_hash", left.ContentHash, "right_hash", right.ContentHash, "hash_equal", fmt.Sprintf("%t", left.ContentHash == right.ContentHash), "added_keys", strings.Join(diff["added_keys"], ","), "removed_keys", strings.Join(diff["removed_keys"], ","), "common_keys", strings.Join(diff["common_keys"], ","), "values", "redacted")
 }
 
 func platformArtifactSafeDiff(left, right model.PlatformArtifact) map[string][]string {
@@ -517,17 +443,7 @@ func writePlatformLKG(w io.Writer, lkg *model.PlatformLKGSnapshot) error {
 		_, err := fmt.Fprintln(w, "No LKG snapshot.")
 		return err
 	}
-	return writeKeyValues(w,
-		kvPair{Key: "id", Value: lkg.ID},
-		kvPair{Key: "artifact", Value: lkg.ArtifactID},
-		kvPair{Key: "kind", Value: lkg.ArtifactKind},
-		kvPair{Key: "scope", Value: lkg.ScopeKey},
-		kvPair{Key: "generation", Value: lkg.Generation},
-		kvPair{Key: "content_hash", Value: lkg.ContentHash},
-		kvPair{Key: "verified_by_release", Value: firstNonEmpty(lkg.VerifiedByReleaseID, "-")},
-		kvPair{Key: "evidence_hash", Value: firstNonEmpty(lkg.VerificationEvidenceHash, "-")},
-		kvPair{Key: "expires_at", Value: formatTime(lkg.ExpiresAt)},
-	)
+	return writeKVs(w, "id", lkg.ID, "artifact", lkg.ArtifactID, "kind", lkg.ArtifactKind, "scope", lkg.ScopeKey, "generation", lkg.Generation, "content_hash", lkg.ContentHash, "verified_by_release", firstNonEmpty(lkg.VerifiedByReleaseID, "-"), "evidence_hash", firstNonEmpty(lkg.VerificationEvidenceHash, "-"), "expires_at", formatTime(lkg.ExpiresAt))
 }
 
 func writeFailureContractTable(w io.Writer, contracts []model.SubsystemFailureContract) error {
@@ -546,16 +462,7 @@ func writeFailureContractTable(w io.Writer, contracts []model.SubsystemFailureCo
 }
 
 func writeFailureContract(w io.Writer, contract model.SubsystemFailureContract) error {
-	return writeKeyValues(w,
-		kvPair{Key: "subsystem", Value: contract.Subsystem},
-		kvPair{Key: "summary", Value: firstNonEmpty(contract.Summary, "-")},
-		kvPair{Key: "failure_modes", Value: failureModeIDs(contract.FailureModes)},
-		kvPair{Key: "detection_signals", Value: detectionSignalNames(contract.DetectionSignals)},
-		kvPair{Key: "automatic_quarantine", Value: fmt.Sprintf("%t", contract.AutomaticQuarantineAllowed)},
-		kvPair{Key: "automatic_repair", Value: fmt.Sprintf("%t", contract.AutomaticRepairAllowed)},
-		kvPair{Key: "human_required", Value: fmt.Sprintf("%t", contract.HumanApprovalRequired)},
-		kvPair{Key: "runbook", Value: firstNonEmpty(contract.RunbookRef, "-")},
-	)
+	return writeKVs(w, "subsystem", contract.Subsystem, "summary", firstNonEmpty(contract.Summary, "-"), "failure_modes", failureModeIDs(contract.FailureModes), "detection_signals", detectionSignalNames(contract.DetectionSignals), "automatic_quarantine", fmt.Sprintf("%t", contract.AutomaticQuarantineAllowed), "automatic_repair", fmt.Sprintf("%t", contract.AutomaticRepairAllowed), "human_required", fmt.Sprintf("%t", contract.HumanApprovalRequired), "runbook", firstNonEmpty(contract.RunbookRef, "-"))
 }
 
 func failureModeIDs(modes []model.FailureMode) string {

@@ -392,32 +392,32 @@ func (c *CLI) renderEnvCommandResult(result envCommandResult) error {
 	if c.wantsJSON() {
 		return c.writeJSON(result)
 	}
-	pairs := make([]kvPair, 0, 5)
+	pairs := make([]string, 0, 10)
 	if strings.TrimSpace(result.AppName) != "" {
 		label := strings.TrimSpace(result.AppName)
 		if c.showIDs() && strings.TrimSpace(result.AppID) != "" && !strings.EqualFold(label, result.AppID) {
 			label += " (" + result.AppID + ")"
 		}
-		pairs = append(pairs, kvPair{Key: "app", Value: label})
+		pairs = append(pairs, "app", label)
 	}
 	if strings.TrimSpace(result.AppID) != "" {
-		pairs = append(pairs, kvPair{Key: "app_id", Value: result.AppID})
+		pairs = append(pairs, "app_id", result.AppID)
 	}
 	if result.Operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: result.Operation.ID})
+		pairs = append(pairs, "operation_id", result.Operation.ID)
 	}
 	if result.ReleaseAttempt != nil {
-		pairs = append(pairs, kvPair{Key: "release_attempt_id", Value: result.ReleaseAttempt.ID})
+		pairs = append(pairs, "release_attempt_id", result.ReleaseAttempt.ID)
 		if strings.TrimSpace(result.ReleaseAttempt.Status) != "" {
-			pairs = append(pairs, kvPair{Key: "release_attempt_status", Value: result.ReleaseAttempt.Status})
+			pairs = append(pairs, "release_attempt_status", result.ReleaseAttempt.Status)
 		}
 	}
 	if result.AlreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
 	entries := normalizeEnvEntries(result.Env, result.Entries)
-	pairs = append(pairs, kvPair{Key: "env_count", Value: fmt.Sprintf("%d", len(entries))})
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	pairs = append(pairs, "env_count", fmt.Sprintf("%d", len(entries)))
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	if len(entries) == 0 {
@@ -436,17 +436,14 @@ func (c *CLI) renderGeneratedEnvState(app model.App, operation *model.Operation,
 	if c.wantsJSON() {
 		return c.writeJSON(map[string]any{"app": redactAppForOutput(app), "generated_env": generated, "operation": redactOperationPtrForOutput(operation), "already_current": alreadyCurrent})
 	}
-	pairs := []kvPair{
-		{Key: "app", Value: formatDisplayName(app.Name, app.ID, c.showIDs())},
-		{Key: "generated_env_count", Value: fmt.Sprintf("%d", len(generated))},
-	}
+	pairs := []string{"app", formatDisplayName(app.Name, app.ID, c.showIDs()), "generated_env_count", fmt.Sprintf("%d", len(generated))}
 	if operation != nil {
-		pairs = append(pairs, kvPair{Key: "operation_id", Value: operation.ID})
+		pairs = append(pairs, "operation_id", operation.ID)
 	}
 	if alreadyCurrent {
-		pairs = append(pairs, kvPair{Key: "already_current", Value: "true"})
+		pairs = append(pairs, "already_current", "true")
 	}
-	if err := writeKeyValues(c.stdout, pairs...); err != nil {
+	if err := writeKVs(c.stdout, pairs...); err != nil {
 		return err
 	}
 	if len(generated) == 0 {

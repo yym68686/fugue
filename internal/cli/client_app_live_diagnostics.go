@@ -45,22 +45,10 @@ type appDiagnosticReportResponse struct {
 	Report  map[string]any       `json:"report"`
 }
 
-func (c *Client) StartAppDiagnosticSession(appID string, request appDiagnosticSessionStartRequest) (appDiagnosticSessionResponse, error) {
-	return doOpenAPI[appDiagnosticSessionResponse](c, opStartAppDiagnosticSession, request, appID)
-}
-
-func (c *Client) ListAppDiagnosticSessions(appID string) (appDiagnosticSessionListResponse, error) {
-	return doOpenAPIEnvelope[appDiagnosticSessionListResponse](c, opListAppDiagnosticSessions, nil, appID)
-}
-
 func (c *Client) GetAppDiagnosticSession(appID, sessionID string) (appDiagnosticSessionResponse, error) {
 	return doOpenAPIEnvelope[appDiagnosticSessionResponse](c, opGetAppDiagnosticSession, nil, appID, sessionID)
 }
 
 func (c *Client) GetAppDiagnosticReport(appID, sessionID string) (appDiagnosticReportResponse, error) {
 	return doOpenAPI[appDiagnosticReportResponse](c, opGetAppDiagnosticReport, nil, appID, sessionID)
-}
-
-func (c *Client) CancelAppDiagnosticSession(appID, sessionID string) (appDiagnosticSessionCancelResponse, error) {
-	return doOpenAPI[appDiagnosticSessionCancelResponse](c, opCancelAppDiagnosticSession, nil, appID, sessionID)
 }

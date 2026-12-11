@@ -31,7 +31,7 @@ func (c *CLI) newAppDiagnosticsStartCommand() *cobra.Command {
 		Short: "Start a temporary digest-addressed diagnostic probe",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.StartAppDiagnosticSession(app.ID, request)
+			response, err := doOpenAPI[appDiagnosticSessionResponse](client, opStartAppDiagnosticSession, request, app.ID)
 			if err != nil {
 				return err
 			}
@@ -86,7 +86,7 @@ func (c *CLI) newAppDiagnosticsListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.ListAppDiagnosticSessions(app.ID)
+			response, err := doOpenAPIEnvelope[appDiagnosticSessionListResponse](client, opListAppDiagnosticSessions, nil, app.ID)
 			if err != nil {
 				return err
 			}
@@ -143,15 +143,12 @@ func (c *CLI) newAppDiagnosticsCancelCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.CancelAppDiagnosticSession(app.ID, args[1])
+			response, err := doOpenAPI[appDiagnosticSessionCancelResponse](client, opCancelAppDiagnosticSession, nil, app.ID, args[1])
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-				return writeKeyValues(c.stdout,
-					kvPair{Key: "diagnostic_session", Value: response.Session.ID},
-					kvPair{Key: "canceled", Value: strconv.FormatBool(response.Canceled)},
-				)
+				return writeKVs(c.stdout, "diagnostic_session", response.Session.ID, "canceled", strconv.FormatBool(response.Canceled))
 			})
 		},
 	}
@@ -168,16 +165,7 @@ func (c *CLI) diagnosticClientAndApp(reference string) (*Client, model.App, erro
 
 func (c *CLI) renderDiagnosticSession(session appDiagnosticSession) error {
 	return c.renderJSONOr(appDiagnosticSessionResponse{Session: session}, func() error {
-		return writeKeyValues(c.stdout,
-			kvPair{Key: "diagnostic_session", Value: session.ID},
-			kvPair{Key: "status", Value: session.Status},
-			kvPair{Key: "kind", Value: session.Kind},
-			kvPair{Key: "target", Value: session.TargetPod + "/" + session.TargetContainer},
-			kvPair{Key: "node", Value: session.TargetNode},
-			kvPair{Key: "duration_seconds", Value: formatInt(session.DurationSeconds)},
-			kvPair{Key: "frequency_hz", Value: formatInt(session.FrequencyHz)},
-			kvPair{Key: "failure_reason", Value: session.FailureReason},
-		)
+		return writeKVs(c.stdout, "diagnostic_session", session.ID, "status", session.Status, "kind", session.Kind, "target", session.TargetPod+"/"+session.TargetContainer, "node", session.TargetNode, "duration_seconds", formatInt(session.DurationSeconds), "frequency_hz", formatInt(session.FrequencyHz), "failure_reason", session.FailureReason)
 	})
 }
 
@@ -195,15 +183,7 @@ func renderDiagnosticSessions(w io.Writer, sessions []appDiagnosticSession) erro
 }
 
 func renderDiagnosticReport(w io.Writer, response appDiagnosticReportResponse) error {
-	if err := writeKeyValues(w,
-		kvPair{Key: "diagnostic_session", Value: response.Session.ID},
-		kvPair{Key: "status", Value: response.Session.Status},
-		kvPair{Key: "schema", Value: stringValue(response.Report["schema"])},
-		kvPair{Key: "samples", Value: fmt.Sprint(response.Report["samples"])},
-		kvPair{Key: "user_samples", Value: fmt.Sprint(response.Report["user_samples"])},
-		kvPair{Key: "kernel_samples", Value: fmt.Sprint(response.Report["kernel_samples"])},
-		kvPair{Key: "lost_samples", Value: fmt.Sprint(response.Report["lost_samples"])},
-	); err != nil {
+	if err := writeKVs(w, "diagnostic_session", response.Session.ID, "status", response.Session.Status, "schema", stringValue(response.Report["schema"]), "samples", fmt.Sprint(response.Report["samples"]), "user_samples", fmt.Sprint(response.Report["user_samples"]), "kernel_samples", fmt.Sprint(response.Report["kernel_samples"]), "lost_samples", fmt.Sprint(response.Report["lost_samples"])); err != nil {
 		return err
 	}
 	functions, ok := response.Report["leaf_functions"].([]any)

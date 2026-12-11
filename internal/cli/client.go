@@ -586,10 +586,6 @@ func (c *Client) SearchResources(query string, types []string, limit int) (model
 	return doOpenAPIQuery[model.SearchResponse](c, opSearchResources, values, nil)
 }
 
-func (c *Client) CreateApp(request createAppRequest) (model.App, error) {
-	return doOpenAPIQueryField[model.App](c, opCreateApp, nil, request, "app")
-}
-
 func (c *Client) ListRuntimes() ([]model.Runtime, error) {
 	return doOpenAPI[[]model.Runtime](c, opListRuntimes, nil)
 }
@@ -668,10 +664,6 @@ func (c *Client) ImportGitHub(req importGitHubRequest) (importGitHubResponse, er
 	return doOpenAPI[importGitHubResponse](c, opImportGitHubApp, req)
 }
 
-func (c *Client) ImportImage(req importImageRequest) (importImageResponse, error) {
-	return doOpenAPI[importImageResponse](c, opImportImageApp, req)
-}
-
 func (c *Client) GetOperation(id string) (model.Operation, error) {
 	return doOpenAPI[model.Operation](c, opGetOperation, nil, id)
 }
@@ -702,10 +694,6 @@ func (c *Client) GetOperationTimeline(id string, includePayload bool) ([]model.O
 
 func (c *Client) GetOperationDebugBundleZip(id string) ([]byte, error) {
 	return c.doJSONRaw(opGetOperationDebugBundle.Method, opGetOperationDebugBundle.buildURL(queryValues("format", "zip"), id), nil)
-}
-
-func (c *Client) GetOperationDebugBundle(id string) (model.OperationDebugBundle, error) {
-	return doOpenAPI[model.OperationDebugBundle](c, opGetOperationDebugBundle, nil, id)
 }
 
 func (c *Client) TryGetOperationDiagnosis(id string) (*model.OperationDiagnosis, error) {
@@ -760,10 +748,6 @@ func doOpenAPIWithSpecPrecondition[T any](c *Client, op openAPIEndpoint, request
 
 func (c *Client) MigrateApp(id, targetRuntimeID string) (operationResponse, error) {
 	return doOpenAPI[operationResponse](c, opMigrateApp, map[string]string{"target_runtime_id": strings.TrimSpace(targetRuntimeID)}, id)
-}
-
-func (c *Client) MigrateAppWithOfflineStorage(id, targetRuntimeID, storageClass string) (operationResponse, error) {
-	return doOpenAPI[operationResponse](c, opMigrateApp, map[string]any{"target_runtime_id": targetRuntimeID, "offline_storage_class_name": storageClass}, id)
 }
 
 func (c *Client) MigrateAppWithOfflineStorageDryRun(id, targetRuntimeID, storageClass string) (model.AppMoveDryRunResponse, error) {
