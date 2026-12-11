@@ -192,6 +192,15 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 			client := managedAppLiveGuardClientWithPods(t, managed, live, true, true, nil, nil)
 			svc.newKubeClient = func(string) (*kubeClient, error) { return client, nil }
 			if tc.promoted {
+				priorOp := testkit.Must(st.CreateOperation(model.Operation{
+					TenantID:      app.TenantID,
+					Type:          model.OperationTypeDeploy,
+					AppID:         app.ID,
+					DesiredSpec:   cloneControllerAppSpec(&app.Spec),
+					ExecutionMode: model.ExecutionModeManaged,
+				}))(t)
+				claimedPrior, ok, err := st.TryClaimPendingOperation(priorOp.ID)
+				testkit.Requiref(t, err == nil && ok, "claim prior operation: %v (ok=%v)", err, ok)
 				now := time.Now().UTC()
 				depName := runtime.RuntimeAppResourceName(app) + "-rev-ind"
 				svcName := runtime.RuntimeAppServiceName(app) + "-rev-ind"
@@ -208,7 +217,7 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 					SpecSnapshot:     cloneControllerAppSpec(&app.Spec),
 				}))(t)
 				bound := testkit.Must(st.BindAppReleaseWorkload(context.Background(), rel, model.AppReleaseWorkload{
-					OperationID:          op.ID,
+					OperationID:          claimedPrior.ID,
 					Namespace:            runtime.NamespaceForTenant(app.TenantID),
 					DeploymentName:       depName,
 					DeploymentUID:        "rev-ind-uid",
