@@ -538,7 +538,7 @@ func (s *Server) overlayManagedAppStatusesForEdgeRoutesCachedWithProvenanceAt(ap
 		return s.applyManagedAppListObservation(apps, cached, runtimeByID, fresh, ""), managedAppListObservationProvenance(apps, cached, expired, fresh)
 	}
 	s.refreshManagedAppStatusesAsync()
-	return s.applyUnknownManagedAppObservation(apps, runtimeByID, "live runtime observation is pending"), managedAppUnknownObservationProvenance(apps)
+	return s.applyUnknownManagedAppObservationAt(apps, runtimeByID, "live runtime observation is pending", now), managedAppUnknownObservationProvenance(apps)
 }
 
 func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatusCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage string) model.App {
@@ -617,7 +617,11 @@ func (s *Server) applyManagedAppListObservation(apps []model.App, entry managedA
 }
 
 func (s *Server) applyUnknownManagedAppObservation(apps []model.App, runtimeByID map[string]model.Runtime, errorMessage string) []model.App {
-	entry := managedAppStatusCacheEntry{OK: false, RefreshedAt: time.Now().UTC()}
+	return s.applyUnknownManagedAppObservationAt(apps, runtimeByID, errorMessage, time.Now().UTC())
+}
+
+func (s *Server) applyUnknownManagedAppObservationAt(apps []model.App, runtimeByID map[string]model.Runtime, errorMessage string, observedAt time.Time) []model.App {
+	entry := managedAppStatusCacheEntry{OK: false, RefreshedAt: observedAt.UTC()}
 	out := make([]model.App, 0, len(apps))
 	for _, app := range apps {
 		out = append(out, s.applyManagedAppObservation(app, entry, runtimeByID, false, errorMessage))

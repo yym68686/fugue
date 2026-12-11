@@ -143,8 +143,14 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 	}
 	// Every route in this snapshot evaluates the same observation at the same time.
 	evaluatedAt := time.Now().UTC()
+	snapshotGeneratedAt := evaluatedAt
 	if collectRuntime {
 		apps, provenanceByAppID = s.overlayManagedAppStatusesForEdgeRoutesCachedWithProvenanceAt(apps, runtimeByID, evaluatedAt)
+		for _, app := range apps {
+			if app.ObservedStatus != nil && app.ObservedStatus.ObservedAt.After(snapshotGeneratedAt) {
+				snapshotGeneratedAt = app.ObservedStatus.ObservedAt.UTC()
+			}
+		}
 	}
 	compileBinding := func(app model.App, hostname, path string, port int, kind, tls string, created, updated time.Time) model.EdgeRouteBinding {
 		input := s.edgeRouteBindingInputWithCaptureAt(ctx, app, hostname, path, port, kind, tls, created, updated, runtimeByID, runtimeNodeLabelsByID, collectRuntime, evaluatedAt)
@@ -259,7 +265,7 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 		return intents[i].RouteKind < intents[j].RouteKind
 	})
 	sort.Slice(tlsAllowlist, func(i, j int) bool { return tlsAllowlist[i].Hostname < tlsAllowlist[j].Hostname })
-	snapshot := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, GeneratedAt: evaluatedAt, Routes: intents, TLSAllowlist: tlsAllowlist}
+	snapshot := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, GeneratedAt: snapshotGeneratedAt, Routes: intents, TLSAllowlist: tlsAllowlist}
 	for _, intent := range intents {
 		if strings.TrimSpace(intent.CachePolicyID) != "" {
 			snapshot.CachePolicies = defaultEdgeCachePolicies()

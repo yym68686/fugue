@@ -372,3 +372,18 @@ func TestEdgeRouteStatusStaleObservationReportsStaleReason(t *testing.T) {
 	testkit.Requiref(t, status == model.EdgeRouteStatusUnavailable, "expected unavailable for stale observation, got %q", status)
 	testkit.Requiref(t, reason == "runtime observation is stale", "expected explicit stale reason instead of healthy message, got %q", reason)
 }
+
+func TestDeriveEdgeRouteIntentSnapshotPinsUnknownObservationTimestamp(t *testing.T) {
+	t.Parallel()
+	app := model.App{ID: "app_unknown_obs", TenantID: "tenant_eval", Name: "pending", Route: &model.AppRoute{Hostname: "pending.example.test", ServicePort: 3000}, Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Image: "registry.example/pending:v1", Ports: []int{3000}}, Status: model.AppStatus{Phase: "created", CurrentReplicas: 0}}
+	server := &Server{log: log.New(io.Discard, "", 0), managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Minute)}
+	source := staticEdgeRouteIntentSource{
+		apps:     []model.App{app},
+		runtimes: []model.Runtime{{ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive}},
+	}
+	var captured []model.App
+	snapshot, err := server.deriveEdgeRouteIntentSnapshotWithCapture(context.Background(), source, func(apps []model.App) { captured = append([]model.App(nil), apps...) }, nil, applicationDomainConfig{AppBaseDomain: "example.test"}, true)
+	testkit.NoErr(t, err, "derive snapshot")
+	testkit.Requiref(t, len(captured) == 1 && captured[0].ObservedStatus != nil, "expected observed status on pending app: %+v", captured)
+	testkit.Requiref(t, !captured[0].ObservedStatus.ObservedAt.After(snapshot.GeneratedAt), "expected observed_at (%s) <= snapshot generated_at (%s)", captured[0].ObservedStatus.ObservedAt, snapshot.GeneratedAt)
+}
