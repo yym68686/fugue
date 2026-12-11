@@ -1,14 +1,14 @@
 package controller
 
 import (
-	"fugue/internal/config"
-	"log"
-	"io"
 	"context"
+	"io"
+	"log"
 	"strings"
 	"testing"
 	"time"
 
+	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
@@ -192,16 +192,16 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 			client := managedAppLiveGuardClientWithPods(t, managed, live, true, true, nil, nil)
 			svc.newKubeClient = func(string) (*kubeClient, error) { return client, nil }
 			if tc.promoted {
+				now := time.Now().UTC()
 				priorOp := testkit.Must(st.CreateOperation(model.Operation{
 					TenantID:      app.TenantID,
-					Type:          model.OperationTypeDeploy,
 					AppID:         app.ID,
+					Type:          model.OperationTypeDeploy,
 					DesiredSpec:   cloneControllerAppSpec(&app.Spec),
 					ExecutionMode: model.ExecutionModeManaged,
 				}))(t)
-				claimedPrior, ok, err := st.TryClaimPendingOperation(priorOp.ID)
-				testkit.Requiref(t, err == nil && ok, "claim prior operation: %v (ok=%v)", err, ok)
-				now := time.Now().UTC()
+				claimed, ok, err := st.TryClaimPendingOperation(priorOp.ID)
+				testkit.Requiref(t, err == nil && ok, "claim prior operation: %v", err)
 				depName := runtime.RuntimeAppResourceName(app) + "-rev-ind"
 				svcName := runtime.RuntimeAppServiceName(app) + "-rev-ind"
 				rel := testkit.Must(st.CreateAppRelease(model.AppRelease{
@@ -217,7 +217,7 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 					SpecSnapshot:     cloneControllerAppSpec(&app.Spec),
 				}))(t)
 				bound := testkit.Must(st.BindAppReleaseWorkload(context.Background(), rel, model.AppReleaseWorkload{
-					OperationID:          claimedPrior.ID,
+					OperationID:          claimed.ID,
 					Namespace:            runtime.NamespaceForTenant(app.TenantID),
 					DeploymentName:       depName,
 					DeploymentUID:        "rev-ind-uid",
@@ -232,6 +232,7 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 				bound.Status = model.AppReleaseStatusServing
 				bound.PromotedAt = &now
 				rel = testkit.Must(st.UpdateAppRelease(bound))(t)
+				testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(claimed.ID, "", "fixture complete")))
 				testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 					TenantID:        app.TenantID,
 					AppID:           app.ID,
