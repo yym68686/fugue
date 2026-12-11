@@ -5,6 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/pgretire"
+	"fugue/internal/pgretire/retiretest"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	"io"
 	"log"
 	"net/http"
@@ -12,15 +19,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/pgretire"
-	"fugue/internal/pgretire/retiretest"
-	"fugue/internal/store"
-
-	"fugue/internal/testkit"
-	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
 func TestPostgresSourceRetirementExecutor(t *testing.T) {

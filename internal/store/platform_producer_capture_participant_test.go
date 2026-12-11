@@ -2,14 +2,13 @@ package store
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"slices"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformproducer"
-	"fugue/internal/testkit"
 )
 
 func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {

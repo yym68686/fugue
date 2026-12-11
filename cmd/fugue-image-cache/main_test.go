@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
+	"github.com/google/go-containerregistry/pkg/registry"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,9 +20,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func TestFilesystemUsageFromStatfsCountsReservedBlocksAsUnavailable(t *testing.T) {

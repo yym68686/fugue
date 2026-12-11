@@ -2,14 +2,13 @@ package platformconsumer
 
 import (
 	"encoding/json"
+	"fugue/internal/dnsroutewire"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/dnsroutewire"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDNSRouteSourceRevalidationRequiresFreshMatchingObservation(t *testing.T) {

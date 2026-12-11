@@ -2,11 +2,10 @@ package main
 
 import (
 	"errors"
-	"reflect"
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestHelmProbePathTransferKeepsExactScalarAndCAS(t *testing.T) {

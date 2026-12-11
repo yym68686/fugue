@@ -5,15 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/testpostgres"
 )
 
 func TestRegistryMaintenanceDoesNotLinkControlPlane(t *testing.T) {

@@ -2,13 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDomainRouteActivityRequiresIndependentRuntimeEvidence(t *testing.T) {

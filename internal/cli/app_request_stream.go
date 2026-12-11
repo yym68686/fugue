@@ -7,17 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/httpstream"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"sort"
 	"strings"
-
 	"time"
-
-	"fugue/internal/httpstream"
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const (
@@ -141,7 +138,6 @@ func (c *CLI) runAppRequestStream(client *Client, app model.App, method, request
 	if err != nil {
 		return appRequestStreamResult{}, err
 	}
-
 	contentType := strings.TrimSpace(opts.ContentType)
 	if contentType == "" && len(body) > 0 {
 		switch {
@@ -151,13 +147,11 @@ func (c *CLI) runAppRequestStream(client *Client, app model.App, method, request
 			contentType = "text/plain; charset=utf-8"
 		}
 	}
-
 	requestHeaders := cloneHTTPHeaders(headers)
 	if contentType != "" && len(body) > 0 && strings.TrimSpace(requestHeaders.Get("Content-Type")) == "" {
 		requestHeaders.Set("Content-Type", contentType)
 	}
 	requestHeaders.Del("Accept")
-
 	query := parseRepeatedStringAssignments(opts.Query)
 	result := appRequestStreamResult{
 		SchemaVersion: appRequestStreamSchemaVersion,
@@ -175,7 +169,6 @@ func (c *CLI) runAppRequestStream(client *Client, app model.App, method, request
 		PublicRouteConfigured: strings.TrimSpace(appPublicBaseURL(app)) != "",
 		Probes:                []model.HTTPStreamProbe{},
 	}
-
 	var envValues map[string]string
 	if len(headerFromEnv) > 0 || len(requiredEnv) > 0 {
 		envResponse, err := client.GetAppEnv(app.ID)
@@ -192,7 +185,6 @@ func (c *CLI) runAppRequestStream(client *Client, app model.App, method, request
 			return result, nil
 		}
 	}
-
 	internalProbes, err := client.RequestAppInternalHTTPStream(app.ID, appRequestStreamOptions{
 		Method:         method,
 		Path:           requestPath,
@@ -211,7 +203,6 @@ func (c *CLI) runAppRequestStream(client *Client, app model.App, method, request
 	publicProbes := c.probePublicAppHTTPStream(app, method, requestPath, query, requestHeaders, headerFromEnv, envValues, body, accepts, opts)
 	result.Probes = append(result.Probes, internalProbes...)
 	result.Probes = append(result.Probes, publicProbes...)
-
 	finalizeAppRequestStreamResult(&result, app)
 	return result, nil
 }
@@ -221,7 +212,6 @@ func (c *CLI) probePublicAppHTTPStream(app model.App, method, requestPath string
 	if err != nil {
 		return errorAppRequestStreamProbes("public_route", accepts, "", err.Error())
 	}
-
 	httpClient := &http.Client{
 		Timeout: opts.Timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -233,7 +223,6 @@ func (c *CLI) probePublicAppHTTPStream(app model.App, method, requestPath string
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	}
 	httpClient.Transport = transport
-
 	probes := make([]model.HTTPStreamProbe, 0, len(accepts))
 	for _, accept := range accepts {
 		var requestBody io.Reader
@@ -244,12 +233,7 @@ func (c *CLI) probePublicAppHTTPStream(app model.App, method, requestPath string
 		httpReq, buildErr := http.NewRequestWithContext(probeCtx, strings.ToUpper(strings.TrimSpace(method)), publicURL, requestBody)
 		if buildErr != nil {
 			cancel()
-			probes = append(probes, model.HTTPStreamProbe{
-				Target: "public_route",
-				Accept: accept,
-				URL:    publicURL,
-				Error:  "build request: " + buildErr.Error(),
-			})
+			probes = append(probes, model.HTTPStreamProbe{Target: "public_route", Accept: accept, URL: publicURL, Error: "build request: " + buildErr.Error()})
 			continue
 		}
 		for key, values := range headers {
@@ -267,12 +251,7 @@ func (c *CLI) probePublicAppHTTPStream(app model.App, method, requestPath string
 		}
 		httpReq.Header.Del("Accept")
 		httpReq.Header.Set("Accept", accept)
-		probes = append(probes, httpstream.Probe(httpClient, httpReq, httpstream.ProbeOptions{
-			Target:        "public_route",
-			Accept:        accept,
-			MaxChunks:     opts.ChunkLimit,
-			MaxChunkBytes: opts.ChunkBytes,
-		}))
+		probes = append(probes, httpstream.Probe(httpClient, httpReq, httpstream.ProbeOptions{Target: "public_route", Accept: accept, MaxChunks: opts.ChunkLimit, MaxChunkBytes: opts.ChunkBytes}))
 		cancel()
 	}
 	return probes
@@ -285,12 +264,7 @@ func skippedAppRequestStreamProbes(target string, accepts []string, requestURL s
 func errorAppRequestStreamProbes(target string, accepts []string, requestURL, message string) []model.HTTPStreamProbe {
 	probes := make([]model.HTTPStreamProbe, 0, len(accepts))
 	for _, accept := range accepts {
-		probes = append(probes, model.HTTPStreamProbe{
-			Target: target,
-			Accept: accept,
-			URL:    requestURL,
-			Error:  strings.TrimSpace(message),
-		})
+		probes = append(probes, model.HTTPStreamProbe{Target: target, Accept: accept, URL: requestURL, Error: strings.TrimSpace(message)})
 	}
 	return probes
 }
@@ -340,7 +314,6 @@ func finalizeAppRequestStreamResult(result *appRequestStreamResult, app model.Ap
 	}
 	result.RelatedObjects = buildAppRequestRelatedObjects(app)
 	result.Evidence = buildAppRequestStreamEvidence(*result)
-
 	if hasMissingAppRequestEnvRequirement(result.EnvRequirements) {
 		result.Category = "missing-env-prerequisite"
 		result.Summary = fmt.Sprintf("the probe depends on missing app env %s, so Fugue skipped the request until the prerequisite is fixed", formatMissingAppRequestEnvKeys(result.EnvRequirements))
@@ -355,11 +328,9 @@ func finalizeAppRequestStreamResult(result *appRequestStreamResult, app model.Ap
 		result.NextActions = buildAppRequestStreamNextActions(app, result.Category, result.Layer, result.EnvRequirements)
 		return
 	}
-
 	for _, accept := range orderedStreamAccepts(result.Accepts) {
 		internal := findStreamProbe(result.Probes, "internal_service", accept)
 		public := findStreamProbe(result.Probes, "public_route", accept)
-
 		switch {
 		case internal != nil && !internal.Timing.HeadersObserved:
 			result.Category = "no_headers"
@@ -380,7 +351,6 @@ func finalizeAppRequestStreamResult(result *appRequestStreamResult, app model.Ap
 			result.NextActions = buildAppRequestStreamNextActions(app, result.Category, result.Layer, result.EnvRequirements)
 			return
 		}
-
 		if internal == nil || public == nil || !streamProbeHealthy(*internal, streamAcceptExpectsSSE(accept)) {
 			continue
 		}
@@ -406,7 +376,6 @@ func finalizeAppRequestStreamResult(result *appRequestStreamResult, app model.Ap
 			return
 		}
 	}
-
 	if streamResultInSync(*result) {
 		result.Category = "in_sync"
 		result.Layer = "in_sync"
@@ -414,7 +383,6 @@ func finalizeAppRequestStreamResult(result *appRequestStreamResult, app model.Ap
 		result.NextActions = nil
 		return
 	}
-
 	result.Category = "inconclusive"
 	result.Layer = "inconclusive"
 	result.Summary = "the CLI could not localize the streaming stall with enough evidence"
@@ -545,10 +513,7 @@ func buildAppRequestStreamNextActions(app model.App, category, layer string, req
 	appName := strings.TrimSpace(app.Name)
 	switch strings.TrimSpace(category) {
 	case "missing-env-prerequisite":
-		return []string{
-			fmt.Sprintf("fugue app env ls %s", appName),
-			fmt.Sprintf("fugue app env set %s %s=<value>", appName, firstMissingAppRequestEnvKey(requirements)),
-		}
+		return []string{fmt.Sprintf("fugue app env ls %s", appName), fmt.Sprintf("fugue app env set %s %s=<value>", appName, firstMissingAppRequestEnvKey(requirements))}
 	case "public-route-missing":
 		return []string{
 			fmt.Sprintf("fugue app domain primary verify %s", appName),
@@ -557,11 +522,7 @@ func buildAppRequestStreamNextActions(app model.App, category, layer string, req
 	case "no_headers", "headers_only_stall", "sse_event_stall":
 		switch strings.TrimSpace(layer) {
 		case "app_internal":
-			return []string{
-				fmt.Sprintf("fugue app diagnose %s", appName),
-				fmt.Sprintf("fugue app logs runtime %s --previous", appName),
-				fmt.Sprintf("fugue app logs pods %s", appName),
-			}
+			return []string{fmt.Sprintf("fugue app diagnose %s", appName), fmt.Sprintf("fugue app logs runtime %s --previous", appName), fmt.Sprintf("fugue app logs pods %s", appName)}
 		default:
 			return []string{
 				fmt.Sprintf("fugue app domain primary verify %s", appName),
@@ -658,7 +619,6 @@ func renderAppRequestStreamResult(w io.Writer, result appRequestStreamResult) er
 func writeAppRequestStreamProbeTable(w io.Writer, probes []model.HTTPStreamProbe) error {
 	return writeTabTable(w,
 		"TARGET\tACCEPT\tSTATUS\tHEADERS_MS\tFIRST_BODY_MS\tFIRST_SSE_MS\tSTALL\tCHUNKS\tERROR", func(tw *errWriter) {
-
 			for _, probe := range probes {
 				headersMS := ""
 				if probe.Timing.HeadersObserved {
@@ -682,10 +642,8 @@ func writeAppRequestStreamProbeTable(w io.Writer, probes []model.HTTPStreamProbe
 					probe.HeadersOnlyStall,
 					len(probe.FirstChunks),
 					probe.Error)
-
 			}
 		})
-
 }
 
 func sanitizeAppRequestStreamResult(result appRequestStreamResult, redact bool) appRequestStreamResult {

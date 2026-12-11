@@ -2,16 +2,14 @@ package cli
 
 import (
 	"fmt"
-	"os/signal"
-	"syscall"
-	"time"
-
 	climonitor "fugue/internal/cli/monitor"
 	cliterminal "fugue/internal/cli/terminal"
 	"fugue/internal/model"
 	"fugue/internal/tui"
-
 	"github.com/spf13/cobra"
+	"os/signal"
+	"syscall"
+	"time"
 )
 
 type clusterTopPayload struct {
@@ -101,13 +99,7 @@ func (c *CLI) loadClusterTopPayload(client *Client) (clusterTopPayload, error) {
 	if err != nil {
 		return clusterTopPayload{}, err
 	}
-	return clusterTopPayload{
-		ClusterNodes:      nodes,
-		Runtimes:          runtimes,
-		ControlPlane:      &controlPlane,
-		NodePolicySummary: &summary,
-		NodePolicies:      policies,
-	}, nil
+	return clusterTopPayload{ClusterNodes: nodes, Runtimes: runtimes, ControlPlane: &controlPlane, NodePolicySummary: &summary, NodePolicies: policies}, nil
 }
 
 func clusterTopPayloadSnapshot(payload clusterTopPayload, opts monitorOptions) climonitor.Snapshot {

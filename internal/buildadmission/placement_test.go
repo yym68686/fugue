@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestEvaluatePlacementRequiresEligibleAllocationAbovePreviousOOM(t *testing.T) {

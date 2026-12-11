@@ -2,12 +2,11 @@ package api
 
 import (
 	"encoding/json"
-	"net/http"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
 )
 
 func TestDNSProducerDraftHTTPRecognizesOnlyTypedFence(t *testing.T) {

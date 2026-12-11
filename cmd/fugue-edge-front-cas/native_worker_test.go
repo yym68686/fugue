@@ -6,15 +6,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	dr "fugue/internal/declarativerelease"
+	st "fugue/internal/edgegroupfront"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	dr "fugue/internal/declarativerelease"
-	st "fugue/internal/edgegroupfront"
-	"fugue/internal/testkit"
 )
 
 func TestProjectedNativeCommandReportsLostWriteWithoutRepeatingCutover(t *testing.T) {

@@ -4,14 +4,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
-
 	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
+	"testing"
+	"time"
 )
 
 type scanFunc func(...any) error

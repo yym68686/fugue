@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDemoteLegacyImageLocationPostgresIdentityCollisionIntegration(t *testing.T) {

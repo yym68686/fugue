@@ -3,12 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -20,6 +14,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	kubernetesfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestComponentLeaseLoadsDefaultKubeconfigAndFailsClosed(t *testing.T) {

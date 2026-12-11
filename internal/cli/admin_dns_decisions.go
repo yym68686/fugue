@@ -4,14 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/dnsserver"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
-
-	"fugue/internal/dnsserver"
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminDNSDecisionsCommand() *cobra.Command {

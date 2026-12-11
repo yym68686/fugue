@@ -1,15 +1,14 @@
 package api
 
 import (
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestProducerQualityPlanKeepsDetachedContextAndRejectsChangedPolicy(t *testing.T) {

@@ -1,6 +1,8 @@
 package declarativerelease
 
 import (
+	"fugue/internal/testkit"
+	"gopkg.in/yaml.v3"
 	"os"
 	"reflect"
 	"regexp"
@@ -8,9 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"gopkg.in/yaml.v3"
 )
 
 func TestAPIDeploymentHasGuardianRecoveryBudget(t *testing.T) {

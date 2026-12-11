@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 const resizeServiceListJSON = `{"backing_services":[{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","owner_app_id":"app_123","name":"main-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"demo","user":"demo","service_name":"demo-postgres","resources":{"cpu_millicores":100,"memory_mebibytes":512,"cpu_limit_millicores":200,"memory_limit_mebibytes":768},"runtime_resources":{"cpu_millicores":150,"memory_mebibytes":640,"cpu_limit_millicores":300,"memory_limit_mebibytes":1024}}},"created_at":"2026-08-01T00:00:00Z","updated_at":"2026-08-01T00:00:00Z"}]}`

@@ -5,16 +5,15 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"io"
-	"os"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"io"
+	"os"
+	"testing"
+	"time"
 )
 
 // Explicit opt-in. Creates uniquely named disposable buckets and credentials,

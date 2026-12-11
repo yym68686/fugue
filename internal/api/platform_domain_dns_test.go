@@ -2,12 +2,11 @@ package api
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func platformDomainDNSFixture(t *testing.T) (*Server, platformIntentProjectionResponse, []model.AppDomain) {

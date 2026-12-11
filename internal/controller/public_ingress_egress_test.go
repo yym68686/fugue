@@ -5,16 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	networkingv1 "k8s.io/api/networking/v1"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
 )
 
 func publicIngressTestService() map[string]any {

@@ -2,24 +2,19 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const appImageSyncRolloutWaitTimeout = 2 * time.Minute
 
 func (c *CLI) newAppReleaseCommand() *cobra.Command {
 	return newGroupCmd("release",
-
 		"Inspect and operate app releases", []string{"releases"},
-
 		c.newAppReleaseCanaryCommand(),
 		c.newReleaseVersionsCommand(),
 		c.newReleaseVersionCommand(),
@@ -28,7 +23,6 @@ func (c *CLI) newAppReleaseCommand() *cobra.Command {
 		c.newAppReleaseGateCommand(),
 		c.newAppReleasePromoteCommand(),
 		c.newAppReleaseAbortCommand())
-
 }
 
 func (c *CLI) newAppReleaseAttemptsCommand() *cobra.Command {
@@ -41,10 +35,7 @@ func (c *CLI) newAppReleaseAttemptsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"release_attempts": attempts}, func() error {
-
-				return writeReleaseAttemptTable(c.stdout, attempts)
-			})
+			return c.renderJSONOr(map[string]any{"release_attempts": attempts}, func() error { return writeReleaseAttemptTable(c.stdout, attempts) })
 		}),
 	}
 	return cmd
@@ -67,10 +58,7 @@ func (c *CLI) newAppReleaseStatusCommand() *cobra.Command {
 				_, err := fmt.Fprintln(c.stdout, "no release attempts recorded")
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"release_attempt": attempts[0]}, func() error {
-
-				return writeReleaseAttemptSummary(c.stdout, attempts[0])
-			})
+			return c.renderJSONOr(map[string]any{"release_attempt": attempts[0]}, func() error { return writeReleaseAttemptSummary(c.stdout, attempts[0]) })
 		}),
 	}
 }
@@ -192,7 +180,6 @@ func (c *CLI) newAppReleaseDebugBundleCommand() *cobra.Command {
 func (c *CLI) newAppReleaseCanaryCommand() *cobra.Command {
 	return newGroupCmd("canary",
 		"Create and control weighted candidate releases", nil, c.newAppReleaseCanaryStartCommand())
-
 }
 
 func (c *CLI) newAppReleaseCanaryStartCommand() *cobra.Command {
@@ -229,12 +216,7 @@ func (c *CLI) newAppReleaseCanaryStartCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			traffic, err := client.PatchAppTrafficPolicy(app.ID, appTrafficPatchCLIRequest{
-				Mode:               model.AppTrafficModeCanary,
-				CandidateReleaseID: created.Release.ID,
-				StableWeight:       intPtr(100 - opts.Traffic),
-				CandidateWeight:    intPtr(opts.Traffic),
-			})
+			traffic, err := client.PatchAppTrafficPolicy(app.ID, appTrafficPatchCLIRequest{Mode: model.AppTrafficModeCanary, CandidateReleaseID: created.Release.ID, StableWeight: intPtr(100 - opts.Traffic), CandidateWeight: intPtr(opts.Traffic)})
 			if err != nil {
 				payload := map[string]any{"schema_version": 1, "outcome": "partial", "release": created.Release, "failed_stage": "traffic_update", "error": describeCommandError(err), "next_commands": []string{"fugue app release version " + shellSingleQuote(args[0]) + " " + shellSingleQuote(created.Release.ID), "fugue app traffic show " + shellSingleQuote(args[0])}}
 				if c.wantsJSON() {
@@ -247,7 +229,6 @@ func (c *CLI) newAppReleaseCanaryStartCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"release": created.Release, "traffic": traffic.Traffic}, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: app.ID},
 					kvPair{Key: "candidate_release_id", Value: created.Release.ID},
@@ -309,10 +290,7 @@ func (c *CLI) newAppReleaseTrafficCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeTrafficPolicySummary(c.stdout, response.Traffic)
-			})
+			return c.renderJSONOr(response, func() error { return writeTrafficPolicySummary(c.stdout, response.Traffic) })
 		}),
 	}
 	cmd.Flags().IntVar(&opts.StableWeight, "stable", opts.StableWeight, "Stable traffic percentage")
@@ -337,10 +315,7 @@ func (c *CLI) newAppReleaseProbeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeProbeResults(c.stdout, response.Status, response.Results)
-			})
+			return c.renderJSONOr(response, func() error { return writeProbeResults(c.stdout, response.Status, response.Results) })
 		}),
 	}
 }
@@ -374,10 +349,7 @@ func (c *CLI) newAppReleaseGateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeGateSummary(c.stdout, response.Gate)
-			})
+			return c.renderJSONOr(response, func() error { return writeGateSummary(c.stdout, response.Gate) })
 		}),
 	}
 	cmd.Flags().IntVar(&opts.WindowSeconds, "window-seconds", opts.WindowSeconds, "Observation window in seconds")
@@ -404,10 +376,7 @@ func (c *CLI) newAppReleasePromoteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeTrafficPolicySummary(c.stdout, response.Traffic)
-			})
+			return c.renderJSONOr(response, func() error { return writeTrafficPolicySummary(c.stdout, response.Traffic) })
 		}),
 	}
 	cmd.Flags().IntVar(&opts.To, "to", opts.To, "Candidate traffic percentage; 100 finalizes as stable")
@@ -432,10 +401,7 @@ func (c *CLI) newAppReleaseAbortCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeTrafficPolicySummary(c.stdout, response.Traffic)
-			})
+			return c.renderJSONOr(response, func() error { return writeTrafficPolicySummary(c.stdout, response.Traffic) })
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.MarkFailed, "mark-failed", false, "Mark the candidate release failed")
@@ -608,10 +574,7 @@ func (c *CLI) newAppReleaseTrackingHistoryCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeAppImageTrackingHistory(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writeAppImageTrackingHistory(c.stdout, response) })
 		}),
 	}
 	cmd.Flags().IntVar(&opts.Limit, "limit", opts.Limit, "Maximum recent decisions to show")
@@ -628,10 +591,7 @@ func (c *CLI) newAppReleaseTrackingDiagnoseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeAppImageTrackingDiagnosis(c.stdout, response.Diagnosis)
-			})
+			return c.renderJSONOr(response, func() error { return writeAppImageTrackingDiagnosis(c.stdout, response.Diagnosis) })
 		}),
 	}
 }
@@ -648,7 +608,6 @@ func (c *CLI) syncAppImageAndWait(client *Client, appID string, wait bool) (appI
 		if !wait {
 			return response, nil
 		}
-
 		deferredByActiveOperation := response.Operation != nil && !response.Changed && !response.AlreadyCurrent
 		if response.Operation != nil {
 			app, op, err := c.waitForAppImageSyncOperation(client, appID, *response.Operation)
@@ -663,7 +622,6 @@ func (c *CLI) syncAppImageAndWait(client *Client, appID string, wait bool) (appI
 				response.RolloutPending = appImageSyncCLIRolloutPending(*app)
 			}
 		}
-
 		if response.RolloutPending {
 			app, err := c.waitForAppImageSyncRollout(client, appID)
 			if err != nil {
@@ -672,7 +630,6 @@ func (c *CLI) syncAppImageAndWait(client *Client, appID string, wait bool) (appI
 			response.AppPhase, _, _, _ = appObservedDisplayProjection(app)
 			response.RolloutPending = appImageSyncCLIRolloutPending(app)
 		}
-
 		if deferredByActiveOperation && attempt < maxAttempts-1 {
 			continue
 		}
@@ -857,7 +814,6 @@ func (c *CLI) newAppReleaseRebuildCommand() *cobra.Command {
 				"build":     response.Build,
 				"result":    c.successfulDeploymentResult(importBundle{Operations: []model.Operation{response.Operation}}, opts.Wait),
 			}, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: app.ID},
 					kvPair{Key: "operation_id", Value: response.Operation.ID},
@@ -1027,11 +983,7 @@ func (c *CLI) newAppReleaseRollbackCommand() *cobra.Command {
 					appCopy := redactAppForOutput(*result.App)
 					payloadApp = &appCopy
 				}
-				return c.writeJSON(map[string]any{
-					"app":       payloadApp,
-					"operation": redactOperationPtrForOutput(result.Operation),
-					"image":     response.Image,
-				})
+				return c.writeJSON(map[string]any{"app": payloadApp, "operation": redactOperationPtrForOutput(result.Operation), "image": response.Image})
 			}
 			if err := c.renderAppCommandResult(result); err != nil {
 				return err
@@ -1067,10 +1019,7 @@ func (c *CLI) newAppReleasePruneCommand() *cobra.Command {
 					}
 					results = append(results, result)
 				}
-				return c.writeJSON(map[string]any{
-					"app_id":  app.ID,
-					"deleted": results,
-				})
+				return c.writeJSON(map[string]any{"app_id": app.ID, "deleted": results})
 			}
 			if len(candidates) == 0 {
 				return writeKeyValues(c.stdout, kvPair{Key: "app_id", Value: app.ID}, kvPair{Key: "deleted_images", Value: "0"})
@@ -1100,7 +1049,6 @@ func (c *CLI) newAppReleasePolicyCommand() *cobra.Command {
 	return newGroupCmd("policy",
 		"Show and update release retention policy", nil, c.newAppReleasePolicyShowCommand(),
 		c.newAppReleasePolicySetCommand())
-
 }
 
 func (c *CLI) newAppReleasePolicyShowCommand() *cobra.Command {
@@ -1117,11 +1065,7 @@ func (c *CLI) newAppReleasePolicyShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{
-				"app":                app,
-				"image_mirror_limit": model.EffectiveAppImageMirrorLimit(app.Spec.ImageMirrorLimit),
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"app": app, "image_mirror_limit": model.EffectiveAppImageMirrorLimit(app.Spec.ImageMirrorLimit)}, func() error {
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app", Value: app.Name},
 					kvPair{Key: "release_retain", Value: formatImageMirrorLimit(app.Spec.ImageMirrorLimit)},
@@ -1307,7 +1251,6 @@ func writeReleaseAttemptSummary(w io.Writer, attempt model.ReleaseAttempt) error
 func writeReleaseAttemptTable(w io.Writer, attempts []model.ReleaseAttempt) error {
 	return writeTabTable(w,
 		"STARTED_AT\tATTEMPT\tSTATUS\tCONFIDENCE\tTRIGGER\tTARGET_DIGEST\tROOT_OPERATION\tSUMMARY", func(tw *errWriter) {
-
 			for _, attempt := range attempts {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					formatTime(attempt.StartedAt),
@@ -1318,16 +1261,13 @@ func writeReleaseAttemptTable(w io.Writer, attempts []model.ReleaseAttempt) erro
 					shortDigest(attempt.TargetDigest),
 					attempt.RootOperationID,
 					oneLine(attempt.Summary))
-
 			}
 		})
-
 }
 
 func writeReleaseTimelineTable(w io.Writer, entries []model.ReleaseTimelineEntry) error {
 	return writeTabTable(w,
 		"AT\tTYPE\tSTATUS\tOPERATION\tEVIDENCE\tSUMMARY", func(tw *errWriter) {
-
 			for _, entry := range entries {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n",
 					formatTime(entry.At),
@@ -1336,10 +1276,8 @@ func writeReleaseTimelineTable(w io.Writer, entries []model.ReleaseTimelineEntry
 					entry.OperationID,
 					entry.EvidenceID,
 					oneLine(entry.Summary))
-
 			}
 		})
-
 }
 
 func intPtr(value int) *int {

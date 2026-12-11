@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
 	"testing"
-
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestBillingPauseDoesNotConfuseTerminatingWithStopped(t *testing.T) {

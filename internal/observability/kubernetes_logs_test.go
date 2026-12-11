@@ -2,13 +2,12 @@ package observability
 
 import (
 	"context"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestKubernetesLogCollectorInjectsIdentityAndDeduplicates(t *testing.T) {

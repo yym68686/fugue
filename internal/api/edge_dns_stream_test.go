@@ -3,6 +3,9 @@ package api
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/qualityrollup/rolluptest"
+	"fugue/internal/testkit"
 	"reflect"
 	"runtime"
 	"sort"
@@ -10,10 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/qualityrollup/rolluptest"
-	"fugue/internal/testkit"
 )
 
 func TestStreamedDNSProfilesMatchMaterializedEveryField(t *testing.T) {

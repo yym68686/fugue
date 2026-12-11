@@ -7,6 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"math"
@@ -20,10 +23,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 // Recovery tests use loopback origins, real filesystem calls and synthetic bodies.

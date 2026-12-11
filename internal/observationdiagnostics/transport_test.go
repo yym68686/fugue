@@ -8,7 +8,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fugue/internal/frontnetwork"
+	"fugue/internal/testkit"
 	"io"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"math/big"
 	"net"
 	"net/http"
@@ -18,12 +22,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/frontnetwork"
-
-	"fugue/internal/testkit"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 type testAuthority struct {

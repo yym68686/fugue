@@ -1,11 +1,10 @@
 package dnsserver
 
 import (
-	"sync"
-	"testing"
-
 	"fugue/internal/dnsfacts"
 	"fugue/internal/testkit"
+	"sync"
+	"testing"
 )
 
 // Fixtures do not model a real publication, so never assign them a writer.

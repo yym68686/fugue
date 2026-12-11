@@ -6,16 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"io"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func TestPlatformReleaseBackupContractAndCorruption(t *testing.T) {

@@ -2,17 +2,16 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"reflect"
-	"slices"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsfacts"
 	"fugue/internal/dnsobservation"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestObservationPolicyAuthenticatesTheExactServingCheckpoint(t *testing.T) {

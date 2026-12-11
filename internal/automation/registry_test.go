@@ -1,13 +1,12 @@
 package automation
 
 import (
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {

@@ -3,14 +3,12 @@ package cli
 import (
 	"context"
 	"fmt"
+	"fugue/internal/cli/terminal"
+	"fugue/internal/tui"
+	"github.com/spf13/cobra"
 	"os"
 	"path/filepath"
 	"time"
-
-	"fugue/internal/cli/terminal"
-	"fugue/internal/tui"
-
-	"github.com/spf13/cobra"
 )
 
 type tuiFlags struct {
@@ -57,10 +55,7 @@ func (c *CLI) newTUITopCommand(kind string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(snapshot, func() error {
-
-				return renderTUIPlain(c, snapshot)
-			})
+			return c.renderJSONOr(snapshot, func() error { return renderTUIPlain(c, snapshot) })
 		}
 		return c.runTUI(cmd, provider, target, opts)
 	}}

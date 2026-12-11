@@ -3,16 +3,15 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformproducer"
+	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformproducer"
-	"fugue/internal/schemamigrate"
 )
 
 func inputDeferralStoreFixture(t *testing.T) (*Store, platformproducer.InputDeferral) {

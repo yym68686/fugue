@@ -2,15 +2,14 @@ package store
 
 import (
 	"context"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func dnsSourceObservationFixture(t *testing.T, transition bool) (storeProjection, model.PlatformArtifact) {

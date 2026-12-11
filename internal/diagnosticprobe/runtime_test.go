@@ -3,6 +3,9 @@ package diagnosticprobe
 import (
 	"context"
 	"fmt"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/runtimeobservation"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"os"
@@ -12,10 +15,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/runtimeobservation"
-	"fugue/internal/testkit"
 )
 
 func TestRuntimeJSONReadsOnlySelectedMetadataOnUnixSocket(t *testing.T) {

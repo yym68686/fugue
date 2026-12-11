@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/edgequality"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,9 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/edgequality"
-	"fugue/internal/testkit"
 )
 
 func TestPhysicalQualityReplayIsOffline(t *testing.T) {

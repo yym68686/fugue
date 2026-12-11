@@ -4,13 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -18,6 +11,12 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func cellProducerFixture(t *testing.T, s *Server, cell string) platformproducer.Policy {

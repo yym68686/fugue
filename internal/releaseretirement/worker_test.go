@@ -3,12 +3,11 @@ package releaseretirement
 import (
 	"context"
 	"errors"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/releaseretirement/contract"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestWorkerResumesSweepAndChecksTenant(t *testing.T) {

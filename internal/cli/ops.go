@@ -4,26 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	climonitor "fugue/internal/cli/monitor"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"os/signal"
 	"sort"
 	"strings"
 	"syscall"
-
 	"time"
-
-	climonitor "fugue/internal/cli/monitor"
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newOpsCommand() *cobra.Command {
 	return newGroupCmd("operation",
-
 		"Inspect operations and audit activity", []string{"ops", "operations"},
-
 		c.newOpsListCommand(),
 		c.newOperationRecoverCommand(),
 		c.newOpsShowCommand(),
@@ -36,7 +31,6 @@ func (c *CLI) newOpsCommand() *cobra.Command {
 		c.newOpsWatchCommand(),
 		c.newOperationWaitCommand(),
 		c.newOpsAuditCommand())
-
 }
 
 func (c *CLI) newOpsCancelCommand() *cobra.Command {
@@ -85,10 +79,7 @@ func (c *CLI) newOpsEvidenceCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"evidence": evidence}, func() error {
-
-				return writeOperationEvidenceTable(c.stdout, evidence)
-			})
+			return c.renderJSONOr(map[string]any{"evidence": evidence}, func() error { return writeOperationEvidenceTable(c.stdout, evidence) })
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.IncludePayload, "include-payload", false, "Include structured evidence payloads")
@@ -108,10 +99,7 @@ func (c *CLI) newOpsTimelineCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"timeline": timeline}, func() error {
-
-				return writeOperationTimelineTable(c.stdout, timeline)
-			})
+			return c.renderJSONOr(map[string]any{"timeline": timeline}, func() error { return writeOperationTimelineTable(c.stdout, timeline) })
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.IncludePayload, "include-payload", false, "Include structured timeline payloads")
@@ -181,7 +169,6 @@ func (c *CLI) newOpsListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-
 			var (
 				appID           string
 				tenantIDFilter  string
@@ -218,25 +205,15 @@ func (c *CLI) newOpsListCommand() *cobra.Command {
 					appInventory = []model.App{app}
 				}
 			}
-
 			limit := resolveOperationListLimit(opts.Limit, opts.All, c.wantsJSON())
-			operations, err = client.ListOperationsFiltered(listOperationsOptions{
-				AppID:     appID,
-				TenantID:  tenantIDFilter,
-				ProjectID: projectIDFilter,
-				Types:     opts.Types,
-				Statuses:  opts.Statuses,
-				Limit:     limit,
-			})
+			operations, err = client.ListOperationsFiltered(listOperationsOptions{AppID: appID, TenantID: tenantIDFilter, ProjectID: projectIDFilter, Types: opts.Types, Statuses: opts.Statuses, Limit: limit})
 			if err != nil {
 				return err
 			}
-
 			sortOperationsNewestFirst(operations)
 			if limit > 0 && len(operations) > limit {
 				operations = operations[:limit]
 			}
-
 			if !opts.ShowSecrets {
 				operations = redactOperationsForOutput(operations)
 			}
@@ -316,10 +293,7 @@ func (c *CLI) newOpsExplainCommand() *cobra.Command {
 				op = redactOperationForOutput(op)
 			}
 			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"operation": op,
-					"diagnosis": diagnosis,
-				})
+				return c.writeJSON(map[string]any{"operation": op, "diagnosis": diagnosis})
 			}
 			if c.shouldUseRichText() {
 				return c.renderRichOperationExplain(buildOperationTimelineView([]model.Operation{op}), buildOperationDiagnosisEvidenceView(diagnosis))
@@ -484,10 +458,7 @@ func (c *CLI) newOpsAuditCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"audit_events": events}, func() error {
-
-				return writeAuditEventTable(c.stdout, events)
-			})
+			return c.renderJSONOr(map[string]any{"audit_events": events}, func() error { return writeAuditEventTable(c.stdout, events) })
 		}),
 	}
 	cmd.Flags().StringVar(&requestID, "request-id", "", "Filter by the exact server-issued request ID")
@@ -530,7 +501,6 @@ func redactOperationsForOutput(operations []model.Operation) []model.Operation {
 func writeOperationEvidenceTable(w io.Writer, evidence []model.OperationEvidence) error {
 	return writeTabTable(w,
 		"COLLECTED_AT\tEVIDENCE\tTYPE\tSEVERITY\tCONFIDENCE\tSUBJECT\tSUMMARY", func(tw *errWriter) {
-
 			for _, item := range evidence {
 				subject := firstNonEmpty(item.PodName, item.DeploymentName, item.ReplicaSetName, item.SubjectName, item.OperationID)
 				if item.ContainerName != "" {
@@ -544,16 +514,13 @@ func writeOperationEvidenceTable(w io.Writer, evidence []model.OperationEvidence
 					item.Confidence,
 					subject,
 					oneLine(item.Summary))
-
 			}
 		})
-
 }
 
 func writeOperationTimelineTable(w io.Writer, timeline []model.OperationTimelineEntry) error {
 	return writeTabTable(w,
 		"AT\tTYPE\tSEVERITY\tCONFIDENCE\tEVIDENCE\tSUMMARY", func(tw *errWriter) {
-
 			for _, entry := range timeline {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n",
 					formatTime(entry.At),
@@ -562,10 +529,8 @@ func writeOperationTimelineTable(w io.Writer, timeline []model.OperationTimeline
 					entry.Confidence,
 					entry.EvidenceID,
 					oneLine(entry.Summary))
-
 			}
 		})
-
 }
 
 func writeBytesFile(path string, data []byte) error {
@@ -791,7 +756,6 @@ func writeOperationControllerLane(w io.Writer, lane model.OperationControllerLan
 	}
 	return writeTabTable(w,
 		"OPERATION\tTYPE\tSTATUS\tAPP\tSERVICE\tELAPSED\tEST_REMAINING", func(tw *errWriter) {
-
 			for _, occupant := range lane.Active {
 				remaining := "-"
 				if occupant.EstimatedSecondsRemaining != nil {
@@ -805,10 +769,8 @@ func writeOperationControllerLane(w io.Writer, lane model.OperationControllerLan
 					firstNonEmpty(strings.TrimSpace(occupant.Service), "-"),
 					formatDurationSeconds(int(occupant.ElapsedSeconds)),
 					remaining)
-
 			}
 		})
-
 }
 
 func formatOperationTimingSegments(segments []model.OperationControllerTimingSegment) string {
@@ -889,7 +851,6 @@ func writeBuilderReservationTable(w io.Writer, reservations []model.BuilderPlace
 	})
 	return writeTabTable(w,
 		"NAME\tNODE\tRENEWED\tEXPIRES\tDEMAND", func(tw *errWriter) {
-
 			for _, reservation := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
 					strings.TrimSpace(reservation.Name),
@@ -897,10 +858,8 @@ func writeBuilderReservationTable(w io.Writer, reservations []model.BuilderPlace
 					firstNonEmpty(formatOptionalTimePtr(reservation.RenewedAt), "-"),
 					firstNonEmpty(formatOptionalTimePtr(reservation.ExpiresAt), "-"),
 					firstNonEmpty(formatBuilderResourceSnapshot(reservation.Demand), "-"))
-
 			}
 		})
-
 }
 
 func writeBuilderLockTable(w io.Writer, locks []model.BuilderPlacementLockInspection) error {
@@ -913,7 +872,6 @@ func writeBuilderLockTable(w io.Writer, locks []model.BuilderPlacementLockInspec
 	})
 	return writeTabTable(w,
 		"NAME\tNODE\tHOLDER\tRENEWED\tEXPIRES", func(tw *errWriter) {
-
 			for _, lock := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
 					strings.TrimSpace(lock.Name),
@@ -921,16 +879,13 @@ func writeBuilderLockTable(w io.Writer, locks []model.BuilderPlacementLockInspec
 					firstNonEmpty(strings.TrimSpace(lock.HolderIdentity), "-"),
 					firstNonEmpty(formatOptionalTimePtr(lock.RenewedAt), "-"),
 					firstNonEmpty(formatOptionalTimePtr(lock.ExpiresAt), "-"))
-
 			}
 		})
-
 }
 
 func writeBuilderNodeInspectionTable(w io.Writer, nodes []model.BuilderPlacementNodeInspection) error {
 	return writeTabTable(w,
 		"RANK\tNODE\tHOST\tELIGIBLE\tREADY\tDISK\tMODE\tAVAILABLE\tREMAINING\tREASONS", func(tw *errWriter) {
-
 			for _, node := range nodes {
 				rank := ""
 				if node.Rank > 0 {
@@ -947,10 +902,8 @@ func writeBuilderNodeInspectionTable(w io.Writer, nodes []model.BuilderPlacement
 					firstNonEmpty(formatBuilderResourceSnapshot(node.Available), "-"),
 					firstNonEmpty(formatBuilderResourceSnapshot(node.Remaining), "-"),
 					firstNonEmpty(strings.Join(node.Reasons, "; "), "-"))
-
 			}
 		})
-
 }
 
 func builderBoolLabel(value bool) string {

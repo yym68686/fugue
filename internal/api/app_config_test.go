@@ -4,15 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
 )
 
 func raiseManagedTestCap(t *testing.T, s *store.Store, tenantID string) {

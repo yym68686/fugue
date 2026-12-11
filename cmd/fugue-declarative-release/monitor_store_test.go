@@ -5,15 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"os"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubernetesfake "k8s.io/client-go/kubernetes/fake"
+	"os"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestAPIGuardianHandoffDeclaresValidProductionLKGIdentity(t *testing.T) {

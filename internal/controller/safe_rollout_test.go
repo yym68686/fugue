@@ -4,6 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -12,12 +17,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestSafeZeroDowntimeRolloutProbeFailureAutoAborts(t *testing.T) {

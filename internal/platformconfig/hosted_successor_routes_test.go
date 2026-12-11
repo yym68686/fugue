@@ -2,12 +2,11 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"maps"
 	"reflect"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func testHostedSuccessorWire(t *testing.T, start, stage, desired model.PlatformArtifact, p HostedScopeProposal) {

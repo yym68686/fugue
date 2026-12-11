@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.T) {

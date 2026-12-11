@@ -2,13 +2,12 @@ package api
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestReleaseOriginsRequireExactReadyTrafficTargets(t *testing.T) {

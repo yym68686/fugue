@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"maps"
+	"strings"
+	"testing"
 )
 
 func TestAutomaticHostedPathChangeRequiresTheRollbackDNSCheck(t *testing.T) {

@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	"strings"
-	"testing"
-
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func retentionInventoryTx(t *testing.T, db *sql.DB, readOnly bool) *sql.Tx {

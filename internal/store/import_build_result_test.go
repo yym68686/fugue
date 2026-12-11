@@ -3,12 +3,11 @@ package store
 import (
 	"context"
 	"errors"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func importBuildFixture(t *testing.T, s *Store) (model.App, model.Operation) {

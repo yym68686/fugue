@@ -5,15 +5,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
+	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
 	"runtime"
 	"runtime/debug"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"golang.org/x/sys/unix"
 )
 
 // Only owned subprocesses change priority. The test runner remains unchanged.

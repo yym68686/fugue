@@ -3,15 +3,14 @@ package observability
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestPlatformRequestFactRetainsErrorsWithoutInventingTenantOwnership(t *testing.T) {

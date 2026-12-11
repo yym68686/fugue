@@ -2,13 +2,12 @@ package store
 
 import (
 	"context"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestCompilerInputPairPreservesAuditAndImmutableRegistration(t *testing.T) {

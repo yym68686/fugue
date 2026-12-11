@@ -3,12 +3,11 @@ package billingpause
 import (
 	"context"
 	"errors"
-	"slices"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
 )
 
 func target(tenant, id string) contract.BillingPauseTarget {

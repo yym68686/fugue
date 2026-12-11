@@ -2,11 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
 	"time"
-
-	"github.com/spf13/cobra"
 )
 
 type appRolloutTimelineCommandOptions struct {
@@ -17,7 +16,6 @@ type appRolloutTimelineCommandOptions struct {
 func (c *CLI) newAppRolloutCommand() *cobra.Command {
 	return newGroupCmd("rollout",
 		"Inspect app rollout history and live state", nil, c.newRolloutPolicyCommand(), c.newAppRolloutTimelineCommand())
-
 }
 
 func (c *CLI) newAppRolloutTimelineCommand() *cobra.Command {
@@ -38,17 +36,11 @@ func (c *CLI) newAppRolloutTimelineCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.GetAppRolloutTimeline(app.ID, appRolloutTimelineOptions{
-				Around: opts.Around,
-				Window: opts.Window,
-			})
+			response, err := client.GetAppRolloutTimeline(app.ID, appRolloutTimelineOptions{Around: opts.Around, Window: opts.Window})
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderAppRolloutTimeline(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return renderAppRolloutTimeline(c.stdout, response) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Around, "around", "", "Request id, trace id, or RFC3339 timestamp to center the timeline")

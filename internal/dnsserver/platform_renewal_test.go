@@ -2,12 +2,11 @@ package dnsserver
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestDNSRenewalFactsCannotOutlivePublicationOrHideNewerObservations(t *testing.T) {

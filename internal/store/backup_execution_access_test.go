@@ -6,21 +6,19 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"net/url"
-	"os"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/store/backupexecutionpg"
 	"fugue/internal/store/contract"
 	"fugue/internal/store/internal/backupfence"
 	"fugue/internal/store/internal/backuppg"
-
 	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"net/url"
+	"os"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) {

@@ -3,13 +3,12 @@ package platformconfig
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src HostedAddressSource, stable func(*testing.T, HostedAddressSource, HostedScopeProposal), fixtures ...func(HostedAddressSource, HostedScopeProposal)) {

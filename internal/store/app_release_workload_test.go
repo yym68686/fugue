@@ -3,14 +3,13 @@ package store
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"sync"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func TestAppReleaseWorkloadBinding(t *testing.T) {

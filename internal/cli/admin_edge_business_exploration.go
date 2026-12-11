@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fugue/internal/dnsserver"
+	"fugue/internal/edgequality"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/url"
@@ -11,11 +15,6 @@ import (
 	"reflect"
 	"slices"
 	"time"
-
-	"fugue/internal/dnsserver"
-	"fugue/internal/edgequality"
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminEdgeBusinessExplorationCommand() *cobra.Command {

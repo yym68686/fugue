@@ -4,15 +4,13 @@ import (
 	"archive/zip"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const diagnosticBundleSchemaVersion = "fugue.debug-bundle.v1"
@@ -50,7 +48,6 @@ type debugBundleResult struct {
 func (c *CLI) newDebugCommand() *cobra.Command {
 	return newGroupCmd("debug",
 		"Export shareable investigation bundles and related evidence", nil, c.newDebugBundleCommand())
-
 }
 
 func (c *CLI) newDebugBundleCommand() *cobra.Command {
@@ -78,10 +75,7 @@ func (c *CLI) newDebugBundleCommand() *cobra.Command {
 			if err != nil {
 				return withExitCode(err, ExitCodeSystemFault)
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return renderDebugBundleResult(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return renderDebugBundleResult(c.stdout, result) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Since, "since", "", "Requested time window label for the investigation, for example 1h")
@@ -115,7 +109,6 @@ func writeDiagnosticBundleArchive(archivePath string, evidence diagnosticEvidenc
 		return debugBundleResult{}, fmt.Errorf("create archive %s: %w", archivePath, err)
 	}
 	defer file.Close()
-
 	writer := zip.NewWriter(file)
 	manifest := diagnosticBundleManifest{
 		SchemaVersion: diagnosticBundleManifestSchemaVersion,
@@ -125,7 +118,6 @@ func writeDiagnosticBundleArchive(archivePath string, evidence diagnosticEvidenc
 		Redacted:      evidence.Redacted,
 		Summary:       evidence.Summary,
 	}
-
 	addJSON := func(path string, value any, kind string) error {
 		payload, err := json.MarshalIndent(value, "", "  ")
 		if err != nil {
@@ -152,7 +144,6 @@ func writeDiagnosticBundleArchive(archivePath string, evidence diagnosticEvidenc
 		manifest.Files = append(manifest.Files, diagnosticBundleFile{Path: path, Kind: kind, Bytes: int64(len(content))})
 		return nil
 	}
-
 	if err := addJSON("evidence.json", evidence, "evidence"); err != nil {
 		return debugBundleResult{}, err
 	}
@@ -213,20 +204,13 @@ func writeDiagnosticBundleArchive(archivePath string, evidence diagnosticEvidenc
 			return debugBundleResult{}, err
 		}
 	}
-
 	if err := addJSON("manifest.json", manifest, "manifest"); err != nil {
 		return debugBundleResult{}, err
 	}
 	if err := writer.Close(); err != nil {
 		return debugBundleResult{}, fmt.Errorf("close archive %s: %w", archivePath, err)
 	}
-	result := debugBundleResult{
-		SchemaVersion: diagnosticBundleSchemaVersion,
-		Archive:       archivePath,
-		Summary:       evidence.Summary,
-		Redacted:      evidence.Redacted,
-		Manifest:      manifest,
-	}
+	result := debugBundleResult{SchemaVersion: diagnosticBundleSchemaVersion, Archive: archivePath, Summary: evidence.Summary, Redacted: evidence.Redacted, Manifest: manifest}
 	return result, nil
 }
 

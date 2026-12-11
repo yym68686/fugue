@@ -2,11 +2,10 @@ package appstatuspg
 
 import (
 	"database/sql"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
+	"time"
 )
 
 func TestRepairFailedImportsUsesTheStartupTransaction(t *testing.T) {

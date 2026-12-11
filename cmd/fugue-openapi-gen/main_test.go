@@ -1,11 +1,10 @@
 package main
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/getkin/kin-openapi/openapi3"
+	"strings"
+	"testing"
 )
 
 func TestInferAuthKindRecognizesPlatformComponentBearer(t *testing.T) {

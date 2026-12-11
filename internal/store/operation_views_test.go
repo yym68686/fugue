@@ -1,9 +1,8 @@
 package store
 
 import (
-	"testing"
-
 	"fugue/internal/model"
+	"testing"
 )
 
 func TestOperationViewPortCannotAcquireCoreWrites(t *testing.T) {

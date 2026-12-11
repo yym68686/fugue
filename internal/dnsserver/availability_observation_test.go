@@ -2,14 +2,13 @@ package dnsserver
 
 import (
 	"errors"
+	"fugue/internal/platformconfig"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
 )
 
 func TestRecoveryHistoryOrdersDelayedFailuresByPhysicalProbe(t *testing.T) {

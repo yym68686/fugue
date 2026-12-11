@@ -2,12 +2,11 @@ package platformproducer
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func inputDeferralFixture(t *testing.T) (InputDeferral, model.PlatformArtifact) {

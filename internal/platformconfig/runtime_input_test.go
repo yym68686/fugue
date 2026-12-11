@@ -2,13 +2,12 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestConfigurationRuntimeContractIsExplicitAndPreservesOriginalFacts(t *testing.T) {

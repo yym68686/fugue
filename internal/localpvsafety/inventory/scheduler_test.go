@@ -3,11 +3,10 @@ package inventory
 import (
 	"context"
 	"errors"
-	"slices"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
 )
 
 type recordingQueue struct {

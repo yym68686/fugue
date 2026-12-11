@@ -3,12 +3,11 @@ package api
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
 )
 
 // Only inventory and ranking observations enter this collector. No legacy DNS

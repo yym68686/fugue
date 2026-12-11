@@ -3,12 +3,11 @@ package sshidentity
 import (
 	"context"
 	"errors"
+	"golang.org/x/crypto/ssh"
 	"net"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 func TestProbeVerifiesIdentityWithoutUserAuthentication(test *testing.T) {

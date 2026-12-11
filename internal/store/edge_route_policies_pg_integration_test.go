@@ -3,13 +3,12 @@ package store
 import (
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {

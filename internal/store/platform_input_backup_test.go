@@ -6,16 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"io"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func inputBackupFixture(t *testing.T) ([]inputBackupRecord, CompilerInputBackupContract, []byte) {

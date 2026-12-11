@@ -3,13 +3,11 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
+	"time"
 )
 
 func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {

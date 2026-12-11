@@ -5,6 +5,8 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/dnsfacts"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,9 +17,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/dnsfacts"
-	"fugue/internal/testkit"
 )
 
 func TestRuntimeFactsEncodingNegotiation(t *testing.T) {

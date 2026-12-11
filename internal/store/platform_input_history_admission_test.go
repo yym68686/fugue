@@ -4,15 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func historyPhase(t *testing.T, s *Store) string {

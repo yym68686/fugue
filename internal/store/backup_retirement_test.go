@@ -2,15 +2,14 @@ package store
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func TestRecoveredBackupRetirementFile(t *testing.T) {

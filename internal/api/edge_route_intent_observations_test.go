@@ -3,6 +3,9 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t *testing.T) {

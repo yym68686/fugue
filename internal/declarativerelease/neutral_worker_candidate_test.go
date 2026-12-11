@@ -3,12 +3,11 @@ package declarativerelease
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/edgetopology"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
-
-	"fugue/internal/edgetopology"
-	"fugue/internal/testkit"
 )
 
 func TestNeutralWorkerCandidateCannotReplaceLegacyIdentityOrTransport(t *testing.T) {

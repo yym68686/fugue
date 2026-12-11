@@ -1,12 +1,11 @@
 package appimages
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDistributedEvidenceIndexesOnlyAuthorizedApps(t *testing.T) {

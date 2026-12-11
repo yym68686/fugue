@@ -5,15 +5,13 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"os"
-	"testing"
-
-	"github.com/jackc/pgx/v5"
-
 	"fugue/internal/store"
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"github.com/jackc/pgx/v5"
+	"os"
+	"testing"
 )
 
 //go:embed app_observation.sql

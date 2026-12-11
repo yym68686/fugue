@@ -2,6 +2,8 @@ package edge
 
 import (
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -9,9 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 func TestProxyStreamsMultipartWithoutApplyingSSEJSONBufferLimit(t *testing.T) {

@@ -1,13 +1,12 @@
 package dnsserver
 
 import (
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"strings"
+	"testing"
+	"time"
 )
 
 func declaredOrderTestRecord() model.EdgeDNSRecord {

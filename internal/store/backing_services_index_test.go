@@ -1,11 +1,10 @@
 package store
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestHydrateAppBackingServicesWithIndexPreservesBindingsAndDedupesServices(t *testing.T) {

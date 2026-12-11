@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	cliconsole "fugue/internal/cli/console"
 	cliterminal "fugue/internal/cli/terminal"
 	"fugue/internal/model"
 	"fugue/internal/tui"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 func (c *CLI) newConsoleCommand() *cobra.Command {
@@ -81,11 +79,7 @@ func (c *CLI) loadConsoleView(client *Client, projectRef string, includeAdmin bo
 		Preview:    true,
 		Mouse:      mouse,
 		ActivePage: cliconsole.PageProjects,
-		Actions: []string{
-			"restart action plan required before execution",
-			"redeploy action plan required before execution",
-			"cancel operation action is not enabled without an OpenAPI endpoint",
-		},
+		Actions:    []string{"restart action plan required before execution", "redeploy action plan required before execution", "cancel operation action is not enabled without an OpenAPI endpoint"},
 	}
 	gallery, err := client.GetConsoleGalleryWithLiveStatus(true)
 	if err != nil {
@@ -94,7 +88,6 @@ func (c *CLI) loadConsoleView(client *Client, projectRef string, includeAdmin bo
 	}
 	view.Summary = append(view.Summary, fmt.Sprintf("projects=%d", len(gallery.Projects)))
 	view.Tables = append(view.Tables, consoleProjectsTable(gallery.Projects))
-
 	ref := strings.TrimSpace(projectRef)
 	if ref == "" && len(gallery.Projects) > 0 {
 		ref = firstNonEmptyTrimmed(gallery.Projects[0].ID, gallery.Projects[0].Name)
@@ -142,12 +135,7 @@ func (c *CLI) loadConsoleView(client *Client, projectRef string, includeAdmin bo
 func consoleProjectsTable(projects []consoleProjectSummary) cliconsole.Table {
 	rows := make([]cliconsole.Row, 0, len(projects))
 	for _, project := range projects {
-		rows = append(rows, cliconsole.Row{Cells: []string{
-			firstNonEmptyTrimmed(project.Name, project.ID),
-			firstNonEmptyTrimmed(project.Lifecycle.Label, "-"),
-			formatInt(project.AppCount),
-			formatInt(project.ServiceCount),
-		}})
+		rows = append(rows, cliconsole.Row{Cells: []string{firstNonEmptyTrimmed(project.Name, project.ID), firstNonEmptyTrimmed(project.Lifecycle.Label, "-"), formatInt(project.AppCount), formatInt(project.ServiceCount)}})
 	}
 	return cliconsole.Table{Title: string(cliconsole.PageProjects), Headers: []string{"PROJECT", "LIFECYCLE", "APPS", "SERVICES"}, Rows: rows}
 }
@@ -184,12 +172,7 @@ func consoleProjectDetailTable(detail consoleProjectDetailResponse) cliconsole.T
 func consoleOperationsTable(operations []model.Operation) cliconsole.Table {
 	rows := make([]cliconsole.Row, 0, len(operations))
 	for _, op := range operations {
-		rows = append(rows, cliconsole.Row{Cells: []string{
-			firstNonEmptyTrimmed(op.ID, "-"),
-			firstNonEmptyTrimmed(op.Type, "-"),
-			firstNonEmptyTrimmed(op.Status, "-"),
-			firstNonEmptyTrimmed(op.AppID, "-"),
-		}})
+		rows = append(rows, cliconsole.Row{Cells: []string{firstNonEmptyTrimmed(op.ID, "-"), firstNonEmptyTrimmed(op.Type, "-"), firstNonEmptyTrimmed(op.Status, "-"), firstNonEmptyTrimmed(op.AppID, "-")}})
 	}
 	return cliconsole.Table{Title: string(cliconsole.PageOps), Headers: []string{"ID", "TYPE", "STATUS", "APP"}, Rows: rows}
 }

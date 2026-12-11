@@ -1,9 +1,6 @@
 package api
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -11,6 +8,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"testing"
+	"time"
 )
 
 func TestBuildManagedAppKubeSnapshotFromCore(t *testing.T) {

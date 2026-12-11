@@ -2,27 +2,21 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminTrafficOverrideCommand() *cobra.Command {
 	return newGroupCmd("traffic-override",
-
 		"Manage independently signed emergency DNS traffic overrides", []string{"traffic-overrides"},
-
 		c.newAdminTrafficOverrideListCommand(),
 		c.newAdminTrafficOverrideGetCommand(),
 		c.newAdminTrafficOverrideStageCommand(),
 		c.newAdminTrafficOverrideRevokeCommand(),
 		c.newAdminTrafficOverrideSigningKeyCommand())
-
 }
 
 func (c *CLI) newAdminTrafficOverrideListCommand() *cobra.Command {
@@ -35,10 +29,7 @@ func (c *CLI) newAdminTrafficOverrideListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"overrides": overrides}, func() error {
-
-				return writeTrafficOverrideTable(c.stdout, overrides)
-			})
+			return c.renderJSONOr(map[string]any{"overrides": overrides}, func() error { return writeTrafficOverrideTable(c.stdout, overrides) })
 		}),
 	}
 }
@@ -53,10 +44,7 @@ func (c *CLI) newAdminTrafficOverrideGetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"override": override}, func() error {
-
-				return writeTrafficOverride(c.stdout, override)
-			})
+			return c.renderJSONOr(map[string]any{"override": override}, func() error { return writeTrafficOverride(c.stdout, override) })
 		}),
 	}
 }
@@ -100,10 +88,7 @@ func (c *CLI) newAdminTrafficOverrideStageCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"override": override}, func() error {
-
-				return writeTrafficOverride(c.stdout, override)
-			})
+			return c.renderJSONOr(map[string]any{"override": override}, func() error { return writeTrafficOverride(c.stdout, override) })
 		},
 	}
 	cmd.Flags().StringSliceVar(&opts.Answers, "answer", nil, "Emergency A/AAAA answer IP; repeat for multiple answers")
@@ -134,10 +119,7 @@ func (c *CLI) newAdminTrafficOverrideRevokeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"override": override}, func() error {
-
-				return writeTrafficOverride(c.stdout, override)
-			})
+			return c.renderJSONOr(map[string]any{"override": override}, func() error { return writeTrafficOverride(c.stdout, override) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Auditable revocation reason")
@@ -149,7 +131,6 @@ func (c *CLI) newAdminTrafficOverrideRevokeCommand() *cobra.Command {
 
 func (c *CLI) newAdminTrafficOverrideSigningKeyCommand() *cobra.Command {
 	return newGroupCmd("signing-key", "Inspect or rotate override signing key metadata", nil, c.newAdminTrafficOverrideSigningKeyStatusCommand(), c.newAdminTrafficOverrideSigningKeyRotateCommand())
-
 }
 
 func (c *CLI) newAdminTrafficOverrideSigningKeyStatusCommand() *cobra.Command {
@@ -161,10 +142,7 @@ func (c *CLI) newAdminTrafficOverrideSigningKeyStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"signing_key": status}, func() error {
-
-				return writeTrafficOverrideSigningKey(c.stdout, status)
-			})
+			return c.renderJSONOr(map[string]any{"signing_key": status}, func() error { return writeTrafficOverrideSigningKey(c.stdout, status) })
 		}),
 	}
 }
@@ -179,10 +157,7 @@ func (c *CLI) newAdminTrafficOverrideSigningKeyRotateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"signing_key": status}, func() error {
-
-				return writeTrafficOverrideSigningKey(c.stdout, status)
-			})
+			return c.renderJSONOr(map[string]any{"signing_key": status}, func() error { return writeTrafficOverrideSigningKey(c.stdout, status) })
 		}),
 	}
 	cmd.Flags().Uint64Var(&expected, "expected-generation", 0, "Current signing key generation for CAS")
@@ -210,13 +185,10 @@ func writeTrafficOverride(w io.Writer, override model.TrafficOverride) error {
 func writeTrafficOverrideTable(w io.Writer, overrides []model.TrafficOverride) error {
 	return writeTabTable(w,
 		"HOSTNAME\tGENERATION\tSTATE\tANSWERS\tROUTE_GENERATION\tKEY_ID\tEXPIRES_AT\tREASON", func(tw *errWriter) {
-
 			for _, override := range overrides {
 				tw.Printf("%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", override.Hostname, override.Generation, override.State, strings.Join(override.Answers, ","), override.RouteGeneration, override.KeyID, formatTime(override.ExpiresAt), override.Reason)
-
 			}
 		})
-
 }
 
 func writeTrafficOverrideSigningKey(w io.Writer, status model.TrafficOverrideSigningKeyStatus) error {

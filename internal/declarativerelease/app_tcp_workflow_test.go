@@ -1,12 +1,11 @@
 package declarativerelease
 
 import (
+	"fugue/internal/testkit"
+	"gopkg.in/yaml.v3"
 	"os"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"gopkg.in/yaml.v3"
 )
 
 func TestAppTCPTransportIsExplicitCASConfigurationNotImageRollout(t *testing.T) {

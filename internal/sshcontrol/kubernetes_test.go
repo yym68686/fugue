@@ -5,16 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
 	"fugue/internal/sshidentity"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestImmutableHostKeyReconciliationComparesKeyMaterial(test *testing.T) {

@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"os"
 	"sort"
 	"strings"
 	"unicode/utf8"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type filesMutationOptions struct {
@@ -64,10 +62,7 @@ func (c *CLI) newFilesListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderFilesListResult(filesResult{
-				AppID: app.ID,
-				Files: response.Files,
-			})
+			return c.renderFilesListResult(filesResult{AppID: app.ID, Files: response.Files})
 		}),
 	}
 }
@@ -92,10 +87,7 @@ func (c *CLI) newFilesReadCommand() *cobra.Command {
 				return fmt.Errorf("file %q not found", filePath)
 			}
 			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app_id": app.ID,
-					"file":   appFile,
-				})
+				return c.writeJSON(map[string]any{"app_id": app.ID, "file": appFile})
 			}
 			if appFile.Secret {
 				c.progressf("secret=true")
@@ -130,12 +122,7 @@ directly into a running container.
 			if err != nil {
 				return err
 			}
-			appFile := model.AppFile{
-				Path:    filePath,
-				Content: content,
-				Secret:  opts.Secret,
-				Mode:    opts.Mode,
-			}
+			appFile := model.AppFile{Path: filePath, Content: content, Secret: opts.Secret, Mode: opts.Mode}
 			response, err := client.UpsertAppFiles(app.ID, []model.AppFile{appFile})
 			if err != nil {
 				return err
@@ -143,12 +130,7 @@ directly into a running container.
 			if err := c.waitForOptionalOperation(client, response.Operation, opts.Wait); err != nil {
 				return err
 			}
-			return c.renderFilesMutationResult(filesResult{
-				AppID:          app.ID,
-				Files:          response.Files,
-				Operation:      response.Operation,
-				AlreadyCurrent: response.AlreadyCurrent,
-			}, filePath)
+			return c.renderFilesMutationResult(filesResult{AppID: app.ID, Files: response.Files, Operation: response.Operation, AlreadyCurrent: response.AlreadyCurrent}, filePath)
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Content, "content", "", "Inline file content")
@@ -178,12 +160,7 @@ func (c *CLI) newFilesRemoveCommand() *cobra.Command {
 			if err := c.waitForOptionalOperation(client, response.Operation, opts.Wait); err != nil {
 				return err
 			}
-			return c.renderFilesMutationResult(filesResult{
-				AppID:          app.ID,
-				Files:          response.Files,
-				Operation:      response.Operation,
-				AlreadyCurrent: response.AlreadyCurrent,
-			}, paths...)
+			return c.renderFilesMutationResult(filesResult{AppID: app.ID, Files: response.Files, Operation: response.Operation, AlreadyCurrent: response.AlreadyCurrent}, paths...)
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
@@ -291,7 +268,6 @@ func (c *CLI) renderFilesMutationResult(result filesResult, focusPaths ...string
 	if err := writeKeyValues(c.stdout, pairs...); err != nil {
 		return err
 	}
-
 	focus := filterAppFilesByPath(result.Files, focusPaths)
 	if len(focus) == 0 {
 		return nil

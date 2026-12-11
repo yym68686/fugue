@@ -2,11 +2,10 @@ package store
 
 import (
 	"fmt"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 // DNS answer bodies are intentionally not dependency identities. The real

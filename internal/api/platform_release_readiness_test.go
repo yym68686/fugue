@@ -5,14 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"net/http"
-	"net/http/httptest"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -20,6 +12,13 @@ import (
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestReleaseReadinessDiagnosticIsBoundedAndPreservesFailure(t *testing.T) {

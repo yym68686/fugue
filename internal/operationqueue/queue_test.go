@@ -2,14 +2,13 @@ package operationqueue
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/operationqueue/topology"
+	"fugue/internal/testkit"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/operationqueue/topology"
-	"fugue/internal/testkit"
 )
 
 func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing.T) {

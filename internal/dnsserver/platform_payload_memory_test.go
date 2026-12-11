@@ -2,12 +2,11 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestCompactDNSPublicationInputsRetainsBindingAndComparison(t *testing.T) {

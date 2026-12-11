@@ -2,13 +2,12 @@ package releaseflow
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func BenchmarkReleaseGateEvaluator(b *testing.B) {

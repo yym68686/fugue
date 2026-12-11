@@ -3,6 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/backupworker"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -10,13 +15,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/backupworker"
-	"fugue/internal/model"
-	"fugue/internal/store"
-
-	"fugue/internal/testkit"
-	coordinationv1 "k8s.io/api/coordination/v1"
 )
 
 func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {

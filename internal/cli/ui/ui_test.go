@@ -1,12 +1,11 @@
 package ui
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/cli/terminal"
 	"fugue/internal/cli/viewmodel"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestRendererWideSnapshot(t *testing.T) {

@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/trafficbinding"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,10 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/trafficbinding"
 )
 
 func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {

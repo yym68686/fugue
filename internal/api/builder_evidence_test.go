@@ -2,12 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestBuilderEvidencePrivateDiagnosticsAreNotTenantVisible(t *testing.T) {

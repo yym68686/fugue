@@ -3,11 +3,10 @@ package cli
 import (
 	"context"
 	"fmt"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
+	"time"
 )
 
 type dnsStaticEdgeReader interface {

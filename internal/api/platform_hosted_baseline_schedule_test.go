@@ -1,12 +1,11 @@
 package api
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestOrdinaryHostedBaselineDoesNotFollowItsOwnParent(t *testing.T) {

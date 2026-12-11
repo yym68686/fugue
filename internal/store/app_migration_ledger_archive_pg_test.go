@@ -2,14 +2,12 @@ package store
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPostgresMigrationLedgerArchiveHasNoParentForeignKey(t *testing.T) {

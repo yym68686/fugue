@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformproducer"
+	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"net"
 	"net/url"
 	"os"
@@ -16,11 +20,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformproducer"
-	"fugue/internal/platformsafety"
-	"fugue/internal/testkit"
 )
 
 func TestCaptureDeferralRejectsUnprivilegedOrUninstalledControl(t *testing.T) {

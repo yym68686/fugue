@@ -2,11 +2,10 @@ package store
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {

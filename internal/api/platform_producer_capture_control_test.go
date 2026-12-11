@@ -5,17 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestCaptureSetupCannotInstallAdmissionWithoutDurableStore(t *testing.T) {

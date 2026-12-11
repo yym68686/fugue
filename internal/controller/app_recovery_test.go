@@ -4,16 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/releaseflow"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/releaseflow"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestRecoveryCapturePinsObservedImageAndSeparatesActualClaimNames(t *testing.T) {

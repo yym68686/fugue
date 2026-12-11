@@ -3,6 +3,9 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	c "fugue/internal/staticedgecontract"
+	o "fugue/internal/staticedgeobserve"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,10 +13,6 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
-
-	c "fugue/internal/staticedgecontract"
-	o "fugue/internal/staticedgeobserve"
-	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeObservationTransportOverrideIncludesPeers(t *testing.T) {

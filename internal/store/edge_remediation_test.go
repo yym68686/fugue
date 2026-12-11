@@ -2,11 +2,10 @@ package store
 
 import (
 	"fmt"
-	"path/filepath"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"path/filepath"
+	"testing"
 )
 
 func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T) {

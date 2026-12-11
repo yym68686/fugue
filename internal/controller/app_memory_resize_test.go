@@ -2,10 +2,9 @@ package controller
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestAppMemoryResizeRejectsUnsafeEnvelopeAndChecksActualAllocation(t *testing.T) {

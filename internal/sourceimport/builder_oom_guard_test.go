@@ -3,12 +3,11 @@ package sourceimport
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"math"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestOOMAdmissionUsesRoundedActualAllocation(t *testing.T) {

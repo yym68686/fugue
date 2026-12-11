@@ -2,14 +2,13 @@ package controller
 
 import (
 	"context"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestNodeEligibleForAppImageReplicationSkipsEdgeDNSOfflineAndPressure(t *testing.T) {

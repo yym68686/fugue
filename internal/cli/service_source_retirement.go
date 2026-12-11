@@ -2,12 +2,11 @@ package cli
 
 import (
 	"fmt"
-	"net/http"
-	"net/url"
-
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
 	"github.com/spf13/cobra"
+	"net/http"
+	"net/url"
 )
 
 func (c *CLI) newServicePostgresRetireSourceCommand() *cobra.Command {

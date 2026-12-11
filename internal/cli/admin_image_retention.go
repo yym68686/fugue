@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strings"
 	"text/tabwriter"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminImageRetentionCommand() *cobra.Command {
@@ -50,10 +48,7 @@ func (c *CLI) newAdminImageRetentionPlanCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"plans": plans}, func() error {
-
-				return writeImageRetentionPlans(c.stdout, plans, opts.Decisions || !opts.All)
-			})
+			return c.renderJSONOr(map[string]any{"plans": plans}, func() error { return writeImageRetentionPlans(c.stdout, plans, opts.Decisions || !opts.All) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.App, "app", "", "App ID or name to plan")
@@ -169,7 +164,6 @@ func writeImageRetentionDecisionTable(w io.Writer, decisions []model.ImageRetent
 	})
 	return writeTabTable(w,
 		"RANK\tIMAGE_ID\tKEEP\tREASON\tCURRENT\tACTIVE_OP\tUSER_PIN\tIMAGE_REF\tLAST_DEPLOYED", func(tw *errWriter) {
-
 			for _, decision := range sorted {
 				last := "-"
 				if decision.LastDeployedAt != nil {
@@ -185,8 +179,6 @@ func writeImageRetentionDecisionTable(w io.Writer, decisions []model.ImageRetent
 					decision.UserPinned,
 					firstNonEmpty(strings.TrimSpace(decision.ImageRef), "-"),
 					last)
-
 			}
 		})
-
 }

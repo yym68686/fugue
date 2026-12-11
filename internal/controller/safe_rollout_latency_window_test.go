@@ -3,13 +3,12 @@ package controller
 import (
 	"context"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 type latencyWindowTestQuerier struct {

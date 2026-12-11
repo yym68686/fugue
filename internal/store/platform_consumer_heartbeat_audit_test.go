@@ -1,17 +1,16 @@
 package store
 
 import (
-	"os"
-	"sort"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditIsAtomicAndChained(t *testing.T) {

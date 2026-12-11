@@ -3,21 +3,19 @@ package api
 import (
 	"context"
 	"database/sql"
-	"net/http"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	runtimepkg "fugue/internal/runtime"
-
 	"fugue/internal/testkit"
 	"k8s.io/utils/ptr"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testing.T) {

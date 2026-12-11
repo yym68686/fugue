@@ -4,6 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	miekgdns "github.com/miekg/dns"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -11,13 +16,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	miekgdns "github.com/miekg/dns"
 )
 
 func TestRejectedDNSCandidatePreservesServingLKG(t *testing.T) {

@@ -3,10 +3,6 @@ package releaseguardian
 import (
 	"bytes"
 	"context"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
@@ -15,6 +11,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	kubernetesfake "k8s.io/client-go/kubernetes/fake"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *testing.T) {

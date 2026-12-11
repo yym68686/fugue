@@ -1,13 +1,12 @@
 package platformsafety
 
 import (
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func testPlatformSafetyKeyring() bundleauth.Keyring {

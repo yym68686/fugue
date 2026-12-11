@@ -4,12 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http/httptest"
-	"strings"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/observationstorage"
@@ -19,6 +13,11 @@ import (
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 type shadowStoreStub struct {

@@ -1,13 +1,12 @@
 package dnsserver
 
 import (
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/dnslegacy"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestLegacyMigrationFreezesOnlyNormalGlobalOrder(t *testing.T) {

@@ -2,6 +2,10 @@ package edge
 
 import (
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/frontnetwork"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,11 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/frontnetwork"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestPublicClientSamplerNeverBlocksBusinessAndBindsExactRequest(t *testing.T) {

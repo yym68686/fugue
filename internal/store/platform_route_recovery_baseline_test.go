@@ -7,10 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -19,11 +15,13 @@ import (
 	"fugue/internal/platformproducer/offlinerecovery/checkpointpg"
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
-	"fugue/internal/testpostgres"
-
 	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"net/url"
+	"testing"
+	"time"
 )
 
 func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *testing.T) {

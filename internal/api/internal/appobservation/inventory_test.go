@@ -3,13 +3,12 @@ package appobservation
 import (
 	"context"
 	"errors"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"net/url"
 	"strings"
 	"testing"
-
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestManagedAppAbsenceRequiresEveryPage(t *testing.T) {

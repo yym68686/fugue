@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-
 	"fugue/internal/platformconsumer"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"strings"
+	"testing"
 )
 
 func TestDNSSnapshotFailureRetainsExactReplayThroughJoinedStandbyError(t *testing.T) {

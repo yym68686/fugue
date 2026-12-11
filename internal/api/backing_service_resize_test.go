@@ -1,14 +1,13 @@
 package api
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTargetEarly(t *testing.T) {

@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/api/internal/appobservation"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -14,11 +18,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/api/internal/appobservation"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestOverlayManagedAppStatusesUsesKubernetesObservedState(t *testing.T) {

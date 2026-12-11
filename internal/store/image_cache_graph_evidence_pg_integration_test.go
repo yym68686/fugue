@@ -3,16 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/imagecacheevidence"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/imagecacheevidence"
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func TestImageCacheGraphEvidencePostgresIntegration(t *testing.T) {

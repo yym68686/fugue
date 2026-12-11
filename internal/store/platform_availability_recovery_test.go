@@ -2,16 +2,15 @@ package store
 
 import (
 	"context"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconfigurationFixture {

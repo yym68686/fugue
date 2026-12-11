@@ -5,13 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
+	"regexp"
+	"testing"
+	"time"
 )
 
 func TestIsRetryableBootstrapError(t *testing.T) {

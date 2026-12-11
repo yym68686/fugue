@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/volumeretire"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"os/exec"
@@ -14,10 +16,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"fugue/internal/volumeretire"
-
-	"github.com/spf13/cobra"
 )
 
 const volumeRetirementSchema = "fugue.local-volume-retirement/v1"

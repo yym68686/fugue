@@ -2,14 +2,12 @@ package runtimepg
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPGListManagedSharedLocationRuntimesTxScansPublicOfferColumn(t *testing.T) {

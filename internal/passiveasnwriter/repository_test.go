@@ -4,16 +4,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"os"
+	"strings"
+	"testing"
+	"time"
 )
 
 func passiveASNFixtureSample(at time.Time) model.EdgeNetworkSample {

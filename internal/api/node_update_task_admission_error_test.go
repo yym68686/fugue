@@ -4,12 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestNodeUpdateTaskAdmissionHTTPErrorContract(t *testing.T) {

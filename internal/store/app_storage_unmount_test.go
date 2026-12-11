@@ -2,12 +2,11 @@ package store
 
 import (
 	"context"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestStorageUnmountOperationCommitsOnlyThePlannedMount(t *testing.T) {

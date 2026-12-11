@@ -31,12 +31,10 @@ func RunBoundedProbe(ctx context.Context, timeout time.Duration, fn ProbeFunc) P
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
 	resultCh := make(chan ProbeResult, 1)
 	go func() {
 		resultCh <- fn(probeCtx)
 	}()
-
 	select {
 	case result := <-resultCh:
 		return result

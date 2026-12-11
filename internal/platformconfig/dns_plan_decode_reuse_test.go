@@ -3,10 +3,9 @@ package platformconfig
 import (
 	"encoding/json"
 	"fmt"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 type countedDNSPlanJSON struct {

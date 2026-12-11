@@ -2,10 +2,9 @@ package dynamicquality
 
 import (
 	"fmt"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestJobsForRoutesIndexesFactsWithoutChangingAddressFamilyStatus(t *testing.T) {

@@ -1,12 +1,11 @@
 package api
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/rollbackpreflight"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestRollbackSemanticArtifactGenerationMatchesEdgeDNSAPI(t *testing.T) {

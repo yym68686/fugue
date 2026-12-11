@@ -3,15 +3,14 @@ package platformconfig
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testing.T) {

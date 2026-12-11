@@ -2,10 +2,9 @@ package main
 
 import (
 	"errors"
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestInactiveWorkersCanStartFromMixedSlots(t *testing.T) {

@@ -2,14 +2,13 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func placementFixture() CompileRequest {

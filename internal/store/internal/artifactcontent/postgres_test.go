@@ -3,13 +3,12 @@ package artifactcontent
 import (
 	"database/sql"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T) {

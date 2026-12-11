@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,11 +13,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
-
 	"time"
 	"unicode/utf8"
-
-	"github.com/spf13/cobra"
 )
 
 const defaultDiagnosticBodyLimit = 256 * 1024
@@ -77,7 +75,6 @@ type timingRequestView struct {
 func (c *CLI) newAPICommand() *cobra.Command {
 	return newGroupCmd("api",
 		"Inspect raw control-plane HTTP requests and responses", nil, c.newAPIRequestCommand())
-
 }
 
 func (c *CLI) newAPIRequestCommand() *cobra.Command {
@@ -100,10 +97,7 @@ func (c *CLI) newAPIRequestCommand() *cobra.Command {
 				return err
 			}
 			response = sanitizeRawHTTPDiagnostic(response, c.shouldRedact())
-			return c.renderJSONOr(response, func() error {
-
-				return renderRawHTTPDiagnostic(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return renderRawHTTPDiagnostic(c.stdout, response) })
 		},
 	}
 	bindRawRequestFlags(cmd, &opts, false)
@@ -115,7 +109,6 @@ func (c *CLI) newDiagnoseCommand() *cobra.Command {
 		"Run request-level troubleshooting workflows", nil, c.newObjectEvidenceCommand("request"), c.newObjectEvidenceCommand("operation"), c.newObjectEvidenceCommand("trace"), c.newObjectEvidenceCommand("incident"),
 		c.newDiagnoseTimingCommand(),
 		c.newDiagnoseFilesystemCommand())
-
 }
 
 func (c *CLI) newDiagnoseTimingCommand() *cobra.Command {
@@ -131,7 +124,6 @@ func (c *CLI) newDiagnoseTimingCommand() *cobra.Command {
 			if len(args) == 0 {
 				return fmt.Errorf("command is required after --")
 			}
-
 			collector := &timingCollector{}
 			var innerStdout io.Writer = io.Discard
 			var innerStderr io.Writer = io.Discard
@@ -141,7 +133,6 @@ func (c *CLI) newDiagnoseTimingCommand() *cobra.Command {
 				innerStdout = &stdoutCapture
 				innerStderr = &stderrCapture
 			}
-
 			child := newCLI(innerStdout, innerStderr)
 			child.root = c.root
 			child.root.OutputFile = ""
@@ -153,7 +144,6 @@ func (c *CLI) newDiagnoseTimingCommand() *cobra.Command {
 			childCmd.SilenceErrors = true
 			childCmd.SilenceUsage = true
 			runErr := childCmd.Execute()
-
 			if opts.Passthrough {
 				if stdoutCapture.Len() > 0 {
 					if _, err := io.Copy(c.stdout, &stdoutCapture); err != nil {
@@ -166,15 +156,10 @@ func (c *CLI) newDiagnoseTimingCommand() *cobra.Command {
 					}
 				}
 			}
-
-			result := timingCommandResult{
-				Command:  append([]string(nil), args...),
-				Requests: collector.views(),
-			}
+			result := timingCommandResult{Command: append([]string(nil), args...), Requests: collector.views()}
 			if runErr != nil {
 				result.Error = runErr.Error()
 			}
-
 			if c.wantsJSON() {
 				if err := c.writeJSON(result); err != nil {
 					return err
@@ -197,7 +182,6 @@ func (c *CLI) newDiagnoseTimingCommand() *cobra.Command {
 func (c *CLI) newWebCommand() *cobra.Command {
 	return newGroupCmd("web",
 		"Inspect Fugue web page APIs and product-layer snapshots", nil, c.newWebDiagnoseCommand())
-
 }
 
 func (c *CLI) newWebDiagnoseCommand() *cobra.Command {
@@ -221,10 +205,7 @@ func (c *CLI) newWebDiagnoseCommand() *cobra.Command {
 				return err
 			}
 			response = sanitizeRawHTTPDiagnostic(response, c.shouldRedact())
-			return c.renderJSONOr(response, func() error {
-
-				return renderRawHTTPDiagnostic(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return renderRawHTTPDiagnostic(c.stdout, response) })
 		},
 	}
 	bindRawRequestFlags(cmd, &opts, true)
@@ -275,12 +256,10 @@ func executeRawRequest(client *Client, method, target string, opts rawRequestOpt
 			contentType = "text/plain; charset=utf-8"
 		}
 	}
-
 	response, err := client.DoRequest(method, target, opts.Headers, body, contentType)
 	if err != nil {
 		return rawHTTPDiagnostic{}, err
 	}
-
 	encoding, renderedBody, truncated := encodeBodyPreview(response.Payload, opts.MaxBodyBytes)
 	return rawHTTPDiagnostic{
 		Method:       response.Method,
@@ -522,7 +501,6 @@ func renderTimingCommandResult(w io.Writer, result timingCommandResult) error {
 	}
 	return writeTabTable(w,
 		"#\tMETHOD\tSTATUS\tHOST\tPATH\tDNS\tCONNECT\tTLS\tTTFB\tTOTAL\tSERVER-TIMING", func(tw *errWriter) {
-
 			for index, request := range result.Requests {
 				host, requestPath := splitRequestURL(request.URL)
 				status := ""
@@ -546,10 +524,8 @@ func renderTimingCommandResult(w io.Writer, result timingCommandResult) error {
 					request.Timing.TTFB,
 					request.Timing.Total,
 					request.ServerTiming)
-
 			}
 		})
-
 }
 
 func splitRequestURL(raw string) (string, string) {

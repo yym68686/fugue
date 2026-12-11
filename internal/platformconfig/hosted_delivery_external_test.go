@@ -4,6 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fugue/internal/bundleauth"
+	"fugue/internal/model"
+	pc "fugue/internal/platformconfig"
+	"fugue/internal/platformconsumer"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -12,14 +19,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/model"
-	pc "fugue/internal/platformconfig"
-	"fugue/internal/platformconsumer"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/routeartifact"
-	"fugue/internal/testkit"
 )
 
 func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *testing.T) {

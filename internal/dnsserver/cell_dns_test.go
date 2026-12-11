@@ -2,9 +2,6 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/dnsfacts"
 	"fugue/internal/model"
@@ -13,6 +10,8 @@ import (
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"testing"
+	"time"
 )
 
 func TestCellDNSServingUsesExactIndependentProofsAndOfflineRecovery(t *testing.T) {

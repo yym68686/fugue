@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,9 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestAppSSHConfigPrintsOpenSSHBlock(t *testing.T) {

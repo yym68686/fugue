@@ -2,13 +2,12 @@ package networkwitness
 
 import (
 	"fmt"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func networkWitnessFixture(now time.Time) (model.EdgeNetworkSample, routeprobe.Proof) {

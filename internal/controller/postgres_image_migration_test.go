@@ -4,6 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/pgimage"
+	"fugue/internal/runtime"
+	"fugue/internal/storagerecovery"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -12,14 +19,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/pgimage"
-	"fugue/internal/runtime"
-	"fugue/internal/storagerecovery"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestPostgresImageDrainPreservesConcurrentDatabaseSettings(t *testing.T) {

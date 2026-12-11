@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -14,10 +17,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 type abortObservationBody struct {

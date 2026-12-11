@@ -1,12 +1,11 @@
 package buildadmission
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestBuildFingerprintIgnoresOutputAndCredentialMetadata(t *testing.T) {

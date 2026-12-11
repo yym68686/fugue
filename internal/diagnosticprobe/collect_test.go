@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestProcessStatRetainsIdentityWithSpacesAndParentheses(t *testing.T) {

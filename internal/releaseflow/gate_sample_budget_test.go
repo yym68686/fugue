@@ -1,10 +1,9 @@
 package releaseflow
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestComparisonDefersBelowConfiguredSampleFloor(t *testing.T) {

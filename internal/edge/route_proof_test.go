@@ -1,19 +1,18 @@
 package edge
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/originbinding"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestDirectOriginProofCannotOutliveSelectedGrants(t *testing.T) {

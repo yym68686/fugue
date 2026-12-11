@@ -3,11 +3,10 @@ package imagecachegraph
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestOrphanBlobGrantFitsCompleteTaskClaimBound(t *testing.T) {

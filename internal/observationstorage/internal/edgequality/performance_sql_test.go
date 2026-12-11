@@ -3,16 +3,14 @@ package edgequality
 import (
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPerformanceWritesBindEveryColumn(t *testing.T) {

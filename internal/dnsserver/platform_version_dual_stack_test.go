@@ -1,17 +1,16 @@
 package dnsserver
 
 import (
-	"net"
-	"slices"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"net"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestDNSApplicationVersionTransitionRequiresAliasAndBothFamilies(t *testing.T) {

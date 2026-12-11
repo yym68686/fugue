@@ -2,15 +2,14 @@ package controller
 
 import (
 	"context"
-	"io"
-	"log"
-	"testing"
-	"time"
-
 	"fugue/internal/appimages"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"testing"
+	"time"
 )
 
 func TestExecuteManagedDeployOperationBlocksWhenLiveImageScanIncomplete(t *testing.T) {

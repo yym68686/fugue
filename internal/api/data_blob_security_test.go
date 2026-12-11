@@ -2,17 +2,16 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestDataBlobTransferRejectsTraversalNonPlanAndCrossTenantAccess(t *testing.T) {

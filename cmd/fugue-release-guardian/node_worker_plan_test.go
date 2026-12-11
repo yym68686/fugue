@@ -3,13 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"strings"
+	"testing"
 )
 
 func TestOverlapRetirementUsesTheSameProbeAndClaimFence(t *testing.T) {

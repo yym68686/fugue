@@ -4,6 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/buildadmission"
+	"fugue/internal/config"
+	"fugue/internal/controller/internal/githubsync"
+	"fugue/internal/model"
+	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"path/filepath"
@@ -11,13 +17,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/buildadmission"
-	"fugue/internal/config"
-	"fugue/internal/controller/internal/githubsync"
-	"fugue/internal/model"
-	"fugue/internal/sourceimport"
-	"fugue/internal/testkit"
 )
 
 func testOOMHistoryKey(app model.App, fingerprint string) string {

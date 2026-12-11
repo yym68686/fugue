@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 type delayedProbeBody struct {

@@ -3,12 +3,10 @@ package store
 import (
 	"database/sql"
 	"errors"
-	"fugue/internal/testkit"
-	"testing"
-
 	"fugue/internal/model"
-
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
 )
 
 func TestPGDiscardNewSourceUploadRequiresExactCapability(t *testing.T) {

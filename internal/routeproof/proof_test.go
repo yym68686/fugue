@@ -1,12 +1,11 @@
 package routeproof
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDigestPreservesBehaviorAndIgnoresPublicationDiagnostics(t *testing.T) {

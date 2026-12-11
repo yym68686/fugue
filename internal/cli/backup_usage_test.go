@@ -2,15 +2,14 @@ package cli
 
 import (
 	"bytes"
+	backupusagecontract "fugue/internal/backupusage/contract"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	backupusagecontract "fugue/internal/backupusage/contract"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestGetBackupUsageDecodesWireContract(t *testing.T) {

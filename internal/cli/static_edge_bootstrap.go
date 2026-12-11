@@ -19,6 +19,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	c "fugue/internal/staticedgecontract"
+	"github.com/spf13/cobra"
 	"io"
 	"math/big"
 	"net"
@@ -29,10 +31,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	c "fugue/internal/staticedgecontract"
-
-	"github.com/spf13/cobra"
 )
 
 type staticEdgeBootstrapOptions struct {

@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/testfixture/celldns"
-	"fugue/internal/testkit"
 )
 
 func TestDNSReferenceObservationFixedStagesAndBounds(t *testing.T) {

@@ -2,13 +2,11 @@ package appmail
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
-
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"testing"
+	"time"
 )
 
 func TestAppMailDNSMatchesExactRecordsAndRejectsConflictingPolicies(t *testing.T) {

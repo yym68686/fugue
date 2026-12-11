@@ -2,15 +2,6 @@ package controller
 
 import (
 	"database/sql"
-	"io"
-	"net"
-	"net/url"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/controller/internal/edgeevidence"
 	"fugue/internal/model"
 	retirement "fugue/internal/releaseretirement/contract"
@@ -19,6 +10,14 @@ import (
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"io"
+	"net"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 type postgresResponseCounter struct {

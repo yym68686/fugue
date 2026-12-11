@@ -2,11 +2,10 @@ package edgequality
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func nodeCapacityFixture(now time.Time) NodeCapacitySample {

@@ -5,6 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/gorilla/websocket"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,11 +15,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/gorilla/websocket"
 )
 
 func TestBuildDeployManagedPostgresGeneratesPasswordWhenOmitted(t *testing.T) {

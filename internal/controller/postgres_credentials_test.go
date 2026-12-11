@@ -4,16 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 type credentialKubeFixture struct {

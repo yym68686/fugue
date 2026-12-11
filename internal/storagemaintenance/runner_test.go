@@ -3,15 +3,14 @@ package storagemaintenance
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store/contract"
-	"fugue/internal/testkit"
 )
 
 func TestRunnerLimitsClaimsAndSchedulesToOwnedJobs(t *testing.T) {

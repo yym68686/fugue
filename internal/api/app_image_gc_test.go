@@ -3,13 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-
 	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"net/http"
+	"net/http/httptest"
+	"testing"
 )
 
 func TestRequestAppImageRegistryGarbageCollectUpdatesLease(t *testing.T) {

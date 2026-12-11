@@ -5,21 +5,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/offlinerecovery/checkpointpg"
 	"fugue/internal/platformproducer/writerfence"
 	"fugue/internal/schemamigrate"
-	"fugue/internal/testpostgres"
-
 	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"github.com/jackc/pgx/v5/pgconn"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.T) {

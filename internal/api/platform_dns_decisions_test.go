@@ -3,20 +3,18 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
-
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {

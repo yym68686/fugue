@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strconv"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAppSourceCommand() *cobra.Command {
@@ -16,7 +14,6 @@ func (c *CLI) newAppSourceCommand() *cobra.Command {
 		"Inspect app source provenance and build inputs", nil, c.newAppSourceShowCommand(),
 		c.newAppSyncCommand(),
 		c.newAppSourceBindGitHubCommand())
-
 }
 
 func (c *CLI) newAppSourceShowCommand() *cobra.Command {
@@ -36,12 +33,7 @@ func (c *CLI) newAppSourceShowCommand() *cobra.Command {
 			}
 			if c.wantsJSON() {
 				app = redactAppForOutput(app)
-				return c.writeJSON(map[string]any{
-					"source":        app.Source,
-					"origin_source": model.AppOriginSource(app),
-					"build_source":  model.AppBuildSource(app),
-					"app":           app,
-				})
+				return c.writeJSON(map[string]any{"source": app.Source, "origin_source": model.AppOriginSource(app), "build_source": model.AppBuildSource(app), "app": app})
 			}
 			return writeAppSource(c.stdout, app.Name, model.AppOriginSource(app), model.AppBuildSource(app), app.Spec.ImageMirrorLimit)
 		}),
@@ -63,7 +55,6 @@ func (c *CLI) newAppSourceBindGitHubCommand() *cobra.Command {
 		Sync            bool
 		Wait            bool
 	}{Wait: true}
-
 	cmd := &cobra.Command{
 		Use:   "bind-github <app> <repo-or-url>",
 		Short: "Rebind an app's durable source ownership to GitHub",
@@ -85,13 +76,11 @@ func (c *CLI) newAppSourceBindGitHubCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-
 			currentOrigin := model.AppOriginSource(app)
 			if currentOrigin == nil {
 				currentOrigin = model.AppBuildSource(app)
 			}
 			nextOrigin := appSourceRepairDefaults(currentOrigin)
-
 			nextOrigin.Type = resolveGitHubRepairSourceType(currentOrigin, opts.Public, opts.Private, opts.RepoToken)
 			nextOrigin.RepoURL = normalizeGitHubRepoArg(args[1])
 			if trimmed := strings.TrimSpace(opts.Branch); trimmed != "" {
@@ -124,7 +113,6 @@ func (c *CLI) newAppSourceBindGitHubCommand() *cobra.Command {
 			if trimmed := strings.TrimSpace(opts.ComposeService); trimmed != "" {
 				nextOrigin.ComposeService = trimmed
 			}
-
 			response, err := client.PatchAppOriginSource(app.ID, nextOrigin)
 			if err != nil {
 				return err

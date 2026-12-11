@@ -1,10 +1,9 @@
 package edgequality
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestDeliveryLearningPreservesOnlyProvenCurrentEndpoint(t *testing.T) {

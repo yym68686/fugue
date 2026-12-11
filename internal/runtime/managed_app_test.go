@@ -1,11 +1,10 @@
 package runtime
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestBuildManagedAppStateObjectsEncodesDesiredState(t *testing.T) {

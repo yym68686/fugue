@@ -4,10 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestPlatformInputReadPostgresColdRestoreAndFreshPool(t *testing.T) {

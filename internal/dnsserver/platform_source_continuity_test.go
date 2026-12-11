@@ -4,12 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"path/filepath"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/model"
@@ -18,6 +12,11 @@ import (
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
 )
 
 func TestDNSRouteRecoveryDoesNotRequireRoomForPublicationAliases(t *testing.T) {

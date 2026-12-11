@@ -3,14 +3,12 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
+	"time"
 )
 
 func TestPGIndependentImageMigrationAdmissionPreservesConsumer(t *testing.T) {

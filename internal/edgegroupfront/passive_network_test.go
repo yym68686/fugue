@@ -2,17 +2,16 @@ package edgegroupfront
 
 import (
 	"encoding/json"
+	"fugue/internal/frontnetwork"
+	"fugue/internal/model"
+	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/frontnetwork"
-	"fugue/internal/model"
-	"fugue/internal/tcpdiag"
-	"fugue/internal/testkit"
 )
 
 type passiveTestConn struct {

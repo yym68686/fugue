@@ -4,16 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"regexp"
 	"sort"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const (
@@ -109,11 +106,7 @@ type logsQueryRecord struct {
 }
 
 func (c *CLI) newLogsQueryCommand() *cobra.Command {
-	opts := logsQueryOptions{
-		Component: "app",
-		TailLines: defaultLogsQueryTailLines,
-		Limit:     defaultLogsQueryLimit,
-	}
+	opts := logsQueryOptions{Component: "app", TailLines: defaultLogsQueryTailLines, Limit: defaultLogsQueryLimit}
 	cmd := &cobra.Command{
 		Use:   "query <app>",
 		Short: "Query structured runtime log entries with request and HTTP field filters",
@@ -175,7 +168,6 @@ func (c *CLI) runLogsQuery(client *Client, app model.App, opts logsQueryOptions)
 	if tailLines <= 0 {
 		tailLines = defaultLogsQueryTailLines
 	}
-
 	result := logsQueryResult{
 		SchemaVersion: logsQuerySchemaVersion,
 		App:           strings.TrimSpace(app.Name),
@@ -195,18 +187,11 @@ func (c *CLI) runLogsQuery(client *Client, app model.App, opts logsQueryOptions)
 		ResultStatus:  "empty",
 		Warnings:      []string{},
 	}
-
-	records, namespace, selector, container, streamWarnings, streamErr := collectLogsQueryRuntimeRecords(client, app.ID, runtimeLogsOptions{
-		Component: component,
-		Pod:       strings.TrimSpace(opts.Pod),
-		TailLines: tailLines,
-		Previous:  opts.Previous,
-	}, window)
+	records, namespace, selector, container, streamWarnings, streamErr := collectLogsQueryRuntimeRecords(client, app.ID, runtimeLogsOptions{Component: component, Pod: strings.TrimSpace(opts.Pod), TailLines: tailLines, Previous: opts.Previous}, window)
 	result.Namespace = namespace
 	result.Selector = selector
 	result.Container = container
 	result.Warnings = append(result.Warnings, streamWarnings...)
-
 	if streamErr != nil {
 		if isLogsQueryEmptyStreamError(streamErr) {
 			result.ResultStatus = "empty"
@@ -219,7 +204,6 @@ func (c *CLI) runLogsQuery(client *Client, app model.App, opts logsQueryOptions)
 		result.Warnings = append(result.Warnings, strings.TrimSpace(streamErr.Error()))
 		return result, withExitCode(errors.New(result.Summary), ExitCodeSystemFault)
 	}
-
 	filtered := filterLogsQueryRecords(records, result.Filters)
 	result.RequestCorrelations = buildLogsQueryCorrelations(filtered, result.Filters.RequestID)
 	result.MatchedEntries = len(filtered)
@@ -234,7 +218,6 @@ func (c *CLI) runLogsQuery(client *Client, app model.App, opts logsQueryOptions)
 		}
 		return result, nil
 	}
-
 	result.ResultStatus = "ok"
 	if len(filtered) > limit {
 		result.Truncated = true
@@ -318,7 +301,6 @@ func buildLogsQueryRecord(payload logStreamLogEvent, order int) logsQueryRecord 
 		record.HasTimestamp = true
 		record.Entry.Timestamp = timestamp.Format(time.RFC3339Nano)
 	}
-
 	line := strings.TrimSpace(payload.Line)
 	if timestamp, body, ok := parseLeadingRFC3339LogTimestamp(line); ok {
 		if !record.HasTimestamp {
@@ -328,7 +310,6 @@ func buildLogsQueryRecord(payload logStreamLogEvent, order int) logsQueryRecord 
 		}
 		line = strings.TrimSpace(body)
 	}
-
 	fields := map[string]string{}
 	message := ""
 	if jsonFields, jsonMessage, ok := parseLogsQueryJSONFields(line); ok {
@@ -343,7 +324,6 @@ func buildLogsQueryRecord(payload logStreamLogEvent, order int) logsQueryRecord 
 			record.Entry.Timestamp = timestamp.Format(time.RFC3339Nano)
 		}
 	}
-
 	record.Entry.RequestID = firstNonEmptyTrimmed(
 		fields["requestid"],
 		fields["request_id"],
@@ -459,14 +439,10 @@ func buildLogsQueryCorrelations(records []logsQueryRecord, requestIDFilter strin
 		requestIDs = append(requestIDs, requestID)
 	}
 	sort.Strings(requestIDs)
-
 	out := make([]logsQueryCorrelation, 0, len(requestIDs))
 	for _, requestID := range requestIDs {
 		records := grouped[requestID]
-		correlation := logsQueryCorrelation{
-			RequestID:  requestID,
-			EntryCount: len(records),
-		}
+		correlation := logsQueryCorrelation{RequestID: requestID, EntryCount: len(records)}
 		phaseOrder := make([]string, 0, len(records))
 		seenPhases := map[string]struct{}{}
 		for _, record := range records {
@@ -667,13 +643,7 @@ func mergeLogsQueryFields(target, source map[string]string) {
 }
 
 func parseLogsQueryFieldTimestamp(fields map[string]string) (time.Time, bool) {
-	for _, key := range []string{
-		"timestamp",
-		"time",
-		"ts",
-		"at",
-		"eventtime",
-	} {
+	for _, key := range []string{"timestamp", "time", "ts", "at", "eventtime"} {
 		if timestamp, ok := parseLogsQueryTimestamp(fields[key]); ok {
 			return timestamp, true
 		}
@@ -716,14 +686,7 @@ func normalizeLogsQueryStatus(raw string) string {
 }
 
 func detectLogsQueryPhase(fields map[string]string, message string) string {
-	candidates := []string{
-		fields["phase"],
-		fields["event"],
-		fields["action"],
-		fields["kind"],
-		fields["state"],
-		message,
-	}
+	candidates := []string{fields["phase"], fields["event"], fields["action"], fields["kind"], fields["state"], message}
 	for _, candidate := range candidates {
 		normalized := strings.ToLower(strings.TrimSpace(candidate))
 		if normalized == "" {
@@ -809,7 +772,6 @@ func renderLogsQueryResult(w io.Writer, result logsQueryResult) error {
 func writeLogsQueryEntryTable(w io.Writer, entries []logsQueryEntry) error {
 	return writeTabTable(w,
 		"TIME\tPOD\tCONTAINER\tSTREAM\tREQUEST_ID\tMETHOD\tPATH\tSTATUS\tPHASE\tMESSAGE", func(tw *errWriter) {
-
 			for _, entry := range entries {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					entry.Timestamp,
@@ -822,16 +784,13 @@ func writeLogsQueryEntryTable(w io.Writer, entries []logsQueryEntry) error {
 					entry.Status,
 					entry.Phase,
 					entry.Message)
-
 			}
 		})
-
 }
 
 func writeLogsQueryCorrelationTable(w io.Writer, correlations []logsQueryCorrelation) error {
 	return writeTabTable(w,
 		"REQUEST_ID\tSTART\tHEADERS\tFIRST_BODY\tFIRST_SSE\tEND\tEXCEPTION\tMISSING\tENTRIES", func(tw *errWriter) {
-
 			for _, correlation := range correlations {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n",
 					correlation.RequestID,
@@ -843,10 +802,8 @@ func writeLogsQueryCorrelationTable(w io.Writer, correlations []logsQueryCorrela
 					correlation.ExceptionAt,
 					strings.Join(correlation.MissingPhase, ","),
 					correlation.EntryCount)
-
 			}
 		})
-
 }
 
 func formatLogsQueryFilters(filters logsQueryFilters) string {

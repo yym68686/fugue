@@ -4,12 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
@@ -17,6 +11,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	ktesting "k8s.io/client-go/testing"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestCandidateSupersessionRequiresPositiveConfigurationEvidence(t *testing.T) {

@@ -3,12 +3,11 @@
 package nodefile
 
 import (
+	"fugue/internal/testkit"
+	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"fugue/internal/testkit"
-	"golang.org/x/sys/unix"
 )
 
 func TestPinCSIPublishedMountRejectsAnUnpublishedDirectory(t *testing.T) {

@@ -1,10 +1,9 @@
 package store
 
 import (
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func mustCreateTenant(t testing.TB, s *Store, name string) model.Tenant {

@@ -1,15 +1,14 @@
 package integration_test
 
 import (
-	"strconv"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/operationqueue"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"strconv"
+	"strings"
+	"testing"
 )
 
 func newQueueContractStore(t *testing.T, fixture string) *store.Store {

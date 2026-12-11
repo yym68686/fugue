@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,9 +15,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDeployCommandWritesUploadRejectionResultWithoutOperationLookup(t *testing.T) {

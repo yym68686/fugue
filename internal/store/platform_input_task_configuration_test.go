@@ -5,14 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func insertTaskConfigurationLKG(t *testing.T, s *Store, artifact string) {

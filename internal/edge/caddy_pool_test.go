@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -14,10 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func poolTestBundle(hosts []string) model.EdgeRouteBundle {

@@ -4,17 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/runtime"
-
-	"fugue/internal/testkit"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 // This rehearsal exercises real defaulting and SSA, not a mocked spec. It

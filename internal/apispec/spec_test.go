@@ -3,16 +3,14 @@ package apispec
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/getkin/kin-openapi/openapi3"
 	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/getkin/kin-openapi/openapi3"
 )
 
 func TestRequestExplainContractCoversAllResponseFields(t *testing.T) {

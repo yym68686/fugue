@@ -2,11 +2,10 @@ package controller
 
 import (
 	"context"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 // Exercise the real render -> ManagedApp -> live guard boundary. The durable

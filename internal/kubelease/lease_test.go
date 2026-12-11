@@ -3,14 +3,13 @@ package kubelease
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	coordinationv1 "k8s.io/api/coordination/v1"
 )
 
 type memoryLeaseClient struct {

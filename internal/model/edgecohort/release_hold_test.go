@@ -2,12 +2,11 @@ package edgecohort
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"testing"
 )
 
 func releaseHoldNodes() []corev1.Node {

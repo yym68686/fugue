@@ -4,11 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/clientmeasurement"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -16,6 +11,10 @@ import (
 	"fugue/internal/platformproducer/offlinerecovery/edgecode"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func capacityRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, platformproducer.OfflineEdge, platformproducer.ProjectionPolicyInput) {

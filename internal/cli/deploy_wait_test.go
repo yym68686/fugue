@@ -2,13 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {

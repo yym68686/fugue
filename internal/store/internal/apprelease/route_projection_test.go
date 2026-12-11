@@ -3,12 +3,11 @@ package apprelease
 import (
 	"database/sql"
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"strings"
+	"testing"
 )
 
 func TestRouteBusinessReleaseProjectionPostgresPreservesReadinessIdentity(t *testing.T) {

@@ -3,13 +3,12 @@ package controller
 import (
 	"context"
 	"errors"
-	"io"
-	"log"
-	"testing"
-
 	"fugue/internal/appimages"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"testing"
 )
 
 func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T) {

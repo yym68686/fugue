@@ -2,13 +2,12 @@ package routeobservation
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDecisionDedupSeparatesRouteAndIntentAndNormalizesRouteKeys(t *testing.T) {

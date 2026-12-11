@@ -2,11 +2,10 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsfacts"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestExpiredPredecessorCannotAuthorizeTraffic(t *testing.T) {

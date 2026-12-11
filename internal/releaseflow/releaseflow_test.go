@@ -3,16 +3,15 @@ package releaseflow
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/model"
+	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	storecontract "fugue/internal/store/contract"
-	"fugue/internal/testkit"
-	"fugue/internal/testpostgres"
 )
 
 func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {

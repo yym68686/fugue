@@ -1,15 +1,14 @@
 package api
 
 import (
-	"slices"
-	"strings"
-	"testing"
-
 	"fugue/internal/appmail"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"slices"
+	"strings"
+	"testing"
 )
 
 func mailDNSFixture() store.RouteBusinessSnapshot {

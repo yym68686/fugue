@@ -2,18 +2,17 @@ package qualityrollup
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/qualityrollup/contract"
+	"fugue/internal/qualityrollup/rolluptest"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"math"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/qualityrollup/contract"
-	"fugue/internal/qualityrollup/rolluptest"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 type legacyEdgeQualityWeightedValue struct {

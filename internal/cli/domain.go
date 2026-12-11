@@ -2,11 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 type domainListResult struct {
@@ -41,9 +39,7 @@ type domainRepairResult struct {
 
 func (c *CLI) newDomainCommand() *cobra.Command {
 	return newGroupCmd("domain",
-
 		"Inspect and manage app custom domains", []string{"domains"},
-
 		c.newDomainPrimaryCommand(),
 		c.newDomainListCommand(),
 		c.newDomainCheckCommand(),
@@ -52,7 +48,6 @@ func (c *CLI) newDomainCommand() *cobra.Command {
 		c.newDomainDiagnoseCommand(),
 		c.newDomainRepairCommand(),
 		c.newDomainRemoveCommand())
-
 }
 
 func (c *CLI) newDomainPrimaryCommand() *cobra.Command {
@@ -61,7 +56,6 @@ func (c *CLI) newDomainPrimaryCommand() *cobra.Command {
 		renamedCommand(c.newAppRouteShowCommand(), "verify <app>"),
 		c.newDomainPrimaryCheckCommand(),
 		c.newDomainPrimarySetCommand())
-
 }
 
 func (c *CLI) newDomainPrimaryShowCommand() *cobra.Command {
@@ -80,10 +74,7 @@ func (c *CLI) newDomainPrimaryShowCommand() *cobra.Command {
 				return err
 			}
 			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app_id": app.ID,
-					"route":  app.Route,
-				})
+				return c.writeJSON(map[string]any{"app_id": app.ID, "route": app.Route})
 			}
 			pairs := []kvPair{
 				{Key: "app", Value: app.Name},
@@ -122,11 +113,7 @@ func (c *CLI) newDomainListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(domainListResult{
-				AppID:   app.ID,
-				Domains: domains,
-			}, func() error {
-
+			return c.renderJSONOr(domainListResult{AppID: app.ID, Domains: domains}, func() error {
 				return writeDomainTable(c.stdout, domains)
 			})
 		}),
@@ -144,11 +131,7 @@ func (c *CLI) newDomainCheckCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(domainAvailabilityResult{
-				AppID:        app.ID,
-				Availability: availability,
-			}, func() error {
-
+			return c.renderJSONOr(domainAvailabilityResult{AppID: app.ID, Availability: availability}, func() error {
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: app.ID},
 					kvPair{Key: "input", Value: availability.Input},
@@ -173,20 +156,11 @@ func (c *CLI) newDomainAddCommand() *cobra.Command {
 		Short:   "Attach a custom domain to an app",
 		Args:    cobra.ExactArgs(2),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.PutAppDomain(app.ID, args[1], appDomainMutationRequest{
-				DNSMode:   dnsMode,
-				DNSZoneID: dnsZoneID,
-				Overwrite: overwrite,
-			})
+			response, err := client.PutAppDomain(app.ID, args[1], appDomainMutationRequest{DNSMode: dnsMode, DNSZoneID: dnsZoneID, Overwrite: overwrite})
 			if err != nil {
 				return err
 			}
-			return c.renderDomainMutation(domainMutationResult{
-				AppID:          app.ID,
-				Domain:         &response.Domain,
-				Availability:   &response.Availability,
-				AlreadyCurrent: response.AlreadyCurrent,
-			})
+			return c.renderDomainMutation(domainMutationResult{AppID: app.ID, Domain: &response.Domain, Availability: &response.Availability, AlreadyCurrent: response.AlreadyCurrent})
 		}),
 	}
 	cmd.Flags().StringVar(&dnsMode, "dns", "", "DNS mode: external, managed, or manual")
@@ -203,18 +177,11 @@ func (c *CLI) newDomainVerifyCommand() *cobra.Command {
 		Short: "Re-check DNS verification for a custom domain",
 		Args:  cobra.ExactArgs(2),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.VerifyAppDomain(app.ID, args[1], appDomainMutationRequest{
-				DNSMode:   dnsMode,
-				Overwrite: overwrite,
-			})
+			response, err := client.VerifyAppDomain(app.ID, args[1], appDomainMutationRequest{DNSMode: dnsMode, Overwrite: overwrite})
 			if err != nil {
 				return err
 			}
-			return c.renderDomainMutation(domainMutationResult{
-				AppID:    app.ID,
-				Domain:   &response.Domain,
-				Verified: response.Verified,
-			})
+			return c.renderDomainMutation(domainMutationResult{AppID: app.ID, Domain: &response.Domain, Verified: response.Verified})
 		}),
 	}
 	cmd.Flags().StringVar(&dnsMode, "dns", "", "DNS mode: external, managed, or manual")
@@ -233,10 +200,7 @@ func (c *CLI) newDomainDiagnoseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderDomainDiagnosis(domainDiagnosisResult{
-				AppID:     app.ID,
-				Diagnosis: response.Diagnosis,
-			})
+			return c.renderDomainDiagnosis(domainDiagnosisResult{AppID: app.ID, Diagnosis: response.Diagnosis})
 		}),
 	}
 }
@@ -249,18 +213,11 @@ func (c *CLI) newDomainRepairCommand() *cobra.Command {
 		Short: "Re-verify and repair a custom domain's DNS and shared TLS state",
 		Args:  cobra.ExactArgs(2),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			response, err := client.RepairAppDomain(app.ID, args[1], appDomainRepairRequest{
-				DNSMode:   dnsMode,
-				Overwrite: overwrite,
-			})
+			response, err := client.RepairAppDomain(app.ID, args[1], appDomainRepairRequest{DNSMode: dnsMode, Overwrite: overwrite})
 			if err != nil {
 				return err
 			}
-			return c.renderDomainRepair(domainRepairResult{
-				AppID:     app.ID,
-				Domain:    &response.Domain,
-				Diagnosis: response.Diagnosis,
-			})
+			return c.renderDomainRepair(domainRepairResult{AppID: app.ID, Domain: &response.Domain, Diagnosis: response.Diagnosis})
 		}),
 	}
 	cmd.Flags().StringVar(&dnsMode, "dns", "", "DNS mode: external, managed, or manual")
@@ -279,11 +236,7 @@ func (c *CLI) newDomainRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderDomainMutation(domainMutationResult{
-				AppID:   app.ID,
-				Domain:  &domain,
-				Removed: true,
-			})
+			return c.renderDomainMutation(domainMutationResult{AppID: app.ID, Domain: &domain, Removed: true})
 		}),
 	}
 }
@@ -292,7 +245,6 @@ func (c *CLI) renderDomainMutation(result domainMutationResult) error {
 	if c.wantsJSON() {
 		return c.writeJSON(result)
 	}
-
 	pairs := make([]kvPair, 0, 12)
 	if strings.TrimSpace(result.AppID) != "" {
 		pairs = append(pairs, kvPair{Key: "app_id", Value: result.AppID})
@@ -396,17 +348,11 @@ func (c *CLI) renderDomainRepair(result domainRepairResult) error {
 	if c.wantsJSON() {
 		return c.writeJSON(result)
 	}
-	if err := c.renderDomainMutation(domainMutationResult{
-		AppID:  result.AppID,
-		Domain: result.Domain,
-	}); err != nil {
+	if err := c.renderDomainMutation(domainMutationResult{AppID: result.AppID, Domain: result.Domain}); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(c.stdout); err != nil {
 		return err
 	}
-	return c.renderDomainDiagnosis(domainDiagnosisResult{
-		AppID:     result.AppID,
-		Diagnosis: result.Diagnosis,
-	})
+	return c.renderDomainDiagnosis(domainDiagnosisResult{AppID: result.AppID, Diagnosis: result.Diagnosis})
 }

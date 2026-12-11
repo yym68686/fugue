@@ -2,12 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminRobustnessCommand() *cobra.Command {
@@ -17,7 +15,6 @@ func (c *CLI) newAdminRobustnessCommand() *cobra.Command {
 		c.newAdminRobustnessIncidentsCommand(),
 		c.newAdminRobustnessRepairPlanCommand(),
 		c.newAdminRobustnessRepairCommand())
-
 }
 
 func (c *CLI) newAdminRobustnessStatusCommand() *cobra.Command {
@@ -30,10 +27,7 @@ func (c *CLI) newAdminRobustnessStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"status": status}, func() error {
-
-				return writeRobustnessStatus(c.stdout, status)
-			})
+			return c.renderJSONOr(map[string]any{"status": status}, func() error { return writeRobustnessStatus(c.stdout, status) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional hostname, app, node, or subsystem to include in the check")
@@ -77,10 +71,7 @@ func (c *CLI) runAdminRobustnessCheck(subject string) error {
 	if err != nil {
 		return err
 	}
-	return c.renderJSONOr(map[string]any{"status": status}, func() error {
-
-		return writeRobustnessStatus(c.stdout, status)
-	})
+	return c.renderJSONOr(map[string]any{"status": status}, func() error { return writeRobustnessStatus(c.stdout, status) })
 }
 
 func (c *CLI) newAdminRobustnessIncidentsCommand() *cobra.Command {
@@ -99,10 +90,7 @@ func (c *CLI) newAdminRobustnessIncidentsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"incidents": incidents}, func() error {
-
-				return writeRobustnessIncidentTable(c.stdout, incidents)
-			})
+			return c.renderJSONOr(map[string]any{"incidents": incidents}, func() error { return writeRobustnessIncidentTable(c.stdout, incidents) })
 		}),
 	}
 	show := &cobra.Command{
@@ -114,10 +102,7 @@ func (c *CLI) newAdminRobustnessIncidentsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"incident": incident}, func() error {
-
-				return writeRobustnessIncident(c.stdout, incident)
-			})
+			return c.renderJSONOr(map[string]any{"incident": incident}, func() error { return writeRobustnessIncident(c.stdout, incident) })
 		}),
 	}
 	list.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
@@ -137,10 +122,7 @@ func (c *CLI) newAdminRobustnessRepairPlanCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"plan": plan}, func() error {
-
-				return writeRobustnessRepairPlan(c.stdout, plan)
-			})
+			return c.renderJSONOr(map[string]any{"plan": plan}, func() error { return writeRobustnessRepairPlan(c.stdout, plan) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
@@ -161,10 +143,7 @@ func (c *CLI) newAdminRobustnessRepairCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"plan": plan}, func() error {
-
-				return writeRobustnessRepairPlan(c.stdout, plan)
-			})
+			return c.renderJSONOr(map[string]any{"plan": plan}, func() error { return writeRobustnessRepairPlan(c.stdout, plan) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
@@ -208,7 +187,6 @@ func writeRobustnessStatus(w io.Writer, status model.RobustnessStatus) error {
 func writeRobustnessCheckTable(w io.Writer, checks []model.RobustnessCheck) error {
 	return writeTabTable(w,
 		"SEVERITY\tPASS\tSUBJECT\tCHECK\tOBSERVED\tMESSAGE", func(tw *errWriter) {
-
 			for _, check := range checks {
 				tw.Printf("%s\t%t\t%s\t%s\t%s\t%s\n",
 					check.Severity,
@@ -217,16 +195,13 @@ func writeRobustnessCheckTable(w io.Writer, checks []model.RobustnessCheck) erro
 					check.Name,
 					firstNonEmpty(check.Observed, "-"),
 					firstNonEmpty(check.Message, "-"))
-
 			}
 		})
-
 }
 
 func writeRobustnessIncidentTable(w io.Writer, incidents []model.RobustnessIncident) error {
 	return writeTabTable(w,
 		"ID\tSEVERITY\tSTATUS\tSUBJECT\tCHECK\tMESSAGE", func(tw *errWriter) {
-
 			for _, incident := range incidents {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n",
 					incident.ID,
@@ -235,10 +210,8 @@ func writeRobustnessIncidentTable(w io.Writer, incidents []model.RobustnessIncid
 					firstNonEmpty(incident.Subject, "-"),
 					incident.CheckName,
 					firstNonEmpty(incident.Message, incident.Observed, "-"))
-
 			}
 		})
-
 }
 
 func writeRobustnessIncident(w io.Writer, incident model.RobustnessIncident) error {
@@ -270,7 +243,6 @@ func robustnessInterestingPlatformConsumers(consumers []model.PlatformConsumerIn
 func writeRobustnessPlatformConsumers(w io.Writer, consumers []model.PlatformConsumerInstance) error {
 	return writeTabTable(w,
 		"CONSUMER\tCOMPONENT\tNODE\tKIND\tSCOPE\tDESIRED\tACTUAL\tLKG\tSERVING_LKG\tLKG_EXPIRED\tUPDATED", func(tw *errWriter) {
-
 			for _, consumer := range consumers {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%t\t%t\t%s\n",
 					consumer.ConsumerID,
@@ -284,10 +256,8 @@ func writeRobustnessPlatformConsumers(w io.Writer, consumers []model.PlatformCon
 					consumer.ServingLKG,
 					consumer.LKGExpired,
 					formatTime(consumer.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writeRobustnessRepairPlan(w io.Writer, plan model.RobustnessRepairPlan) error {
@@ -309,7 +279,6 @@ func writeRobustnessRepairPlan(w io.Writer, plan model.RobustnessRepairPlan) err
 	}
 	return writeTabTable(w,
 		"KIND\tSUBJECT\tAUTOMATIC\tRISK\tDESCRIPTION\tCOMMAND", func(tw *errWriter) {
-
 			for _, action := range plan.Actions {
 				tw.Printf("%s\t%s\t%t\t%s\t%s\t%s\n",
 					action.Kind,
@@ -318,8 +287,6 @@ func writeRobustnessRepairPlan(w io.Writer, plan model.RobustnessRepairPlan) err
 					firstNonEmpty(action.Risk, "-"),
 					strings.TrimSpace(action.Description),
 					firstNonEmpty(action.Command, "-"))
-
 			}
 		})
-
 }

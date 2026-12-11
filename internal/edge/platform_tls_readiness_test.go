@@ -7,6 +7,11 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -14,12 +19,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/routeartifact"
-	"fugue/internal/testkit"
 )
 
 type tlsProbeBufferedConn struct {

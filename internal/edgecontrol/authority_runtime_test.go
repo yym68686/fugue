@@ -3,13 +3,12 @@ package edgecontrol
 import (
 	"bytes"
 	"context"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
+	"strings"
+	"testing"
+	"time"
 )
 
 type changingTrafficSource struct {

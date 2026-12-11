@@ -3,13 +3,12 @@ package store
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
-	"testing"
-
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestHotRouteProjectedValuesOwnTheirBytes(t *testing.T) {

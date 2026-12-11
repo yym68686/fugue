@@ -2,11 +2,10 @@ package store
 
 import (
 	"errors"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testfixture/celldns"
+	"strings"
+	"testing"
 )
 
 func TestDNSRouteSourcesValidateImmutablePolicyAndExactActivationLedger(t *testing.T) {

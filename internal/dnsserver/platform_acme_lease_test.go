@@ -4,14 +4,13 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPlatformACMELeaseRejectsInvalidOrReplayedSignatures(t *testing.T) {

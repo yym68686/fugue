@@ -1,11 +1,10 @@
 package platformcontrol
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestActionSafetyEvaluatorShadowNeverMutatesProduction(t *testing.T) {

@@ -2,12 +2,11 @@ package api
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestEdgeDNSBundleInvariantRejectsMissingProtectedRecord(t *testing.T) {

@@ -4,19 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
+	"k8s.io/apimachinery/pkg/labels"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-
-	"fugue/internal/testkit"
-	"k8s.io/apimachinery/pkg/labels"
 )
 
 func appResizeTestPod(t *testing.T) kubeResizePod {

@@ -2,10 +2,9 @@ package backupusage
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestBackupUsageTenantObjectOwnershipIsCanonical(t *testing.T) {

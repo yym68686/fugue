@@ -2,12 +2,11 @@ package store
 
 import (
 	"database/sql"
+	"fugue/internal/inputarchive"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/inputarchive"
-	"fugue/internal/testkit"
 )
 
 func TestHotObligationsPostgresOriginalExpiryAndStateRootsShareSnapshot(t *testing.T) {

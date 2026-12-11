@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strconv"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type envMutationOptions struct {
@@ -29,15 +27,12 @@ type envCommandResult struct {
 
 func (c *CLI) newEnvCommand() *cobra.Command {
 	return newGroupCmd("env",
-
 		"Inspect and update app environment variables", []string{"vars", "variables"},
-
 		c.newEnvListCommand(),
 		c.newEnvExportCommand(),
 		c.newEnvSetCommand(),
 		c.newEnvRemoveCommand(),
 		c.newEnvGeneratedCommand())
-
 }
 
 func (c *CLI) newEnvListCommand() *cobra.Command {
@@ -51,12 +46,7 @@ func (c *CLI) newEnvListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderEnvCommandResult(envCommandResult{
-				AppName: app.Name,
-				AppID:   app.ID,
-				Env:     response.Env,
-				Entries: response.Entries,
-			})
+			return c.renderEnvCommandResult(envCommandResult{AppName: app.Name, AppID: app.ID, Env: response.Env, Entries: response.Entries})
 		}),
 	}
 }
@@ -72,16 +62,8 @@ func (c *CLI) newEnvExportCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			result := envCommandResult{
-				AppName: app.Name,
-				AppID:   app.ID,
-				Env:     response.Env,
-				Entries: response.Entries,
-			}
-			return c.renderJSONOr(result, func() error {
-
-				return writeEnvExport(c.stdout, normalizeEnvEntries(response.Env, response.Entries))
-			})
+			result := envCommandResult{AppName: app.Name, AppID: app.ID, Env: response.Env, Entries: response.Entries}
+			return c.renderJSONOr(result, func() error { return writeEnvExport(c.stdout, normalizeEnvEntries(response.Env, response.Entries)) })
 		}),
 	}
 }
@@ -102,7 +84,6 @@ Inline values override keys loaded from --file when both are provided.
 			if err != nil {
 				return err
 			}
-
 			fromFile := map[string]string{}
 			if strings.TrimSpace(opts.File) != "" {
 				fromFile, err = readEnvFile(strings.TrimSpace(opts.File))
@@ -118,7 +99,6 @@ Inline values override keys loaded from --file when both are provided.
 			if len(setVars) == 0 {
 				return fmt.Errorf("at least one KEY=VALUE pair or --file is required")
 			}
-
 			response, err := client.PatchAppEnv(app.ID, setVars, nil)
 			if err != nil {
 				return err
@@ -164,7 +144,6 @@ func (c *CLI) newEnvRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-
 			response, err := client.PatchAppEnv(app.ID, nil, keys)
 			if err != nil {
 				return err
@@ -239,12 +218,7 @@ func (c *CLI) newEnvGeneratedSetCommand() *cobra.Command {
 		Encoding string
 		Length   int
 		Wait     bool
-	}{
-		Generate: model.AppGeneratedEnvGenerateRandom,
-		Encoding: model.AppGeneratedEnvEncodingBase64URL,
-		Length:   model.DefaultAppGeneratedEnvBytes,
-		Wait:     true,
-	}
+	}{Generate: model.AppGeneratedEnvGenerateRandom, Encoding: model.AppGeneratedEnvEncodingBase64URL, Length: model.DefaultAppGeneratedEnvBytes, Wait: true}
 	cmd := &cobra.Command{
 		Use:   "set <app> <KEY...>",
 		Short: "Set generated env var specs for an app",
@@ -257,11 +231,7 @@ func (c *CLI) newEnvGeneratedSetCommand() *cobra.Command {
 			if flagChanged(cmd, "length") && opts.Length <= 0 {
 				return fmt.Errorf("--length must be greater than zero")
 			}
-			spec := model.NormalizeAppGeneratedEnvSpec(model.AppGeneratedEnvSpec{
-				Generate: opts.Generate,
-				Encoding: opts.Encoding,
-				Length:   opts.Length,
-			})
+			spec := model.NormalizeAppGeneratedEnvSpec(model.AppGeneratedEnvSpec{Generate: opts.Generate, Encoding: opts.Encoding, Length: opts.Length})
 			if spec.Generate == "" {
 				return fmt.Errorf("--generate must be random")
 			}
@@ -464,12 +434,7 @@ func (c *CLI) renderEnvCommandResult(result envCommandResult) error {
 func (c *CLI) renderGeneratedEnvState(app model.App, operation *model.Operation, alreadyCurrent bool) error {
 	generated := model.NormalizeAppGeneratedEnvSpecs(app.Spec.GeneratedEnv)
 	if c.wantsJSON() {
-		return c.writeJSON(map[string]any{
-			"app":             redactAppForOutput(app),
-			"generated_env":   generated,
-			"operation":       redactOperationPtrForOutput(operation),
-			"already_current": alreadyCurrent,
-		})
+		return c.writeJSON(map[string]any{"app": redactAppForOutput(app), "generated_env": generated, "operation": redactOperationPtrForOutput(operation), "already_current": alreadyCurrent})
 	}
 	pairs := []kvPair{
 		{Key: "app", Value: formatDisplayName(app.Name, app.ID, c.showIDs())},
@@ -501,14 +466,11 @@ func writeGeneratedEnvTable(w io.Writer, generated map[string]model.AppGenerated
 	sort.Strings(keys)
 	return writeTabTable(w,
 		"KEY\tGENERATE\tENCODING\tLENGTH", func(tw *errWriter) {
-
 			for _, key := range keys {
 				spec := model.NormalizeAppGeneratedEnvSpec(generated[key])
 				tw.Printf("%s\t%s\t%s\t%d\n", key, spec.Generate, spec.Encoding, spec.Length)
-
 			}
 		})
-
 }
 
 func normalizeEnvEntries(values map[string]string, entries []model.AppEnvEntry) []model.AppEnvEntry {
@@ -538,7 +500,6 @@ func normalizeEnvEntries(values map[string]string, entries []model.AppEnvEntry) 
 func writeEnvEntryTable(w io.Writer, entries []model.AppEnvEntry) error {
 	return writeTabTable(w,
 		"KEY\tVALUE\tSOURCE\tREF\tOVERRIDES", func(tw *errWriter) {
-
 			for _, entry := range entries {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
 					entry.Key,
@@ -546,10 +507,8 @@ func writeEnvEntryTable(w io.Writer, entries []model.AppEnvEntry) error {
 					strings.TrimSpace(entry.Source),
 					strings.TrimSpace(entry.SourceRef),
 					strings.Join(entry.Overrides, ", "))
-
 			}
 		})
-
 }
 
 func writeEnvExport(w io.Writer, entries []model.AppEnvEntry) error {

@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestSignedInputDeferralHTTPValidationAndPublication(t *testing.T) {

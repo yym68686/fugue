@@ -3,17 +3,16 @@ package platformconfig_test
 import (
 	"bytes"
 	"encoding/json"
-	"reflect"
-	"slices"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeartifact"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestExternalWithheldRouteTLSUsesExactWorkerAssignment(t *testing.T) {

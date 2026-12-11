@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"gopkg.in/yaml.v3"
 	"io"
 	"os"
 	"path"
@@ -16,10 +18,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"fugue/internal/model"
-
-	"gopkg.in/yaml.v3"
 )
 
 func (c *CLI) ensureRemoteDataWorkspace(client *Client, cfg dataConfig) (model.DataWorkspace, error) {
@@ -55,12 +53,7 @@ func ensureDataConfig(root, workspaceName, projectName string, detect bool) (dat
 	if workspaceName == "" {
 		workspaceName = filepath.Base(cwd)
 	}
-	cfg := dataConfig{
-		Version:   1,
-		Workspace: workspaceName,
-		Project:   projectName,
-		Ignore:    append([]string(nil), defaultDataIgnore...),
-	}
+	cfg := dataConfig{Version: 1, Workspace: workspaceName, Project: projectName, Ignore: append([]string(nil), defaultDataIgnore...)}
 	if detect {
 		for _, name := range []string{"data", "datasets", "checkpoints", "ckpt", "outputs", "runs", "wandb", "logs", "cache", "features"} {
 			if info, err := os.Lstat(filepath.Join(root, name)); err == nil && (info.IsDir() || info.Mode().IsRegular()) {
@@ -634,13 +627,7 @@ func sha256LocalFileWithCache(root, filePath string, info os.FileInfo, cache dat
 		return "", dataHashCacheEntry{}, err
 	}
 	identity := dataFileIdentity(info)
-	baseEntry := dataHashCacheEntry{
-		Path:          cachePath,
-		Size:          info.Size(),
-		MTimeUnixNano: info.ModTime().UnixNano(),
-		Device:        identity.Device,
-		Inode:         identity.Inode,
-	}
+	baseEntry := dataHashCacheEntry{Path: cachePath, Size: info.Size(), MTimeUnixNano: info.ModTime().UnixNano(), Device: identity.Device, Inode: identity.Inode}
 	if cached, ok := cache.byPath[cachePath]; ok && dataHashCacheEntryMatchesFile(cached, baseEntry, true) {
 		if progress != nil {
 			progress(info.Size())
@@ -1330,12 +1317,7 @@ func buildDataEvictPlan(root string, assets []model.DataAsset, localManifest, la
 		}
 		remoteStats := remoteByAsset[asset.Name]
 		localStats := localByAsset[asset.Name]
-		item := dataEvictPlanAsset{
-			Name:  asset.Name,
-			Path:  asset.Path,
-			Files: remoteStats.Files,
-			Bytes: remoteStats.Bytes,
-		}
+		item := dataEvictPlanAsset{Name: asset.Name, Path: asset.Path, Files: remoteStats.Files, Bytes: remoteStats.Bytes}
 		if item.Files == 0 && item.Bytes == 0 {
 			item.Files = localStats.Files
 			item.Bytes = localStats.Bytes

@@ -6,12 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"net/http"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/livediagnostics"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -21,6 +15,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func stoppedRuntimeTestReport(pod releaseDrainPod, namespace string, now time.Time) livediagnostics.ProbeReport {

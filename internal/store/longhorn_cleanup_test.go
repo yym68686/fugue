@@ -3,10 +3,9 @@ package store
 import (
 	"encoding/json"
 	"fugue/internal/model"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
 )
 
 func TestLonghornCleanupBlocksSharedLiveReferences(t *testing.T) {

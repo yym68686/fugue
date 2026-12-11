@@ -3,13 +3,12 @@ package api
 import (
 	"context"
 	"errors"
-	"net/http"
-	"sync/atomic"
-	"testing"
-
 	"fugue/internal/appmail"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"net/http"
+	"sync/atomic"
+	"testing"
 )
 
 func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testing.T) {

@@ -3,11 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/clientmeasurement"
 	"fugue/internal/dnsserver"
@@ -15,6 +10,10 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
 )
 
 func clientReportFixture(t *testing.T, server *Server) model.EdgeClientProbeReport {

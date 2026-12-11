@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"os"
+	"strings"
+	"testing"
+	"time"
 )
 
 type safeRolloutTrafficStoreFixture struct {

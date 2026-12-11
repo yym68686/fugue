@@ -4,14 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestCollectArtifactStoreObservationsPassesAllPersistedAssetKinds(t *testing.T) {

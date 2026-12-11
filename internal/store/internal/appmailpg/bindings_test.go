@@ -2,13 +2,12 @@ package appmailpg
 
 import (
 	"errors"
-	"sync"
-	"sync/atomic"
-	"testing"
-
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"sync"
+	"sync/atomic"
+	"testing"
 )
 
 func TestAppMailStoreCASOwnershipAndPlatformInterlock(t *testing.T) {

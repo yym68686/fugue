@@ -1,11 +1,10 @@
 package viewmodel
 
 import (
+	"fugue/internal/model"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type Tone string
@@ -210,12 +209,7 @@ func NewOperationTimeline(operations []model.Operation) OperationTimelineView {
 			EndedAt:   op.CompletedAt,
 		})
 	}
-	return OperationTimelineView{
-		State:       ReadyState(),
-		Steps:       steps,
-		ActiveCount: activeCount,
-		LatestID:    steps[len(steps)-1].ID,
-	}
+	return OperationTimelineView{State: ReadyState(), Steps: steps, ActiveCount: activeCount, LatestID: steps[len(steps)-1].ID}
 }
 
 func NewAppHealth(app model.App, activeOperations []model.Operation) AppHealthView {

@@ -3,13 +3,12 @@ package edgeevidence
 import (
 	"context"
 	"fmt"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func rolloutPublication(digit string, sequence, epoch int) string {

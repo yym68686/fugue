@@ -2,14 +2,13 @@ package api
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/http"
 	"strconv"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testing.T) {

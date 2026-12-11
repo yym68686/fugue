@@ -3,11 +3,10 @@ package rolloutcapacity
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestManagedRolloutCapacityDomainKeyIgnoresMapAndTolerationOrder(t *testing.T) {

@@ -2,10 +2,9 @@ package controller
 
 import (
 	"context"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestReconcileNodeUpdaterVersionsSchedulesUpgradeOnce(t *testing.T) {

@@ -4,16 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func startupBudgetFixture(t *testing.T) (*Service, model.App, model.Operation, kubeDeployment, kubePod) {

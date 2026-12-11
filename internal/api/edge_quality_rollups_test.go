@@ -1,13 +1,12 @@
 package api
 
 import (
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/qualityrollup"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 const edgeQualityPlatformRollupHostname = qualityrollup.PlatformHostname

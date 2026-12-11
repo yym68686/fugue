@@ -5,13 +5,12 @@ package nodefile
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
+	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"golang.org/x/sys/unix"
 )
 
 type mutationMountFunc func(context.Context, Target, string) (*os.File, *os.File, error)

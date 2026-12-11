@@ -3,13 +3,12 @@ package apprelease
 import (
 	"database/sql"
 	"encoding/json"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 // Exercise the very SQL expression used by the repeatable-read route snapshot,

@@ -10,7 +10,6 @@ import "fugue/internal/model"
 func sanitizeAppBackupStatusForOutput(status appBackupStatusResponse) appBackupStatusResponse {
 	out := status
 	out.App = sanitizeBackupStatusApp(status.App)
-
 	if len(status.Policies) > 0 {
 		out.Policies = append([]model.BackupPolicy(nil), status.Policies...)
 		for index := range out.Policies {

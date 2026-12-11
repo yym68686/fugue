@@ -2,11 +2,10 @@ package controller
 
 import (
 	"context"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestUnstartedStoragePlacementRecoveryRequiresExactUnusedWorkload(t *testing.T) {

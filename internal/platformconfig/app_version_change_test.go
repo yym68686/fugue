@@ -2,10 +2,9 @@ package platformconfig
 
 import (
 	"errors"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestValidateAppVersionRouteEdit(t *testing.T) {

@@ -1,10 +1,9 @@
 package cli
 
 import (
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestAppPostgresRuntimeIDFallsBackToBackingServiceProjection(t *testing.T) {

@@ -2,14 +2,13 @@ package dnsserver
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func TestRedundantAvailabilityReturnsCachedRetryAddresses(t *testing.T) {

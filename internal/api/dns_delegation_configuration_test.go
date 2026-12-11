@@ -4,17 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func seedVerifiedDNSDelegationFixture(t *testing.T, s *Server, zone string, compiledExtras ...platformconfig.RouteIntent) {

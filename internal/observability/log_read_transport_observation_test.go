@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
@@ -13,10 +16,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 )
 
 func TestLogHTTPResponseUsesFinalClientGoExchange(t *testing.T) {

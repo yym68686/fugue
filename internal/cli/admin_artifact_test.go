@@ -3,16 +3,15 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformsafety"
-	"fugue/internal/testkit"
 )
 
 func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.T) {

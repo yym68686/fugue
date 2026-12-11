@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"errors"
-	"net/url"
-	"os"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"net/url"
+	"os"
+	"testing"
 )
 
 func TestPostgresCredentialAssignmentPersistsAndRejectsStaleIntent(t *testing.T) {

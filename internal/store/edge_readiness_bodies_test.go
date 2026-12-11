@@ -3,14 +3,13 @@ package store
 import (
 	"context"
 	"database/sql"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/edgeactivationpg"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 type edgeReadinessCountingReader struct {

@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"github.com/spf13/cobra"
 	"os"
 	"strings"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAuthCommand() *cobra.Command {
@@ -49,11 +48,7 @@ fugue auth login --base-url https://api.example.com --token <copied-access-key>
 				return err
 			}
 			source := authTokenSource(cred.Source)
-			result := map[string]any{
-				"base_url": cred.BaseURL,
-				"source":   source,
-				"location": authTokenLocation(source),
-			}
+			result := map[string]any{"base_url": cred.BaseURL, "source": source, "location": authTokenLocation(source)}
 			if c.wantsJSON() {
 				return c.writeJSON(result)
 			}

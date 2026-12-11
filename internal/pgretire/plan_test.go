@@ -3,12 +3,11 @@ package pgretire_test
 import (
 	"context"
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
 	"fugue/internal/pgretire/retiretest"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestWitnessHashSurvivesJSONBObjectOrdering(t *testing.T) {

@@ -3,12 +3,11 @@ package managedssh
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
+	"golang.org/x/crypto/ssh"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"golang.org/x/crypto/ssh"
 )
 
 func TestConnectionAndChannelAdmissionLimitsReleaseCapacity(test *testing.T) {

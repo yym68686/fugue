@@ -2,15 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type appSSHEnableOptions struct {
@@ -28,13 +26,10 @@ type appSSHConnectOptions struct {
 
 func (c *CLI) newSSHKeyCommand() *cobra.Command {
 	return newGroupCmd("ssh-key",
-
 		"Manage native SSH public keys", []string{"ssh-keys"},
-
 		c.newSSHKeyListCommand(),
 		c.newSSHKeyAddCommand(),
 		c.newSSHKeyRemoveCommand())
-
 }
 
 func (c *CLI) newSSHKeyListCommand() *cobra.Command {
@@ -47,10 +42,7 @@ func (c *CLI) newSSHKeyListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"ssh_keys": keys}, func() error {
-
-				return writeSSHKeyTable(c.stdout, keys, c.showIDs())
-			})
+			return c.renderJSONOr(map[string]any{"ssh_keys": keys}, func() error { return writeSSHKeyTable(c.stdout, keys, c.showIDs()) })
 		}),
 	}
 }
@@ -73,16 +65,11 @@ func (c *CLI) newSSHKeyAddCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			key, err := client.CreateSSHKey(createSSHKeyRequest{
-				TenantID:  tenantID,
-				Label:     label,
-				PublicKey: publicKey,
-			})
+			key, err := client.CreateSSHKey(createSSHKeyRequest{TenantID: tenantID, Label: label, PublicKey: publicKey})
 			if err != nil {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"ssh_key": key}, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "ssh_key", Value: formatDisplayName(key.Label, key.ID, c.showIDs())},
 					kvPair{Key: "fingerprint", Value: key.Fingerprint},
@@ -110,7 +97,6 @@ func (c *CLI) newSSHKeyRemoveCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"deleted": true, "ssh_key": deleted}, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "deleted", Value: "true"},
 					kvPair{Key: "ssh_key", Value: formatDisplayName(deleted.Label, deleted.ID, c.showIDs())},
@@ -147,10 +133,7 @@ func (c *CLI) newAppSSHCommand() *cobra.Command {
 }
 
 func (c *CLI) newAppSSHEnableCommand() *cobra.Command {
-	opts := appSSHEnableOptions{
-		TargetPort: model.DefaultAppSSHPort,
-		User:       model.DefaultAppSSHUser,
-	}
+	opts := appSSHEnableOptions{TargetPort: model.DefaultAppSSHPort, User: model.DefaultAppSSHUser}
 	cmd := &cobra.Command{
 		Use:   "enable <app>",
 		Short: "Enable native SSH for an app",
@@ -287,12 +270,7 @@ func (c *CLI) newAppSSHConfigCommand() *cobra.Command {
 			}
 			if c.wantsJSON() {
 				app := c.appForOutput(resp.App)
-				return c.writeJSON(map[string]any{
-					"app":         app,
-					"ssh":         resp.SSH,
-					"config":      appSSHOpenSSHConfig(resp.App, resp.SSH, identityFile),
-					"ssh_command": appSSHCommand(resp.SSH, identityFile),
-				})
+				return c.writeJSON(map[string]any{"app": app, "ssh": resp.SSH, "config": appSSHOpenSSHConfig(resp.App, resp.SSH, identityFile), "ssh_command": appSSHCommand(resp.SSH, identityFile)})
 			}
 			if err := ensureAppSSHConnectable(resp.SSH); err != nil {
 				return err
@@ -316,11 +294,7 @@ func (c *CLI) runAppSSHConnect(appRef string, opts appSSHConnectOptions) error {
 	}
 	if c.wantsJSON() {
 		app := c.appForOutput(resp.App)
-		return c.writeJSON(map[string]any{
-			"app":         app,
-			"ssh":         resp.SSH,
-			"ssh_command": appSSHCommand(resp.SSH, opts.IdentityFile),
-		})
+		return c.writeJSON(map[string]any{"app": app, "ssh": resp.SSH, "ssh_command": appSSHCommand(resp.SSH, opts.IdentityFile)})
 	}
 	if err := ensureAppSSHConnectable(resp.SSH); err != nil {
 		return err
@@ -354,10 +328,7 @@ func (c *CLI) resolveAppSSHClientAndApp(appRef string) (*Client, model.App, erro
 }
 
 func (c *CLI) writeAppSSHResponse(resp appSSHResponse) error {
-	return c.renderJSONOr(c.appSSHResponseForOutput(resp), func() error {
-
-		return writeAppSSHStatus(c.stdout, resp.App, resp.SSH, c.showIDs())
-	})
+	return c.renderJSONOr(c.appSSHResponseForOutput(resp), func() error { return writeAppSSHStatus(c.stdout, resp.App, resp.SSH, c.showIDs()) })
 }
 
 func (c *CLI) appSSHResponseForOutput(resp appSSHResponse) appSSHResponse {
@@ -460,17 +431,14 @@ func writeSSHKeyTable(w interface{ Write([]byte) (int, error) }, keys []model.SS
 	})
 	return writeTabTable(w,
 		"KEY\tFINGERPRINT\tSTATUS\tCREATED", func(tw *errWriter) {
-
 			for _, key := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\n",
 					formatDisplayName(key.Label, key.ID, showIDs),
 					key.Fingerprint,
 					key.Status,
 					formatTime(key.CreatedAt))
-
 			}
 		})
-
 }
 
 func writeAppSSHStatus(w interface{ Write([]byte) (int, error) }, app model.App, status model.AppSSHStatus, showIDs bool) error {
@@ -511,13 +479,10 @@ func writeAppSSHStatus(w interface{ Write([]byte) (int, error) }, app model.App,
 func writeAppSSHDiagnosisChecks(w interface{ Write([]byte) (int, error) }, checks []appSSHDiagnosisCheck) error {
 	return writeTabTable(w,
 		"CHECK\tPASS\tMESSAGE", func(tw *errWriter) {
-
 			for _, check := range checks {
 				tw.Printf("%s\t%t\t%s\n", check.Name, check.Pass, check.Message)
-
 			}
 		})
-
 }
 
 func (c *CLI) resolveNamedSSHKey(client *Client, ref string) (model.SSHKey, error) {

@@ -5,16 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
 func TestServingObservationBoundedPrivateAndIndependent(t *testing.T) {

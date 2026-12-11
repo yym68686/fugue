@@ -3,15 +3,14 @@ package platformconfig_test
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
-	"slices"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
 )
 
 // Preserve the independent typed views as an oracle for the shared canonical

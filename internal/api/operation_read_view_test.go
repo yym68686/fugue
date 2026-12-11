@@ -1,12 +1,11 @@
 package api
 
 import (
-	"net/http"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
 )
 
 func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.T) {

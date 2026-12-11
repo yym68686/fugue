@@ -1,14 +1,13 @@
 package api
 
 import (
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string, model.App, model.Operation) {

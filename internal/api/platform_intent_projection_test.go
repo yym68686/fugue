@@ -1,15 +1,14 @@
 package api
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func TestPlatformIntentProjectionRequiresPlatformAdmin(t *testing.T) {

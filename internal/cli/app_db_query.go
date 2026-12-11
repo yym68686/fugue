@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"strings"
-
 	"time"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAppDatabaseQueryCommand() *cobra.Command {
@@ -17,10 +15,7 @@ func (c *CLI) newAppDatabaseQueryCommand() *cobra.Command {
 		File    string
 		MaxRows int
 		Timeout time.Duration
-	}{
-		MaxRows: 100,
-		Timeout: 10 * time.Second,
-	}
+	}{MaxRows: 100, Timeout: 10 * time.Second}
 	cmd := &cobra.Command{
 		Use:   "query <app>",
 		Short: "Run a read-only SQL query against the app effective Postgres connection",
@@ -42,10 +37,7 @@ func (c *CLI) newAppDatabaseQueryCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderAppDatabaseQueryResult(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return renderAppDatabaseQueryResult(c.stdout, response) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.SQL, "sql", "", "Inline SQL statement to run")
@@ -114,17 +106,14 @@ func renderAppDatabaseQueryResult(w io.Writer, result appDatabaseQueryResponse) 
 			header = append(header, column.Name)
 		}
 		tw.Println(strings.Join(header, "\t"))
-
 		for _, row := range result.Rows {
 			values := make([]string, 0, len(result.Columns))
 			for _, column := range result.Columns {
 				values = append(values, formatInlineTableValue(formatDatabaseCell(row[column.Name])))
 			}
 			tw.Println(strings.Join(values, "\t"))
-
 		}
 	})
-
 }
 
 func formatDatabaseCell(value any) string {

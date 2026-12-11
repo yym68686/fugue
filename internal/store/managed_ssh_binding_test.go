@@ -2,12 +2,11 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestManagedSSHBindingIndependentOfApplicationSSH(test *testing.T) {

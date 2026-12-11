@@ -1,15 +1,14 @@
 package backendproof
 
 import (
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/frontnetwork"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestFrontEvidenceBindsTheVerifiedPodAndFiltersAddressFamilies(t *testing.T) {

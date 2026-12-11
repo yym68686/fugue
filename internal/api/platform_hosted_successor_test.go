@@ -2,10 +2,9 @@ package api
 
 import (
 	"encoding/json"
-	"testing"
-
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestHostedBaselineRefreshPreservesPendingPathOwners(t *testing.T) {

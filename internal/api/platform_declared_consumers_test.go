@@ -3,15 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestDeclaredCellPreparationIgnoresLegacyInventoryAndRequiresEveryMember(t *testing.T) {

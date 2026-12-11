@@ -3,12 +3,11 @@ package apikeypg
 import (
 	"database/sql"
 	"errors"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
 )
 
 func TestDisableEnableAndDeleteAPIKey(t *testing.T) {

@@ -1,10 +1,9 @@
 package store
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestDefaultDataBackendWithoutEnvUsesManagedBlobAPI(t *testing.T) {

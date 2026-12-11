@@ -3,12 +3,11 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T) {

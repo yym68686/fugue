@@ -1,11 +1,6 @@
 package dnsserver
 
 import (
-	"net"
-	"path/filepath"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
@@ -14,6 +9,10 @@ import (
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"net"
+	"path/filepath"
+	"testing"
+	"time"
 )
 
 // Actual listeners & checkpoints, synthetic physical observations. DNS must

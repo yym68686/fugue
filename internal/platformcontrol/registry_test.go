@@ -1,12 +1,11 @@
 package platformcontrol
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestInvariantRegistryCoversSafetyKernelAndActionBindings(t *testing.T) {

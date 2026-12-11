@@ -3,11 +3,10 @@ package storagemaintenance
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestExecutorReportsCleanupWithoutTakingOwnership(t *testing.T) {

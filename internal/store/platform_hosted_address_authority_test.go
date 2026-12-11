@@ -3,17 +3,16 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"maps"
-	"slices"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestHostedAddressServingUsesLockedSignedBaseline(t *testing.T) {

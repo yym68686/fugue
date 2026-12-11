@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
+	"github.com/golang/snappy"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,9 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/golang/snappy"
 )
 
 func TestNewConfiguredExporterUsesConfiguredExporters(t *testing.T) {

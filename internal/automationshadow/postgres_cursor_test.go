@@ -5,16 +5,14 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
-	"os"
-	"testing"
-	"time"
-
-	"github.com/jackc/pgx/v5"
-
 	"fugue/internal/model"
 	observationcontract "fugue/internal/qualityrollup/contract"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"github.com/jackc/pgx/v5"
+	"os"
+	"testing"
+	"time"
 )
 
 //go:embed cursor.sql

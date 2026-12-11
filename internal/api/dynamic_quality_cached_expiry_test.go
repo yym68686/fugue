@@ -2,12 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/api/internal/dynamicquality"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/api/internal/dynamicquality"
-	"fugue/internal/testkit"
 )
 
 func TestDynamicQualityCachedReceiptDoesNotOutliveRouteProof(t *testing.T) {

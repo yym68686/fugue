@@ -1,16 +1,15 @@
 package edge
 
 import (
-	"fugue/internal/testkit"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestWorkerExplicitCellScopeChecksCompiledRoutesAndForeignArtifacts(t *testing.T) {

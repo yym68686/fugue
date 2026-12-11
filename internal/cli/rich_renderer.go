@@ -2,15 +2,13 @@ package cli
 
 import (
 	"fmt"
-	"os"
-	"strconv"
-	"strings"
-
 	cliterminal "fugue/internal/cli/terminal"
 	"fugue/internal/cli/ui"
 	"fugue/internal/cli/viewmodel"
-
 	xterm "golang.org/x/term"
+	"os"
+	"strconv"
+	"strings"
 )
 
 func (c *CLI) shouldUseRichText() bool {
@@ -88,12 +86,7 @@ func (c *CLI) renderRichDiagnosis(view viewmodel.DiagnosisEvidenceView) error {
 
 func (c *CLI) renderRichOperationExplain(operation viewmodel.OperationTimelineView, diagnosis viewmodel.DiagnosisEvidenceView) error {
 	renderer := c.richRenderer()
-	body := strings.Join([]string{
-		"operation",
-		renderer.OperationTimeline(operation),
-		"diagnosis",
-		renderer.ErrorBlock(diagnosis),
-	}, "\n")
+	body := strings.Join([]string{"operation", renderer.OperationTimeline(operation), "diagnosis", renderer.ErrorBlock(diagnosis)}, "\n")
 	_, err := fmt.Fprint(c.stdout, renderer.Panel("Operation "+firstNonEmptyTrimmed(operation.LatestID, "explain"), body))
 	return err
 }

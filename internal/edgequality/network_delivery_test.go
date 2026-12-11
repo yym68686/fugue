@@ -1,11 +1,10 @@
 package edgequality
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestDeliveryV4ChoosesSustainedFasterDownlinkInSameClientCohort(t *testing.T) {

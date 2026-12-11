@@ -1,13 +1,6 @@
 package edge
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"reflect"
-	"strconv"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -16,6 +9,12 @@ import (
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strconv"
+	"testing"
+	"time"
 )
 
 func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {

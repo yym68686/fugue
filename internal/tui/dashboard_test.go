@@ -1,13 +1,12 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
-	"fugue/internal/testkit"
 )
 
 func clusterFixture(now time.Time) Snapshot {

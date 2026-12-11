@@ -1,10 +1,9 @@
 package edge
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestCandidateProbeRejectsWrongPathOwnerOrBehavior(t *testing.T) {

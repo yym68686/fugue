@@ -1,13 +1,12 @@
 package routeartifact
 
 import (
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestHostedGroupCompareReplaceAndWithdraw(t *testing.T) {

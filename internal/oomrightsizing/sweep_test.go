@@ -3,12 +3,11 @@ package oomrightsizing
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"slices"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestRecentOOMEvidenceKeepsExistingKeys(t *testing.T) {

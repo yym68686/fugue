@@ -5,16 +5,15 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"fugue/internal/platformconfig"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func boundedContentTestStore(t testing.TB) *Store {

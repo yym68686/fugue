@@ -2,11 +2,10 @@ package schemamigrate
 
 import (
 	"database/sql"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
+	"time"
 )
 
 func TestPassiveASNWorkerMigrationPreservesExistingWriterAndCheckpoint(t *testing.T) {

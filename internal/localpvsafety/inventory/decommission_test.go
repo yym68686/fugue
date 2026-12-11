@@ -1,13 +1,12 @@
 package inventory
 
 import (
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/localpvsafety"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestObservedSnapshotRecomputesSafetyAtTheFreshnessBoundary(t *testing.T) {

@@ -2,11 +2,10 @@ package controller
 
 import (
 	"database/sql"
-	"testing"
-
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
 )
 
 func openStoreTestSQL(t testing.TB, fixture string) *sql.DB {

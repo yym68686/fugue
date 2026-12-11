@@ -1,12 +1,11 @@
 package store
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestSourceRetirementEvidenceSurvivesDiagnosticPruning(t *testing.T) {

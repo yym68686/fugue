@@ -2,16 +2,15 @@ package platformconfig_test
 
 import (
 	"encoding/json"
-	"reflect"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeartifact"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestCellDNSReferencesIndependentProjectionsAndPreservesQuorum(t *testing.T) {

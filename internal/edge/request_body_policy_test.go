@@ -2,6 +2,9 @@ package edge
 
 import (
 	"bufio"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -11,10 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestEdgeRequestBodyPolicyRejectsKnownOversizeBeforeOrigin(t *testing.T) {

@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"fmt"
+	cliterminal "fugue/internal/cli/terminal"
+	"github.com/spf13/cobra"
 	"io"
 	"net/url"
 	"os"
@@ -10,10 +12,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	cliterminal "fugue/internal/cli/terminal"
-
-	"github.com/spf13/cobra"
 )
 
 const defaultCloudBaseURL = "https://api.fugue.pro"
@@ -119,13 +117,10 @@ func newCLI(stdout, stderr io.Writer) *CLI {
 func (c *CLI) newRootCommand() *cobra.Command {
 	buildInfo := currentCLIBuildInfo()
 	cmd := &cobra.Command{
-		Use:     "fugue",
-		Short:   "Semantic CLI for deploying and managing Fugue apps",
-		Version: buildInfo.Version,
-		Annotations: map[string]string{
-			rootVersionBuildCommitAnnotation: buildInfo.Commit,
-			rootVersionBuildTimeAnnotation:   buildInfo.BuiltAt,
-		},
+		Use:         "fugue",
+		Short:       "Semantic CLI for deploying and managing Fugue apps",
+		Version:     buildInfo.Version,
+		Annotations: map[string]string{rootVersionBuildCommitAnnotation: buildInfo.Commit, rootVersionBuildTimeAnnotation: buildInfo.BuiltAt},
 		Long: strings.TrimSpace(`
 Fugue is a semantic CLI over the Fugue control-plane API.
 
@@ -145,7 +140,6 @@ Quick start for most users:
 	  fugue deploy .
 	  fugue find sample-api-web
 	  fugue app ls
-
 	Defaults and auto-selection:
 	  - Base URL defaults to FUGUE_BASE_URL, then FUGUE_API_URL, then ` + defaultCloudBaseURL + `.
 	  - Source upload chunks allow up to five minutes by default; override with --source-upload-chunk-timeout.
@@ -325,7 +319,6 @@ Environment variables:
 	}
 	cmd.SetVersionTemplate(rootVersionTemplate)
 	cmd.Flags().Bool("version", false, "Show the Fugue CLI build version")
-
 	flags := cmd.PersistentFlags()
 	flags.StringVar(&c.root.BaseURL, "base-url", c.root.BaseURL, "Optional API base URL. Defaults to FUGUE_BASE_URL, then FUGUE_API_URL, then "+defaultCloudBaseURL)
 	flags.StringVar(&c.root.WebBaseURL, "web-base-url", c.root.WebBaseURL, "Optional web base URL. Defaults to FUGUE_WEB_BASE_URL, then APP_BASE_URL, then a best-effort guess from --base-url")
@@ -347,7 +340,6 @@ Environment variables:
 	flags.StringVar(&c.root.ProjectID, "project-id", c.root.ProjectID, "Project ID")
 	_ = flags.MarkHidden("tenant-id")
 	_ = flags.MarkHidden("project-id")
-
 	cmd.AddCommand(
 		c.newDeployCommand(),
 		c.newFindCommand(),
@@ -532,10 +524,8 @@ func (c *CLI) resolveFilterSelections(client *Client) (string, string, error) {
 	tenantNameValue := c.effectiveTenantName()
 	projectIDValue := c.effectiveProjectID()
 	projectNameValue := c.effectiveProjectName()
-
 	needsTenant := strings.TrimSpace(tenantIDValue) != "" ||
 		strings.TrimSpace(tenantNameValue) != ""
-
 	tenantID := ""
 	var err error
 	if account, ok, accountErr := c.resolveAccountWorkspaceTarget(client); accountErr != nil {
@@ -555,7 +545,6 @@ func (c *CLI) resolveFilterSelections(client *Client) (string, string, error) {
 			tenantID = tenants[0].ID
 		}
 	}
-
 	projectID, err := resolveProjectReference(client, tenantID, projectIDValue, projectNameValue)
 	if err != nil {
 		return "", "", err
@@ -567,7 +556,6 @@ func (c *CLI) resolveCreateSelections(client *Client) (string, projectSelection,
 	tenantID := ""
 	projectID := c.effectiveProjectID()
 	projectName := c.effectiveProjectName()
-
 	if account, ok, err := c.resolveAccountWorkspaceTarget(client); err != nil {
 		return "", projectSelection{}, "", err
 	} else if ok {
@@ -582,12 +570,10 @@ func (c *CLI) resolveCreateSelections(client *Client) (string, projectSelection,
 			return "", projectSelection{}, "", err
 		}
 	}
-
 	projectSel, err := resolveProjectCreationSelection(client, tenantID, projectID, projectName)
 	if err != nil {
 		return "", projectSelection{}, "", err
 	}
-
 	return tenantID, projectSel, strings.TrimSpace(projectSel.ID), nil
 }
 

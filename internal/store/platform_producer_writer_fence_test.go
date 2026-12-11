@@ -5,17 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/writerfence"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
 )
 
 // Test roles must authenticate on both local trust clusters and the SCRAM CI

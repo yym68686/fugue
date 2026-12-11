@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) {

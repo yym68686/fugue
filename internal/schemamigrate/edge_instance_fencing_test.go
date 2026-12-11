@@ -5,13 +5,12 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"os"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 type jsonArgument struct {

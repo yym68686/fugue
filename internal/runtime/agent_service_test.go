@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/localwal"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -15,11 +19,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/localwal"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {

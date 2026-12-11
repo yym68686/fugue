@@ -2,13 +2,12 @@ package controller
 
 import (
 	"context"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 const integrityTestDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

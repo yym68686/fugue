@@ -1,11 +1,10 @@
 package appmail
 
 import (
-	"fugue/internal/testkit"
-	"testing"
-
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testkit"
+	"testing"
 )
 
 func testBinding(id string) model.AppMailBinding {

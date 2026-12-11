@@ -2,11 +2,10 @@ package cellpublication
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestDNSAuthorityHandoffAuthenticatesBothSourcesAndEmbeddedMembership(t *testing.T) {

@@ -3,14 +3,13 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconfig.CompileRequest, old model.PlatformArtifact, shadow, gray, full model.PlatformArtifactRelease) {

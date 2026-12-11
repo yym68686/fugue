@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
 )
 
 func TestAppCPUResizeIncludesVerifiedRevisionsAndRecovers(t *testing.T) {

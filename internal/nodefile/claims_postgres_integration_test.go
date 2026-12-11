@@ -3,14 +3,13 @@ package nodefile
 import (
 	"database/sql"
 	_ "embed"
+	"fugue/internal/testkit"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 //go:embed testdata/mutation_claims.sql

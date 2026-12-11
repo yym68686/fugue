@@ -3,12 +3,11 @@ package nodeattachment
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 type attachmentStoreFunc func(string, string, string, map[string]string, string, string) (model.NodeKey, model.Machine, *model.Runtime, error)

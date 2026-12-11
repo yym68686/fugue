@@ -2,13 +2,12 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"regexp"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestBackupRetryCreationFencesConcurrentAndStaleWorkers(t *testing.T) {

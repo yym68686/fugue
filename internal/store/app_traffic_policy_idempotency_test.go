@@ -2,13 +2,12 @@ package store
 
 import (
 	"context"
-	"os"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"os"
+	"reflect"
+	"testing"
 )
 
 func TestAppTrafficPolicyIdempotency(t *testing.T) {

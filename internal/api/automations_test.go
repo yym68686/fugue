@@ -1,13 +1,12 @@
 package api
 
 import (
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 func TestAutomationInventoryRequiresPlatformAdmin(t *testing.T) {

@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const diagnosticEvidenceSchemaVersion = "fugue.logs-collect.v1"
@@ -70,7 +68,6 @@ type diagnosticEvidenceResult struct {
 func (c *CLI) newLogsCommand() *cobra.Command {
 	return newGroupCmd("logs",
 		"Collect correlated log evidence for investigation workflows", nil, c.newLogsCollectCommand(), c.newLogsQueryCommand())
-
 }
 
 func (c *CLI) newLogsCollectCommand() *cobra.Command {
@@ -89,10 +86,7 @@ func (c *CLI) newLogsCollectCommand() *cobra.Command {
 			}
 			result := c.collectDiagnosticEvidence(client, app, opts)
 			sanitized := sanitizeDiagnosticEvidenceResult(result, c.shouldRedact())
-			return c.renderJSONOr(sanitized, func() error {
-
-				return renderDiagnosticEvidenceResult(c.stdout, sanitized)
-			})
+			return c.renderJSONOr(sanitized, func() error { return renderDiagnosticEvidenceResult(c.stdout, sanitized) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Since, "since", "", "Requested time window label for the investigation, for example 1h")
@@ -123,7 +117,6 @@ func (c *CLI) collectDiagnosticEvidence(client *Client, app model.App, opts diag
 	if windowErr != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("time window unavailable: %v", windowErr))
 	}
-
 	snapshot, err := c.loadAppOverview(client, app.ID)
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("app overview unavailable: %v", err))
@@ -133,7 +126,6 @@ func (c *CLI) collectDiagnosticEvidence(client *Client, app model.App, opts diag
 			result.PodInventory = snapshot.PodInventory
 		}
 	}
-
 	if result.PodInventory == nil {
 		if inventory, err := client.GetAppRuntimePods(app.ID, "app"); err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("runtime pod inventory unavailable: %v", err))
@@ -141,7 +133,6 @@ func (c *CLI) collectDiagnosticEvidence(client *Client, app model.App, opts diag
 			result.PodInventory = &inventory
 		}
 	}
-
 	if diagnosis, err := client.TryGetAppDiagnosis(app.ID, "app"); err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("runtime diagnosis unavailable: %v", err))
 	} else if diagnosis != nil {
@@ -152,7 +143,6 @@ func (c *CLI) collectDiagnosticEvidence(client *Client, app model.App, opts diag
 	} else {
 		result.BackupStatus = &backupStatus
 	}
-
 	operations := resultOperations(result)
 	if len(operations) == 0 {
 		if fetched, err := client.ListOperations(app.ID); err != nil {
@@ -162,7 +152,6 @@ func (c *CLI) collectDiagnosticEvidence(client *Client, app model.App, opts diag
 		}
 	}
 	sortOperationsNewestFirst(operations)
-
 	selectedOperation := selectDiagnosticOperation(operations, app, opts.OperationID)
 	if selectedOperation != nil {
 		result.OperationID = strings.TrimSpace(selectedOperation.ID)
@@ -172,7 +161,6 @@ func (c *CLI) collectDiagnosticEvidence(client *Client, app model.App, opts diag
 			result.OperationDiagnosis = diagnosis
 		}
 	}
-
 	if strings.TrimSpace(opts.WorkflowFile) != "" {
 		spec, err := loadWorkflowSpec(opts.WorkflowFile)
 		if err != nil {
@@ -185,7 +173,6 @@ func (c *CLI) collectDiagnosticEvidence(client *Client, app model.App, opts diag
 			}
 		}
 	}
-
 	filterTerms := buildDiagnosticFilterTerms(app, selectedOperation, opts)
 	result.Logs = c.collectDiagnosticLogs(client, app, operations, selectedOperation, filterTerms, opts.TailLines, window, &result)
 	result.Timeline = buildDiagnosticTimeline(app, operations, result.PodInventory, result.RuntimeDiagnosis)
@@ -233,13 +220,7 @@ func selectDiagnosticOperation(operations []model.Operation, app model.App, requ
 }
 
 func buildDiagnosticFilterTerms(app model.App, selectedOperation *model.Operation, opts diagnosticCollectOptions) []string {
-	terms := []string{
-		strings.TrimSpace(app.ID),
-		strings.TrimSpace(app.Name),
-		strings.TrimSpace(opts.RequestID),
-		strings.TrimSpace(opts.ResourceID),
-		strings.TrimSpace(opts.OperationID),
-	}
+	terms := []string{strings.TrimSpace(app.ID), strings.TrimSpace(app.Name), strings.TrimSpace(opts.RequestID), strings.TrimSpace(opts.ResourceID), strings.TrimSpace(opts.OperationID)}
 	if selectedOperation != nil {
 		terms = append(terms, strings.TrimSpace(selectedOperation.ID))
 	}
@@ -263,7 +244,6 @@ func (c *CLI) collectDiagnosticLogs(client *Client, app model.App, operations []
 	if latestImport := latestOperationOfType(operations, model.OperationTypeImport); latestImport != nil {
 		sources = append(sources, collectBuildLogSource(client, app.ID, latestImport.ID, terms, tail, window))
 	}
-
 	namespace, err := c.detectBuildEvidenceControlPlaneNamespace(client)
 	if err != nil {
 		if result != nil {
@@ -283,15 +263,8 @@ func (c *CLI) collectDiagnosticLogs(client *Client, app model.App, operations []
 }
 
 func collectRuntimeLogSource(client *Client, appID, component, name string, terms []string, tail int, window logsQueryTimeWindow) diagnosticCollectedLog {
-	source := diagnosticCollectedLog{
-		Name:     name,
-		Category: "workload",
-		Status:   "unavailable",
-	}
-	logs, err := client.GetRuntimeLogs(appID, runtimeLogsOptions{
-		Component: component,
-		TailLines: tail,
-	})
+	source := diagnosticCollectedLog{Name: name, Category: "workload", Status: "unavailable"}
+	logs, err := client.GetRuntimeLogs(appID, runtimeLogsOptions{Component: component, TailLines: tail})
 	if err != nil {
 		source.Summary = err.Error()
 		return source
@@ -307,11 +280,7 @@ func collectRuntimeLogSource(client *Client, appID, component, name string, term
 }
 
 func collectBuildLogSource(client *Client, appID, operationID string, terms []string, tail int, window logsQueryTimeWindow) diagnosticCollectedLog {
-	source := diagnosticCollectedLog{
-		Name:     "build",
-		Category: "operation",
-		Status:   "unavailable",
-	}
+	source := diagnosticCollectedLog{Name: "build", Category: "operation", Status: "unavailable"}
 	logs, err := client.GetBuildLogs(appID, operationID, tail)
 	if err != nil {
 		source.Summary = err.Error()
@@ -324,17 +293,8 @@ func collectBuildLogSource(client *Client, appID, operationID string, terms []st
 }
 
 func (c *CLI) collectClusterComponentLogSource(client *Client, namespace, selector, preferredContainer, name string, terms []string, tail int, window logsQueryTimeWindow) diagnosticCollectedLog {
-	source := diagnosticCollectedLog{
-		Name:      name,
-		Category:  "control-plane",
-		Namespace: namespace,
-		Status:    "unavailable",
-	}
-	pods, err := client.ListClusterPods(clusterPodsOptions{
-		Namespace:         namespace,
-		LabelSelector:     selector,
-		IncludeTerminated: false,
-	})
+	source := diagnosticCollectedLog{Name: name, Category: "control-plane", Namespace: namespace, Status: "unavailable"}
+	pods, err := client.ListClusterPods(clusterPodsOptions{Namespace: namespace, LabelSelector: selector, IncludeTerminated: false})
 	if err != nil {
 		source.Summary = err.Error()
 		return source
@@ -347,12 +307,7 @@ func (c *CLI) collectClusterComponentLogSource(client *Client, namespace, select
 	source.Pods = collectClusterPodNames(pods)
 	for _, pod := range pods {
 		container := selectEvidenceContainer(pod, preferredContainer)
-		logs, err := client.GetClusterLogs(clusterLogsOptions{
-			Namespace: namespace,
-			Pod:       strings.TrimSpace(pod.Name),
-			Container: container,
-			TailLines: tail,
-		})
+		logs, err := client.GetClusterLogs(clusterLogsOptions{Namespace: namespace, Pod: strings.TrimSpace(pod.Name), Container: container, TailLines: tail})
 		if err != nil {
 			source.Warnings = append(source.Warnings, fmt.Sprintf("%s: %v", pod.Name, err))
 			continue
@@ -411,31 +366,13 @@ func summarizeCollectedLogSource(source diagnosticCollectedLog, terms []string) 
 func buildDiagnosticTimeline(app model.App, operations []model.Operation, podInventory *model.AppRuntimePodInventory, diagnosis *appDiagnosis) []diagnosticTimelineEntry {
 	entries := make([]diagnosticTimelineEntry, 0, len(operations)*3+8)
 	if !app.CreatedAt.IsZero() {
-		entries = append(entries, diagnosticTimelineEntry{
-			At:      app.CreatedAt.UTC(),
-			Kind:    "app",
-			Ref:     strings.TrimSpace(app.ID),
-			Status:  "created",
-			Message: "app object created",
-		})
+		entries = append(entries, diagnosticTimelineEntry{At: app.CreatedAt.UTC(), Kind: "app", Ref: strings.TrimSpace(app.ID), Status: "created", Message: "app object created"})
 	}
 	if app.Status.CurrentReleaseStartedAt != nil && !app.Status.CurrentReleaseStartedAt.IsZero() {
-		entries = append(entries, diagnosticTimelineEntry{
-			At:      app.Status.CurrentReleaseStartedAt.UTC(),
-			Kind:    "release",
-			Ref:     strings.TrimSpace(app.ID),
-			Status:  "started",
-			Message: "current release started",
-		})
+		entries = append(entries, diagnosticTimelineEntry{At: app.Status.CurrentReleaseStartedAt.UTC(), Kind: "release", Ref: strings.TrimSpace(app.ID), Status: "started", Message: "current release started"})
 	}
 	if app.Status.CurrentReleaseReadyAt != nil && !app.Status.CurrentReleaseReadyAt.IsZero() {
-		entries = append(entries, diagnosticTimelineEntry{
-			At:      app.Status.CurrentReleaseReadyAt.UTC(),
-			Kind:    "release",
-			Ref:     strings.TrimSpace(app.ID),
-			Status:  "ready",
-			Message: "current release became ready",
-		})
+		entries = append(entries, diagnosticTimelineEntry{At: app.Status.CurrentReleaseReadyAt.UTC(), Kind: "release", Ref: strings.TrimSpace(app.ID), Status: "ready", Message: "current release became ready"})
 	}
 	for _, operation := range operations {
 		entries = append(entries, diagnosticTimelineEntry{

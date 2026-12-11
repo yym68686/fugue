@@ -4,11 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
+	"time"
 )
 
 func TestTransferExpiryPassRecoversAfterPostgreSQLSessionLoss(t *testing.T) {

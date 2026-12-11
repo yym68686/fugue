@@ -3,12 +3,11 @@ package store
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestSourceSyncCheckOnlyChangesFactsAndFencesLateChecks(t *testing.T) {

@@ -2,10 +2,9 @@ package console
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/cli/terminal"
 	"fugue/internal/cli/ui"
+	"strings"
 )
 
 type Page string
@@ -126,11 +125,7 @@ func (r Renderer) Render(model Model) string {
 	view := model.View
 	view.LowWidth = r.Width < 72
 	renderer := ui.NewRenderer(r.Width, r.Palette)
-	body := []string{
-		"preview=true",
-		"state=" + stateLabel(view.State),
-		"page=" + string(view.ActivePage),
-	}
+	body := []string{"preview=true", "state=" + stateLabel(view.State), "page=" + string(view.ActivePage)}
 	if view.Project != "" {
 		body = append(body, "project="+view.Project)
 	}

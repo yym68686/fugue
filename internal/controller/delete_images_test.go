@@ -2,15 +2,14 @@ package controller
 
 import (
 	"context"
-	"io"
-	"log"
-	"reflect"
-	"testing"
-
 	"fugue/internal/appimages"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"reflect"
+	"testing"
 )
 
 func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testing.T) {

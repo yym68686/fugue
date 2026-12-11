@@ -1,6 +1,9 @@
 package edge
 
 import (
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -8,10 +11,6 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestStoppedCustomDomainTLSRequiresSameBundleVerifiedOwner(t *testing.T) {

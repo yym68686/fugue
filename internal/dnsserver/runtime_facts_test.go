@@ -3,6 +3,13 @@ package dnsserver
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/dnsfacts"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,14 +18,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/dnsfacts"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func runtimeFactsFixture(t *testing.T) (*Service, *dnsServingState, time.Time) {

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/bundleauth"
+	"fugue/internal/model"
 	"io"
 	"net"
 	"net/http"
@@ -16,9 +18,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/model"
 )
 
 func TestActualSSHFrontImage(test *testing.T) {

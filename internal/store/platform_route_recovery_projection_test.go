@@ -6,20 +6,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/offlinerecovery"
 	"fugue/internal/platformproducer/offlinerecovery/checkpointpg"
 	"fugue/internal/schemamigrate"
-	"fugue/internal/testpostgres"
-
 	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"github.com/jackc/pgx/v5"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {

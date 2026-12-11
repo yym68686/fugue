@@ -1,12 +1,11 @@
 package controller
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing.T) {

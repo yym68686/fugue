@@ -2,22 +2,17 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 func (c *CLI) newAppCommandCommand() *cobra.Command {
 	return newGroupCmd("command",
-
 		"Inspect and update the app startup command", []string{"cmd"},
-
 		c.newAppCommandShowCommand(),
 		c.newAppCommandSetCommand(),
 		c.newAppCommandClearCommand())
-
 }
 
 func (c *CLI) newAppCommandShowCommand() *cobra.Command {
@@ -178,12 +173,7 @@ func resolveAppCommandValue(args []string, flagValue string) (string, error) {
 
 func (c *CLI) renderAppStartupCommandState(app model.App, operation *model.Operation, startupCommand string, args []string, alreadyCurrent bool) error {
 	if c.wantsJSON() {
-		payload := map[string]any{
-			"app":             redactAppForOutput(app),
-			"startup_command": startupCommand,
-			"args":            args,
-			"already_current": alreadyCurrent,
-		}
+		payload := map[string]any{"app": redactAppForOutput(app), "startup_command": startupCommand, "args": args, "already_current": alreadyCurrent}
 		if operation != nil {
 			payload["operation"] = redactOperationPtrForOutput(operation)
 		}

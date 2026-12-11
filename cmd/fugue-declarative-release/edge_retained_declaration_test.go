@@ -1,10 +1,9 @@
 package main
 
 import (
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestRetainedWorkerDeclarationRequiresExactPublishedRuntime(t *testing.T) {

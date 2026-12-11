@@ -2,13 +2,12 @@ package gatepolicy
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"slices"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestGatePolicyOverrideCannotLoosenCompiledSafetyFloor(t *testing.T) {

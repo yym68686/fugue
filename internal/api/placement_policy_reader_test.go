@@ -3,14 +3,13 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func placementPolicyReaderFixture(hosts, policyRules int) platformIntentProjectionResponse {

@@ -2,15 +2,14 @@ package cellpublication
 
 import (
 	"errors"
-	"strings"
-	"testing"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func dnsSourceVerificationFixture(t testing.TB) model.PlatformArtifact {

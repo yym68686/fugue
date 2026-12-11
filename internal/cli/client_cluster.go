@@ -1,12 +1,11 @@
 package cli
 
 import (
+	"fugue/internal/model"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type clusterPodsOptions struct {
@@ -107,12 +106,10 @@ func clusterExecControlPlaneRequestTimeout(req clusterExecRequest) time.Duration
 	if attemptTimeout <= 0 {
 		attemptTimeout = 60 * time.Second
 	}
-
 	retries := req.Retries
 	if retries < 0 {
 		retries = 0
 	}
-
 	retryDelay := req.RetryDelay
 	if retryDelay <= 0 && req.RetryDelayMS > 0 {
 		retryDelay = time.Duration(req.RetryDelayMS) * time.Millisecond
@@ -120,7 +117,6 @@ func clusterExecControlPlaneRequestTimeout(req clusterExecRequest) time.Duration
 	if retryDelay <= 0 {
 		retryDelay = 250 * time.Millisecond
 	}
-
 	maxDuration := time.Duration(1<<63 - 1)
 	attempts := retries + 1
 	if attempts <= 0 || attemptTimeout > maxDuration/time.Duration(attempts) {

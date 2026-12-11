@@ -3,6 +3,8 @@ package edge
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -10,9 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 func TestHTTPCacheGCExpiryAndStaleWindow(t *testing.T) {

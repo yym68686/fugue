@@ -2,10 +2,6 @@ package api
 
 import (
 	"errors"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsfacts"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -13,6 +9,9 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestOfflineContractionDoesNotChangeUnrelatedConsumers(t *testing.T) {

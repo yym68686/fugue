@@ -2,14 +2,13 @@ package store
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestStorageObservationReportsCommittedWorkerHeartbeatProgress(t *testing.T) {

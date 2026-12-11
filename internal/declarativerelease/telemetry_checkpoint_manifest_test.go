@@ -2,12 +2,11 @@ package declarativerelease
 
 import (
 	"encoding/json"
-	"os"
-	"testing"
-
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"os"
+	"testing"
 )
 
 func TestTelemetryCheckpointReleaseSharesOneRetainedVolumeWithoutAReadinessDeadlock(t *testing.T) {

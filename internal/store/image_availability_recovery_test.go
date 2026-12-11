@@ -3,11 +3,10 @@ package store
 import (
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestRestoreLostImageAvailabilityPostgresOnlyUpdatesMatchingLostIdentity(t *testing.T) {

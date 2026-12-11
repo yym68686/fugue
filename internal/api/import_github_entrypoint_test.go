@@ -2,13 +2,12 @@ package api
 
 import (
 	"encoding/json"
-	"net/http"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/projectrouting"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
 )
 
 func TestImportGitHubV2GeneratedEntrypointPersistsRoutes(t *testing.T) {

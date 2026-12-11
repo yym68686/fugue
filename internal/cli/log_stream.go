@@ -142,7 +142,6 @@ func (c *Client) streamSSEWithOptions(relative string, opts streamSSEOptions, ha
 	retryDelay := 3 * time.Second
 	lastEventID := opts.LastEventID
 	openedStream := false
-
 	for {
 		ended, opened, err := c.streamSSEOnce(httpClient, relative, lastEventID, &retryDelay, func(event sseEvent) error {
 			if event.ID != "" {
@@ -195,13 +194,11 @@ func (c *Client) streamSSEOnce(httpClient *http.Client, relative string, lastEve
 	if strings.TrimSpace(lastEventID) != "" {
 		httpReq.Header.Set("Last-Event-ID", lastEventID)
 	}
-
 	resp, err := httpClient.Do(httpReq)
 	if err != nil {
 		return false, false, err
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		payload, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if readErr != nil {
@@ -216,10 +213,8 @@ func (c *Client) streamSSEOnce(httpClient *http.Client, relative string, lastEve
 		}
 		return false, false, fmt.Errorf("request failed: status=%d", resp.StatusCode)
 	}
-
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), sseScanBuffer)
-
 	var (
 		eventName string
 		eventID   string
@@ -230,11 +225,7 @@ func (c *Client) streamSSEOnce(httpClient *http.Client, relative string, lastEve
 		if eventName == "" && eventID == "" && len(dataLines) == 0 {
 			return nil
 		}
-		event := sseEvent{
-			Event: eventName,
-			ID:    eventID,
-			Data:  []byte(strings.Join(dataLines, "\n")),
-		}
+		event := sseEvent{Event: eventName, ID: eventID, Data: []byte(strings.Join(dataLines, "\n"))}
 		eventName = ""
 		eventID = ""
 		dataLines = nil
@@ -249,7 +240,6 @@ func (c *Client) streamSSEOnce(httpClient *http.Client, relative string, lastEve
 		}
 		return nil
 	}
-
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == "" {

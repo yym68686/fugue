@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
+	"time"
 )
 
 func TestFirstDeployExecutionStartsPostgres(t *testing.T) {

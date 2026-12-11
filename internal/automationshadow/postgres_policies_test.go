@@ -4,15 +4,13 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
-	"os"
-	"testing"
-
-	"github.com/jackc/pgx/v5"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"github.com/jackc/pgx/v5"
+	"os"
+	"testing"
 )
 
 //go:embed policies.sql

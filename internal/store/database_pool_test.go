@@ -4,10 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"testing"
 	"time"
-
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestDatabaseConcurrencyWaitsInsteadOfOpeningMoreConnections(t *testing.T) {

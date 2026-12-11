@@ -3,15 +3,13 @@ package store
 import (
 	"context"
 	"database/sql/driver"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {

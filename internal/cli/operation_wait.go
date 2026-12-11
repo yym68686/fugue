@@ -3,13 +3,12 @@ package cli
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
-
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 // Waiting is a business assertion, independent of terminal rendering.

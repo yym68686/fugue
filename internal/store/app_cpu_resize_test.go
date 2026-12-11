@@ -2,12 +2,11 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func cpuResizeStoreFixture(t *testing.T) (*Store, model.App) {

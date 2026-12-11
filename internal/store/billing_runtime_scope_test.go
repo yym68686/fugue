@@ -1,10 +1,9 @@
 package store
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func deployBillingTestApp(t *testing.T, s *Store, tenantID, projectID, name string, spec model.AppSpec) model.App {

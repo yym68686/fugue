@@ -5,17 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
 	"fugue/internal/store/internal/edgeactivationpg"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"os"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store/internal/edgeactivation"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPostgresMigrationReceiptDistinguishesNewRegistrationFromLostLegacyMapping(t *testing.T) {

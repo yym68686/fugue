@@ -3,17 +3,16 @@ package api
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/edgecontrol"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"net/http"
+	"reflect"
+	"testing"
+	"time"
 )
 
 // Exercise the producer API, signed persistence/LKG migration projection and

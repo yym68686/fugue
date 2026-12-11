@@ -1,10 +1,9 @@
 package cellpublication
 
 import (
+	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
 	"testing"
-
-	"fugue/internal/testfixture/celldns"
 )
 
 func TestDNSPureValidationReuseDoesNotCacheTrust(t *testing.T) {

@@ -15,6 +15,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/edge/relayroute"
+	"fugue/internal/lkgcache"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -25,12 +30,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/edge/relayroute"
-	"fugue/internal/lkgcache"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 const rehearsalOriginName = "origin.rehearsal.svc.cluster.local"

@@ -3,16 +3,15 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) {

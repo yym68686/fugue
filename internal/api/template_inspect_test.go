@@ -2,14 +2,13 @@ package api
 
 import (
 	"fmt"
+	"fugue/internal/auth"
+	"fugue/internal/testkit"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"fugue/internal/auth"
-	"fugue/internal/testkit"
 )
 
 func TestInspectGitHubTemplateReturnsTemplateMetadata(t *testing.T) {

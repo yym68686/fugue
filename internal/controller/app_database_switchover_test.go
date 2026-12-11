@@ -5,7 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/localpvsafety"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5"
 	"io"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -13,15 +20,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/localpvsafety"
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 type fakeManagedPostgresPrimarySQLConnection struct {

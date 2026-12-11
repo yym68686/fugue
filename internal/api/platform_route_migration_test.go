@@ -1,13 +1,12 @@
 package api
 
 import (
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestComparePlatformRouteSnapshotsReportsSemanticDrift(t *testing.T) {

@@ -2,12 +2,11 @@ package main
 
 import (
 	"crypto/tls"
+	"fugue/internal/edgecontrol"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"fugue/internal/edgecontrol"
-	"fugue/internal/testkit"
 )
 
 func TestWorkerTLSConfigValidatesServiceIdentityNotGroupID(t *testing.T) {

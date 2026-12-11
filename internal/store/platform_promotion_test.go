@@ -1,13 +1,12 @@
 package store
 
 import (
-	"fugue/internal/testkit"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 type promotionFixture struct {

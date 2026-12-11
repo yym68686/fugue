@@ -3,15 +3,14 @@ package api
 import (
 	"context"
 	"errors"
-	"log"
-	"testing"
-	"time"
-
 	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"log"
+	"testing"
+	"time"
 )
 
 func producerRuntimeSnapshot(t *testing.T, s *Server) producerobservation.Observation {

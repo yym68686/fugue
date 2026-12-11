@@ -2,22 +2,17 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 func (c *CLI) newAppServiceCommand() *cobra.Command {
 	return newGroupCmd("service",
-
 		"Attach, detach, and inspect app service connections", []string{"services"},
-
 		c.newAppServiceListCommand(),
 		c.newAppServiceAttachCommand(),
 		c.newAppServiceDetachCommand())
-
 }
 
 func (c *CLI) newAppServiceListCommand() *cobra.Command {
@@ -32,11 +27,7 @@ func (c *CLI) newAppServiceListCommand() *cobra.Command {
 				return err
 			}
 			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app_id":           app.ID,
-					"bindings":         response.Bindings,
-					"backing_services": response.BackingServices,
-				})
+				return c.writeJSON(map[string]any{"app_id": app.ID, "bindings": response.Bindings, "backing_services": response.BackingServices})
 			}
 			if err := writeKeyValues(c.stdout, kvPair{Key: "app_id", Value: app.ID}); err != nil {
 				return err
@@ -85,7 +76,6 @@ func (c *CLI) newAppServiceAttachCommand() *cobra.Command {
 				"backing_service": redactBackingServiceForOutput(response.BackingService),
 				"operation":       redactOperationForOutput(response.Operation),
 			}, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: app.ID},
 					kvPair{Key: "binding_id", Value: response.Binding.ID},
@@ -134,7 +124,6 @@ func (c *CLI) newAppServiceDetachCommand() *cobra.Command {
 				"backing_service": redactBackingServiceForOutput(response.BackingService),
 				"operation":       redactOperationForOutput(response.Operation),
 			}, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: app.ID},
 					kvPair{Key: "binding_id", Value: binding.ID},

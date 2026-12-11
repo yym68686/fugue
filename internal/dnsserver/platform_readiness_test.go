@@ -6,15 +6,14 @@ import (
 	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
 )
 
 func readinessTestPlan() (platformconfig.DNSReadinessPlan, platformconfig.DNSReadinessPolicy) {

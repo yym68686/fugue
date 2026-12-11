@@ -1,10 +1,9 @@
 package api
 
 import (
+	"fugue/internal/model"
 	"reflect"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestAppMoveOperationChainReflectsActualPrerequisites(t *testing.T) {

@@ -1,12 +1,11 @@
 package passivebackend
 
 import (
+	"fugue/internal/observationdiagnostics"
+	"fugue/internal/testkit"
 	"net/http"
 	"path/filepath"
 	"testing"
-
-	"fugue/internal/observationdiagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestDiagnosticBackendIsOptIn(t *testing.T) {

@@ -4,13 +4,11 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
+	"time"
 )
 
 func TestPGResizeAllowsOnlyExclusivelyBoundStandaloneDatabase(t *testing.T) {

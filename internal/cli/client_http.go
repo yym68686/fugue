@@ -60,20 +60,16 @@ func (c *Client) doPrepared(httpReq *http.Request) (httpPreparedResponse, error)
 	if httpReq == nil {
 		return httpPreparedResponse{}, fmt.Errorf("request is required")
 	}
-
 	if c == nil || c.httpClient == nil {
 		return httpPreparedResponse{}, fmt.Errorf("http client is not configured")
 	}
-
 	if c.context != nil {
 		httpReq = httpReq.Clone(c.context)
 	}
-
 	attempts := 1
 	if isRetryableReadMethod(httpReq.Method) {
 		attempts += c.readRetryCount
 	}
-
 	var lastErr error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		reqForAttempt, err := cloneRequestForAttempt(httpReq)
@@ -105,14 +101,12 @@ func (c *Client) doPreparedOnce(httpReq *http.Request) (httpPreparedResponse, er
 	if httpReq == nil {
 		return httpPreparedResponse{}, fmt.Errorf("request is required")
 	}
-
 	if strings.TrimSpace(c.token) != "" && strings.TrimSpace(httpReq.Header.Get("Authorization")) == "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	if strings.TrimSpace(c.cookie) != "" && strings.TrimSpace(httpReq.Header.Get("Cookie")) == "" {
 		httpReq.Header.Set("Cookie", c.cookie)
 	}
-
 	startedAt := time.Now()
 	traceMetrics := httpTimingMetrics{}
 	var traceMu sync.Mutex
@@ -122,7 +116,6 @@ func (c *Client) doPreparedOnce(httpReq *http.Request) (httpPreparedResponse, er
 		tlsStartedAt     time.Time
 		firstByteAt      time.Time
 	)
-
 	trace := &httptrace.ClientTrace{
 		DNSStart: func(_ httptrace.DNSStartInfo) {
 			traceMu.Lock()
@@ -187,31 +180,22 @@ func (c *Client) doPreparedOnce(httpReq *http.Request) (httpPreparedResponse, er
 		}
 		return metrics
 	}
-
 	ctx := httpReq.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	httpReq = httpReq.Clone(httptrace.WithClientTrace(ctx, trace))
-
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
 		metrics := snapshotTiming()
 		if c.observer != nil {
-			c.observer(httpObservedRequest{
-				Method: httpReq.Method,
-				URL:    httpReq.URL.String(),
-				Timing: metrics,
-				Error:  err.Error(),
-			})
+			c.observer(httpObservedRequest{Method: httpReq.Method, URL: httpReq.URL.String(), Timing: metrics, Error: err.Error()})
 		}
 		return httpPreparedResponse{}, err
 	}
 	defer resp.Body.Close()
-
 	payload, readErr := io.ReadAll(resp.Body)
 	metrics := snapshotTiming()
-
 	result := httpPreparedResponse{
 		Method:     httpReq.Method,
 		URL:        httpReq.URL.String(),

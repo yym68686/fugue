@@ -2,10 +2,6 @@ package releaseguardian
 
 import (
 	"context"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
@@ -13,6 +9,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T) {

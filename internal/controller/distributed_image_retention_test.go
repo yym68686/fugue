@@ -1,11 +1,10 @@
 package controller
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPlanDistributedImageRetentionKeepsLatestLimitAndCurrentWorkload(t *testing.T) {

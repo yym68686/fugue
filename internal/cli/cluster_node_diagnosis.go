@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strings"
 	"text/tabwriter"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminClusterNodeCommand() *cobra.Command {
@@ -19,13 +17,11 @@ func (c *CLI) newAdminClusterNodeCommand() *cobra.Command {
 		c.newAdminClusterNodeJournalCommand(),
 		c.newAdminClusterNodeMetricsCommand(),
 		c.newAdminClusterNodeLocalPVCommand())
-
 }
 
 func (c *CLI) newAdminClusterServiceCommand() *cobra.Command {
 	return newGroupCmd("service",
 		"Inspect cluster services", nil, c.newAdminClusterServiceShowCommand())
-
 }
 
 func (c *CLI) newAdminClusterServiceShowCommand() *cobra.Command {
@@ -38,10 +34,7 @@ func (c *CLI) newAdminClusterServiceShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"service": service}, func() error {
-
-				return writeClusterServiceDetail(c.stdout, service)
-			})
+			return c.renderJSONOr(map[string]any{"service": service}, func() error { return writeClusterServiceDetail(c.stdout, service) })
 		}),
 	}
 }
@@ -56,10 +49,7 @@ func (c *CLI) newAdminClusterNodeInspectCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"diagnosis": diagnosis}, func() error {
-
-				return renderClusterNodeDiagnosis(c.stdout, diagnosis)
-			})
+			return c.renderJSONOr(map[string]any{"diagnosis": diagnosis}, func() error { return renderClusterNodeDiagnosis(c.stdout, diagnosis) })
 		}),
 	}
 }
@@ -257,13 +247,10 @@ func renderClusterNodeDiskDiagnosis(w io.Writer, diagnosis clusterNodeDiagnosis)
 	}
 	return writeTabTable(w,
 		"PATH\tSIZE", func(tw *errWriter) {
-
 			for _, item := range diagnosis.HotPaths {
 				tw.Printf("%s\t%s\n", item.Path, formatBytes(item.Bytes))
-
 			}
 		})
-
 }
 
 func renderClusterNodeControlPlaneIncident(w io.Writer, incident *clusterNodeControlPlaneIncident) error {

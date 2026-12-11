@@ -2,12 +2,11 @@ package controller
 
 import (
 	"context"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestManagedAppLiveGuardRecoversVerifiedServingScheduling(t *testing.T) {

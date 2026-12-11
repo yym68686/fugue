@@ -4,16 +4,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T) {

@@ -3,15 +3,14 @@ package releaseflow
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/observability"
+	"fugue/internal/testkit"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/observability"
-	"fugue/internal/testkit"
 )
 
 // Uses only an inline VALUES relation, never creates tables or inserts request

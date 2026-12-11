@@ -3,12 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"net"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
@@ -19,6 +13,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"net"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestWorkerRetirementCountsRetiredFrontSocketsAndIgnoresTimeWait(t *testing.T) {

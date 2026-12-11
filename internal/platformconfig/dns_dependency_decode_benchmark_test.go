@@ -3,12 +3,11 @@ package platformconfig_test
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 // Exercise full signed publication composition and typed source validation,

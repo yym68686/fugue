@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"strings"
-
 	"fugue/internal/livediagnostics"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 // newUnifiedDiagnosticsCommand is the single user-facing entry point for the
@@ -31,7 +29,6 @@ fugue diagnostics platform start --component api --kind memory-profile --wait
 fugue diagnostics node-process start --node ns101351 --process k3s-agent --kind process-snapshot --wait
 `),
 	}
-
 	app := &cobra.Command{
 		Use:     "app",
 		Short:   "Diagnose a tenant application",
@@ -45,7 +42,6 @@ fugue diagnostics node-process start --node ns101351 --process k3s-agent --kind 
 		c.newAppDiagnosticsReportCommand(),
 		c.newAppDiagnosticsCancelCommand(),
 	)
-
 	platformOpts := platformDiagnosticCommandOptions{controlNS: "fugue-system", releaseInstance: "fugue"}
 	platform := &cobra.Command{
 		Use:     "platform",
@@ -60,7 +56,6 @@ fugue diagnostics node-process start --node ns101351 --process k3s-agent --kind 
 		c.newAdminDiagnosticsReportCommand(&platformOpts),
 		c.newAdminDiagnosticsCancelCommand(&platformOpts),
 	)
-
 	nodeOpts := platformDiagnosticCommandOptions{controlNS: "fugue-system", releaseInstance: "fugue"}
 	node := &cobra.Command{
 		Use:     "node-process",
@@ -75,7 +70,6 @@ fugue diagnostics node-process start --node ns101351 --process k3s-agent --kind 
 		c.newAdminDiagnosticsReportCommand(&nodeOpts),
 		c.newAdminDiagnosticsCancelCommand(&nodeOpts),
 	)
-
 	run := c.newAdminDiagnosticsStartCommandForTarget(&platformOpts, livediagnostics.TargetPlatformComponent)
 	run.Use = "run"
 	cmd.AddCommand(app, platform, node, c.newDiagnosticsProbesCommand(&platformOpts), run, c.newAdminDiagnosticsReportCommand(&platformOpts), c.newAdminDiagnosticsCancelCommand(&platformOpts))

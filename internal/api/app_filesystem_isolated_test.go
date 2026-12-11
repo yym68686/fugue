@@ -4,6 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fugue/internal/auth"
+	"fugue/internal/httpx"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
+	"fugue/internal/workloadidentity"
+	"fugue/internal/workspacefs"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,14 +20,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/httpx"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
-	"fugue/internal/workloadidentity"
-	"fugue/internal/workspacefs"
 )
 
 type fakeIsolatedFilesystemExecutor struct {

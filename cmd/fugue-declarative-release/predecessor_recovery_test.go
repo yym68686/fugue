@@ -3,12 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/testkit"
 )
 
 func TestPlanRecoveryRequiresExplicitFailedAtomAndLivePredecessor(t *testing.T) {

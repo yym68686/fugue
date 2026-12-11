@@ -6,6 +6,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fugue/internal/agentedge"
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"os"
@@ -13,10 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/agentedge"
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 type agentEdgeCountingTransport struct{ calls int }

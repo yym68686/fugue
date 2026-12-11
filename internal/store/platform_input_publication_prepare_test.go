@@ -3,14 +3,13 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/store/internal/artifacttrust"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func publicationPreparationFixture(t *testing.T, mode string) (*Store, *archiveTestObjects, PublicationInputPreparationPlan, model.PlatformArtifactRelease) {

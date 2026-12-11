@@ -2,11 +2,10 @@ package store
 
 import (
 	"errors"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestAppMemoryResizeFencesMutationsAndPreservesVerifiedTarget(t *testing.T) {

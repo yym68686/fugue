@@ -5,6 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/observability"
+	"fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,13 +22,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/observability"
-	"fugue/internal/runtime"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestInstallScriptsUseConfiguredPublicAPIDomain(t *testing.T) {

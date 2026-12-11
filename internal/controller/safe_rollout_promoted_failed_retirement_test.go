@@ -3,11 +3,10 @@ package controller
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPromotedReleaseWithFailedOperationRetiresOnlyAfterDrainProof(t *testing.T) {

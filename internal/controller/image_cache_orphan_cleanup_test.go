@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/imagecacheprune"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"path/filepath"
+	"testing"
+	"time"
 )
 
 func TestScheduleImageCacheInventoryReportsRequiresCapability(t *testing.T) {

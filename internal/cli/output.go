@@ -3,14 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
 	"io"
 	"sort"
 	"strconv"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
 )
 
 type kvPair struct {
@@ -57,7 +55,6 @@ func writeAppTable(w io.Writer, apps []model.App) error {
 func writeAppTableWithRuntimeNames(w io.Writer, apps []model.App, runtimeNames map[string]string, showIDs bool) error {
 	return writeTabTable(w,
 		"APP\tSTATUS\tREPLICAS\tRUNTIME\tUSAGE\tURL\tDETAIL", func(tw *errWriter) {
-
 			for _, app := range apps {
 				phase, currentReplicas, runtimeID, lastMessage := appObservedDisplayProjection(app)
 				replicaDisplay := currentReplicas
@@ -77,10 +74,8 @@ func writeAppTableWithRuntimeNames(w io.Writer, apps []model.App, runtimeNames m
 					formatResourceUsageSummary(app.CurrentResourceUsage),
 					url,
 					formatAppListDetail(lastMessage))
-
 			}
 		})
-
 }
 
 func formatAppListDetail(message string) string {
@@ -102,7 +97,6 @@ func writeDomainTable(w io.Writer, domains []model.AppDomain) error {
 	})
 	return writeTabTable(w,
 		"HOSTNAME\tSTATUS\tMODE\tDNS\tTLS\tTARGET\tUPDATED", func(tw *errWriter) {
-
 			for _, domain := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					domain.Hostname,
@@ -112,10 +106,8 @@ func writeDomainTable(w io.Writer, domains []model.AppDomain) error {
 					strings.TrimSpace(domain.TLSStatus),
 					strings.TrimSpace(domain.RouteTarget),
 					formatTime(domain.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writeAppFileTable(w io.Writer, files []model.AppFile) error {
@@ -125,23 +117,19 @@ func writeAppFileTable(w io.Writer, files []model.AppFile) error {
 	})
 	return writeTabTable(w,
 		"PATH\tSECRET\tMODE\tBYTES", func(tw *errWriter) {
-
 			for _, appFile := range sorted {
 				tw.Printf("%s\t%t\t%s\t%d\n",
 					appFile.Path,
 					appFile.Secret,
 					formatFileMode(appFile.Mode),
 					len(appFile.Content))
-
 			}
 		})
-
 }
 
 func writeWorkspaceTree(w io.Writer, tree appFilesystemTreeResponse) error {
 	return writeTabTable(w,
 		"NAME\tTYPE\tSIZE\tMODE\tMODIFIED\tPATH", func(tw *errWriter) {
-
 			for _, entry := range tree.Entries {
 				tw.Printf("%s\t%s\t%d\t%s\t%s\t%s\n",
 					entry.Name,
@@ -150,10 +138,8 @@ func writeWorkspaceTree(w io.Writer, tree appFilesystemTreeResponse) error {
 					formatFileMode(entry.Mode),
 					formatTime(entry.ModifiedAt),
 					entry.Path)
-
 			}
 		})
-
 }
 
 func writeMultiAppSummary(w io.Writer, apps []model.App) error {

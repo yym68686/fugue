@@ -2,14 +2,13 @@ package cli
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {

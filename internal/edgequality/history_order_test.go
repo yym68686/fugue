@@ -2,12 +2,11 @@ package edgequality
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func publishedOrderFixture(t *testing.T) (Snapshot, DNSBinding) {

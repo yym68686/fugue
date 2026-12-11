@@ -3,16 +3,15 @@ package edge
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeartifact"
 	"fugue/internal/testkit"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
 )
 
 func servingMemoryFixture(tb testing.TB) (*Service, model.EdgeRouteBundle, model.EdgeRouteIntentSnapshot) {

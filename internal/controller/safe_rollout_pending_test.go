@@ -3,14 +3,13 @@ package controller
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/operationqueue"
-	"fugue/internal/testkit"
 )
 
 type deadlineEdgeObserver struct{}

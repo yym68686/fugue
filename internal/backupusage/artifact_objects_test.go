@@ -1,14 +1,12 @@
 package backupusage
 
 import (
-	"testing"
-
 	"fugue/internal/model"
+	"testing"
 )
 
 func TestBackupArtifactObjectKeysForDeletion(t *testing.T) {
 	t.Parallel()
-
 	valid := model.BackupArtifact{
 		RunID:             "backup_run_test",
 		Kind:              model.BackupArtifactKindAppPGDump,
@@ -23,7 +21,6 @@ func TestBackupArtifactObjectKeysForDeletion(t *testing.T) {
 	if len(keys) != 2 || keys[0] != valid.ObjectKey || keys[1] != valid.ManifestObjectKey {
 		t.Fatalf("unexpected deletion keys: %#v", keys)
 	}
-
 	snapshot := valid
 	snapshot.Kind = model.BackupArtifactKindDataSnapshot
 	snapshot.ObjectKey = "snapshot-owned-by-workspace"
@@ -34,26 +31,22 @@ func TestBackupArtifactObjectKeysForDeletion(t *testing.T) {
 	if len(keys) != 1 || keys[0] != snapshot.ManifestObjectKey {
 		t.Fatalf("snapshot blob would be deleted: %#v", keys)
 	}
-
 	unsafe := valid
 	unsafe.ObjectKey = "apps/tenant/project/app/other-run/../backup_run_test/database.dump"
 	if _, err := OwnedObjectKeys(unsafe); err == nil {
 		t.Fatal("unsafe path was accepted")
 	}
-
 	wrongRun := valid
 	wrongRun.ObjectKey = "apps/tenant/project/app/another-run/database.dump"
 	if _, err := OwnedObjectKeys(wrongRun); err == nil {
 		t.Fatal("object outside the artifact run was accepted")
 	}
-
 	missingKeys := valid
 	missingKeys.ObjectKey = ""
 	missingKeys.ManifestObjectKey = ""
 	if _, err := OwnedObjectKeys(missingKeys); err == nil {
 		t.Fatal("artifact without object keys was treated as successfully deletable")
 	}
-
 	databaseManifest := missingKeys
 	databaseManifest.Kind = model.BackupArtifactKindLonghornSnapshot
 	keys, err = OwnedObjectKeys(databaseManifest)

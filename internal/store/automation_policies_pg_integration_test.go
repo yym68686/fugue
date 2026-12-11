@@ -3,15 +3,13 @@ package store
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5/pgconn"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestAutomationPolicyPostgresIntegration(t *testing.T) {

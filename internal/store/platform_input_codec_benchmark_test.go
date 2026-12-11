@@ -4,14 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"hash"
 	"math/rand"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func syntheticCodecSnapshot() platformconfig.RuntimeSnapshot {

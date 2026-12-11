@@ -2,14 +2,13 @@ package dnsserver
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func TestDNSReleaseBridgePreservesEquivalentPhysicalOrder(t *testing.T) {

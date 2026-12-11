@@ -3,11 +3,10 @@ package inventoryscan
 import (
 	"bytes"
 	"fmt"
+	"fugue/internal/backupusage"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/backupusage"
 )
 
 func inventoryPagesFixture() checkpoint {

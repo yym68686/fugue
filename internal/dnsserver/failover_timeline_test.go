@@ -1,12 +1,11 @@
 package dnsserver
 
 import (
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func TestDNSFailoverTimelineBoundsLastPrimaryAnswerByOriginalProofExpiry(t *testing.T) {

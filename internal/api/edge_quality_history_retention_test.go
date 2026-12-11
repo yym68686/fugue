@@ -4,16 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"reflect"
-	"sync"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
 )
 
 func TestComparisonHistorySurvivesAvailabilityPublicationAndRestart(t *testing.T) {

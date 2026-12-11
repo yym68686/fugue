@@ -2,11 +2,7 @@ package cli
 
 import (
 	"context"
-	"strings"
-	"testing"
-
 	"fugue/internal/livediagnostics"
-
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -14,6 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
+	"strings"
+	"testing"
 )
 
 func TestDirectPlatformDiagnosticsFreezesTrustedTargetAndRunner(t *testing.T) {

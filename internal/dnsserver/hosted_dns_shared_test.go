@@ -1,14 +1,6 @@
 package dnsserver
 
 import (
-	"net"
-	"path/filepath"
-	"reflect"
-	"slices"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
@@ -16,6 +8,13 @@ import (
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"net"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 )
 
 // Both domains depend on the SAME RR, not merely on similar records.

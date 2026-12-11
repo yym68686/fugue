@@ -3,10 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
-	"time"
-
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"time"
 )
 
 type routeDelivery struct {

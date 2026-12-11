@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
 	"net"
 	"strings"
-
-	"fugue/internal/model"
 )
 
 const (

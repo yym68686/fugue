@@ -2,12 +2,11 @@ package api
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestManagedAppStoreSnapshotMatchesPointReads(t *testing.T) {

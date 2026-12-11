@@ -8,15 +8,13 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	c "fugue/internal/staticedgecontract"
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
-
-	c "fugue/internal/staticedgecontract"
-
-	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 )
 
 func loadStaticEdgeBundle(path string) (c.Bundle, error) {

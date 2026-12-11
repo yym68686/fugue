@@ -3,11 +3,10 @@ package offlinerecovery
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func previewFixture() []platformproducer.OfflineEdge {

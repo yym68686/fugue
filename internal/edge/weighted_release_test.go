@@ -1,13 +1,12 @@
 package edge
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestSelectWeightedEdgeRouteUpstreamIsSticky(t *testing.T) {

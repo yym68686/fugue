@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 type activationFixtureExecutor struct {

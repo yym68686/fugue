@@ -2,15 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newSourceUploadCommand() *cobra.Command {
@@ -19,7 +17,6 @@ func (c *CLI) newSourceUploadCommand() *cobra.Command {
 		c.newSourceUploadStatusCommand(),
 		c.newSourceUploadResumeCommand(),
 		c.newSourceUploadDownloadCommand())
-
 }
 
 func (c *CLI) newSourceUploadShowCommand() *cobra.Command {
@@ -33,10 +30,7 @@ func (c *CLI) newSourceUploadShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"source_upload": inspection}, func() error {
-
-				return renderSourceUploadInspection(c.stdout, inspection)
-			})
+			return c.renderJSONOr(map[string]any{"source_upload": inspection}, func() error { return renderSourceUploadInspection(c.stdout, inspection) })
 		}),
 	}
 }
@@ -82,12 +76,7 @@ inspection still uses the current API key, but the archive bytes require
 			if err := os.WriteFile(outputPath, archiveBytes, 0o600); err != nil {
 				return fmt.Errorf("write archive %s: %w", outputPath, err)
 			}
-			return c.renderJSONOr(map[string]any{
-				"source_upload": upload,
-				"archive":       outputPath,
-				"bytes":         len(archiveBytes),
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"source_upload": upload, "archive": outputPath, "bytes": len(archiveBytes)}, func() error {
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "upload_id", Value: strings.TrimSpace(upload.ID)},
 					kvPair{Key: "archive", Value: outputPath},
@@ -134,7 +123,6 @@ func writeSourceUploadReferenceTable(w io.Writer, references []model.SourceUploa
 	})
 	return writeTabTable(w,
 		"OPERATION\tTYPE\tSTATUS\tAPP\tBUILD\tSOURCE_DIR\tIMAGE\tUPDATED", func(tw *errWriter) {
-
 			for _, reference := range sorted {
 				appName := firstNonEmptyTrimmed(strings.TrimSpace(reference.AppName), strings.TrimSpace(reference.AppID))
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
@@ -146,8 +134,6 @@ func writeSourceUploadReferenceTable(w io.Writer, references []model.SourceUploa
 					strings.TrimSpace(reference.SourceDir),
 					strings.TrimSpace(reference.ResolvedImageRef),
 					formatTime(reference.UpdatedAt))
-
 			}
 		})
-
 }

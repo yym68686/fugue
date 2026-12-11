@@ -1,11 +1,10 @@
 package dnsserver
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestDNSLateSuccessorFactsRequireExactFreshObservation(t *testing.T) {

@@ -2,15 +2,13 @@ package cli
 
 import (
 	"fmt"
-	"os"
-	"strings"
-	"time"
-
 	climonitor "fugue/internal/cli/monitor"
 	cliterminal "fugue/internal/cli/terminal"
 	"fugue/internal/model"
-
 	xterm "golang.org/x/term"
+	"os"
+	"strings"
+	"time"
 )
 
 type monitorOptions struct {
@@ -53,20 +51,12 @@ func (c *CLI) renderMonitorSnapshot(snapshot climonitor.Snapshot) error {
 }
 
 func monitorControls(opts monitorOptions) climonitor.Controls {
-	return climonitor.Controls{
-		Filter: strings.TrimSpace(opts.Filter),
-		Search: strings.TrimSpace(opts.Search),
-		Sort:   strings.TrimSpace(opts.Sort),
-	}
+	return climonitor.Controls{Filter: strings.TrimSpace(opts.Filter), Search: strings.TrimSpace(opts.Search), Sort: strings.TrimSpace(opts.Sort)}
 }
 
 func buildOperationMonitorSnapshot(op model.Operation, opts monitorOptions) climonitor.Snapshot {
 	status := firstNonEmptyTrimmed(op.Status, "unknown")
-	summary := []string{
-		"operation_id=" + firstNonEmptyTrimmed(op.ID, "-"),
-		"type=" + firstNonEmptyTrimmed(op.Type, "-"),
-		"status=" + status,
-	}
+	summary := []string{"operation_id=" + firstNonEmptyTrimmed(op.ID, "-"), "type=" + firstNonEmptyTrimmed(op.Type, "-"), "status=" + status}
 	if op.AppID != "" {
 		summary = append(summary, "app_id="+op.AppID)
 	}
@@ -99,12 +89,7 @@ func buildOperationMonitorSnapshot(op model.Operation, opts monitorOptions) clim
 }
 
 func buildProjectMonitorSnapshot(snapshot any, opts monitorOptions) climonitor.Snapshot {
-	out := climonitor.Snapshot{
-		Title:      "Projects",
-		ObservedAt: time.Now().UTC(),
-		Controls:   monitorControls(opts),
-		ResumeHint: "fugue project watch",
-	}
+	out := climonitor.Snapshot{Title: "Projects", ObservedAt: time.Now().UTC(), Controls: monitorControls(opts), ResumeHint: "fugue project watch"}
 	switch value := snapshot.(type) {
 	case consoleGalleryResponse:
 		out.Summary = []string{fmt.Sprintf("projects=%d", len(value.Projects))}
@@ -147,12 +132,7 @@ func buildProjectMonitorSnapshot(snapshot any, opts monitorOptions) climonitor.S
 		}
 		operationRows := make([][]string, 0, len(value.Detail.Operations))
 		for _, op := range value.Detail.Operations {
-			operationRows = append(operationRows, []string{
-				firstNonEmptyTrimmed(op.ID, "-"),
-				firstNonEmptyTrimmed(op.Type, "-"),
-				firstNonEmptyTrimmed(op.Status, "-"),
-				firstNonEmptyTrimmed(op.AppID, "-"),
-			})
+			operationRows = append(operationRows, []string{firstNonEmptyTrimmed(op.ID, "-"), firstNonEmptyTrimmed(op.Type, "-"), firstNonEmptyTrimmed(op.Status, "-"), firstNonEmptyTrimmed(op.AppID, "-")})
 		}
 		out.Sections = []climonitor.Section{
 			{Title: "apps", Headers: []string{"APP", "PHASE", "REPLICAS", "RUNTIME", "URL"}, Rows: appRows},
@@ -169,10 +149,7 @@ func buildClusterTopSnapshot(nodes []model.ClusterNode, runtimes []model.Runtime
 			readyNodes++
 		}
 	}
-	summary := []string{
-		fmt.Sprintf("nodes=%d ready=%d", len(nodes), readyNodes),
-		fmt.Sprintf("runtimes=%d", len(runtimes)),
-	}
+	summary := []string{fmt.Sprintf("nodes=%d ready=%d", len(nodes), readyNodes), fmt.Sprintf("runtimes=%d", len(runtimes))}
 	if controlPlane != nil {
 		summary = append(summary, "control_plane="+firstNonEmptyTrimmed(controlPlane.Status, "-"))
 		if controlPlane.DeployWorkflow != nil {
@@ -220,14 +197,7 @@ func buildClusterTopSnapshot(nodes []model.ClusterNode, runtimes []model.Runtime
 		}
 		sections = append(sections, climonitor.Section{Title: "control plane", Headers: []string{"COMPONENT", "STATUS", "READY", "VERSION"}, Rows: componentRows})
 	}
-	return climonitor.Snapshot{
-		Title:      "Admin cluster top",
-		ObservedAt: time.Now().UTC(),
-		Controls:   monitorControls(opts),
-		Summary:    summary,
-		Sections:   sections,
-		ResumeHint: "fugue admin cluster top",
-	}
+	return climonitor.Snapshot{Title: "Admin cluster top", ObservedAt: time.Now().UTC(), Controls: monitorControls(opts), Summary: summary, Sections: sections, ResumeHint: "fugue admin cluster top"}
 }
 
 func appRouteURL(app model.App) string {

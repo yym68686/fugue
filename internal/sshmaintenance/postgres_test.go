@@ -4,15 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestPostgresRewrapPreservesIdentityAndRequiresExactPlan(test *testing.T) {

@@ -3,15 +3,14 @@ package edge
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func isolatedTestBundle() model.EdgeRouteBundle {

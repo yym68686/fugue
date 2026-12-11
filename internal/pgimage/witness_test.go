@@ -1,11 +1,10 @@
 package pgimage
 
 import (
-	"maps"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"maps"
+	"testing"
 )
 
 func TestCompletionProofPreservesDurableWitness(t *testing.T) {

@@ -3,6 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/frontnetwork"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
+	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -10,17 +19,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/frontnetwork"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-
-	"fugue/internal/testkit"
-	corev1 "k8s.io/api/core/v1"
-	discoveryv1 "k8s.io/api/discovery/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 func publicNetworkFixture() (model.EdgeNode, corev1.Service, corev1.Pod, discoveryv1.EndpointSliceList) {

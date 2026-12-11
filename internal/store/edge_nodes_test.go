@@ -1,11 +1,10 @@
 package store
 
 import (
-	"path/filepath"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"path/filepath"
+	"testing"
 )
 
 func TestEdgeNodeControlProjectsOnlyTheSelectedNodeToInstances(t *testing.T) {

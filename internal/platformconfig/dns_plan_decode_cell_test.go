@@ -2,11 +2,10 @@ package platformconfig_test
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 type countedDNSCellJSON struct {

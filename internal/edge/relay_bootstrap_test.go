@@ -7,15 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fugue/internal/config"
+	"fugue/internal/edge/relayroute"
+	"fugue/internal/testkit"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/edge/relayroute"
-	"fugue/internal/testkit"
 )
 
 func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {

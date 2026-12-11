@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/gorilla/websocket"
+	"github.com/spf13/cobra"
 	"io"
 	"net"
 	"os"
@@ -13,11 +16,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/gorilla/websocket"
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
@@ -28,7 +26,6 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 		Clean    bool
 		Wait     bool
 	}{Format: model.AppDatabaseImportFormatAuto, Wait: true}
-
 	cmd := &cobra.Command{
 		Use:   "import <app>",
 		Short: "Import a dump into the app managed Postgres database",
@@ -38,11 +35,7 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("read dump: %w", err)
 			}
-			response, err := client.ImportAppDatabase(app.ID, model.AppDatabaseImportRequest{
-				Label:  strings.TrimSpace(opts.Label),
-				Clean:  opts.Clean,
-				Format: normalizeCLIAppDatabaseImportFormat(opts.Format),
-			}, filepath.Base(opts.DumpPath), dumpBytes)
+			response, err := client.ImportAppDatabase(app.ID, model.AppDatabaseImportRequest{Label: strings.TrimSpace(opts.Label), Clean: opts.Clean, Format: normalizeCLIAppDatabaseImportFormat(opts.Format)}, filepath.Base(opts.DumpPath), dumpBytes)
 			if err != nil {
 				return err
 			}
@@ -62,7 +55,6 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.Clean, "clean", false, "Ask the importer to clean existing objects before restoring")
 	cmd.Flags().BoolVar(&opts.Wait, "wait", true, "Wait for the import job to finish")
 	_ = cmd.MarkFlagRequired("dump")
-
 	statusCmd := &cobra.Command{
 		Use:   "status <app>",
 		Short: "Show the latest app database import job",
@@ -75,7 +67,6 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 			return c.renderAppDatabaseImportStatus(response.App, response.Job, "status")
 		}),
 	}
-
 	retryCmd := &cobra.Command{
 		Use:   "retry <app>",
 		Short: "Retry the latest failed app database import job",
@@ -88,7 +79,6 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 			return c.renderAppDatabaseImportStatus(response.App, response.Job, "retry")
 		}),
 	}
-
 	verifyCmd := &cobra.Command{
 		Use:   "verify <app>",
 		Short: "Verify the app database is reachable after import",
@@ -105,10 +95,7 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 				return err
 			}
 			if c.wantsJSON() {
-				payload := map[string]any{
-					"app":    app,
-					"result": response,
-				}
+				payload := map[string]any{"app": app, "result": response}
 				return c.writeJSON(payload)
 			}
 			return writeKeyValues(c.stdout,
@@ -119,7 +106,6 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 			)
 		}),
 	}
-
 	cmd.AddCommand(statusCmd, retryCmd, verifyCmd)
 	return cmd
 }
@@ -127,7 +113,6 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 func (c *CLI) newAppDatabaseAccessCommand() *cobra.Command {
 	return newGroupCmd("access",
 		"Manage external access grants for the app managed Postgres database", nil, c.newAppDatabaseAccessShowCommand(), c.newAppDatabaseAccessCreateCommand(), c.newAppDatabaseAccessRevokeCommand(), c.newAppDatabaseAccessTunnelCommand())
-
 }
 
 func (c *CLI) newAppDatabaseAccessShowCommand() *cobra.Command {
@@ -162,11 +147,7 @@ func (c *CLI) newAppDatabaseAccessCreateCommand() *cobra.Command {
 			if mode == "" {
 				return fmt.Errorf("mode must be read-write")
 			}
-			response, err := client.CreateAppDatabaseAccessGrant(app.ID, model.AppDatabaseAccessGrantCreateRequest{
-				Label:            strings.TrimSpace(opts.Label),
-				Mode:             mode,
-				ExpiresInMinutes: opts.ExpiresMinutes,
-			})
+			response, err := client.CreateAppDatabaseAccessGrant(app.ID, model.AppDatabaseAccessGrantCreateRequest{Label: strings.TrimSpace(opts.Label), Mode: mode, ExpiresInMinutes: opts.ExpiresMinutes})
 			if err != nil {
 				return err
 			}
@@ -190,12 +171,7 @@ func (c *CLI) newAppDatabaseAccessRevokeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{
-				"app":      redactAppForOutput(app),
-				"removed":  response.Removed,
-				"grant_id": strings.TrimSpace(args[1]),
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"app": redactAppForOutput(app), "removed": response.Removed, "grant_id": strings.TrimSpace(args[1])}, func() error {
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: app.ID},
 					kvPair{Key: "grant_id", Value: strings.TrimSpace(args[1])},
@@ -254,11 +230,7 @@ func (c *CLI) waitForAppDatabaseImportJob(client *Client, appID, jobID string) (
 
 func (c *CLI) renderAppDatabaseImportStatus(app model.App, job *model.AppDatabaseImportJob, action string) error {
 	if c.wantsJSON() {
-		payload := map[string]any{
-			"app":    redactAppForOutput(app),
-			"job":    job,
-			"action": action,
-		}
+		payload := map[string]any{"app": redactAppForOutput(app), "job": job, "action": action}
 		return c.writeJSON(payload)
 	}
 	pairs := []kvPair{
@@ -281,10 +253,7 @@ func (c *CLI) renderAppDatabaseImportStatus(app model.App, job *model.AppDatabas
 
 func (c *CLI) renderAppDatabaseAccessResponse(app model.App, grants []model.AppDatabaseAccessGrant) error {
 	if c.wantsJSON() {
-		return c.writeJSON(map[string]any{
-			"app":    redactAppForOutput(app),
-			"grants": grants,
-		})
+		return c.writeJSON(map[string]any{"app": redactAppForOutput(app), "grants": grants})
 	}
 	pairs := []kvPair{
 		{Key: "app_id", Value: app.ID},
@@ -305,14 +274,7 @@ func (c *CLI) renderAppDatabaseAccessResponse(app model.App, grants []model.AppD
 func (c *CLI) renderAppDatabaseAccessGrantCreate(app model.App, response appDatabaseAccessGrantCreateResponse, listen string) error {
 	grant := response.Grant
 	tunnelCommand := fmt.Sprintf("fugue app db access tunnel %s --grant-id %s --token %s --listen %s", app.Name, grant.ID, response.Secret, strings.TrimSpace(listen))
-	return c.renderJSONOr(map[string]any{
-		"app":            redactAppForOutput(app),
-		"grant":          grant,
-		"secret":         response.Secret,
-		"listen":         strings.TrimSpace(listen),
-		"tunnel_command": tunnelCommand,
-	}, func() error {
-
+	return c.renderJSONOr(map[string]any{"app": redactAppForOutput(app), "grant": grant, "secret": response.Secret, "listen": strings.TrimSpace(listen), "tunnel_command": tunnelCommand}, func() error {
 		return writeKeyValues(c.stdout,
 			kvPair{Key: "app_id", Value: app.ID},
 			kvPair{Key: "grant_id", Value: grant.ID},
@@ -331,10 +293,8 @@ func (c *CLI) serveAppDatabaseTunnel(ctx context.Context, client *Client, appID,
 		return fmt.Errorf("listen on %s: %w", listen, err)
 	}
 	defer listener.Close()
-
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
 	if !c.wantsJSON() {
 		_, _ = fmt.Fprintf(c.stderr, "database tunnel listening on %s\n", listen)
 	}
@@ -342,7 +302,6 @@ func (c *CLI) serveAppDatabaseTunnel(ctx context.Context, client *Client, appID,
 		<-ctx.Done()
 		_ = listener.Close()
 	}()
-
 	var wg sync.WaitGroup
 	for {
 		conn, acceptErr := listener.Accept()
@@ -377,7 +336,6 @@ func (c *CLI) proxyAppDatabaseConnection(ctx context.Context, client *Client, ap
 		return err
 	}
 	defer wsConn.Close()
-
 	errCh := make(chan error, 2)
 	go func() {
 		buffer := make([]byte, 32*1024)

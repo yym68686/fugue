@@ -5,16 +5,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing.T) {

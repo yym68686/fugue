@@ -5,14 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/platformconsumer"
+	"fugue/internal/testkit"
 	"log"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconsumer"
-	"fugue/internal/testkit"
 )
 
 func TestDNSSyncObservationPreservesContextAndHidesError(t *testing.T) {

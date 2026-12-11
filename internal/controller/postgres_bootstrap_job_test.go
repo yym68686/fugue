@@ -4,19 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/pgretire"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	"io"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/pgretire"
-	"fugue/internal/runtime"
-
-	"fugue/internal/testkit"
-	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
 func bootstrapJSON(t *testing.T, obj any) string {

@@ -4,13 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"net/http"
 	"path"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type backingServiceResizeRequest struct {
@@ -162,10 +160,7 @@ func (c *Client) ResizeBackingService(
 	if err != nil {
 		var serverErr *apiServerError
 		if errors.As(err, &serverErr) {
-			return backingServiceResizeResponse{}, &backingServiceResizeClientError{
-				StatusCode: serverErr.StatusCode,
-				Retryable:  serverErr.Response.Retryable,
-			}
+			return backingServiceResizeResponse{}, &backingServiceResizeClientError{StatusCode: serverErr.StatusCode, Retryable: serverErr.Response.Retryable}
 		}
 		return backingServiceResizeResponse{}, &backingServiceResizeClientError{}
 	}
@@ -198,16 +193,10 @@ func (c *CLI) newServicePostgresResizeCommand() *cobra.Command {
 					return fmt.Errorf("all four resource flags are required")
 				}
 			}
-			target := model.ResourceSpec{
-				CPUMilliCores:        opts.CPURequest,
-				MemoryMebibytes:      opts.MemoryRequest,
-				CPULimitMilliCores:   opts.CPULimit,
-				MemoryLimitMebibytes: opts.MemoryLimit,
-			}
+			target := model.ResourceSpec{CPUMilliCores: opts.CPURequest, MemoryMebibytes: opts.MemoryRequest, CPULimitMilliCores: opts.CPULimit, MemoryLimitMebibytes: opts.MemoryLimit}
 			if err := validateManualPostgresResizeEnvelope(target); err != nil {
 				return err
 			}
-
 			client, err := c.newClient()
 			if err != nil {
 				return err
@@ -223,7 +212,6 @@ func (c *CLI) newServicePostgresResizeCommand() *cobra.Command {
 			if !isManagedPostgresBackingService(service) {
 				return fmt.Errorf("backing service %q is not an active managed Postgres service", args[0])
 			}
-
 			response, err := client.ResizeBackingService(service.ID, target)
 			if err != nil {
 				return err
@@ -247,7 +235,6 @@ func (c *CLI) newServicePostgresResizeCommand() *cobra.Command {
 					return fmt.Errorf("database resize operation %s completed but the backing service could not be refreshed", operation.ID)
 				}
 			}
-
 			if c.wantsJSON() {
 				payload := map[string]any{
 					"backing_service":             redactBackingServiceForOutput(service),
@@ -263,7 +250,6 @@ func (c *CLI) newServicePostgresResizeCommand() *cobra.Command {
 				}
 				return c.writeJSON(payload)
 			}
-
 			pairs := []kvPair{
 				{Key: "operation_id", Value: operation.ID},
 				{Key: "operation_status", Value: operation.Status},

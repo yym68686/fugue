@@ -2,12 +2,11 @@ package store
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) {

@@ -2,17 +2,16 @@ package api
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/observability"
+	releasevalues "fugue/internal/releaseflow/contract"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/observability"
-	releasevalues "fugue/internal/releaseflow/contract"
-	"fugue/internal/testkit"
 )
 
 func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {

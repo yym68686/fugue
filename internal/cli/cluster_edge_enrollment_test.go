@@ -3,16 +3,15 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/model/edgecohort"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/model/edgecohort"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func readyEnrollmentPods() []model.ClusterPod {

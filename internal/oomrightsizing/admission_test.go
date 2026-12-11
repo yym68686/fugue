@@ -1,10 +1,9 @@
 package oomrightsizing
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestOOMExpandedResourceSpecGrowsRequestAndLimitWithoutChangingCPU(t *testing.T) {

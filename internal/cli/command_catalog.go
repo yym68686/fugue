@@ -2,11 +2,10 @@ package cli
 
 import (
 	"fmt"
-	"sort"
-	"strings"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"sort"
+	"strings"
 )
 
 type commandFlagInfo struct {
@@ -106,10 +105,7 @@ func (c *CLI) newCatalogHelpCommand(root *cobra.Command) *cobra.Command {
 			}
 			return nil
 		}
-		return c.renderJSONOr(map[string]any{"schema_version": 1, "commands": commandCatalog(target, all)}, func() error {
-
-			return target.Help()
-		})
+		return c.renderJSONOr(map[string]any{"schema_version": 1, "commands": commandCatalog(target, all)}, func() error { return target.Help() })
 	}}
 	cmd.Flags().StringVar(&format, "format", "text", "Help format: text or markdown")
 	cmd.Flags().BoolVar(&all, "all", false, "Include deprecated and hidden compatibility commands")

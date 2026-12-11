@@ -3,18 +3,17 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/storagerecovery"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/storagerecovery"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestColdStorageRetryCannotChangeHistoryOrActivatedDestination(t *testing.T) {

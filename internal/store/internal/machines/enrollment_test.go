@@ -2,14 +2,13 @@ package machines
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/model/edgecohort"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/model/edgecohort"
-	"fugue/internal/testkit"
 )
 
 func TestEdgeAdmissionRequiresExactLiveIntentAndSurvivesRediscovery(t *testing.T) {

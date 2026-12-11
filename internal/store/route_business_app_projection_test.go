@@ -3,12 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func routeBusinessExecutionFixture() model.App {

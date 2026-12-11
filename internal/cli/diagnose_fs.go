@@ -2,16 +2,14 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	fugueruntime "fugue/internal/runtime"
+	"github.com/spf13/cobra"
 	"io"
 	"path"
 	"strings"
 	"text/tabwriter"
 	"time"
-
-	"fugue/internal/model"
-	fugueruntime "fugue/internal/runtime"
-
-	"github.com/spf13/cobra"
 )
 
 const filesystemDiagnosisSchemaVersion = "fugue.diagnose-fs.v1"
@@ -71,11 +69,7 @@ type filesystemDiagnosisResult struct {
 }
 
 func (c *CLI) newDiagnoseFilesystemCommand() *cobra.Command {
-	opts := filesystemDiagnosisOptions{
-		Source:    "auto",
-		Component: "app",
-		TailLines: 200,
-	}
+	opts := filesystemDiagnosisOptions{Source: "auto", Component: "app", TailLines: 200}
 	cmd := &cobra.Command{
 		Use:   "fs <app>",
 		Short: "Diagnose filesystem and exec-path failures for one app",
@@ -126,7 +120,6 @@ func (c *CLI) runFilesystemDiagnosis(client *Client, app model.App, opts filesys
 	if err != nil {
 		return filesystemDiagnosisResult{}, withExitCode(err, ExitCodeUserInput)
 	}
-
 	accessMode, mountRoot := determineFilesystemDiagnosisScope(app, requestPath, opts.Source)
 	namespace := fugueruntime.NamespaceForTenant(app.TenantID)
 	phase, _, _, _ := appObservedDisplayProjection(app)
@@ -145,7 +138,6 @@ func (c *CLI) runFilesystemDiagnosis(client *Client, app model.App, opts filesys
 		Summary:       "filesystem path is accessible",
 		Redacted:      c.shouldRedact(),
 	}
-
 	podInventory, podInventoryErr := client.GetAppRuntimePods(app.ID, component)
 	if podInventoryErr != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("runtime pod inventory unavailable: %v", podInventoryErr))
@@ -156,13 +148,11 @@ func (c *CLI) runFilesystemDiagnosis(client *Client, app model.App, opts filesys
 		result.SelectedPodOK = selectedPodOK
 		result.Pods = snapshotFilesystemPods(podInventory)
 	}
-
 	if diagnosis, err := client.TryGetAppDiagnosis(app.ID, component); err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("runtime diagnosis unavailable: %v", err))
 	} else if diagnosis != nil {
 		result.RuntimeDiagnosis = diagnosis
 	}
-
 	if probeKind, probeErr := c.probeFilesystemPath(client, app.ID, component, requestPath, opts.Pod); probeErr == nil {
 		result.ProbeKind = probeKind
 		return result, nil
@@ -170,7 +160,6 @@ func (c *CLI) runFilesystemDiagnosis(client *Client, app model.App, opts filesys
 		result.ProbeStatus = workflowResultStatusFail
 		result.RawError = probeErr.Error()
 	}
-
 	if strings.TrimSpace(result.SelectedPod) != "" && strings.TrimSpace(result.SelectedContainer) != "" {
 		if rawExecErr := c.tryRawFilesystemExecProbe(client, namespace, result.SelectedPod, result.SelectedContainer, requestPath); rawExecErr != nil {
 			result.RawExecError = rawExecErr.Error()
@@ -180,12 +169,7 @@ func (c *CLI) runFilesystemDiagnosis(client *Client, app model.App, opts filesys
 		} else {
 			result.LogEvidence = logs
 		}
-		if events, err := client.ListClusterEvents(clusterEventsOptions{
-			Namespace: namespace,
-			Kind:      "Pod",
-			Name:      result.SelectedPod,
-			Limit:     20,
-		}); err != nil {
+		if events, err := client.ListClusterEvents(clusterEventsOptions{Namespace: namespace, Kind: "Pod", Name: result.SelectedPod, Limit: 20}); err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("pod events unavailable: %v", err))
 			if result.RuntimeDiagnosis != nil && len(result.RuntimeDiagnosis.Events) > 0 {
 				result.Events = append([]model.ClusterEvent(nil), result.RuntimeDiagnosis.Events...)
@@ -196,7 +180,6 @@ func (c *CLI) runFilesystemDiagnosis(client *Client, app model.App, opts filesys
 	} else if result.RuntimeDiagnosis != nil && len(result.RuntimeDiagnosis.Events) > 0 {
 		result.Events = append([]model.ClusterEvent(nil), result.RuntimeDiagnosis.Events...)
 	}
-
 	result.FailureClass = classifyFilesystemDiagnosisFailure(result)
 	result.Summary = summarizeFilesystemDiagnosis(result)
 	return result, filesystemDiagnosisExitError(result)
@@ -275,13 +258,7 @@ func snapshotFilesystemPods(inventory model.AppRuntimePodInventory) []filesystem
 	sortClusterPodsForEvidence(pods)
 	snapshots := make([]filesystemPodSnapshot, 0, len(pods))
 	for _, pod := range pods {
-		snapshot := filesystemPodSnapshot{
-			Name:      strings.TrimSpace(pod.Name),
-			Phase:     strings.TrimSpace(pod.Phase),
-			Ready:     pod.Ready,
-			Node:      strings.TrimSpace(pod.NodeName),
-			StartTime: pod.StartTime,
-		}
+		snapshot := filesystemPodSnapshot{Name: strings.TrimSpace(pod.Name), Phase: strings.TrimSpace(pod.Phase), Ready: pod.Ready, Node: strings.TrimSpace(pod.NodeName), StartTime: pod.StartTime}
 		for _, container := range pod.Containers {
 			snapshot.Containers = append(snapshot.Containers, filesystemContainerSnapshot{
 				Name:         strings.TrimSpace(container.Name),
@@ -313,14 +290,7 @@ func (c *CLI) probeFilesystemPath(client *Client, appID, component, requestPath,
 
 func (c *CLI) tryRawFilesystemExecProbe(client *Client, namespace, pod, container, requestPath string) error {
 	command := []string{"sh", "-lc", "ls -ld -- " + shellSingleQuote(path.Clean(requestPath))}
-	_, err := client.ExecClusterPod(clusterExecRequest{
-		Namespace: namespace,
-		Pod:       pod,
-		Container: container,
-		Command:   command,
-		Retries:   1,
-		Timeout:   15 * time.Second,
-	})
+	_, err := client.ExecClusterPod(clusterExecRequest{Namespace: namespace, Pod: pod, Container: container, Command: command, Retries: 1, Timeout: 15 * time.Second})
 	return err
 }
 
@@ -333,24 +303,11 @@ func shellSingleQuote(value string) string {
 }
 
 func (c *CLI) collectFilesystemLogEvidence(client *Client, namespace, pod, container string, tailLines int) ([]string, error) {
-	logs, err := client.GetClusterLogs(clusterLogsOptions{
-		Namespace: namespace,
-		Pod:       pod,
-		Container: container,
-		TailLines: tailLines,
-	})
+	logs, err := client.GetClusterLogs(clusterLogsOptions{Namespace: namespace, Pod: pod, Container: container, TailLines: tailLines})
 	if err != nil {
 		return nil, err
 	}
-	lines := extractRelevantLogLines(logs.Logs, []string{
-		"error",
-		"denied",
-		"eof",
-		"upgrade",
-		"timeout",
-		"not found",
-		"permission",
-	}, 12)
+	lines := extractRelevantLogLines(logs.Logs, []string{"error", "denied", "eof", "upgrade", "timeout", "not found", "permission"}, 12)
 	if len(lines) > 0 {
 		return lines, nil
 	}

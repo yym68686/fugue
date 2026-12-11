@@ -2,15 +2,14 @@ package api
 
 import (
 	"context"
+	"fugue/internal/edgecontrol"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/edgecontrol"
-	"fugue/internal/testkit"
 )
 
 func TestParseEdgeAuthorityServicesDefaultsToEmpty(t *testing.T) {

@@ -3,6 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -13,11 +17,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestEdgeRouteIntentsRequireExactEdgeControlIdentity(t *testing.T) {

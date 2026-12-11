@@ -2,12 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"strconv"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const (
@@ -17,15 +15,12 @@ const (
 
 func (c *CLI) newRuntimeCommand() *cobra.Command {
 	return newGroupCmd("runtime",
-
 		"Inspect and enroll runtimes", []string{"runtimes"},
-
 		c.newRuntimeListCommand(),
 		c.newRuntimeShowCommand(),
 		c.newRuntimeEnrollCommand(),
 		c.newRuntimeDoctorCommand(),
 		c.newRuntimeSharingCommand())
-
 }
 
 func (c *CLI) newRuntimeSharingCommand() *cobra.Command {
@@ -40,13 +35,9 @@ func (c *CLI) newRuntimeSharingCommand() *cobra.Command {
 			if err := client.doJSON("POST", "/v1/runtimes/"+runtimeObj.ID+"/byovps-sharing", map[string]string{"sharing": args[1]}, &response); err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return c.renderRuntimeDetail(client, response.Runtime)
-			})
+			return c.renderJSONOr(response, func() error { return c.renderRuntimeDetail(client, response.Runtime) })
 		}),
 	})
-
 }
 
 func (c *CLI) newRuntimeScopeCommand() *cobra.Command {
@@ -61,13 +52,9 @@ func (c *CLI) newRuntimeScopeCommand() *cobra.Command {
 			if err := client.doJSON("POST", "/v1/runtimes/"+runtimeObj.ID+"/scope", map[string]string{"cluster_scope": args[1]}, &response); err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return c.renderRuntimeDetail(client, response.Runtime)
-			})
+			return c.renderJSONOr(response, func() error { return c.renderRuntimeDetail(client, response.Runtime) })
 		}),
 	})
-
 }
 
 func (c *CLI) newRuntimeListCommand() *cobra.Command {
@@ -97,7 +84,6 @@ func (c *CLI) newRuntimeListCommand() *cobra.Command {
 				runtimes = filtered
 			}
 			return c.renderJSONOr(map[string]any{"runtimes": runtimes}, func() error {
-
 				return writeRuntimeTableWithContext(c.stdout, runtimes, c.loadTenantNames(client), c.showIDs())
 			})
 		}),
@@ -115,10 +101,7 @@ func (c *CLI) newRuntimeShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error {
-
-				return c.renderRuntimeDetail(client, runtimeObj)
-			})
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error { return c.renderRuntimeDetail(client, runtimeObj) })
 		}),
 	}
 }
@@ -206,10 +189,7 @@ func (c *CLI) newRuntimeAccessSetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error {
-
-				return c.renderRuntimeDetail(client, runtimeObj)
-			})
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error { return c.renderRuntimeDetail(client, runtimeObj) })
 		}),
 	}
 }
@@ -283,7 +263,6 @@ func (c *CLI) newRuntimePoolCommand() *cobra.Command {
 	return newGroupCmd("pool",
 		"Inspect and update runtime pool behavior", nil, c.newRuntimePoolShowCommand(),
 		c.newRuntimePoolSetCommand())
-
 }
 
 func (c *CLI) newRuntimePoolShowCommand() *cobra.Command {
@@ -296,10 +275,7 @@ func (c *CLI) newRuntimePoolShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error {
-
-				return c.renderRuntimeDetail(client, runtimeObj)
-			})
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error { return c.renderRuntimeDetail(client, runtimeObj) })
 		}),
 	}
 }
@@ -334,7 +310,6 @@ func (c *CLI) newRuntimeOfferCommand() *cobra.Command {
 	return newGroupCmd("offer",
 		"Inspect and update a runtime public offer", nil, c.newRuntimeOfferShowCommand(),
 		c.newRuntimeOfferSetCommand())
-
 }
 
 func (c *CLI) newRuntimeOfferShowCommand() *cobra.Command {
@@ -347,11 +322,7 @@ func (c *CLI) newRuntimeOfferShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{
-				"runtime":      runtimeObj,
-				"public_offer": runtimeObj.PublicOffer,
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj, "public_offer": runtimeObj.PublicOffer}, func() error {
 				return c.renderRuntimeOffer(client, runtimeObj)
 			})
 		}),
@@ -386,11 +357,7 @@ func (c *CLI) newRuntimeOfferSetCommand() *cobra.Command {
 				return fmt.Errorf("one of --monthly-usd, --free, --free-cpu, --free-memory, or --free-storage is required")
 			}
 			runtimeObj, err = client.SetRuntimePublicOffer(runtimeObj.ID, setRuntimePublicOfferRequest{
-				ReferenceBundle: model.BillingResourceSpec{
-					CPUMilliCores:    opts.CPU,
-					MemoryMebibytes:  opts.Memory,
-					StorageGibibytes: opts.Storage,
-				},
+				ReferenceBundle:                 model.BillingResourceSpec{CPUMilliCores: opts.CPU, MemoryMebibytes: opts.Memory, StorageGibibytes: opts.Storage},
 				ReferenceMonthlyPriceMicroCents: monthlyPrice,
 				Free:                            opts.Free,
 				FreeCPU:                         opts.FreeCPU,
@@ -400,10 +367,7 @@ func (c *CLI) newRuntimeOfferSetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error {
-
-				return c.renderRuntimeOffer(client, runtimeObj)
-			})
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error { return c.renderRuntimeOffer(client, runtimeObj) })
 		}),
 	}
 	cmd.Flags().Int64Var(&opts.CPU, "cpu", 0, "Reference CPU bundle in millicores")
@@ -421,7 +385,6 @@ func (c *CLI) newRuntimeEnrollCommand() *cobra.Command {
 	return newGroupCmd("enroll",
 		"Manage runtime enrollment tokens", nil, c.newRuntimeEnrollListCommand(),
 		c.newRuntimeEnrollCreateCommand())
-
 }
 
 func (c *CLI) newRuntimeEnrollListCommand() *cobra.Command {
@@ -438,10 +401,7 @@ func (c *CLI) newRuntimeEnrollListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"enrollment_tokens": tokens}, func() error {
-
-				return writeEnrollmentTokenTable(c.stdout, tokens)
-			})
+			return c.renderJSONOr(map[string]any{"enrollment_tokens": tokens}, func() error { return writeEnrollmentTokenTable(c.stdout, tokens) })
 		}),
 	}
 }
@@ -472,11 +432,7 @@ func (c *CLI) newRuntimeAttachCommand() *cobra.Command {
 			}
 			scriptURL := strings.TrimRight(c.effectiveBaseURL(), "/") + "/install/join-cluster.sh"
 			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"enrollment_token": response.EnrollmentToken,
-					"secret":           response.Secret,
-					"install_script":   scriptURL,
-				})
+				return c.writeJSON(map[string]any{"enrollment_token": response.EnrollmentToken, "secret": response.Secret, "install_script": scriptURL})
 			}
 			if err := writeKeyValues(c.stdout,
 				kvPair{Key: "token_id", Value: response.EnrollmentToken.ID},
@@ -527,11 +483,7 @@ func (c *CLI) newRuntimeDoctorCommand() *cobra.Command {
 				warnings = append(warnings, "no cluster node is currently associated with this runtime")
 			}
 			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"runtime":       runtimeObj,
-					"cluster_nodes": matchingNodes,
-					"warnings":      warnings,
-				})
+				return c.writeJSON(map[string]any{"runtime": runtimeObj, "cluster_nodes": matchingNodes, "warnings": warnings})
 			}
 			if err := c.renderRuntimeDetail(client, runtimeObj); err != nil {
 				return err

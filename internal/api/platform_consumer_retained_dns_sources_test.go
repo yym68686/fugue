@@ -3,12 +3,11 @@ package api
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestRetainedDNSRouteSourceObservationRechecksLKGAndOwnership(t *testing.T) {

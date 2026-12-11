@@ -3,15 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.T) {

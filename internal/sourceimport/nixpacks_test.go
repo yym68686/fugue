@@ -1,12 +1,11 @@
 package sourceimport
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDetectAutoImportInputsPrefersDockerfile(t *testing.T) {

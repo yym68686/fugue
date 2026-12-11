@@ -2,15 +2,14 @@ package api
 
 import (
 	"encoding/json"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/api/internal/dynamicquality"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestDynamicQualityPreservesVerifiedMembershipWhenEvidenceExpires(t *testing.T) {

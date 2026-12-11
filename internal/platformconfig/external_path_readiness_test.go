@@ -2,13 +2,12 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestExternalPathReadinessConcurrentSharedTarget(t *testing.T) {

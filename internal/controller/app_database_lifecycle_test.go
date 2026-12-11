@@ -5,17 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresLifecycleDesiredAppDoesNotMutatePersistedSnapshot(t *testing.T) {

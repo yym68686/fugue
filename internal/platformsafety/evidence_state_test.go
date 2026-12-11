@@ -1,10 +1,9 @@
 package platformsafety
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestResolveInvariantEvidenceState(t *testing.T) {

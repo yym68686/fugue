@@ -2,11 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"io"
 	"regexp"
 	"strings"
-
-	"fugue/internal/model"
 )
 
 var queuedDeployOperationPattern = regexp.MustCompile(`queued deploy operation ([A-Za-z0-9_-]+)`)
@@ -80,7 +79,6 @@ func (c *CLI) collectBuildArtifactReport(client *Client, appID string, logs buil
 	}
 	report.BuildLogsAvailable = boolPtr(logs.Available)
 	report.BuildMessage = firstNonEmptyTrimmed(strings.TrimSpace(logs.ErrorMessage), strings.TrimSpace(logs.Summary), strings.TrimSpace(logs.ResultMessage))
-
 	var (
 		importOp   *model.Operation
 		operations []model.Operation
@@ -103,21 +101,18 @@ func (c *CLI) collectBuildArtifactReport(client *Client, appID string, logs buil
 			}
 		}
 	}
-
 	var images *appImageInventoryResponse
 	if inventory, err := client.GetAppImages(appID); err != nil {
 		report.Warnings = appendUniqueString(report.Warnings, fmt.Sprintf("image inventory unavailable: %v", err))
 	} else {
 		images = &inventory
 	}
-
 	var podInventory *model.AppRuntimePodInventory
 	if inventory, err := client.GetAppRuntimePods(appID, "app"); err != nil {
 		report.Warnings = appendUniqueString(report.Warnings, fmt.Sprintf("runtime pod inventory unavailable: %v", err))
 	} else {
 		podInventory = &inventory
 	}
-
 	enrichBuildArtifactReport(report, model.App{}, importOp, operations, images, podInventory)
 	if !buildArtifactReportHasContent(report) {
 		return nil
@@ -127,7 +122,6 @@ func (c *CLI) collectBuildArtifactReport(client *Client, appID string, logs buil
 
 func (c *CLI) buildAppOverviewDiagnosis(client *Client, snapshot appOverviewSnapshot) (*appOverviewDiagnosis, error) {
 	report, latestImport, latestDeploy := summarizeAppBuildArtifact(snapshot.App, snapshot.Operations, snapshot.Images, snapshot.PodInventory)
-
 	var deployDiagnosis *model.OperationDiagnosis
 	if latestDeploy != nil {
 		diagnosis, err := c.tryLoadOperationDiagnosis(client, *latestDeploy)
@@ -139,7 +133,6 @@ func (c *CLI) buildAppOverviewDiagnosis(client *Client, snapshot appOverviewSnap
 			deployDiagnosis = diagnosis
 		}
 	}
-
 	return summarizeAppOverviewDiagnosis(snapshot.App, latestImport, latestDeploy, deployDiagnosis, report), nil
 }
 
@@ -147,7 +140,6 @@ func summarizeAppBuildArtifact(app model.App, operations []model.Operation, imag
 	if len(operations) == 0 && images == nil && podInventory == nil {
 		return nil, nil, nil
 	}
-
 	sorted := append([]model.Operation(nil), operations...)
 	sortOperationsNewestFirst(sorted)
 	latestImport := latestOperationOfType(sorted, model.OperationTypeImport)
@@ -159,7 +151,6 @@ func summarizeAppBuildArtifact(app model.App, operations []model.Operation, imag
 			latestDeploy = nil
 		}
 	}
-
 	report := &appBuildArtifactReport{
 		Service:              buildArtifactServiceName(app, latestImport, latestDeploy),
 		BuildOperationID:     operationID(latestImport),
@@ -178,7 +169,6 @@ func enrichBuildArtifactReport(report *appBuildArtifactReport, app model.App, im
 	if report == nil {
 		return
 	}
-
 	var deployOp *model.Operation
 	if importOp != nil {
 		deployOp = linkedDeployOperation(*importOp, operations)
@@ -186,7 +176,6 @@ func enrichBuildArtifactReport(report *appBuildArtifactReport, app model.App, im
 	if deployOp == nil && importOp == nil {
 		deployOp = latestOperationOfType(operations, model.OperationTypeDeploy)
 	}
-
 	if service := buildArtifactServiceName(model.App{Name: report.Service}, importOp, deployOp); service != "" && report.Service == "" {
 		report.Service = service
 	}
@@ -202,11 +191,9 @@ func enrichBuildArtifactReport(report *appBuildArtifactReport, app model.App, im
 	if report.BuildMessage == "" {
 		report.BuildMessage = operationMessage(importOp)
 	}
-
 	report.LinkedDeployOperationID = operationID(deployOp)
 	report.LinkedDeployStatus = operationStatus(deployOp)
 	report.LinkedDeployMessage = operationMessage(deployOp)
-
 	report.ManagedImageRef = firstNonEmptyTrimmed(
 		sourceResolvedImageRef(importOp),
 		sourceResolvedImageRef(deployOp),
@@ -217,7 +204,6 @@ func enrichBuildArtifactReport(report *appBuildArtifactReport, app model.App, im
 		specImage(importOp),
 		strings.TrimSpace(app.Spec.Image),
 	)
-
 	if importOp != nil && deployOp == nil {
 		report.ManagedImageRef = sourceResolvedImageRef(importOp)
 		report.RuntimeImageRef = ""
@@ -225,18 +211,15 @@ func enrichBuildArtifactReport(report *appBuildArtifactReport, app model.App, im
 		// build deployed, and cannot be compared with an unrelated expected image.
 		podInventory = nil
 	}
-
 	if version := matchImageVersion(images, report.ManagedImageRef, report.RuntimeImageRef); version != nil {
 		report.RegistryImageStatus = normalizeImageInventoryStatus(version.Status)
 		report.RegistryImageCurrent = version.Current
 	}
-
 	podState := summarizeLatestPodState(podInventory, report.RuntimeImageRef)
 	report.LatestPodGroup = podState.Group
 	report.LivePods = podState.LivePods
 	report.ReadyPods = podState.ReadyPods
 	report.PodIssues = podState.Issues
-
 	report.Stages = buildArtifactStages(report)
 }
 
@@ -261,7 +244,6 @@ func summarizeAppOverviewDiagnosis(app model.App, latestImport, latestDeploy *mo
 			}
 		}
 	}
-
 	if report != nil && linkedDeployInProgress(report) {
 		status := strings.TrimSpace(report.LinkedDeployStatus)
 		return &appOverviewDiagnosis{
@@ -272,7 +254,6 @@ func summarizeAppOverviewDiagnosis(app model.App, latestImport, latestDeploy *mo
 			ArtifactSummary: report,
 		}
 	}
-
 	if report != nil {
 		status := normalizeImageInventoryStatus(report.RegistryImageStatus)
 		switch {
@@ -294,7 +275,6 @@ func summarizeAppOverviewDiagnosis(app model.App, latestImport, latestDeploy *mo
 			}
 		}
 	}
-
 	if deployDiagnosis != nil {
 		return &appOverviewDiagnosis{
 			Category:        strings.TrimSpace(deployDiagnosis.Category),
@@ -304,7 +284,6 @@ func summarizeAppOverviewDiagnosis(app model.App, latestImport, latestDeploy *mo
 			ArtifactSummary: report,
 		}
 	}
-
 	if latestDeploy != nil && strings.EqualFold(strings.TrimSpace(latestDeploy.Status), model.OperationStatusFailed) {
 		return &appOverviewDiagnosis{
 			Category:        "deploy-failed",
@@ -314,7 +293,6 @@ func summarizeAppOverviewDiagnosis(app model.App, latestImport, latestDeploy *mo
 			ArtifactSummary: report,
 		}
 	}
-
 	if report == nil {
 		return nil
 	}
@@ -449,7 +427,6 @@ func renderBuildLogsReport(w io.Writer, logs buildLogsResponse) error {
 	if err := writeKeyValues(w, pairs...); err != nil {
 		return err
 	}
-
 	if logs.ArtifactSummary != nil && len(logs.ArtifactSummary.Stages) > 0 {
 		if _, err := fmt.Fprintln(w); err != nil {
 			return err
@@ -496,7 +473,6 @@ func renderBuildLogsReport(w io.Writer, logs buildLogsResponse) error {
 			}
 		}
 	}
-
 	text := strings.TrimSpace(logs.Logs)
 	if text == "" {
 		text = strings.TrimSpace(logs.Summary)
@@ -517,13 +493,10 @@ func renderBuildLogsReport(w io.Writer, logs buildLogsResponse) error {
 func writeBuildArtifactStageTable(w io.Writer, stages []buildArtifactStage) error {
 	return writeTabTable(w,
 		"STAGE\tSTATUS\tDETAIL", func(tw *errWriter) {
-
 			for _, stage := range stages {
 				tw.Printf("%s\t%s\t%s\n", stage.Name, stage.Status, stage.Detail)
-
 			}
 		})
-
 }
 
 func buildArtifactStages(report *appBuildArtifactReport) []buildArtifactStage {
@@ -531,15 +504,9 @@ func buildArtifactStages(report *appBuildArtifactReport) []buildArtifactStage {
 		return nil
 	}
 	stages := make([]buildArtifactStage, 0, 5)
-
 	if status := strings.TrimSpace(report.BuildOperationStatus); status != "" {
-		stages = append(stages, buildArtifactStage{
-			Name:   "build",
-			Status: status,
-			Detail: strings.TrimSpace(report.BuildMessage),
-		})
+		stages = append(stages, buildArtifactStage{Name: "build", Status: status, Detail: strings.TrimSpace(report.BuildMessage)})
 	}
-
 	if report.ManagedImageRef != "" || report.BuildOperationID != "" {
 		pushStatus := "missing"
 		pushDetail := "no managed image reference was recorded"
@@ -562,7 +529,6 @@ func buildArtifactStages(report *appBuildArtifactReport) []buildArtifactStage {
 		}
 		stages = append(stages, buildArtifactStage{Name: "push", Status: pushStatus, Detail: pushDetail})
 	}
-
 	if publishStatus := normalizeImageInventoryStatus(report.RegistryImageStatus); publishStatus != "" || report.ManagedImageRef != "" {
 		detail := strings.TrimSpace(report.ManagedImageRef)
 		if detail == "" {
@@ -585,7 +551,6 @@ func buildArtifactStages(report *appBuildArtifactReport) []buildArtifactStage {
 		}
 		stages = append(stages, buildArtifactStage{Name: "publish", Status: publishStatus, Detail: detail})
 	}
-
 	if report.LinkedDeployOperationID != "" || report.BuildOperationID != "" {
 		deployStatus := firstNonEmptyTrimmed(report.LinkedDeployStatus, "not-found")
 		detail := strings.TrimSpace(report.LinkedDeployOperationID)
@@ -597,12 +562,10 @@ func buildArtifactStages(report *appBuildArtifactReport) []buildArtifactStage {
 		}
 		stages = append(stages, buildArtifactStage{Name: "deploy", Status: deployStatus, Detail: detail})
 	}
-
 	runtimeStatus, runtimeDetail := buildArtifactRuntimeStage(report)
 	if runtimeStatus != "" {
 		stages = append(stages, buildArtifactStage{Name: "runtime", Status: runtimeStatus, Detail: runtimeDetail})
 	}
-
 	return stages
 }
 

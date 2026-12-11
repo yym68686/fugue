@@ -6,16 +6,15 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"fugue/internal/entryfailover"
+	c "fugue/internal/staticedgecontract"
+	"github.com/spf13/cobra"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"fugue/internal/entryfailover"
-	c "fugue/internal/staticedgecontract"
-	"github.com/spf13/cobra"
 )
 
 type trustedVantageHost struct {

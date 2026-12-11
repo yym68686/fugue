@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -13,11 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestManagedAppExpectedObjectNamesOmitsVolSyncByDefault(t *testing.T) {
@@ -426,11 +425,7 @@ func TestBuildManagedAppStatusIgnoresSIGTERMAndTerminatingPods(t *testing.T) {
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-old",
-				CreationTimestamp: time.Date(2026, time.March, 26, 9, 0, 0, 0, time.UTC),
-				DeletionTimestamp: time.Date(2026, time.March, 26, 9, 10, 0, 0, time.UTC).Format(time.RFC3339Nano),
-			},
+			}{Name: "demo-old", CreationTimestamp: time.Date(2026, time.March, 26, 9, 0, 0, 0, time.UTC), DeletionTimestamp: time.Date(2026, time.March, 26, 9, 10, 0, 0, time.UTC).Format(time.RFC3339Nano)},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`

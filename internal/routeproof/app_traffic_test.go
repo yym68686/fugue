@@ -1,11 +1,10 @@
 package routeproof
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func appTrafficRoute() model.EdgeRouteBinding {

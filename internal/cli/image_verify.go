@@ -3,10 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
-	"time"
-
 	"fugue/internal/model"
 	"github.com/spf13/cobra"
+	"time"
 )
 
 type imageVerification struct {

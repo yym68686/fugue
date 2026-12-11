@@ -3,14 +3,13 @@ package controller
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 type resumeEdgeObserver struct {

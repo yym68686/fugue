@@ -3,6 +3,10 @@ package api
 import (
 	"context"
 	"fmt"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	fugueruntime "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,11 +14,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	fugueruntime "fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {

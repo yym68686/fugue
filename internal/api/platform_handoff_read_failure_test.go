@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestManagedHandoffReadFailureBoundariesAndRetry(t *testing.T) {

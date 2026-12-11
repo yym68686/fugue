@@ -1,12 +1,11 @@
 package backuppg
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestRepairBackupPolicySchedule(t *testing.T) {

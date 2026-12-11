@@ -3,17 +3,16 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {

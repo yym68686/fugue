@@ -3,11 +3,10 @@ package appmail
 import (
 	"context"
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestAwaitReconciliationDoesNotReportSupersededProgress(t *testing.T) {

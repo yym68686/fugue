@@ -3,14 +3,13 @@ package releaseretirement
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestSweepOnlyBacksOffAttemptsWithoutProgress(t *testing.T) {

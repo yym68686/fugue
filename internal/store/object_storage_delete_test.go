@@ -3,13 +3,11 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"regexp"
-	"testing"
-
 	"fugue/internal/model"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"regexp"
+	"testing"
 )
 
 func TestDeleteObjectStoreRetainsOtherStoresAndRequiresRevokedGrants(t *testing.T) {

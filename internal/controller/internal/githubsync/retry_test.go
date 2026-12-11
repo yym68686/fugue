@@ -1,10 +1,9 @@
 package githubsync
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestGitHubRetryTracksOriginAndIgnoresSystemResets(t *testing.T) {

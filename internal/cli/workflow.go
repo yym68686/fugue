@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -14,10 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
-
-	"github.com/spf13/cobra"
 )
 
 const (
@@ -132,7 +130,6 @@ type workflowStepResponseSummary struct {
 func (c *CLI) newWorkflowCommand() *cobra.Command {
 	return newGroupCmd("workflow",
 		"Run declarative multi-step HTTP investigation workflows", nil, c.newWorkflowRunCommand())
-
 }
 
 func (c *CLI) newWorkflowRunCommand() *cobra.Command {
@@ -202,7 +199,6 @@ func (c *CLI) runWorkflowSpec(sourceFile string, spec workflowSpec) (workflowRun
 	for _, key := range sortedStringKeys(spec.Variables) {
 		vars[key] = interpolateWorkflowString(spec.Variables[key], vars)
 	}
-
 	for _, step := range spec.Steps {
 		stepResult, stepErr := c.executeWorkflowStep(spec, step, vars)
 		result.Steps = append(result.Steps, stepResult)
@@ -213,7 +209,6 @@ func (c *CLI) runWorkflowSpec(sourceFile string, spec workflowSpec) (workflowRun
 			}
 			continue
 		}
-
 		result.Status = workflowResultStatusFail
 		result.FailedStep = stepResult.ID
 		result.FailureType = stepResult.FailureType
@@ -225,7 +220,6 @@ func (c *CLI) runWorkflowSpec(sourceFile string, spec workflowSpec) (workflowRun
 		}
 		return result, classifyWorkflowFailure(stepResult, stepErr)
 	}
-
 	result.Variables = cloneStringMap(vars)
 	if result.Status == workflowResultStatusOK {
 		result.Summary = fmt.Sprintf("workflow completed successfully across %d step(s)", len(result.Steps))
@@ -242,16 +236,8 @@ func (c *CLI) executeWorkflowStep(spec workflowSpec, step workflowStepSpec, vars
 	method := strings.ToUpper(strings.TrimSpace(firstNonEmptyTrimmed(step.Method, http.MethodGet)))
 	timeout, err := parseWorkflowTimeout(step.Timeout)
 	if err != nil {
-		return workflowStepResult{
-			ID:          stepID,
-			Name:        strings.TrimSpace(step.Name),
-			Method:      method,
-			Status:      workflowResultStatusFail,
-			FailureType: "input",
-			Error:       err.Error(),
-		}, withExitCode(err, ExitCodeUserInput)
+		return workflowStepResult{ID: stepID, Name: strings.TrimSpace(step.Name), Method: method, Status: workflowResultStatusFail, FailureType: "input", Error: err.Error()}, withExitCode(err, ExitCodeUserInput)
 	}
-
 	baseURL, targetURL, err := c.resolveWorkflowStepURL(spec, step, vars)
 	if err != nil {
 		return workflowStepResult{
@@ -265,7 +251,6 @@ func (c *CLI) executeWorkflowStep(spec workflowSpec, step workflowStepSpec, vars
 			Error:       err.Error(),
 		}, withExitCode(err, ExitCodeUserInput)
 	}
-
 	queryValues := interpolateWorkflowQuery(step.Query, vars)
 	headers := interpolateWorkflowHeaders(step.Headers, vars)
 	if token := strings.TrimSpace(interpolateWorkflowString(step.BearerToken, vars)); token != "" {
@@ -274,7 +259,6 @@ func (c *CLI) executeWorkflowStep(spec workflowSpec, step workflowStepSpec, vars
 	if cookie := strings.TrimSpace(interpolateWorkflowString(step.Cookie, vars)); cookie != "" {
 		headers["Cookie"] = cookie
 	}
-
 	bodyBytes, contentType, bodyPreview, bodyTruncated, err := buildWorkflowRequestBody(step, vars)
 	if err != nil {
 		return workflowStepResult{
@@ -293,7 +277,6 @@ func (c *CLI) executeWorkflowStep(spec workflowSpec, step workflowStepSpec, vars
 			headers["Content-Type"] = contentType
 		}
 	}
-
 	requestSummary := workflowStepRequestSummary{
 		Query:         cloneStringSliceMap(queryValues),
 		Headers:       cloneStringMap(headers),
@@ -302,7 +285,6 @@ func (c *CLI) executeWorkflowStep(spec workflowSpec, step workflowStepSpec, vars
 		BodyPreview:   bodyPreview,
 		BodyTruncated: bodyTruncated,
 	}
-
 	collector := &timingCollector{}
 	httpClient := &http.Client{
 		Timeout: timeout,
@@ -310,11 +292,7 @@ func (c *CLI) executeWorkflowStep(spec workflowSpec, step workflowStepSpec, vars
 			return http.ErrUseLastResponse
 		},
 	}
-	client := &Client{
-		baseURL:    baseURL,
-		httpClient: httpClient,
-		observer:   collector.observe,
-	}
+	client := &Client{baseURL: baseURL, httpClient: httpClient, observer: collector.observe}
 	response, err := client.DoRequest(method, workflowApplyQueryToTarget(targetURL, queryValues), encodeWorkflowHeaders(headers), bodyBytes, requestSummary.ContentType)
 	stepResult := workflowStepResult{
 		ID:      stepID,
@@ -337,7 +315,6 @@ func (c *CLI) executeWorkflowStep(spec workflowSpec, step workflowStepSpec, vars
 		stepResult.SuggestStateVerification = workflowShouldSuggestStateVerification(method, 0, stepResult.FailureType)
 		return stepResult, withExitCode(fmt.Errorf("workflow step %s: %w", stepID, err), ExitCodeSystemFault)
 	}
-
 	encoding, responseBody, responseTruncated := encodeBodyPreview(response.Payload, workflowBodyPreviewLimit)
 	stepResult.HTTPStatus = strings.TrimSpace(response.Status)
 	stepResult.HTTPStatusCode = response.StatusCode
@@ -354,7 +331,6 @@ func (c *CLI) executeWorkflowStep(spec workflowSpec, step workflowStepSpec, vars
 		BodyTruncated: responseTruncated,
 	}
 	stepResult.HitEdge, stepResult.EdgeIndicators = workflowEdgeIndicators(response.Headers)
-
 	if !workflowMatchesExpectedStatus(response.StatusCode, step.ExpectStatus) {
 		stepResult.Status = workflowResultStatusFail
 		stepResult.FailureType = "unexpected_status"
@@ -362,7 +338,6 @@ func (c *CLI) executeWorkflowStep(spec workflowSpec, step workflowStepSpec, vars
 		stepResult.SuggestStateVerification = workflowShouldSuggestStateVerification(method, response.StatusCode, stepResult.FailureType)
 		return stepResult, classifyWorkflowFailure(stepResult, nil)
 	}
-
 	extracted, err := workflowExtractValues(step.Extract, response)
 	if err != nil {
 		stepResult.Status = workflowResultStatusFail
@@ -386,12 +361,10 @@ func (c *CLI) resolveWorkflowStepURL(spec workflowSpec, step workflowStepSpec, v
 		}
 		return parsed.Scheme + "://" + parsed.Host, parsed.String(), nil
 	}
-
 	requestPath := strings.TrimSpace(interpolateWorkflowString(step.Path, vars))
 	if requestPath == "" {
 		return "", "", fmt.Errorf("step must set either url or path")
 	}
-
 	baseRef := strings.TrimSpace(interpolateWorkflowString(step.BaseURL, vars))
 	if baseRef == "" {
 		baseRef = "default"
@@ -945,17 +918,7 @@ func workflowImportantHeaders(headers map[string][]string) map[string][]string {
 	if len(headers) == 0 {
 		return nil
 	}
-	priority := []string{
-		"Content-Type",
-		"Location",
-		"Server-Timing",
-		"Via",
-		"CF-Ray",
-		"CF-Cache-Status",
-		"X-Cache",
-		"X-Request-Id",
-		"X-Amz-Cf-Id",
-	}
+	priority := []string{"Content-Type", "Location", "Server-Timing", "Via", "CF-Ray", "CF-Cache-Status", "X-Cache", "X-Request-Id", "X-Amz-Cf-Id"}
 	out := map[string][]string{}
 	for _, key := range priority {
 		for currentKey, values := range headers {

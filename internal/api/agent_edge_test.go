@@ -7,6 +7,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fugue/internal/agentedge"
+	"fugue/internal/edgetopology"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/routebinding"
+	"fugue/internal/routeprobe"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,16 +26,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/agentedge"
-	"fugue/internal/edgetopology"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/routebinding"
-	"fugue/internal/routeprobe"
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func TestAgentGrantRejectsCallerChosenIdentityAndUnprivilegedPreview(t *testing.T) {

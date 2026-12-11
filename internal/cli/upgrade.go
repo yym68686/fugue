@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,8 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/spf13/cobra"
 )
 
 const (
@@ -37,10 +36,9 @@ const (
 )
 
 var (
-	buildVersion = "dev"
-	buildCommit  = "unknown"
-	buildTime    = ""
-
+	buildVersion      = "dev"
+	buildCommit       = "unknown"
+	buildTime         = ""
 	cliNow            = time.Now
 	cliUserCacheDir   = os.UserCacheDir
 	cliExecutablePath = os.Executable
@@ -104,22 +102,16 @@ func (c *CLI) newVersionCommand() *cobra.Command {
 	opts := struct {
 		CheckLatest bool
 	}{}
-
 	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "Show the Fugue CLI build version and available updates",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			info := currentCLIBuildInfo()
-			result := cliVersionCommandResult{
-				Version: info.Version,
-				Commit:  info.Commit,
-				BuiltAt: info.BuiltAt,
-			}
+			result := cliVersionCommandResult{Version: info.Version, Commit: info.Commit, BuiltAt: info.BuiltAt}
 			if opts.CheckLatest {
 				ctx, cancel := context.WithTimeout(cmd.Context(), cliUpdateCheckTimeout)
 				defer cancel()
-
 				release, err := fetchCLIRelease(ctx, "latest")
 				if err != nil {
 					return err
@@ -128,10 +120,7 @@ func (c *CLI) newVersionCommand() *cobra.Command {
 				result.ReleaseURL = release.HTMLURL
 				result.UpdateAvailable = shouldUpgradeToCLIRelease(info.Version, release.TagName)
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return renderCLIVersionResult(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return renderCLIVersionResult(c.stdout, result) })
 		},
 	}
 	cmd.Flags().BoolVar(&opts.CheckLatest, "check-latest", false, "Also look up the latest released Fugue CLI version")
@@ -142,30 +131,20 @@ func (c *CLI) newUpgradeCommand() *cobra.Command {
 	opts := struct {
 		Check bool
 	}{}
-
 	cmd := &cobra.Command{
 		Use:   "upgrade",
 		Short: "Upgrade this Fugue CLI binary to the latest released version",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			info := currentCLIBuildInfo()
-
 			c.progressf("checking the latest Fugue CLI release")
 			ctx, cancel := context.WithTimeout(cmd.Context(), cliUpgradeFetchTimeout)
 			defer cancel()
-
 			release, err := fetchCLIRelease(ctx, "latest")
 			if err != nil {
 				return err
 			}
-
-			result := cliUpgradeResult{
-				FromVersion:     info.Version,
-				ToVersion:       release.TagName,
-				UpdateAvailable: shouldUpgradeToCLIRelease(info.Version, release.TagName),
-				ReleaseURL:      release.HTMLURL,
-			}
-
+			result := cliUpgradeResult{FromVersion: info.Version, ToVersion: release.TagName, UpdateAvailable: shouldUpgradeToCLIRelease(info.Version, release.TagName), ReleaseURL: release.HTMLURL}
 			if opts.Check {
 				result.UpToDate = !result.UpdateAvailable
 				if result.UpToDate {
@@ -173,38 +152,27 @@ func (c *CLI) newUpgradeCommand() *cobra.Command {
 				} else {
 					result.Status = "available"
 				}
-				return c.renderJSONOr(result, func() error {
-
-					return renderCLIUpgradeResult(c.stdout, result)
-				})
+				return c.renderJSONOr(result, func() error { return renderCLIUpgradeResult(c.stdout, result) })
 			}
-
 			if !result.UpdateAvailable {
 				result.UpToDate = true
 				result.Status = "up-to-date"
-				return c.renderJSONOr(result, func() error {
-
-					return renderCLIUpgradeResult(c.stdout, result)
-				})
+				return c.renderJSONOr(result, func() error { return renderCLIUpgradeResult(c.stdout, result) })
 			}
-
 			destinationPath, err := resolveCLIExecutableDestination()
 			if err != nil {
 				return err
 			}
 			result.BinaryPath = destinationPath
-
 			archiveName, err := cliArchiveAssetName()
 			if err != nil {
 				return err
 			}
-
 			c.progressf("downloading %s for %s -> %s", archiveName, info.Version, release.TagName)
 			extractedBinary, cleanup, err := downloadAndExtractCLIReleaseBinary(ctx, release)
 			if err != nil {
 				return err
 			}
-
 			c.progressf("installing %s", destinationPath)
 			scheduled, err := installCLIReleaseBinary(extractedBinary, destinationPath)
 			if err != nil {
@@ -220,12 +188,8 @@ func (c *CLI) newUpgradeCommand() *cobra.Command {
 			} else {
 				result.Status = "upgraded"
 			}
-
 			resetCLIUpdateNoticeCache(info.Version, release.TagName, release.HTMLURL)
-			return c.renderJSONOr(result, func() error {
-
-				return renderCLIUpgradeResult(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return renderCLIUpgradeResult(c.stdout, result) })
 		},
 	}
 	cmd.Flags().BoolVar(&opts.Check, "check", false, "Only check whether a newer Fugue CLI release is available")
@@ -233,11 +197,7 @@ func (c *CLI) newUpgradeCommand() *cobra.Command {
 }
 
 func currentCLIBuildInfo() cliBuildInfo {
-	return cliBuildInfo{
-		Version: firstNonEmptyTrimmed(buildVersion, "dev"),
-		Commit:  firstNonEmptyTrimmed(buildCommit),
-		BuiltAt: firstNonEmptyTrimmed(buildTime),
-	}
+	return cliBuildInfo{Version: firstNonEmptyTrimmed(buildVersion, "dev"), Commit: firstNonEmptyTrimmed(buildCommit), BuiltAt: firstNonEmptyTrimmed(buildTime)}
 }
 
 func renderCLIVersionResult(w io.Writer, result cliVersionCommandResult) error {
@@ -283,12 +243,10 @@ func (c *CLI) maybeWarnAboutCLIUpdate(cmd *cobra.Command) {
 	if c == nil || c.wantsJSON() || shouldSkipCLIUpdateCheck(cmd) {
 		return
 	}
-
 	currentVersion := currentCLIReleaseTag()
 	if currentVersion == "" {
 		return
 	}
-
 	cache, _ := loadCLIUpdateCheckCache()
 	now := cliNow()
 	repo := cliReleaseRepo()
@@ -300,22 +258,13 @@ func (c *CLI) maybeWarnAboutCLIUpdate(cmd *cobra.Command) {
 		}
 		return
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), cliUpdateCheckTimeout)
 	defer cancel()
-
 	release, err := fetchCLIRelease(ctx, "latest")
 	if err != nil {
 		return
 	}
-
-	cache = cliUpdateCheckCache{
-		Repo:           repo,
-		CurrentVersion: currentVersion,
-		LatestVersion:  release.TagName,
-		ReleaseURL:     release.HTMLURL,
-		CheckedAt:      now.UTC().Format(time.RFC3339),
-	}
+	cache = cliUpdateCheckCache{Repo: repo, CurrentVersion: currentVersion, LatestVersion: release.TagName, ReleaseURL: release.HTMLURL, CheckedAt: now.UTC().Format(time.RFC3339)}
 	if hasNewerCLIRelease(currentVersion, release.TagName) && noticeDue(cache, now) {
 		c.progressf("A new fugue CLI is available: %s -> %s. Run 'fugue upgrade' to update.", currentVersion, release.TagName)
 		cache.NotifiedAt = now.UTC().Format(time.RFC3339)
@@ -378,7 +327,6 @@ func shouldUpgradeToCLIRelease(currentVersion, latestVersion string) bool {
 	if latest == "" || latest == "latest" {
 		return false
 	}
-
 	current := canonicalizeReleaseTag(currentVersion)
 	if current == "" {
 		return true
@@ -440,7 +388,6 @@ func compareReleaseTags(left, right string) int {
 	if !okLeft || !okRight {
 		return strings.Compare(canonicalizeReleaseTag(left), canonicalizeReleaseTag(right))
 	}
-
 	maxLength := len(parsedLeft.Numbers)
 	if len(parsedRight.Numbers) > maxLength {
 		maxLength = len(parsedRight.Numbers)
@@ -474,7 +421,6 @@ func compareReleasePreRelease(left, right []string) int {
 	if len(right) == 0 {
 		return -1
 	}
-
 	maxLength := len(left)
 	if len(right) > maxLength {
 		maxLength = len(right)
@@ -532,7 +478,6 @@ func fetchCLIRelease(ctx context.Context, version string) (cliReleaseInfo, error
 	if err != nil {
 		return cliReleaseInfo{}, err
 	}
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return cliReleaseInfo{}, fmt.Errorf("build release request: %w", err)
@@ -542,28 +487,20 @@ func fetchCLIRelease(ctx context.Context, version string) (cliReleaseInfo, error
 	if token := cliReleaseAuthToken(); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-
 	resp, err := (&http.Client{Timeout: cliUpgradeFetchTimeout}).Do(req)
 	if err != nil {
 		return cliReleaseInfo{}, fmt.Errorf("lookup latest release: %w", err)
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return cliReleaseInfo{}, fmt.Errorf("lookup latest release: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-
 	var payload githubReleasePayload
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return cliReleaseInfo{}, fmt.Errorf("decode release response: %w", err)
 	}
-
-	release := cliReleaseInfo{
-		TagName: canonicalizeReleaseTag(payload.TagName),
-		HTMLURL: strings.TrimSpace(payload.HTMLURL),
-		Assets:  make(map[string]string, len(payload.Assets)),
-	}
+	release := cliReleaseInfo{TagName: canonicalizeReleaseTag(payload.TagName), HTMLURL: strings.TrimSpace(payload.HTMLURL), Assets: make(map[string]string, len(payload.Assets))}
 	for _, asset := range payload.Assets {
 		name := strings.TrimSpace(asset.Name)
 		downloadURL := strings.TrimSpace(asset.BrowserDownloadURL)
@@ -584,7 +521,6 @@ func cliReleaseEndpoint(repo, version string) (string, error) {
 	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
 		return "", fmt.Errorf("release repo must use owner/name form")
 	}
-
 	baseURL := strings.TrimRight(cliReleaseAPIBaseURL(), "/")
 	releasePath := fmt.Sprintf("/repos/%s/%s/releases/latest", url.PathEscape(parts[0]), url.PathEscape(parts[1]))
 	normalizedVersion := canonicalizeReleaseTag(version)
@@ -607,7 +543,6 @@ func downloadAndExtractCLIReleaseBinary(ctx context.Context, release cliReleaseI
 	if checksumsURL == "" {
 		return "", func() {}, fmt.Errorf("release %s is missing asset %s", release.TagName, cliChecksumsAssetName)
 	}
-
 	tempDir, err := os.MkdirTemp("", "fugue-upgrade-*")
 	if err != nil {
 		return "", func() {}, fmt.Errorf("create temp dir: %w", err)
@@ -615,19 +550,16 @@ func downloadAndExtractCLIReleaseBinary(ctx context.Context, release cliReleaseI
 	cleanup := func() {
 		_ = os.RemoveAll(tempDir)
 	}
-
 	archivePath := filepath.Join(tempDir, archiveName)
 	if err := downloadCLIReleaseAsset(ctx, archiveURL, archivePath); err != nil {
 		cleanup()
 		return "", func() {}, err
 	}
-
 	checksumsPath := filepath.Join(tempDir, cliChecksumsAssetName)
 	if err := downloadCLIReleaseAsset(ctx, checksumsURL, checksumsPath); err != nil {
 		cleanup()
 		return "", func() {}, err
 	}
-
 	expectedChecksum, err := readCLIAssetChecksum(checksumsPath, archiveName)
 	if err != nil {
 		cleanup()
@@ -642,7 +574,6 @@ func downloadAndExtractCLIReleaseBinary(ctx context.Context, release cliReleaseI
 		cleanup()
 		return "", func() {}, fmt.Errorf("checksum mismatch for %s", archiveName)
 	}
-
 	binaryPath, err := extractCLIArchiveBinary(archivePath, tempDir)
 	if err != nil {
 		cleanup()
@@ -678,24 +609,20 @@ func downloadCLIReleaseAsset(ctx context.Context, rawURL, destinationPath string
 		return fmt.Errorf("build download request: %w", err)
 	}
 	req.Header.Set("User-Agent", "fugue-cli/"+firstNonEmptyTrimmed(currentCLIBuildInfo().Version, "dev"))
-
 	resp, err := (&http.Client{Timeout: cliUpgradeFetchTimeout}).Do(req)
 	if err != nil {
 		return fmt.Errorf("download release asset: %w", err)
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("download release asset: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-
 	file, err := os.Create(destinationPath)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", destinationPath, err)
 	}
 	defer file.Close()
-
 	if _, err := io.Copy(file, resp.Body); err != nil {
 		return fmt.Errorf("write %s: %w", destinationPath, err)
 	}
@@ -726,7 +653,6 @@ func sha256File(filePath string) (string, error) {
 		return "", fmt.Errorf("open %s: %w", filePath, err)
 	}
 	defer file.Close()
-
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
 		return "", fmt.Errorf("hash %s: %w", filePath, err)
@@ -751,7 +677,6 @@ func extractCLIArchiveBinaryFromZip(archivePath, tempDir string) (string, error)
 		return "", fmt.Errorf("open %s: %w", archivePath, err)
 	}
 	defer reader.Close()
-
 	for _, entry := range reader.File {
 		if filepath.Base(entry.Name) != "fugue.exe" {
 			continue
@@ -761,7 +686,6 @@ func extractCLIArchiveBinaryFromZip(archivePath, tempDir string) (string, error)
 			return "", fmt.Errorf("open archive entry %s: %w", entry.Name, err)
 		}
 		defer file.Close()
-
 		destinationPath := filepath.Join(tempDir, "fugue.exe")
 		if err := writeExecutableFile(destinationPath, file, 0o755); err != nil {
 			return "", err
@@ -777,13 +701,11 @@ func extractCLIArchiveBinaryFromTarGz(archivePath, tempDir string) (string, erro
 		return "", fmt.Errorf("open %s: %w", archivePath, err)
 	}
 	defer file.Close()
-
 	gzipReader, err := gzip.NewReader(file)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", archivePath, err)
 	}
 	defer gzipReader.Close()
-
 	tarReader := tar.NewReader(gzipReader)
 	for {
 		header, err := tarReader.Next()
@@ -810,7 +732,6 @@ func writeExecutableFile(destinationPath string, source io.Reader, mode os.FileM
 		return fmt.Errorf("create %s: %w", destinationPath, err)
 	}
 	defer file.Close()
-
 	if _, err := io.Copy(file, source); err != nil {
 		return fmt.Errorf("write %s: %w", destinationPath, err)
 	}
@@ -857,14 +778,12 @@ func replaceCLIExecutableAtomically(sourcePath, destinationPath string) error {
 		return fmt.Errorf("open %s: %w", sourcePath, err)
 	}
 	defer sourceFile.Close()
-
 	mode := os.FileMode(0o755)
 	if info, err := os.Stat(destinationPath); err == nil {
 		mode = info.Mode().Perm()
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("stat %s: %w", destinationPath, err)
 	}
-
 	destinationDir := filepath.Dir(destinationPath)
 	tempFile, err := os.CreateTemp(destinationDir, ".fugue-upgrade-*")
 	if err != nil {
@@ -874,7 +793,6 @@ func replaceCLIExecutableAtomically(sourcePath, destinationPath string) error {
 	defer func() {
 		_ = os.Remove(tempPath)
 	}()
-
 	if _, err := io.Copy(tempFile, sourceFile); err != nil {
 		tempFile.Close()
 		return fmt.Errorf("write temporary binary: %w", err)
@@ -926,7 +844,6 @@ Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
 	if err := os.WriteFile(scriptPath, []byte(script), 0o600); err != nil {
 		return fmt.Errorf("write upgrade helper script: %w", err)
 	}
-
 	command := exec.Command(
 		"powershell",
 		"-NoProfile",
@@ -1019,11 +936,5 @@ func resetCLIUpdateNoticeCache(previousVersion, installedVersion, releaseURL str
 		return
 	}
 	now := cliNow().UTC().Format(time.RFC3339)
-	_ = saveCLIUpdateCheckCache(cliUpdateCheckCache{
-		Repo:           cliReleaseRepo(),
-		CurrentVersion: nextTag,
-		LatestVersion:  nextTag,
-		ReleaseURL:     releaseURL,
-		CheckedAt:      now,
-	})
+	_ = saveCLIUpdateCheckCache(cliUpdateCheckCache{Repo: cliReleaseRepo(), CurrentVersion: nextTag, LatestVersion: nextTag, ReleaseURL: releaseURL, CheckedAt: now})
 }

@@ -2,14 +2,13 @@ package dnsserver
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func TestDNSReleaseBridgeSeparatesRankingFactsFromRecordAuthority(t *testing.T) {

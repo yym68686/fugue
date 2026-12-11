@@ -5,15 +5,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestReleaseSetPostgresCommitWitness(t *testing.T) {

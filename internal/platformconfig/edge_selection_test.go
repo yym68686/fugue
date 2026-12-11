@@ -2,16 +2,15 @@ package platformconfig
 
 import (
 	"encoding/json"
-	"reflect"
-	"slices"
-	"strings"
-	"testing"
-
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/routebinding"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
 )
 
 func TestNeutralCellCompilationRequiresExactSignedScope(t *testing.T) {

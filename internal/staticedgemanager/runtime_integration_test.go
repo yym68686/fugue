@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	c "fugue/internal/staticedgecontract"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,9 +19,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	c "fugue/internal/staticedgecontract"
-	"fugue/internal/testkit"
 )
 
 // Real Caddy is opt-in locally and required by the static-edge CLI release gate.

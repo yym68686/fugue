@@ -2,14 +2,13 @@ package diagnosticprobe
 
 import (
 	"context"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestExecutableIdentityReadsActualGoELFWithoutExecutingIt(t *testing.T) {

@@ -2,12 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newServiceSuspendCommand() *cobra.Command {
@@ -56,7 +54,6 @@ func (c *CLI) setServiceSuspended(ref string, suspended, wait bool) error {
 	if !isManagedPostgresBackingService(service) {
 		return fmt.Errorf("backing service %q is not an active managed Postgres service", ref)
 	}
-
 	var response backingServiceLifecycleResponse
 	if suspended {
 		response, err = client.SuspendBackingService(service.ID)
@@ -81,18 +78,13 @@ func (c *CLI) setServiceSuspended(ref string, suspended, wait bool) error {
 			return err
 		}
 	}
-
 	if c.wantsJSON() {
-		payload := map[string]any{
-			"backing_service": redactBackingServiceForOutput(service),
-			"already_current": response.AlreadyCurrent,
-		}
+		payload := map[string]any{"backing_service": redactBackingServiceForOutput(service), "already_current": response.AlreadyCurrent}
 		if response.Operation != nil {
 			payload["operation"] = redactOperationForOutput(*response.Operation)
 		}
 		return c.writeJSON(payload)
 	}
-
 	pairs := []kvPair{{Key: "already_current", Value: fmt.Sprintf("%t", response.AlreadyCurrent)}}
 	if response.Operation != nil {
 		pairs = append(pairs,
@@ -111,15 +103,12 @@ func (c *CLI) setServiceSuspended(ref string, suspended, wait bool) error {
 
 func (c *CLI) newServicePostgresOrphanCommand() *cobra.Command {
 	return newGroupCmd("orphan",
-
 		"Inspect and adopt retained orphan managed Postgres resources", []string{"orphans"},
-
 		c.newServicePostgresOrphanListCommand(),
 		c.newServicePostgresOrphanSuspendCommand(),
 		c.newServicePostgresOrphanResumeCommand(),
 		c.newServicePostgresOrphanDeleteCommand(),
 		c.newServicePostgresOrphanAdoptCommand())
-
 }
 
 func (c *CLI) newServicePostgresOrphanSuspendCommand() *cobra.Command {
@@ -236,7 +225,6 @@ func (c *CLI) newServicePostgresOrphanDeleteCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: response.AppID},
 					kvPair{Key: "deletion_requested", Value: fmt.Sprintf("%t", response.DeletionRequested)},
@@ -259,10 +247,7 @@ func (c *CLI) newServicePostgresOrphanListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"orphans": orphans}, func() error {
-
-				return writeOrphanManagedAppTable(c.stdout, orphans)
-			})
+			return c.renderJSONOr(map[string]any{"orphans": orphans}, func() error { return writeOrphanManagedAppTable(c.stdout, orphans) })
 		}),
 	}
 }
@@ -286,11 +271,7 @@ func (c *CLI) newServicePostgresOrphanAdoptCommand() *cobra.Command {
 				return err
 			}
 			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app":              redactAppForOutput(response.App),
-					"backing_services": cloneBackingServicesForOutput(response.BackingServices, true),
-					"already_adopted":  response.AlreadyAdopted,
-				})
+				return c.writeJSON(map[string]any{"app": redactAppForOutput(response.App), "backing_services": cloneBackingServicesForOutput(response.BackingServices, true), "already_adopted": response.AlreadyAdopted})
 			}
 			if err := writeKeyValues(c.stdout,
 				kvPair{Key: "app", Value: formatDisplayName(response.App.Name, response.App.ID, c.showIDs())},

@@ -2,22 +2,17 @@ package cli
 
 import (
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
-
 	"time"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAppDatabaseTablesCommand() *cobra.Command {
 	opts := struct {
 		MaxRows int
 		Timeout time.Duration
-	}{
-		MaxRows: 250,
-		Timeout: 10 * time.Second,
-	}
+	}{MaxRows: 250, Timeout: 10 * time.Second}
 	cmd := &cobra.Command{
 		Use:   "tables <app> [match]",
 		Short: "List visible database tables and views",
@@ -32,7 +27,6 @@ func (c *CLI) newAppDatabaseTablesCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-
 				return renderAppDatabaseSimpleRows(c.stdout, response, []string{"table_schema", "table_name", "table_type"})
 			})
 		},
@@ -46,10 +40,7 @@ func (c *CLI) newAppDatabaseSchemaCommand() *cobra.Command {
 	opts := struct {
 		MaxRows int
 		Timeout time.Duration
-	}{
-		MaxRows: 500,
-		Timeout: 10 * time.Second,
-	}
+	}{MaxRows: 500, Timeout: 10 * time.Second}
 	cmd := &cobra.Command{
 		Use:   "schema <app> [table]",
 		Short: "Show database columns for all tables or one table",
@@ -64,7 +55,6 @@ func (c *CLI) newAppDatabaseSchemaCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-
 				return renderAppDatabaseSimpleRows(c.stdout, response, []string{"table_schema", "table_name", "column_name", "data_type", "is_nullable", "column_default"})
 			})
 		},
@@ -82,12 +72,7 @@ func (c *CLI) newAppDatabaseSearchCommand() *cobra.Command {
 		MaxColumns  int
 		MaxRows     int
 		Timeout     time.Duration
-	}{
-		ColumnMatch: "email",
-		MaxColumns:  80,
-		MaxRows:     50,
-		Timeout:     10 * time.Second,
-	}
+	}{ColumnMatch: "email", MaxColumns: 80, MaxRows: 50, Timeout: 10 * time.Second}
 	cmd := &cobra.Command{
 		Use:   "search <app>",
 		Short: "Search likely text columns for an email or exact value",
@@ -112,10 +97,7 @@ func (c *CLI) newAppDatabaseSearchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return renderAppDatabaseSearchResult(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return renderAppDatabaseSearchResult(c.stdout, result) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Email, "email", "", "Email address to search for")
@@ -195,11 +177,7 @@ func searchAppDatabase(client *Client, appID, value, columnMatch string, maxColu
 	if err != nil {
 		return appDatabaseSearchResult{}, err
 	}
-	result := appDatabaseSearchResult{
-		Value:            value,
-		ColumnMatch:      columnMatch,
-		CandidateColumns: candidates,
-	}
+	result := appDatabaseSearchResult{Value: value, ColumnMatch: columnMatch, CandidateColumns: candidates}
 	remaining := maxRows
 	for _, candidate := range candidates {
 		if remaining <= 0 {
@@ -245,11 +223,7 @@ func queryAppDatabaseCandidateColumns(client *Client, appID, columnMatch string,
 	}
 	out := make([]appDatabaseColumnRef, 0, len(response.Rows))
 	for _, row := range response.Rows {
-		out = append(out, appDatabaseColumnRef{
-			Schema: fmt.Sprint(row["table_schema"]),
-			Table:  fmt.Sprint(row["table_name"]),
-			Column: fmt.Sprint(row["column_name"]),
-		})
+		out = append(out, appDatabaseColumnRef{Schema: fmt.Sprint(row["table_schema"]), Table: fmt.Sprint(row["table_name"]), Column: fmt.Sprint(row["column_name"])})
 	}
 	return out, nil
 }
@@ -283,17 +257,14 @@ func renderAppDatabaseSimpleRows(w io.Writer, result appDatabaseQueryResponse, c
 			headers = append(headers, strings.ToUpper(column))
 		}
 		tw.Println(strings.Join(headers, "\t"))
-
 		for _, row := range result.Rows {
 			values := make([]string, 0, len(columns))
 			for _, column := range columns {
 				values = append(values, formatInlineTableValue(formatDatabaseCell(row[column])))
 			}
 			tw.Println(strings.Join(values, "\t"))
-
 		}
 	})
-
 }
 
 func renderAppDatabaseSearchResult(w io.Writer, result appDatabaseSearchResult) error {
@@ -318,17 +289,14 @@ func renderAppDatabaseSearchResult(w io.Writer, result appDatabaseSearchResult) 
 	}
 	return writeTabTable(w,
 		"TABLE\tCOLUMN\tROW", func(tw *errWriter) {
-
 			for _, match := range result.Matches {
 				tw.Printf("%s.%s\t%s\t%s\n",
 					match.Schema,
 					match.Table,
 					match.Column,
 					formatInlineTableValue(fmt.Sprintf("%v", match.Row)))
-
 			}
 		})
-
 }
 
 func splitSQLTableRef(ref string) (string, string) {

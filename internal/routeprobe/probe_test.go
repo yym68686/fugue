@@ -4,15 +4,14 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func TestOnlyTransportTimeoutsAllowBoundedProofRetention(t *testing.T) {

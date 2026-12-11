@@ -4,6 +4,10 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/pem"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/tlscertificate"
 	"io"
 	"log"
 	"net/http"
@@ -11,11 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/tlscertificate"
 )
 
 func TestImportedCustomDomainTLSChangesCaddyLoadAndPrefersValidatedMaterial(t *testing.T) {

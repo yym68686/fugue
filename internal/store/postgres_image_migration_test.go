@@ -2,12 +2,11 @@ package store
 
 import (
 	"errors"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func imageMigrationOperation(t *testing.T, f managedPostgresResizeFixture) model.Operation {

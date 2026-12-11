@@ -3,12 +3,11 @@ package edge
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/config"
 	"fugue/internal/testkit"
 	"log"
 	"reflect"
 	"testing"
-
-	"fugue/internal/config"
 )
 
 func TestBuildCaddyConfigDisablesHTTP3ForTCPOnlyListeners(t *testing.T) {

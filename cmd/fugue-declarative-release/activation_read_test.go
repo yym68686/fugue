@@ -3,13 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/testkit"
 )
 
 func TestActivationEvidenceReadRetriesTransportFailure(t *testing.T) {

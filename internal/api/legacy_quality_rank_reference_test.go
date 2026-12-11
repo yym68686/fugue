@@ -1,11 +1,10 @@
 package api
 
 import (
+	"fugue/internal/model"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type edgeQualityRankQuery struct {

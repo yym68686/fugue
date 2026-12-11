@@ -4,17 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"log"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestDNSSoleChoiceIsBoundToSignedLocalFamilyAndPhysicalTarget(t *testing.T) {

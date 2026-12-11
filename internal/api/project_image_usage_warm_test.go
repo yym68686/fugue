@@ -2,14 +2,13 @@ package api
 
 import (
 	"context"
+	"fugue/internal/appimages"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/appimages"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T) {

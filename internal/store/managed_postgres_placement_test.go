@@ -2,10 +2,9 @@ package store
 
 import (
 	"errors"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 type managedPostgresPlacementFixture struct {

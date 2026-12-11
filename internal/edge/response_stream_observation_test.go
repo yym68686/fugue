@@ -3,15 +3,14 @@ package edge
 import (
 	"bytes"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 func TestProxyObservesSSEFromResponseWithoutRequestAccept(t *testing.T) {

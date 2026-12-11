@@ -1,12 +1,11 @@
 package store
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestPlatformArtifactMetadataPreservesFullListing(t *testing.T) {

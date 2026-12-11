@@ -13,11 +13,10 @@ const (
 )
 
 type runtimeFollowTextOutput struct {
-	warnf func(string, ...any)
-	lines chan string
-	done  chan struct{}
-	w     io.Writer
-
+	warnf    func(string, ...any)
+	lines    chan string
+	done     chan struct{}
+	w        io.Writer
 	mu       sync.Mutex
 	firstErr error
 	dropped  int
@@ -54,7 +53,6 @@ func (o *runtimeFollowTextOutput) enqueue(line string) error {
 		return nil
 	default:
 	}
-
 	dropped := 0
 	select {
 	case <-o.lines:
@@ -80,7 +78,6 @@ func (o *runtimeFollowTextOutput) close() error {
 	case <-time.After(runtimeFollowOutputDrainTimeout):
 		drained = false
 	}
-
 	dropped := o.dropCount()
 	if dropped > 0 {
 		o.warnf("warning=runtime log output dropped_queued_lines=%d reason=slow_consumer", dropped)

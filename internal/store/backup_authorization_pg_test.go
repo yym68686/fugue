@@ -2,14 +2,12 @@ package store
 
 import (
 	"database/sql"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPGMarkBackupArtifactDeletedFiltersTenantAtomically(t *testing.T) {

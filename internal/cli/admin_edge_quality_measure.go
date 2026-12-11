@@ -2,12 +2,11 @@ package cli
 
 import (
 	"fmt"
-	"net/http"
-	"time"
-
 	"fugue/internal/clientmeasurement"
 	"fugue/internal/model"
 	"github.com/spf13/cobra"
+	"net/http"
+	"time"
 )
 
 func (c *CLI) newAdminEdgeQualityMeasureCommand() *cobra.Command {

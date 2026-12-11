@@ -1,13 +1,12 @@
 package api
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestLegacyDNSHTTPRetiredWithStoredBundleAndAmbientBusinessConfiguration(t *testing.T) {

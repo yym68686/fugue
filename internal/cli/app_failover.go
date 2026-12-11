@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	failoverpkg "fugue/internal/failover"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strings"
-
-	failoverpkg "fugue/internal/failover"
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type appFailoverResult struct {
@@ -38,13 +36,11 @@ func (c *CLI) newAppContinuityAuditCommand() *cobra.Command {
 `),
 		Args: cobra.RangeArgs(0, 1),
 		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
-
 			runtimes, err := client.ListRuntimes()
 			if err != nil {
 				c.progressf("warning=runtime inventory unavailable: %v", err)
 			}
 			runtimeByID := mapRuntimesByID(runtimes)
-
 			if len(args) == 1 {
 				app, err := c.resolveNamedApp(client, args[0])
 				if err != nil {
@@ -57,12 +53,8 @@ func (c *CLI) newAppContinuityAuditCommand() *cobra.Command {
 				result := buildAppFailoverResult(app, runtimeByID)
 				c.attachAppBackupReadiness(client, &result)
 				c.attachAppSafeRolloutAudit(client, &result)
-				return c.renderJSONOr(result, func() error {
-
-					return writeAppFailoverStatus(c.stdout, result)
-				})
+				return c.renderJSONOr(result, func() error { return writeAppFailoverStatus(c.stdout, result) })
 			}
-
 			tenantID, projectID, err := c.resolveFilterSelections(client)
 			if err != nil {
 				return err
@@ -76,10 +68,7 @@ func (c *CLI) newAppContinuityAuditCommand() *cobra.Command {
 				c.attachAppBackupReadiness(client, &results[index])
 				c.attachAppSafeRolloutAudit(client, &results[index])
 			}
-			return c.renderJSONOr(map[string]any{"assessments": results}, func() error {
-
-				return writeAppFailoverTable(c.stdout, results)
-			})
+			return c.renderJSONOr(map[string]any{"assessments": results}, func() error { return writeAppFailoverTable(c.stdout, results) })
 		}),
 	}
 }
@@ -134,28 +123,20 @@ func (c *CLI) newAppContinuitySetCommand() *cobra.Command {
 		Short: "Enable app and/or database continuity targets",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-
 			request := patchAppContinuityRequest{}
 			if strings.TrimSpace(opts.AppRuntimeName) != "" || strings.TrimSpace(opts.AppRuntimeID) != "" {
 				runtimeID, err := resolveRuntimeSelection(client, opts.AppRuntimeID, opts.AppRuntimeName)
 				if err != nil {
 					return err
 				}
-				request.AppFailover = &appContinuityAppFailoverRequest{
-					Enabled:         true,
-					TargetRuntimeID: runtimeID,
-				}
+				request.AppFailover = &appContinuityAppFailoverRequest{Enabled: true, TargetRuntimeID: runtimeID}
 			}
 			if strings.TrimSpace(opts.DBRuntimeName) != "" || strings.TrimSpace(opts.DBRuntimeID) != "" {
 				runtimeID, err := resolveRuntimeSelection(client, opts.DBRuntimeID, opts.DBRuntimeName)
 				if err != nil {
 					return err
 				}
-				request.DatabaseFailover = &appContinuityDatabaseFailoverRequest{
-					Enabled:         true,
-					TargetRuntimeID: runtimeID,
-					RebalanceNow:    opts.RebalanceNow,
-				}
+				request.DatabaseFailover = &appContinuityDatabaseFailoverRequest{Enabled: true, TargetRuntimeID: runtimeID, RebalanceNow: opts.RebalanceNow}
 			}
 			if strings.TrimSpace(opts.ZeroDowntimeMode) != "" {
 				mode := strings.TrimSpace(strings.ToLower(opts.ZeroDowntimeMode))
@@ -165,12 +146,7 @@ func (c *CLI) newAppContinuitySetCommand() *cobra.Command {
 				if mode != model.AppZeroDowntimeModeDrainOnly && mode != model.AppZeroDowntimeModeSafe {
 					return fmt.Errorf("--zero-downtime must be drain_only or safe")
 				}
-				req := &appContinuityZeroDowntimeRequest{
-					Enabled:               true,
-					Mode:                  mode,
-					RollbackWindowSeconds: opts.RollbackWindowSeconds,
-					RetireGraceSeconds:    opts.RetireGraceSeconds,
-				}
+				req := &appContinuityZeroDowntimeRequest{Enabled: true, Mode: mode, RollbackWindowSeconds: opts.RollbackWindowSeconds, RetireGraceSeconds: opts.RetireGraceSeconds}
 				if mode == model.AppZeroDowntimeModeSafe {
 					req.Strategy = model.AppZeroDowntimeStrategyStableCandidate
 					req.Canary = &model.AppRolloutCanarySpec{
@@ -186,7 +162,6 @@ func (c *CLI) newAppContinuitySetCommand() *cobra.Command {
 			if request.AppFailover == nil && request.DatabaseFailover == nil && request.ZeroDowntime == nil {
 				return fmt.Errorf("at least one of --app-to, --db-to, or --zero-downtime is required")
 			}
-
 			response, err := client.PatchAppContinuity(app.ID, request)
 			if err != nil {
 				return err
@@ -251,10 +226,7 @@ func (c *CLI) newAppContinuityOffCommand() *cobra.Command {
 				request.AppFailover = &appContinuityAppFailoverRequest{Enabled: false}
 			}
 			if disableDB {
-				request.DatabaseFailover = &appContinuityDatabaseFailoverRequest{
-					Enabled:      false,
-					RebalanceNow: opts.RebalanceNow,
-				}
+				request.DatabaseFailover = &appContinuityDatabaseFailoverRequest{Enabled: false, RebalanceNow: opts.RebalanceNow}
 			}
 			if opts.ZeroDowntime {
 				request.ZeroDowntime = &appContinuityZeroDowntimeRequest{Enabled: false}
@@ -305,7 +277,6 @@ func (c *CLI) newAppFailoverPolicyCommand() *cobra.Command {
 	return newGroupCmd("policy",
 		"Inspect and update failover policy targets", nil, c.newAppFailoverPolicySetCommand(),
 		c.newAppFailoverPolicyClearCommand())
-
 }
 
 func (c *CLI) newAppFailoverPolicySetCommand() *cobra.Command {
@@ -615,7 +586,6 @@ func failoverSeverity(classification string) int {
 func writeAppFailoverTable(w io.Writer, results []appFailoverResult) error {
 	return writeTabTable(w,
 		"APP\tCLASS\tREPLICAS\tRUNTIME\tBACKUP\tNOTES", func(tw *errWriter) {
-
 			for _, result := range results {
 				_, ready, _, _ := appObservedDisplayProjection(result.App)
 				tw.Printf("%s\t%s\t%d/%d\t%s\t%s\t%s\n",
@@ -626,10 +596,8 @@ func writeAppFailoverTable(w io.Writer, results []appFailoverResult) error {
 					formatFailoverRuntime(result.Assessment),
 					blankDash(result.BackupReadiness),
 					result.Assessment.Summary)
-
 			}
 		})
-
 }
 
 func writeAppFailoverStatus(w io.Writer, result appFailoverResult) error {

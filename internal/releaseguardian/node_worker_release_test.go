@@ -2,8 +2,6 @@ package releaseguardian
 
 import (
 	"context"
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/testkit"
@@ -11,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"testing"
 )
 
 func TestFixedNodeWorkerIsolatedDaemonSetScope(t *testing.T) {

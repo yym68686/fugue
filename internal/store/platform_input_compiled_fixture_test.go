@@ -2,13 +2,12 @@ package store
 
 import (
 	"context"
-	"fugue/internal/testkit"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
+	"testing"
 )
 
 func prepareCompilerInputTestSchema(t *testing.T, s *Store) {

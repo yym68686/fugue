@@ -2,16 +2,15 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestDNSQueryDistinguishesRecoveringCandidatesFromInvalidOriginalAuthorization(t *testing.T) {

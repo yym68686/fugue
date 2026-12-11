@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
 	"io"
 	"net"
 	"net/http"
@@ -16,8 +17,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func (c *Client) ListDataWorkspaces() ([]model.DataWorkspace, error) {
@@ -478,12 +477,7 @@ func (c *Client) downloadDataBlobMultipart(downloadURL, targetPath, expectedSHA 
 		if remaining := size - offset; remaining < currentSize {
 			currentSize = remaining
 		}
-		parts = append(parts, downloadPart{
-			index:  idx,
-			offset: offset,
-			size:   currentSize,
-			path:   filepath.Join(partDir, fmt.Sprintf("%06d.part", idx+1)),
-		})
+		parts = append(parts, downloadPart{index: idx, offset: offset, size: currentSize, path: filepath.Join(partDir, fmt.Sprintf("%06d.part", idx+1))})
 	}
 	jobs := make(chan downloadPart)
 	errCh := make(chan error, 1)
@@ -679,10 +673,7 @@ func (c *Client) doRawDataObjectRequest(req *http.Request) (*http.Response, erro
 
 func newDataObjectHTTPClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{
-		Timeout:   dataObjectDialTimeout,
-		KeepAlive: 30 * time.Second,
-	}).DialContext
+	transport.DialContext = (&net.Dialer{Timeout: dataObjectDialTimeout, KeepAlive: 30 * time.Second}).DialContext
 	transport.TLSHandshakeTimeout = dataObjectTLSHandshakeTimeout
 	transport.ResponseHeaderTimeout = dataObjectResponseHeaderTimeout
 	transport.ExpectContinueTimeout = time.Second

@@ -3,6 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"fugue/internal/auth"
+	"fugue/internal/backupworker"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,12 +18,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/backupworker"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestTenantCannotCreateOrRunPlatformBackupTargets(t *testing.T) {
@@ -1691,14 +1690,12 @@ func configureTestControlPlaneBackupCoordination(server *Server, backend *testCo
 }
 
 type staleSameRunCoordinationBackend struct {
-	mu sync.Mutex
-
-	nextWorkerID int
-	holderID     int
-	firstExpired bool
-	tryCalls     map[int]int
-	releases     map[int]bool
-
+	mu             sync.Mutex
+	nextWorkerID   int
+	holderID       int
+	firstExpired   bool
+	tryCalls       map[int]int
+	releases       map[int]bool
 	firstAcquired  chan struct{}
 	secondTookOver chan struct{}
 	resumeFirstCh  chan struct{}

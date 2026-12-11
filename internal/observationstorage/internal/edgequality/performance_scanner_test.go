@@ -4,14 +4,12 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestEdgePerformanceScannerReusePreservesValuesAndNulls(t *testing.T) {

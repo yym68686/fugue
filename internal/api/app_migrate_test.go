@@ -3,14 +3,13 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 func TestMigrateAppDryRunChecksRuntimeVisibility(t *testing.T) {

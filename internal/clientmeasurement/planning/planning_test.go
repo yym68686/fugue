@@ -3,13 +3,12 @@ package planning
 import (
 	"context"
 	"errors"
-	"strconv"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"strconv"
+	"testing"
+	"time"
 )
 
 func TestObserverBudgetRetainsCooldownAndCapacityUntilExpiry(t *testing.T) {

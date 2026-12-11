@@ -2,12 +2,11 @@ package automationshadow
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestAutomationShadowDueWindowsAreStableAndBounded(t *testing.T) {

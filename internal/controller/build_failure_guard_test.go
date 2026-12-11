@@ -3,14 +3,13 @@ package controller
 import (
 	"context"
 	"errors"
-	"path/filepath"
-	"strings"
-	"testing"
-
 	"fugue/internal/buildadmission"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 	"fugue/internal/testkit"
+	"path/filepath"
+	"strings"
+	"testing"
 )
 
 func TestPermanentBuildFailureSurvivesRestartAndChangedInputsResume(t *testing.T) {

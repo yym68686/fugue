@@ -2,10 +2,9 @@ package entryfailover
 
 import (
 	"context"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/getkin/kin-openapi/openapi3"
+	"testing"
 )
 
 func TestIndependentExecutorOpenAPIContract(t *testing.T) {

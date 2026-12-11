@@ -2,13 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"io"
 	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func formatBytes(value int64) string {
@@ -99,7 +98,6 @@ func writeProjectTableWithContext(w io.Writer, projects []model.Project, tenantN
 	})
 	return writeTabTable(w,
 		"PROJECT\tTENANT\tDESCRIPTION\tUPDATED", func(tw *errWriter) {
-
 			for _, project := range sorted {
 				tenantName := firstNonEmptyTrimmed(tenantNames[project.TenantID], project.TenantID)
 				tw.Printf("%s\t%s\t%s\t%s\n",
@@ -107,10 +105,8 @@ func writeProjectTableWithContext(w io.Writer, projects []model.Project, tenantN
 					formatDisplayName(tenantName, project.TenantID, showIDs),
 					project.Description,
 					formatTime(project.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writeProjectRuntimeReservationTable(w io.Writer, reservations []model.ProjectRuntimeReservation, runtimeNames map[string]string, showIDs bool) error {
@@ -118,17 +114,14 @@ func writeProjectRuntimeReservationTable(w io.Writer, reservations []model.Proje
 	sortProjectRuntimeReservationsForOutput(sorted)
 	return writeTabTable(w,
 		"RUNTIME\tMODE\tUPDATED", func(tw *errWriter) {
-
 			for _, reservation := range sorted {
 				runtimeName := firstNonEmptyTrimmed(runtimeNames[reservation.RuntimeID], reservation.RuntimeID)
 				tw.Printf("%s\t%s\t%s\n",
 					formatDisplayName(runtimeName, reservation.RuntimeID, showIDs),
 					firstNonEmptyTrimmed(reservation.Mode, model.ProjectRuntimeReservationModeExclusive),
 					formatTime(reservation.UpdatedAt))
-
 			}
 		})
-
 }
 
 func sortProjectRuntimeReservationsForOutput(reservations []model.ProjectRuntimeReservation) {
@@ -151,7 +144,6 @@ func writeServiceTableWithContext(w io.Writer, services []model.BackingService, 
 	})
 	return writeTabTable(w,
 		"SERVICE\tTYPE\tSTATUS\tPROJECT\tOWNER\tRUNTIME\tUSAGE", func(tw *errWriter) {
-
 			for _, service := range sorted {
 				runtimeID := ""
 				if service.Spec.Postgres != nil {
@@ -168,10 +160,8 @@ func writeServiceTableWithContext(w io.Writer, services []model.BackingService, 
 					formatDisplayName(ownerName, service.OwnerAppID, showIDs),
 					formatDisplayName(runtimeName, runtimeID, showIDs),
 					formatResourceUsageSummary(service.CurrentResourceUsage))
-
 			}
 		})
-
 }
 
 func writeOrphanManagedAppTable(w io.Writer, orphans []orphanManagedApp) error {
@@ -184,7 +174,6 @@ func writeOrphanManagedAppTable(w io.Writer, orphans []orphanManagedApp) error {
 	})
 	return writeTabTable(w,
 		"APP_ID\tNAME\tTENANT\tPROJECT\tNAMESPACE\tMANAGED_APP\tPHASE\tACTIONABLE\tVALIDATION\tPOSTGRES\tSUSPENDED\tRUNTIME\tMESSAGE", func(tw *errWriter) {
-
 			for _, orphan := range sorted {
 				serviceNames := make([]string, 0, len(orphan.BackingServices))
 				suspended := 0
@@ -213,10 +202,8 @@ func writeOrphanManagedAppTable(w io.Writer, orphans []orphanManagedApp) error {
 					len(orphan.BackingServices),
 					strings.Join(runtimePhases, ","),
 					formatAppListDetail(orphan.Message))
-
 			}
 		})
-
 }
 
 func writeBindingTable(w io.Writer, bindings []model.ServiceBinding, services []model.BackingService) error {
@@ -240,7 +227,6 @@ func writeBindingTable(w io.Writer, bindings []model.ServiceBinding, services []
 	})
 	return writeTabTable(w,
 		"BINDING\tSERVICE\tTYPE\tALIAS\tENV\tUPDATED", func(tw *errWriter) {
-
 			for _, binding := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%d\t%s\n",
 					binding.ID,
@@ -249,10 +235,8 @@ func writeBindingTable(w io.Writer, bindings []model.ServiceBinding, services []
 					binding.Alias,
 					len(binding.Env),
 					formatTime(binding.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writeRuntimeAccessGrantTable(w io.Writer, grants []model.RuntimeAccessGrant, tenantNames map[string]string) error {
@@ -267,16 +251,13 @@ func writeRuntimeAccessGrantTable(w io.Writer, grants []model.RuntimeAccessGrant
 	})
 	return writeTabTable(w,
 		"TENANT\tTENANT_ID\tUPDATED", func(tw *errWriter) {
-
 			for _, grant := range sorted {
 				tw.Printf("%s\t%s\t%s\n",
 					firstNonEmpty(tenantNames[grant.TenantID], grant.TenantID),
 					grant.TenantID,
 					formatTime(grant.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writeAppImageTable(w io.Writer, versions []appImageVersion) error {
@@ -293,7 +274,6 @@ func writeAppImageTable(w io.Writer, versions []appImageVersion) error {
 	})
 	return writeTabTable(w,
 		"IMAGE\tCURRENT\tINVENTORY\tFRESH_REPLICA\tREDEPLOY\tSIZE\tRECLAIMABLE\tLAST_DEPLOYED", func(tw *errWriter) {
-
 			for _, version := range sorted {
 				replica := "-"
 				if version.FreshReplicaObserved != nil {
@@ -311,10 +291,8 @@ func writeAppImageTable(w io.Writer, versions []appImageVersion) error {
 					formatBytes(version.SizeBytes),
 					formatBytes(version.ReclaimableSizeBytes),
 					formatOptionalTimePtr(version.LastDeployedAt))
-
 			}
 		})
-
 }
 
 func appImageRedeployStatus(version appImageVersion) string {
@@ -366,7 +344,6 @@ func writeAppImageTrackingHistory(w io.Writer, response appImageTrackingHistoryR
 	}
 	return writeTabTable(w,
 		"CHECKED_AT\tDECISION\tDIGEST\tCURRENT\tOPERATION\tACTIVE_OP\tREASON", func(tw *errWriter) {
-
 			for _, check := range response.Checks {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					formatTime(check.CheckedAt),
@@ -376,10 +353,8 @@ func writeAppImageTrackingHistory(w io.Writer, response appImageTrackingHistoryR
 					check.OperationID,
 					check.ActiveOperationID,
 					firstNonEmptyTrimmed(check.SkipReason, check.ResolverError))
-
 			}
 		})
-
 }
 
 func writeAppImageTrackingDiagnosis(w io.Writer, diagnosis appImageTrackingDiagnosis) error {
@@ -439,7 +414,6 @@ func writeProjectUsageTableWithContext(w io.Writer, projects []projectImageUsage
 	})
 	return writeTabTable(w,
 		"PROJECT\tVERSIONS\tCURRENT\tSTALE\tRECLAIMABLE", func(tw *errWriter) {
-
 			for _, project := range sorted {
 				projectName := firstNonEmptyTrimmed(projectNames[project.ProjectID], project.ProjectID)
 				tw.Printf("%s\t%d\t%d\t%d\t%s\n",
@@ -448,10 +422,8 @@ func writeProjectUsageTableWithContext(w io.Writer, projects []projectImageUsage
 					project.CurrentVersionCount,
 					project.StaleVersionCount,
 					formatBytes(project.ReclaimableSizeBytes))
-
 			}
 		})
-
 }
 
 func writeProjectUsageAppsTable(w io.Writer, apps []projectImageUsageAppSummary) error {
@@ -461,7 +433,6 @@ func writeProjectUsageAppsTable(w io.Writer, apps []projectImageUsageAppSummary)
 	})
 	return writeTabTable(w,
 		"APP\tVERSIONS\tCURRENT\tSTALE\tRECLAIMABLE", func(tw *errWriter) {
-
 			for _, app := range sorted {
 				tw.Printf("%s\t%d\t%d\t%d\t%s\n",
 					app.AppName,
@@ -469,10 +440,8 @@ func writeProjectUsageAppsTable(w io.Writer, apps []projectImageUsageAppSummary)
 					app.CurrentVersionCount,
 					app.StaleVersionCount,
 					formatBytes(app.ReclaimableSizeBytes))
-
 			}
 		})
-
 }
 
 func writeAuditEventTable(w io.Writer, events []model.AuditEvent) error {
@@ -482,7 +451,6 @@ func writeAuditEventTable(w io.Writer, events []model.AuditEvent) error {
 	})
 	return writeTabTable(w,
 		"TIME\tACTION\tTARGET\tACTOR", func(tw *errWriter) {
-
 			for _, event := range sorted {
 				tw.Printf("%s\t%s\t%s:%s\t%s:%s\n",
 					formatTime(event.CreatedAt),
@@ -491,10 +459,8 @@ func writeAuditEventTable(w io.Writer, events []model.AuditEvent) error {
 					event.TargetID,
 					event.ActorType,
 					event.ActorID)
-
 			}
 		})
-
 }
 
 func writeAPIKeyTable(w io.Writer, keys []model.APIKey) error {
@@ -504,7 +470,6 @@ func writeAPIKeyTable(w io.Writer, keys []model.APIKey) error {
 	})
 	return writeTabTable(w,
 		"KEY\tLABEL\tSTATUS\tSCOPES\tLAST_USED", func(tw *errWriter) {
-
 			for _, key := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\n",
 					key.Prefix,
@@ -512,10 +477,8 @@ func writeAPIKeyTable(w io.Writer, keys []model.APIKey) error {
 					key.Status,
 					formatScopes(key.Scopes),
 					formatOptionalTimePtr(key.LastUsedAt))
-
 			}
 		})
-
 }
 
 func writeNodeKeyTable(w io.Writer, keys []model.NodeKey) error {
@@ -525,17 +488,14 @@ func writeNodeKeyTable(w io.Writer, keys []model.NodeKey) error {
 	})
 	return writeTabTable(w,
 		"KEY\tLABEL\tSTATUS\tLAST_USED", func(tw *errWriter) {
-
 			for _, key := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\n",
 					key.Prefix,
 					key.Label,
 					key.Status,
 					formatOptionalTimePtr(key.LastUsedAt))
-
 			}
 		})
-
 }
 
 func writeRuntimeTable(w io.Writer, runtimes []model.Runtime) error {
@@ -549,7 +509,6 @@ func writeRuntimeTableWithContext(w io.Writer, runtimes []model.Runtime, tenantN
 	})
 	return writeTabTable(w,
 		"RUNTIME\tTYPE\tACCESS\tPOOL\tSTATUS\tTENANT\tENDPOINT", func(tw *errWriter) {
-
 			for _, runtime := range sorted {
 				tenantName := firstNonEmptyTrimmed(tenantNames[runtime.TenantID], runtime.TenantID)
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
@@ -560,10 +519,8 @@ func writeRuntimeTableWithContext(w io.Writer, runtimes []model.Runtime, tenantN
 					runtime.Status,
 					formatDisplayName(tenantName, runtime.TenantID, showIDs),
 					runtime.Endpoint)
-
 			}
 		})
-
 }
 
 func writeEnrollmentTokenTable(w io.Writer, tokens []model.EnrollmentToken) error {
@@ -573,17 +530,14 @@ func writeEnrollmentTokenTable(w io.Writer, tokens []model.EnrollmentToken) erro
 	})
 	return writeTabTable(w,
 		"TOKEN\tLABEL\tEXPIRES\tUSED", func(tw *errWriter) {
-
 			for _, token := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\n",
 					token.Prefix,
 					token.Label,
 					formatTime(token.ExpiresAt),
 					formatOptionalTimePtr(token.UsedAt))
-
 			}
 		})
-
 }
 
 func writeClusterNodeTable(w io.Writer, nodes []model.ClusterNode) error {
@@ -593,7 +547,6 @@ func writeClusterNodeTable(w io.Writer, nodes []model.ClusterNode) error {
 	})
 	return writeTabTable(w,
 		"NODE\tSTATUS\tRUNTIME\tROLES\tREGION\tBUILD\tSHARED\tMODE\tCP\tCPU\tCPU_REQ\tMEMORY\tMEM_REQ", func(tw *errWriter) {
-
 			for _, node := range sorted {
 				cpu := ""
 				if node.CPU != nil && node.CPU.UsagePercent != nil {
@@ -625,10 +578,8 @@ func writeClusterNodeTable(w io.Writer, nodes []model.ClusterNode) error {
 					firstNonEmpty(cpuRequest, "-"),
 					firstNonEmpty(memory, "-"),
 					firstNonEmpty(memoryRequest, "-"))
-
 			}
 		})
-
 }
 
 func writeClusterNodePolicyStatusTable(w io.Writer, statuses []model.ClusterNodePolicyStatus) error {
@@ -638,7 +589,6 @@ func writeClusterNodePolicyStatusTable(w io.Writer, statuses []model.ClusterNode
 	})
 	return writeTabTable(w,
 		"NODE\tRUNTIME\tAPP\tBUILD\tSHARED\tEDGE\tDNS\tINTERNAL\tDEDICATED\tCP\tREADY\tDISK\tFS\tHEALTH\tRECONCILED\tBLOCK\tGATE\tREASONS", func(tw *errWriter) {
-
 			for _, status := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					status.NodeName,
@@ -659,10 +609,8 @@ func writeClusterNodePolicyStatusTable(w io.Writer, statuses []model.ClusterNode
 					clusterNodeBoolLabel(status.BlockRollout),
 					firstNonEmpty(status.GateReason, "-"),
 					firstNonEmpty(strings.Join(status.ReconcileReasons, "; "), "-"))
-
 			}
 		})
-
 }
 
 func writeClusterNodePolicyDetails(w io.Writer, status model.ClusterNodePolicyStatus) error {
@@ -825,7 +773,6 @@ func writeControlPlaneComponentTable(w io.Writer, components []model.ControlPlan
 	})
 	return writeTabTable(w,
 		"COMPONENT\tSTATUS\tDESIRED_IMAGE\tLIVE_TAGS\tREADY\tUPDATED", func(tw *errWriter) {
-
 			for _, component := range sorted {
 				liveTags := "-"
 				if len(component.ObservedImageTags) > 0 {
@@ -839,10 +786,8 @@ func writeControlPlaneComponentTable(w io.Writer, components []model.ControlPlan
 					component.ReadyReplicas,
 					component.DesiredReplicas,
 					component.UpdatedReplicas)
-
 			}
 		})
-
 }
 
 func writeControlPlaneTopologyNodeTable(w io.Writer, nodes []model.ControlPlaneTopologyNode) error {
@@ -852,7 +797,6 @@ func writeControlPlaneTopologyNodeTable(w io.Writer, nodes []model.ControlPlaneT
 	})
 	return writeTabTable(w,
 		"NODE\tREADY\tCP_CAPABLE\tETCD_VOTER\tRUNNER\tCP_ROLE\tFAILURE_DOMAIN", func(tw *errWriter) {
-
 			for _, node := range sorted {
 				role := firstNonEmpty(strings.TrimSpace(node.EffectiveControlPlaneRole), strings.TrimSpace(node.DesiredControlPlaneRole), "-")
 				tw.Printf("%s\t%t\t%t\t%t\t%t\t%s\t%s\n",
@@ -863,10 +807,8 @@ func writeControlPlaneTopologyNodeTable(w io.Writer, nodes []model.ControlPlaneT
 					node.ReleaseRunnerCapable,
 					role,
 					firstNonEmpty(strings.TrimSpace(node.FailureDomain), "-"))
-
 			}
 		})
-
 }
 
 func writeControlPlaneWarningTable(w io.Writer, warnings []model.ControlPlaneWarning) error {
@@ -882,7 +824,6 @@ func writeControlPlaneWarningTable(w io.Writer, warnings []model.ControlPlaneWar
 	})
 	return writeTabTable(w,
 		"SEVERITY\tNAMESPACE\tKIND\tNAME\tSTATUS\tREASON\tMESSAGE", func(tw *errWriter) {
-
 			for _, warning := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					firstNonEmpty(strings.TrimSpace(warning.Severity), "-"),
@@ -892,10 +833,8 @@ func writeControlPlaneWarningTable(w io.Writer, warnings []model.ControlPlaneWar
 					firstNonEmpty(strings.TrimSpace(warning.Status), "-"),
 					firstNonEmpty(strings.TrimSpace(warning.Reason), "-"),
 					firstNonEmpty(strings.TrimSpace(warning.Message), "-"))
-
 			}
 		})
-
 }
 
 func writeTenantTable(w io.Writer, tenants []model.Tenant) error {
@@ -905,13 +844,10 @@ func writeTenantTable(w io.Writer, tenants []model.Tenant) error {
 	})
 	return writeTabTable(w,
 		"TENANT\tSLUG\tSTATUS\tUPDATED", func(tw *errWriter) {
-
 			for _, tenant := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\n", tenant.Name, tenant.Slug, tenant.Status, formatTime(tenant.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writeTemplateServiceTable(w io.Writer, services []inspectGitHubTemplateManifestService) error {
@@ -921,7 +857,6 @@ func writeTemplateServiceTable(w io.Writer, services []inspectGitHubTemplateMani
 	})
 	return writeTabTable(w,
 		"SERVICE\tTYPE\tKIND\tBACKING\tBUILD\tPORT\tPUBLISHED\tSOURCE\tBINDINGS\tSEED_FILES", func(tw *errWriter) {
-
 			for _, service := range sorted {
 				tw.Printf("%s\t%s\t%s\t%t\t%s\t%d\t%t\t%s\t%s\t%d\n",
 					service.Service,
@@ -934,10 +869,8 @@ func writeTemplateServiceTable(w io.Writer, services []inspectGitHubTemplateMani
 					firstNonEmpty(service.SourceDir, service.BuildContextDir),
 					strings.Join(service.BindingTargets, ","),
 					len(service.PersistentStorageSeedFiles))
-
 			}
 		})
-
 }
 
 func writeTemplateDomainTable(w io.Writer, domains []templateTopologyDomain) error {
@@ -950,17 +883,14 @@ func writeTemplateDomainTable(w io.Writer, domains []templateTopologyDomain) err
 	})
 	return writeTabTable(w,
 		"NAME\tHOST\tTLS\tOWNER_SERVICE", func(tw *errWriter) {
-
 			for _, domain := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\n",
 					domain.Name,
 					domain.Host,
 					firstNonEmpty(domain.TLS, "-"),
 					firstNonEmpty(domain.OwnerService, "-"))
-
 			}
 		})
-
 }
 
 func writeTemplateEntrypointTable(w io.Writer, entrypoints []templateTopologyEntrypoint) error {
@@ -1000,7 +930,6 @@ func writeTemplateEntrypointTable(w io.Writer, entrypoints []templateTopologyEnt
 	})
 	return writeTabTable(w,
 		"NAME\tDOMAIN\tPATH_PREFIX\tSERVICE\tREWRITE\tSTRIP_PREFIX", func(tw *errWriter) {
-
 			for _, route := range rows {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%t\n",
 					route.Name,
@@ -1009,10 +938,8 @@ func writeTemplateEntrypointTable(w io.Writer, entrypoints []templateTopologyEnt
 					firstNonEmpty(route.Service, "-"),
 					firstNonEmpty(route.Rewrite, "-"),
 					route.StripPrefix)
-
 			}
 		})
-
 }
 
 func writeTemplateVariableTable(w io.Writer, variables []templateVariable) error {
@@ -1022,7 +949,6 @@ func writeTemplateVariableTable(w io.Writer, variables []templateVariable) error
 	})
 	return writeTabTable(w,
 		"KEY\tREQUIRED\tSECRET\tDEFAULT\tLABEL", func(tw *errWriter) {
-
 			for _, variable := range sorted {
 				tw.Printf("%s\t%t\t%t\t%s\t%s\n",
 					variable.Key,
@@ -1030,10 +956,8 @@ func writeTemplateVariableTable(w io.Writer, variables []templateVariable) error
 					variable.Secret,
 					variable.DefaultValue,
 					firstNonEmpty(variable.Label, variable.Description))
-
 			}
 		})
-
 }
 
 func hasTemplateSeedFiles(services []inspectGitHubTemplateManifestService) bool {
@@ -1055,12 +979,7 @@ func writeTemplateSeedFileTable(w io.Writer, services []inspectGitHubTemplateMan
 	rows := make([]row, 0)
 	for _, service := range services {
 		for _, file := range service.PersistentStorageSeedFiles {
-			rows = append(rows, row{
-				Service: service.Service,
-				Path:    file.Path,
-				Mode:    file.Mode,
-				Seeded:  strings.TrimSpace(file.SeedContent) != "",
-			})
+			rows = append(rows, row{Service: service.Service, Path: file.Path, Mode: file.Mode, Seeded: strings.TrimSpace(file.SeedContent) != ""})
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -1071,13 +990,10 @@ func writeTemplateSeedFileTable(w io.Writer, services []inspectGitHubTemplateMan
 	})
 	return writeTabTable(w,
 		"SERVICE\tPATH\tMODE\tSEEDED", func(tw *errWriter) {
-
 			for _, row := range rows {
 				tw.Printf("%s\t%s\t%s\t%t\n", row.Service, row.Path, formatFileMode(row.Mode), row.Seeded)
-
 			}
 		})
-
 }
 
 func writeTemplateInferenceTable(w io.Writer, report []templateTopologyInference) error {
@@ -1093,17 +1009,14 @@ func writeTemplateInferenceTable(w io.Writer, report []templateTopologyInference
 	})
 	return writeTabTable(w,
 		"LEVEL\tCATEGORY\tSERVICE\tMESSAGE", func(tw *errWriter) {
-
 			for _, inference := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\n",
 					inference.Level,
 					inference.Category,
 					inference.Service,
 					inference.Message)
-
 			}
 		})
-
 }
 
 func writeBillingEventsTable(w io.Writer, events []model.TenantBillingEvent, currency string) error {
@@ -1113,15 +1026,12 @@ func writeBillingEventsTable(w io.Writer, events []model.TenantBillingEvent, cur
 	})
 	return writeTabTable(w,
 		"TIME\tTYPE\tAMOUNT\tBALANCE", func(tw *errWriter) {
-
 			for _, event := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\n",
 					formatTime(event.CreatedAt),
 					event.Type,
 					formatCurrencyMicroCents(event.AmountMicroCents, currency),
 					formatCurrencyMicroCents(event.BalanceAfterMicroCents, currency))
-
 			}
 		})
-
 }

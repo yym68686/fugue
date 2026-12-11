@@ -6,16 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 )
 
 func TestRotationIncompleteCRIIsSourceLocal(t *testing.T) {

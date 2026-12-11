@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 var errLostResponse = errors.New("patch response lost")

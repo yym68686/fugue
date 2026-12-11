@@ -2,14 +2,13 @@ package store
 
 import (
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 	"fugue/internal/tlsissuance"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPostgresTLSIssuanceWriterRequiresDurableDrain(t *testing.T) {

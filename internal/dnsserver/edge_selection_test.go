@@ -1,10 +1,9 @@
 package dnsserver
 
 import (
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestDNSEdgeSelectionRequiresSignedReadinessTargets(t *testing.T) {

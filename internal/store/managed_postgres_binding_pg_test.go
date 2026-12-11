@@ -3,13 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testing.T) {

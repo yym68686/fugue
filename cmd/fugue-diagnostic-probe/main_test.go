@@ -3,10 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/livediagnostics"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestReportTokenWrappingPreservesLargeStructuredEvidence(t *testing.T) {

@@ -5,13 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
-	"os"
-	"path/filepath"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
 	"fugue/internal/sshidentity"
@@ -25,6 +18,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
 	kubetesting "k8s.io/client-go/testing"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func publicationFixture(test *testing.T) (corev1.Service, EdgeConsumer, corev1.Pod, model.ManagedSSHPublicBinding, managedssh.ControlState, model.EdgeSSHAcknowledgement, time.Time) {

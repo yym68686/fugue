@@ -6,6 +6,11 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/originbinding"
+	"fugue/internal/routeprobe"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -17,12 +22,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/originbinding"
-	"fugue/internal/routeprobe"
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 // Recover a real signed cache without contacting the authority after its

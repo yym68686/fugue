@@ -3,6 +3,9 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/observability"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,10 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/observability"
-	"fugue/internal/testkit"
 )
 
 func TestAppObservabilityMetricsSummaryDisabledIsStable(t *testing.T) {

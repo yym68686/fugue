@@ -3,6 +3,10 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -10,11 +14,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {

@@ -4,6 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/lkgcache"
+	"fugue/internal/localwal"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	miekgdns "github.com/miekg/dns"
 	"log"
 	"net"
 	"net/http"
@@ -14,14 +20,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	miekgdns "github.com/miekg/dns"
-
-	"fugue/internal/config"
-	"fugue/internal/lkgcache"
-	"fugue/internal/localwal"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestServiceAnswersAuthoritativelyAndRefusesOutsideZone(t *testing.T) {

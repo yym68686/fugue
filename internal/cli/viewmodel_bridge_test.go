@@ -2,12 +2,11 @@ package cli
 
 import (
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/cli/viewmodel"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestBuildAppOverviewViewModels(t *testing.T) {

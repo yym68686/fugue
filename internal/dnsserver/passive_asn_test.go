@@ -1,13 +1,6 @@
 package dnsserver
 
 import (
-	"net"
-	"net/netip"
-	"slices"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
@@ -15,6 +8,12 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 )
 
 func passiveASNTestRuntime(t *testing.T, mode string, wins bool) (*dnsServingState, *dnsPassiveRuntime, time.Time) {

@@ -3,11 +3,10 @@ package compilerdnsindex
 import (
 	"crypto/sha256"
 	"fmt"
-	"strings"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestCacheBoundsAndRecency(t *testing.T) {

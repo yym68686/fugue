@@ -3,13 +3,12 @@ package sshexecutor
 import (
 	"context"
 	"errors"
+	"fugue/internal/managedssh"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
 )
 
 func TestHelperProbeExecutesRuntimeInsteadOfTrustingExecutableFileMetadata(test *testing.T) {

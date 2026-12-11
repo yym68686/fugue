@@ -3,14 +3,13 @@ package platformconfig_test
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func trialDNSProjection(t testing.TB, transition bool, padding int) model.PlatformArtifact {

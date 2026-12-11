@@ -6,15 +6,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/platformcontrol"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func consumerTestContract() store.ConsumerInputPreparationContract {

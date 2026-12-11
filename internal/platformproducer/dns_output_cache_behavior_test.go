@@ -3,16 +3,15 @@ package platformproducer_test
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 var dnsOutputObservationRun atomic.Uint64

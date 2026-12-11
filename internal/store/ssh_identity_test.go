@@ -3,10 +3,9 @@ package store
 import (
 	"bytes"
 	"errors"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/sshidentity"
+	"testing"
 )
 
 func setupSSHIdentityStore(test *testing.T) (*Store, model.App, sshidentity.Keyring) {

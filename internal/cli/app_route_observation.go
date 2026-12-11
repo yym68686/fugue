@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"io"
 	"strings"
-
-	"fugue/internal/model"
 )
 
 type appRouteShowResult struct {
@@ -33,7 +32,6 @@ func (c *CLI) loadAppRouteShowResult(client *Client, app model.App) appRouteShow
 		Route:    app.Route,
 		Warnings: []string{},
 	}
-
 	inventory, err := client.GetAppRuntimePods(app.ID, "app")
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("runtime pod inventory unavailable: %v", err))
@@ -45,7 +43,6 @@ func (c *CLI) loadAppRouteShowResult(client *Client, app model.App) appRouteShow
 	result.Deployment = deploymentNameFromInventory(inventory)
 	result.ExpectedRevision = latestRuntimeRevision(inventory.Groups)
 	result.ReadyPods = readyPodNames(inventory)
-
 	servingPods, service, err := c.loadServingPodsForVerification(client, app, inventory)
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("service endpoints unavailable: %v", err))
@@ -57,7 +54,6 @@ func (c *CLI) loadAppRouteShowResult(client *Client, app model.App) appRouteShow
 			result.EndpointsSwitched = true
 		}
 	}
-
 	if result.Namespace != "" && result.Deployment != "" {
 		rollout, err := client.GetClusterRolloutStatus(result.Namespace, "deployment", result.Deployment)
 		if err != nil {
@@ -66,7 +62,6 @@ func (c *CLI) loadAppRouteShowResult(client *Client, app model.App) appRouteShow
 			result.Rollout = &rollout
 		}
 	}
-
 	finalizeAppRouteShowResult(&result)
 	return result
 }
@@ -196,12 +191,9 @@ func writeAppRouteEndpointTable(w io.Writer, endpoints []model.ClusterServiceEnd
 	}
 	return writeTabTable(w,
 		"POD\tREADY\tIP\tNODE\tTARGET", func(tw *errWriter) {
-
 			for _, endpoint := range endpoints {
 				target := firstNonEmptyTrimmed(endpoint.TargetName, endpoint.TargetKind)
 				tw.Printf("%s\t%t\t%s\t%s\t%s\n", endpoint.Pod, endpoint.Ready, endpoint.IP, endpoint.NodeName, target)
-
 			}
 		})
-
 }

@@ -3,19 +3,17 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
-
 	"fugue/internal/testkit"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
 )
 
 func livePostgresFixture(t *testing.T) (*store.Store, model.App) {

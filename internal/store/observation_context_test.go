@@ -2,13 +2,11 @@ package store
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
+	"time"
 )
 
 func TestObservationQueriesHonorCallerBudget(t *testing.T) {

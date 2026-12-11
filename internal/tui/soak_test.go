@@ -1,17 +1,16 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
 	"os"
 	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
-	"fugue/internal/testkit"
 )
 
 type soakProvider struct {

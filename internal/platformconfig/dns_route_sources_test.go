@@ -2,16 +2,15 @@ package platformconfig_test
 
 import (
 	"encoding/json"
-	"reflect"
-	"slices"
-	"strings"
-	"testing"
-
 	"fugue/internal/cellpublication"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
 )
 
 func TestDNSRouteSourcesPreserveExactBaselineAndCanonicalApproval(t *testing.T) {

@@ -2,15 +2,14 @@ package api
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *testing.T) {

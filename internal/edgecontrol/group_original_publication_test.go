@@ -3,17 +3,16 @@ package edgecontrol
 import (
 	"bytes"
 	"encoding/base64"
+	"fugue/internal/bundleauth"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/trafficbinding"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/trafficbinding"
 )
 
 func publicationInputFixture(t *testing.T, bound bool) (*PersistentGroupStore, *fixtureGroupSigner, string, string, time.Time) {

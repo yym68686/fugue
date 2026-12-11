@@ -1,13 +1,12 @@
 package api
 
 import (
-	"net/http"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/workloadidentity"
+	"net/http"
+	"testing"
 )
 
 func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {

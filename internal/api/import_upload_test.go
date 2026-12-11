@@ -6,6 +6,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -13,11 +17,6 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {

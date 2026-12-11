@@ -3,16 +3,15 @@ package dnsserver
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/dnsroutesource"
+	"fugue/internal/model"
+	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"math"
 	"reflect"
 	"runtime"
 	"testing"
 	"time"
-
-	"fugue/internal/dnsroutesource"
-	"fugue/internal/model"
-	"fugue/internal/testfixture/celldns"
-	"fugue/internal/testkit"
 )
 
 func TestDNSJSONEqualityMatchesDeepEqual(t *testing.T) {

@@ -2,15 +2,14 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestDNSCanaryWeightTransitionUsesSuccessorProofWithoutRebindingLKG(t *testing.T) {

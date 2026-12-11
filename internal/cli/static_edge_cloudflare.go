@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	c "fugue/internal/staticedgecontract"
+	"github.com/spf13/cobra"
 	"io"
 	"net"
 	"net/http"
@@ -18,10 +20,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	c "fugue/internal/staticedgecontract"
-
-	"github.com/spf13/cobra"
 )
 
 var staticEdgeDNSName = regexp.MustCompile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")

@@ -2,17 +2,16 @@ package main
 
 import (
 	"encoding/json"
+	"fugue/internal/dnsobservation"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/dnsobservation"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func expectationFixture() (configuration, dnsobservation.Expectations, time.Time) {

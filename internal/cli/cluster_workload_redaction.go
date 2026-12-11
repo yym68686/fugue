@@ -2,9 +2,8 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
+	"strings"
 )
 
 func sanitizeClusterWorkloadForOutput(workload model.ClusterWorkloadDetail, redact bool) model.ClusterWorkloadDetail {

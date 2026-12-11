@@ -2,11 +2,10 @@ package platformcontrol
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestTLSConsumerOwnerAssignmentBindingAndConvergence(t *testing.T) {

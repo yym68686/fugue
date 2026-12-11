@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"errors"
+	"fugue/internal/managedssh"
+	"fugue/internal/model"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
-	"fugue/internal/model"
 )
 
 func TestManagedSSHControlPersistsArtifactsBeforeActivation(test *testing.T) {

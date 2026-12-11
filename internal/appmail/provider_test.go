@@ -3,13 +3,12 @@ package appmail
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 type providerConfigFixture struct {

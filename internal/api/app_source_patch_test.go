@@ -3,13 +3,12 @@ package api
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"testing"
 )
 
 func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {

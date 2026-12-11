@@ -2,13 +2,12 @@ package api
 
 import (
 	"context"
-	"net/http"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/observability"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
+	"time"
 )
 
 func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {

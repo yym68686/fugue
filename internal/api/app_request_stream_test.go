@@ -1,15 +1,14 @@
 package api
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"sync"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {

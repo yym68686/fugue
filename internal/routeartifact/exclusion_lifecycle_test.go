@@ -2,14 +2,13 @@ package routeartifact
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func TestCompiledExclusionLifecycleUsesFixedTimeAndNeverClears(t *testing.T) {

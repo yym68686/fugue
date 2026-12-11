@@ -3,6 +3,9 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/edgequality"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,10 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/edgequality"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestBusinessExplorationCLIIsOfflineAndRejectsUnknownFields(t *testing.T) {

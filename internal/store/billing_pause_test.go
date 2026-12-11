@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestBillingPauseTargetsUseBalanceAndPaidPlacement(t *testing.T) {

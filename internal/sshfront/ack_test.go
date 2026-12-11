@@ -3,6 +3,7 @@ package sshfront
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
 	"io"
 	"log"
 	"net"
@@ -14,8 +15,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestAcknowledgementRequiresDurableExactListenersAndCountsOldStreams(test *testing.T) {

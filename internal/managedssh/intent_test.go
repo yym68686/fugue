@@ -2,11 +2,10 @@ package managedssh
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"golang.org/x/crypto/ssh"
+	"testing"
+	"time"
 )
 
 func TestManagedSSHCompileUsesCurrentInventoryAndBoundedGrants(test *testing.T) {

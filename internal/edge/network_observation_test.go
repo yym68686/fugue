@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/routeproof"
+	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -12,11 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/routeproof"
-	"fugue/internal/tcpdiag"
-	"fugue/internal/testkit"
 )
 
 func networkTestObservation() edgeProxyObservation {

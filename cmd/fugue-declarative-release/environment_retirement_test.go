@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/testkit"
-	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
 func retirementFixture(t *testing.T) (declarativerelease.PlanRelease, map[string]any, map[string]any, *kubectlCluster) {

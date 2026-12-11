@@ -3,14 +3,12 @@ package hosteddns
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	dns "github.com/miekg/dns"
 	"net"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	dns "github.com/miekg/dns"
 )
 
 func TestFlattenResolverRetainsShortestCNAMEChainTTL(t *testing.T) {

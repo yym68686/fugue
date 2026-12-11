@@ -2,12 +2,11 @@ package releaseguardian
 
 import (
 	"context"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/testkit"
 )
 
 const (

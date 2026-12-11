@@ -3,6 +3,10 @@ package edge
 import (
 	"context"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -11,11 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/edgegroupfront"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 const testCacheWarmupGroup = "edge-group-fixture"

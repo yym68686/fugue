@@ -3,18 +3,16 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"net/url"
-	"strings"
-	"testing"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/store/internal/artifactcontent"
-
 	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
+	"net/url"
+	"strings"
+	"testing"
 )
 
 func sourceVerificationFixture(t *testing.T, s *Store) (model.PlatformArtifact, []model.PlatformArtifact) {

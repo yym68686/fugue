@@ -4,14 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5/pgconn"
 	"os"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestPublicationAdmissionOnlyMarksProducerAdvisoryLockTimeout(t *testing.T) {

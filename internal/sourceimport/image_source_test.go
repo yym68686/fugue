@@ -2,13 +2,12 @@ package sourceimport
 
 import (
 	"errors"
-	"strings"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/google/go-containerregistry/pkg/crane"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"strings"
+	"testing"
 )
 
 func TestNormalizeContainerImageRefAppliesDefaultRegistryAndTag(t *testing.T) {

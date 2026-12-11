@@ -1,11 +1,10 @@
 package platformconfig
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestProjectPolicySnapshotSeparatesDesiredConstraintsFromFacts(t *testing.T) {

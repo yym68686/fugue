@@ -1,16 +1,15 @@
 package edge
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
 )
 
 func TestAppTrafficProofRequiresExactAppliedServingBundle(t *testing.T) {

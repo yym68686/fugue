@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminGateCommand() *cobra.Command {
@@ -16,7 +14,6 @@ func (c *CLI) newAdminGateCommand() *cobra.Command {
 		"Inspect and promote platform release safety gates", nil, c.newAdminGateListCommand(),
 		c.newAdminGateShowCommand(),
 		c.newAdminGatePromoteCommand())
-
 }
 
 func (c *CLI) newAdminGateListCommand() *cobra.Command {
@@ -30,10 +27,7 @@ func (c *CLI) newAdminGateListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"policies": policies}, func() error {
-
-				return writeGatePolicyTable(c.stdout, policies)
-			})
+			return c.renderJSONOr(map[string]any{"policies": policies}, func() error { return writeGatePolicyTable(c.stdout, policies) })
 		}),
 	}
 }
@@ -48,10 +42,7 @@ func (c *CLI) newAdminGateShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"policy": policy}, func() error {
-
-				return writeGatePolicy(c.stdout, policy)
-			})
+			return c.renderJSONOr(map[string]any{"policy": policy}, func() error { return writeGatePolicy(c.stdout, policy) })
 		}),
 	}
 }
@@ -75,12 +66,7 @@ func (c *CLI) newAdminGatePromoteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.PromoteGatePolicy(args[0], model.GatePolicyPromoteRequest{
-				Mode:                opts.Mode,
-				Reason:              opts.Reason,
-				CanaryScopes:        opts.Canary,
-				IntroducedByRelease: opts.Release,
-			})
+			response, err := client.PromoteGatePolicy(args[0], model.GatePolicyPromoteRequest{Mode: opts.Mode, Reason: opts.Reason, CanaryScopes: opts.Canary, IntroducedByRelease: opts.Release})
 			if err != nil {
 				return err
 			}
@@ -117,7 +103,6 @@ func writeGatePolicyTable(w io.Writer, policies []model.GatePolicy) error {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
 	return writeTabTable(w,
 		"GATE\tMODE\tSCOPE\tKILL_SWITCH\tSOAK\tCANARY\tRUNBOOK", func(tw *errWriter) {
-
 			for _, policy := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					firstNonEmpty(policy.ID, "-"),
@@ -127,10 +112,8 @@ func writeGatePolicyTable(w io.Writer, policies []model.GatePolicy) error {
 					firstNonEmpty(policy.SoakMinDuration, "-"),
 					stringsJoin(policy.CanaryFailureDomains),
 					firstNonEmpty(policy.RunbookRef, "-"))
-
 			}
 		})
-
 }
 
 func writeGatePolicy(w io.Writer, policy model.GatePolicy) error {

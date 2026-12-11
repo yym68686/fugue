@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"strconv"
-	"strings"
-	"time"
-
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/model/edgecohort"
 	runtimepkg "fugue/internal/runtime"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
 )
 
 func prepareEdgePolicyEnrollment(client *Client, node, group string, request setClusterNodePolicyRequest) (setClusterNodePolicyRequest, string, error) {

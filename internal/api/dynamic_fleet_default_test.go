@@ -1,16 +1,15 @@
 package api
 
 import (
-	"reflect"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
 )
 
 func fleetDefaultFixture(t *testing.T) (platformIntentProjectionResponse, platformconfig.DNSQueryPolicy, map[string]string, fleetDefaultInput, time.Time) {

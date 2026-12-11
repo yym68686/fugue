@@ -1,11 +1,10 @@
 package api
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/nodehostpolicy"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestNodeHostPolicyInstallScriptWiring(t *testing.T) {

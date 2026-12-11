@@ -1,11 +1,10 @@
 package api
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestNodeHeartbeatFreshUsesRecentSuccessfulRouteSyncActivity(t *testing.T) {

@@ -1,12 +1,11 @@
 package console
 
 import (
+	"fugue/internal/cli/terminal"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"fugue/internal/cli/terminal"
-	"fugue/internal/testkit"
 )
 
 func TestKeyboardNavigationAndCommandPalette(t *testing.T) {

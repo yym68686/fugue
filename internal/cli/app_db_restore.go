@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strconv"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const appDatabaseRestoreInventorySQL = `select current_database() as database, current_user as "user", (select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema'))::bigint as user_table_count`
@@ -114,7 +112,6 @@ func (c *CLI) newAppDatabaseRestorePlanCommand() *cobra.Command {
 			if opts.FromBackup == "" && opts.ExpectedSystemID == "" {
 				return fmt.Errorf("--expected-system-id is required; inspect the source PGDATA with pg_controldata before planning a restore")
 			}
-
 			client, err := c.newClient()
 			if err != nil {
 				return err
@@ -142,20 +139,12 @@ func (c *CLI) newAppDatabaseRestorePlanCommand() *cobra.Command {
 				if artifact.Target.Type != model.BackupTargetAppDatabase {
 					return fmt.Errorf("backup artifact %s is target %s, not app database", artifact.ID, artifact.Target.Type)
 				}
-				plan, err := client.CreateBackupRestorePlan(map[string]any{
-					"artifact_id": artifact.ID,
-					"mode":        model.BackupRestoreModePlanOnly,
-					"target":      artifact.Target,
-				})
+				plan, err := client.CreateBackupRestorePlan(map[string]any{"artifact_id": artifact.ID, "mode": model.BackupRestoreModePlanOnly, "target": artifact.Target})
 				if err != nil {
 					return err
 				}
-				return c.renderJSONOr(map[string]any{"plan": plan}, func() error {
-
-					return renderBackupRestorePlan(c.stdout, plan, true)
-				})
+				return c.renderJSONOr(map[string]any{"plan": plan}, func() error { return renderBackupRestorePlan(c.stdout, plan, true) })
 			}
-
 			statusResponse, err := client.GetAppDatabaseStatus(app.ID)
 			if err != nil {
 				return err
@@ -163,18 +152,11 @@ func (c *CLI) newAppDatabaseRestorePlanCommand() *cobra.Command {
 			plan := buildAppDatabaseRestorePlan(app, database, statusResponse.Status, opts, requirements)
 			probe, probeErr := probeCurrentAppDatabaseForRestore(client, app.ID, opts.Timeout)
 			if probeErr != nil {
-				plan.CurrentProbe = &appDatabaseRestoreCurrentProbe{
-					Reachable: false,
-					Message:   probeErr.Error(),
-				}
+				plan.CurrentProbe = &appDatabaseRestoreCurrentProbe{Reachable: false, Message: probeErr.Error()}
 				plan.Warnings = append(plan.Warnings, "current database probe failed: "+probeErr.Error())
 			} else {
 				plan.CurrentProbe = &probe
-				plan.Checks = append(plan.Checks, appDatabaseRestoreCheck{
-					Name:    "current_database_reachable",
-					Pass:    true,
-					Message: fmt.Sprintf("current database %q is reachable as %q", probe.Database, probe.User),
-				})
+				plan.Checks = append(plan.Checks, appDatabaseRestoreCheck{Name: "current_database_reachable", Pass: true, Message: fmt.Sprintf("current database %q is reachable as %q", probe.Database, probe.User)})
 			}
 			return c.renderAppDatabaseRestorePlan(plan)
 		},
@@ -202,7 +184,6 @@ func (c *CLI) newAppDatabaseRestoreVerifyCommand() *cobra.Command {
 			}
 			opts.ExpectedDatabase = strings.TrimSpace(opts.ExpectedDatabase)
 			opts.FromBackup = strings.TrimSpace(opts.FromBackup)
-
 			client, err := c.newClient()
 			if err != nil {
 				return err
@@ -240,11 +221,7 @@ func (c *CLI) newAppDatabaseRestoreVerifyCommand() *cobra.Command {
 					if len(response.Rows) > 0 {
 						got = restoreCellString(response.Rows[0], "database")
 					}
-					result.Checks = append(result.Checks, appDatabaseRestoreCheck{
-						Name:    "database_name",
-						Pass:    strings.EqualFold(got, opts.ExpectedDatabase),
-						Message: fmt.Sprintf("expected %q, got %q", opts.ExpectedDatabase, got),
-					})
+					result.Checks = append(result.Checks, appDatabaseRestoreCheck{Name: "database_name", Pass: strings.EqualFold(got, opts.ExpectedDatabase), Message: fmt.Sprintf("expected %q, got %q", opts.ExpectedDatabase, got)})
 				}
 			}
 			for _, requirement := range requirements {
@@ -343,11 +320,7 @@ func (c *CLI) runAppDatabaseRestoreTableCheck(client *Client, appID string, requ
 	if len(response.Rows) > 0 {
 		count, _ = restoreCellInt64(response.Rows[0], "row_count")
 	}
-	return appDatabaseRestoreCheck{
-		Name:    "table_min_rows:" + requirement.Table,
-		Pass:    count >= requirement.MinRows,
-		Message: fmt.Sprintf("expected at least %d rows, got %d", requirement.MinRows, count),
-	}
+	return appDatabaseRestoreCheck{Name: "table_min_rows:" + requirement.Table, Pass: count >= requirement.MinRows, Message: fmt.Sprintf("expected at least %d rows, got %d", requirement.MinRows, count)}
 }
 
 func parseAppDatabaseTableRequirements(values []string) ([]appDatabaseRestoreTableRequirement, error) {
@@ -525,20 +498,15 @@ func renderAppDatabaseRestoreSections(w io.Writer, checks []appDatabaseRestoreCh
 				state = "pass"
 			}
 			out.Printf("check=%s status=%s message=%q\n", check.Name, state, check.Message)
-
 		}
 		for _, requirement := range requirements {
 			out.Printf("post_restore_check=table_min_rows table=%s min_rows=%d\n", requirement.Table, requirement.MinRows)
-
 		}
 		for _, action := range actions {
 			out.Printf("action=%q\n", action)
-
 		}
 		for _, warning := range warnings {
 			out.Printf("warning=%q\n", warning)
-
 		}
 	})
-
 }

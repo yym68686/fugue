@@ -2,14 +2,13 @@ package platformconfig_test
 
 import (
 	"encoding/json"
-	"maps"
-	"slices"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"maps"
+	"slices"
+	"testing"
 )
 
 func TestDNSRuntimeSourcePlanManagedHostPreservesEndpointAcrossPathTransitions(t *testing.T) {

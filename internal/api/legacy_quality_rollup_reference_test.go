@@ -2,9 +2,8 @@ package api
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
+	"strings"
 )
 
 func scoreEdgeQualityRollup(rollup model.EdgeQualityRollup) (float64, map[string]float64) {

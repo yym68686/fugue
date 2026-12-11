@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,9 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/testkit"
 )
 
 func TestExecuteAcknowledgesGuardianNoWriteOnlyAfterFinalization(t *testing.T) {

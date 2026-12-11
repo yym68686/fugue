@@ -2,13 +2,12 @@ package imagecacheinventory
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/imagecacheevidence"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestReportBindsIdentityAndDiscardUncountableGraphEvidence(t *testing.T) {

@@ -5,18 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/agentedge"
+	"fugue/internal/dnsfacts"
+	"fugue/internal/model"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/agentedge"
-	"fugue/internal/dnsfacts"
-	"fugue/internal/model"
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
 )
 
 func captureReceipts(t *testing.T, s *Server) []captureReceipt {

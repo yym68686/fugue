@@ -1,15 +1,14 @@
 package dnsserver
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/routeartifact"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/routeartifact"
-	"fugue/internal/testkit"
 )
 
 func TestScopedDNSMaterializationCannotMixProofsOrChangeUnselectedRecord(t *testing.T) {

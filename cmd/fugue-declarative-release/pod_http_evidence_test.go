@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -14,9 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/testkit"
 )
 
 func TestPodHTTPFailurePreservesBoundedEvidenceWithoutBody(t *testing.T) {

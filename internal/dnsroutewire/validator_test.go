@@ -3,12 +3,11 @@ package dnsroutewire
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestValidatorReusePreservesExactV1BytesAndRejectsNativeMutations(t *testing.T) {

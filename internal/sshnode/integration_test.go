@@ -8,7 +8,17 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"fmt"
+	"fugue/internal/managedssh"
+	"fugue/internal/sshidentity"
+	"fugue/internal/sshkube"
+	"fugue/internal/testkit"
+	"golang.org/x/crypto/ssh"
 	"io"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	"net"
 	"net/http"
 	"os"
@@ -17,18 +27,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
-	"fugue/internal/sshidentity"
-	"fugue/internal/sshkube"
-
-	"fugue/internal/testkit"
-	"golang.org/x/crypto/ssh"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 type discardAudit struct{}

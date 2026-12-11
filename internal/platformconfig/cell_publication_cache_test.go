@@ -3,11 +3,10 @@ package platformconfig
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func cachedCellPublicationFixture(t testing.TB, padding int) CellRoutePublicationInput {

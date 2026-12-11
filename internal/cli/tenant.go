@@ -1,9 +1,8 @@
 package cli
 
 import (
-	"strings"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 func (c *CLI) newTenantCommand() *cobra.Command {
@@ -35,10 +34,7 @@ func (c *CLI) newTenantListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"tenants": tenants}, func() error {
-
-				return writeTenantTable(c.stdout, tenants)
-			})
+			return c.renderJSONOr(map[string]any{"tenants": tenants}, func() error { return writeTenantTable(c.stdout, tenants) })
 		}),
 	}
 }

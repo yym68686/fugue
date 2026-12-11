@@ -4,16 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
-
 	"fugue/internal/testkit"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 type fakeDiagnosticSessionBackend struct {

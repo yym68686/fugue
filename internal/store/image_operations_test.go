@@ -1,14 +1,12 @@
 package store
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPostgresImageOperationProjectionUsesOneScopedQuery(t *testing.T) {

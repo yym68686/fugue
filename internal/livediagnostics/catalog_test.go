@@ -5,11 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
+	"strings"
+	"testing"
 )
 
 func testProbeCatalog() Catalog {

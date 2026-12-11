@@ -3,12 +3,11 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestAgentLiveGuardAllowsReadyStrategyOnlyUpgradeFromRecreate(t *testing.T) {

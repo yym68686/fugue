@@ -1,10 +1,9 @@
 package contract
 
 import (
+	"fugue/internal/model"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestSettleDrainedRequiresMatchingReleaseAndTrafficFacts(t *testing.T) {

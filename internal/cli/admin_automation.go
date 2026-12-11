@@ -2,21 +2,18 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strconv"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminAutomationCommand() *cobra.Command {
 	return newGroupCmd("automation",
 		"Inspect unified system and user automation policies", nil, c.newAdminAutomationListCommand(),
 		c.newAdminAutomationShowCommand())
-
 }
 
 func (c *CLI) newAdminAutomationListCommand() *cobra.Command {
@@ -30,10 +27,7 @@ func (c *CLI) newAdminAutomationListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeAutomationPolicyTable(c.stdout, response.Policies)
-			})
+			return c.renderJSONOr(response, func() error { return writeAutomationPolicyTable(c.stdout, response.Policies) })
 		}),
 	}
 }
@@ -48,10 +42,7 @@ func (c *CLI) newAdminAutomationShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(model.AutomationPolicyResponse{Policy: policy}, func() error {
-
-				return writeAutomationPolicy(c.stdout, policy)
-			})
+			return c.renderJSONOr(model.AutomationPolicyResponse{Policy: policy}, func() error { return writeAutomationPolicy(c.stdout, policy) })
 		}),
 	}
 }
@@ -63,7 +54,6 @@ func writeAutomationPolicyTable(w io.Writer, policies []model.AutomationPolicy) 
 	})
 	return writeTabTable(w,
 		"POLICY\tOWNER\tKIND\tSCOPE\tMODE\tACTIONS\tRULES\tMANAGED", func(tw *errWriter) {
-
 			for _, policy := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%d\t%t\n",
 					firstNonEmpty(policy.ID, "-"),
@@ -74,10 +64,8 @@ func writeAutomationPolicyTable(w io.Writer, policies []model.AutomationPolicy) 
 					automationActionTypes(policy.Rules),
 					len(policy.Rules),
 					policy.Managed)
-
 			}
 		})
-
 }
 
 func writeAutomationPolicy(w io.Writer, policy model.AutomationPolicy) error {

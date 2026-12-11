@@ -3,16 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestDedupeAndSortEdgeDNSRecordsPreservesLatencyAwarePolicy(t *testing.T) {

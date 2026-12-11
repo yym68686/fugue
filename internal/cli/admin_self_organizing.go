@@ -2,14 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminControlPlaneCommand() *cobra.Command {
@@ -53,7 +50,6 @@ func (c *CLI) newAdminControlPlaneDatabaseMigrateCommand() *cobra.Command {
 			}
 		}
 		return c.renderJSONOr(map[string]any{"migration": m}, func() error {
-
 			return writeKeyValues(c.stdout, kvPair{Key: "migration_id", Value: m.ID}, kvPair{Key: "status", Value: m.Status}, kvPair{Key: "phase", Value: m.Phase}, kvPair{Key: "message", Value: firstNonEmpty(m.ResultMessage, m.ErrorMessage)})
 		})
 	}}
@@ -73,10 +69,7 @@ func (c *CLI) newAdminControlPlaneStoreStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"status": status}, func() error {
-
-				return writeControlPlaneStoreStatus(c.stdout, status)
-			})
+			return c.renderJSONOr(map[string]any{"status": status}, func() error { return writeControlPlaneStoreStatus(c.stdout, status) })
 		}),
 	}
 }
@@ -98,10 +91,7 @@ func (c *CLI) newAdminControlPlaneStorePromoteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeStorePromotion(c.stdout, response.Promotion)
-			})
+			return c.renderJSONOr(response, func() error { return writeStorePromotion(c.stdout, response.Promotion) })
 		},
 	}
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "Run promotion gates without cutover")
@@ -125,10 +115,7 @@ func (c *CLI) newAdminRoutesCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"routes": routes}, func() error {
-
-				return writeRouteServingModes(c.stdout, routes)
-			})
+			return c.renderJSONOr(map[string]any{"routes": routes}, func() error { return writeRouteServingModes(c.stdout, routes) })
 		}),
 	},
 		&cobra.Command{
@@ -140,19 +127,14 @@ func (c *CLI) newAdminRoutesCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return c.renderJSONOr(map[string]any{"explain": explain}, func() error {
-
-					return writeRouteExplain(c.stdout, explain)
-				})
+				return c.renderJSONOr(map[string]any{"explain": explain}, func() error { return writeRouteExplain(c.stdout, explain) })
 			}),
 		})
-
 }
 
 func writeRouteServingModes(w io.Writer, routes []model.RouteServingMode) error {
 	return writeTabTable(w,
 		"HOSTNAME\tPATH_PREFIX\tMODE\tEDGE_GROUP\tRUNTIME_GROUP\tREASON", func(tw *errWriter) {
-
 			for _, route := range routes {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n",
 					route.Hostname,
@@ -161,10 +143,8 @@ func writeRouteServingModes(w io.Writer, routes []model.RouteServingMode) error 
 					firstNonEmpty(route.SelectedEdgeGroup, "-"),
 					firstNonEmpty(route.RuntimeEdgeGroup, "-"),
 					firstNonEmpty(route.Reason, "-"))
-
 			}
 		})
-
 }
 
 func (c *CLI) newAdminPlatformCommand() *cobra.Command {
@@ -178,10 +158,7 @@ func (c *CLI) newAdminPlatformCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"status": status}, func() error {
-
-				return writePlatformAutonomyStatus(c.stdout, status)
-			})
+			return c.renderJSONOr(map[string]any{"status": status}, func() error { return writePlatformAutonomyStatus(c.stdout, status) })
 		}),
 	})
 	drillOpts := model.PlatformFailureDrillRequest{DryRun: true}
@@ -194,10 +171,7 @@ func (c *CLI) newAdminPlatformCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"report": report}, func() error {
-
-				return writePlatformFailureDrill(c.stdout, report)
-			})
+			return c.renderJSONOr(map[string]any{"report": report}, func() error { return writePlatformFailureDrill(c.stdout, report) })
 		}),
 	}
 	drill.Flags().BoolVar(&drillOpts.DryRun, "dry-run", true, "Only report what would be tested")
@@ -225,10 +199,7 @@ func (c *CLI) newAdminSecurityCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"preflight": preflight}, func() error {
-
-				return writeKeyRotationPreflight(c.stdout, preflight)
-			})
+			return c.renderJSONOr(map[string]any{"preflight": preflight}, func() error { return writeKeyRotationPreflight(c.stdout, preflight) })
 		},
 	}
 	rotation.Flags().BoolVar(&opts.DryRun, "dry-run", false, "Check key rotation readiness without changing rollout phase")
@@ -286,10 +257,7 @@ func writeRouteExplain(w io.Writer, explain model.RouteExplainResponse) error {
 		for _, target := range selection.ReleaseWeights {
 			weights = append(weights, fmt.Sprintf("%s:%d%%", target.ReleaseID, target.Weight))
 		}
-		pairs = append(pairs, kvPair{
-			Key:   "signed_route_target",
-			Value: fmt.Sprintf("%s status=%s upstream_in_bundle=%t %s", selection.PathPrefix, selection.Status, selection.HasUpstream, stringsJoin(weights)),
-		})
+		pairs = append(pairs, kvPair{Key: "signed_route_target", Value: fmt.Sprintf("%s status=%s upstream_in_bundle=%t %s", selection.PathPrefix, selection.Status, selection.HasUpstream, stringsJoin(weights))})
 	}
 	if explain.Route != nil {
 		pairs = append(pairs,
@@ -313,7 +281,6 @@ func writeRouteExplain(w io.Writer, explain model.RouteExplainResponse) error {
 func writeEdgeRouteBindingTable(w io.Writer, routes []model.EdgeRouteBinding) error {
 	return writeTabTable(w,
 		"PATH_PREFIX\tEDGE_GROUP\tRUNTIME_GROUP\tKIND\tPOLICY\tSTATUS\tTLS\tUPSTREAM\tREASON", func(tw *errWriter) {
-
 			for _, route := range routes {
 				reason := strings.Join(routeExplainRouteReasons(route), "; ")
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
@@ -326,10 +293,8 @@ func writeEdgeRouteBindingTable(w io.Writer, routes []model.EdgeRouteBinding) er
 					firstNonEmpty(route.TLSPolicy, "-"),
 					firstNonEmpty(route.UpstreamURL, "-"),
 					firstNonEmpty(reason, "-"))
-
 			}
 		})
-
 }
 
 func routeExplainRouteReasons(route model.EdgeRouteBinding) []string {
@@ -410,13 +375,10 @@ func writeKeyRotationPreflight(w io.Writer, preflight model.KeyRotationPreflight
 func writeInvariantChecks(w io.Writer, checks []model.StoreInvariantCheck) error {
 	return writeTabTable(w,
 		"CHECK\tPASS\tCOUNT\tMESSAGE", func(tw *errWriter) {
-
 			for _, check := range checks {
 				tw.Printf("%s\t%t\t%d\t%s\n", check.Name, check.Pass, check.Count, firstNonEmpty(check.Message, "-"))
-
 			}
 		})
-
 }
 
 func stringsJoin(values []string) string {

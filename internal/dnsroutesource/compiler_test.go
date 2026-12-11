@@ -1,15 +1,14 @@
 package dnsroutesource_test
 
 import (
+	"fugue/internal/dnsroutesource"
+	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"maps"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/dnsroutesource"
-	"fugue/internal/testfixture/celldns"
-	"fugue/internal/testkit"
 )
 
 func TestCompilerReusesOnlyPureProjectionAndReturnsOwnedPlans(t *testing.T) {

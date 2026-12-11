@@ -3,11 +3,10 @@ package store
 import (
 	"database/sql/driver"
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
+	"time"
 )
 
 func TestReleaseMetricsSnapshotUsesTwoQueriesAndNarrowProjection(t *testing.T) {

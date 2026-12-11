@@ -3,15 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fugue/internal/observationstorage"
+	"fugue/internal/testkit"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/observationstorage"
-	"fugue/internal/testkit"
 )
 
 const sampleRetentionFixturePolicy = `{"version":1,"enabled":true,"interval_seconds":30,"batch_rows":500,

@@ -6,13 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
+	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"golang.org/x/sys/unix"
 )
 
 func TestReadMountExecutorListsPinnedChildren(t *testing.T) {

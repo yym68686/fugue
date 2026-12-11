@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/platformproducer"
-	"fugue/internal/testkit"
 )
 
 func TestCapacityRecoveryCheckpointPostgresReplicaIsolation(t *testing.T) {

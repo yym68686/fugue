@@ -3,12 +3,11 @@ package edgequality
 import (
 	"context"
 	"errors"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"net/http/httptrace"
 	"testing"
 	"time"
-
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
 )
 
 func TestClientProbeSeparatesTCPFromTLSAndBusinessWait(t *testing.T) {

@@ -2,11 +2,10 @@ package store
 
 import (
 	"context"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 // Two old SHARE guards could coexist, then deadlock when both transactions

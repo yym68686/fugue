@@ -3,15 +3,14 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/observability"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/observability"
-	"fugue/internal/testkit"
 )
 
 func TestRequestExplainBufferFailureAndSuccessfulFallback(t *testing.T) {

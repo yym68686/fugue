@@ -2,13 +2,12 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestGenericObservationWriterCannotModifyPassiveASN(t *testing.T) {

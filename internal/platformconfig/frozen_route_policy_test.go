@@ -3,13 +3,12 @@ package platformconfig
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func frozenRouteFixture() (model.PlatformArtifact, PolicySnapshot) {

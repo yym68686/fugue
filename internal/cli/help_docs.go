@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"strings"
 )
 
 type commandHelpDoc struct {
@@ -1619,7 +1618,6 @@ func sampleSpecificFlagsForCommand(cmd *cobra.Command) string {
 	case "fugue operation ls", "fugue operation watch":
 		return "--app my-app"
 	}
-
 	flags := []string{}
 	if cmd.Flags().Lookup("from-file") != nil {
 		flags = append(flags, "--from-file config.yaml")

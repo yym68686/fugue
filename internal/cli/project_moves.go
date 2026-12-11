@@ -2,11 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 type projectOwnershipMoveOptions struct {
@@ -106,13 +104,7 @@ fugue service move-project shared-db --to analytics --on-conflict rename --confi
 			if err := requireConfirmedProjectMove(opts.DryRun, opts.Confirm, "service move-project"); err != nil {
 				return err
 			}
-			plan, err := client.MoveBackingServiceProject(service.ID, serviceProjectMoveRequest{
-				TargetProjectID:   targetProjectID,
-				TargetProjectName: targetProjectName,
-				CreateProject:     opts.CreateProject,
-				OnConflict:        opts.OnConflict,
-				DryRun:            opts.DryRun,
-			})
+			plan, err := client.MoveBackingServiceProject(service.ID, serviceProjectMoveRequest{TargetProjectID: targetProjectID, TargetProjectName: targetProjectName, CreateProject: opts.CreateProject, OnConflict: opts.OnConflict, DryRun: opts.DryRun})
 			if err != nil {
 				return err
 			}

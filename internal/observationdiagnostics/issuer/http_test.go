@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"fugue/internal/observationdiagnostics"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,9 +14,6 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-
-	"fugue/internal/observationdiagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestDenyAllHasTLSReadinessButNoSigningCapability(t *testing.T) {

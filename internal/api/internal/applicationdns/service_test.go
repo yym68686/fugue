@@ -3,14 +3,13 @@ package applicationdns
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"net"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store/contract"
-	"fugue/internal/testkit"
 )
 
 type addressResolver map[string][]net.IPAddr

@@ -1,12 +1,11 @@
 package store
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store/internal/runtimepg"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestNeutralAuthorityLabelsSurviveManagedAndSSHProjection(t *testing.T) {

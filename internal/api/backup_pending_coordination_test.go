@@ -2,14 +2,13 @@ package api
 
 import (
 	"context"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func startBackupQueueForWaitingRequest(t *testing.T, server *Server) {

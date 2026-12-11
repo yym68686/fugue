@@ -1,16 +1,15 @@
 package cli
 
 import (
-	"strings"
-	"testing"
-	"time"
-	"unicode/utf8"
-
 	"fugue/internal/cli/terminal"
 	"fugue/internal/cli/ui"
 	"fugue/internal/cli/viewmodel"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 func TestActionPlansIncludeTargetScopeRiskAndConfirmation(t *testing.T) {

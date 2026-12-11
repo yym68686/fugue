@@ -2,13 +2,12 @@ package sharedlocation
 
 import (
 	"errors"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestDefaultPrefersOccupiedSharedLocation(t *testing.T) {

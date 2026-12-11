@@ -5,17 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/sshidentity"
+	"fugue/internal/testkit"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/sshidentity"
-
-	"fugue/internal/testkit"
-	"golang.org/x/crypto/ssh"
 )
 
 type testExecutor struct {

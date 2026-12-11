@@ -4,15 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strconv"
-	"strings"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
@@ -21,6 +12,14 @@ import (
 	"fugue/internal/testkit"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 type fakeFilesystemPodLister struct {

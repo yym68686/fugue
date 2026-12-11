@@ -3,12 +3,11 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
 )
 
 func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) {

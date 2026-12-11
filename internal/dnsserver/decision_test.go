@@ -5,6 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,12 +19,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func decisionTestState(t *testing.T) (*dnsServingState, time.Time) {

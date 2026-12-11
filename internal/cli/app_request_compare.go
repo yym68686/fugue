@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"net"
 	"net/http"
@@ -14,10 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type appRequestCompareOptions struct {
@@ -124,10 +122,7 @@ func (c *CLI) newAppRequestCompareCommand() *cobra.Command {
 				return err
 			}
 			result = sanitizeAppRequestCompareResult(result, c.shouldRedact())
-			return c.renderJSONOr(result, func() error {
-
-				return renderAppRequestCompareResult(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return renderAppRequestCompareResult(c.stdout, result) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Body, "body", "", "Inline request body")
@@ -163,7 +158,6 @@ func (c *CLI) compareAppRequest(client *Client, app model.App, method, requestPa
 	if err != nil {
 		return appRequestCompareResult{}, err
 	}
-
 	contentType := strings.TrimSpace(opts.ContentType)
 	if contentType == "" && len(body) > 0 {
 		switch {
@@ -173,12 +167,10 @@ func (c *CLI) compareAppRequest(client *Client, app model.App, method, requestPa
 			contentType = "text/plain; charset=utf-8"
 		}
 	}
-
 	requestHeaders := cloneHTTPHeaders(headers)
 	if contentType != "" && len(body) > 0 && strings.TrimSpace(requestHeaders.Get("Content-Type")) == "" {
 		requestHeaders.Set("Content-Type", contentType)
 	}
-
 	query := parseRepeatedStringAssignments(opts.Query)
 	result := appRequestCompareResult{
 		Request: appRequestPlan{
@@ -202,7 +194,6 @@ func (c *CLI) compareAppRequest(client *Client, app model.App, method, requestPa
 			Target: "internal_service",
 		},
 	}
-
 	var (
 		envValues        map[string]string
 		runtimeDiagnosis *appDiagnosis
@@ -230,18 +221,15 @@ func (c *CLI) compareAppRequest(client *Client, app model.App, method, requestPa
 			return result, nil
 		}
 	}
-
 	internalProbe, diagnosis := c.probeInternalAppHTTP(client, app, method, requestPath, query, requestHeaders, headerFromEnv, body, opts)
 	result.Internal = internalProbe
 	runtimeDiagnosis = diagnosis
-
 	edgeOverride, err := c.resolveAppRequestEdgeOverride(client, app, requestPath, query, opts)
 	if err != nil {
 		return appRequestCompareResult{}, err
 	}
 	publicProbe := c.probePublicAppHTTP(app, method, requestPath, query, requestHeaders, headerFromEnv, envValues, body, opts, edgeOverride)
 	result.Public = publicProbe
-
 	finalizeAppRequestCompareResult(&result, app, runtimeDiagnosis)
 	return result, nil
 }
@@ -256,7 +244,6 @@ func (c *CLI) probeInternalAppHTTP(client *Client, app model.App, method, reques
 	if internalURL, err := buildAppInternalRequestURL(app, requestPath, query); err == nil {
 		probe.URL = internalURL
 	}
-
 	response, err := client.RequestAppInternalHTTP(app.ID, appRequestOptions{
 		Method:         method,
 		Path:           requestPath,
@@ -272,7 +259,6 @@ func (c *CLI) probeInternalAppHTTP(client *Client, app model.App, method, reques
 		return probe, nil
 	}
 	probe.Error = strings.TrimSpace(err.Error())
-
 	diagnosis, diagnosisErr := client.TryGetAppDiagnosis(app.ID, "app")
 	if diagnosisErr == nil {
 		return probe, diagnosis
@@ -296,7 +282,6 @@ func (c *CLI) probePublicAppHTTP(app model.App, method, requestPath string, quer
 	if edgeOverride != nil && strings.TrimSpace(edgeOverride.ConnectIP) != "" {
 		probe.Target = "public_route:" + strings.TrimSpace(edgeOverride.Source)
 	}
-
 	httpClient := &http.Client{
 		Timeout: opts.Timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -311,7 +296,6 @@ func (c *CLI) probePublicAppHTTP(app model.App, method, requestPath string, quer
 		installAppRequestEdgeDialOverride(transport, *edgeOverride)
 	}
 	httpClient.Transport = transport
-
 	var requestBody io.Reader
 	if body != nil {
 		requestBody = bytes.NewReader(body)
@@ -337,11 +321,7 @@ func (c *CLI) probePublicAppHTTP(app model.App, method, requestPath string, quer
 	if strings.TrimSpace(httpReq.Header.Get("Accept")) == "" {
 		httpReq.Header.Set("Accept", "*/*")
 	}
-
-	prepared, err := (&Client{
-		httpClient: httpClient,
-		observer:   c.observer,
-	}).doPrepared(httpReq)
+	prepared, err := (&Client{httpClient: httpClient, observer: c.observer}).doPrepared(httpReq)
 	if err != nil {
 		probe.Error = err.Error()
 		return probe
@@ -397,12 +377,7 @@ func (c *CLI) resolveAppRequestEdgeOverride(client *Client, app model.App, reque
 		if net.ParseIP(ip) == nil {
 			return nil, fmt.Errorf("--edge-ip must be an IP address")
 		}
-		return &appRequestEdgeOverride{
-			Host:      host,
-			Port:      port,
-			ConnectIP: ip,
-			Source:    "edge_ip",
-		}, nil
+		return &appRequestEdgeOverride{Host: host, Port: port, ConnectIP: ip, Source: "edge_ip"}, nil
 	}
 	if groupID := strings.TrimSpace(opts.EdgeGroup); groupID != "" {
 		response, err := client.ListEdgeNodes(groupID)
@@ -413,12 +388,7 @@ func (c *CLI) resolveAppRequestEdgeOverride(client *Client, app model.App, reque
 		if !ok {
 			return nil, fmt.Errorf("no healthy edge node with a public IP found for edge group %s", groupID)
 		}
-		return &appRequestEdgeOverride{
-			Host:      host,
-			Port:      port,
-			ConnectIP: ip,
-			Source:    "edge_group:" + strings.TrimSpace(node.EdgeGroupID),
-		}, nil
+		return &appRequestEdgeOverride{Host: host, Port: port, ConnectIP: ip, Source: "edge_group:" + strings.TrimSpace(node.EdgeGroupID)}, nil
 	}
 	override, err := appRequestResolveOverrideForURL(opts.Resolve, parsedURL)
 	if err != nil {
@@ -455,12 +425,7 @@ func appRequestResolveOverrideForURL(values []string, targetURL *url.URL) (*appR
 			return nil, err
 		}
 		if strings.EqualFold(host, targetHost) && port == targetPort {
-			return &appRequestEdgeOverride{
-				Host:      targetHost,
-				Port:      targetPort,
-				ConnectIP: ip,
-				Source:    "resolve",
-			}, nil
+			return &appRequestEdgeOverride{Host: targetHost, Port: targetPort, ConnectIP: ip, Source: "resolve"}, nil
 		}
 	}
 	return nil, fmt.Errorf("--resolve did not include an entry for %s:%s", targetHost, targetPort)
@@ -580,7 +545,6 @@ func renderAppRequestCompareResult(w io.Writer, result appRequestCompareResult) 
 			return err
 		}
 	}
-
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
@@ -590,7 +554,6 @@ func renderAppRequestCompareResult(w io.Writer, result appRequestCompareResult) 
 	if err := renderAppHTTPProbe(w, result.Public); err != nil {
 		return err
 	}
-
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
@@ -654,7 +617,6 @@ func finalizeAppRequestCompareResult(result *appRequestCompareResult, app model.
 	}
 	result.RelatedObjects = buildAppRequestRelatedObjects(app)
 	result.Evidence = buildAppRequestCompareEvidence(*result, app, runtimeDiagnosis)
-
 	switch {
 	case hasMissingAppRequestEnvRequirement(result.EnvRequirements):
 		result.Category = "missing-env-prerequisite"
@@ -726,7 +688,6 @@ func finalizeAppRequestCompareResult(result *appRequestCompareResult, app model.
 		result.Category = "public-internal-mismatch"
 		result.Summary = fmt.Sprintf("the public route returned %s while the internal service returned %s", displayAppHTTPProbeStatus(result.Public), displayAppHTTPProbeStatus(result.Internal))
 	}
-
 	result.NextActions = buildAppRequestNextActions(app, result.Category, result.EnvRequirements)
 }
 
@@ -739,7 +700,6 @@ func buildAppRequestCompareEvidence(result appRequestCompareResult, app model.Ap
 	}
 	evidence = appendUniqueString(evidence, describeAppHTTPProbe(result.Public, "public route"))
 	evidence = appendUniqueString(evidence, describeAppHTTPProbe(result.Internal, "internal service"))
-
 	publicContentType := firstHeaderValue(result.Public.Headers, "Content-Type")
 	internalContentType := firstHeaderValue(result.Internal.Headers, "Content-Type")
 	if strings.TrimSpace(publicContentType) != "" {
@@ -748,7 +708,6 @@ func buildAppRequestCompareEvidence(result appRequestCompareResult, app model.Ap
 	if strings.TrimSpace(internalContentType) != "" && !strings.EqualFold(strings.TrimSpace(internalContentType), strings.TrimSpace(publicContentType)) {
 		evidence = appendUniqueString(evidence, "internal response content-type "+internalContentType)
 	}
-
 	if strategy := appRequestBuildStrategy(app); strategy != "" && strings.EqualFold(strategy, model.AppBuildStrategyStaticSite) {
 		evidence = appendUniqueString(evidence, "app build strategy is static-site")
 	}
@@ -766,11 +725,7 @@ func buildAppRequestRelatedObjects(app model.App) []appRequestRelatedObject {
 		objects = append(objects, appRequestRelatedObject{Kind: "route", Ref: value})
 	}
 	if app.InternalService != nil {
-		objects = append(objects, appRequestRelatedObject{
-			Kind: "internal_service",
-			Name: strings.TrimSpace(app.InternalService.Name),
-			Ref:  fmt.Sprintf("%s:%d", strings.TrimSpace(app.InternalService.Host), app.InternalService.Port),
-		})
+		objects = append(objects, appRequestRelatedObject{Kind: "internal_service", Name: strings.TrimSpace(app.InternalService.Name), Ref: fmt.Sprintf("%s:%d", strings.TrimSpace(app.InternalService.Host), app.InternalService.Port)})
 	}
 	if runtimeID := firstNonEmptyTrimmed(strings.TrimSpace(app.Status.CurrentRuntimeID), strings.TrimSpace(app.Spec.RuntimeID)); runtimeID != "" {
 		objects = append(objects, appRequestRelatedObject{Kind: "runtime", ID: runtimeID})
@@ -779,10 +734,7 @@ func buildAppRequestRelatedObjects(app model.App) []appRequestRelatedObject {
 		objects = append(objects, appRequestRelatedObject{Kind: "operation", ID: operationID})
 	}
 	if source := model.AppBuildSource(app); source != nil {
-		objects = append(objects, appRequestRelatedObject{
-			Kind: strings.TrimSpace(firstNonEmptyTrimmed(source.Type, "source")),
-			Ref:  strings.TrimSpace(sourceRef(source)),
-		})
+		objects = append(objects, appRequestRelatedObject{Kind: strings.TrimSpace(firstNonEmptyTrimmed(source.Type, "source")), Ref: strings.TrimSpace(sourceRef(source))})
 	}
 	return objects
 }
@@ -798,15 +750,9 @@ func buildAppRequestNextActions(app model.App, category string, requirements []a
 			fmt.Sprintf("re-run the same compare probe after fixing %s", missing),
 		}
 	case "public-route-missing", "public-route-not-forwarding", "public-proxy-failure", "static-fallback", "public-route-unreachable", "public-route-auth-failed", "public-internal-mismatch":
-		return []string{
-			fmt.Sprintf("fugue app domain primary verify %s", appName),
-			fmt.Sprintf("fugue app overview %s", appName),
-		}
+		return []string{fmt.Sprintf("fugue app domain primary verify %s", appName), fmt.Sprintf("fugue app overview %s", appName)}
 	case "app-backend-unavailable", "internal-probe-failed", "internal-probe-failed-public-ok", "app-returned-error", "app-route-missing", "auth-failed":
-		return []string{
-			fmt.Sprintf("fugue app diagnose %s", appName),
-			fmt.Sprintf("fugue app logs runtime %s --previous", appName),
-		}
+		return []string{fmt.Sprintf("fugue app diagnose %s", appName), fmt.Sprintf("fugue app logs runtime %s --previous", appName)}
 	default:
 		return []string{
 			fmt.Sprintf("fugue app overview %s", appName),
@@ -826,7 +772,6 @@ func buildAppRequestEnvRequirements(entries []model.AppEnvEntry, headerFromEnv m
 		}
 		entryByKey[key] = entry
 	}
-
 	usageByKey := map[string][]string{}
 	for headerName, envKey := range headerFromEnv {
 		envKey = strings.TrimSpace(envKey)
@@ -842,19 +787,14 @@ func buildAppRequestEnvRequirements(entries []model.AppEnvEntry, headerFromEnv m
 		}
 		usageByKey[key] = appendUniqueString(usageByKey[key], "request prerequisite")
 	}
-
 	keys := make([]string, 0, len(usageByKey))
 	for key := range usageByKey {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-
 	requirements := make([]appRequestEnvRequirement, 0, len(keys))
 	for _, key := range keys {
-		requirement := appRequestEnvRequirement{
-			Key:    key,
-			UsedBy: append([]string(nil), usageByKey[key]...),
-		}
+		requirement := appRequestEnvRequirement{Key: key, UsedBy: append([]string(nil), usageByKey[key]...)}
 		if entry, ok := entryByKey[key]; ok {
 			requirement.Present = true
 			requirement.Source = strings.TrimSpace(entry.Source)
@@ -874,13 +814,9 @@ func buildAppRequestHeaderInjections(headerFromEnv map[string]string) []appReque
 		headers = append(headers, headerName)
 	}
 	sort.Strings(headers)
-
 	injections := make([]appRequestHeaderInjection, 0, len(headers))
 	for _, headerName := range headers {
-		injections = append(injections, appRequestHeaderInjection{
-			Header: strings.TrimSpace(headerName),
-			EnvKey: strings.TrimSpace(headerFromEnv[headerName]),
-		})
+		injections = append(injections, appRequestHeaderInjection{Header: strings.TrimSpace(headerName), EnvKey: strings.TrimSpace(headerFromEnv[headerName])})
 	}
 	return injections
 }

@@ -3,21 +3,19 @@ package tlsissuer
 import (
 	"database/sql"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
+	"fugue/internal/tlsissuance"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/url"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/store"
-	"fugue/internal/testpostgres"
-	"fugue/internal/tlsissuance"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestPostgresTLSWorkerResumesFencedIssuance(t *testing.T) {

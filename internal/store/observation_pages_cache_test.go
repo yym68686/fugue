@@ -7,16 +7,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"fugue/internal/store/internal/bodycache"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/store/internal/bodycache"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestReadObservationPagesReusesUnchangedBodiesAfterHashCheck(t *testing.T) {

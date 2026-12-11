@@ -1,11 +1,10 @@
 package trafficbinding
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestTrafficBindingRejectsMalformedAndAmbiguousScope(t *testing.T) {

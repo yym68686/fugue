@@ -5,6 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/dnsserver"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,10 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/dnsserver"
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func cliDNSDecisionFixture(t *testing.T) dnsserver.DNSDecisionReceipt {

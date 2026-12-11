@@ -3,14 +3,13 @@ package store
 import (
 	"context"
 	"errors"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func testDNSPositiveRecoveryAfterSourceRevocation(t *testing.T, s *Store, parent model.PlatformArtifact) {

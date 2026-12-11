@@ -2,10 +2,9 @@ package managedssh
 
 import (
 	"context"
+	"golang.org/x/crypto/ssh"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 func TestDrainRefusesNewConnectionsWithoutClosingExistingSessions(test *testing.T) {

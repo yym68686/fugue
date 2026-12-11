@@ -1,10 +1,9 @@
 package store
 
 import (
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestNormalizeManagedPostgresSpecUsesDNS1035ServiceName(t *testing.T) {

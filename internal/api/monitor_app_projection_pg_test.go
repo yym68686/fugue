@@ -6,12 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"os"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -19,6 +13,11 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {

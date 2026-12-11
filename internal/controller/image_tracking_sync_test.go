@@ -3,16 +3,15 @@ package controller
 import (
 	"context"
 	"errors"
-	"io"
-	"log"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/imagetracking"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"testing"
+	"time"
 )
 
 func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *testing.T) {

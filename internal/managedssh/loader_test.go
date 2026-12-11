@@ -8,13 +8,12 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fugue/internal/testkit"
+	"golang.org/x/crypto/ssh"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"golang.org/x/crypto/ssh"
 )
 
 func TestManagedSSHLoaderPersistsVerifiedStateAndRejectsReplay(test *testing.T) {

@@ -2,14 +2,13 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func recordTestMigrationCutover(t *testing.T, s *Store, op model.Operation, app model.App, targetRuntimeID string) {

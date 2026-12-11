@@ -2,12 +2,11 @@ package main
 
 import (
 	"bytes"
+	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"fugue/internal/releaseguardian"
-	"fugue/internal/testkit"
 )
 
 func TestMaterializeAuthorityPublicKeyWritesOnlyDerivedPublicIdentity(t *testing.T) {

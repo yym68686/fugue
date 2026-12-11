@@ -3,12 +3,11 @@ package platformconfig
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"sync"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func cachedProjectionFixture(t testing.TB) (model.PlatformArtifact, model.PlatformArtifact) {

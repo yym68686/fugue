@@ -1,14 +1,13 @@
 package passiveasn
 
 import (
-	"net/netip"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"net/netip"
+	"testing"
+	"time"
 )
 
 func TestPassiveASNObservationAssignmentAndExploration(t *testing.T) {

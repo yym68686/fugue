@@ -2,17 +2,15 @@ package store
 
 import (
 	"encoding/json"
+	"fugue/internal/hosteddns"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5"
 	"net/netip"
 	"net/url"
 	"os"
 	"testing"
-
-	"fugue/internal/hosteddns"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5"
 )
 
 func installHostedDNSWorkerFunctions(t *testing.T, api *Store) {

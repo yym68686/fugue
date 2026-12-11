@@ -4,15 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"time"
-
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 type uploadSessionResponse struct {

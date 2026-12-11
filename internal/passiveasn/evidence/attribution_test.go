@@ -1,13 +1,12 @@
 package evidence
 
 import (
-	"net/netip"
-	"testing"
-	"time"
-
 	"fugue/internal/passiveasn"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"net/netip"
+	"testing"
+	"time"
 )
 
 func TestAttributionAllowsBulkOnlyForExplicitlyEmptyRules(t *testing.T) {

@@ -7,19 +7,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"os"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"net/url"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func hotInventoryTestDatabase(t *testing.T) (*sql.DB, string, string) {

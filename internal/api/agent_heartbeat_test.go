@@ -1,14 +1,13 @@
 package api
 
 import (
-	"net/http"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
+	"time"
 )
 
 func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {

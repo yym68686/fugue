@@ -1,13 +1,12 @@
 package store
 
 import (
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {

@@ -2,12 +2,11 @@ package store
 
 import (
 	"fmt"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func TestCompilerInputPostgresBatchCountAndLateFailureRollback(t *testing.T) {

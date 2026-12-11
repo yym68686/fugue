@@ -6,13 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fugue/internal/edgecontrol"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"fugue/internal/edgecontrol"
-	"fugue/internal/testkit"
 )
 
 func TestOriginalEvidenceExportReturnsOnlyBoundedSelectionWithoutWrites(t *testing.T) {

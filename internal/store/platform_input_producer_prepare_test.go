@@ -3,14 +3,13 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformsafety"
-	"fugue/internal/testkit"
 )
 
 func producerPreparationFixture(t *testing.T, action string) (servingFixture, PublicationInputPreparationContract, func(*Store) error) {

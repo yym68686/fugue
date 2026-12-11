@@ -2,12 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"reflect"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const (
@@ -16,9 +14,7 @@ const (
 
 func (c *CLI) newAppDatabaseCommand() *cobra.Command {
 	return newGroupCmd("db",
-
 		"Inspect and manage an app-owned managed Postgres database", []string{"database"},
-
 		c.newAppDatabaseShowCommand(),
 		c.newAppDatabaseTablesCommand(),
 		c.newAppDatabaseSchemaCommand(),
@@ -32,7 +28,6 @@ func (c *CLI) newAppDatabaseCommand() *cobra.Command {
 		c.newAppDatabaseLocalizeCommand(),
 		c.newAppDatabaseRecoverCommand(),
 		c.newAppDatabaseRestoreCommand())
-
 }
 
 func (c *CLI) newAppDatabaseRecoverCommand() *cobra.Command {
@@ -148,7 +143,6 @@ for the managed database. Add flags only for the parts you want to customize.
 			if err != nil {
 				return err
 			}
-
 			spec := cloneAppSpec(app.Spec)
 			before := cloneAppPostgresSpec(ownedManagedPostgresSpec(app))
 			if before != nil {
@@ -234,7 +228,6 @@ for the managed database. Add flags only for the parts you want to customize.
 			if reflect.DeepEqual(before, spec.Postgres) {
 				return c.renderAppDatabaseState(app, nil, true, opts.ShowSecrets, nil)
 			}
-
 			if appDatabaseConfigureShouldLocalize(cmd, before) {
 				response, err := client.LocalizeAppDatabaseWithOptions(app.ID, databaseLocalizeRequest{
 					TargetNodeName:   strings.TrimSpace(spec.Postgres.PrimaryNodeName),
@@ -259,7 +252,6 @@ for the managed database. Add flags only for the parts you want to customize.
 				}
 				return c.renderAppDatabaseState(finalApp, &response.Operation, false, opts.ShowSecrets, nil)
 			}
-
 			response, err := client.DeployApp(app.ID, &spec)
 			if err != nil {
 				return err
@@ -326,7 +318,6 @@ func (c *CLI) newAppDatabaseDisableCommand() *cobra.Command {
 			if app.Spec.Postgres == nil {
 				return c.renderAppDatabaseState(app, nil, true, false, nil)
 			}
-
 			spec := cloneAppSpec(app.Spec)
 			spec.Postgres = nil
 			response, err := client.DeployApp(app.ID, &spec)
@@ -375,7 +366,6 @@ func (c *CLI) newAppDatabaseSwitchoverCommand() *cobra.Command {
 			if database == nil {
 				return fmt.Errorf("managed postgres is not configured for this app")
 			}
-
 			runtimeName := strings.TrimSpace(opts.RuntimeName)
 			if len(args) == 2 {
 				if runtimeName != "" || strings.TrimSpace(opts.RuntimeID) != "" {
@@ -393,7 +383,6 @@ func (c *CLI) newAppDatabaseSwitchoverCommand() *cobra.Command {
 			case targetRuntimeID == "":
 				return fmt.Errorf("target runtime is required; pass one explicitly or configure database failover first")
 			}
-
 			response, err := client.SwitchoverAppDatabase(app.ID, targetRuntimeID)
 			if err != nil {
 				return err
@@ -409,11 +398,7 @@ func (c *CLI) newAppDatabaseSwitchoverCommand() *cobra.Command {
 				}
 			}
 			if c.wantsJSON() {
-				payload := map[string]any{
-					"app":               redactAppForOutput(finalApp),
-					"operation":         redactOperationForOutput(response.Operation),
-					"target_runtime_id": targetRuntimeID,
-				}
+				payload := map[string]any{"app": redactAppForOutput(finalApp), "operation": redactOperationForOutput(response.Operation), "target_runtime_id": targetRuntimeID}
 				return c.writeJSON(payload)
 			}
 			return writeKeyValues(c.stdout,
@@ -454,12 +439,7 @@ func (c *CLI) newAppDatabaseLocalizeCommand() *cobra.Command {
 			if ownedManagedPostgresSpec(app) == nil {
 				return fmt.Errorf("managed postgres is not configured for this app")
 			}
-
-			response, err := client.LocalizeAppDatabaseWithOptions(app.ID, databaseLocalizeRequest{
-				TargetNodeName:   opts.TargetNodeName,
-				StorageSize:      opts.StorageSize,
-				StorageClassName: opts.StorageClassName,
-			})
+			response, err := client.LocalizeAppDatabaseWithOptions(app.ID, databaseLocalizeRequest{TargetNodeName: opts.TargetNodeName, StorageSize: opts.StorageSize, StorageClassName: opts.StorageClassName})
 			if err != nil {
 				return err
 			}
@@ -522,11 +502,7 @@ func (c *CLI) renderAppDatabaseState(app model.App, operation *model.Operation, 
 				payloadOp = &redactedOp
 			}
 		}
-		payload := map[string]any{
-			"app":             payloadApp,
-			"database":        cloneAppPostgresSpec(database),
-			"already_current": alreadyCurrent,
-		}
+		payload := map[string]any{"app": payloadApp, "database": cloneAppPostgresSpec(database), "already_current": alreadyCurrent}
 		if status != nil {
 			payload["status"] = *status
 		}
@@ -600,7 +576,6 @@ func ownedManagedPostgresSpec(app model.App) *model.AppPostgresSpec {
 		normalized := normalizeAppDatabasePostgresSpec(app.Name, app.Spec.RuntimeID, *app.Spec.Postgres)
 		return &normalized
 	}
-
 	for _, service := range app.BackingServices {
 		if strings.TrimSpace(service.OwnerAppID) != strings.TrimSpace(app.ID) {
 			continue
@@ -611,7 +586,6 @@ func ownedManagedPostgresSpec(app model.App) *model.AppPostgresSpec {
 		normalized := normalizeAppDatabasePostgresSpec(appNameForDatabaseService(&service, &app), app.Spec.RuntimeID, *service.Spec.Postgres)
 		return &normalized
 	}
-
 	for _, service := range app.BackingServices {
 		ownerAppID := strings.TrimSpace(service.OwnerAppID)
 		if ownerAppID != "" && ownerAppID != strings.TrimSpace(app.ID) {
@@ -626,7 +600,6 @@ func ownedManagedPostgresSpec(app model.App) *model.AppPostgresSpec {
 		normalized := normalizeAppDatabasePostgresSpec(appNameForDatabaseService(&service, &app), app.Spec.RuntimeID, *service.Spec.Postgres)
 		return &normalized
 	}
-
 	return nil
 }
 

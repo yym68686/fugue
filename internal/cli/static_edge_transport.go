@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	c "fugue/internal/staticedgecontract"
 	"io"
 	"net"
 	"net/http"
@@ -20,8 +21,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	c "fugue/internal/staticedgecontract"
 )
 
 type staticEdgeContext struct {

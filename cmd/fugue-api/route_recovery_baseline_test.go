@@ -5,12 +5,11 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/config"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestRouteRecoveryInstallerRequiresSignaturesAndSeparateSettings(t *testing.T) {

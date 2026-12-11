@@ -2,17 +2,16 @@ package store
 
 import (
 	"errors"
-	"os"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
 func platformStatePostgresFixture(t *testing.T) *Store {

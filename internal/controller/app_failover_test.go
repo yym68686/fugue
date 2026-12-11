@@ -1,11 +1,10 @@
 package controller
 
 import (
-	"fugue/internal/testkit"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestDecorateManagedAppObjectsWithFenceEpochUpdatesServiceAndDeploymentSelectors(t *testing.T) {

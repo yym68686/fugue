@@ -3,15 +3,14 @@ package api
 import (
 	"context"
 	"errors"
-	"net/http"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestCompactOnlyCompileNeverStoresFullInputAndReportsNotRetained(t *testing.T) {

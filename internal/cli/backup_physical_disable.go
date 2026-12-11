@@ -4,9 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
-
 	"github.com/spf13/cobra"
+	"time"
 )
 
 // The disable intent shares the retention Lease. No part of this operation

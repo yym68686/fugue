@@ -4,15 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"fugue/internal/platformconfig"
-
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 // Exercise a valid complete read beyond the former 30-second boundary. This

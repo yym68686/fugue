@@ -1,10 +1,9 @@
 package objectstorage
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestMultipartPlacementCommitment(t *testing.T) {

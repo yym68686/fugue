@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"os"
 	"strconv"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newDataWorkspaceCommand() *cobra.Command {
@@ -234,7 +232,6 @@ func (c *CLI) newDataWorkspaceAccessCommand() *cobra.Command {
 				return nil
 			}),
 		})
-
 }
 
 func (c *CLI) newDataWorkspaceShareCommand() *cobra.Command {
@@ -266,7 +263,6 @@ func (c *CLI) newDataWorkspaceShareCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"workspace": resp.Workspace, "grant": grant}, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "data_workspace", Value: resp.Workspace.Name},
 					kvPair{Key: "subject", Value: label},
@@ -306,7 +302,6 @@ func (c *CLI) newDataWorkspaceUnshareCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"workspace": resp.Workspace, "removed": removed}, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "data_workspace", Value: resp.Workspace.Name},
 					kvPair{Key: "subject", Value: label},
@@ -834,11 +829,7 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
 				return err
 			}
 			progress.finish()
-			complete, err := client.CompleteDataTransfer(refresh.Transfer.ID, map[string]any{
-				"snapshot_id": refresh.Transfer.SnapshotID,
-				"bytes_done":  manifest.TotalBytes,
-				"files_done":  manifest.FileCount,
-			})
+			complete, err := client.CompleteDataTransfer(refresh.Transfer.ID, map[string]any{"snapshot_id": refresh.Transfer.SnapshotID, "bytes_done": manifest.TotalBytes, "files_done": manifest.FileCount})
 			if err != nil {
 				return err
 			}
@@ -959,11 +950,7 @@ func (c *CLI) newDataBackendRotateCredentialsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			backend, err := client.RotateDataBackendCredentials(args[0], model.DataBackendCredentials{
-				AccessKeyID:     accessKeyID,
-				SecretAccessKey: secretAccessKey,
-				Token:           sessionToken,
-			})
+			backend, err := client.RotateDataBackendCredentials(args[0], model.DataBackendCredentials{AccessKeyID: accessKeyID, SecretAccessKey: secretAccessKey, Token: sessionToken})
 			if err != nil {
 				return err
 			}

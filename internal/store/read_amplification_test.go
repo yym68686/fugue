@@ -5,15 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/store/internal/artifactcontent"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
 func artifactReadTestStore(t *testing.T) *Store {

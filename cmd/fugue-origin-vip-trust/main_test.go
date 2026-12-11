@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -14,6 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stest "k8s.io/client-go/testing"
+	"testing"
+	"time"
 )
 
 func TestDedicatedAuthorityTrust(t *testing.T) {

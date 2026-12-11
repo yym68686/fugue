@@ -6,15 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"math/rand"
-	"os"
-	"strings"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/compilerdnsindex"
 	"fugue/internal/testkit"
+	"math/rand"
+	"os"
+	"strings"
+	"testing"
 )
 
 func TestCompilerInputCodecEncoderBoundsAndFallback(t *testing.T) {

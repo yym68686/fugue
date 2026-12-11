@@ -2,16 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strconv"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminClusterPodsCommand() *cobra.Command {
@@ -24,10 +21,7 @@ func (c *CLI) newAdminClusterPodsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"cluster_pods": pods}, func() error {
-
-				return writeClusterPodTable(c.stdout, pods)
-			})
+			return c.renderJSONOr(map[string]any{"cluster_pods": pods}, func() error { return writeClusterPodTable(c.stdout, pods) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Namespace, "namespace", "", "Limit pods to one namespace")
@@ -47,10 +41,7 @@ func (c *CLI) newAdminClusterEventsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"events": events}, func() error {
-
-				return writeClusterEventTable(c.stdout, events)
-			})
+			return c.renderJSONOr(map[string]any{"events": events}, func() error { return writeClusterEventTable(c.stdout, events) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Namespace, "namespace", "", "Limit events to one namespace")
@@ -95,11 +86,7 @@ func (c *CLI) newAdminClusterLogsCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminClusterExecCommand() *cobra.Command {
-	opts := clusterExecRequest{
-		Retries:    2,
-		RetryDelay: 250 * time.Millisecond,
-		Timeout:    60 * time.Second,
-	}
+	opts := clusterExecRequest{Retries: 2, RetryDelay: 250 * time.Millisecond, Timeout: 60 * time.Second}
 	cmd := &cobra.Command{
 		Use:   "exec --namespace <namespace> --pod <pod> -- <command...>",
 		Short: "Run a diagnostic command inside a pod",
@@ -142,7 +129,6 @@ func (c *CLI) newAdminClusterExecCommand() *cobra.Command {
 func (c *CLI) newAdminClusterDNSCommand() *cobra.Command {
 	return newGroupCmd("dns",
 		"Run DNS diagnostics from the control plane", nil, c.newAdminClusterDNSResolveCommand())
-
 }
 
 func (c *CLI) newAdminClusterDNSResolveCommand() *cobra.Command {
@@ -159,10 +145,7 @@ func (c *CLI) newAdminClusterDNSResolveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return renderClusterDNSResolveResult(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return renderClusterDNSResolveResult(c.stdout, result) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Server, "server", "", "Explicit DNS server host or IP[:port]")
@@ -174,7 +157,6 @@ func (c *CLI) newAdminClusterNetCommand() *cobra.Command {
 	return newGroupCmd("net",
 		"Run network reachability probes from the control plane", nil, c.newAdminClusterNetConnectCommand(),
 		c.newAdminClusterNetWebSocketCommand())
-
 }
 
 func (c *CLI) newAdminClusterNetConnectCommand() *cobra.Command {
@@ -190,10 +172,7 @@ func (c *CLI) newAdminClusterNetConnectCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return renderClusterNetworkConnectResult(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return renderClusterNetworkConnectResult(c.stdout, result) })
 		}),
 	}
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", opts.Timeout, "Connection timeout")
@@ -226,18 +205,11 @@ func (c *CLI) newAdminClusterNetWebSocketCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			result, err := client.ProbeClusterWebSocket(clusterWebSocketProbeRequest{
-				AppID:   app.ID,
-				Path:    strings.TrimSpace(opts.Path),
-				Headers: headers,
-			}, opts.Timeout)
+			result, err := client.ProbeClusterWebSocket(clusterWebSocketProbeRequest{AppID: app.ID, Path: strings.TrimSpace(opts.Path), Headers: headers}, opts.Timeout)
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return renderClusterWebSocketProbeResult(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return renderClusterWebSocketProbeResult(c.stdout, result) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Path, "path", opts.Path, "WebSocket request path, optionally including a query string")
@@ -249,7 +221,6 @@ func (c *CLI) newAdminClusterNetWebSocketCommand() *cobra.Command {
 func (c *CLI) newAdminClusterTLSCommand() *cobra.Command {
 	return newGroupCmd("tls",
 		"Run TLS handshake probes from the control plane", nil, c.newAdminClusterTLSProbeCommand())
-
 }
 
 func (c *CLI) newAdminClusterTLSProbeCommand() *cobra.Command {
@@ -266,10 +237,7 @@ func (c *CLI) newAdminClusterTLSProbeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return renderClusterTLSProbeResult(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return renderClusterTLSProbeResult(c.stdout, result) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.ServerName, "server-name", "", "Explicit TLS server name / SNI")
@@ -280,7 +248,6 @@ func (c *CLI) newAdminClusterTLSProbeCommand() *cobra.Command {
 func (c *CLI) newAdminClusterWorkloadCommand() *cobra.Command {
 	return newGroupCmd("workload",
 		"Inspect cluster workload manifests and pod placement", nil, c.newAdminClusterWorkloadShowCommand())
-
 }
 
 func (c *CLI) newAdminClusterWorkloadShowCommand() *cobra.Command {
@@ -294,10 +261,7 @@ func (c *CLI) newAdminClusterWorkloadShowCommand() *cobra.Command {
 				return err
 			}
 			workload = sanitizeClusterWorkloadForOutput(workload, c.shouldRedact())
-			return c.renderJSONOr(map[string]any{"workload": workload}, func() error {
-
-				return renderClusterWorkload(c.stdout, workload)
-			})
+			return c.renderJSONOr(map[string]any{"workload": workload}, func() error { return renderClusterWorkload(c.stdout, workload) })
 		}),
 	}
 }
@@ -305,7 +269,6 @@ func (c *CLI) newAdminClusterWorkloadShowCommand() *cobra.Command {
 func (c *CLI) newAdminClusterRolloutCommand() *cobra.Command {
 	return newGroupCmd("rollout",
 		"Inspect rollout state for cluster workloads", nil, c.newAdminClusterRolloutStatusCommand())
-
 }
 
 func (c *CLI) newAdminClusterRolloutStatusCommand() *cobra.Command {
@@ -318,10 +281,7 @@ func (c *CLI) newAdminClusterRolloutStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"rollout": rollout}, func() error {
-
-				return renderClusterRolloutStatus(c.stdout, rollout)
-			})
+			return c.renderJSONOr(map[string]any{"rollout": rollout}, func() error { return renderClusterRolloutStatus(c.stdout, rollout) })
 		}),
 	}
 }
@@ -369,7 +329,6 @@ func writeClusterPodTable(w io.Writer, pods []model.ClusterPod) error {
 	sortClusterPodsForCLI(sorted)
 	return writeTabTable(w,
 		"NAMESPACE\tPOD\tPHASE\tREADY\tNODE\tOWNER\tCONTAINERS", func(tw *errWriter) {
-
 			for _, pod := range sorted {
 				tw.Printf("%s\t%s\t%s\t%t\t%s\t%s\t%d\n",
 					pod.Namespace,
@@ -379,10 +338,8 @@ func writeClusterPodTable(w io.Writer, pods []model.ClusterPod) error {
 					pod.NodeName,
 					clusterPodOwnerLabel(pod.Owner),
 					len(pod.Containers))
-
 			}
 		})
-
 }
 
 func writeClusterEventTable(w io.Writer, events []model.ClusterEvent) error {
@@ -400,7 +357,6 @@ func writeClusterEventTable(w io.Writer, events []model.ClusterEvent) error {
 	})
 	return writeTabTable(w,
 		"TIME\tTYPE\tREASON\tOBJECT\tMESSAGE", func(tw *errWriter) {
-
 			for _, event := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s/%s\t%s\n",
 					formatTime(clusterEventSortTimeForCLI(event)),
@@ -409,10 +365,8 @@ func writeClusterEventTable(w io.Writer, events []model.ClusterEvent) error {
 					event.ObjectKind,
 					event.ObjectName,
 					event.Message)
-
 			}
 		})
-
 }
 
 func writeClusterWorkloadContainerTable(w io.Writer, title string, containers []model.ClusterWorkloadContainer) error {
@@ -424,13 +378,10 @@ func writeClusterWorkloadContainerTable(w io.Writer, title string, containers []
 	}
 	return writeTabTable(w,
 		"NAME\tIMAGE", func(tw *errWriter) {
-
 			for _, container := range containers {
 				tw.Printf("%s\t%s\n", container.Name, container.Image)
-
 			}
 		})
-
 }
 
 func writeClusterWorkloadConditionTable(w io.Writer, conditions []model.ClusterWorkloadCondition) error {
@@ -442,13 +393,10 @@ func writeClusterWorkloadConditionTable(w io.Writer, conditions []model.ClusterW
 	}
 	return writeTabTable(w,
 		"TYPE\tSTATUS\tREASON\tMESSAGE", func(tw *errWriter) {
-
 			for _, condition := range conditions {
 				tw.Printf("%s\t%s\t%s\t%s\n", condition.Type, condition.Status, condition.Reason, condition.Message)
-
 			}
 		})
-
 }
 
 func writeClusterTLSPeerCertificateTable(w io.Writer, certificates []model.ClusterTLSPeerCertificate) error {
@@ -460,17 +408,14 @@ func writeClusterTLSPeerCertificateTable(w io.Writer, certificates []model.Clust
 	}
 	return writeTabTable(w,
 		"SUBJECT\tISSUER\tNOT_AFTER\tSHA256", func(tw *errWriter) {
-
 			for _, certificate := range certificates {
 				tw.Printf("%s\t%s\t%s\t%s\n",
 					certificate.Subject,
 					certificate.Issuer,
 					formatTime(certificate.NotAfter),
 					certificate.SHA256)
-
 			}
 		})
-
 }
 
 func renderClusterDNSResolveResult(w io.Writer, result model.ClusterDNSResolveResult) error {
@@ -492,13 +437,10 @@ func renderClusterDNSResolveResult(w io.Writer, result model.ClusterDNSResolveRe
 	}
 	return writeTabTable(w,
 		"TYPE\tVALUE", func(tw *errWriter) {
-
 			for _, answer := range result.Answers {
 				tw.Printf("%s\t%s\n", answer.Type, answer.Value)
-
 			}
 		})
-
 }
 
 func renderClusterNetworkConnectResult(w io.Writer, result model.ClusterNetworkConnectResult) error {

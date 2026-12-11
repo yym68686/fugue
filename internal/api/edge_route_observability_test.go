@@ -2,15 +2,14 @@ package api
 
 import (
 	"bytes"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/trafficepoch"
 	"log"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/trafficepoch"
 )
 
 func TestFinalizeEdgeRouteDecisionIsBehaviorNeutralAndStable(t *testing.T) {

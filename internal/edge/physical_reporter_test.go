@@ -2,17 +2,16 @@ package edge
 
 import (
 	"context"
+	"fugue/internal/config"
+	"fugue/internal/edgecontrol"
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/edgecontrol"
-	"fugue/internal/edgegroupfront"
-	"fugue/internal/testkit"
 )
 
 func TestOverlapWorkerOnlySelectedImageReportsThroughRollback(t *testing.T) {

@@ -7,18 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5/pgconn"
 	"reflect"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {

@@ -1,16 +1,15 @@
 package api
 
 import (
-	"net/http"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"net/http"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestEdgeShadowHTTPPreservesRegisteredLKGAndSelectsExactCandidate(t *testing.T) {

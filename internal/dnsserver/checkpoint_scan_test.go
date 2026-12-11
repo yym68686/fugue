@@ -1,16 +1,15 @@
 package dnsserver
 
 import (
-	"reflect"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestPhysicalCheckpointScanRequiresTwoContiguousExactPasses(t *testing.T) {

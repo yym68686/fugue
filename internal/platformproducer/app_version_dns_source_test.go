@@ -1,15 +1,14 @@
 package platformproducer_test
 
 import (
-	"reflect"
-	"slices"
-	"testing"
-
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"testing"
 )
 
 // Exercise the independent DNS producer too: it must consume the new exact

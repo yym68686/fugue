@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 	"net/url"
 	"os"
 	"os/exec"
@@ -12,9 +14,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -140,12 +139,7 @@ func saveAuthCredential(baseURL, token string) (authStoredCredential, error) {
 	if saveSystemAuthToken(baseURL, token) {
 		source = systemAuthTokenSource()
 	}
-	cred := authStoredCredential{
-		BaseURL:   baseURL,
-		Token:     token,
-		Source:    string(source),
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
-	}
+	cred := authStoredCredential{BaseURL: baseURL, Token: token, Source: string(source), UpdatedAt: time.Now().UTC().Format(time.RFC3339)}
 	fileCred := cred
 	if source != authTokenSourceSavedFile {
 		fileCred.Token = ""
@@ -173,23 +167,13 @@ func deleteSavedAuthCredential(baseURL string) (bool, error) {
 func savedAuthTokenMetadata(baseURL string) (authTokenMetadata, bool, error) {
 	baseURL = canonicalAuthBaseURL(baseURL)
 	if _, ok := loadSystemAuthToken(baseURL); ok {
-		return authTokenMetadata{
-			BaseURL:   baseURL,
-			Source:    systemAuthTokenSource(),
-			Location:  systemAuthLocation(),
-			UpdatedAt: savedAuthFileCredentialUpdatedAt(baseURL),
-		}, true, nil
+		return authTokenMetadata{BaseURL: baseURL, Source: systemAuthTokenSource(), Location: systemAuthLocation(), UpdatedAt: savedAuthFileCredentialUpdatedAt(baseURL)}, true, nil
 	}
 	cred, ok, err := loadFileAuthCredential(baseURL)
 	if err != nil || !ok {
 		return authTokenMetadata{}, ok, err
 	}
-	return authTokenMetadata{
-		BaseURL:   baseURL,
-		Source:    authTokenSourceSavedFile,
-		Location:  authConfigPath(),
-		UpdatedAt: cred.UpdatedAt,
-	}, true, nil
+	return authTokenMetadata{BaseURL: baseURL, Source: authTokenSourceSavedFile, Location: authConfigPath(), UpdatedAt: cred.UpdatedAt}, true, nil
 }
 
 func canonicalAuthBaseURL(baseURL string) string {

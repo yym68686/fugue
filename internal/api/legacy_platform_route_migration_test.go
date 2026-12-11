@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type platformRouteMigrationComparison struct {

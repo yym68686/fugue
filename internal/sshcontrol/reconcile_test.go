@@ -7,20 +7,18 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fugue/internal/managedssh"
+	"fugue/internal/model"
+	"fugue/internal/sshidentity"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
+	"golang.org/x/crypto/ssh"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
-	"fugue/internal/model"
-	"fugue/internal/sshidentity"
-	"fugue/internal/store"
-
-	"fugue/internal/testkit"
-	"golang.org/x/crypto/ssh"
 )
 
 type testRuntime struct {

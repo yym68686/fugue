@@ -1,14 +1,13 @@
 package api
 
 import (
-	"os/exec"
-	"strings"
-	"testing"
-
 	"fugue/internal/api/internal/nodeinstaller"
 	localpvhost "fugue/internal/localpvsafety/host"
 	"fugue/internal/noderesourcepolicy"
 	"fugue/internal/testkit"
+	"os/exec"
+	"strings"
+	"testing"
 )
 
 func TestNodeUpdaterIncludesLocalPVUnitConvergenceAndFreshEvidence(t *testing.T) {

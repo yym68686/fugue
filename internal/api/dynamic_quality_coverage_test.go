@@ -2,12 +2,11 @@ package api
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestDynamicQualityCoverageOnlyQueuesEligibleQueries(t *testing.T) {

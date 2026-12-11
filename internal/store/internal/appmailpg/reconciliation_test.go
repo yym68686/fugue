@@ -4,17 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
 )
 
 const appMailLegacyPeriodicLock = "app-mail-reconcile"

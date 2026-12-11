@@ -2,11 +2,10 @@ package platformproducer
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestServingPolicyHasExplicitBoundsAndPinnedSources(t *testing.T) {

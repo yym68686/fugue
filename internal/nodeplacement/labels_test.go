@@ -1,10 +1,9 @@
 package nodeplacement
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"testing"
 )
 
 func TestMachineJoinTaintsSkipMixedEdgeNode(t *testing.T) {

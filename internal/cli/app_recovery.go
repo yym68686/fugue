@@ -3,12 +3,11 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"net/http"
 	"os"
 	"path"
-
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAppRecoveryCommand() *cobra.Command {

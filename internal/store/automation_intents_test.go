@@ -2,15 +2,14 @@ package store
 
 import (
 	"errors"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
-
 	automationdomain "fugue/internal/automation"
 	"fugue/internal/model"
 	"fugue/internal/store/internal/recoverygrant"
 	"fugue/internal/testkit"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *testing.T) {

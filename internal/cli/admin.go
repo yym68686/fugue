@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strconv"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminCommand() *cobra.Command {
@@ -68,11 +66,8 @@ Use a bootstrap key or admin API key here only when you are doing setup.
 
 func (c *CLI) newAdminAppsCommand() *cobra.Command {
 	return newGroupCmd("apps",
-
 		"Inspect and operate apps with admin credentials", []string{"app"},
-
 		c.newAppMoveCommand())
-
 }
 
 func (c *CLI) newAdminAccessCommand() *cobra.Command {
@@ -135,10 +130,7 @@ func (c *CLI) newAdminAPIKeyListCommand() *cobra.Command {
 				}
 			}
 			filtered := filterAPIKeys(keys, tenantID)
-			return c.renderJSONOr(map[string]any{"api_keys": filtered}, func() error {
-
-				return writeAPIKeyTable(c.stdout, filtered)
-			})
+			return c.renderJSONOr(map[string]any{"api_keys": filtered}, func() error { return writeAPIKeyTable(c.stdout, filtered) })
 		}),
 	}
 }
@@ -225,10 +217,7 @@ func (c *CLI) newAdminAPIKeyUpdateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"api_key": key}, func() error {
-
-				return renderAPIKey(c.stdout, key)
-			})
+			return c.renderJSONOr(map[string]any{"api_key": key}, func() error { return renderAPIKey(c.stdout, key) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Label, "label", "", "New key label")
@@ -308,10 +297,7 @@ func (c *CLI) newAdminAPIKeyStateCommand(mode string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"api_key": key}, func() error {
-
-				return renderAPIKey(c.stdout, key)
-			})
+			return c.renderJSONOr(map[string]any{"api_key": key}, func() error { return renderAPIKey(c.stdout, key) })
 		}),
 	}
 	return cmd
@@ -350,7 +336,6 @@ func (c *CLI) newAdminNodeKeyCommand() *cobra.Command {
 		c.newAdminNodeKeyCreateCommand(),
 		c.newAdminNodeKeyUsageCommand(),
 		c.newAdminNodeKeyRevokeCommand())
-
 }
 
 func (c *CLI) newAdminNodeKeyListCommand() *cobra.Command {
@@ -371,10 +356,7 @@ func (c *CLI) newAdminNodeKeyListCommand() *cobra.Command {
 				}
 			}
 			filtered := filterNodeKeys(keys, tenantID)
-			return c.renderJSONOr(map[string]any{"node_keys": filtered}, func() error {
-
-				return writeNodeKeyTable(c.stdout, filtered)
-			})
+			return c.renderJSONOr(map[string]any{"node_keys": filtered}, func() error { return writeNodeKeyTable(c.stdout, filtered) })
 		}),
 	}
 }
@@ -470,9 +452,7 @@ func (c *CLI) newAdminNodeKeyRevokeCommand() *cobra.Command {
 
 func (c *CLI) newAdminRuntimeCommand() *cobra.Command {
 	return newGroupCmd("runtime",
-
 		"Manage runtime inventory and sharing", []string{"runtimes"},
-
 		c.newAdminRuntimeListCommand(),
 		c.newAdminRuntimeShowCommand(),
 		c.newRuntimeAccessCommand(),
@@ -482,7 +462,6 @@ func (c *CLI) newAdminRuntimeCommand() *cobra.Command {
 		c.newAdminRuntimeCreateCommand(),
 		c.newRuntimeDeleteCommand(),
 		c.newAdminRuntimeTokenCommand())
-
 }
 
 func (c *CLI) newAdminRuntimeListCommand() *cobra.Command {
@@ -511,10 +490,7 @@ func (c *CLI) newAdminRuntimeListCommand() *cobra.Command {
 				}
 				runtimes = filtered
 			}
-			return c.renderJSONOr(map[string]any{"runtimes": runtimes}, func() error {
-
-				return writeRuntimeTable(c.stdout, runtimes)
-			})
+			return c.renderJSONOr(map[string]any{"runtimes": runtimes}, func() error { return writeRuntimeTable(c.stdout, runtimes) })
 		}),
 	}
 }
@@ -530,10 +506,7 @@ func (c *CLI) newAdminRuntimeShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error {
-
-				return renderRuntime(c.stdout, runtimeObj)
-			})
+			return c.renderJSONOr(map[string]any{"runtime": runtimeObj}, func() error { return renderRuntime(c.stdout, runtimeObj) })
 		}),
 	}
 }
@@ -564,13 +537,7 @@ func (c *CLI) newAdminRuntimeCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.CreateRuntime(createRuntimeRequest{
-				TenantID: tenantID,
-				Name:     args[0],
-				Type:     strings.TrimSpace(opts.Type),
-				Endpoint: strings.TrimSpace(opts.Endpoint),
-				Labels:   labels,
-			})
+			response, err := client.CreateRuntime(createRuntimeRequest{TenantID: tenantID, Name: args[0], Type: strings.TrimSpace(opts.Type), Endpoint: strings.TrimSpace(opts.Endpoint), Labels: labels})
 			if err != nil {
 				return err
 			}
@@ -597,7 +564,6 @@ func (c *CLI) newAdminRuntimeTokenCommand() *cobra.Command {
 	return newGroupCmd("token",
 		"Manage runtime enrollment tokens", nil, c.newAdminRuntimeTokenListCommand(),
 		c.newAdminRuntimeTokenCreateCommand())
-
 }
 
 func (c *CLI) newAdminRuntimeTokenListCommand() *cobra.Command {
@@ -614,10 +580,7 @@ func (c *CLI) newAdminRuntimeTokenListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"enrollment_tokens": tokens}, func() error {
-
-				return writeEnrollmentTokenTable(c.stdout, tokens)
-			})
+			return c.renderJSONOr(map[string]any{"enrollment_tokens": tokens}, func() error { return writeEnrollmentTokenTable(c.stdout, tokens) })
 		}),
 	}
 }
@@ -677,7 +640,6 @@ func (c *CLI) newAdminClusterCommand() *cobra.Command {
 		c.newAdminClusterWorkloadCommand(),
 		c.newAdminClusterRolloutCommand(),
 		c.newAdminClusterJoinScriptCommand())
-
 }
 
 func (c *CLI) newAdminClusterNodePolicyCommand() *cobra.Command {
@@ -686,7 +648,6 @@ func (c *CLI) newAdminClusterNodePolicyCommand() *cobra.Command {
 		c.newAdminClusterNodePolicyGetCommand(),
 		c.newAdminClusterNodePolicyStatusCommand(),
 		c.newAdminClusterNodePolicySetCommand())
-
 }
 
 func (c *CLI) newAdminClusterNodePolicyListCommand() *cobra.Command {
@@ -699,10 +660,7 @@ func (c *CLI) newAdminClusterNodePolicyListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"node_policies": statuses}, func() error {
-
-				return writeClusterNodePolicyStatusTable(c.stdout, statuses)
-			})
+			return c.renderJSONOr(map[string]any{"node_policies": statuses}, func() error { return writeClusterNodePolicyStatusTable(c.stdout, statuses) })
 		}),
 	}
 }
@@ -717,10 +675,7 @@ func (c *CLI) newAdminClusterNodePolicyGetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"node_policy": status}, func() error {
-
-				return writeClusterNodePolicyDetails(c.stdout, status)
-			})
+			return c.renderJSONOr(map[string]any{"node_policy": status}, func() error { return writeClusterNodePolicyDetails(c.stdout, status) })
 		}),
 	}
 }
@@ -875,10 +830,7 @@ func (c *CLI) newAdminClusterNodesCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"cluster_nodes": nodes}, func() error {
-
-				return writeClusterNodeTable(c.stdout, nodes)
-			})
+			return c.renderJSONOr(map[string]any{"cluster_nodes": nodes}, func() error { return writeClusterNodeTable(c.stdout, nodes) })
 		}),
 	}
 }
@@ -1063,7 +1015,6 @@ func (c *CLI) newAdminBillingCommand() *cobra.Command {
 		c.newAdminBillingCapCommand(),
 		c.newAdminBillingTopUpCommand(),
 		c.newAdminBillingSetBalanceCommand())
-
 }
 
 func (c *CLI) newAdminBillingShowCommand() *cobra.Command {
@@ -1080,10 +1031,7 @@ func (c *CLI) newAdminBillingShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"billing": billing}, func() error {
-
-				return renderBillingSummary(c.stdout, billing)
-			})
+			return c.renderJSONOr(map[string]any{"billing": billing}, func() error { return renderBillingSummary(c.stdout, billing) })
 		}),
 	}
 }
@@ -1102,18 +1050,11 @@ func (c *CLI) newAdminBillingCapCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			billing, err := client.UpdateBilling(tenantID, model.BillingResourceSpec{
-				CPUMilliCores:    opts.CPU,
-				MemoryMebibytes:  opts.Memory,
-				StorageGibibytes: opts.Storage,
-			})
+			billing, err := client.UpdateBilling(tenantID, model.BillingResourceSpec{CPUMilliCores: opts.CPU, MemoryMebibytes: opts.Memory, StorageGibibytes: opts.Storage})
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"billing": billing}, func() error {
-
-				return renderBillingSummary(c.stdout, billing)
-			})
+			return c.renderJSONOr(map[string]any{"billing": billing}, func() error { return renderBillingSummary(c.stdout, billing) })
 		}),
 	}
 	cmd.Flags().Int64Var(&opts.CPU, "cpu", 0, "Managed CPU cap in millicores")
@@ -1143,10 +1084,7 @@ func (c *CLI) newAdminBillingTopUpCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"billing": billing}, func() error {
-
-				return renderBillingSummary(c.stdout, billing)
-			})
+			return c.renderJSONOr(map[string]any{"billing": billing}, func() error { return renderBillingSummary(c.stdout, billing) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Note, "note", "", "Audit note for the top-up")
@@ -1174,10 +1112,7 @@ func (c *CLI) newAdminBillingSetBalanceCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"billing": billing}, func() error {
-
-				return renderBillingSummary(c.stdout, billing)
-			})
+			return c.renderJSONOr(map[string]any{"billing": billing}, func() error { return renderBillingSummary(c.stdout, billing) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Note, "note", "", "Audit note for the balance adjustment")
@@ -1189,7 +1124,6 @@ func (c *CLI) newAdminTenantCommand() *cobra.Command {
 		"Manage tenants", nil, c.newAdminTenantListCommand(),
 		c.newAdminTenantCreateCommand(),
 		c.newAdminTenantRemoveCommand())
-
 }
 
 func (c *CLI) newAdminTenantListCommand() *cobra.Command {
@@ -1206,10 +1140,7 @@ func (c *CLI) newAdminTenantCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"tenant": tenant}, func() error {
-
-				return renderTenant(c.stdout, tenant)
-			})
+			return c.renderJSONOr(map[string]any{"tenant": tenant}, func() error { return renderTenant(c.stdout, tenant) })
 		}),
 	}
 }

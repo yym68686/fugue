@@ -3,15 +3,14 @@ package cli
 import (
 	"encoding/hex"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"net/http"
 	"net/url"
 	"os"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 type objectStoreEnvelope struct {

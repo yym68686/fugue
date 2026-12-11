@@ -4,15 +4,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/url"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func consumerRetirementFixture(t *testing.T) (*sql.DB, string, PlatformConsumerRetirementContract) {

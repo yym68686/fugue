@@ -3,14 +3,13 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"path"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"path"
+	"testing"
 )
 
 func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T) {

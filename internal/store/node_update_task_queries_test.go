@@ -2,11 +2,10 @@ package store
 
 import (
 	"encoding/json"
-	"regexp"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"regexp"
+	"testing"
 )
 
 func TestPostgresNodeUpdateTaskSummaryProjectsOutLargeFields(t *testing.T) {

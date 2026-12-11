@@ -2,6 +2,8 @@ package automationshadow
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,9 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestClickHouseOutcomesRequiresCompleteEvidence(t *testing.T) {

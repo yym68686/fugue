@@ -2,12 +2,6 @@ package dnsroutesource_test
 
 import (
 	"encoding/json"
-	"reflect"
-	"slices"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -15,6 +9,11 @@ import (
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestSourcePlansPreserveDNSOwnershipAndFollowAuthorizedReleases(t *testing.T) {

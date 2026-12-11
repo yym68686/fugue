@@ -2,12 +2,11 @@ package artifacttrust
 
 import (
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPreparationSigningPreservesExistingSignatures(t *testing.T) {

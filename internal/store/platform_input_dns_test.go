@@ -4,16 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/store/internal/compilerdnsindex"
-	"fugue/internal/testkit"
 )
 
 func compilerDNSFixture(t testing.TB) (platformconfig.RuntimeSnapshot, string) {

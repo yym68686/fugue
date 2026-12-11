@@ -1,11 +1,10 @@
 package controller
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestStoredManagedAppDesiredInfersEnvironmentOnlyOnlineRollout(t *testing.T) {

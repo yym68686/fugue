@@ -2,12 +2,11 @@ package store
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestTrustedConsumerAuthorityCursorsCannotOverwriteEachOther(t *testing.T) {

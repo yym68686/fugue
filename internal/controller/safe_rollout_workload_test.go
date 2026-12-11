@@ -3,17 +3,15 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
+	appsv1 "k8s.io/api/apps/v1"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-
-	appsv1 "k8s.io/api/apps/v1"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testing.T) {

@@ -2,11 +2,10 @@ package store
 
 import (
 	"context"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func runtimeReadFixture(t *testing.T, postgres bool) (*Store, model.App, model.App) {

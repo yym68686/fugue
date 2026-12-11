@@ -3,10 +3,9 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestPostgresScaleBillingEnforcesLimitsWithoutBlockingRecovery(t *testing.T) {

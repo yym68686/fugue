@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestTrafficFailureReceiptsBoundedPrivateAndIndependent(t *testing.T) {

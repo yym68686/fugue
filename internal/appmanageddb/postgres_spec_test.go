@@ -1,10 +1,9 @@
 package appmanageddb
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestOwnedPostgresSpecSelection(t *testing.T) {

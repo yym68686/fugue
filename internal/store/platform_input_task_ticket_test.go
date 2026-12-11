@@ -4,17 +4,15 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
+	"fugue/internal/bundleauth"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/store/internal/artifacttrust"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/store/internal/artifacttrust"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func taskTicketFixture(t *testing.T) (*Store, *archiveTestObjects, NodeTaskInputPreparationPlan) {

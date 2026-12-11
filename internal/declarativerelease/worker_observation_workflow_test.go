@@ -3,14 +3,13 @@ package declarativerelease
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
+	"gopkg.in/yaml.v3"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"gopkg.in/yaml.v3"
 )
 
 func TestWorkerWaitShellPreservesReceiptAndUnsuccessfulJob(t *testing.T) {

@@ -5,13 +5,12 @@ package nodefile
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
+	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"golang.org/x/sys/unix"
 )
 
 const csiFixtureMetadata = `{"specVolID":"volume","volumeHandle":"fixture/handle","driverName":"volume.example","nodeName":"node","volumeLifecycleMode":"Persistent","attachmentID":"csi-a080aa42c63bb1c8bd5fcef054b905d42bbe169d50df51ceb92f0b2b3f1ca936"}`

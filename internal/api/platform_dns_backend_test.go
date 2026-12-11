@@ -3,21 +3,19 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
+	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-
-	"fugue/internal/testkit"
-	corev1 "k8s.io/api/core/v1"
-	discoveryv1 "k8s.io/api/discovery/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 )
 
 func TestDNSBackendMetadataFailurePreservesExactReadAndRejection(t *testing.T) {

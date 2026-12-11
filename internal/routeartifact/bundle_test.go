@@ -3,15 +3,14 @@ package routeartifact
 import (
 	"context"
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/edgecontrol"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestMaterializedCandidateMatchesRealGroupCompiler(t *testing.T) {

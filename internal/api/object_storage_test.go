@@ -3,18 +3,17 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/httpx"
+	"fugue/internal/model"
+	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/httpx"
-	"fugue/internal/model"
-	"fugue/internal/objectstorage"
-	"fugue/internal/testkit"
 )
 
 func TestObjectStorageBusyIsRetryableWithoutExecutingMutation(t *testing.T) {

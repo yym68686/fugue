@@ -3,11 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"net/http"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -15,6 +10,10 @@ import (
 	"fugue/internal/routeartifact"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.T) {

@@ -3,12 +3,11 @@ package platformconsumer
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestPassiveASNSeparatesAuthorityMetadataFromRequestURL(t *testing.T) {

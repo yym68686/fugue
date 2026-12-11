@@ -1,12 +1,11 @@
 package edgequality
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func selectionFixture(t *testing.T) (Receipt, DNSBinding) {

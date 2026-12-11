@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestConsumerReadsDiscardMixedParentAuthority(t *testing.T) {

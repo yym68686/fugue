@@ -1,9 +1,8 @@
 package cli
 
 import (
-	"net/url"
-
 	"fugue/internal/model"
+	"net/url"
 )
 
 type appDatabaseImportResponse struct {

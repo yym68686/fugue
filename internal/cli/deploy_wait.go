@@ -30,7 +30,6 @@ func (t *deployWaitTransientErrorTracker) shouldRetry(c *CLI, err error) (bool, 
 	if !isTransientDeployWaitError(err) {
 		return false, err
 	}
-
 	now := time.Now()
 	if t.firstSeenAt.IsZero() {
 		t.firstSeenAt = now

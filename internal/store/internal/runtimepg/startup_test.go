@@ -2,11 +2,10 @@ package runtimepg
 
 import (
 	"database/sql"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
 )
 
 func TestRuntimeStartupSeedsAndBackfillsInOneTransaction(t *testing.T) {

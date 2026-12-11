@@ -2,15 +2,14 @@ package api
 
 import (
 	"database/sql"
-	"net/http"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"net/http"
+	"testing"
 )
 
 func TestQueryAppDatabaseUsesRestoredStableEndpoint(t *testing.T) {

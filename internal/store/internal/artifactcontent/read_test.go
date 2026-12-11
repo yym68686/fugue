@@ -2,14 +2,12 @@ package artifactcontent
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPlatformArtifactScanDoesNotCacheAuthorityOrClaimedHash(t *testing.T) {

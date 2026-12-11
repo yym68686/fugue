@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/sshidentity"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,9 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/sshidentity"
 )
 
 func TestSSHIdentityCLISeparatesPrepareFromShow(test *testing.T) {

@@ -2,11 +2,10 @@ package viewmodel
 
 import (
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestViewModelsNormalStateAndFieldMapping(t *testing.T) {

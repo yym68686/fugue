@@ -1,12 +1,11 @@
 package trafficepoch
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestCompileRouteBindingCanonicalMaterial(t *testing.T) {

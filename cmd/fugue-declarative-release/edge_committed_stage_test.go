@@ -1,11 +1,10 @@
 package main
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestCommittedConfigurationRefreshMustBindSameImmutableCodeRelease(t *testing.T) {

@@ -1,10 +1,9 @@
 package cli
 
 import (
-	"net/url"
-
 	backupusagecontract "fugue/internal/backupusage/contract"
 	"fugue/internal/model"
+	"net/url"
 )
 
 type backupBackendTestResponse struct {

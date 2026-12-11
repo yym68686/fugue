@@ -3,11 +3,10 @@ package diagnosticprobe
 import (
 	"context"
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/livediagnostics"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestMemoryCollectorBudgetAllowsCaptureAndAnalysis(t *testing.T) {

@@ -2,14 +2,13 @@ package api
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"math/rand"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestImageCandidateCompactionPreservesInterleavedHistory(t *testing.T) {

@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -12,11 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestRecordImportedDistributedImageStrictVerifiesExactDestinationCacheGraph(t *testing.T) {

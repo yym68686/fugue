@@ -1,13 +1,12 @@
 package dnsserver
 
 import (
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 func TestLivenessPreservesAnEnrolledExecutorAwaitingRecovery(t *testing.T) {

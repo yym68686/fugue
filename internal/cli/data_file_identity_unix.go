@@ -15,8 +15,5 @@ func dataFileIdentity(info os.FileInfo) dataLocalFileIdentity {
 	if !ok || stat == nil {
 		return dataLocalFileIdentity{}
 	}
-	return dataLocalFileIdentity{
-		Device: uint64(stat.Dev),
-		Inode:  uint64(stat.Ino),
-	}
+	return dataLocalFileIdentity{Device: uint64(stat.Dev), Inode: uint64(stat.Ino)}
 }

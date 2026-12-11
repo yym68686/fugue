@@ -1,11 +1,10 @@
 package cli
 
 import (
+	"fugue/internal/model"
 	"net/url"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type appReleaseCreateCLIRequest struct {

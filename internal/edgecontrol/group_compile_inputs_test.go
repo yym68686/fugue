@@ -6,14 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func compileInputFixture(t *testing.T, retain bool) (*PersistentGroupStore, string, time.Time, model.EdgeRouteIntentSnapshot) {

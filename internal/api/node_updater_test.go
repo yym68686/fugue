@@ -5,6 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/api/internal/edgeidentity"
+	"fugue/internal/api/internal/nodeinstaller"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,14 +21,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/api/internal/edgeidentity"
-	"fugue/internal/api/internal/nodeinstaller"
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestNodeUpdaterAPILifecycle(t *testing.T) {

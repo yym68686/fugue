@@ -3,16 +3,15 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/dnsserver"
+	"fugue/internal/edgequality"
+	"fugue/internal/model"
 	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
 	"sort"
 	"time"
-
-	"fugue/internal/dnsserver"
-	"fugue/internal/edgequality"
-	"fugue/internal/model"
 )
 
 func (c *CLI) captureUnifiedBusiness(policy model.BusinessEdgeExplorationPolicy, hostname, trafficClass, pathPrefix, selectedNode string) error {

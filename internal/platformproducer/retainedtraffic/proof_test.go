@@ -3,13 +3,12 @@ package retainedtraffic
 import (
 	"context"
 	"errors"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestReadBoundRechecksPredecessorAfterCompleteProof(t *testing.T) {

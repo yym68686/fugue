@@ -4,13 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
 	"fugue/internal/testkit"
 	"slices"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store/internal/edgeactivation"
 )
 
 func mutatePostgresResizeService(t *testing.T, f managedPostgresResizeFixture, change func(*model.BackingService)) {

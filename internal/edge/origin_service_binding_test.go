@@ -4,6 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/originbinding"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -16,13 +22,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/originbinding"
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func vipTestRoute(ip string, port int, now time.Time) model.EdgeRouteBinding {

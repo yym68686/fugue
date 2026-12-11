@@ -5,16 +5,14 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/moby/patternmatcher"
+	"github.com/moby/patternmatcher/ignorefile"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/moby/patternmatcher"
-	"github.com/moby/patternmatcher/ignorefile"
 )
 
 type projectSelection struct {
@@ -30,7 +28,6 @@ func resolveTenantSelection(client *Client, tenantID, tenantName string) (string
 	if tenantID != "" {
 		return tenantID, nil
 	}
-
 	tenants, err := client.ListTenants()
 	if err != nil {
 		return "", err
@@ -178,12 +175,7 @@ func resolveAppReference(client *Client, appRef, projectID, tenantID string) (mo
 	case 0:
 		projectLookupID, projectErr := resolveProjectReference(client, tenantID, "", appRef)
 		if projectErr == nil && strings.TrimSpace(projectLookupID) != "" {
-			apps, err = client.ListAppsWithOptions(listAppsOptions{
-				IncludeLiveStatus:    false,
-				IncludeResourceUsage: false,
-				TenantID:             tenantID,
-				ProjectID:            projectLookupID,
-			})
+			apps, err = client.ListAppsWithOptions(listAppsOptions{IncludeLiveStatus: false, IncludeResourceUsage: false, TenantID: tenantID, ProjectID: projectLookupID})
 			if err != nil {
 				return model.App{}, err
 			}
@@ -217,13 +209,7 @@ func listAppsForReference(client *Client, ref, projectID, tenantID string) ([]mo
 	out := make([]model.App, 0, 4)
 	seen := map[string]struct{}{}
 	for _, query := range queries {
-		apps, err := client.ListAppsWithOptions(listAppsOptions{
-			IncludeLiveStatus:    false,
-			IncludeResourceUsage: false,
-			TenantID:             tenantID,
-			ProjectID:            projectID,
-			Query:                query,
-		})
+		apps, err := client.ListAppsWithOptions(listAppsOptions{IncludeLiveStatus: false, IncludeResourceUsage: false, TenantID: tenantID, ProjectID: projectID, Query: query})
 		if err != nil {
 			return nil, err
 		}
@@ -289,11 +275,9 @@ func createSourceArchive(rootDir, appName string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-
 	buffer := bytes.NewBuffer(nil)
 	gzipWriter := gzip.NewWriter(buffer)
 	tarWriter := tar.NewWriter(gzipWriter)
-
 	err = filepath.WalkDir(rootDir, func(fullPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -316,7 +300,6 @@ func createSourceArchive(rootDir, appName string) ([]byte, string, error) {
 			}
 			return nil
 		}
-
 		info, err := entry.Info()
 		if err != nil {
 			return err
@@ -328,7 +311,6 @@ func createSourceArchive(rootDir, appName string) ([]byte, string, error) {
 				return err
 			}
 		}
-
 		header, err := tar.FileInfoHeader(info, linkTarget)
 		if err != nil {
 			return err
@@ -343,7 +325,6 @@ func createSourceArchive(rootDir, appName string) ([]byte, string, error) {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-
 		file, err := os.Open(fullPath)
 		if err != nil {
 			return err
@@ -391,7 +372,6 @@ func loadSourceArchiveIgnore(rootDir string) (sourceArchiveIgnore, error) {
 	defer func() {
 		_ = file.Close()
 	}()
-
 	patterns, err := ignorefile.ReadAll(file)
 	if err != nil {
 		return sourceArchiveIgnore{}, fmt.Errorf("read .dockerignore: %w", err)
@@ -400,11 +380,7 @@ func loadSourceArchiveIgnore(rootDir string) (sourceArchiveIgnore, error) {
 	if err != nil {
 		return sourceArchiveIgnore{}, fmt.Errorf("parse .dockerignore: %w", err)
 	}
-	return sourceArchiveIgnore{
-		matcher:      matcher,
-		hasExcludes:  len(patterns) > 0,
-		hasInclusion: matcher.Exclusions(),
-	}, nil
+	return sourceArchiveIgnore{matcher: matcher, hasExcludes: len(patterns) > 0, hasInclusion: matcher.Exclusions()}, nil
 }
 
 func shouldSkipArchivePath(relPath string, entry fs.DirEntry, archiveIgnore sourceArchiveIgnore) (bool, bool, error) {
@@ -577,13 +553,7 @@ func matchProjectsFuzzy(projects []model.Project, ref string) []model.Project {
 }
 
 func appMatchesReference(app model.App, ref, slug string) bool {
-	fields := []string{
-		app.ID,
-		app.Name,
-		app.Description,
-		app.ProjectID,
-		app.TenantID,
-	}
+	fields := []string{app.ID, app.Name, app.Description, app.ProjectID, app.TenantID}
 	if app.Route != nil {
 		fields = append(fields, app.Route.Hostname, app.Route.PublicURL, app.Route.BaseDomain, app.Route.DomainName, app.Route.EntrypointName)
 	}

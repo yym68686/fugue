@@ -3,10 +3,9 @@ package platformconfig
 import (
 	"encoding/json"
 	"fmt"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 // Prior validation order is a compatibility oracle for synthetic malformed inputs.

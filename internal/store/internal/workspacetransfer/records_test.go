@@ -2,14 +2,12 @@ package workspacetransfer
 
 import (
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
+	"time"
 )
 
 func TestCompleteRejectsStaleTransferBeforeChangingWorkspace(t *testing.T) {

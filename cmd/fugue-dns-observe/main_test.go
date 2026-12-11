@@ -2,12 +2,11 @@ package main
 
 import (
 	"context"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"net"
 	"sync"
 	"testing"
-
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func TestDNSObservationProbesBothTransportsOnDeclaredDiagnosticSocket(t *testing.T) {

@@ -4,18 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/platformconsumer"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/platformconsumer"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestDNSLongObservationRenewsIdentityWithoutAcknowledgingFailedSuccessor(t *testing.T) {

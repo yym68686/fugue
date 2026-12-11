@@ -1,18 +1,17 @@
 package api
 
 import (
+	"fugue/internal/auth"
+	"fugue/internal/localpvsafety"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/localpvsafety"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {

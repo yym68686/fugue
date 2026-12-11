@@ -3,6 +3,10 @@ package edge
 import (
 	"context"
 	"errors"
+	"fugue/internal/api/httpserver"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -13,11 +17,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/api/httpserver"
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 // An unused speculative dial can sit in the transport's idle pool even though

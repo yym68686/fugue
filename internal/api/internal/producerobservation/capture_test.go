@@ -3,14 +3,13 @@ package producerobservation
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"slices"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformproducer"
-	"fugue/internal/testkit"
 )
 
 // The fake models durable occupancy and disconnected clients, not the SQL CAS.

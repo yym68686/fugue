@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"errors"
-	"testing"
-
 	"fugue/internal/appdbimport"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestPostgresAppDatabaseImportHandoffRecoversWithoutReplayingSQL(t *testing.T) {

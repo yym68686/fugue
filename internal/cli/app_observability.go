@@ -3,12 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
-
 	"time"
-
-	"github.com/spf13/cobra"
 )
 
 const defaultAppObservabilityLimit = 200
@@ -39,12 +37,9 @@ type appObservabilityExportBundle struct {
 
 func (c *CLI) newAppObservabilityCommand() *cobra.Command {
 	return newGroupCmd("observability",
-
 		"Inspect and export app observability data", []string{"observe"},
-
 		c.newAppObservabilityExportCommand(),
 		c.newAppEdgeRouteDecisionsCommand())
-
 }
 
 func (c *CLI) newAppEdgeRouteDecisionsCommand() *cobra.Command {
@@ -89,13 +84,7 @@ func (c *CLI) newAppEdgeRouteDecisionsCommand() *cobra.Command {
 }
 
 func (c *CLI) newAppObservabilityExportCommand() *cobra.Command {
-	opts := appObservabilityExportOptions{
-		Limit:            defaultAppObservabilityLimit,
-		IncludeMetrics:   true,
-		IncludeLogs:      true,
-		IncludeRequests:  true,
-		IncludeDiagnosis: true,
-	}
+	opts := appObservabilityExportOptions{Limit: defaultAppObservabilityLimit, IncludeMetrics: true, IncludeLogs: true, IncludeRequests: true, IncludeDiagnosis: true}
 	cmd := &cobra.Command{
 		Use:   "export <app>",
 		Short: "Export one app observability bundle as JSON",
@@ -123,10 +112,7 @@ func (c *CLI) newAppObservabilityExportCommand() *cobra.Command {
 				}
 			}
 			if opts.IncludeLogs {
-				response, err := client.QueryAppObservabilityLogs(app.ID, appObservabilityLogsOptions{
-					appObservabilityWindowOptions: opts.appObservabilityWindowOptions,
-					Limit:                         opts.Limit,
-				})
+				response, err := client.QueryAppObservabilityLogs(app.ID, appObservabilityLogsOptions{appObservabilityWindowOptions: opts.appObservabilityWindowOptions, Limit: opts.Limit})
 				if err != nil {
 					bundle.Warnings = append(bundle.Warnings, "logs: "+err.Error())
 				} else {
@@ -134,10 +120,7 @@ func (c *CLI) newAppObservabilityExportCommand() *cobra.Command {
 				}
 			}
 			if opts.IncludeRequests {
-				response, err := client.ListAppObservabilityRequests(app.ID, appObservabilityRequestsOptions{
-					appObservabilityWindowOptions: opts.appObservabilityWindowOptions,
-					Limit:                         opts.Limit,
-				})
+				response, err := client.ListAppObservabilityRequests(app.ID, appObservabilityRequestsOptions{appObservabilityWindowOptions: opts.appObservabilityWindowOptions, Limit: opts.Limit})
 				if err != nil {
 					bundle.Warnings = append(bundle.Warnings, "requests: "+err.Error())
 				} else {
@@ -191,19 +174,13 @@ func (c *CLI) newAppMetricsCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return c.renderJSONOr(response, func() error {
-
-					return renderAppObservabilityMetricsQuery(c.stdout, response)
-				})
+				return c.renderJSONOr(response, func() error { return renderAppObservabilityMetricsQuery(c.stdout, response) })
 			}
 			response, err := client.GetAppObservabilityMetricsSummary(app.ID, opts)
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderAppObservabilityMetricsSummary(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return renderAppObservabilityMetricsSummary(c.stdout, response) })
 		}),
 	}
 	addAppObservabilityWindowFlags(cmd, &opts.appObservabilityWindowOptions)
@@ -230,7 +207,6 @@ func (c *CLI) newAppRequestsCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-
 				return renderAppObservabilityRequests(c.stdout, response, appObservabilityRequestFields(opts.Fields))
 			})
 		}),
@@ -261,10 +237,7 @@ func (c *CLI) newAppTracesCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderAppObservabilityTrace(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return renderAppObservabilityTrace(c.stdout, response) })
 		}),
 	}
 }
@@ -410,13 +383,10 @@ func renderAppObservabilityHeader(w io.Writer, source appObservabilitySourceStat
 func writeGenericMapTable(w io.Writer, rows []map[string]any) error {
 	return writeTabTable(w,
 		"ROW\tDATA", func(tw *errWriter) {
-
 			for index, row := range rows {
 				tw.Printf("%d\t%v\n", index+1, row)
-
 			}
 		})
-
 }
 
 type appObservabilityRequestStreamReadyEvent struct {
@@ -530,13 +500,10 @@ func normalizeAppObservabilityRequestField(raw string) string {
 func writeAppObservabilityRequestFieldTable(w io.Writer, rows []map[string]any, fields []string) error {
 	return writeTabTable(w, "", func(tw *errWriter) {
 		tw.Println(strings.Join(appObservabilityRequestFieldHeaders(fields), "\t"))
-
 		for _, row := range rows {
 			tw.Println(appObservabilityRequestFieldLine(row, fields))
-
 		}
 	})
-
 }
 
 func appObservabilityRequestFieldHeaders(fields []string) []string {

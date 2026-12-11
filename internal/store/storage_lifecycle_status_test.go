@@ -3,13 +3,12 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"regexp"
-	"testing"
-	"time"
-
 	"fugue/internal/storageaudit"
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"regexp"
+	"testing"
+	"time"
 )
 
 func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {

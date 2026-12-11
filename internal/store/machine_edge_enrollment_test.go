@@ -1,12 +1,11 @@
 package store
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestMachineEdgeEnrollmentPreservesTenantAccessAndRejectsAuthorityMigration(t *testing.T) {

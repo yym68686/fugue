@@ -3,12 +3,11 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"sort"
 	"strings"
-
-	"github.com/spf13/cobra"
 )
 
 type adminUsersPageSnapshot struct {
@@ -93,7 +92,6 @@ func (c *CLI) newAdminUsersCommand() *cobra.Command {
 		c.newAdminUsersResolveCommand(),
 		c.newAdminUsersEnrichCommand(),
 		c.newAdminUsersUsageCommand())
-
 }
 
 func (c *CLI) newAdminUsersListCommand() *cobra.Command {
@@ -113,10 +111,7 @@ func (c *CLI) newAdminUsersListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(snapshot, func() error {
-
-				return renderAdminUsersSnapshot(c.stdout, snapshot)
-			})
+			return c.renderJSONOr(snapshot, func() error { return renderAdminUsersSnapshot(c.stdout, snapshot) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value")
@@ -144,12 +139,7 @@ func (c *CLI) newAdminUsersShowCommand() *cobra.Command {
 			if !ok {
 				return fmt.Errorf("admin user %q not found", args[0])
 			}
-			return c.renderJSONOr(map[string]any{
-				"enrichmentState": snapshot.EnrichmentState,
-				"errors":          snapshot.Errors,
-				"user":            user,
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"enrichmentState": snapshot.EnrichmentState, "errors": snapshot.Errors, "user": user}, func() error {
 				return renderAdminUser(c.stdout, snapshot.Errors, user)
 			})
 		},
@@ -174,10 +164,7 @@ func (c *CLI) newAdminUsersEnrichCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(snapshot, func() error {
-
-				return renderAdminUsersSnapshot(c.stdout, snapshot)
-			})
+			return c.renderJSONOr(snapshot, func() error { return renderAdminUsersSnapshot(c.stdout, snapshot) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value")
@@ -205,12 +192,7 @@ func (c *CLI) newAdminUsersResolveCommand() *cobra.Command {
 			if !ok {
 				return fmt.Errorf("admin user %q not found", args[0])
 			}
-			return c.renderJSONOr(map[string]any{
-				"enrichmentState": snapshot.EnrichmentState,
-				"errors":          snapshot.Errors,
-				"user":            user,
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"enrichmentState": snapshot.EnrichmentState, "errors": snapshot.Errors, "user": user}, func() error {
 				return renderAdminUserResolve(c.stdout, snapshot.Errors, user)
 			})
 		},
@@ -235,10 +217,7 @@ func (c *CLI) newAdminUsersUsageCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(snapshot, func() error {
-
-				return renderAdminUsersUsageSnapshot(c.stdout, snapshot)
-			})
+			return c.renderJSONOr(snapshot, func() error { return renderAdminUsersUsageSnapshot(c.stdout, snapshot) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value")
@@ -355,7 +334,6 @@ func renderAdminUserResolve(w io.Writer, errors []string, user adminUserView) er
 func renderAdminUsersUsageSnapshot(w io.Writer, snapshot adminUsersUsageSnapshot) error {
 	return writeTabTable(w,
 		"EMAIL\tSERVICES\tCPU\tMEMORY\tIMAGE\tDISK", func(tw *errWriter) {
-
 			entries := append([]adminUserUsageSnapshotEntry(nil), snapshot.Users...)
 			sort.Slice(entries, func(i, j int) bool {
 				return strings.Compare(strings.ToLower(entries[i].Email), strings.ToLower(entries[j].Email)) < 0
@@ -368,10 +346,8 @@ func renderAdminUsersUsageSnapshot(w io.Writer, snapshot adminUsersUsageSnapshot
 					entry.Usage.MemoryLabel,
 					entry.Usage.ImageLabel,
 					entry.Usage.DiskLabel)
-
 			}
 		})
-
 }
 
 func writeAdminUsersTable(w io.Writer, users []adminUserView) error {
@@ -381,7 +357,6 @@ func writeAdminUsersTable(w io.Writer, users []adminUserView) error {
 	})
 	return writeTabTable(w,
 		"EMAIL\tNAME\tSTATUS\tADMIN\tVERIFIED\tPROVIDER\tSERVICES\tLAST LOGIN", func(tw *errWriter) {
-
 			for _, user := range sorted {
 				tw.Printf("%s\t%s\t%s\t%t\t%t\t%s\t%d\t%s\n",
 					user.Email,
@@ -392,10 +367,8 @@ func writeAdminUsersTable(w io.Writer, users []adminUserView) error {
 					user.Provider,
 					user.ServiceCount,
 					firstNonEmpty(user.LastLoginLabel, user.LastLoginExact))
-
 			}
 		})
-
 }
 
 func summarizeAdminUserUsage(usage adminUserUsageView) string {
@@ -403,13 +376,7 @@ func summarizeAdminUserUsage(usage adminUserUsageView) string {
 		return "loading"
 	}
 	parts := []string{}
-	for _, value := range []string{
-		firstNonEmpty(usage.ServiceCountLabel, fmt.Sprintf("%d services", usage.ServiceCount)),
-		usage.CPULabel,
-		usage.MemoryLabel,
-		usage.ImageLabel,
-		usage.DiskLabel,
-	} {
+	for _, value := range []string{firstNonEmpty(usage.ServiceCountLabel, fmt.Sprintf("%d services", usage.ServiceCount)), usage.CPULabel, usage.MemoryLabel, usage.ImageLabel, usage.DiskLabel} {
 		value = strings.TrimSpace(value)
 		if value != "" {
 			parts = append(parts, value)

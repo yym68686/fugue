@@ -3,14 +3,13 @@ package diagnosticprobe
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestAuditAggregationKeepsCallerTimingAndCacheOptionsWithoutPayloads(t *testing.T) {

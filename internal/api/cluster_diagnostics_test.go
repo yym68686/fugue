@@ -3,6 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/api/internal/appproxy"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -10,12 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/api/internal/appproxy"
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing.T) {

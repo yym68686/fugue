@@ -1,10 +1,9 @@
 package backupusage
 
 import (
+	"fugue/internal/model"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestFromModelPreservesBillingLedgerWithoutInventingPhysicalTotals(t *testing.T) {

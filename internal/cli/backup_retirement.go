@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"net/http"
 	"net/url"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newRecoveredBackupRetirementCommand() *cobra.Command {

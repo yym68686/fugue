@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"testing"
 )
 
 func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testing.T) {

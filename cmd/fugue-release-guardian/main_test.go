@@ -1,9 +1,6 @@
 package main
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
@@ -11,6 +8,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"testing"
+	"time"
 )
 
 func TestParseTargetsIsDataDrivenAndGroupScoped(t *testing.T) {

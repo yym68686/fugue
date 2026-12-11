@@ -3,16 +3,15 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresPlacementRequestUsesRuntimeTarget(t *testing.T) {

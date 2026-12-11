@@ -3,10 +3,9 @@ package backupcredential
 import (
 	"bytes"
 	"encoding/base64"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestCredentialEnvelopeIsBoundToStorageIdentity(t *testing.T) {

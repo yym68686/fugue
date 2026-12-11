@@ -6,16 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/edgecontrol"
 	"fugue/internal/releaseguardian"
@@ -26,6 +16,15 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stest "k8s.io/client-go/testing"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestEdgeWorkloadRefusesDurableFrontRepairFence(t *testing.T) {

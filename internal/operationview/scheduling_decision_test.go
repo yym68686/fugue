@@ -1,12 +1,11 @@
 package operationview
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func schedulingFixtureDecision() model.SchedulingDecision {

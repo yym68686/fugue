@@ -1,11 +1,10 @@
 package store
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestImageAppSetSQLRetainsTenantPredicate(t *testing.T) {

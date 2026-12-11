@@ -2,13 +2,12 @@ package platformcontrol
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestPlatformComponentIdentitySupportsSigningKeyRotation(t *testing.T) {

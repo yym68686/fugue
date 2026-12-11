@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPreparedWorkerPublicationRequiresAppliedNonCandidate(t *testing.T) {

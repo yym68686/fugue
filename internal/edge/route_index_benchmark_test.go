@@ -2,13 +2,12 @@ package edge
 
 import (
 	"fmt"
-	"io"
-	"log"
-	"testing"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"testing"
 )
 
 func TestRouteIndexPublishesRouteAndAttestationTogether(t *testing.T) {

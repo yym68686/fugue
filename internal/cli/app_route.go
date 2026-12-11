@@ -2,9 +2,8 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 func (c *CLI) newAppRouteShowCommand() *cobra.Command {
@@ -67,11 +66,7 @@ func (c *CLI) newAppRouteCheckCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{
-				"app_id":       app.ID,
-				"availability": availability,
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"app_id": app.ID, "availability": availability}, func() error {
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: app.ID},
 					kvPair{Key: "input", Value: availability.Input},
@@ -110,12 +105,7 @@ func (c *CLI) newAppRouteSetCommand() *cobra.Command {
 				return err
 			}
 			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"app_id":          app.ID,
-					"app":             response.App,
-					"availability":    response.Availability,
-					"already_current": response.AlreadyCurrent,
-				})
+				return c.writeJSON(map[string]any{"app_id": app.ID, "app": response.App, "availability": response.Availability, "already_current": response.AlreadyCurrent})
 			}
 			pairs := []kvPair{
 				{Key: "app_id", Value: response.App.ID},

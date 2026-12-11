@@ -2,12 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"io"
 	"strconv"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func renderPullPreflight(w io.Writer, workspace model.DataWorkspace, snapshot model.DataSnapshot, plan pullPlan) {

@@ -4,18 +4,17 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"fugue/internal/automationshadow"
+	"fugue/internal/model"
+	"fugue/internal/observability"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/automationshadow"
-	"fugue/internal/model"
-	"fugue/internal/observability"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestAutomationShadowLoopCatchesUpPastExpiredWindows(t *testing.T) {

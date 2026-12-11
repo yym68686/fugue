@@ -2,13 +2,12 @@ package platformproducer
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestCellProducerPolicyCannotCrossAuthorityOrUseImplicitInputs(t *testing.T) {

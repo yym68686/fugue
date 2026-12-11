@@ -1,6 +1,12 @@
 package dnsserver
 
 import (
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
+	dns "github.com/miekg/dns"
 	"io"
 	"log"
 	"net"
@@ -8,13 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
-	dns "github.com/miekg/dns"
 )
 
 // Exercise the public query dispatcher after signed LKG reload, not just the

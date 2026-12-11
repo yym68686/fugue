@@ -1,11 +1,10 @@
 package failover
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestAssessAppBlockedByManagedState(t *testing.T) {

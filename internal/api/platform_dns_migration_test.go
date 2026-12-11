@@ -2,12 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"slices"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDNSMigrationComparisonPreservesSelectionSemantics(t *testing.T) {

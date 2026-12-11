@@ -2,15 +2,14 @@ package api
 
 import (
 	"encoding/json"
-	"io"
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 	"fugue/internal/testkit"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 type b2APITestTransport func(*http.Request) (*http.Response, error)

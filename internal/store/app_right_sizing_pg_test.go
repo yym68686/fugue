@@ -1,14 +1,12 @@
 package store
 
 import (
+	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPGUpdateAppRightSizingPersistsControlPlanePolicyWithoutOperation(t *testing.T) {

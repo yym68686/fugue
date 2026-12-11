@@ -2,14 +2,13 @@ package api
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/qualityrollup"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/qualityrollup"
 )
 
 const edgeDNSQualityRankingVersion = "edge-quality-scoped-v1"

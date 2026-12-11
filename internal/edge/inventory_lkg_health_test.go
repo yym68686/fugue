@@ -1,12 +1,11 @@
 package edge
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestInventoryPreservesVerifiedServingLKGAfterCandidateRejection(t *testing.T) {

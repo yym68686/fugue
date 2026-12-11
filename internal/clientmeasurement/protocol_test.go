@@ -2,13 +2,12 @@ package clientmeasurement
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func reportFixture(t *testing.T) (model.EdgeClientProbeReport, bundleauth.Keyring) {

@@ -1,11 +1,10 @@
 package platformproducer
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestDNSBootstrapOnlyDelta(t *testing.T) {

@@ -3,14 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fugue/internal/api/httpserver"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
 	"testing"
 	"time"
-
-	"fugue/internal/api/httpserver"
-	"fugue/internal/testkit"
 )
 
 func TestServeUntilShutdownCompletesDrainsActiveRequest(t *testing.T) {

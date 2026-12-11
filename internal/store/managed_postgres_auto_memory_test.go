@@ -3,15 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func autoMemoryBackoffFixture() (time.Time, []model.Operation, []string, map[string]ManagedPostgresAutoMemoryBackoff) {

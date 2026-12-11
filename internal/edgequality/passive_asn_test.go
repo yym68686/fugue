@@ -2,15 +2,14 @@ package edgequality
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func passiveASNFixture() ([]model.EdgeNetworkSample, map[string]PassiveEdgeIdentity, time.Time) {

@@ -4,10 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strconv"
-	"testing"
-	"time"
-
 	"fugue/internal/managedssh"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,6 +12,9 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/client-go/util/exec"
+	"strconv"
+	"testing"
+	"time"
 )
 
 func verifyCandidateNetworkIsolation(test *testing.T, ctx context.Context, configuration *rest.Config, client kubernetes.Interface, slot managedssh.ServingSlot, untrustedNamespace string) {

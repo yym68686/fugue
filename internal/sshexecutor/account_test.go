@@ -3,15 +3,14 @@ package sshexecutor
 import (
 	"bytes"
 	"context"
+	"fugue/internal/managedssh"
+	"fugue/internal/testkit"
 	"io"
 	"os"
 	"os/user"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
-	"fugue/internal/testkit"
 )
 
 func TestAccountLoginShellUsesBoundAccountNotInheritedEnvironment(test *testing.T) {

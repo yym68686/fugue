@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	climonitor "fugue/internal/cli/monitor"
 	"fugue/internal/model"
+	"strings"
 )
 
 func (c *CLI) waitForImportBundle(client *Client, bundle importBundle) (importBundle, *appOverviewDiagnosis, error) {
@@ -24,13 +23,11 @@ func (c *CLI) waitForImportBundle(client *Client, bundle importBundle) (importBu
 		}
 		return bundle, diagnosis, nil
 	}
-
 	filters := deployBundleStatusFilters(bundle)
 	lastStatus := make(map[string]string, len(tracked))
 	var lastSnapshotHash [32]byte
 	haveSnapshot := false
 	transientErrors := deployWaitTransientErrorTracker{}
-
 	for {
 		currentOps := make([]model.Operation, 0, len(order))
 		pending := 0
@@ -58,7 +55,6 @@ func (c *CLI) waitForImportBundle(client *Client, bundle importBundle) (importBu
 			c.rememberDeployOperation(current)
 			c.progressBuildAttempts(client, current)
 			currentOps = append(currentOps, current)
-
 			status := strings.TrimSpace(current.Status)
 			if status != lastStatus[id] {
 				if len(order) == 1 {
@@ -68,24 +64,18 @@ func (c *CLI) waitForImportBundle(client *Client, bundle importBundle) (importBu
 				}
 				lastStatus[id] = status
 			}
-
 			if strings.EqualFold(strings.TrimSpace(current.Type), model.OperationTypeImport) &&
 				strings.EqualFold(status, model.OperationStatusCompleted) {
 				if linkedID := explicitQueuedDeployOperationID(current); linkedID != "" {
 					if _, exists := tracked[linkedID]; !exists {
 						pending++ // the newly linked deployment has not been observed yet
 						order = append(order, linkedID)
-						tracked[linkedID] = model.Operation{
-							ID:    linkedID,
-							AppID: firstNonEmptyTrimmed(strings.TrimSpace(current.AppID), strings.TrimSpace(base.AppID)),
-							Type:  model.OperationTypeDeploy,
-						}
+						tracked[linkedID] = model.Operation{ID: linkedID, AppID: firstNonEmptyTrimmed(strings.TrimSpace(current.AppID), strings.TrimSpace(base.AppID)), Type: model.OperationTypeDeploy}
 					}
 				} else {
 					return bundle, nil, fmt.Errorf("build completed without a verifiable deployment link")
 				}
 			}
-
 			switch status {
 			case model.OperationStatusCompleted:
 			case model.OperationStatusFailed, "canceled", "cancelled", "superseded":
@@ -98,7 +88,6 @@ func (c *CLI) waitForImportBundle(client *Client, bundle importBundle) (importBu
 			sleepDeployWaitPoll()
 			continue
 		}
-
 		currentApps, err := fetchFinalApps(client, bundle.Apps, currentOps)
 		if err != nil {
 			retry, retryErr := transientErrors.shouldRetry(c, err)
@@ -114,7 +103,6 @@ func (c *CLI) waitForImportBundle(client *Client, bundle importBundle) (importBu
 		if err := c.renderDeployProgressSnapshot(client, currentApps, currentOps, filters, &lastSnapshotHash, &haveSnapshot); err != nil {
 			return bundle, nil, err
 		}
-
 		if pending == 0 {
 			for i := range currentApps {
 				if err := c.waitForPublicApp(client, &currentApps[i]); err != nil {
@@ -139,7 +127,6 @@ func (c *CLI) waitForImportBundle(client *Client, bundle importBundle) (importBu
 			}
 			return bundle, diagnosis, nil
 		}
-
 		sleepDeployWaitPoll()
 	}
 }

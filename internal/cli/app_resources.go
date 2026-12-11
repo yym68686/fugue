@@ -2,12 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type appResourcesOptions struct {
@@ -38,7 +36,6 @@ func (c *CLI) newAppResourcesCommand() *cobra.Command {
 		c.newAppResourcesRecommendCommand(),
 		c.newAppResourcesApplyCommand(),
 		c.newAppResourcesAutoCommand())
-
 }
 
 func (c *CLI) newAppResourcesShowCommand() *cobra.Command {
@@ -175,10 +172,7 @@ func (c *CLI) newAppResourcesRecommendCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeResourceRecommendationTable(c.stdout, response.Recommendation)
-			})
+			return c.renderJSONOr(response, func() error { return writeResourceRecommendationTable(c.stdout, response.Recommendation) })
 		}),
 	}
 	bindAppResourcesWindowFlags(cmd, &opts)
@@ -208,10 +202,7 @@ func (c *CLI) newAppResourcesApplyCommand() *cobra.Command {
 				response.Operation = finalOperation
 			}
 			if c.wantsJSON() {
-				payload := map[string]any{
-					"recommendation":  response.Recommendation,
-					"already_current": response.AlreadyCurrent,
-				}
+				payload := map[string]any{"recommendation": response.Recommendation, "already_current": response.AlreadyCurrent}
 				if response.Operation != nil {
 					payload["operation"] = redactOperationForOutput(*response.Operation)
 				}
@@ -266,11 +257,7 @@ func appResourceApplyDatabaseNextSteps(
 			continue
 		}
 		target := *recommendation.Recommended
-		pending = append(pending, appResourceApplyPendingDatabase{
-			ServiceID:   strings.TrimSpace(recommendation.TargetID),
-			ServiceName: strings.TrimSpace(recommendation.TargetName),
-			Recommended: target,
-		})
+		pending = append(pending, appResourceApplyPendingDatabase{ServiceID: strings.TrimSpace(recommendation.TargetID), ServiceName: strings.TrimSpace(recommendation.TargetName), Recommended: target})
 	}
 	if len(pending) == 0 || strings.TrimSpace(appID) == "" {
 		return nil
@@ -299,11 +286,7 @@ func (c *CLI) newAppResourcesAutoCommand() *cobra.Command {
 			if mode == "" {
 				return fmt.Errorf("mode must be disabled, recommend, or auto")
 			}
-			response, err := client.PatchAppRightSizing(app.ID, &model.AppRightSizingSpec{
-				Mode:        mode,
-				WindowHours: opts.WindowHours,
-				MinSamples:  opts.MinSamples,
-			})
+			response, err := client.PatchAppRightSizing(app.ID, &model.AppRightSizingSpec{Mode: mode, WindowHours: opts.WindowHours, MinSamples: opts.MinSamples})
 			if err != nil {
 				return err
 			}
@@ -361,7 +344,6 @@ func writeResourceRecommendationTable(w io.Writer, recommendation model.AppRight
 	rows = append(rows, recommendation.BackingServices...)
 	return writeTabTable(w,
 		"TARGET\tCLASS\tSAMPLES\tCURRENT\tREQUEST TARGET\tCAPACITY\tREADY\tREASON", func(tw *errWriter) {
-
 			for _, row := range rows {
 				target := strings.TrimSpace(row.TargetName)
 				if target == "" {
@@ -379,10 +361,8 @@ func writeResourceRecommendationTable(w io.Writer, recommendation model.AppRight
 					formatCapacitySpec(row.Recommended),
 					row.Ready,
 					row.Reason)
-
 			}
 		})
-
 }
 
 func formatCapacitySpec(spec *model.ResourceSpec) string {

@@ -7,12 +7,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fugue/internal/inputarchive"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/inputarchive"
-	"fugue/internal/testkit"
 )
 
 type archiveReadCheckObjects struct {

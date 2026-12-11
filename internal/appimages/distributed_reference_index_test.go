@@ -2,12 +2,11 @@ package appimages
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func referenceIndexFixture(versions int) (DistributedEvidence, []Candidate) {

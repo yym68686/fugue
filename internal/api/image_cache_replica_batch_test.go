@@ -2,13 +2,12 @@ package api
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func replicaProtectionFixture(tb testing.TB, count int) (*Server, []model.Image, []model.ImageReplica) {

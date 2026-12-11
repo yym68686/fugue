@@ -2,14 +2,13 @@ package controller
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestNodeLossUnknownExecutionOverridesStaleReadyDeployment(t *testing.T) {

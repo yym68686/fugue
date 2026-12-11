@@ -2,17 +2,16 @@ package api
 
 import (
 	"encoding/json"
-	"reflect"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestDNSConsumerMigrationCapturesDeclarationsWithoutHealth(t *testing.T) {

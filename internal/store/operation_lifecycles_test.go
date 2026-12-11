@@ -2,14 +2,12 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPostgresOperationLifecyclesFailClosedOnIncompleteRows(t *testing.T) {

@@ -2,10 +2,9 @@ package releasesecrets
 
 import (
 	"context"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestPreserveProtectsRetainedAndTerminatingWorkloadSecrets(t *testing.T) {

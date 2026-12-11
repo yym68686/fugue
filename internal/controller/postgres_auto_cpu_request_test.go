@@ -3,16 +3,15 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {

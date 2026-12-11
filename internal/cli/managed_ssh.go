@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"os"
 	"path"
-
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 func (client *Client) GetManagedSSHIntent(appID string) (model.ManagedSSHIntent, error) {

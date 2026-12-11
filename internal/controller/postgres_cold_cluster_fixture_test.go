@@ -2,14 +2,13 @@ package controller
 
 import (
 	"context"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 // The fixture runner has a namespace-scoped service account, not cluster

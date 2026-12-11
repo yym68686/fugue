@@ -2,13 +2,12 @@ package store
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestExpectedSafeRolloutOriginInRoutes(t *testing.T) {

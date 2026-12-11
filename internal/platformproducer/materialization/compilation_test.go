@@ -3,15 +3,14 @@ package materialization
 import (
 	"context"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 type memoryArtifacts map[string]model.PlatformArtifact

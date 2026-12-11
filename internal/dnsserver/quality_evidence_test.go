@@ -1,12 +1,11 @@
 package dnsserver
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"testing"
+	"time"
 )
 
 func TestQualityDNSPrimarySinceComesFromAnsweredPhysicalArtifact(t *testing.T) {

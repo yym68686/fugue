@@ -6,18 +6,17 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/trafficoverride"
+	miekgdns "github.com/miekg/dns"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/trafficoverride"
-	miekgdns "github.com/miekg/dns"
 )
 
 func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *testing.T) {

@@ -2,14 +2,13 @@ package platformconfig_test
 
 import (
 	"encoding/json"
-	"reflect"
-	"slices"
-	"testing"
-
 	"fugue/internal/cellpublication"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"testing"
 )
 
 func TestCellInheritsReservedAddressOnlyFromExactGlobalFull(t *testing.T) {

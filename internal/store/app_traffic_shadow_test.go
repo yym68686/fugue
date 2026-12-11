@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {

@@ -4,13 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
 )
 
 func TestHostnameWriteChecksTenantWhileHoldingTheAppLock(t *testing.T) {

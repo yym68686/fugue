@@ -9,11 +9,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"errors"
-	"math/big"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/observationdiagnostics"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
@@ -21,6 +16,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
 )
 
 type testCluster struct {

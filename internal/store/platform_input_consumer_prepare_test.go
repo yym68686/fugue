@@ -4,15 +4,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/store/internal/artifacttrust"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func consumerPreparationFixture(t *testing.T, mode string) (*Store, *archiveTestObjects, ConsumerInputPreparationPlan, platformcontrol.PlatformComponentIdentityClaims) {

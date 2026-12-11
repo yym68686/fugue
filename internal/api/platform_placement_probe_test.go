@@ -1,13 +1,12 @@
 package api
 
 import (
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func TestParsePlacementRouteProofBindsNonceIdentityExpiryAndNoStore(t *testing.T) {

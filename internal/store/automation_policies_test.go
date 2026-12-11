@@ -2,14 +2,13 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/store/internal/recoverygrant"
+	"fugue/internal/testkit"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store/internal/recoverygrant"
-	"fugue/internal/testkit"
 )
 
 func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {

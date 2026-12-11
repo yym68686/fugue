@@ -6,15 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/inputarchive"
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"io"
+	"strings"
+	"testing"
+	"time"
 )
 
 type archiveTestObjects struct {

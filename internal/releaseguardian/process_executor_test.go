@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/testkit"
 )
 
 func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {

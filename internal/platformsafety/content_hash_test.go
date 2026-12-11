@@ -3,14 +3,13 @@ package platformsafety
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/bundleauth"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"math"
 	"strings"
 	"sync"
 	"testing"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestContentHashCachePreservesJSONEncoding(t *testing.T) {

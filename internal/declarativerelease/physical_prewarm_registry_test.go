@@ -2,14 +2,13 @@ package declarativerelease
 
 import (
 	"encoding/json"
+	"fugue/internal/prewarmconfig"
+	"fugue/internal/testkit"
 	batchv1 "k8s.io/api/batch/v1"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/prewarmconfig"
-	"fugue/internal/testkit"
 )
 
 func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {

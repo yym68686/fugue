@@ -1,9 +1,8 @@
 package cli
 
 import (
-	"strings"
-
 	"fugue/internal/model"
+	"strings"
 )
 
 func formatDisplayName(name, id string, showIDs bool) string {

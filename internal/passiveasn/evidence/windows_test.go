@@ -3,12 +3,11 @@ package evidence
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"slices"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestReadClosedWindowsCapsEachEdgeAndKeepsIntervalsSeparate(t *testing.T) {

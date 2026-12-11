@@ -2,11 +2,10 @@ package platformproducer
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestOfflineCapacityHandoffChangesOnlyOneQuotaContract(t *testing.T) {

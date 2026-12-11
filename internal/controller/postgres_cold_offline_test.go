@@ -3,14 +3,13 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 // Fixture mutation must retain references; normalizeKubeMap intentionally copies.

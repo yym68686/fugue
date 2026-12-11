@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"strconv"
 	"strings"
-
-	"fugue/internal/model"
 )
 
 func (c *Client) ListAutomationPolicies() (model.AutomationPolicyListResponse, error) {

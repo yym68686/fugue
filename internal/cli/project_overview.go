@@ -5,18 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	climonitor "fugue/internal/cli/monitor"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"os/signal"
 	"sort"
 	"strings"
 	"syscall"
-
 	"time"
-
-	climonitor "fugue/internal/cli/monitor"
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newProjectOverviewCommand() *cobra.Command {
@@ -37,21 +34,13 @@ func (c *CLI) newProjectOverviewCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return c.renderJSONOr(gallery, func() error {
-
-					return writeConsoleProjectTable(c.stdout, gallery.Projects)
-				})
+				return c.renderJSONOr(gallery, func() error { return writeConsoleProjectTable(c.stdout, gallery.Projects) })
 			}
-
 			summary, detail, status, err := c.loadConsoleProjectOverview(client, args[0], opts.Live)
 			if err != nil {
 				return err
 			}
-			extras, err := loadProjectOverviewExtras(client, detail, projectOverviewExtraOptions{
-				Services:  opts.Services,
-				Domains:   opts.Domains,
-				Databases: opts.Databases,
-			})
+			extras, err := loadProjectOverviewExtras(client, detail, projectOverviewExtraOptions{Services: opts.Services, Domains: opts.Domains, Databases: opts.Databases})
 			if err != nil {
 				return err
 			}
@@ -100,10 +89,7 @@ func (c *CLI) newProjectAppsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"apps": detail.Apps}, func() error {
-
-				return writeAppTable(c.stdout, detail.Apps)
-			})
+			return c.renderJSONOr(map[string]any{"apps": detail.Apps}, func() error { return writeAppTable(c.stdout, detail.Apps) })
 		}),
 	}
 }
@@ -120,7 +106,6 @@ func (c *CLI) newProjectOpsCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"operations": detail.Operations}, func() error {
-
 				return writeOperationTableWithApps(c.stdout, detail.Operations, mapAppNames(detail.Apps))
 			})
 		}),
@@ -470,13 +455,7 @@ func projectDatabaseInventory(apps []model.App, serviceByID map[string]model.Bac
 			continue
 		}
 		postgres := service.Spec.Postgres
-		row := projectDatabaseInventoryRow{
-			ServiceID:   service.ID,
-			ServiceName: service.Name,
-			AppID:       service.OwnerAppID,
-			AppName:     appNameByID[strings.TrimSpace(service.OwnerAppID)],
-			Status:      service.Status,
-		}
+		row := projectDatabaseInventoryRow{ServiceID: service.ID, ServiceName: service.Name, AppID: service.OwnerAppID, AppName: appNameByID[strings.TrimSpace(service.OwnerAppID)], Status: service.Status}
 		if postgres != nil {
 			row.Database = postgres.Database
 			row.User = postgres.User
@@ -537,7 +516,6 @@ func renderProjectOverviewExtras(w io.Writer, extras projectOverviewExtras) erro
 func writeProjectDatabaseInventoryTable(w io.Writer, rows []projectDatabaseInventoryRow) error {
 	return writeTabTable(w,
 		"APP\tSERVICE\tSTATUS\tDATABASE\tUSER\tRUNTIME\tSTORAGE", func(tw *errWriter) {
-
 			for _, row := range rows {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					firstNonEmpty(row.AppName, row.AppID, "-"),
@@ -547,10 +525,8 @@ func writeProjectDatabaseInventoryTable(w io.Writer, rows []projectDatabaseInven
 					firstNonEmpty(row.User, "-"),
 					firstNonEmpty(row.RuntimeID, "-"),
 					firstNonEmpty(row.StorageSize, "-"))
-
 			}
 		})
-
 }
 
 func writeConsoleProjectTable(w io.Writer, projects []consoleProjectSummary) error {
@@ -560,7 +536,6 @@ func writeConsoleProjectTable(w io.Writer, projects []consoleProjectSummary) err
 	})
 	return writeTabTable(w,
 		"PROJECT\tLIFECYCLE\tSYNC\tAPPS\tSERVICES\tUSAGE\tBADGES", func(tw *errWriter) {
-
 			for _, project := range sorted {
 				tw.Printf("%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
 					project.Name,
@@ -570,10 +545,8 @@ func writeConsoleProjectTable(w io.Writer, projects []consoleProjectSummary) err
 					project.ServiceCount,
 					formatResourceUsageSummary(&project.ResourceUsageSnapshot),
 					formatConsoleBadges(project.ServiceBadges))
-
 			}
 		})
-
 }
 
 func renderConsoleProjectOverview(w io.Writer, summary *consoleProjectSummary, detail consoleProjectDetailResponse, status *projectStatusResponse) error {
@@ -661,7 +634,6 @@ func writeOperationTableWithApps(w io.Writer, operations []model.Operation, appN
 	})
 	return writeTabTable(w,
 		"OPERATION\tSTATUS\tTYPE\tAPP\tTARGET\tUPDATED", func(tw *errWriter) {
-
 			for _, op := range sorted {
 				appLabel := strings.TrimSpace(appNames[op.AppID])
 				if appLabel == "" {
@@ -674,10 +646,8 @@ func writeOperationTableWithApps(w io.Writer, operations []model.Operation, appN
 					appLabel,
 					firstNonEmpty(op.TargetRuntimeID, op.AssignedRuntimeID),
 					formatTime(op.UpdatedAt))
-
 			}
 		})
-
 }
 
 func mapAppNames(apps []model.App) map[string]string {

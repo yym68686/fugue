@@ -5,25 +5,21 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"sort"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const defaultCloudflareAPIBaseURL = "https://api.cloudflare.com/client/v4"
 
 type dnsDelegationCommandOptions struct {
 	dnsDelegationPreflightOptions
-
 	ParentZone           string
 	CloudflareAPIBaseURL string
 	CloudflareZoneID     string
@@ -48,7 +44,6 @@ func (c *CLI) newAdminDNSDelegationCommand() *cobra.Command {
 		"Plan, apply, or roll back dns.fugue.pro parent-zone delegation", nil, c.newAdminDNSDelegationPlanCommand(),
 		c.newAdminDNSDelegationApplyCommand(),
 		c.newAdminDNSDelegationRollbackCommand())
-
 }
 
 func (c *CLI) newAdminDNSDelegationPlanCommand() *cobra.Command {
@@ -64,13 +59,7 @@ func (c *CLI) newAdminDNSDelegationPlanCommand() *cobra.Command {
 			if err := validateDNSDelegationPlanSafety(response.Zone, response.DelegationPlan); err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{
-				"dry_run":   true,
-				"operation": "plan",
-				"preflight": response,
-				"actions":   dnsDelegationPlannedActions("apply", response.DelegationPlan),
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"dry_run": true, "operation": "plan", "preflight": response, "actions": dnsDelegationPlannedActions("apply", response.DelegationPlan)}, func() error {
 				return writeDNSDelegationCommandPlan(c.stdout, "plan", true, response, dnsDelegationPlannedActions("apply", response.DelegationPlan))
 			})
 		},
@@ -97,13 +86,7 @@ func (c *CLI) newAdminDNSDelegationApplyCommand() *cobra.Command {
 			}
 			if !opts.Confirm {
 				actions := dnsDelegationPlannedActions("apply", response.DelegationPlan)
-				return c.renderJSONOr(map[string]any{
-					"dry_run":   true,
-					"operation": "apply",
-					"preflight": response,
-					"actions":   actions,
-				}, func() error {
-
+				return c.renderJSONOr(map[string]any{"dry_run": true, "operation": "apply", "preflight": response, "actions": actions}, func() error {
 					return writeDNSDelegationCommandPlan(c.stdout, "apply", true, response, actions)
 				})
 			}
@@ -117,13 +100,7 @@ func (c *CLI) newAdminDNSDelegationApplyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{
-				"dry_run":   false,
-				"operation": "apply",
-				"preflight": response,
-				"actions":   actions,
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"dry_run": false, "operation": "apply", "preflight": response, "actions": actions}, func() error {
 				return writeDNSDelegationCommandPlan(c.stdout, "apply", false, response, actions)
 			})
 		},
@@ -149,13 +126,7 @@ func (c *CLI) newAdminDNSDelegationRollbackCommand() *cobra.Command {
 			}
 			if !opts.Confirm {
 				actions := dnsDelegationPlannedActions("rollback", response.DelegationPlan)
-				return c.renderJSONOr(map[string]any{
-					"dry_run":   true,
-					"operation": "rollback",
-					"preflight": response,
-					"actions":   actions,
-				}, func() error {
-
+				return c.renderJSONOr(map[string]any{"dry_run": true, "operation": "rollback", "preflight": response, "actions": actions}, func() error {
 					return writeDNSDelegationCommandPlan(c.stdout, "rollback", true, response, actions)
 				})
 			}
@@ -169,13 +140,7 @@ func (c *CLI) newAdminDNSDelegationRollbackCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{
-				"dry_run":   false,
-				"operation": "rollback",
-				"preflight": response,
-				"actions":   actions,
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"dry_run": false, "operation": "rollback", "preflight": response, "actions": actions}, func() error {
 				return writeDNSDelegationCommandPlan(c.stdout, "rollback", false, response, actions)
 			})
 		},
@@ -193,15 +158,12 @@ func defaultDNSDelegationCommandOptions() dnsDelegationCommandOptions {
 	}
 	zone := defaultDNSDelegationZone()
 	return dnsDelegationCommandOptions{
-		dnsDelegationPreflightOptions: dnsDelegationPreflightOptions{
-			Zone:            zone,
-			MinHealthyNodes: 2,
-		},
-		ParentZone:           firstNonEmpty(os.Getenv("CLOUDFLARE_ZONE_NAME"), "fugue.pro"),
-		CloudflareAPIBaseURL: apiBase,
-		CloudflareZoneID:     strings.TrimSpace(os.Getenv("CLOUDFLARE_ZONE_ID")),
-		CloudflareEnvFile:    strings.TrimSpace(os.Getenv("CLOUDFLARE_ENV_FILE")),
-		Timeout:              10 * time.Second,
+		dnsDelegationPreflightOptions: dnsDelegationPreflightOptions{Zone: zone, MinHealthyNodes: 2},
+		ParentZone:                    firstNonEmpty(os.Getenv("CLOUDFLARE_ZONE_NAME"), "fugue.pro"),
+		CloudflareAPIBaseURL:          apiBase,
+		CloudflareZoneID:              strings.TrimSpace(os.Getenv("CLOUDFLARE_ZONE_ID")),
+		CloudflareEnvFile:             strings.TrimSpace(os.Getenv("CLOUDFLARE_ENV_FILE")),
+		Timeout:                       10 * time.Second,
 	}
 }
 
@@ -350,26 +312,13 @@ func dnsDelegationPlannedActions(operation string, plan model.DNSDelegationPlan)
 	case "apply":
 		for _, record := range dnsDelegationApplyRecords(plan) {
 			for _, value := range record.Values {
-				actions = append(actions, dnsDelegationCloudflareAction{
-					Operation: "upsert",
-					Name:      record.Name,
-					Type:      strings.ToUpper(record.Type),
-					Value:     value,
-					TTL:       record.TTL,
-					Result:    "dry-run",
-				})
+				actions = append(actions, dnsDelegationCloudflareAction{Operation: "upsert", Name: record.Name, Type: strings.ToUpper(record.Type), Value: value, TTL: record.TTL, Result: "dry-run"})
 			}
 		}
 	case "rollback":
 		for _, record := range plan.RollbackDeleteRecords {
 			for _, value := range record.Values {
-				actions = append(actions, dnsDelegationCloudflareAction{
-					Operation: "delete",
-					Name:      record.Name,
-					Type:      strings.ToUpper(record.Type),
-					Value:     value,
-					Result:    "dry-run",
-				})
+				actions = append(actions, dnsDelegationCloudflareAction{Operation: "delete", Name: record.Name, Type: strings.ToUpper(record.Type), Value: value, Result: "dry-run"})
 			}
 		}
 	}
@@ -460,7 +409,6 @@ func writeDNSDelegationCommandPlan(w io.Writer, operation string, dryRun bool, r
 func writeDNSDelegationActionTable(w io.Writer, actions []dnsDelegationCloudflareAction) error {
 	return writeTabTable(w,
 		"OPERATION\tNAME\tTYPE\tVALUE\tTTL\tRESULT", func(tw *errWriter) {
-
 			for _, action := range actions {
 				tw.Printf("%s\t%s\t%s\t%s\t%d\t%s\n",
 					action.Operation,
@@ -469,10 +417,8 @@ func writeDNSDelegationActionTable(w io.Writer, actions []dnsDelegationCloudflar
 					action.Value,
 					action.TTL,
 					action.Result)
-
 			}
 		})
-
 }
 
 type cloudflareDNSClient struct {
@@ -666,45 +612,21 @@ func (c *cloudflareDNSClient) reconcileRecordSet(ctx context.Context, zoneID str
 		payload := cloudflarePayloadForRecord(record, value)
 		if current, ok := existingByContent[value]; ok {
 			if !cloudflareRecordNeedsUpdate(current, payload) {
-				actions = append(actions, dnsDelegationCloudflareAction{
-					Operation: "upsert",
-					Name:      name,
-					Type:      recordType,
-					Value:     value,
-					TTL:       firstNonZero(payload.TTL, current.TTL),
-					Result:    "unchanged",
-					RecordID:  current.ID,
-				})
+				actions = append(actions, dnsDelegationCloudflareAction{Operation: "upsert", Name: name, Type: recordType, Value: value, TTL: firstNonZero(payload.TTL, current.TTL), Result: "unchanged", RecordID: current.ID})
 				continue
 			}
 			updated, err := c.updateDNSRecord(ctx, zoneID, current.ID, payload)
 			if err != nil {
 				return actions, err
 			}
-			actions = append(actions, dnsDelegationCloudflareAction{
-				Operation: "upsert",
-				Name:      name,
-				Type:      recordType,
-				Value:     value,
-				TTL:       updated.TTL,
-				Result:    "updated",
-				RecordID:  updated.ID,
-			})
+			actions = append(actions, dnsDelegationCloudflareAction{Operation: "upsert", Name: name, Type: recordType, Value: value, TTL: updated.TTL, Result: "updated", RecordID: updated.ID})
 			continue
 		}
 		created, err := c.createDNSRecord(ctx, zoneID, payload)
 		if err != nil {
 			return actions, err
 		}
-		actions = append(actions, dnsDelegationCloudflareAction{
-			Operation: "upsert",
-			Name:      name,
-			Type:      recordType,
-			Value:     value,
-			TTL:       created.TTL,
-			Result:    "created",
-			RecordID:  created.ID,
-		})
+		actions = append(actions, dnsDelegationCloudflareAction{Operation: "upsert", Name: name, Type: recordType, Value: value, TTL: created.TTL, Result: "created", RecordID: created.ID})
 	}
 	return actions, nil
 }
@@ -738,15 +660,7 @@ func (c *cloudflareDNSClient) deleteRecordValues(ctx context.Context, zoneID str
 		if err := c.deleteDNSRecord(ctx, zoneID, existingRecord.ID); err != nil {
 			return actions, err
 		}
-		actions = append(actions, dnsDelegationCloudflareAction{
-			Operation: "delete",
-			Name:      name,
-			Type:      recordType,
-			Value:     existingRecord.Content,
-			TTL:       existingRecord.TTL,
-			Result:    "deleted",
-			RecordID:  existingRecord.ID,
-		})
+		actions = append(actions, dnsDelegationCloudflareAction{Operation: "delete", Name: name, Type: recordType, Value: existingRecord.Content, TTL: existingRecord.TTL, Result: "deleted", RecordID: existingRecord.ID})
 	}
 	for _, value := range record.Values {
 		value = strings.TrimSpace(value)
@@ -758,13 +672,7 @@ func (c *cloudflareDNSClient) deleteRecordValues(ctx context.Context, zoneID str
 			}
 		}
 		if !found {
-			actions = append(actions, dnsDelegationCloudflareAction{
-				Operation: "delete",
-				Name:      name,
-				Type:      recordType,
-				Value:     value,
-				Result:    "not-found",
-			})
+			actions = append(actions, dnsDelegationCloudflareAction{Operation: "delete", Name: name, Type: recordType, Value: value, Result: "not-found"})
 		}
 	}
 	return actions, nil
@@ -807,13 +715,7 @@ func (c *cloudflareDNSClient) deleteDNSRecord(ctx context.Context, zoneID, recor
 
 func cloudflarePayloadForRecord(record model.DNSDelegationRecord, value string) cloudflareDNSRecordPayload {
 	recordType := strings.ToUpper(strings.TrimSpace(record.Type))
-	payload := cloudflareDNSRecordPayload{
-		Type:    recordType,
-		Name:    strings.TrimSpace(record.Name),
-		Content: strings.TrimSpace(value),
-		TTL:     record.TTL,
-		Comment: strings.TrimSpace(record.Comment),
-	}
+	payload := cloudflareDNSRecordPayload{Type: recordType, Name: strings.TrimSpace(record.Name), Content: strings.TrimSpace(value), TTL: record.TTL, Comment: strings.TrimSpace(record.Comment)}
 	if cloudflareRecordSupportsProxied(recordType) {
 		proxied := false
 		payload.Proxied = &proxied

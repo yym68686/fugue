@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strconv"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAppNetworkCommand() *cobra.Command {
@@ -334,11 +332,7 @@ func updateAppNetworkPolicyDirection(existing *model.AppNetworkPolicyDirectionSp
 func parseAppNetworkEgressPreset(raw string) (model.AppNetworkPolicyDirectionSpec, error) {
 	switch strings.TrimSpace(strings.ToLower(raw)) {
 	case "public-client":
-		return model.AppNetworkPolicyDirectionSpec{
-			Mode:                model.AppNetworkPolicyModeRestricted,
-			AllowDNS:            true,
-			AllowPublicInternet: true,
-		}, nil
+		return model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted, AllowDNS: true, AllowPublicInternet: true}, nil
 	default:
 		return model.AppNetworkPolicyDirectionSpec{}, fmt.Errorf("egress preset must be public-client")
 	}

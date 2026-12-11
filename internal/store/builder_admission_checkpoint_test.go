@@ -2,10 +2,9 @@ package store
 
 import (
 	"errors"
-	"testing"
-
 	"fugue/internal/buildadmission/contract"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestBuilderAdmissionCheckpointNamespaceCannotBeBypassed(t *testing.T) {

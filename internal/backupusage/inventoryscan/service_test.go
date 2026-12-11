@@ -5,12 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/backupusage"
+	"fugue/internal/model"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/backupusage"
-	"fugue/internal/model"
 )
 
 type memoryStore struct {

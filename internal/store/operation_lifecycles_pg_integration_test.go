@@ -5,15 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {

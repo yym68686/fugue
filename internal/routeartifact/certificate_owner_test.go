@@ -1,11 +1,10 @@
 package routeartifact
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestCustomDomainCertificateOwnerRequiresSignedReferenceAndLocalOwner(t *testing.T) {

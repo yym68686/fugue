@@ -1,11 +1,10 @@
 package runtime
 
 import (
-	"slices"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
 )
 
 func TestAgentMigrationImageEvidenceRequiresCurrentTaskPull(t *testing.T) {

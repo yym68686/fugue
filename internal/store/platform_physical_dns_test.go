@@ -4,13 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"net/url"
-	"os"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -18,6 +11,12 @@ import (
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"net/url"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func savePhysicalDNSTestArtifact(t *testing.T, state *Store, kind, scope, generation string, value any) model.PlatformArtifact {

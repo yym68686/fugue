@@ -2,11 +2,10 @@ package schemamigrate
 
 import (
 	"context"
-	"regexp"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"regexp"
+	"testing"
 )
 
 const imageCacheManifestGraphInspectPattern = `(?s)SELECT format_type\(attribute\.atttypid,.*attribute\.attname = 'referenced_manifests_json'`

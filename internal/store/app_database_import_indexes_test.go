@@ -2,13 +2,11 @@ package store
 
 import (
 	"errors"
-	"fugue/internal/testkit"
-	"testing"
-
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
-
 	"github.com/jackc/pgx/v5/pgconn"
+	"testing"
 )
 
 func TestPostgresImportIndexBootstrapWithoutQueueOwnership(t *testing.T) {

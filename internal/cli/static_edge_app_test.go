@@ -7,6 +7,9 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fugue/internal/model"
+	c "fugue/internal/staticedgecontract"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,10 +18,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"fugue/internal/model"
-	c "fugue/internal/staticedgecontract"
-	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testing.T) {

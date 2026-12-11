@@ -5,6 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/controller/internal/postgreswitness"
+	"fugue/internal/model"
+	"fugue/internal/pgretire"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	"io"
 	"log"
 	"net/http"
@@ -14,15 +21,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/controller/internal/postgreswitness"
-	"fugue/internal/model"
-	"fugue/internal/pgretire"
-	"fugue/internal/runtime"
-
-	"fugue/internal/testkit"
-	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
 type replicaRetirementSQLRow struct{ started, sync string }

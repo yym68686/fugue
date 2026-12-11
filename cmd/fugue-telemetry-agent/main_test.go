@@ -1,11 +1,10 @@
 package main
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/observability"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestCheckpointMaintenanceRejectsMalformedCommand(t *testing.T) {

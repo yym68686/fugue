@@ -4,17 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
-	"log"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) {

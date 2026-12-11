@@ -2,18 +2,17 @@ package edge
 
 import (
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestRetainedRouteProofObservesAppliedSignedLKGWithoutRenewal(t *testing.T) {

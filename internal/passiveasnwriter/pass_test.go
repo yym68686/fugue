@@ -4,10 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/frontnetwork"
@@ -19,6 +15,9 @@ import (
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 type passTestInputs struct {

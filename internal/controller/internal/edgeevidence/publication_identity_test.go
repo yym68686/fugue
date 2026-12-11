@@ -1,11 +1,10 @@
 package edgeevidence
 
 import (
+	"fugue/internal/model"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestSafeRolloutEdgeObserverAcceptsAppliedGroupPublication(t *testing.T) {

@@ -7,16 +7,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func inputActivationFixture(t *testing.T, inputs int) (*Store, []inputarchive.HotRoot, []compilerInputPinBinding) {

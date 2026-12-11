@@ -1,13 +1,12 @@
 package main
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPlatformComponentIdentityKeyringDoesNotReuseBundleKey(t *testing.T) {

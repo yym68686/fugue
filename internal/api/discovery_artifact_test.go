@@ -1,13 +1,12 @@
 package api
 
 import (
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 func TestDiscoveryPlatformRoutesFailClosedWithoutVerifiedTrafficArtifact(t *testing.T) {

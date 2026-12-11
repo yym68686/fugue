@@ -3,13 +3,12 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestConsumerArtifactReadsAreRequestScopedAndDoNotCacheFailures(t *testing.T) {

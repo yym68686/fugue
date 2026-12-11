@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAppDiagnosisCommand() *cobra.Command {
@@ -32,10 +31,7 @@ func (c *CLI) newAppDiagnosisCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return c.renderJSONOr(diagnosis, func() error {
-
-					return renderAppObservabilityDiagnosis(c.stdout, diagnosis)
-				})
+				return c.renderJSONOr(diagnosis, func() error { return renderAppObservabilityDiagnosis(c.stdout, diagnosis) })
 			}
 			diagnosis, err := client.GetAppDiagnosis(app.ID, opts.Component)
 			if err != nil {
@@ -101,10 +97,5 @@ func appDiagnosisToOverviewDiagnosis(diagnosis *appDiagnosis) *appOverviewDiagno
 	for _, warning := range diagnosis.Warnings {
 		evidence = appendUniqueString(evidence, warning)
 	}
-	return &appOverviewDiagnosis{
-		Category: strings.TrimSpace(diagnosis.Category),
-		Summary:  strings.TrimSpace(diagnosis.Summary),
-		Hint:     strings.TrimSpace(diagnosis.Hint),
-		Evidence: evidence,
-	}
+	return &appOverviewDiagnosis{Category: strings.TrimSpace(diagnosis.Category), Summary: strings.TrimSpace(diagnosis.Summary), Hint: strings.TrimSpace(diagnosis.Hint), Evidence: evidence}
 }

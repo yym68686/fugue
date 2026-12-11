@@ -4,14 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"path/filepath"
-	"reflect"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/model"
@@ -20,6 +12,13 @@ import (
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
 )
 
 // Normal dynamic-source observations and retained local probing must use the

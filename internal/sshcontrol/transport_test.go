@@ -2,14 +2,13 @@ package sshcontrol
 
 import (
 	"context"
-	"strings"
-	"testing"
-
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
+	"strings"
+	"testing"
 )
 
 func TestRetirementRequiresPublicServiceSelectingExactAcknowledgedPod(test *testing.T) {

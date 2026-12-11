@@ -1,10 +1,9 @@
 package runtime
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestZeroDowntimePolicyNeverRendersRecreateForDurableService(t *testing.T) {

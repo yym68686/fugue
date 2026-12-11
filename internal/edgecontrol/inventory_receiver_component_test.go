@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/testkit"
 )
 
 const inventoryReceiverReceiptPath = "component/inventory-receiver-receipt.json"

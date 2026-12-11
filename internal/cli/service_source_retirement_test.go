@@ -3,13 +3,12 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"testing"
 )
 
 func TestSourceRetirementCLIRequiresExactConfirmation(t *testing.T) {

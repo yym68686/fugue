@@ -3,14 +3,13 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"reflect"
-	"slices"
-	"testing"
-
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/store"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"slices"
+	"testing"
 )
 
 func TestHostedAddressProducerPersistsAuthenticatedOperationalInput(t *testing.T) {

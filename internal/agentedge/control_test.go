@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"os"
@@ -15,10 +18,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
 )
 
 func controlFixture(t *testing.T) (*Control, Grant, ed25519.PrivateKey, TrustKeyring, *time.Time) {

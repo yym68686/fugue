@@ -1,12 +1,11 @@
 package platformconfig
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"slices"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestHeldPrimaryFallbackRequiresTheSelectedIndependentOrder(t *testing.T) {

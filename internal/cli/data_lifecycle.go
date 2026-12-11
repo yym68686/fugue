@@ -36,7 +36,6 @@ func (c *CLI) newDataWorkspaceDeleteCommand() *cobra.Command {
 		}
 		result["objects_reclaimed"] = false
 		return c.renderJSONOr(result, func() error {
-
 			return writeKeyValues(c.stdout, kvPair{Key: "workspace", Value: workspace.Workspace.Name}, kvPair{Key: "metadata_deleted", Value: "true"}, kvPair{Key: "objects_reclaimed", Value: "false"})
 		})
 	}}
@@ -79,7 +78,6 @@ func (c *CLI) newDataSnapshotDeleteCommand() *cobra.Command {
 		}
 		result["objects_reclaimed"] = false
 		return c.renderJSONOr(result, func() error {
-
 			return writeKeyValues(c.stdout, kvPair{Key: "snapshot", Value: args[0]}, kvPair{Key: "deleted", Value: "true"}, kvPair{Key: "objects_reclaimed", Value: "false"})
 		})
 	}}

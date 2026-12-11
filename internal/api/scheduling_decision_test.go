@@ -2,14 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func schedulingAPIFixtureDecision() model.SchedulingDecision {

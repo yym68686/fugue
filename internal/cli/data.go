@@ -3,6 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"runtime"
@@ -10,10 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const (
@@ -389,12 +387,7 @@ func (c *CLI) newDataTrackCommand() *cobra.Command {
 				if dataConfigAssetIndex(cfg, name) >= 0 {
 					return fmt.Errorf("asset %q already exists; use --as to choose another name", name)
 				}
-				cfg.Assets = append(cfg.Assets, model.NormalizeDataAsset(model.DataAsset{
-					Name:     name,
-					Path:     clean,
-					Required: !optional,
-					Mode:     mode,
-				}))
+				cfg.Assets = append(cfg.Assets, model.NormalizeDataAsset(model.DataAsset{Name: name, Path: clean, Required: !optional, Mode: mode}))
 			}
 			sortDataConfigAssets(&cfg)
 			if err := writeDataConfig(".", cfg); err != nil {
@@ -613,13 +606,7 @@ func (c *CLI) renderAccountDataStatus(client *Client) error {
 		if backend == "" {
 			backend = "default"
 		}
-		rows = append(rows, []string{
-			workspace.Name,
-			backend,
-			strconv.Itoa(len(workspace.Assets)),
-			formatBytes(workspace.UsedBytes),
-			formatTime(workspace.UpdatedAt),
-		})
+		rows = append(rows, []string{workspace.Name, backend, strconv.Itoa(len(workspace.Assets)), formatBytes(workspace.UsedBytes), formatTime(workspace.UpdatedAt)})
 	}
 	renderDataTable(c.stdout, []dataTableColumn{
 		{Title: "Workspace"},
@@ -751,13 +738,7 @@ func (c *CLI) newDataPushCommand() *cobra.Command {
 				_, _ = client.CompleteDataTransfer(plan.Transfer.ID, map[string]any{"error_code": "upload_failed", "error_message": err.Error()})
 				return err
 			}
-			complete, err := client.CompleteDataTransfer(plan.Transfer.ID, map[string]any{
-				"version":    strings.TrimSpace(version),
-				"message":    message,
-				"manifest":   manifest,
-				"bytes_done": manifest.TotalBytes,
-				"files_done": manifest.FileCount,
-			})
+			complete, err := client.CompleteDataTransfer(plan.Transfer.ID, map[string]any{"version": strings.TrimSpace(version), "message": message, "manifest": manifest, "bytes_done": manifest.TotalBytes, "files_done": manifest.FileCount})
 			if err != nil {
 				return err
 			}
@@ -897,11 +878,7 @@ func (c *CLI) newDataPullCommand() *cobra.Command {
 				}
 				verifyProgress.finish()
 			}
-			complete, err := client.CompleteDataTransfer(planResp.Transfer.ID, map[string]any{
-				"snapshot_id": planResp.Snapshot.ID,
-				"bytes_done":  planResp.Manifest.TotalBytes,
-				"files_done":  planResp.Manifest.FileCount,
-			})
+			complete, err := client.CompleteDataTransfer(planResp.Transfer.ID, map[string]any{"snapshot_id": planResp.Snapshot.ID, "bytes_done": planResp.Manifest.TotalBytes, "files_done": planResp.Manifest.FileCount})
 			if err != nil {
 				return err
 			}
@@ -1019,10 +996,7 @@ func (c *CLI) newDataEvictCommand() *cobra.Command {
 				}
 			}
 			if len(plan.Evict) == 0 {
-				return c.renderJSONOr(map[string]any{"workspace": workspace, "latest_snapshot": latest, "plan": plan, "evicted": plan.Evict, "dry_run": false}, func() error {
-
-					return nil
-				})
+				return c.renderJSONOr(map[string]any{"workspace": workspace, "latest_snapshot": latest, "plan": plan, "evicted": plan.Evict, "dry_run": false}, func() error { return nil })
 			}
 			if c.wantsJSON() {
 				return c.writeJSON(map[string]any{"workspace": workspace, "latest_snapshot": latest, "plan": plan, "evicted": plan.Evict, "dry_run": false})
@@ -1069,12 +1043,7 @@ func (c *CLI) newDataCloneCommand() *cobra.Command {
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return err
 			}
-			cfg := dataConfig{
-				Version:   1,
-				Workspace: workspaceResp.Workspace.Name,
-				Assets:    workspaceResp.Workspace.Assets,
-				Ignore:    defaultDataIgnore,
-			}
+			cfg := dataConfig{Version: 1, Workspace: workspaceResp.Workspace.Name, Assets: workspaceResp.Workspace.Assets, Ignore: defaultDataIgnore}
 			if err := writeDataConfig(target, cfg); err != nil {
 				return err
 			}

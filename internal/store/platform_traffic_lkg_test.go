@@ -4,17 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/platformsafety"
-	"fugue/internal/testkit"
 )
 
 func TestTrafficLKGAtomicRecovery(t *testing.T) { testTrafficLKGAtomicRecovery(t, "") }

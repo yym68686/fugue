@@ -2,12 +2,11 @@ package controller
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestRecordedCanonicalSnapshotRequiresExactReadyHistory(t *testing.T) {

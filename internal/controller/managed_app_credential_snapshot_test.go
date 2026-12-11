@@ -3,13 +3,12 @@ package controller
 import (
 	"context"
 	"errors"
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 // Exercise the full reconciliation entrypoint: the selection helper alone does

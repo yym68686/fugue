@@ -1,11 +1,10 @@
 package main
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestSourceVerificationContractRejectsUnrelatedAuthority(t *testing.T) {

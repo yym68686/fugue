@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestCPUProfileEvidenceDoesNotTreatLostOrUnresolvedSamplesAsComplete(t *testing.T) {

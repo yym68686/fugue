@@ -2,11 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 const (
@@ -19,7 +18,6 @@ func (c *CLI) enrichBuildLogsArtifactReport(client *Client, appID string, report
 	if report == nil {
 		return
 	}
-
 	namespace, err := c.detectBuildEvidenceControlPlaneNamespace(client)
 	if err != nil {
 		if !shouldIgnoreOptionalBuildEvidenceError(err) {
@@ -27,13 +25,11 @@ func (c *CLI) enrichBuildLogsArtifactReport(client *Client, appID string, report
 		}
 		namespace = buildEvidenceDefaultControlPlaneNamespace
 	}
-
 	if jobName := strings.TrimSpace(report.BuildJobName); jobName != "" {
 		if err := c.collectBuilderIdentityEvidence(client, namespace, jobName, report); err != nil && !shouldIgnoreOptionalBuildEvidenceError(err) {
 			report.Warnings = appendUniqueString(report.Warnings, fmt.Sprintf("builder identity unavailable: %v", err))
 		}
 	}
-
 	controllerTerms := buildControllerEvidenceTerms(report)
 	if len(controllerTerms) > 0 {
 		pod, matches, err := c.collectComponentLogEvidence(
@@ -57,11 +53,9 @@ func (c *CLI) enrichBuildLogsArtifactReport(client *Client, appID string, report
 			report.Warnings = appendUniqueString(report.Warnings, fmt.Sprintf("controller evidence unavailable: %v", err))
 		}
 	}
-
 	if err := c.collectBuilderOperationEvidence(client, namespace, report); err != nil && !shouldIgnoreOptionalBuildEvidenceError(err) {
 		report.Warnings = appendUniqueString(report.Warnings, fmt.Sprintf("builder pod evidence unavailable: %v", err))
 	}
-
 	registryTerms := buildRegistryEvidenceTerms(report.ManagedImageRef)
 	if len(registryTerms) > 0 {
 		pod, matches, err := c.collectComponentLogEvidence(
@@ -80,7 +74,6 @@ func (c *CLI) enrichBuildLogsArtifactReport(client *Client, appID string, report
 			report.Warnings = appendUniqueString(report.Warnings, fmt.Sprintf("registry evidence unavailable: %v", err))
 		}
 	}
-
 	events, err := client.ListAuditEvents()
 	switch {
 	case err == nil:
@@ -103,11 +96,7 @@ func (c *CLI) detectBuildEvidenceControlPlaneNamespace(client *Client) (string, 
 }
 
 func (c *CLI) collectBuilderIdentityEvidence(client *Client, namespace, jobName string, report *appBuildArtifactReport) error {
-	pods, err := client.ListClusterPods(clusterPodsOptions{
-		Namespace:         strings.TrimSpace(namespace),
-		LabelSelector:     "job-name=" + strings.TrimSpace(jobName),
-		IncludeTerminated: true,
-	})
+	pods, err := client.ListClusterPods(clusterPodsOptions{Namespace: strings.TrimSpace(namespace), LabelSelector: "job-name=" + strings.TrimSpace(jobName), IncludeTerminated: true})
 	if err != nil {
 		return err
 	}
@@ -119,7 +108,6 @@ func (c *CLI) collectBuilderIdentityEvidence(client *Client, namespace, jobName 
 		}
 		return nil
 	}
-
 	sortClusterPodsForEvidence(pods)
 	report.BuilderNamespace = strings.TrimSpace(namespace)
 	for _, pod := range pods {
@@ -151,7 +139,6 @@ func (c *CLI) collectBuilderOperationEvidence(client *Client, namespace string, 
 	if len(report.BuilderPods) > 0 && strings.TrimSpace(report.BuildJobName) != "" {
 		return nil
 	}
-
 	pods, err := client.ListClusterPods(clusterPodsOptions{
 		Namespace:         strings.TrimSpace(namespace),
 		LabelSelector:     "fugue.pro/operation-id=" + strings.TrimSpace(report.BuildOperationID),
@@ -163,7 +150,6 @@ func (c *CLI) collectBuilderOperationEvidence(client *Client, namespace string, 
 	if len(pods) == 0 {
 		return nil
 	}
-
 	sortClusterPodsForEvidence(pods)
 	report.BuilderNamespace = firstNonEmptyTrimmed(strings.TrimSpace(report.BuilderNamespace), strings.TrimSpace(namespace))
 	if strings.TrimSpace(report.BuildJobName) == "" {
@@ -196,11 +182,7 @@ func (c *CLI) collectBuilderOperationEvidence(client *Client, namespace string, 
 }
 
 func (c *CLI) collectComponentLogEvidence(client *Client, namespace, selector, preferredContainer string, terms []string) (string, []string, error) {
-	pods, err := client.ListClusterPods(clusterPodsOptions{
-		Namespace:         strings.TrimSpace(namespace),
-		LabelSelector:     strings.TrimSpace(selector),
-		IncludeTerminated: false,
-	})
+	pods, err := client.ListClusterPods(clusterPodsOptions{Namespace: strings.TrimSpace(namespace), LabelSelector: strings.TrimSpace(selector), IncludeTerminated: false})
 	if err != nil {
 		return "", nil, err
 	}
@@ -208,7 +190,6 @@ func (c *CLI) collectComponentLogEvidence(client *Client, namespace, selector, p
 		return "", nil, fmt.Errorf("no pods matched %q", selector)
 	}
 	sortClusterPodsForEvidence(pods)
-
 	var (
 		firstPodName string
 		lastErr      error
@@ -221,12 +202,7 @@ func (c *CLI) collectComponentLogEvidence(client *Client, namespace, selector, p
 		if firstPodName == "" {
 			firstPodName = podName
 		}
-		logs, err := client.GetClusterLogs(clusterLogsOptions{
-			Namespace: strings.TrimSpace(namespace),
-			Pod:       podName,
-			Container: selectEvidenceContainer(pod, preferredContainer),
-			TailLines: buildEvidenceLogTailLines,
-		})
+		logs, err := client.GetClusterLogs(clusterLogsOptions{Namespace: strings.TrimSpace(namespace), Pod: podName, Container: selectEvidenceContainer(pod, preferredContainer), TailLines: buildEvidenceLogTailLines})
 		if err != nil {
 			lastErr = err
 			continue
@@ -306,13 +282,7 @@ func buildControllerEvidenceTerms(report *appBuildArtifactReport) []string {
 		return nil
 	}
 	terms := make([]string, 0, 5)
-	for _, value := range []string{
-		report.BuildOperationID,
-		report.BuildJobName,
-		report.ManagedImageRef,
-		report.RuntimeImageRef,
-		report.LinkedDeployOperationID,
-	} {
+	for _, value := range []string{report.BuildOperationID, report.BuildJobName, report.ManagedImageRef, report.RuntimeImageRef, report.LinkedDeployOperationID} {
 		if value = strings.TrimSpace(value); value != "" {
 			terms = appendUniqueString(terms, value)
 		}
@@ -385,7 +355,6 @@ func extractRelevantLogLines(logs string, terms []string, limit int) []string {
 	if len(normalizedTerms) == 0 {
 		return nil
 	}
-
 	matches := make([]string, 0, limit)
 	for _, line := range strings.Split(logs, "\n") {
 		line = strings.TrimSpace(line)
@@ -414,19 +383,16 @@ func summarizeRegistryLifecycleEvidence(appID string, report *appBuildArtifactRe
 	if normalizeImageInventoryStatus(report.RegistryImageStatus) != "missing" {
 		return
 	}
-
 	imageRef := strings.TrimSpace(report.ManagedImageRef)
 	if imageRef == "" {
 		return
 	}
-
 	var lifecycleEvents []string
 	registryPutEvidence := len(report.RegistryPublishEvidence) > 0
 	controllerPublishEvidence := controllerEvidenceSuggestsPublished(report.ControllerLogEvidence)
 	publishEvidence := registryPutEvidence || controllerPublishEvidence
 	deleteEvidence := registryEvidenceSuggestsDelete(report.RegistryLogEvidence)
 	deleteAudit := latestImageDeleteAuditEvent(events, appID, imageRef)
-
 	if registryPutEvidence {
 		lifecycleEvents = appendUniqueString(lifecycleEvents, "registry logs include a matching manifest PUT")
 	}
@@ -439,7 +405,6 @@ func summarizeRegistryLifecycleEvidence(appID string, report *appBuildArtifactRe
 	if deleteAudit != nil {
 		lifecycleEvents = appendUniqueString(lifecycleEvents, fmt.Sprintf("audit recorded app.image.delete at %s", formatTime(deleteAudit.CreatedAt.UTC())))
 	}
-
 	if !publishEvidence && !deleteEvidence && deleteAudit == nil {
 		switch strings.TrimSpace(report.BuilderJobState) {
 		case "not-observed":
@@ -457,7 +422,6 @@ func summarizeRegistryLifecycleEvidence(appID string, report *appBuildArtifactRe
 		}
 		return
 	}
-
 	switch {
 	case deleteAudit != nil && publishEvidence:
 		report.RegistryLifecycleState = "deleted-after-publish"
@@ -651,7 +615,6 @@ func (c *CLI) collectBuilderSchedulingEvidence(client *Client, namespace string,
 	if report == nil || !strings.EqualFold(strings.TrimSpace(pod.Phase), "Pending") {
 		return
 	}
-
 	switch {
 	case strings.TrimSpace(pod.NodeName) == "":
 		switch strings.TrimSpace(report.BuilderJobState) {
@@ -664,13 +627,7 @@ func (c *CLI) collectBuilderSchedulingEvidence(client *Client, namespace string,
 			report.BuilderJobState = "scheduled-pending"
 		}
 	}
-
-	events, err := client.ListClusterEvents(clusterEventsOptions{
-		Namespace: strings.TrimSpace(namespace),
-		Kind:      "Pod",
-		Name:      strings.TrimSpace(pod.Name),
-		Limit:     6,
-	})
+	events, err := client.ListClusterEvents(clusterEventsOptions{Namespace: strings.TrimSpace(namespace), Kind: "Pod", Name: strings.TrimSpace(pod.Name), Limit: 6})
 	if err != nil {
 		if !shouldIgnoreOptionalBuildEvidenceError(err) {
 			report.Warnings = appendUniqueString(report.Warnings, fmt.Sprintf("builder scheduling evidence unavailable: %v", err))

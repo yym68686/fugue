@@ -7,14 +7,13 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestWorkspaceRetirementPolicyEnableRechecksTargetInsideFence(t *testing.T) {

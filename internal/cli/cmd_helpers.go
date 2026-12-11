@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"text/tabwriter"
-
-	"github.com/spf13/cobra"
 )
 
 func newGroupCmd(use, short string, aliases []string, children ...*cobra.Command) *cobra.Command {

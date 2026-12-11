@@ -1,14 +1,13 @@
 package controller
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestRetirementUnboundMissingWorkloadBacksOffWithoutRetiring(t *testing.T) {

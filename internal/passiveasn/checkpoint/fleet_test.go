@@ -2,12 +2,11 @@ package checkpoint
 
 import (
 	"encoding/json"
+	"fugue/internal/edgequality"
+	"fugue/internal/testkit"
 	"net/netip"
 	"testing"
 	"time"
-
-	"fugue/internal/edgequality"
-	"fugue/internal/testkit"
 )
 
 func TestPassiveFleetKeepsCompleteHistoricalTierWhenCurrentEvidenceConflicts(t *testing.T) {

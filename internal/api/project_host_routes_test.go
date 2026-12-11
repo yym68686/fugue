@@ -3,18 +3,17 @@ package api
 import (
 	"context"
 	"errors"
+	"fugue/internal/api/internal/projectrouteplan"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"maps"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/api/internal/projectrouteplan"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestIndependentHostHeadCannotBeMaskedByGlobalPublication(t *testing.T) {

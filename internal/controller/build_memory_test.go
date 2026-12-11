@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/buildadmission"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/buildadmission"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestBuildMemoryHistorySurvivesRestartAndConcurrentWrites(t *testing.T) {

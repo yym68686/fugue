@@ -1,13 +1,12 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
-	"testing"
-
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
 	"k8s.io/client-go/kubernetes/fake"
+	"os"
+	"path/filepath"
+	"testing"
 )
 
 func TestNewAuthorityRuntimeIsExplicitAndGroupScoped(t *testing.T) {

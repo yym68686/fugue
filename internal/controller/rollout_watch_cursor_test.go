@@ -3,14 +3,13 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestPodRolloutWatchContinuesListIncludingEmptyList(t *testing.T) {

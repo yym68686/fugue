@@ -1,15 +1,14 @@
 package api
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/sourceimport"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestRewriteComposeEnvironmentRewritesInternalServiceHosts(t *testing.T) {

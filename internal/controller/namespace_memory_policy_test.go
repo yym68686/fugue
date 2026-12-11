@@ -3,12 +3,11 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 func TestNamespaceMemoryPolicyUsesIndependentConfigurationAndPreservesOverrides(t *testing.T) {

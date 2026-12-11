@@ -1,14 +1,13 @@
 package store
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestDynamicQualityTransactionIsFencedAndPreservesServingLKG(t *testing.T) {

@@ -3,13 +3,12 @@ package storagemaintenance
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestIdleTransferRetirementResumesProviderCleanup(t *testing.T) {

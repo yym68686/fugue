@@ -1,16 +1,15 @@
 package api
 
 import (
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/api/internal/networkwitness"
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func networkWitnessFixture(now time.Time) (model.EdgeNetworkSample, routeprobe.Proof) {

@@ -4,14 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPostgresSampleRetentionFenceAllowsIngestAndTenantCascade(t *testing.T) {

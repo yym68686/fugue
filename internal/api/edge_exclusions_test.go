@@ -2,14 +2,13 @@ package api
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestExpiredAndLegacyExclusionsDrainTrafficWithoutRevokingRoutes(t *testing.T) {

@@ -3,6 +3,9 @@ package edge
 import (
 	"bufio"
 	"context"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -12,10 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {

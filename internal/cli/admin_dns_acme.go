@@ -2,16 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	miekgdns "github.com/miekg/dns"
+	"github.com/spf13/cobra"
 	"io"
 	"net"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-
-	miekgdns "github.com/miekg/dns"
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminDNSACMECommand() *cobra.Command {
@@ -19,7 +16,6 @@ func (c *CLI) newAdminDNSACMECommand() *cobra.Command {
 		"Manage temporary DNS-01 ACME TXT challenges", nil, c.newAdminDNSACMEListCommand(),
 		c.newAdminDNSACMEPresentCommand(),
 		c.newAdminDNSACMECleanupCommand())
-
 }
 
 func (c *CLI) newAdminDNSACMEListCommand() *cobra.Command {
@@ -38,10 +34,7 @@ func (c *CLI) newAdminDNSACMEListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeDNSACMEChallengeTable(c.stdout, response.Challenges)
-			})
+			return c.renderJSONOr(response, func() error { return writeDNSACMEChallengeTable(c.stdout, response.Challenges) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", opts.Zone, "DNS zone to list")
@@ -57,14 +50,7 @@ func (c *CLI) newAdminDNSACMEPresentCommand() *cobra.Command {
 		Wait         bool
 		WaitTimeout  time.Duration
 		WaitInterval time.Duration
-	}{
-		Zone:         "fugue.pro",
-		TTL:          60,
-		ExpiresIn:    time.Hour,
-		Wait:         true,
-		WaitTimeout:  2 * time.Minute,
-		WaitInterval: 2 * time.Second,
-	}
+	}{Zone: "fugue.pro", TTL: 60, ExpiresIn: time.Hour, Wait: true, WaitTimeout: 2 * time.Minute, WaitInterval: 2 * time.Second}
 	cmd := &cobra.Command{
 		Use:   "present <name> <txt-value>",
 		Short: "Create or refresh a DNS-01 ACME TXT challenge",
@@ -81,13 +67,7 @@ func (c *CLI) newAdminDNSACMEPresentCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.UpsertDNSACMEChallenge(upsertDNSACMEChallengeClientRequest{
-				Zone:             opts.Zone,
-				Name:             args[0],
-				Value:            args[1],
-				TTL:              opts.TTL,
-				ExpiresInSeconds: expiresInSeconds,
-			})
+			response, err := client.UpsertDNSACMEChallenge(upsertDNSACMEChallengeClientRequest{Zone: opts.Zone, Name: args[0], Value: args[1], TTL: opts.TTL, ExpiresInSeconds: expiresInSeconds})
 			if err != nil {
 				return err
 			}
@@ -96,10 +76,7 @@ func (c *CLI) newAdminDNSACMEPresentCommand() *cobra.Command {
 					return err
 				}
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeDNSACMEChallenge(c.stdout, response.Challenge)
-			})
+			return c.renderJSONOr(response, func() error { return writeDNSACMEChallenge(c.stdout, response.Challenge) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", opts.Zone, "DNS zone containing the challenge")
@@ -129,10 +106,7 @@ func (c *CLI) newAdminDNSACMECleanupCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return c.renderJSONOr(response, func() error {
-
-					return writeDNSACMEChallenge(c.stdout, response.Challenge)
-				})
+				return c.renderJSONOr(response, func() error { return writeDNSACMEChallenge(c.stdout, response.Challenge) })
 			}
 			if strings.TrimSpace(opts.Name) == "" || strings.TrimSpace(opts.Value) == "" {
 				return fmt.Errorf("pass a challenge id, or pass both --name and --value")
@@ -154,10 +128,7 @@ func (c *CLI) newAdminDNSACMECleanupCommand() *cobra.Command {
 			if len(deleted) == 0 {
 				return fmt.Errorf("no matching ACME challenge found")
 			}
-			return c.renderJSONOr(map[string]any{"deleted": true, "challenges": deleted}, func() error {
-
-				return writeDNSACMEChallengeTable(c.stdout, deleted)
-			})
+			return c.renderJSONOr(map[string]any{"deleted": true, "challenges": deleted}, func() error { return writeDNSACMEChallengeTable(c.stdout, deleted) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", opts.Zone, "DNS zone containing the challenge")
@@ -169,7 +140,6 @@ func (c *CLI) newAdminDNSACMECleanupCommand() *cobra.Command {
 func writeDNSACMEChallengeTable(w io.Writer, challenges []model.DNSACMEChallenge) error {
 	return writeTabTable(w,
 		"ID\tZONE\tNAME\tTTL\tEXPIRES_AT\tUPDATED_AT", func(tw *errWriter) {
-
 			for _, challenge := range challenges {
 				tw.Printf("%s\t%s\t%s\t%d\t%s\t%s\n",
 					challenge.ID,
@@ -178,10 +148,8 @@ func writeDNSACMEChallengeTable(w io.Writer, challenges []model.DNSACMEChallenge
 					challenge.TTL,
 					formatTime(challenge.ExpiresAt),
 					formatTime(challenge.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writeDNSACMEChallenge(w io.Writer, challenge model.DNSACMEChallenge) error {

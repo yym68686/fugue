@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testing.T) {

@@ -5,10 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
@@ -16,6 +12,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ktesting "k8s.io/client-go/testing"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestNodeWorkerClaimWaitsOnlyForProvenPrewriteContention(t *testing.T) {

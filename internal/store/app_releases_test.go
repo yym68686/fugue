@@ -1,11 +1,10 @@
 package store
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store/internal/apprelease"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestAppReleaseTrafficPolicyRoundTrip(t *testing.T) {

@@ -3,10 +3,9 @@ package store
 import (
 	"database/sql"
 	"errors"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
 )
 
 func TestRetiredExternalRegistryReaderDoesNotIgnoreUnknownOrPartialState(t *testing.T) {

@@ -2,11 +2,10 @@ package cli
 
 import (
 	"encoding/base64"
+	"fugue/internal/model"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"fugue/internal/model"
 )
 
 type appDatabaseQueryColumn struct {
@@ -64,10 +63,7 @@ func (c *Client) QueryAppDatabase(id string, statement string, maxRows int, time
 
 func buildAppInternalHTTPPayload(method, requestPath string, query, headers map[string][]string, headersFromEnv map[string]string, body []byte, timeout time.Duration) map[string]any {
 	encodedBody, encoding := encodeRequestBodyForAPI(body)
-	req := map[string]any{
-		"method": strings.ToUpper(strings.TrimSpace(method)),
-		"path":   strings.TrimSpace(requestPath),
-	}
+	req := map[string]any{"method": strings.ToUpper(strings.TrimSpace(method)), "path": strings.TrimSpace(requestPath)}
 	if len(query) > 0 {
 		req["query"] = cloneStringSliceMap(query)
 	}

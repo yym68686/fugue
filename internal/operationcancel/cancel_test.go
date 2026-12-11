@@ -1,12 +1,11 @@
 package operationcancel
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestTransition(t *testing.T) {

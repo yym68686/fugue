@@ -1,13 +1,12 @@
 package store
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestEdgeInstanceFencingIncidentSequence(t *testing.T) {

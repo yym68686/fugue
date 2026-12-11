@@ -3,16 +3,15 @@ package dnsserver
 import (
 	"context"
 	"errors"
-	"net"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"net"
+	"testing"
+	"time"
 )
 
 func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {

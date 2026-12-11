@@ -1,13 +1,12 @@
 package bundleauth
 
 import (
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestAppVersionEdgeBundleCannotRenewPastInheritedEvidence(t *testing.T) {

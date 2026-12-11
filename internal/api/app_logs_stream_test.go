@@ -3,7 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
+	appsv1 "k8s.io/api/apps/v1"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -11,12 +15,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-
-	"fugue/internal/testkit"
-	appsv1 "k8s.io/api/apps/v1"
 )
 
 func TestLogStreamResumeIsIndependentOfLiveCursor(t *testing.T) {

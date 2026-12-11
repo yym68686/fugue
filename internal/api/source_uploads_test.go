@@ -2,13 +2,12 @@ package api
 
 import (
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"testing"
 )
 
 func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {

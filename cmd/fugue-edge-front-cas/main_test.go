@@ -3,13 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/edgegroupfront"
-	"fugue/internal/testkit"
 )
 
 func TestRunEmitsBoundedActivationReceipt(t *testing.T) {

@@ -1,11 +1,10 @@
 package store
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/operationcancel"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func cancelOperationForTest(s *Store, op model.Operation, reason string) (model.Operation, error) {

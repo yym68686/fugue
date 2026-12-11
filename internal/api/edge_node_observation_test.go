@@ -1,13 +1,12 @@
 package api
 
 import (
-	"net/http"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
+	"time"
 )
 
 func TestEdgeInventoryObservationSeparatesAdmissionFromFreshness(t *testing.T) {

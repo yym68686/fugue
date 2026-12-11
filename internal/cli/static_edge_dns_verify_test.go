@@ -3,12 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"net"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func authoritativeAnswer(query *dns.Msg, ip string) *dns.Msg {

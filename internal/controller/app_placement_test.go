@@ -3,13 +3,12 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"testing"
 )
 
 func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *testing.T) {

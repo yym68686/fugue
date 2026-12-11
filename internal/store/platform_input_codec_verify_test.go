@@ -3,15 +3,13 @@ package store
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/store/internal/compilerdnsindex"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestExistingCodecInputRechecksPhysicalBytesWithoutBody(t *testing.T) {

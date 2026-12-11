@@ -3,15 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/backupworker"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/backupworker"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestLonghornBackupIsDisabledByDefault(t *testing.T) {

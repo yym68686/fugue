@@ -2,14 +2,13 @@ package api
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/platformproducer"
-	"fugue/internal/testkit"
 )
 
 func TestProjectionRequiresExactPolicyAndPreservesConfiguration(t *testing.T) {

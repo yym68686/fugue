@@ -2,14 +2,13 @@ package dnsroutesource
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestPublicationProjectionReuseReappliesCurrentSelectionAndOwnsResults(t *testing.T) {

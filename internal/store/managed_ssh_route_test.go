@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"errors"
+	"fugue/internal/managedssh"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func verifyManagedSSHRouteProjection(test *testing.T, stateStore *Store, owner model.App) {

@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/store/internal/apprelease"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/store/internal/apprelease"
-	"fugue/internal/testkit"
 )
 
 func TestAppReleaseRetirementFence(t *testing.T) {

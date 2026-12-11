@@ -1,10 +1,9 @@
 package api
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestBuildAppTechStackUsesDetectedStack(t *testing.T) {

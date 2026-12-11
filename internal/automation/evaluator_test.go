@@ -1,12 +1,11 @@
 package automation
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestEvaluatePolicyCreatesDeterministicObserveOnlyIntent(t *testing.T) {

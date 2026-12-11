@@ -3,9 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"time"
-
 	"fugue/internal/livediagnostics"
+	"time"
 )
 
 type platformDiagnosticTargetRequest struct {

@@ -3,14 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminQuarantineCommand() *cobra.Command {
@@ -28,20 +26,13 @@ func (c *CLI) newAdminQuarantineCommand() *cobra.Command {
 				if !ok {
 					return fmt.Errorf("no quarantine/deep-health record found for %s", args[0])
 				}
-				return c.renderJSONOr(map[string]any{"result": result}, func() error {
-
-					return writeNodeDeepHealth(c.stdout, result)
-				})
+				return c.renderJSONOr(map[string]any{"result": result}, func() error { return writeNodeDeepHealth(c.stdout, result) })
 			}),
 		})
-
 }
 
 func (c *CLI) newAdminSyntheticCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "synthetic",
-		Short: "Inspect public synthetic release probes",
-	}
+	cmd := &cobra.Command{Use: "synthetic", Short: "Inspect public synthetic release probes"}
 	opts := struct {
 		ReleaseID string
 		Dir       string
@@ -68,10 +59,7 @@ func (c *CLI) newAdminSyntheticCommand() *cobra.Command {
 			if opts.ReleaseID != "" {
 				payload["requested_release_id"] = opts.ReleaseID
 			}
-			return c.renderJSONOr(map[string]any{"synthetic": payload}, func() error {
-
-				return writeStringMapAny(c.stdout, payload)
-			})
+			return c.renderJSONOr(map[string]any{"synthetic": payload}, func() error { return writeStringMapAny(c.stdout, payload) })
 		},
 	}
 	list.Flags().StringVar(&opts.ReleaseID, "release", "", "Release id")

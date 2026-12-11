@@ -3,13 +3,12 @@ package dataworkspacemigration
 import (
 	"context"
 	"errors"
-	"io"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"io"
+	"strings"
+	"testing"
 )
 
 type migrationRepository struct {

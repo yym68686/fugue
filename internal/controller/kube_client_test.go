@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

@@ -3,16 +3,15 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func recoveryFixture(t *testing.T) (*Service, model.App, model.Operation) {

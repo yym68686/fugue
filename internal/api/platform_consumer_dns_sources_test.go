@@ -3,12 +3,11 @@ package api
 import (
 	"context"
 	"errors"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestDNSRouteSourceReadRechecksAssignmentAfterObservation(t *testing.T) {

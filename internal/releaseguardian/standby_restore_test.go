@@ -2,12 +2,11 @@ package releaseguardian
 
 import (
 	"context"
-	"strings"
-	"testing"
-
 	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"strings"
+	"testing"
 )
 
 type standbyRestoreActivator struct {

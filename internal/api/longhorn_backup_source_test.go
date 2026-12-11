@@ -3,14 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/backupworker"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/backupworker"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestLonghornSourceSurvivesEveryCreateWindow(t *testing.T) {

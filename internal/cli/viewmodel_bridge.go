@@ -1,10 +1,9 @@
 package cli
 
 import (
-	"strings"
-
 	"fugue/internal/cli/viewmodel"
 	"fugue/internal/model"
+	"strings"
 )
 
 func buildAppHealthView(app model.App, activeOperations []model.Operation) viewmodel.AppHealthView {
@@ -70,10 +69,7 @@ func buildProjectOverviewWorkbenchView(detail consoleProjectDetailResponse, serv
 		project = *detail.Project
 	}
 	if strings.TrimSpace(project.ID) == "" {
-		project = model.Project{
-			ID:   strings.TrimSpace(detail.ProjectID),
-			Name: strings.TrimSpace(detail.ProjectName),
-		}
+		project = model.Project{ID: strings.TrimSpace(detail.ProjectID), Name: strings.TrimSpace(detail.ProjectName)}
 	}
 	return viewmodel.NewProjectWorkbench(project, detail.Apps, services, detail.Operations)
 }

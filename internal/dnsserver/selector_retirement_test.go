@@ -3,13 +3,12 @@ package dnsserver
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"os"
+	"testing"
+	"time"
 )
 
 func physicalRecordForTest(record model.EdgeDNSRecord) model.EdgeDNSRecord {

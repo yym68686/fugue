@@ -2,6 +2,10 @@ package controller
 
 import (
 	"context"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -11,11 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 const imageTrackingLoopTestDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"

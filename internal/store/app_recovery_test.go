@@ -1,19 +1,17 @@
 package store
 
 import (
+	"context"
 	"database/sql/driver"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"sync"
 	"testing"
 	"time"
-
-	"context"
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func expectRecoveryGuardedAdmissionHydration(mock sqlmock.Sqlmock, appID string, serviceRows ...[]driver.Value) {

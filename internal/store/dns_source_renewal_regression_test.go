@@ -2,13 +2,12 @@ package store
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 // Reproduce a publisher renewing an identical full artifact while DNS has an

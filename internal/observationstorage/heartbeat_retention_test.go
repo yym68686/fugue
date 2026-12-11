@@ -5,17 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"testing"
-	"time"
-
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"github.com/jackc/pgx/v5/pgconn"
+	"os"
+	"testing"
+	"time"
 )
 
 func TestHeartbeatRetentionPostgresResumesWithSignedBoundary(t *testing.T) {

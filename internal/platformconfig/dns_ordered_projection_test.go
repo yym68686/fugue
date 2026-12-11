@@ -2,10 +2,9 @@ package platformconfig
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func orderedPolicyFixture() DNSQueryPolicy {

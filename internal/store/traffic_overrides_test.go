@@ -1,12 +1,11 @@
 package store
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/trafficoverride"
+	"testing"
+	"time"
 )
 
 func TestTrafficOverrideStoreCASAndSigningKeyRotation(t *testing.T) {

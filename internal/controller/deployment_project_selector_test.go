@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *testing.T) {

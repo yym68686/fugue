@@ -1,12 +1,11 @@
 package platformcontrol
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func boundPassingConsumer(set model.PlatformExpectedConsumerSet, expected model.PlatformExpectedConsumer, now time.Time) model.PlatformConsumerInstance {

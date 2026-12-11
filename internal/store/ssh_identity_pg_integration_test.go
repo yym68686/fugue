@@ -5,6 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/sshidentity"
 	"net/url"
 	"os"
 	"reflect"
@@ -12,10 +15,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/sshidentity"
 )
 
 func TestAppSSHIdentityPostgresIntegration(test *testing.T) {

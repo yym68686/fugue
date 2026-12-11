@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	o "fugue/internal/staticedgeobserve"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	o "fugue/internal/staticedgeobserve"
-	"fugue/internal/testkit"
 )
 
 // Exercise the optional export against Fugue's actual structured receiver.

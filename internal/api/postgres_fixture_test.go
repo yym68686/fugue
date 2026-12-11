@@ -2,12 +2,11 @@ package api
 
 import (
 	"database/sql"
-	"path/filepath"
-	"testing"
-
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"path/filepath"
+	"testing"
 )
 
 func openStoreTestSQL(t testing.TB, fixture string) *sql.DB {

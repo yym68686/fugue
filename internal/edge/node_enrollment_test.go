@@ -1,15 +1,14 @@
 package edge
 
 import (
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestPrivateEdgeEnrollmentCannotOverrideActivationOrRenewLease(t *testing.T) {

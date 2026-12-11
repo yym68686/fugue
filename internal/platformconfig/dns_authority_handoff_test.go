@@ -2,13 +2,12 @@ package platformconfig_test
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestAvailabilityHandoffPermitsOnlyDeclaredPolicyAddition(t *testing.T) {

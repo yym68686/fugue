@@ -2,14 +2,13 @@ package api
 
 import (
 	"encoding/json"
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 func TestSwitchoverAppDatabaseAllowsOwnedManagedPostgres(t *testing.T) {

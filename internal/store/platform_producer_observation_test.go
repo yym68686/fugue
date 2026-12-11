@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/platformproducer"
-	"fugue/internal/testkit"
 )
 
 func TestProducerGuardObservationAggregatesIntoFixedSlots(t *testing.T) {

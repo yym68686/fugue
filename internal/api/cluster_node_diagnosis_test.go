@@ -2,13 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/auth"
-	"fugue/internal/testkit"
 )
 
 func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {

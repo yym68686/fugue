@@ -1,13 +1,12 @@
 package api
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestBusinessRetirementReturnsHostnameToDynamicLearningOnlyAfterExplicitRemoval(t *testing.T) {

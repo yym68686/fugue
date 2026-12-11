@@ -2,11 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 func (c *CLI) newAppSyncCommand() *cobra.Command {
@@ -14,7 +12,6 @@ func (c *CLI) newAppSyncCommand() *cobra.Command {
 		"Inspect and trigger app source syncs", nil, c.newAppSyncStatusCommand(),
 		c.newAppSyncRunCommand(),
 		c.newAppSyncResumeCommand())
-
 }
 
 func (c *CLI) newAppSyncStatusCommand() *cobra.Command {
@@ -184,12 +181,7 @@ func (c *CLI) newAppSyncRunCommand() *cobra.Command {
 				return err
 			}
 			response.Operation = finalOperation
-			return c.renderJSONOr(map[string]any{
-				"app":       redactAppForOutput(app),
-				"operation": redactOperationForOutput(response.Operation),
-				"build":     response.Build,
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"app": redactAppForOutput(app), "operation": redactOperationForOutput(response.Operation), "build": response.Build}, func() error {
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: app.ID},
 					kvPair{Key: "operation_id", Value: response.Operation.ID},
@@ -236,7 +228,6 @@ func (c *CLI) newAppSyncResumeCommand() *cobra.Command {
 			return c.renderJSONOr(map[string]any{
 				"app": response.App,
 			}, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "app_id", Value: response.App.ID},
 					kvPair{Key: "source_ref", Value: sourceRef(model.AppOriginSource(response.App))},

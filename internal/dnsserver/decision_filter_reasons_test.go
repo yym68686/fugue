@@ -2,13 +2,12 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestDecisionDistinguishesPhysicalMembershipFromAnswerLimit(t *testing.T) {

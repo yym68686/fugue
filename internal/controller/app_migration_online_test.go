@@ -1,10 +1,9 @@
 package controller
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestManagedClusterRuntimeForOnlineMigration(t *testing.T) {

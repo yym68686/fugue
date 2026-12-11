@@ -2,15 +2,14 @@ package api
 
 import (
 	"encoding/json"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func physicalQueryProjectionFixture(t *testing.T) (platformIntentProjectionResponse, platformconfig.DNSQueryPolicy, map[string]compiledPhysicalDNSSelection, time.Time) {

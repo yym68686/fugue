@@ -3,12 +3,11 @@ package controller
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestControllerOperationAppEventFieldsAreRoutedAndRedacted(t *testing.T) {

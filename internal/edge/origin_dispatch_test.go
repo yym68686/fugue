@@ -3,6 +3,10 @@ package edge
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/routeprobe"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,11 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/routeprobe"
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func TestOriginDispatchThroughRealHTTPHeaders(t *testing.T) {

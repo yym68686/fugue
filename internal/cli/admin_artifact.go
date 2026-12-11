@@ -3,17 +3,14 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformsafety"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"sort"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformsafety"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminArtifactCommand() *cobra.Command {
@@ -30,7 +27,6 @@ func (c *CLI) newAdminArtifactCommand() *cobra.Command {
 		c.newAdminArtifactRollbackCommand(),
 		c.newAdminArtifactConsumersCommand(),
 		c.newAdminArtifactLKGCommand())
-
 }
 
 func (c *CLI) newAdminArtifactCreateCommand() *cobra.Command {
@@ -71,10 +67,7 @@ func (c *CLI) newAdminArtifactCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"artifact": artifact}, func() error {
-
-				return writePlatformArtifact(c.stdout, artifact)
-			})
+			return c.renderJSONOr(map[string]any{"artifact": artifact}, func() error { return writePlatformArtifact(c.stdout, artifact) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Kind, "kind", "", "Artifact kind")
@@ -101,10 +94,7 @@ func (c *CLI) newAdminArtifactListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"artifacts": artifacts}, func() error {
-
-				return writePlatformArtifactTable(c.stdout, artifacts)
-			})
+			return c.renderJSONOr(map[string]any{"artifacts": artifacts}, func() error { return writePlatformArtifactTable(c.stdout, artifacts) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Kind, "kind", "", "Artifact kind")
@@ -125,10 +115,7 @@ func (c *CLI) newAdminArtifactShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"artifact": artifact}, func() error {
-
-				return writePlatformArtifact(c.stdout, artifact)
-			})
+			return c.renderJSONOr(map[string]any{"artifact": artifact}, func() error { return writePlatformArtifact(c.stdout, artifact) })
 		}),
 	}
 }
@@ -147,10 +134,7 @@ func (c *CLI) newAdminArtifactDiffCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"left": left, "right": right, "diff": platformArtifactSafeDiff(left, right)}, func() error {
-
-				return writePlatformArtifactDiff(c.stdout, left, right)
-			})
+			return c.renderJSONOr(map[string]any{"left": left, "right": right, "diff": platformArtifactSafeDiff(left, right)}, func() error { return writePlatformArtifactDiff(c.stdout, left, right) })
 		}),
 	}
 }
@@ -166,10 +150,7 @@ func (c *CLI) newAdminArtifactValidateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writePlatformArtifactValidation(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writePlatformArtifactValidation(c.stdout, response) })
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", opts.DryRun, "Only validate without updating artifact status")
@@ -211,11 +192,7 @@ func (c *CLI) newAdminArtifactReleaseCommand() *cobra.Command {
 				if strings.TrimSpace(overrideOpts.Target) != strings.TrimSpace(args[0]) {
 					return fmt.Errorf("--confirm-target must exactly match the artifact id or generation argument")
 				}
-				opts.KernelBreakGlass = &model.PlatformKernelBreakGlassRequest{
-					ExpiresAt:          time.Now().UTC().Add(overrideOpts.TTL),
-					Confirmation:       overrideOpts.Confirmation,
-					TargetConfirmation: overrideOpts.Target,
-				}
+				opts.KernelBreakGlass = &model.PlatformKernelBreakGlassRequest{ExpiresAt: time.Now().UTC().Add(overrideOpts.TTL), Confirmation: overrideOpts.Confirmation, TargetConfirmation: overrideOpts.Target}
 			}
 			client, err := c.newClient()
 			if err != nil {
@@ -225,10 +202,7 @@ func (c *CLI) newAdminArtifactReleaseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writePlatformArtifactRelease(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writePlatformArtifactRelease(c.stdout, response) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.ReleaseChannel, "channel", "", "Release channel: shadow, gray, or full")
@@ -266,10 +240,7 @@ func (c *CLI) newAdminArtifactVerifyLKGCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writePlatformArtifactRelease(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writePlatformArtifactRelease(c.stdout, response) })
 		},
 	}
 	cmd.Flags().Int64Var(&opts.FencingToken, "fencing-token", 0, "Current release fencing token")
@@ -324,11 +295,7 @@ func (c *CLI) newAdminArtifactRollbackCommand() *cobra.Command {
 				if strings.TrimSpace(overrideOpts.Target) != strings.TrimSpace(opts.ToGeneration) {
 					return fmt.Errorf("--confirm-target must exactly match --to-generation")
 				}
-				opts.KernelBreakGlass = &model.PlatformKernelBreakGlassRequest{
-					ExpiresAt:          time.Now().UTC().Add(overrideOpts.TTL),
-					Confirmation:       overrideOpts.Confirmation,
-					TargetConfirmation: overrideOpts.Target,
-				}
+				opts.KernelBreakGlass = &model.PlatformKernelBreakGlassRequest{ExpiresAt: time.Now().UTC().Add(overrideOpts.TTL), Confirmation: overrideOpts.Confirmation, TargetConfirmation: overrideOpts.Target}
 			}
 			client, err := c.newClient()
 			if err != nil {
@@ -338,10 +305,7 @@ func (c *CLI) newAdminArtifactRollbackCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writePlatformArtifactRelease(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writePlatformArtifactRelease(c.stdout, response) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.ReleaseChannel, "channel", "full", "Release channel: shadow, gray, or full")
@@ -366,10 +330,7 @@ func (c *CLI) newAdminArtifactConsumersCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"consumers": consumers}, func() error {
-
-				return writePlatformConsumers(c.stdout, consumers)
-			})
+			return c.renderJSONOr(map[string]any{"consumers": consumers}, func() error { return writePlatformConsumers(c.stdout, consumers) })
 		}),
 	}
 }
@@ -384,19 +345,14 @@ func (c *CLI) newAdminArtifactLKGCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"lkg": lkg}, func() error {
-
-				return writePlatformLKG(c.stdout, lkg)
-			})
+			return c.renderJSONOr(map[string]any{"lkg": lkg}, func() error { return writePlatformLKG(c.stdout, lkg) })
 		}),
 	}
 }
 
 func (c *CLI) newAdminFailureContractCommand() *cobra.Command {
 	return newGroupCmd("failure-contract",
-
 		"Inspect subsystem failure contracts", []string{"failure-contracts"},
-
 		&cobra.Command{
 			Use:     "ls",
 			Aliases: []string{"list"},
@@ -406,10 +362,7 @@ func (c *CLI) newAdminFailureContractCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return c.renderJSONOr(map[string]any{"contracts": contracts}, func() error {
-
-					return writeFailureContractTable(c.stdout, contracts)
-				})
+				return c.renderJSONOr(map[string]any{"contracts": contracts}, func() error { return writeFailureContractTable(c.stdout, contracts) })
 			}),
 		},
 		&cobra.Command{
@@ -421,19 +374,14 @@ func (c *CLI) newAdminFailureContractCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return c.renderJSONOr(map[string]any{"contract": contract}, func() error {
-
-					return writeFailureContract(c.stdout, contract)
-				})
+				return c.renderJSONOr(map[string]any{"contract": contract}, func() error { return writeFailureContract(c.stdout, contract) })
 			}),
 		})
-
 }
 
 func writePlatformArtifactTable(w io.Writer, artifacts []model.PlatformArtifact) error {
 	return writeTabTable(w,
 		"ID\tKIND\tSCOPE\tGENERATION\tSTATUS\tHASH\tUPDATED", func(tw *errWriter) {
-
 			for _, artifact := range artifacts {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					artifact.ID,
@@ -443,10 +391,8 @@ func writePlatformArtifactTable(w io.Writer, artifacts []model.PlatformArtifact)
 					artifact.Status,
 					shortHash(artifact.ContentHash),
 					formatTime(artifact.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writePlatformArtifact(w io.Writer, artifact model.PlatformArtifact) error {
@@ -487,13 +433,10 @@ func writePlatformArtifactValidation(w io.Writer, response platformArtifactValid
 func writePlatformArtifactValidationResults(w io.Writer, results []model.PlatformArtifactValidationResult) error {
 	return writeTabTable(w,
 		"CHECK\tPASS\tSEVERITY\tMESSAGE", func(tw *errWriter) {
-
 			for _, result := range results {
 				tw.Printf("%s\t%t\t%s\t%s\n", result.Name, result.Pass, result.Severity, firstNonEmpty(result.Message, "-"))
-
 			}
 		})
-
 }
 
 func writePlatformArtifactRelease(w io.Writer, response platformArtifactReleaseEnvelope) error {
@@ -539,11 +482,7 @@ func writePlatformArtifactDiff(w io.Writer, left, right model.PlatformArtifact) 
 func platformArtifactSafeDiff(left, right model.PlatformArtifact) map[string][]string {
 	leftKeys := stringSet(platformArtifactTopLevelKeys(left))
 	rightKeys := stringSet(platformArtifactTopLevelKeys(right))
-	return map[string][]string{
-		"added_keys":   sortedSetDifference(rightKeys, leftKeys),
-		"removed_keys": sortedSetDifference(leftKeys, rightKeys),
-		"common_keys":  sortedSetIntersection(leftKeys, rightKeys),
-	}
+	return map[string][]string{"added_keys": sortedSetDifference(rightKeys, leftKeys), "removed_keys": sortedSetDifference(leftKeys, rightKeys), "common_keys": sortedSetIntersection(leftKeys, rightKeys)}
 }
 
 func platformArtifactTopLevelKeys(artifact model.PlatformArtifact) []string {
@@ -558,7 +497,6 @@ func platformArtifactTopLevelKeys(artifact model.PlatformArtifact) []string {
 func writePlatformConsumers(w io.Writer, consumers []model.PlatformConsumerInstance) error {
 	return writeTabTable(w,
 		"CONSUMER\tCOMPONENT\tNODE\tDESIRED\tACTUAL\tLKG\tAPPLY\tPROBE\tUPDATED", func(tw *errWriter) {
-
 			for _, consumer := range consumers {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					consumer.ConsumerID,
@@ -570,10 +508,8 @@ func writePlatformConsumers(w io.Writer, consumers []model.PlatformConsumerInsta
 					firstNonEmpty(consumer.ApplyStatus, "-"),
 					firstNonEmpty(consumer.ProbeStatus, "-"),
 					formatTime(consumer.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writePlatformLKG(w io.Writer, lkg *model.PlatformLKGSnapshot) error {
@@ -597,7 +533,6 @@ func writePlatformLKG(w io.Writer, lkg *model.PlatformLKGSnapshot) error {
 func writeFailureContractTable(w io.Writer, contracts []model.SubsystemFailureContract) error {
 	return writeTabTable(w,
 		"SUBSYSTEM\tMODES\tSIGNALS\tAUTO_QUARANTINE\tAUTO_REPAIR\tHUMAN_REQUIRED", func(tw *errWriter) {
-
 			for _, contract := range contracts {
 				tw.Printf("%s\t%d\t%d\t%t\t%t\t%t\n",
 					contract.Subsystem,
@@ -606,10 +541,8 @@ func writeFailureContractTable(w io.Writer, contracts []model.SubsystemFailureCo
 					contract.AutomaticQuarantineAllowed,
 					contract.AutomaticRepairAllowed,
 					contract.HumanApprovalRequired)
-
 			}
 		})
-
 }
 
 func writeFailureContract(w io.Writer, contract model.SubsystemFailureContract) error {

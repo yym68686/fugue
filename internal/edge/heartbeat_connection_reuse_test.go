@@ -3,6 +3,8 @@ package edge
 import (
 	"context"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -13,9 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 func TestHeartbeatSuccessReusesConnectionWithoutRepeatingPost(t *testing.T) {

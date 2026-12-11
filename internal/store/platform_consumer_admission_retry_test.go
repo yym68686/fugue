@@ -4,15 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
-	"testing"
-	"time"
-
 	"fugue/internal/platformcontrol"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
+	"regexp"
+	"testing"
+	"time"
 )
 
 func TestConsumerAdmissionLockRetryDoesNotReplayUnmarkedFailures(t *testing.T) {

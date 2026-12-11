@@ -9,16 +9,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"io"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/store/internal/compilerdnsindex"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 const testCodecFormat = "runtime-snapshot-json-chunk-codec-v2"

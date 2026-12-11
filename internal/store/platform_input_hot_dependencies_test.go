@@ -2,16 +2,15 @@ package store
 
 import (
 	"encoding/json"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {

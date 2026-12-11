@@ -2,14 +2,13 @@ package hostedpaths
 
 import (
 	"context"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestHostedCaptureGatePrioritizesGlobalWithoutOverlappingOrWaiting(t *testing.T) {

@@ -1,12 +1,11 @@
 package edgeactivation
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestRemediationRequiresHealthyActiveEpochAndInactiveTarget(t *testing.T) {

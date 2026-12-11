@@ -2,13 +2,12 @@ package localpvinventory
 
 import (
 	"database/sql"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"slices"
+	"testing"
+	"time"
 )
 
 func testRepository(t *testing.T) Repository {

@@ -7,6 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/routeprobe"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -21,12 +26,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/routeprobe"
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func TestCaddyRouteProofRejectionDrainIsRequestScoped(t *testing.T) {

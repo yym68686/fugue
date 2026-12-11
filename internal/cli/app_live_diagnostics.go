@@ -3,28 +3,23 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAppDiagnosticsCommand() *cobra.Command {
 	return newGroupCmd("diagnostics",
-
 		"Run bounded live diagnostic sessions", []string{"probe"},
-
 		c.newAppDiagnosticsStartCommand(),
 		c.newAppDiagnosticsListCommand(),
 		c.newAppDiagnosticsShowCommand(),
 		c.newAppDiagnosticsReportCommand(),
 		c.newAppDiagnosticsCancelCommand())
-
 }
 
 func (c *CLI) newAppDiagnosticsStartCommand() *cobra.Command {
@@ -95,10 +90,7 @@ func (c *CLI) newAppDiagnosticsListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderDiagnosticSessions(c.stdout, response.Sessions)
-			})
+			return c.renderJSONOr(response, func() error { return renderDiagnosticSessions(c.stdout, response.Sessions) })
 		},
 	}
 }
@@ -136,10 +128,7 @@ func (c *CLI) newAppDiagnosticsReportCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderDiagnosticReport(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return renderDiagnosticReport(c.stdout, response) })
 		},
 	}
 }
@@ -159,7 +148,6 @@ func (c *CLI) newAppDiagnosticsCancelCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "diagnostic_session", Value: response.Session.ID},
 					kvPair{Key: "canceled", Value: strconv.FormatBool(response.Canceled)},
@@ -180,7 +168,6 @@ func (c *CLI) diagnosticClientAndApp(reference string) (*Client, model.App, erro
 
 func (c *CLI) renderDiagnosticSession(session appDiagnosticSession) error {
 	return c.renderJSONOr(appDiagnosticSessionResponse{Session: session}, func() error {
-
 		return writeKeyValues(c.stdout,
 			kvPair{Key: "diagnostic_session", Value: session.ID},
 			kvPair{Key: "status", Value: session.Status},

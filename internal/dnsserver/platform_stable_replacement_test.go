@@ -1,11 +1,10 @@
 package dnsserver
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestDNSStableReplacementPreservesIndependentAuthority(t *testing.T) {

@@ -2,11 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"io"
 	"sort"
 	"strings"
-
-	"fugue/internal/model"
 )
 
 func uploadInspectionHasTopology(response inspectUploadTemplateResponse) bool {
@@ -42,12 +41,7 @@ func (c *CLI) maybeWarnTopologyCreateModeForUpload(client *Client, request impor
 }
 
 func (c *CLI) maybeWarnTopologyCreateModeForGitHub(client *Client, request importGitHubRequest) error {
-	inspection, err := client.InspectGitHubTemplate(inspectGitHubTemplateRequest{
-		RepoURL:        request.RepoURL,
-		RepoVisibility: request.RepoVisibility,
-		RepoAuthToken:  request.RepoAuthToken,
-		Branch:         request.Branch,
-	})
+	inspection, err := client.InspectGitHubTemplate(inspectGitHubTemplateRequest{RepoURL: request.RepoURL, RepoVisibility: request.RepoVisibility, RepoAuthToken: request.RepoAuthToken, Branch: request.Branch})
 	if err != nil {
 		if isOptionalTopologyPreflightError(err) {
 			return nil
@@ -150,7 +144,6 @@ func writeTopologyDeployPlanTable(w io.Writer, services []model.TopologyDeployPl
 	})
 	return writeTabTable(w,
 		"SERVICE\tACTION\tAPP\tBUILD\tROUTE", func(tw *errWriter) {
-
 			for _, service := range sorted {
 				appName := firstNonEmpty(strings.TrimSpace(service.AppName), strings.TrimSpace(service.ExistingAppName))
 				route := firstNonEmpty(strings.TrimSpace(service.PublicURL), strings.TrimSpace(service.Hostname))
@@ -163,10 +156,8 @@ func writeTopologyDeployPlanTable(w io.Writer, services []model.TopologyDeployPl
 					appName,
 					strings.TrimSpace(service.BuildStrategy),
 					route)
-
 			}
 		})
-
 }
 
 func writeTopologyDeleteCandidateTable(w io.Writer, targets []model.TopologyDeployDeleteTarget) error {
@@ -179,14 +170,11 @@ func writeTopologyDeleteCandidateTable(w io.Writer, targets []model.TopologyDepl
 	})
 	return writeTabTable(w,
 		"APP\tSERVICE\tREASON", func(tw *errWriter) {
-
 			for _, target := range sorted {
 				tw.Printf("%s\t%s\t%s\n",
 					firstNonEmpty(strings.TrimSpace(target.AppName), strings.TrimSpace(target.AppID)),
 					strings.TrimSpace(target.Service),
 					strings.TrimSpace(target.Reason))
-
 			}
 		})
-
 }

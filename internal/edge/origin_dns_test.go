@@ -3,6 +3,10 @@ package edge
 import (
 	"context"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"io"
 	"log"
 	"net"
@@ -13,11 +17,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 const edgeTestServiceHost = "backend.default.svc.cluster.local"

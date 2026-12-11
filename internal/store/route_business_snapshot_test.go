@@ -3,10 +3,9 @@ package store
 import (
 	"context"
 	"errors"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
 )
 
 func TestRouteBusinessSnapshotDatabaseErrorRollsBackWithoutResult(t *testing.T) {

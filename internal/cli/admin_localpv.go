@@ -2,20 +2,17 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminClusterNodeLocalPVCommand() *cobra.Command {
 	return newGroupCmd("localpv",
 		"Inspect Fugue LVM LocalPV inventory and decommission eligibility", nil, c.newAdminClusterNodeLocalPVListCommand(),
 		c.newAdminClusterNodeLocalPVShowCommand())
-
 }
 
 func (c *CLI) newAdminClusterNodeLocalPVListCommand() *cobra.Command {
@@ -30,10 +27,7 @@ func (c *CLI) newAdminClusterNodeLocalPVListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"inventories": inventories}, func() error {
-
-				return writeLocalPVInventoryTable(c.stdout, inventories)
-			})
+			return c.renderJSONOr(map[string]any{"inventories": inventories}, func() error { return writeLocalPVInventoryTable(c.stdout, inventories) })
 		}),
 	}
 	addImageCacheNodeFilterFlags(cmd, &opts)
@@ -54,10 +48,7 @@ func (c *CLI) newAdminClusterNodeLocalPVShowCommand() *cobra.Command {
 				return fmt.Errorf("no LocalPV inventory found for node %s", args[0])
 			}
 			inventory := newestLocalPVInventory(inventories)
-			return c.renderJSONOr(map[string]any{"inventory": inventory}, func() error {
-
-				return writeLocalPVInventoryDetail(c.stdout, inventory)
-			})
+			return c.renderJSONOr(map[string]any{"inventory": inventory}, func() error { return writeLocalPVInventoryDetail(c.stdout, inventory) })
 		}),
 	}
 }
@@ -72,7 +63,6 @@ func writeLocalPVInventoryTable(w io.Writer, inventories []model.LocalPVInventor
 	})
 	return writeTabTable(w,
 		"NODE\tELIGIBILITY\tVG\tIMAGE\tIMAGE_SIZE\tFREE\tLVS\tACTIVE_LVS\tBOUND_PVS\tOBSERVED\tUNSAFE_REASONS", func(tw *errWriter) {
-
 			for _, inventory := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n",
 					firstNonEmpty(strings.TrimSpace(inventory.ClusterNodeName), strings.TrimSpace(inventory.NodeID), "-"),
@@ -86,10 +76,8 @@ func writeLocalPVInventoryTable(w io.Writer, inventories []model.LocalPVInventor
 					inventory.BoundPVCount,
 					formatTime(inventory.ObservedAt),
 					firstNonEmpty(strings.Join(inventory.UnsafeReasons, ","), "-"))
-
 			}
 		})
-
 }
 
 func writeLocalPVInventoryDetail(w io.Writer, inventory model.LocalPVInventory) error {

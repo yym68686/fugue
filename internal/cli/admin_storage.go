@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"github.com/spf13/cobra"
 	"net/http"
 	"strings"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminStorageCommand() *cobra.Command {

@@ -1,14 +1,13 @@
 package store
 
 import (
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestConsumerLaneTransitionRetainsGlobalReplayCursor(t *testing.T) {

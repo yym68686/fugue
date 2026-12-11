@@ -4,13 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestLocalInputPinRejectsInvalidIntentBeforeDatabaseAccess(t *testing.T) {

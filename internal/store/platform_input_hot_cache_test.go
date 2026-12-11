@@ -4,15 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fugue/internal/inputarchive"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5/pgconn"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/inputarchive"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func hotCacheSnapshot(t *testing.T, conn *sql.Conn) *sql.Tx {

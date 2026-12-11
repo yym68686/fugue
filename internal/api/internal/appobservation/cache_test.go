@@ -2,13 +2,12 @@ package appobservation_test
 
 import (
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestObservationSequenceIsMonotonic(t *testing.T) {

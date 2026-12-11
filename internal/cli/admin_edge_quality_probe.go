@@ -2,11 +2,10 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-	"time"
-
 	"fugue/internal/edgequality"
 	"github.com/spf13/cobra"
+	"strings"
+	"time"
 )
 
 func (c *CLI) newAdminEdgeQualityProbeCommand() *cobra.Command {

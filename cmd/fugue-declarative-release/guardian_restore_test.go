@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubernetesfake "k8s.io/client-go/kubernetes/fake"
+	"strings"
+	"testing"
+	"time"
 )
 
 // The workload is already back at its exact LKG. This makes the metadata

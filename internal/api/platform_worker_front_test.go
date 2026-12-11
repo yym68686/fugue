@@ -4,6 +4,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,15 +18,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/store"
-
-	"fugue/internal/testkit"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestParseWorkerFrontBindings(t *testing.T) {

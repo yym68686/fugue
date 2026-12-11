@@ -1,12 +1,11 @@
 package api
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestBuildClusterNodePolicyViewFallsBackToLiveStateForSyntheticRuntimeMachine(t *testing.T) {

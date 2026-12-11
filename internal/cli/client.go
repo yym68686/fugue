@@ -7,14 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 const (
@@ -543,10 +542,7 @@ func (c *Client) ListApps() ([]model.App, error) {
 }
 
 func (c *Client) ListAppsWithLiveStatus(includeLiveStatus bool) ([]model.App, error) {
-	return c.ListAppsWithOptions(listAppsOptions{
-		IncludeLiveStatus:    includeLiveStatus,
-		IncludeResourceUsage: true,
-	})
+	return c.ListAppsWithOptions(listAppsOptions{IncludeLiveStatus: includeLiveStatus, IncludeResourceUsage: true})
 }
 
 type listAppsOptions struct {
@@ -632,7 +628,6 @@ func (c *Client) doMultipartJSONWithTimeout(relativePath string, requestBody any
 func (c *Client) doMultipartJSONWithFileField(relativePath string, requestBody any, fileFieldName, fileName string, fileBytes []byte, responseBody any) error {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-
 	requestJSON, err := json.Marshal(requestBody)
 	if err != nil {
 		return fmt.Errorf("marshal request: %w", err)
@@ -650,14 +645,12 @@ func (c *Client) doMultipartJSONWithFileField(relativePath string, requestBody a
 	if err := writer.Close(); err != nil {
 		return fmt.Errorf("close multipart writer: %w", err)
 	}
-
 	httpReq, err := http.NewRequest(http.MethodPost, c.resolveURL(relativePath), &body)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+c.token)
 	httpReq.Header.Set("Content-Type", writer.FormDataContentType())
-
 	response, err := c.doWithResponse(httpReq)
 	if err != nil {
 		return err
@@ -902,11 +895,7 @@ func (c *Client) GetAppFilesystemFile(id, component, requestPath, pod string, ma
 }
 
 func (c *Client) PutAppFilesystemFile(id, component, requestPath, content, encoding, pod string, mode int32, mkdirParents bool) (appFilesystemMutationResponse, error) {
-	req := map[string]any{
-		"path":          strings.TrimSpace(requestPath),
-		"content":       content,
-		"mkdir_parents": mkdirParents,
-	}
+	req := map[string]any{"path": strings.TrimSpace(requestPath), "content": content, "mkdir_parents": mkdirParents}
 	if strings.TrimSpace(encoding) != "" {
 		req["encoding"] = strings.TrimSpace(encoding)
 	}
@@ -917,10 +906,7 @@ func (c *Client) PutAppFilesystemFile(id, component, requestPath, content, encod
 }
 
 func (c *Client) CreateAppFilesystemDirectory(id, component, requestPath, pod string, mode int32, parents bool) (appFilesystemMutationResponse, error) {
-	req := map[string]any{
-		"path":    strings.TrimSpace(requestPath),
-		"parents": parents,
-	}
+	req := map[string]any{"path": strings.TrimSpace(requestPath), "parents": parents}
 	if mode > 0 {
 		req["mode"] = mode
 	}

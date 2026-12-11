@@ -2,13 +2,12 @@ package api
 
 import (
 	"errors"
-	"net/http"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
 )
 
 func TestCancelOperationRequiresConfirmationAtAPIAndCancelsPending(t *testing.T) {

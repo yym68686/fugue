@@ -2,15 +2,14 @@ package main
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"strings"
+	"testing"
 )
 
 func TestHeldWorkerFinalObservationUsesSameFrozenMembersAsActivation(t *testing.T) {

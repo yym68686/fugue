@@ -2,11 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 func (c *CLI) newAppWorkloadCommand() *cobra.Command {

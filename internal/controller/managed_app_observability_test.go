@@ -2,13 +2,12 @@ package controller
 
 import (
 	"context"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestManagedAppOnlineRolloutSnapshotIgnoresBindingAndBackingServiceObservedDrift(t *testing.T) {

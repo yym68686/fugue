@@ -3,15 +3,13 @@ package cli
 import (
 	"crypto/tls"
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
-
 	"time"
-
-	"github.com/spf13/cobra"
 )
 
 type edgeCacheCheckOptions struct {
@@ -93,7 +91,6 @@ func (c *CLI) checkEdgeCache(client *Client, rawURL string, opts edgeCacheCheckO
 	if err != nil {
 		return edgeCacheCheckReport{}, err
 	}
-
 	httpClient := &http.Client{
 		Timeout: opts.Timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -108,7 +105,6 @@ func (c *CLI) checkEdgeCache(client *Client, rawURL string, opts edgeCacheCheckO
 		installAppRequestEdgeDialOverride(transport, *override)
 	}
 	httpClient.Transport = transport
-
 	attempts := opts.Attempts
 	if attempts <= 0 {
 		attempts = 2
@@ -119,7 +115,6 @@ func (c *CLI) checkEdgeCache(client *Client, rawURL string, opts edgeCacheCheckO
 	if override != nil {
 		report.EdgeTarget = strings.TrimSpace(override.ConnectIP)
 	}
-
 	for attempt := 1; attempt <= attempts; attempt++ {
 		start := time.Now()
 		req, err := http.NewRequest(http.MethodGet, parsedURL.String(), nil)
@@ -147,7 +142,6 @@ func (c *CLI) checkEdgeCache(client *Client, rawURL string, opts edgeCacheCheckO
 		_ = resp.Body.Close()
 		report.Attempts = append(report.Attempts, entry)
 	}
-
 	report.Pass = len(report.Attempts) >= 2 && strings.EqualFold(strings.TrimSpace(report.Attempts[len(report.Attempts)-1].CacheStatus), "hit")
 	return report, nil
 }
@@ -178,12 +172,7 @@ func (c *CLI) resolveEdgeCacheOverride(client *Client, parsedURL *url.URL, opts 
 		if net.ParseIP(ip) == nil {
 			return nil, fmt.Errorf("--edge-ip must be an IP address")
 		}
-		return &appRequestEdgeOverride{
-			Host:      host,
-			Port:      port,
-			ConnectIP: ip,
-			Source:    "edge_ip",
-		}, nil
+		return &appRequestEdgeOverride{Host: host, Port: port, ConnectIP: ip, Source: "edge_ip"}, nil
 	}
 	if groupID := strings.TrimSpace(opts.EdgeGroup); groupID != "" {
 		response, err := client.ListEdgeNodes(groupID)
@@ -194,12 +183,7 @@ func (c *CLI) resolveEdgeCacheOverride(client *Client, parsedURL *url.URL, opts 
 		if !ok {
 			return nil, fmt.Errorf("no healthy edge node with a public IP found for edge group %s", groupID)
 		}
-		return &appRequestEdgeOverride{
-			Host:      host,
-			Port:      port,
-			ConnectIP: ip,
-			Source:    "edge_group:" + strings.TrimSpace(node.EdgeGroupID),
-		}, nil
+		return &appRequestEdgeOverride{Host: host, Port: port, ConnectIP: ip, Source: "edge_group:" + strings.TrimSpace(node.EdgeGroupID)}, nil
 	}
 	override, err := appRequestResolveOverrideForURL(opts.Resolve, parsedURL)
 	if err != nil {
@@ -221,7 +205,6 @@ func writeEdgeCacheCheck(w io.Writer, report edgeCacheCheckReport) error {
 	}
 	return writeTabTable(w,
 		"ATTEMPT\tSTATUS\tCACHE\tCACHE_CONTROL\tDURATION\tERROR", func(tw *errWriter) {
-
 			for _, attempt := range report.Attempts {
 				tw.Printf("%d\t%s\t%s\t%s\t%s\t%s\n",
 					attempt.Index,
@@ -230,8 +213,6 @@ func writeEdgeCacheCheck(w io.Writer, report edgeCacheCheckReport) error {
 					firstNonEmpty(attempt.CacheControl, "-"),
 					attempt.Duration.Truncate(time.Millisecond),
 					firstNonEmpty(attempt.Error, "-"))
-
 			}
 		})
-
 }

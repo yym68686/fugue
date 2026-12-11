@@ -6,19 +6,17 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"os"
-	"strings"
-	"testing"
-	"time"
-
-	"github.com/jackc/pgx/v5"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"github.com/jackc/pgx/v5"
+	"os"
+	"strings"
+	"testing"
+	"time"
 )
 
 //go:embed gate_policy.sql

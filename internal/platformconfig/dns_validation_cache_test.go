@@ -3,13 +3,12 @@ package platformconfig_test
 import (
 	"encoding/json"
 	"fmt"
-	"sync/atomic"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"sync/atomic"
+	"testing"
 )
 
 func largeDNSValidationArtifact(t testing.TB) model.PlatformArtifact {

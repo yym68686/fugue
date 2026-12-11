@@ -1,13 +1,12 @@
 package routeartifact
 
 import (
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestScopedDNSReceiptRejectsAWithheldAddressInTheSignedRR(t *testing.T) {

@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 type deploymentRecoveryObserver struct {

@@ -3,6 +3,9 @@ package edgecontrol
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/trafficbinding"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,10 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/trafficbinding"
 )
 
 func TestNeutralControlUsesOnlyBoundPodExchange(t *testing.T) {

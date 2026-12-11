@@ -8,15 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
-	"os"
-	"path/filepath"
-	"testing"
-	"time"
-
 	"fugue/internal/edge/relayroute"
 	"fugue/internal/model"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
 )
 
 func TestVerifyDeliveryAuthenticatesBeforeLeasePublication(t *testing.T) {

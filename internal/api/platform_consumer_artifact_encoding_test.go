@@ -4,15 +4,14 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/platformsafety"
-	"fugue/internal/testkit"
 )
 
 func TestAssignedArtifactContentCodingPreservesEntireEnvelope(t *testing.T) {

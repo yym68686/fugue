@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/tui"
 	"net/http"
 	"net/url"
 	"sort"
@@ -12,9 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/tui"
 )
 
 type tuiProvider struct {

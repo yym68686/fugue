@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/url"
@@ -9,9 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
-
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 const clusterResourceSortFields = "cpu-request, cpu-usage, cpu-recommended, cpu-capacity, memory-request, memory-usage, memory-recommended, name, namespace, pods"
@@ -55,7 +54,6 @@ func (c *CLI) newAdminClusterResourcesCommand() *cobra.Command {
 				report.Services = report.Services[:limit]
 			}
 			return c.renderJSONOr(report, func() error {
-
 				return writeClusterResourceTable(c.stdout, report, memory || strings.HasPrefix(field, "memory-"))
 			})
 		},

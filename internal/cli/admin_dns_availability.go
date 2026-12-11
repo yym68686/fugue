@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/platformproducer"
+	"github.com/spf13/cobra"
 	"net"
 	"net/http"
 	"net/url"
@@ -12,12 +16,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/platformproducer"
-
-	"github.com/spf13/cobra"
 )
 
 type dnsAvailabilityOptions struct {

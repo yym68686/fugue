@@ -2,12 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type appRouteAvailability struct {
@@ -682,10 +681,7 @@ func (c *Client) GetProjectRouteTable(projectID string) (projectRouteTableRespon
 }
 
 func (c *Client) PutProjectRouteTable(projectID string, table model.ProjectRouteTable) (projectRouteTableResponse, error) {
-	request := map[string]any{
-		"domains":     table.Domains,
-		"entrypoints": table.Entrypoints,
-	}
+	request := map[string]any{"domains": table.Domains, "entrypoints": table.Entrypoints}
 	return doOpenAPI[projectRouteTableResponse](c, opPutProjectRoutes, request, projectID)
 }
 
@@ -743,10 +739,7 @@ func (c *Client) GetAppImageTrackingDiagnosis(id string) (appImageTrackingDiagno
 }
 
 func (c *Client) PutAppImageTracking(id, imageRef string, enabled bool) (appImageTrackingResponse, error) {
-	request := map[string]any{
-		"image_ref": strings.TrimSpace(imageRef),
-		"enabled":   enabled,
-	}
+	request := map[string]any{"image_ref": strings.TrimSpace(imageRef), "enabled": enabled}
 	return doOpenAPI[appImageTrackingResponse](c, opPutAppImageTracking, request, id)
 }
 
@@ -901,10 +894,7 @@ type databaseLocalizeRequest struct {
 }
 
 func (c *Client) LocalizeAppDatabase(id, targetNodeName, targetRuntimeID string) (operationResponse, error) {
-	return c.LocalizeAppDatabaseWithOptions(id, databaseLocalizeRequest{
-		TargetNodeName:  targetNodeName,
-		TargetRuntimeID: targetRuntimeID,
-	})
+	return c.LocalizeAppDatabaseWithOptions(id, databaseLocalizeRequest{TargetNodeName: targetNodeName, TargetRuntimeID: targetRuntimeID})
 }
 
 func (c *Client) LocalizeAppDatabaseWithOptions(id string, opts databaseLocalizeRequest) (operationResponse, error) {
@@ -999,10 +989,7 @@ func (c *Client) ResumeOrphanManagedApp(appID string) (orphanManagedAppLifecycle
 }
 
 func (c *Client) DeleteOrphanManagedApp(appID, backupArtifactID string) (orphanManagedAppDeleteResponse, error) {
-	return doOpenAPI[orphanManagedAppDeleteResponse](c, opDeleteManagedPostgresOrphan, map[string]string{
-		"confirm_app_id":     appID,
-		"backup_artifact_id": backupArtifactID,
-	}, appID)
+	return doOpenAPI[orphanManagedAppDeleteResponse](c, opDeleteManagedPostgresOrphan, map[string]string{"confirm_app_id": appID, "backup_artifact_id": backupArtifactID}, appID)
 }
 
 func (c *Client) MoveBackingServiceProject(id string, request serviceProjectMoveRequest) (projectMovePlan, error) {
@@ -1010,10 +997,7 @@ func (c *Client) MoveBackingServiceProject(id string, request serviceProjectMove
 }
 
 func (c *Client) LocalizeBackingService(id, targetRuntimeID, targetNodeName string) (backingServiceMigrateResponse, error) {
-	return c.LocalizeBackingServiceWithOptions(id, databaseLocalizeRequest{
-		TargetRuntimeID: targetRuntimeID,
-		TargetNodeName:  targetNodeName,
-	})
+	return c.LocalizeBackingServiceWithOptions(id, databaseLocalizeRequest{TargetRuntimeID: targetRuntimeID, TargetNodeName: targetNodeName})
 }
 
 func (c *Client) LocalizeBackingServiceWithOptions(id string, opts databaseLocalizeRequest) (backingServiceMigrateResponse, error) {
@@ -1090,10 +1074,7 @@ func (c *Client) ListAPIKeys() ([]model.APIKey, error) {
 }
 
 func (c *Client) CreateAPIKey(tenantID, label string, scopes []string) (apiKeySecretResponse, error) {
-	request := map[string]any{
-		"label":  strings.TrimSpace(label),
-		"scopes": scopes,
-	}
+	request := map[string]any{"label": strings.TrimSpace(label), "scopes": scopes}
 	if trimmed := strings.TrimSpace(tenantID); trimmed != "" {
 		request["tenant_id"] = trimmed
 	}

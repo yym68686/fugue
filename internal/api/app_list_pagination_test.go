@@ -2,13 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/url"
 	"slices"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {

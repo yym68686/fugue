@@ -3,16 +3,15 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	retirement "fugue/internal/releaseretirement/contract"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	retirement "fugue/internal/releaseretirement/contract"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRelease, *drainWorkloadFixture, map[string]any, *int) {

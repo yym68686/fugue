@@ -2,9 +2,6 @@ package releaseguardian
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
@@ -12,6 +9,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"testing"
+	"time"
 )
 
 func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *testing.T) {

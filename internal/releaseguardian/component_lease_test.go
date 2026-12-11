@@ -2,15 +2,14 @@ package releaseguardian
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"testing"
+	"time"
 )
 
 func TestNodeWorkerComponentLeaseExcludesAnAlreadyRunningGroupWriter(t *testing.T) {

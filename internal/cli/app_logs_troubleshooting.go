@@ -2,15 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type appLogQueryOptions struct {
@@ -58,10 +56,7 @@ For app-owned business log tables, prefer "app logs table". The old
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderAppObservabilityLogs(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return renderAppObservabilityLogs(c.stdout, response) })
 		}),
 	}
 	addAppObservabilityWindowFlags(cmd, &obsOpts.appObservabilityWindowOptions)
@@ -74,12 +69,7 @@ For app-owned business log tables, prefer "app logs table". The old
 }
 
 func (c *CLI) newAppLogsTableCommand() *cobra.Command {
-	opts := appLogQueryOptions{
-		TimeColumn: "created_at",
-		SortOrder:  "desc",
-		Limit:      200,
-		Timeout:    10 * time.Second,
-	}
+	opts := appLogQueryOptions{TimeColumn: "created_at", SortOrder: "desc", Limit: 200, Timeout: 10 * time.Second}
 	cmd := &cobra.Command{
 		Use:   "table <app>",
 		Short: "Query app-owned business log tables with time-window filters",
@@ -93,12 +83,7 @@ func (c *CLI) newAppLogsTableCommand() *cobra.Command {
 }
 
 func defaultAppLogQueryOptions() appLogQueryOptions {
-	return appLogQueryOptions{
-		TimeColumn: "created_at",
-		SortOrder:  "desc",
-		Limit:      200,
-		Timeout:    10 * time.Second,
-	}
+	return appLogQueryOptions{TimeColumn: "created_at", SortOrder: "desc", Limit: 200, Timeout: 10 * time.Second}
 }
 
 func addAppLogTableQueryFlags(cmd *cobra.Command, opts *appLogQueryOptions, includeSharedWindowFlags bool) {
@@ -128,10 +113,7 @@ func (c *CLI) runAppLogsTableQuery(client *Client, appID string, opts appLogQuer
 	if err != nil {
 		return err
 	}
-	return c.renderJSONOr(result, func() error {
-
-		return renderAppDatabaseQueryResult(c.stdout, result)
-	})
+	return c.renderJSONOr(result, func() error { return renderAppDatabaseQueryResult(c.stdout, result) })
 }
 
 func appLogsQueryUsesBusinessTable(cmd *cobra.Command, opts appLogQueryOptions) bool {
@@ -188,7 +170,6 @@ func buildAppLogQueryStatement(opts appLogQueryOptions, now time.Time) (string, 
 	} else if err != nil && !isMissingSQLSelection(err) {
 		return "", err
 	}
-
 	tableName := strings.TrimSpace(opts.Table)
 	if tableName == "" {
 		return "", fmt.Errorf("--table is required when --sql or --file is not used")
@@ -196,7 +177,6 @@ func buildAppLogQueryStatement(opts appLogQueryOptions, now time.Time) (string, 
 	if opts.Limit <= 0 {
 		return "", fmt.Errorf("--limit must be greater than zero")
 	}
-
 	selectClause, err := buildStructuredSelectClause(opts.Columns)
 	if err != nil {
 		return "", err
@@ -205,7 +185,6 @@ func buildAppLogQueryStatement(opts appLogQueryOptions, now time.Time) (string, 
 	if timeColumn == "" {
 		timeColumn = "created_at"
 	}
-
 	predicates := make([]string, 0, len(opts.Match)+len(opts.Contains)+2)
 	if since, ok, err := parseDiagnosticTimeWindowValue(opts.Since, now); err != nil {
 		return "", err
@@ -225,7 +204,6 @@ func buildAppLogQueryStatement(opts appLogQueryOptions, now time.Time) (string, 
 		}
 		predicates = append(predicates, fmt.Sprintf("%s <= %s::timestamptz", column, sqlStringLiteral(until.Format(time.RFC3339Nano))))
 	}
-
 	matchPredicates, err := buildStructuredLogPredicates(opts.Match, false)
 	if err != nil {
 		return "", err
@@ -236,7 +214,6 @@ func buildAppLogQueryStatement(opts appLogQueryOptions, now time.Time) (string, 
 		return "", err
 	}
 	predicates = append(predicates, containsPredicates...)
-
 	tableIdentifier, err := quoteSQLIdentifierPath(tableName)
 	if err != nil {
 		return "", err
@@ -256,7 +233,6 @@ func buildAppLogQueryStatement(opts appLogQueryOptions, now time.Time) (string, 
 	if sortOrder != "ASC" && sortOrder != "DESC" {
 		return "", fmt.Errorf("--sort-order must be asc or desc")
 	}
-
 	statement := fmt.Sprintf("select %s from %s", selectClause, tableIdentifier)
 	if len(predicates) > 0 {
 		statement += " where " + strings.Join(predicates, " and ")

@@ -2,14 +2,13 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestDNSAddressRecoveryIsIndependentOfSameNameMailAndText(t *testing.T) {

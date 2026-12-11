@@ -1,15 +1,14 @@
 package api
 
 import (
+	"fugue/internal/api/internal/runtimepreview"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/api/internal/runtimepreview"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func TestRuntimeSummaryPreservesResponseMetadata(t *testing.T) {

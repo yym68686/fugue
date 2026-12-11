@@ -3,15 +3,14 @@ package store
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 // Preserve the previous complete-object decoder as an independent oracle.

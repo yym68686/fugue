@@ -5,10 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/livediagnostics"
-	"sync"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -18,6 +14,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"sync"
+	"testing"
+	"time"
 )
 
 func TestAdmissionSerializesReplicasAndRespectsGlobalBudget(t *testing.T) {

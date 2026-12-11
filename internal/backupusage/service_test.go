@@ -3,6 +3,7 @@ package backupusage
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
 	"go/parser"
 	"go/token"
 	"os"
@@ -10,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type readScope struct {
@@ -71,10 +70,7 @@ func newTestService(now *time.Time) (*Service, *testSource) {
 			},
 		}},
 	}
-	svc := New(f, Config{
-		CacheTTL: 30 * time.Second, InventoryRefreshInterval: 15 * time.Minute,
-		ArtifactGCGrace: time.Hour, FailedRunGCGrace: time.Hour,
-	})
+	svc := New(f, Config{CacheTTL: 30 * time.Second, InventoryRefreshInterval: 15 * time.Minute, ArtifactGCGrace: time.Hour, FailedRunGCGrace: time.Hour})
 	svc.now = func() time.Time { return *now }
 	return svc, f
 }
@@ -83,7 +79,6 @@ func TestBackupUsageServiceScopesAndExpiresOnlyPhysicalCache(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	svc, source := newTestService(&now)
 	tenantA, tenantB, admin := readScope{"a", false}, readScope{"b", false}, readScope{"", true}
-
 	check := func(scope readScope, wantBillable, wantPhysical int64, wantReads int) {
 		t.Helper()
 		got, err := svc.Load(t.Context(), scope.tenant, scope.admin)
@@ -94,12 +89,10 @@ func TestBackupUsageServiceScopesAndExpiresOnlyPhysicalCache(t *testing.T) {
 			t.Fatalf("scope %+v: reconciliation reads=%d, want %d", scope, got, wantReads)
 		}
 	}
-
 	source.ledger[tenantA], source.ledger[tenantB], source.ledger[admin] = 11, 31, 91
 	check(tenantA, 11, 10, 1)
 	check(tenantB, 31, 30, 1)
 	check(admin, 91, 90, 1)
-
 	source.ledger[tenantA] = 12
 	refreshed := *source.inventory.Complete
 	refreshed.Totals = map[string]InventoryTotals{"tenant:a": {Count: 1, Bytes: 13}}
@@ -124,7 +117,6 @@ func TestBackupUsageServiceRejectsUnfinishedSnapshotWithoutLosingLedger(t *testi
 	source.ledger[readScope{"a", false}] = 17
 	source.inventory.Complete.FinishedAt = nil
 	source.inventory.Current = &InventoryProgress{Generation: "in-flight", Pages: 2, Objects: 7}
-
 	got, err := svc.Load(t.Context(), "a", false)
 	if err != nil || got.BillableBytes != 17 || got.PhysicalBytes != nil || got.PhysicalObjectCount != nil {
 		t.Fatalf("unfinished inventory produced %+v, err=%v", got, err)

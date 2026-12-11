@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	retirement "fugue/internal/releaseretirement/contract"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestReleaseRetirementPortRejectsEmptyScope(t *testing.T) {

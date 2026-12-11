@@ -2,13 +2,12 @@ package api
 
 import (
 	"bytes"
+	"fugue/internal/model"
+	"fugue/internal/sshidentity"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/sshidentity"
 )
 
 func TestSSHIdentityPreparationIsPublicOnlyAndDoesNotDeploy(test *testing.T) {

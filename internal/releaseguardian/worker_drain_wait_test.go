@@ -2,11 +2,10 @@ package releaseguardian
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPersistedWorkerDrainResumesOnlySameCandidate(t *testing.T) {

@@ -1,12 +1,11 @@
 package releaseflow
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
 )
 
 func newStoreTestDatabase(t testing.TB, fixture string) *store.Store {

@@ -5,6 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,11 +16,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/platformproducer"
-	"fugue/internal/testkit"
 )
 
 func availabilityTestBaseline() (platformStateArtifactEnvelope, model.PlatformPublicationPrecondition, *model.PlatformLKGSnapshot) {

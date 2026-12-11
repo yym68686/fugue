@@ -2,12 +2,10 @@ package backupfence
 
 import (
 	"errors"
-	"testing"
-
 	"fugue/internal/store/contract"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
 )
 
 func TestRecoveryRequiresBothFencesInTheCallerTransaction(t *testing.T) {

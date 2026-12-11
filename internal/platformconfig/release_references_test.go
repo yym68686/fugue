@@ -2,11 +2,10 @@ package platformconfig
 
 import (
 	"errors"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestReleaseSetReferencesPreserveValidationBoundary(t *testing.T) {

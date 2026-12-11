@@ -3,15 +3,13 @@ package cli
 import (
 	"encoding/base64"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"path"
 	"strings"
 	"unicode/utf8"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type workspaceCommonOptions struct {
@@ -46,15 +44,12 @@ type workspaceRemoveOptions struct {
 
 func (c *CLI) newFilesystemCommand() *cobra.Command {
 	return newGroupCmd("fs",
-
 		"Browse application business files", []string{"filesystem"},
-
 		c.newWorkspaceListCommand(),
 		c.newWorkspaceReadCommand(),
 		c.newWorkspaceWriteCommand(),
 		c.newWorkspaceMkdirCommand(),
 		c.newWorkspaceRemoveCommand())
-
 }
 
 func (c *CLI) newWorkspaceListCommand() *cobra.Command {
@@ -81,10 +76,7 @@ func (c *CLI) newWorkspaceListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeWorkspaceTree(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writeWorkspaceTree(c.stdout, response) })
 		}),
 	}
 	bindWorkspaceCommonFlags(cmd, &opts)
@@ -346,7 +338,6 @@ func resolveFilesystemPathForCLI(app model.App, raw string, allowRoot bool, sour
 			return "", fmt.Errorf("path is required")
 		}
 	}
-
 	root, rootErr := workspaceRoot(app)
 	switch source {
 	case "persistent":
@@ -492,7 +483,6 @@ func loadWorkspaceWriteContent(opts workspaceWriteOptions) ([]byte, error) {
 	case hasContent:
 		return []byte(opts.Content), nil
 	}
-
 	fromFile := strings.TrimSpace(opts.FromFile)
 	if fromFile == "-" {
 		return io.ReadAll(os.Stdin)

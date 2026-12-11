@@ -1,12 +1,11 @@
 package nodepolicy
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/nodeplacement"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestBuildMachineNodeLabelsPatchPreservesLocationMetadataForDNSOnlyNode(t *testing.T) {

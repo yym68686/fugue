@@ -1,11 +1,10 @@
 package api
 
 import (
-	"net/http/httptest"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"net/http/httptest"
+	"testing"
 )
 
 func TestResolveIdempotencyKeyPrefersHeader(t *testing.T) {

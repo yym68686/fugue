@@ -2,13 +2,12 @@ package evidence
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {

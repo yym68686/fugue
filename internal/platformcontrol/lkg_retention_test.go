@@ -2,11 +2,10 @@ package platformcontrol
 
 import (
 	"fmt"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPlanPlatformLKGHistoryGCProtectsVerifiedPinnedAndMinimumHistory(t *testing.T) {

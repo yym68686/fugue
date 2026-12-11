@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fugue/internal/managedssh"
 	"io"
 	"net"
 	"os"
@@ -12,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
 )
 
 func TestBackgroundServiceFixture(test *testing.T) {

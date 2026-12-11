@@ -2,11 +2,10 @@ package api
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestDynamicQualityRestoreRetainsHistoricalProofLifetime(t *testing.T) {

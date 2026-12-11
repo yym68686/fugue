@@ -8,11 +8,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"regexp"
+	"testing"
 )
 
 func TestCompilerInputWritesBoundedBatchesWithoutReusingEncoderBytes(t *testing.T) {

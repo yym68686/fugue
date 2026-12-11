@@ -3,13 +3,12 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestManagedSSHCLIRequiresExplicitGenerationAndPreservesSpec(test *testing.T) {

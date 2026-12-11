@@ -6,11 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/observationstorage"
@@ -19,6 +14,10 @@ import (
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPostgresPeriodicQualityEvidenceFencePreservesForegroundAdmission(t *testing.T) {

@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/observability"
 	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/observability"
 )
 
 // Historical standalone publication is retained solely for migration fixtures.

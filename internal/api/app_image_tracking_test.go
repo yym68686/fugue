@@ -2,14 +2,13 @@ package api
 
 import (
 	"context"
-	"net/http"
-	"strings"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
 )
 
 func TestSyncAppImageReturnsActiveOperationWhenTrackedDigestMatchesDesiredSource(t *testing.T) {

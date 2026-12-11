@@ -1,12 +1,11 @@
 package api
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {

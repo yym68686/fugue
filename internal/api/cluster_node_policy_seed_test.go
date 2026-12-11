@@ -3,6 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/api/internal/nodepolicy"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,12 +15,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/api/internal/nodepolicy"
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *testing.T) {

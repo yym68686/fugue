@@ -1,14 +1,13 @@
 package api
 
 import (
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestClientProbeCapacityWitnessPreservesPhysicalProofAndObservationTimes(t *testing.T) {

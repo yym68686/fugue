@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/prewarmconfig"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"os/exec"
@@ -12,9 +14,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"fugue/internal/prewarmconfig"
-	"fugue/internal/testkit"
 )
 
 func TestTrackedPlatformSourcesContainNoBusinessCoupling(t *testing.T) {

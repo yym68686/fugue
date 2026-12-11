@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
 	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/tcpdiag"
-	"fugue/internal/testkit"
 )
 
 func TestOriginProbeAllRoutesUsesBoundedRoundRobinWithoutBusinessBytes(t *testing.T) {

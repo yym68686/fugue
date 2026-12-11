@@ -1,12 +1,10 @@
 package store
 
 import (
-	"testing"
-
 	"fugue/internal/model"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
 )
 
 func TestPostgresAuthorityConsumerObservationIsBounded(t *testing.T) {

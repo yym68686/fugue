@@ -2,11 +2,10 @@ package platformproducer
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func retirementTestArtifact(t *testing.T, id, kind, generation string, sequence int64, value any) model.PlatformArtifact {

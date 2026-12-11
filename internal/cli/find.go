@@ -2,12 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
-
-	"github.com/spf13/cobra"
-
-	"fugue/internal/model"
 )
 
 func (c *CLI) newFindCommand() *cobra.Command {
@@ -23,10 +21,7 @@ func (c *CLI) newFindCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeFindResponse(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writeFindResponse(c.stdout, response) })
 		}),
 	}
 	cmd.Flags().StringArrayVar(&types, "type", nil, "Restrict resource kind; repeat or pass comma-separated values")
@@ -79,7 +74,6 @@ func writeFindResponse(w io.Writer, response model.SearchResponse) error {
 func writeFindResultTable(w io.Writer, results []model.SearchResult) error {
 	return writeTabTable(w,
 		"KIND\tNAME\tTENANT\tPROJECT\tAPP\tSTATUS\tURL\tINTERNAL_URL\tMATCH", func(tw *errWriter) {
-
 			for _, result := range results {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					result.Kind,
@@ -91,10 +85,8 @@ func writeFindResultTable(w io.Writer, results []model.SearchResult) error {
 					firstNonEmptyTrimmed(result.PublicURL, "-"),
 					firstNonEmptyTrimmed(result.InternalURL, "-"),
 					strings.Join(result.MatchedFields, ","))
-
 			}
 		})
-
 }
 
 func findFollowupCommands(results []model.SearchResult) []string {
@@ -130,7 +122,6 @@ func findFollowupCommandsForResult(result model.SearchResult) []string {
 		parts = append(parts, base)
 		return strings.Join(parts, " ")
 	}
-
 	switch result.Kind {
 	case "app", "domain", "operation":
 		if appRef == "" {

@@ -3,10 +3,9 @@ package managedpostgrespg
 import (
 	"database/sql/driver"
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"testing"
 )
 
 type postgresServiceNameJSONArg string

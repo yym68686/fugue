@@ -5,15 +5,14 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/qualityrollup/contract"
 	"fugue/internal/qualityrollup/rolluptest"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
+	"time"
 )
 
 func fixtureBuilder(storage *store.Store, writer store.EdgeQualityRollupWriter) *Builder {

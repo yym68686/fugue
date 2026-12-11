@@ -2,11 +2,10 @@ package api
 
 import (
 	"fmt"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 type edgeRouteHeartbeatStore interface {

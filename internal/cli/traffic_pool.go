@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/entryfailover"
+	sc "fugue/internal/staticedgecontract"
+	"github.com/spf13/cobra"
 	"io"
 	"net"
 	"net/http"
@@ -17,10 +20,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/entryfailover"
-	sc "fugue/internal/staticedgecontract"
-	"github.com/spf13/cobra"
 )
 
 type trafficPoolContext struct {

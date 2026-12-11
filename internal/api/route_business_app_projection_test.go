@@ -2,13 +2,12 @@ package api
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestRouteBusinessAppProjectionPreservesRouteAndRequestBodyPolicy(t *testing.T) {

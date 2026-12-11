@@ -5,13 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"os"
-	"strings"
-	"syscall"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
@@ -22,6 +15,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	kubetest "k8s.io/client-go/testing"
+	"net/url"
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
 )
 
 func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *testing.T) {

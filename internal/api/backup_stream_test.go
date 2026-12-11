@@ -5,6 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/backupworker"
+	"fugue/internal/model"
+	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,11 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/backupworker"
-	"fugue/internal/model"
-	"fugue/internal/objectstorage"
-	"fugue/internal/testkit"
 )
 
 type backupBrokenReader struct{ err error }

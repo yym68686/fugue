@@ -4,17 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log"
-	"sync"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/operationworkers"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"sync"
+	"testing"
+	"time"
 )
 
 func TestCanceledOperationDrainDoesNotClaimPendingWork(t *testing.T) {

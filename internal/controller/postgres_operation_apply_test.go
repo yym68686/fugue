@@ -3,18 +3,16 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/store"
-
-	"fugue/internal/testkit"
-	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 )
 
 func TestPostgresPlacementOperationWritesOnlyExactExistingCluster(t *testing.T) {

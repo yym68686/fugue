@@ -2,10 +2,9 @@ package api
 
 import (
 	"context"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestRouteInventoryConsumesOnlyCentrallyFencedActiveEpoch(t *testing.T) {

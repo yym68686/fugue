@@ -1,12 +1,11 @@
 package store
 
 import (
+	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"fugue/internal/testpostgres"
 )
 
 func TestStoreRequiresPostgreSQL(t *testing.T) {

@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"errors"
-	"io"
-	"log"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"testing"
+	"time"
 )
 
 func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {

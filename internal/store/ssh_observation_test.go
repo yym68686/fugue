@@ -2,10 +2,9 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestAppSSHObservationRejectsWrongIdentityAndRecordsFailure(test *testing.T) {

@@ -1,18 +1,17 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
-	"fugue/internal/testkit"
-	"github.com/charmbracelet/x/ansi"
 )
 
 type testProvider struct {

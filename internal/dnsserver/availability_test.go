@@ -3,16 +3,15 @@ package dnsserver
 import (
 	"bytes"
 	"encoding/json"
-	"reflect"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
 )
 
 func availabilityTestPolicy() *model.DNSAvailabilityPolicy {

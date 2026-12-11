@@ -12,6 +12,13 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/localwal"
+	"fugue/internal/model"
+	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
+	"github.com/gorilla/websocket"
 	"io"
 	"log"
 	"math/big"
@@ -26,15 +33,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/localwal"
-	"fugue/internal/model"
-	"fugue/internal/tcpdiag"
-
-	"fugue/internal/testkit"
-	"github.com/gorilla/websocket"
 )
 
 const (

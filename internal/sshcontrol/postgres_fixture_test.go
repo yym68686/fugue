@@ -1,11 +1,10 @@
 package sshcontrol
 
 import (
-	"fugue/internal/testkit"
-	"testing"
-
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
 )
 
 func newStoreTestDatabase(t testing.TB, fixture string) *store.Store {

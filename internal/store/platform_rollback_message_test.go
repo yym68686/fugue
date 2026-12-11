@@ -2,11 +2,10 @@ package store
 
 import (
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestCurrentFullRollbackMessage(t *testing.T) {

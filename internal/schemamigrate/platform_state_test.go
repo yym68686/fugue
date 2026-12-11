@@ -5,15 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 const platformStateInspectQueryPattern = `(?s)SELECT attribute\.attname,.*WHERE attribute\.attrelid = to_regclass\('fugue_platform_consumer_instances'\)::oid`

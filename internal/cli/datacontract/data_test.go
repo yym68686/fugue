@@ -5,6 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"fugue/internal/api"
+	"fugue/internal/auth"
+	"fugue/internal/cli"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,13 +19,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"fugue/internal/api"
-	"fugue/internal/auth"
-	"fugue/internal/cli"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestDataWorkspacePushPullAndConflictPreflight(t *testing.T) {

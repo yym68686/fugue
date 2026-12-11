@@ -1,14 +1,13 @@
 package platformconfig_test
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/cellpublication"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func retainedDNSRequest(t *testing.T) platformconfig.CompileRequest {

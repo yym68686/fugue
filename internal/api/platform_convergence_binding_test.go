@@ -3,7 +3,10 @@ package api
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,10 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestReleaseConvergenceBindsAllMembersAndAdvancesExpectationRevision(t *testing.T) {

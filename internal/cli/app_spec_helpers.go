@@ -4,10 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"fugue/internal/model"
 	"reflect"
 	"strings"
-
-	"fugue/internal/model"
 )
 
 func cloneStringMap(in map[string]string) map[string]string {

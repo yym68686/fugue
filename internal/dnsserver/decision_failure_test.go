@@ -3,14 +3,13 @@ package dnsserver
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func failureTestJournals(t *testing.T) (*dnsDecisionJournal, *dnsDecisionJournal) {

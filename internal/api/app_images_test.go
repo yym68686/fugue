@@ -5,6 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/appimages"
+	"fugue/internal/auth"
+	"fugue/internal/imagebilling"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,13 +18,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/appimages"
-	"fugue/internal/auth"
-	"fugue/internal/imagebilling"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 type projectImageUsageLoadResult struct {

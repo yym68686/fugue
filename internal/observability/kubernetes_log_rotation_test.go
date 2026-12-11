@@ -7,7 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"io"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -16,13 +22,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 )
 
 // The source rotates after the first poll. Its last unread record remains
@@ -345,16 +344,13 @@ func TestRotationGapWarningRateLimitedAcrossAdvancingBoundaries(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	c.clock = func() time.Time { return now }
 	cur := kubernetesLogCursor{Time: now.Add(-time.Minute)}
-
 	var row logSourceObservation
 	c.observeRotationGap(&cur, &row, now.Add(-time.Minute), now, "source")
 	testkit.Require(t, strings.Count(buf.String(), "cursor boundary") == 1, "initial rotation gap should log once", buf.String())
-
 	now = now.Add(2 * time.Minute)
 	c.observeRotationGap(&cur, &row, now.Add(-time.Minute), now, "source")
 	testkit.Require(t, p.kubernetesLogCursorGaps.Load() == 2, "gap counter should still increment")
 	testkit.Require(t, strings.Count(buf.String(), "cursor boundary") == 1, "repeated rotation gap within repeat interval should be suppressed", buf.String())
-
 	now = now.Add(kubernetesLogWarningRepeatInterval)
 	c.observeRotationGap(&cur, &row, now.Add(-time.Minute), now, "source")
 	testkit.Require(t, p.kubernetesLogCursorGaps.Load() == 3, "gap counter should continue incrementing")

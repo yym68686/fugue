@@ -1,12 +1,11 @@
 package controller
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestRolloutIntentForManagedOperationAfterCPURequestResize(t *testing.T) {

@@ -3,16 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"net/http"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {

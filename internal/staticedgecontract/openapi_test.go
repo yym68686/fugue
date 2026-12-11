@@ -2,10 +2,9 @@ package staticedgecontract
 
 import (
 	"context"
-	"testing"
-
 	"fugue/internal/testkit"
 	"github.com/getkin/kin-openapi/openapi3"
+	"testing"
 )
 
 func TestStaticEdgeOpenAPIContract(t *testing.T) {

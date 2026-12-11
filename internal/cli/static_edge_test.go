@@ -12,6 +12,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	c "fugue/internal/staticedgecontract"
+	m "fugue/internal/staticedgemanager"
+	"fugue/internal/testkit"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -21,10 +24,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	c "fugue/internal/staticedgecontract"
-	m "fugue/internal/staticedgemanager"
-	"fugue/internal/testkit"
 )
 
 func tlsFixture(t *testing.T) (staticEdgeContext, *m.TLSCredentials) {

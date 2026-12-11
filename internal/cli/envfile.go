@@ -3,15 +3,13 @@ package cli
 import (
 	"bufio"
 	"fmt"
+	"fugue/internal/model"
+	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
-
-	"fugue/internal/model"
-
-	"gopkg.in/yaml.v3"
 )
 
 var deployEnvManifestCandidates = []string{
@@ -99,7 +97,6 @@ func loadTopologyServiceEnvFiles(workingDir string, specs []string) (map[string]
 	if len(specs) == 0 {
 		return nil, nil, nil
 	}
-
 	serviceEnv := map[string]map[string]string{}
 	loadedPaths := make([]string, 0, len(specs))
 	for _, spec := range specs {
@@ -139,7 +136,6 @@ func loadTopologyServicePersistentStorageOverrides(specs []string) (map[string]m
 	if len(specs) == 0 {
 		return nil, nil
 	}
-
 	overrides := make(map[string]model.ServicePersistentStorageOverride, len(specs))
 	for _, spec := range specs {
 		serviceName, storageSize, err := parseServiceStorageSizeSpec(spec)

@@ -2,11 +2,10 @@ package platformconfig
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func physicalOrderFixture() CompileRequest {

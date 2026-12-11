@@ -1,12 +1,11 @@
 package store
 
 import (
-	"sync"
-	"testing"
-
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"sync"
+	"testing"
 )
 
 const testSSHPublicKey = "ssh-ed25519 AQIDBAUGBwg= laptop"

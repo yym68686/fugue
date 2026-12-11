@@ -2,16 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"sort"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminEdgeCommand() *cobra.Command {
@@ -25,7 +22,6 @@ func (c *CLI) newAdminEdgeCommand() *cobra.Command {
 		c.newAdminEdgeQualityMeasureCommand(),
 		c.newAdminEdgeNodesCommand(),
 		c.newAdminEdgeReleaseEvidenceCommand())
-
 }
 
 func (c *CLI) newAdminEdgeReleaseEvidenceCommand() *cobra.Command {
@@ -60,19 +56,14 @@ func (c *CLI) newAdminEdgeRouteCheckCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"explain": explain}, func() error {
-
-				return writeRouteExplain(c.stdout, explain)
-			})
+			return c.renderJSONOr(map[string]any{"explain": explain}, func() error { return writeRouteExplain(c.stdout, explain) })
 		}),
 	}
 }
 
 func (c *CLI) newAdminEdgeNodesCommand() *cobra.Command {
 	return newGroupCmd("nodes",
-
 		"Inspect registered edge nodes", []string{"node"},
-
 		c.newAdminEdgeNodesListCommand(),
 		c.newAdminEdgeNodesGetCommand(),
 		c.newAdminEdgeNodesQualityCommand(),
@@ -82,7 +73,6 @@ func (c *CLI) newAdminEdgeNodesCommand() *cobra.Command {
 		c.newAdminEdgeNodesCanaryCommand(),
 		c.newAdminEdgeNodesDrainCommand(),
 		c.newAdminEdgeNodesUndrainCommand())
-
 }
 
 func (c *CLI) newAdminEdgeNodesListCommand() *cobra.Command {
@@ -157,10 +147,7 @@ func (c *CLI) newAdminEdgeNodesQualityCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeEdgeNodeQuality(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writeEdgeNodeQuality(c.stdout, response) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Since, "since", opts.Since, "Quality window as a duration such as 24h or an RFC3339 timestamp")
@@ -219,10 +206,7 @@ func (c *CLI) newAdminEdgeNodesDesiredStateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeEdgeNodeDesiredState(c.stdout, response.DesiredState)
-			})
+			return c.renderJSONOr(response, func() error { return writeEdgeNodeDesiredState(c.stdout, response.DesiredState) })
 		}),
 	}
 }
@@ -237,19 +221,13 @@ func (c *CLI) newAdminEdgeNodesProbeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeEdgeNodeControlResult(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writeEdgeNodeControlResult(c.stdout, response) })
 		}),
 	}
 }
 
 func (c *CLI) newAdminEdgeNodesCanaryCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "canary",
-		Short: "Manage edge node canary state",
-	}
+	cmd := &cobra.Command{Use: "canary", Short: "Manage edge node canary state"}
 	opts := setEdgeNodeCanaryRequest{State: model.EdgeCanaryStateCanary, Weight: 1}
 	setCmd := &cobra.Command{
 		Use:   "set <edge-id>",
@@ -260,10 +238,7 @@ func (c *CLI) newAdminEdgeNodesCanaryCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeEdgeNodeControlResult(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writeEdgeNodeControlResult(c.stdout, response) })
 		}),
 	}
 	setCmd.Flags().StringVar(&opts.State, "state", opts.State, "Canary state: canary, active, or drained")
@@ -282,10 +257,7 @@ func (c *CLI) newAdminEdgeNodesDrainCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeEdgeNodeControlResult(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writeEdgeNodeControlResult(c.stdout, response) })
 		}),
 	}
 }
@@ -300,10 +272,7 @@ func (c *CLI) newAdminEdgeNodesUndrainCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeEdgeNodeControlResult(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return writeEdgeNodeControlResult(c.stdout, response) })
 		}),
 	}
 }
@@ -342,10 +311,7 @@ func (c *CLI) newAdminEdgeRoutePolicyListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"policies": policies}, func() error {
-
-				return writeEdgeRoutePolicyTable(c.stdout, policies)
-			})
+			return c.renderJSONOr(map[string]any{"policies": policies}, func() error { return writeEdgeRoutePolicyTable(c.stdout, policies) })
 		}),
 	}
 }
@@ -361,10 +327,7 @@ func (c *CLI) newAdminEdgeRoutePolicyShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"policy": policy}, func() error {
-
-				return writeEdgeRoutePolicy(c.stdout, policy)
-			})
+			return c.renderJSONOr(map[string]any{"policy": policy}, func() error { return writeEdgeRoutePolicy(c.stdout, policy) })
 		}),
 	}
 }
@@ -395,18 +358,11 @@ func (c *CLI) newAdminEdgeRoutePolicySetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			updated, err := client.PutEdgeRoutePolicyUpdate(args[0], edgeRoutePolicyUpdate{
-				EdgeGroupID:         opts.EdgeGroupID,
-				RoutePolicy:         policy,
-				MinHealthyEdgeNodes: opts.MinHealthyEdges,
-			})
+			updated, err := client.PutEdgeRoutePolicyUpdate(args[0], edgeRoutePolicyUpdate{EdgeGroupID: opts.EdgeGroupID, RoutePolicy: policy, MinHealthyEdgeNodes: opts.MinHealthyEdges})
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"policy": updated}, func() error {
-
-				return writeEdgeRoutePolicy(c.stdout, updated)
-			})
+			return c.renderJSONOr(map[string]any{"policy": updated}, func() error { return writeEdgeRoutePolicy(c.stdout, updated) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.EdgeGroupID, "edge-group", "", "Edge group allowed to serve this hostname")
@@ -453,10 +409,7 @@ func (c *CLI) newAdminEdgeRoutePolicyExcludeEdgeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return writeEdgeRoutePolicyMutation(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return writeEdgeRoutePolicyMutation(c.stdout, result) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.EdgeID, "edge", "", "Edge node ID to exclude")
@@ -485,10 +438,7 @@ func (c *CLI) newAdminEdgeRoutePolicyAllowEdgeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return writeEdgeRoutePolicyMutation(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return writeEdgeRoutePolicyMutation(c.stdout, result) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.EdgeID, "edge", "", "Edge node ID to allow again")
@@ -530,10 +480,7 @@ func (c *CLI) newAdminEdgeRoutePolicyExcludeEdgeGroupCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return writeEdgeRoutePolicyMutation(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return writeEdgeRoutePolicyMutation(c.stdout, result) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.EdgeGroupID, "edge-group", "", "Edge group ID to exclude")
@@ -562,10 +509,7 @@ func (c *CLI) newAdminEdgeRoutePolicyAllowEdgeGroupCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(result, func() error {
-
-				return writeEdgeRoutePolicyMutation(c.stdout, result)
-			})
+			return c.renderJSONOr(result, func() error { return writeEdgeRoutePolicyMutation(c.stdout, result) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.EdgeGroupID, "edge-group", "", "Edge group ID to allow again")
@@ -612,10 +556,7 @@ func (c *CLI) mutateEdgeRoutePolicyExclusions(hostname string, createIfMissing b
 		if !ok || apiErr.StatusCode != http.StatusNotFound || !createIfMissing {
 			return edgeRoutePolicyMutationResult{}, err
 		}
-		policy = model.EdgeRoutePolicy{
-			Hostname:    strings.TrimSpace(hostname),
-			RoutePolicy: model.EdgeRoutePolicyEnabled,
-		}
+		policy = model.EdgeRoutePolicy{Hostname: strings.TrimSpace(hostname), RoutePolicy: model.EdgeRoutePolicyEnabled}
 	}
 	if policy.RoutePolicy == "" {
 		policy.RoutePolicy = model.EdgeRoutePolicyEnabled
@@ -789,7 +730,6 @@ func writeEdgeRoutePolicyTable(w io.Writer, policies []model.EdgeRoutePolicy) er
 	})
 	return writeTabTable(w,
 		"HOSTNAME\tPOLICY\tLIFECYCLE\tEVIDENCE\tOWNER_DIGEST\tMIN_HEALTHY\tEDGE_GROUP\tEXCLUDED_EDGES\tEXCLUDED_GROUPS\tAPP\tENABLED\tUPDATED", func(tw *errWriter) {
-
 			for _, policy := range sorted {
 				tw.Printf("%s\t%s\t%s\t%t\t%s\t%d\t%s\t%s\t%s\t%s\t%t\t%s\n",
 					strings.TrimSpace(policy.Hostname),
@@ -804,10 +744,8 @@ func writeEdgeRoutePolicyTable(w io.Writer, policies []model.EdgeRoutePolicy) er
 					strings.TrimSpace(policy.AppID),
 					policy.Enabled,
 					formatTime(policy.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writeEdgeNode(w io.Writer, node model.EdgeNode) error {
@@ -981,7 +919,6 @@ func writeEdgeNodeQualityRouteTable(w io.Writer, routes []model.EdgeNodeQualityR
 	})
 	return writeTabTable(w,
 		"HOSTNAME\tPATH\tMETHOD\tCLASS\tREQUESTS\tERROR_RATE\tAVG_TTFB_MS\tUPLOAD_BPS\tBODY_READ_MS\tORIGIN_TTFB_MS\tRESP_BPS\tCACHE_HIT\tLAST_SAMPLED", func(tw *errWriter) {
-
 			for _, route := range sorted {
 				path := strings.TrimSpace(route.PathPrefix)
 				if path == "" {
@@ -1001,10 +938,8 @@ func writeEdgeNodeQualityRouteTable(w io.Writer, routes []model.EdgeNodeQualityR
 					formatEdgeNodeQualityMetric(route.AvgResponseEgressBPS),
 					formatEdgeNodeQualityRate(route.CacheHitRate),
 					formatOptionalEdgeTime(route.LastSampledAt))
-
 			}
 		})
-
 }
 
 func formatEdgeNodeQualityRate(value float64) string {
@@ -1038,7 +973,6 @@ func writeEdgeNodeTable(w io.Writer, nodes []model.EdgeNode) error {
 	})
 	return writeTabTable(w,
 		"EDGE_ID\tGROUP\tMODE\tCANARY\tWEIGHT\tPROBE\tDNS_ELIGIBLE\tGATE\tSTATUS\tHEALTHY\tDRAINING\tROUTE_BUNDLE\tTLS\tCADDY_ROUTES\tLAST_SEEN\tGLOBAL_DNS_INTENT\tGLOBAL_DNS_SERVING_EVIDENCE", func(tw *errWriter) {
-
 			for _, node := range sorted {
 				intent, evidence := edgeNodeDNSTableFields(node.Observation)
 				tw.Printf("%s\t%s\t%s\t%s\t%d\t%s\t%t\t%s\t%s\t%t\t%t\t%s\t%s\t%d\t%s\t%s\t%s\n",
@@ -1059,10 +993,8 @@ func writeEdgeNodeTable(w io.Writer, nodes []model.EdgeNode) error {
 					formatOptionalEdgeTime(node.LastSeenAt),
 					intent,
 					evidence)
-
 			}
 		})
-
 }
 
 func cliEdgeNodeWorkloadMode(node model.EdgeNode) string {
@@ -1157,7 +1089,6 @@ func writeEdgeGroupTable(w io.Writer, groups []model.EdgeGroup) error {
 	})
 	return writeTabTable(w,
 		"GROUP\tSTATUS\tNODES\tHEALTHY\tHAS_HEALTHY\tREGION\tCOUNTRY\tLAST_SEEN", func(tw *errWriter) {
-
 			for _, group := range sorted {
 				tw.Printf("%s\t%s\t%d\t%d\t%t\t%s\t%s\t%s\n",
 					strings.TrimSpace(group.ID),
@@ -1168,10 +1099,8 @@ func writeEdgeGroupTable(w io.Writer, groups []model.EdgeGroup) error {
 					strings.TrimSpace(group.Region),
 					strings.TrimSpace(group.Country),
 					formatOptionalEdgeTime(group.LastSeenAt))
-
 			}
 		})
-
 }
 
 func formatOptionalEdgeTime(value *time.Time) string {

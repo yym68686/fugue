@@ -3,6 +3,10 @@ package edge
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -12,11 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func TestCellCertificateUsesExactSignedServingAssignmentWithoutLegacyCredential(t *testing.T) {

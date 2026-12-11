@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
+	"github.com/google/go-containerregistry/pkg/registry"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,9 +13,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func newPruneExecutionFixture(t *testing.T) (*imageCache, string, []string) {

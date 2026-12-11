@@ -2,16 +2,14 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const deployImageExistingAppSettleTimeout = 2 * time.Minute
@@ -122,12 +120,8 @@ func runDeployWithStreams(args []string, stdout, stderr io.Writer) error {
 
 func (c *CLI) newDeployCommand() *cobra.Command {
 	opts := deployLocalOptions{
-		deployCommonOptions: deployCommonOptions{
-			BuildStrategy: model.AppBuildStrategyAuto,
-			Wait:          true,
-		},
+		deployCommonOptions: deployCommonOptions{BuildStrategy: model.AppBuildStrategyAuto, Wait: true},
 	}
-
 	cmd := &cobra.Command{
 		Use:     "deploy [path]",
 		Aliases: []string{"up"},
@@ -179,7 +173,6 @@ Defaults:
 			return c.runDeployLocal(pathArg, opts)
 		},
 	}
-
 	bindCommonDeployFlags(cmd, &opts.deployCommonOptions, true)
 	cmd.Flags().StringVar(&opts.AppRef, "app", "", "Update an existing app by name or ID")
 	cmd.Flags().StringVar(&opts.Dir, "dir", "", "Project directory to upload")
@@ -201,7 +194,6 @@ Defaults:
 	_ = cmd.Flags().MarkHidden("repo-token")
 	_ = cmd.Flags().MarkHidden("idempotency-key")
 	_ = cmd.Flags().MarkHidden("seed-file")
-
 	cmd.AddCommand(
 		c.newDeployGitHubCommand(),
 		c.newDeployImageCommand(),
@@ -212,10 +204,7 @@ Defaults:
 
 func (c *CLI) newDeployGitHubCommand() *cobra.Command {
 	opts := deployGitHubOptions{
-		deployCommonOptions: deployCommonOptions{
-			BuildStrategy: model.AppBuildStrategyAuto,
-			Wait:          true,
-		},
+		deployCommonOptions: deployCommonOptions{BuildStrategy: model.AppBuildStrategyAuto, Wait: true},
 	}
 	cmd := &cobra.Command{
 		Use:   "github <repo-or-url>",
@@ -384,7 +373,6 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 	if opts.ClearFiles && appRef == "" {
 		return fmt.Errorf("--clear-files requires --app or --app-id")
 	}
-
 	workingDir, err := resolveDeployPath(pathArg, opts.Dir)
 	if err != nil {
 		return err
@@ -396,12 +384,10 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 	if err != nil {
 		return err
 	}
-
 	runtimeID, err := resolveRuntimeSelection(client, opts.RuntimeID, opts.RuntimeName)
 	if err != nil {
 		return err
 	}
-
 	envVars, envPath, err := loadDeploymentEnvWithManifestDefault(workingDir, opts.EnvFile, false)
 	if err != nil {
 		return err
@@ -431,13 +417,11 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 	if err != nil {
 		return err
 	}
-
 	targetApp := model.App{}
 	resolvedAppID := ""
 	tenantID := ""
 	projectSel := projectSelection{}
 	projectLookupID := ""
-
 	if appRef != "" {
 		filterTenantID, filterProjectID, err := c.resolveFilterSelections(client)
 		if err != nil {
@@ -480,7 +464,6 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 	if resolvedAppID != "" {
 		tenantID = targetApp.TenantID
 	}
-
 	archiveBaseName := strings.TrimSpace(opts.Name)
 	if archiveBaseName == "" && strings.TrimSpace(targetApp.Name) != "" {
 		archiveBaseName = targetApp.Name
@@ -495,7 +478,6 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 	if err != nil {
 		return err
 	}
-
 	archiveBytes, archiveName, err := createSourceArchive(workingDir, archiveBaseName)
 	if err != nil {
 		return err
@@ -518,7 +500,6 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 			return inspectErr
 		}
 	}
-
 	request := importUploadRequest{
 		AppID:                    resolvedAppID,
 		TenantID:                 tenantID,
@@ -555,7 +536,6 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 			request.Project = projectSel.Create
 		}
 	}
-
 	if opts.DryRun {
 		inspection := inspectUploadTemplateResponse{}
 		if uploadInspection != nil {
@@ -568,17 +548,13 @@ func (c *CLI) runDeployLocal(pathArg string, opts deployLocalOptions) error {
 			inspection = inspectResult
 		}
 		if !uploadInspectionHasTopology(inspection) {
-			return c.renderJSONOr(inspection, func() error {
-
-				return renderTemplatePlan(c.stdout, inspectViewFromUpload(inspection))
-			})
+			return c.renderJSONOr(inspection, func() error { return renderTemplatePlan(c.stdout, inspectViewFromUpload(inspection)) })
 		}
 	} else if resolvedAppID == "" && !opts.UpdateExisting {
 		if err := c.maybeWarnTopologyCreateModeForUpload(client, request, archiveName, archiveBytes); err != nil {
 			c.progressf("warning=topology preflight unavailable: %v", err)
 		}
 	}
-
 	c.progressf("Uploading %s (%d bytes)", archiveName, len(archiveBytes))
 	if c.deployment != nil {
 		c.deployment.submissionStage = "upload"
@@ -662,7 +638,6 @@ func (c *CLI) runDeployGitHub(repoURL string, opts deployGitHubOptions, workingD
 	if len(seedFiles) > 0 {
 		c.progressf("Loaded %d persistent storage seed file override(s)", len(seedFiles))
 	}
-
 	name := strings.TrimSpace(opts.Name)
 	if name == "" {
 		name = defaultDeployAppName(workingDir, repoURL)
@@ -710,29 +685,19 @@ func (c *CLI) runDeployGitHub(repoURL string, opts deployGitHubOptions, workingD
 	} else if projectSel.Create != nil {
 		request.Project = projectSel.Create
 	}
-
 	if opts.DryRun {
-		inspection, inspectErr := client.InspectGitHubTemplate(inspectGitHubTemplateRequest{
-			RepoURL:        request.RepoURL,
-			RepoVisibility: request.RepoVisibility,
-			RepoAuthToken:  request.RepoAuthToken,
-			Branch:         request.Branch,
-		})
+		inspection, inspectErr := client.InspectGitHubTemplate(inspectGitHubTemplateRequest{RepoURL: request.RepoURL, RepoVisibility: request.RepoVisibility, RepoAuthToken: request.RepoAuthToken, Branch: request.Branch})
 		if inspectErr != nil {
 			return inspectErr
 		}
 		if !githubInspectionHasTopology(inspection) {
-			return c.renderJSONOr(inspection, func() error {
-
-				return renderTemplatePlan(c.stdout, inspectViewFromGitHub(inspection))
-			})
+			return c.renderJSONOr(inspection, func() error { return renderTemplatePlan(c.stdout, inspectViewFromGitHub(inspection)) })
 		}
 	} else if !opts.UpdateExisting {
 		if err := c.maybeWarnTopologyCreateModeForGitHub(client, request); err != nil {
 			c.progressf("warning=topology preflight unavailable: %v", err)
 		}
 	}
-
 	c.progressf("Importing %s", request.RepoURL)
 	if c.deployment != nil {
 		c.deployment.requestStarted = true
@@ -820,7 +785,6 @@ func (c *CLI) runDeployImage(imageRef string, opts deployImageOptions) error {
 	if err != nil {
 		return err
 	}
-
 	name := strings.TrimSpace(opts.Name)
 	if name == "" {
 		name = imageRefAppName(imageRef)
@@ -852,7 +816,6 @@ func (c *CLI) runDeployImage(imageRef string, opts deployImageOptions) error {
 	} else if projectSel.Create != nil {
 		request.Project = projectSel.Create
 	}
-
 	c.progressf("Importing image %s", imageRef)
 	if c.deployment != nil {
 		c.deployment.requestStarted = true
@@ -862,10 +825,7 @@ func (c *CLI) runDeployImage(imageRef string, opts deployImageOptions) error {
 	if err != nil {
 		return err
 	}
-	return c.finishImportBundle(client, importBundle{
-		PrimaryApp: response.App,
-		PrimaryOp:  response.Operation,
-	}, opts.Wait)
+	return c.finishImportBundle(client, importBundle{PrimaryApp: response.App, PrimaryOp: response.Operation}, opts.Wait)
 }
 
 func (c *CLI) runDeployImageExistingApp(imageRef, appRef string, opts deployImageOptions) error {
@@ -910,7 +870,6 @@ func (c *CLI) runDeployImageExistingApp(imageRef, appRef string, opts deployImag
 		"build":     response.Build,
 		"result":    c.successfulDeploymentResult(importBundle{Operations: []model.Operation{*finalOp}}, opts.Wait),
 	}, func() error {
-
 		return writeKeyValues(c.stdout,
 			kvPair{Key: "app_id", Value: app.ID},
 			kvPair{Key: "operation_id", Value: finalOp.ID},
@@ -1144,15 +1103,12 @@ func (c *CLI) finishImportBundle(client *Client, bundle importBundle, wait bool)
 	} else if len(bundle.Operations) > 0 {
 		c.progressf("Queued %d operation(s)", len(bundle.Operations))
 	}
-
 	if len(bundle.Operations) == 0 {
 		return c.renderImportBundle(bundle, false, nil)
 	}
-
 	if !wait {
 		return c.renderImportBundle(bundle, false, nil)
 	}
-
 	waitedBundle, diagnosis, err := c.waitForImportBundle(client, bundle)
 	if err != nil {
 		return err
@@ -1190,7 +1146,6 @@ func (c *CLI) renderImportBundle(bundle importBundle, waited bool, diagnosis *ap
 		}
 		return c.writeJSON(payload)
 	}
-
 	pairs := make([]kvPair, 0, 4)
 	finalResult := c.successfulDeploymentResult(bundle, waited)
 	pairs = append(pairs, kvPair{Key: "outcome", Value: finalResult.Outcome})
@@ -1265,21 +1220,18 @@ func (c *CLI) buildImportBundleDiagnosis(client *Client, app model.App) (*appOve
 	if strings.TrimSpace(app.ID) == "" {
 		return nil, nil
 	}
-
 	snapshot := appOverviewSnapshot{App: app}
 	operations, err := client.ListOperationsWithDesiredState(app.ID)
 	if err != nil {
 		return nil, err
 	}
 	snapshot.Operations = operations
-
 	if images, err := client.GetAppImages(app.ID); err == nil {
 		snapshot.Images = &images
 	}
 	if podInventory, err := client.GetAppRuntimePods(app.ID, "app"); err == nil {
 		snapshot.PodInventory = &podInventory
 	}
-
 	diagnosis, err := c.buildAppOverviewDiagnosis(client, snapshot)
 	if err != nil {
 		return nil, err
@@ -1287,7 +1239,6 @@ func (c *CLI) buildImportBundleDiagnosis(client *Client, app model.App) (*appOve
 	if diagnosis != nil && !strings.EqualFold(strings.TrimSpace(diagnosis.Category), "state-summary") {
 		return diagnosis, nil
 	}
-
 	runtimeDiagnosis, err := client.TryGetAppDiagnosis(app.ID, "app")
 	if err != nil {
 		return diagnosis, nil
@@ -1314,7 +1265,6 @@ func (c *CLI) waitForOperations(client *Client, operations []model.Operation) ([
 	if len(pending) == 0 {
 		return nil, nil
 	}
-
 	lastStatus := make(map[string]string, len(pending))
 	final := make(map[string]model.Operation, len(pending))
 	transientErrors := deployWaitTransientErrorTracker{}
@@ -1347,7 +1297,6 @@ func (c *CLI) waitForOperations(client *Client, operations []model.Operation) ([
 				}
 				lastStatus[id] = status
 			}
-
 			switch status {
 			case model.OperationStatusCompleted:
 				final[id] = current
@@ -1370,7 +1319,6 @@ func (c *CLI) waitForOperations(client *Client, operations []model.Operation) ([
 		}
 		sleepDeployWaitPoll()
 	}
-
 	out := make([]model.Operation, 0, len(order))
 	for _, id := range order {
 		if op, ok := final[id]; ok {
@@ -1414,7 +1362,6 @@ func fetchFinalApps(client *Client, apps []model.App, operations []model.Operati
 		seen[op.AppID] = struct{}{}
 		order = append(order, op.AppID)
 	}
-
 	finalApps := make([]model.App, 0, len(order))
 	for _, appID := range order {
 		app, err := client.TryGetApp(appID)
@@ -1475,7 +1422,6 @@ func parsePersistentStorageSeedFileSpec(workingDir, spec string) (importGitHubPe
 	if !ok || strings.TrimSpace(service) == "" || strings.TrimSpace(path) == "" {
 		return importGitHubPersistentStorageSeedFile{}, fmt.Errorf("seed file %q must use <service>:<path>=<local-file>", spec)
 	}
-
 	localFile = strings.TrimSpace(localFile)
 	if !filepath.IsAbs(localFile) {
 		localFile = filepath.Join(workingDir, localFile)
@@ -1484,11 +1430,7 @@ func parsePersistentStorageSeedFileSpec(workingDir, spec string) (importGitHubPe
 	if err != nil {
 		return importGitHubPersistentStorageSeedFile{}, fmt.Errorf("read seed file %s: %w", localFile, err)
 	}
-	return importGitHubPersistentStorageSeedFile{
-		Service:     strings.TrimSpace(service),
-		Path:        strings.TrimSpace(path),
-		SeedContent: string(content),
-	}, nil
+	return importGitHubPersistentStorageSeedFile{Service: strings.TrimSpace(service), Path: strings.TrimSpace(path), SeedContent: string(content)}, nil
 }
 
 func deployNetworkMode(background bool) string {
@@ -1557,12 +1499,7 @@ func parseDeployAppFileSpec(workingDir, raw string, secret bool) (model.AppFile,
 	if err != nil {
 		return model.AppFile{}, err
 	}
-	return model.AppFile{
-		Path:    pathValue,
-		Content: content,
-		Secret:  secret,
-		Mode:    modeValue,
-	}, nil
+	return model.AppFile{Path: pathValue, Content: content, Secret: secret, Mode: modeValue}, nil
 }
 
 func buildDeployPersistentStorage(workingDir, storageMode, storageSize, storageClass string, mounts, mountFiles []string) (*model.AppPersistentStorageSpec, error) {
@@ -1588,19 +1525,10 @@ func buildDeployPersistentStorage(workingDir, storageMode, storageSize, storageC
 	}
 	if len(storageMounts) == 0 {
 		storageMounts = []model.AppPersistentStorageMount{
-			{
-				Kind: model.AppPersistentStorageMountKindDirectory,
-				Path: model.DefaultAppWorkspaceMountPath,
-				Mode: 0o755,
-			},
+			{Kind: model.AppPersistentStorageMountKindDirectory, Path: model.DefaultAppWorkspaceMountPath, Mode: 0o755},
 		}
 	}
-	return &model.AppPersistentStorageSpec{
-		Mode:             mode,
-		StorageSize:      strings.TrimSpace(storageSize),
-		StorageClassName: strings.TrimSpace(storageClass),
-		Mounts:           storageMounts,
-	}, nil
+	return &model.AppPersistentStorageSpec{Mode: mode, StorageSize: strings.TrimSpace(storageSize), StorageClassName: strings.TrimSpace(storageClass), Mounts: storageMounts}, nil
 }
 
 func (c *CLI) buildDeployManagedPostgres(client *Client, appName string, opts deployCommonOptions) (*model.AppPostgresSpec, error) {

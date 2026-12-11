@@ -2,13 +2,12 @@ package store
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"sort"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestImageCandidateOperationsPostgresPreservesRepresentativesAndNull(t *testing.T) {

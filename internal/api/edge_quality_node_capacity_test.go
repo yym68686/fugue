@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func qualityCapacityFixture(now time.Time) model.EdgeNetworkNodeCapacity {

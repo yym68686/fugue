@@ -3,12 +3,11 @@ package operationexecution
 import (
 	"bytes"
 	"errors"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"log"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestOperationTimingDistinguishesTrafficPendingFromFailure(t *testing.T) {

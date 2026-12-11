@@ -2,11 +2,10 @@ package api
 
 import (
 	"encoding/json"
-	"net/http"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
 )
 
 func TestIncidentRecoveryAuthorizationAndPrivateProbeInput(t *testing.T) {

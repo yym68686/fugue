@@ -1,12 +1,11 @@
 package main
 
 import (
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestEncodedBackupFlagsKeepExportAndOfflineDecodeSeparate(t *testing.T) {

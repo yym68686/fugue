@@ -1,12 +1,11 @@
 package store
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
 )
 
 func trustedHeartbeatExpectedSet(t *testing.T, now time.Time) model.PlatformExpectedConsumerSet {

@@ -3,13 +3,12 @@ package nodefile
 import (
 	"context"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	"google.golang.org/grpc"
 	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
+	"strings"
+	"testing"
+	"time"
 )
 
 type containerStatusFunc func(context.Context, *cri.ContainerStatusRequest) (*cri.ContainerStatusResponse, error)

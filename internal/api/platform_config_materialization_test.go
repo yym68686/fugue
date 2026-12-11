@@ -3,14 +3,13 @@ package api
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {

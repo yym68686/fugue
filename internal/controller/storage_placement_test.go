@@ -4,39 +4,36 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
-
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
 )
 
 type storagePlacementFixture struct {
 	deployment      *kubeDeployment
 	rsDeploymentUID string
 	readyEndpoint   bool
-
-	pv          corev1.PersistentVolume
-	pvc         corev1.PersistentVolumeClaim
-	class       storagev1.StorageClass
-	ready       []string
-	drivers     []string
-	volumeNode  string
-	volumeState string
-	attachments storagev1.VolumeAttachmentList
-	capacities  storagev1.CSIStorageCapacityList
-	pods        []kubePod
-	failPath    string
-	reads       map[string]int
-	client      *kubeClient
+	pv              corev1.PersistentVolume
+	pvc             corev1.PersistentVolumeClaim
+	class           storagev1.StorageClass
+	ready           []string
+	drivers         []string
+	volumeNode      string
+	volumeState     string
+	attachments     storagev1.VolumeAttachmentList
+	capacities      storagev1.CSIStorageCapacityList
+	pods            []kubePod
+	failPath        string
+	reads           map[string]int
+	client          *kubeClient
 }
 
 func newStoragePlacementFixture(t *testing.T) *storagePlacementFixture {

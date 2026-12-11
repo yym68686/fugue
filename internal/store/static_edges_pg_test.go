@@ -3,13 +3,12 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"sync"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 // Run only against a dedicated empty test database. This exercises the real

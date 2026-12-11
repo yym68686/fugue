@@ -1,11 +1,10 @@
 package main
 
 import (
+	"fugue/internal/edgegroupfront"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/edgegroupfront"
 )
 
 func TestNodeWorkerDrainCompletionMustMatchExactGrant(t *testing.T) {

@@ -2,15 +2,13 @@ package backupworker
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/kubelease"
 	"fugue/internal/model"
-
 	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"testing"
+	"time"
 )
 
 type handoffLeaseReader struct {

@@ -5,15 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"fugue/internal/routeartifact"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/routeartifact"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 // Shadows the catalog with session-local relations. Exercises PostgreSQL's

@@ -3,14 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDNSPreflightReceiptsJoinExactReadsAndStayBounded(t *testing.T) {

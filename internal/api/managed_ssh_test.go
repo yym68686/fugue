@@ -2,12 +2,11 @@ package api
 
 import (
 	"bytes"
+	"fugue/internal/model"
+	"fugue/internal/sshidentity"
 	"net/http"
 	"reflect"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/sshidentity"
 )
 
 func TestManagedSSHIntentAPIContractAndIsolation(test *testing.T) {

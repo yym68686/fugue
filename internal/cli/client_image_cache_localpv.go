@@ -1,9 +1,8 @@
 package cli
 
 import (
-	"strings"
-
 	"fugue/internal/model"
+	"strings"
 )
 
 type imageCacheInventoryListResponse struct {

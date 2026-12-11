@@ -2,12 +2,11 @@ package cli
 
 import (
 	"context"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 type dnsStaticEdgeFixture struct {

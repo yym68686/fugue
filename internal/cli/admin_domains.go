@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminDomainsCommand() *cobra.Command {
@@ -48,10 +46,7 @@ func (c *CLI) newAdminDomainsListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"bindings": bindings}, func() error {
-
-				return writePlatformDomainBindingTable(c.stdout, bindings)
-			})
+			return c.renderJSONOr(map[string]any{"bindings": bindings}, func() error { return writePlatformDomainBindingTable(c.stdout, bindings) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", "", "Only show bindings inside this DNS zone")
@@ -69,10 +64,7 @@ func (c *CLI) newAdminDomainsGetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"binding": binding}, func() error {
-
-				return writePlatformDomainBinding(c.stdout, binding)
-			})
+			return c.renderJSONOr(map[string]any{"binding": binding}, func() error { return writePlatformDomainBinding(c.stdout, binding) })
 		}),
 	}
 }
@@ -117,18 +109,11 @@ func (c *CLI) newAdminDomainsBindCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			binding, err := client.PutPlatformDomainBinding(args[0], putPlatformDomainBindingRequest{
-				AppID:       app.ID,
-				RoutePolicy: policy,
-				EdgeGroupID: opts.EdgeGroupID,
-			})
+			binding, err := client.PutPlatformDomainBinding(args[0], putPlatformDomainBindingRequest{AppID: app.ID, RoutePolicy: policy, EdgeGroupID: opts.EdgeGroupID})
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"binding": binding}, func() error {
-
-				return writePlatformDomainBinding(c.stdout, binding)
-			})
+			return c.renderJSONOr(map[string]any{"binding": binding}, func() error { return writePlatformDomainBinding(c.stdout, binding) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.AppRef, "app", "", "App name or ID to serve this hostname")
@@ -184,7 +169,6 @@ func writePlatformDomainBindingTable(w io.Writer, bindings []model.PlatformDomai
 	})
 	return writeTabTable(w,
 		"HOSTNAME\tAPP\tPOLICY\tEDGE_GROUP\tSTATUS\tTLS\tDNS\tUPDATED", func(tw *errWriter) {
-
 			for _, binding := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					strings.TrimSpace(binding.Hostname),
@@ -195,8 +179,6 @@ func writePlatformDomainBindingTable(w io.Writer, bindings []model.PlatformDomai
 					strings.TrimSpace(binding.TLSStatus),
 					strings.TrimSpace(binding.DNSKind),
 					formatTime(binding.UpdatedAt))
-
 			}
 		})
-
 }

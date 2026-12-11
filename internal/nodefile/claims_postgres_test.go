@@ -3,11 +3,10 @@ package nodefile
 import (
 	"crypto/sha256"
 	"errors"
-	"regexp"
-	"testing"
-
 	"fugue/internal/testkit"
 	sqlmock "github.com/DATA-DOG/go-sqlmock"
+	"regexp"
+	"testing"
 )
 
 func TestPostgresMutationClaimRejectsUncertainAndRepeatedClaims(t *testing.T) {

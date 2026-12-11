@@ -3,10 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 // Offline recovery is opt-in. It runs every server-side preflight before the
@@ -75,7 +74,6 @@ func (c *CLI) moveProjectWithOfflineRecovery(client *Client, project model.Proje
 	if result.Blocked {
 		return projectMoveBlockedError(project.Name, result.Skipped, result.SkippedServices)
 	}
-
 	for _, service := range result.Services {
 		response, err := client.RecoverBackingService(service.ID, false, databaseLocalizeRequest{TargetRuntimeID: targetRuntimeID, StorageClassName: storageClass})
 		if err != nil {

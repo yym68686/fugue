@@ -2,13 +2,12 @@ package controller
 
 import (
 	"context"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 type modelLatencyTestQuerier struct {

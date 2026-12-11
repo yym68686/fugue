@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"testing"
-	"time"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestAdmissionWriterContentionPreservesBudgetAndDoesNotAbortTransaction(t *testing.T) {

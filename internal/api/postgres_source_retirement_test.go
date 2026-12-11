@@ -2,16 +2,15 @@ package api
 
 import (
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"reflect"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/pgretire/retiretest"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
 )
 
 func TestPostgresSourceRetirementAdmission(t *testing.T) {

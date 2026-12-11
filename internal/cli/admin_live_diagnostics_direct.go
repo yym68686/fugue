@@ -6,22 +6,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"sort"
-	"strconv"
-	"strings"
-	"time"
-
 	"fugue/internal/diagnosticadmission"
 	"fugue/internal/livediagnostics"
 	"fugue/internal/model"
-
+	"io"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
 )
 
 const directDiagnosticMaxReportBytes = 8 << 20
@@ -64,11 +62,7 @@ func (c *directPlatformDiagnosticClient) Start(ctx context.Context, request plat
 	if request.ProbeRef != "" {
 		return c.startRegisteredProbe(ctx, request)
 	}
-
-	probe := livediagnostics.StartRequest{
-		Kind: request.Kind, DurationSeconds: request.DurationSeconds, FrequencyHz: request.FrequencyHz,
-		SampleIntervalMilliseconds: request.SampleIntervalMilliseconds,
-	}
+	probe := livediagnostics.StartRequest{Kind: request.Kind, DurationSeconds: request.DurationSeconds, FrequencyHz: request.FrequencyHz, SampleIntervalMilliseconds: request.SampleIntervalMilliseconds}
 	if err := probe.Normalize(); err != nil {
 		return platformDiagnosticSessionResponse{}, err
 	}
@@ -200,7 +194,6 @@ func (c *directPlatformDiagnosticClient) runnerImage(ctx context.Context) (strin
 	} else if !errors.Is(err, errDirectDiagnosticCatalogAbsent) {
 		return "", err
 	}
-
 	deploymentName := c.releaseInstance + "-fugue-api"
 	deployment, err := c.client.AppsV1().Deployments(c.controlNS).Get(ctx, deploymentName, metav1.GetOptions{})
 	if err != nil {

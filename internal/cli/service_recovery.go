@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 func (c *CLI) newServicePostgresRecoverCommand() *cobra.Command {
@@ -37,10 +36,7 @@ func (c *CLI) newServicePostgresRecoverCommand() *cobra.Command {
 			if strings.TrimSpace(runtimeID) == "" {
 				return fmt.Errorf("--to or --runtime-id is required")
 			}
-			response, err := client.RecoverBackingService(service.ID, !opts.Apply, databaseLocalizeRequest{
-				TargetRuntimeID: runtimeID, TargetNodeName: opts.NodeName,
-				StorageSize: opts.StorageSize, StorageClassName: opts.StorageClass,
-			})
+			response, err := client.RecoverBackingService(service.ID, !opts.Apply, databaseLocalizeRequest{TargetRuntimeID: runtimeID, TargetNodeName: opts.NodeName, StorageSize: opts.StorageSize, StorageClassName: opts.StorageClass})
 			if err != nil {
 				return err
 			}

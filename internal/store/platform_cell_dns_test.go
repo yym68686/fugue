@@ -3,20 +3,18 @@ package store
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testfixture/celldns"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestCellDNSPublicationAndLKG(t *testing.T) { testCellDNSPublication(t, "", false) }

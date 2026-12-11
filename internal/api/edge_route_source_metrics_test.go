@@ -1,12 +1,11 @@
 package api
 
 import (
-	"testing"
-
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestEdgeRouteInventoryFallbackReasonIsFailClosedOutsideLegacyAuthority(t *testing.T) {

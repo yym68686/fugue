@@ -3,14 +3,13 @@ package materialization
 import (
 	"context"
 	"errors"
-	"slices"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
 )
 
 type publicationStoreFixture struct {

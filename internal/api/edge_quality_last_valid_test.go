@@ -2,12 +2,11 @@ package api
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestLastValidQualityLoadsOriginalComparisonAfterLongCollectorGap(t *testing.T) {

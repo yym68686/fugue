@@ -3,11 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"strings"
-	"testing"
-
 	dr "fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 type observationTestReader struct{ calls int }

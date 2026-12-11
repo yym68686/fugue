@@ -2,13 +2,12 @@ package runtime
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"path"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestBuildAppObjectsIncludesStatefulResources(t *testing.T) {

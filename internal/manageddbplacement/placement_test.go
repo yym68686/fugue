@@ -1,10 +1,9 @@
 package manageddbplacement
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestAppDatabaseRecoveryPlanUsesOwnedDatabasePlacement(t *testing.T) {

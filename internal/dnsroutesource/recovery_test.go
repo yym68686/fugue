@@ -2,11 +2,10 @@ package dnsroutesource
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func recoveryPlan() *platformconfig.DNSReadinessPlan {

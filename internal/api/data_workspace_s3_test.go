@@ -5,16 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/objectstorage"
-	"fugue/internal/testkit"
 )
 
 func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {

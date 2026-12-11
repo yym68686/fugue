@@ -2,11 +2,10 @@ package operationread
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestImportConfigBasePersistsWithSourceEnvelope(t *testing.T) {

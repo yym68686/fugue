@@ -3,13 +3,12 @@ package dnsserver
 import (
 	"bytes"
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"testing"
+	"time"
 )
 
 // The proof quorum can be satisfied by an edge that the signed allocation

@@ -3,15 +3,14 @@ package nodefile
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"sync"
-	"testing"
-
 	"fugue/internal/testkit"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	storageclient "k8s.io/client-go/kubernetes/typed/storage/v1"
 	"k8s.io/client-go/rest"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
 )
 
 type csiEnrollmentFunc func(context.Context, Target, string) (VolumeEnrollment, string, error)

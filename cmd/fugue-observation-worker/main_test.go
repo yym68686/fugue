@@ -3,12 +3,11 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fugue/internal/observationstorage"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/observationstorage"
-	"fugue/internal/testkit"
 )
 
 func TestProgressMetricsOnlyReportReadbackFromStorage(t *testing.T) {

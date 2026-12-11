@@ -1,13 +1,12 @@
 package appobservation_test
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestAppObservedReadyForServingRequiresDesiredReplicaAgreement(t *testing.T) {

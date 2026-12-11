@@ -1,10 +1,9 @@
 package api
 
 import (
-	"testing"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestNewServerCopiesPlatformConsumerHeartbeatAuditKeyring(t *testing.T) {

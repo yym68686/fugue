@@ -2,13 +2,12 @@ package api
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"reflect"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestManualDomainDiagnosisUsesCurrentDNSEvidenceAfterRecordReplacement(t *testing.T) {

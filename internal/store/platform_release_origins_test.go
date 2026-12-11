@@ -3,13 +3,12 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestReboundOriginGuardPostgresProtectsServingAndRollback(t *testing.T) {

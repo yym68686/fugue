@@ -2,10 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
@@ -13,6 +9,9 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestPassiveASNServingRequiresEveryCurrentAuthority(t *testing.T) {

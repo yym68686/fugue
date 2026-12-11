@@ -2,12 +2,11 @@ package runtime
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestRecoverySeparatesWorkloadAndStorageWithoutRenamingManagedApp(t *testing.T) {

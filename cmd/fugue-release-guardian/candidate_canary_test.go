@@ -5,6 +5,13 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,14 +20,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/releaseguardian"
-	"fugue/internal/testkit"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestParseCandidateCanaryProbesIsExactAndLoadsIndependentKey(t *testing.T) {

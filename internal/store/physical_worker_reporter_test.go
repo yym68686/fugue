@@ -3,15 +3,14 @@ package store
 import (
 	"database/sql"
 	"errors"
-	"net/url"
-	"os"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
 )
 
 func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T) {

@@ -5,14 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/testpostgres"
 )
 
 func TestWorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries(t *testing.T) {

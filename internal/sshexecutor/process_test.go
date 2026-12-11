@@ -4,6 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fugue/internal/managedssh"
+	"fugue/internal/sshidentity"
+	"fugue/internal/testkit"
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
 	"os"
@@ -13,13 +18,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
-	"fugue/internal/sshidentity"
-
-	"fugue/internal/testkit"
-	"github.com/pkg/sftp"
-	"golang.org/x/crypto/ssh"
 )
 
 type discardAudit struct{}

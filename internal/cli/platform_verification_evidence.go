@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
+	"strings"
 )
 
 type platformArtifactVerificationEvidenceStateOptions struct {
@@ -62,7 +61,6 @@ func buildPlatformArtifactVerifyLKGWireRequest(
 	evidence.WatchWindow = changedBoolPointer(req.Evidence.WatchWindow, legacyFlagChanged("watch-window"))
 	evidence.BaselineMonotonic = changedBoolPointer(req.Evidence.BaselineMonotonic, legacyFlagChanged("baseline-monotonic"))
 	evidence.DatabaseRollbackCompatible = changedBoolPointer(req.Evidence.DatabaseRollbackCompatible, legacyFlagChanged("database-rollback-compatible"))
-
 	for _, item := range []struct {
 		name   string
 		state  string
@@ -79,13 +77,7 @@ func buildPlatformArtifactVerifyLKGWireRequest(
 			return platformArtifactVerifyLKGWireRequest{}, fmt.Errorf("%s: %w", item.name, err)
 		}
 	}
-
-	return platformArtifactVerifyLKGWireRequest{
-		FencingToken:    req.FencingToken,
-		Reason:          req.Reason,
-		AllowInitialLKG: req.AllowInitialLKG,
-		Evidence:        evidence,
-	}, nil
+	return platformArtifactVerifyLKGWireRequest{FencingToken: req.FencingToken, Reason: req.Reason, AllowInitialLKG: req.AllowInitialLKG, Evidence: evidence}, nil
 }
 
 func changedBoolPointer(value, changed bool) *bool {

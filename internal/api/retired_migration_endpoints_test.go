@@ -1,13 +1,12 @@
 package api
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestRetiredMigrationEndpointsNeverReadOrPublishLegacyConfiguration(t *testing.T) {

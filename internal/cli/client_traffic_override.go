@@ -1,10 +1,9 @@
 package cli
 
 import (
+	"fugue/internal/model"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type trafficOverridePutRequest struct {

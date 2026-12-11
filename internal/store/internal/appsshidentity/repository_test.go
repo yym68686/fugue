@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fugue/internal/sshidentity"
+	"fugue/internal/testkit"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/sshidentity"
-	"fugue/internal/testkit"
 )
 
 func testKeyring(t *testing.T) sshidentity.Keyring {

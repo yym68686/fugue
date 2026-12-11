@@ -2,14 +2,13 @@ package api
 
 import (
 	"context"
+	"fugue/internal/api/internal/responsecache"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/api/internal/responsecache"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestPlatformAppListPreservesPaginationAndSubsequentWrites(t *testing.T) {

@@ -1,11 +1,10 @@
 package cli
 
 import (
+	"fugue/internal/model"
 	"io"
 	"strconv"
 	"strings"
-
-	"fugue/internal/model"
 )
 
 func (c *CLI) renderAppStatus(client *Client, app model.App) error {

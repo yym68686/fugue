@@ -5,16 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	c "fugue/internal/staticedgecontract"
+	"github.com/spf13/cobra"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-
-	"fugue/internal/model"
-	c "fugue/internal/staticedgecontract"
-	"github.com/spf13/cobra"
 )
 
 type staticEdgeAppAddOptions struct {
@@ -922,10 +921,7 @@ func callStaticEdgeAppOperation(ctx context.Context, manager staticEdgeContext, 
 	if bundle.EdgeID != manager.EdgeID || bundle.Signature == "" {
 		return nil, errors.New("signed bundle and manager context do not match")
 	}
-	request := c.Request{
-		Schema: c.RPCSchema, EdgeID: manager.EdgeID, RequestID: requestID, Operation: operation,
-		ExpectedRevision: &expectedRevision,
-	}
+	request := c.Request{Schema: c.RPCSchema, EdgeID: manager.EdgeID, RequestID: requestID, Operation: operation, ExpectedRevision: &expectedRevision}
 	if operation == "stage" {
 		request.Bundle = &bundle
 	} else {

@@ -1,16 +1,15 @@
 package main
 
 import (
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
 	"math"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/edgegroupfront"
-	"fugue/internal/releaseguardian"
-	"fugue/internal/testkit"
 )
 
 func partialFrontRollbackFixture() (releaseguardian.CurrentAuthority, []frontRepairNode, []frontRepairWitness) {

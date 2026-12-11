@@ -1,14 +1,13 @@
 package api
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestCellCertificateReferenceAllowsSharedHostnamePlatformPaths(t *testing.T) {

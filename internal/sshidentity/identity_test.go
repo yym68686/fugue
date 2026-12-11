@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"golang.org/x/crypto/ssh"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"golang.org/x/crypto/ssh"
 )
 
 func testKeyring(test *testing.T) Keyring {

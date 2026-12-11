@@ -1,12 +1,11 @@
 package edgecontrol
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestManagedReaderIdentityIsNodeGroupPurposeAndTimeBound(t *testing.T) {

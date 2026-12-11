@@ -3,16 +3,14 @@ package cli
 import (
 	"context"
 	"fmt"
+	"fugue/internal/livediagnostics"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
-
-	"fugue/internal/livediagnostics"
-
-	"github.com/spf13/cobra"
 )
 
 type platformDiagnosticCommandOptions struct {
@@ -71,10 +69,7 @@ func (c *CLI) newAdminDiagnosticsStartCommandForTarget(opts *platformDiagnosticC
 				}
 				request.Kind = livediagnostics.ProbeRegistered
 			}
-			probe := livediagnostics.StartRequest{
-				Kind: request.Kind, DurationSeconds: request.DurationSeconds, FrequencyHz: request.FrequencyHz,
-				SampleIntervalMilliseconds: request.SampleIntervalMilliseconds,
-			}
+			probe := livediagnostics.StartRequest{Kind: request.Kind, DurationSeconds: request.DurationSeconds, FrequencyHz: request.FrequencyHz, SampleIntervalMilliseconds: request.SampleIntervalMilliseconds}
 			if err := probe.Normalize(); err != nil {
 				return err
 			}
@@ -191,10 +186,7 @@ func (c *CLI) newAdminDiagnosticsListCommand(opts *platformDiagnosticCommandOpti
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderPlatformDiagnosticSessions(c.stdout, response.Sessions)
-			})
+			return c.renderJSONOr(response, func() error { return renderPlatformDiagnosticSessions(c.stdout, response.Sessions) })
 		},
 	}
 }
@@ -252,10 +244,7 @@ func (c *CLI) newAdminDiagnosticsReportCommand(opts *platformDiagnosticCommandOp
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderPlatformDiagnosticReport(c.stdout, response)
-			})
+			return c.renderJSONOr(response, func() error { return renderPlatformDiagnosticReport(c.stdout, response) })
 		},
 	}
 }
@@ -285,7 +274,6 @@ func (c *CLI) newAdminDiagnosticsCancelCommand(opts *platformDiagnosticCommandOp
 				return err
 			}
 			return c.renderJSONOr(response, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "diagnostic_session", Value: response.Session.ID},
 					kvPair{Key: "canceled", Value: strconv.FormatBool(response.Canceled)},
@@ -297,7 +285,6 @@ func (c *CLI) newAdminDiagnosticsCancelCommand(opts *platformDiagnosticCommandOp
 
 func (c *CLI) renderPlatformDiagnosticSession(session platformDiagnosticSession) error {
 	return c.renderJSONOr(platformDiagnosticSessionResponse{Session: session}, func() error {
-
 		return writeKeyValues(c.stdout,
 			kvPair{Key: "diagnostic_session", Value: session.ID},
 			kvPair{Key: "status", Value: session.Status},

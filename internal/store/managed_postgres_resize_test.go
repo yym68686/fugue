@@ -2,12 +2,11 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"path/filepath"
 	"reflect"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 type managedPostgresResizeFixture struct {

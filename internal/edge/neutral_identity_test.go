@@ -2,6 +2,9 @@ package edge
 
 import (
 	"context"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -9,10 +12,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestFencedCellWorkerNeverNeedsOrUsesLegacyCoreIdentity(t *testing.T) {

@@ -2,14 +2,13 @@ package api
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestConsumerMembershipRetainsSilentEdgesAndBlocksPartialConvergence(t *testing.T) {

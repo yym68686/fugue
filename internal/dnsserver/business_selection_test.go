@@ -2,14 +2,13 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"strings"
+	"testing"
+	"time"
 )
 
 func businessSelectionRecord(t *testing.T, now time.Time) model.EdgeDNSRecord {

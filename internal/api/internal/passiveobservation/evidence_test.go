@@ -1,12 +1,11 @@
 package passiveobservation
 
 import (
-	"net/netip"
-	"testing"
-
 	"fugue/internal/frontnetwork"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"net/netip"
+	"testing"
 )
 
 func TestPassiveFrontExplorationHold(t *testing.T) {

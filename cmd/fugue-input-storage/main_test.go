@@ -8,15 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/inputarchive"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestRetiredMaintenanceModesRejectBeforeDatabaseAccess(t *testing.T) {

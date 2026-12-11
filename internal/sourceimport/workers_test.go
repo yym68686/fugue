@@ -3,6 +3,9 @@ package sourceimport
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/gorilla/websocket"
 	"io"
 	"net"
 	"net/http"
@@ -12,10 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"github.com/gorilla/websocket"
 )
 
 func workersFixture(t *testing.T, files map[string]string) string {

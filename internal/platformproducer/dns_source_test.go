@@ -2,14 +2,13 @@ package platformproducer_test
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func dnsProducerFixture(t testing.TB) (platformproducer.Policy, platformconfig.CompileRequest, platformconfig.CompileRequest) {

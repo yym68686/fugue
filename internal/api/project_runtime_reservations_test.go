@@ -2,14 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestProjectRuntimeReservationRequiresRuntimeReserveScope(t *testing.T) {

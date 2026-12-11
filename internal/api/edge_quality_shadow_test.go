@@ -3,11 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/api/internal/networkwitness"
 	"fugue/internal/auth"
 	"fugue/internal/dnsserver"
@@ -16,6 +11,10 @@ import (
 	"fugue/internal/routeprobe"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {

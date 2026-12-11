@@ -2,13 +2,12 @@ package monitor
 
 import (
 	"errors"
+	"fugue/internal/cli/terminal"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	"fugue/internal/cli/terminal"
-	"fugue/internal/testkit"
 )
 
 func TestSessionSkipsUnchangedSnapshotsAndPause(t *testing.T) {

@@ -2,11 +2,10 @@ package api
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestDeriveEdgeRouteBindingCarriesAppScopedRequestBodyPolicies(t *testing.T) {

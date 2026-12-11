@@ -2,16 +2,15 @@ package appimages
 
 import (
 	"context"
+	"fugue/internal/testkit"
+	"github.com/google/go-containerregistry/pkg/registry"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"github.com/google/go-containerregistry/pkg/registry"
-	"github.com/google/go-containerregistry/pkg/v1/empty"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
 func TestRemoteRegistryInspectionCacheAndDeletion(t *testing.T) {

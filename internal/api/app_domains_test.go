@@ -8,6 +8,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fugue/internal/auth"
+	"fugue/internal/httpx"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"math/big"
 	"net"
 	"net/http"
@@ -17,12 +22,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/httpx"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestPutAppDomainVerifiesWithCNAMEOnly(t *testing.T) {

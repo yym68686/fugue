@@ -2,15 +2,14 @@ package store
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"os"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func TestHistoricalReleaseWorkloadMigration(t *testing.T) {

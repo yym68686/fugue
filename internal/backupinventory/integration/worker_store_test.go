@@ -7,12 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"os/exec"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/backupinventory"
 	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
@@ -20,6 +14,11 @@ import (
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"net/url"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestPostgresInventoryWorkerPreservesCheckpointAndCredentialBinding(t *testing.T) {

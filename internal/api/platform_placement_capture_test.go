@@ -4,12 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
-	"strings"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/edgecontrol"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -17,6 +11,11 @@ import (
 	"fugue/internal/routebinding"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestPlacementReleaseProofMatchesLegacyEdgeControlOutput(t *testing.T) {

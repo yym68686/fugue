@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/drainprotocol"
+	"fugue/internal/testkit"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -13,9 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/drainprotocol"
-	"fugue/internal/testkit"
 )
 
 func TestReadOnlyObservationPreservesPreStopLifecycle(t *testing.T) {

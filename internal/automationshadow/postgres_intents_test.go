@@ -6,19 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"testing"
-	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"fugue/internal/automation"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"os"
+	"testing"
+	"time"
 )
 
 //go:embed intents.sql

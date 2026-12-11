@@ -1,10 +1,9 @@
 package platformconfig
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestExternalPathChangesFindsOneAliasWithoutChangingSharedTargetOrPeer(t *testing.T) {

@@ -3,21 +3,20 @@ package releaseguardian
 import (
 	"context"
 	"errors"
-	"io"
-	"net/url"
-	"strings"
-	"syscall"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"io"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubernetesfake "k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
+	"net/url"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
 )
 
 func TestWaitForTerminalSurvivesTransportLossAfterPublication(t *testing.T) {

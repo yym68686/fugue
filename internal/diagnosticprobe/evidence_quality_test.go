@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,9 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestRequiredMetricsDistinguishAbsentFromZero(t *testing.T) {

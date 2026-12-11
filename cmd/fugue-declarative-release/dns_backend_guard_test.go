@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
-	"strings"
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"slices"
+	"strings"
+	"testing"
 )
 
 func TestDNSCodeReplacementRequiresTransportHandoff(t *testing.T) {

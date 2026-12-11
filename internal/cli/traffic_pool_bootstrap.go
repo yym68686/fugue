@@ -10,6 +10,9 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"fugue/internal/entryfailover"
+	c "fugue/internal/staticedgecontract"
+	"github.com/spf13/cobra"
 	"io"
 	"net"
 	"os"
@@ -17,10 +20,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"fugue/internal/entryfailover"
-	c "fugue/internal/staticedgecontract"
-	"github.com/spf13/cobra"
 )
 
 type trafficPoolBootstrapOptions struct {

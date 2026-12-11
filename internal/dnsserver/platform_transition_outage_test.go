@@ -3,14 +3,13 @@ package dnsserver
 import (
 	"context"
 	"errors"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestDNSOutageUsesExactLateTransitionProofWithinOriginalDeadline(t *testing.T) {

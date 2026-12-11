@@ -2,13 +2,12 @@ package store
 
 import (
 	"context"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestManagedArchiveConfigurationLoadsSharedReaderAndWriterWithoutEnvironment(t *testing.T) {

@@ -1,15 +1,14 @@
 package sshfront
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
 	"strconv"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestTargetSwitchRetainsListenerAndEstablishedConnection(test *testing.T) {

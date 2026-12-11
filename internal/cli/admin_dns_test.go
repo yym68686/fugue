@@ -2,14 +2,13 @@ package cli
 
 import (
 	"encoding/json"
+	"fugue/internal/dnsserver"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/dnsserver"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDNSAnswerExplanationReadsReceiptsWithoutRankingAndToleratesAuditFailure(t *testing.T) {

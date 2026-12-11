@@ -2,10 +2,9 @@ package appmail
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestAppMailHostnameRequiresExactOwnedApplicationSubdomain(t *testing.T) {

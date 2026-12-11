@@ -2,12 +2,11 @@ package controller
 
 import (
 	"context"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestRolloutComparisonsPreserveFileSnapshots(t *testing.T) {

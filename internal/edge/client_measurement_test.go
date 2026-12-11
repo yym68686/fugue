@@ -3,19 +3,18 @@ package edge
 import (
 	"encoding/base64"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/clientmeasurement"
 	"fugue/internal/frontnetwork"
 	"fugue/internal/model"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestClientMeasurementRequiresSignedPermitAndExactPublicSocket(t *testing.T) {

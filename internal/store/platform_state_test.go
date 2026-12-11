@@ -1,15 +1,14 @@
 package store
 
 import (
-	"path/filepath"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"path/filepath"
+	"testing"
+	"time"
 )
 
 func configureTestPlatformArtifactSigning(s *Store) {

@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/failover"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/failover"
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newProjectCommand() *cobra.Command {
@@ -125,7 +123,6 @@ fugue project move argus --to v2202605354515455529 --dry-run
 			if strings.TrimSpace(targetRuntimeID) == "" {
 				return fmt.Errorf("target runtime is required")
 			}
-
 			apps, err := client.ListAppsWithLiveStatus(false)
 			if err != nil {
 				return err
@@ -142,7 +139,6 @@ fugue project move argus --to v2202605354515455529 --dry-run
 			sort.SliceStable(projectServices, func(i, j int) bool {
 				return strings.TrimSpace(projectServices[i].Name) < strings.TrimSpace(projectServices[j].Name)
 			})
-
 			if opts.RecoverOffline {
 				return c.moveProjectWithOfflineRecovery(client, project, projectApps, projectServices, targetRuntimeID, opts)
 			}
@@ -157,7 +153,6 @@ fugue project move argus --to v2202605354515455529 --dry-run
 					break
 				}
 			}
-
 			candidates, skipped := planProjectMove(projectApps, targetRuntimeID)
 			serviceCandidates, skippedServices := planProjectMoveServices(projectServices, targetRuntimeID)
 			if targetNode != "" {
@@ -185,7 +180,6 @@ fugue project move argus --to v2202605354515455529 --dry-run
 				candidates = removeSkippedProjectMoveApps(candidates, skipped)
 				serviceCandidates = removeSkippedProjectMoveServices(serviceCandidates, skippedServices)
 			}
-
 			result := projectMoveResult{
 				Project:         project,
 				TargetRuntimeID: targetRuntimeID,
@@ -245,7 +239,6 @@ fugue project move argus --to v2202605354515455529 --dry-run
 			if len(servicePreflightSkipped) > 0 {
 				return projectMoveBlockedError(project.Name, nil, servicePreflightSkipped)
 			}
-
 			localizedApps := make(map[string]struct{})
 			for _, service := range serviceCandidates {
 				ownerID := strings.TrimSpace(service.OwnerAppID)
@@ -270,7 +263,6 @@ fugue project move argus --to v2202605354515455529 --dry-run
 					result.Operations = append(result.Operations, localized.Operation)
 				}
 			}
-
 			if len(localizedApps) > 0 {
 				refreshed := make([]model.App, 0, len(candidates))
 				for _, candidate := range candidates {
@@ -295,7 +287,6 @@ fugue project move argus --to v2202605354515455529 --dry-run
 				}
 			}
 			serviceCandidates, skippedServices = applyProjectMoveDependencies(candidates, result.Skipped, serviceCandidates, skippedServices)
-
 			updatedServices := make([]model.BackingService, 0, len(serviceCandidates))
 			operations := append([]model.Operation(nil), result.Operations...)
 			serviceOperations := make([]model.Operation, 0, len(serviceCandidates))
@@ -355,7 +346,6 @@ fugue project move argus --to v2202605354515455529 --dry-run
 					return err
 				}
 			}
-
 			appOperations := make([]model.Operation, 0, len(candidates))
 			for _, app := range candidates {
 				response, err := client.MigrateApp(app.ID, targetRuntimeID)
@@ -461,7 +451,6 @@ func applyProjectMoveDependencies(
 			appState[id] = "already-current"
 		}
 	}
-
 	filtered := make([]model.BackingService, 0, len(services))
 	for _, service := range services {
 		owner := strings.TrimSpace(service.OwnerAppID)
@@ -473,15 +462,9 @@ func applyProjectMoveDependencies(
 		case "candidate", "already-current":
 			filtered = append(filtered, service)
 		case "blocked":
-			skippedServices = append(skippedServices, projectMoveSkippedService{
-				Service: service,
-				Reason:  "blocked by owning app migration",
-			})
+			skippedServices = append(skippedServices, projectMoveSkippedService{Service: service, Reason: "blocked by owning app migration"})
 		default:
-			skippedServices = append(skippedServices, projectMoveSkippedService{
-				Service: service,
-				Reason:  "blocked by missing owning app",
-			})
+			skippedServices = append(skippedServices, projectMoveSkippedService{Service: service, Reason: "blocked by missing owning app"})
 		}
 	}
 	return filtered, skippedServices
@@ -523,17 +506,11 @@ func (c *CLI) preflightProjectMoveServices(client *Client, services []model.Back
 	skipped := make([]projectMoveSkippedService, 0)
 	for _, service := range services {
 		if status := service.RuntimeStatus; status != nil && status.DesiredInstances > 0 && status.ReadyInstances == 0 {
-			skipped = append(skipped, projectMoveSkippedService{
-				Service: service,
-				Reason:  "blocked by source database has no ready instances (phase: " + strings.TrimSpace(status.Phase) + "); recover the source before live migration",
-			})
+			skipped = append(skipped, projectMoveSkippedService{Service: service, Reason: "blocked by source database has no ready instances (phase: " + strings.TrimSpace(status.Phase) + "); recover the source before live migration"})
 			continue
 		}
 		if _, err := client.MigrateBackingServiceDryRun(service.ID, targetRuntimeID); err != nil {
-			skipped = append(skipped, projectMoveSkippedService{
-				Service: service,
-				Reason:  "blocked by service move preflight: " + err.Error(),
-			})
+			skipped = append(skipped, projectMoveSkippedService{Service: service, Reason: "blocked by service move preflight: " + err.Error()})
 		}
 	}
 	return skipped
@@ -789,23 +766,17 @@ func (c *CLI) newProjectMetaCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"project": project}, func() error {
-
-				return c.renderProjectDetail(client, project)
-			})
+			return c.renderJSONOr(map[string]any{"project": project}, func() error { return c.renderProjectDetail(client, project) })
 		}),
 	}
 }
 
 func (c *CLI) newProjectRuntimeReservationsCommand() *cobra.Command {
 	return newGroupCmd("runtimes",
-
 		"Manage runtimes reserved for a project", []string{"runtime-reservations", "dedicated-runtimes", "dedicated-vps", "capacity"},
-
 		c.newProjectRuntimeReservationsListCommand(),
 		c.newProjectRuntimeReservationsAddCommand(),
 		c.newProjectRuntimeReservationsRemoveCommand())
-
 }
 
 func (c *CLI) newProjectRuntimeReservationsListCommand() *cobra.Command {
@@ -861,7 +832,6 @@ func (c *CLI) newProjectRuntimeReservationsAddCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"runtime_reservation": reservation}, func() error {
-
 				return writeProjectRuntimeReservationTable(c.stdout, []model.ProjectRuntimeReservation{reservation}, nil, c.showIDs())
 			})
 		}),
@@ -899,7 +869,6 @@ func (c *CLI) newProjectRuntimeReservationsRemoveCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"deleted": true, "runtime_reservation": reservation}, func() error {
-
 				return writeProjectRuntimeReservationTable(c.stdout, []model.ProjectRuntimeReservation{reservation}, nil, c.showIDs())
 			})
 		}),
@@ -925,7 +894,6 @@ func (c *CLI) newProjectListCommand() *cobra.Command {
 				return err
 			}
 			return c.renderJSONOr(map[string]any{"projects": projects}, func() error {
-
 				return writeProjectTableWithContext(c.stdout, projects, c.loadTenantNames(client), c.showIDs())
 			})
 		}),
@@ -988,10 +956,7 @@ func (c *CLI) newProjectCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"project": project}, func() error {
-
-				return c.renderProjectDetail(client, project)
-			})
+			return c.renderJSONOr(map[string]any{"project": project}, func() error { return c.renderProjectDetail(client, project) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Description, "description", "", "Project description")
@@ -1045,7 +1010,6 @@ func (c *CLI) newProjectEditCommand() *cobra.Command {
 				}
 				name = &value
 			}
-
 			var description *string
 			switch {
 			case opts.ClearDescription:
@@ -1055,7 +1019,6 @@ func (c *CLI) newProjectEditCommand() *cobra.Command {
 				value := opts.Description
 				description = &value
 			}
-
 			defaultRuntimeChanged := flagChanged(cmd, "default-runtime") || flagChanged(cmd, "default-runtime-id") || opts.ClearDefaultRuntime
 			if name == nil && description == nil && !defaultRuntimeChanged {
 				return fmt.Errorf("at least one of [new-name], --name, --description, --clear-description, --default-runtime, or --clear-default-runtime is required")
@@ -1079,7 +1042,6 @@ func (c *CLI) newProjectRemoveCommand() *cobra.Command {
 		Wait     bool
 		Interval time.Duration
 	}{Cascade: true, Interval: 3 * time.Second}
-
 	cmd := &cobra.Command{
 		Use:     "delete <project>",
 		Aliases: []string{"rm", "remove"},
@@ -1099,20 +1061,11 @@ func (c *CLI) newProjectRemoveCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return c.renderJSONOr(map[string]any{
-					"delete":      response,
-					"final_state": "deleted",
-					"last_detail": lastDetail,
-					"last_status": lastStatus,
-				}, func() error {
-
+				return c.renderJSONOr(map[string]any{"delete": response, "final_state": "deleted", "last_detail": lastDetail, "last_status": lastStatus}, func() error {
 					return c.renderProjectDeleteResult(response, true)
 				})
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return c.renderProjectDeleteResult(response, false)
-			})
+			return c.renderJSONOr(response, func() error { return c.renderProjectDeleteResult(response, false) })
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.Cascade, "cascade", opts.Cascade, "Queue app deletes for the project and remove remaining backing services")
@@ -1142,16 +1095,12 @@ func (c *CLI) patchProjectMetadata(projectRef string, name, description *string,
 	if err != nil {
 		return err
 	}
-	return c.renderJSONOr(map[string]any{"project": project}, func() error {
-
-		return c.renderProjectDetail(client, project)
-	})
+	return c.renderJSONOr(map[string]any{"project": project}, func() error { return c.renderProjectDetail(client, project) })
 }
 
 func (c *CLI) newProjectImagesCommand() *cobra.Command {
 	return newGroupCmd("images",
 		"Inspect project image inventory and usage", nil, c.newProjectImageUsageCommand())
-
 }
 
 func (c *CLI) newProjectImageUsageCommand() *cobra.Command {

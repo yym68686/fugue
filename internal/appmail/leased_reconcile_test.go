@@ -3,12 +3,11 @@ package appmail
 import (
 	"context"
 	"errors"
-	"testing"
-
 	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
 	storecontract "fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 type leaseFixture struct {

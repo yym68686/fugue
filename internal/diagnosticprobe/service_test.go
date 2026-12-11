@@ -3,14 +3,13 @@ package diagnosticprobe
 import (
 	"context"
 	"fmt"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"testing"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestServiceObservationUsesScopedDiscoveryAndRedactsSelectedFields(t *testing.T) {

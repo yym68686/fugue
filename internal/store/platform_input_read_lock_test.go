@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {

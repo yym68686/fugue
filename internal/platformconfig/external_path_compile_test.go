@@ -3,13 +3,12 @@ package platformconfig
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func externalFourRouteEdit(t *testing.T) (HostedAddressSource, CompileRequest) {

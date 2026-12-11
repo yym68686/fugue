@@ -2,17 +2,16 @@ package store
 
 import (
 	"encoding/json"
-	"net/url"
-	"os"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"net/url"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func runtimeInputFixture(t *testing.T, address string) reconfigurationFixture {

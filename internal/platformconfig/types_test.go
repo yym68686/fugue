@@ -2,13 +2,12 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/edgetopology"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/edgetopology"
-	"fugue/internal/testkit"
 )
 
 func TestRoutePathCompilerPreservesLegacyIntentDigest(t *testing.T) {

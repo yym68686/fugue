@@ -3,11 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"errors"
-	"time"
-
 	c "fugue/internal/staticedgecontract"
 	o "fugue/internal/staticedgeobserve"
 	"github.com/spf13/cobra"
+	"time"
 )
 
 func (cli *CLI) staticEdgeObservabilityCommands() []*cobra.Command {

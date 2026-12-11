@@ -5,16 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
+	"github.com/DATA-DOG/go-sqlmock"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testpostgres"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func testRepository(t *testing.T) Repository {

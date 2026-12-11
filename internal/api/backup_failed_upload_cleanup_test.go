@@ -6,6 +6,10 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"fugue/internal/backupworker"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,11 +19,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/backupworker"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestBackupFailedRunObjectKeyAllowed(t *testing.T) {

@@ -6,16 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/platformconfig"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"io"
 	"math/rand"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func TestSharedInputBlocksAndRecipeBounds(t *testing.T) {

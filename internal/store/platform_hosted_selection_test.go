@@ -7,19 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"net/url"
-	"os"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/routeartifact"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"maps"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
 )
 
 // Uses distinct, committed PostgreSQL connections, not a simulated cursor.

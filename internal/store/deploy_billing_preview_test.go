@@ -3,10 +3,9 @@ package store
 import (
 	"context"
 	"errors"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestDeployBillingPreviewPostgresReadOnly(t *testing.T) {

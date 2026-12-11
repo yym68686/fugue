@@ -3,14 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"regexp"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type appLogsCommandOptions struct {
@@ -233,10 +231,7 @@ func (c *CLI) newAppStatusCommand() *cobra.Command {
 }
 
 func (c *CLI) newAppLogsCommand() *cobra.Command {
-	opts := appLogsCommandOptions{
-		Component: "app",
-		TailLines: 200,
-	}
+	opts := appLogsCommandOptions{Component: "app", TailLines: 200}
 	cmd := &cobra.Command{
 		Use:   "logs [app]",
 		Short: "Read runtime and build logs",
@@ -262,13 +257,7 @@ Use "app logs runtime" and "app logs build" for explicit semantics. The bare
 			if opts.Build {
 				return c.renderBuildLogs(client, app.ID, opts)
 			}
-			return c.renderRuntimeLogs(client, app.ID, runtimeLogsOptions{
-				Component: opts.Component,
-				Pod:       opts.Pod,
-				TailLines: opts.TailLines,
-				Previous:  opts.Previous,
-				Grep:      opts.Grep,
-			}, opts.Follow)
+			return c.renderRuntimeLogs(client, app.ID, runtimeLogsOptions{Component: opts.Component, Pod: opts.Pod, TailLines: opts.TailLines, Previous: opts.Previous, Grep: opts.Grep}, opts.Follow)
 		},
 	}
 	cmd.Flags().BoolVar(&opts.Build, "build", false, "Compatibility flag for build logs; prefer 'app logs build'")
@@ -302,10 +291,7 @@ func (c *CLI) newAppRestartCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			finalResult := appCommandResult{
-				Operation:    &response.Operation,
-				RestartToken: response.RestartToken,
-			}
+			finalResult := appCommandResult{Operation: &response.Operation, RestartToken: response.RestartToken}
 			finalApp, err := c.waitForSingleApp(client, app.ID, response.Operation, opts.Wait)
 			if err != nil {
 				return err
@@ -375,12 +361,7 @@ func (c *CLI) newAppRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-
-			result := appCommandResult{
-				App:             &app,
-				Deleted:         false,
-				AlreadyDeleting: response.AlreadyDeleting,
-			}
+			result := appCommandResult{App: &app, Deleted: false, AlreadyDeleting: response.AlreadyDeleting}
 			if response.Operation != nil {
 				result.Operation = response.Operation
 				if opts.Wait {
@@ -479,10 +460,7 @@ func (c *CLI) newAppMoveCommand() *cobra.Command {
 }
 
 func (c *CLI) newAppStartCommand() *cobra.Command {
-	opts := appStartCommandOptions{
-		Replicas: 1,
-		Wait:     true,
-	}
+	opts := appStartCommandOptions{Replicas: 1, Wait: true}
 	cmd := &cobra.Command{
 		Use:   "start <app>",
 		Short: "Start a stopped app",
@@ -528,11 +506,7 @@ func (c *CLI) newAppStopCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			result := appCommandResult{
-				App:             &app,
-				Operation:       response.Operation,
-				AlreadyDisabled: response.AlreadyDisabled,
-			}
+			result := appCommandResult{App: &app, Operation: response.Operation, AlreadyDisabled: response.AlreadyDisabled}
 			if response.Operation != nil && opts.Wait {
 				finalApp, finalOp, err := c.waitForSingleAppOperation(client, app.ID, *response.Operation, true)
 				if err != nil {
@@ -549,22 +523,13 @@ func (c *CLI) newAppStopCommand() *cobra.Command {
 }
 
 func (c *CLI) newAppRuntimeLogsCommand() *cobra.Command {
-	opts := appLogsCommandOptions{
-		Component: "app",
-		TailLines: 200,
-	}
+	opts := appLogsCommandOptions{Component: "app", TailLines: 200}
 	cmd := &cobra.Command{
 		Use:   "runtime <app>",
 		Short: "Read runtime logs",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
-			return c.renderRuntimeLogs(client, app.ID, runtimeLogsOptions{
-				Component: opts.Component,
-				Pod:       opts.Pod,
-				TailLines: opts.TailLines,
-				Previous:  opts.Previous,
-				Grep:      opts.Grep,
-			}, opts.Follow)
+			return c.renderRuntimeLogs(client, app.ID, runtimeLogsOptions{Component: opts.Component, Pod: opts.Pod, TailLines: opts.TailLines, Previous: opts.Previous, Grep: opts.Grep}, opts.Follow)
 		}),
 	}
 	cmd.Flags().BoolVar(&opts.Follow, "follow", false, "Follow logs in real time")
@@ -611,10 +576,7 @@ func (c *CLI) renderBuildLogs(client *Client, appID string, opts appLogsCommandO
 	if strings.TrimSpace(logs.JobName) == "" {
 		logs.JobName = buildLogsFallbackJobName(logs)
 	}
-	return c.renderJSONOr(logs, func() error {
-
-		return renderBuildLogsReport(c.stdout, logs)
-	})
+	return c.renderJSONOr(logs, func() error { return renderBuildLogsReport(c.stdout, logs) })
 }
 
 func (c *CLI) renderRuntimeLogs(client *Client, appID string, opts runtimeLogsOptions, follow bool) error {
@@ -743,7 +705,6 @@ func (c *CLI) streamRuntimeLogs(client *Client, appID string, opts runtimeLogsOp
 			return c.writeStreamJSON(event)
 		})
 	}
-
 	out := newRuntimeFollowTextOutput(c.stdout, c.progressf)
 	err := client.StreamRuntimeLogs(appID, opts, true, func(event sseEvent) error {
 		switch event.Event {
@@ -804,11 +765,7 @@ func (c *CLI) writeStreamJSON(event sseEvent) error {
 	if err != nil {
 		return err
 	}
-	return c.writeJSON(map[string]any{
-		"event": event.Event,
-		"id":    event.ID,
-		"data":  decoded,
-	})
+	return c.writeJSON(map[string]any{"event": event.Event, "id": event.ID, "data": decoded})
 }
 
 func filterApps(apps []model.App, tenantID, projectID string) []model.App {

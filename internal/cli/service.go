@@ -2,11 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
-
 	"github.com/spf13/cobra"
+	"strings"
 )
 
 type postgresServiceCreateOptions struct {
@@ -100,9 +98,7 @@ func (c *CLI) newServiceListCommand() *cobra.Command {
 
 func (c *CLI) newServicePostgresCommand() *cobra.Command {
 	return newGroupCmd("postgres",
-
 		"Manage postgres backing services", []string{"pg"},
-
 		c.newServicePostgresCreateCommand(),
 		c.newServicePostgresResizeCommand(),
 		c.newServicePostgresMigrateImageCommand(),
@@ -110,7 +106,6 @@ func (c *CLI) newServicePostgresCommand() *cobra.Command {
 		c.newServicePostgresRetireReplicaCommand(),
 		c.newServicePostgresRecoverCommand(),
 		c.newServicePostgresOrphanCommand())
-
 }
 
 func (c *CLI) newServicePostgresCreateCommand() *cobra.Command {
@@ -180,20 +175,11 @@ func (c *CLI) createPostgresService(name string, opts postgresServiceCreateOptio
 			SynchronousReplicas: opts.SynchronousReplicas,
 		},
 	}
-	service, err := client.CreateBackingService(createBackingServiceRequest{
-		TenantID:    tenantID,
-		ProjectID:   projectID,
-		Name:        name,
-		Description: opts.Description,
-		Spec:        spec,
-	})
+	service, err := client.CreateBackingService(createBackingServiceRequest{TenantID: tenantID, ProjectID: projectID, Name: name, Description: opts.Description, Spec: spec})
 	if err != nil {
 		return err
 	}
-	return c.renderJSONOr(map[string]any{"backing_service": redactBackingServiceForOutput(service)}, func() error {
-
-		return c.renderBackingServiceDetail(client, service)
-	})
+	return c.renderJSONOr(map[string]any{"backing_service": redactBackingServiceForOutput(service)}, func() error { return c.renderBackingServiceDetail(client, service) })
 }
 
 func (c *CLI) newServiceShowCommand() *cobra.Command {
@@ -292,10 +278,7 @@ func (c *CLI) newServiceMoveCommand() *cobra.Command {
 				}
 			}
 			if c.wantsJSON() {
-				payload := map[string]any{
-					"backing_service": redactBackingServiceForOutput(service),
-					"already_current": response.AlreadyCurrent,
-				}
+				payload := map[string]any{"backing_service": redactBackingServiceForOutput(service), "already_current": response.AlreadyCurrent}
 				if response.Operation != nil {
 					payload["operation"] = redactOperationForOutput(*response.Operation)
 				}
@@ -354,12 +337,7 @@ func (c *CLI) newServiceLocalizeCommand() *cobra.Command {
 			if strings.TrimSpace(runtimeID) == "" {
 				return fmt.Errorf("target runtime is required")
 			}
-			response, err := client.LocalizeBackingServiceWithOptions(service.ID, databaseLocalizeRequest{
-				TargetRuntimeID:  runtimeID,
-				TargetNodeName:   opts.NodeName,
-				StorageSize:      opts.StorageSize,
-				StorageClassName: opts.StorageClassName,
-			})
+			response, err := client.LocalizeBackingServiceWithOptions(service.ID, databaseLocalizeRequest{TargetRuntimeID: runtimeID, TargetNodeName: opts.NodeName, StorageSize: opts.StorageSize, StorageClassName: opts.StorageClassName})
 			if err != nil {
 				return err
 			}
@@ -439,10 +417,7 @@ func (c *CLI) newServiceRemoveCommand() *cobra.Command {
 				return err
 			}
 			if c.wantsJSON() {
-				return c.writeJSON(map[string]any{
-					"deleted":         true,
-					"backing_service": redactBackingServiceForOutput(service),
-				})
+				return c.writeJSON(map[string]any{"deleted": true, "backing_service": redactBackingServiceForOutput(service)})
 			}
 			if err := c.renderBackingServiceDetail(client, service); err != nil {
 				return err

@@ -4,17 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/runtimeobservation"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/runtimeobservation"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5"
 )
 
 func TestPlatformMutationObservationStagesAndOriginalErrors(t *testing.T) {

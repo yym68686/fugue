@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestAppServiceWorkloadMigrationOrdersAndRecoversWrites(t *testing.T) {

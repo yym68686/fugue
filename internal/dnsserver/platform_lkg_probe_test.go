@@ -3,14 +3,13 @@ package dnsserver
 import (
 	"context"
 	"errors"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func TestControlPlaneOutageReobservesRetainedDNSWithoutRenewingAuthority(t *testing.T) {

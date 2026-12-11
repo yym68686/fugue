@@ -2,14 +2,13 @@ package diagnosticprobe
 
 import (
 	"context"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestFaultEventsRetainRealtimeAddressesAndReportLoss(t *testing.T) {

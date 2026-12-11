@@ -6,14 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type dataDownloadFileJob struct {
@@ -196,11 +195,7 @@ func (c *CLI) downloadDataManifestEntries(client *Client, transferID, root strin
 			fileJobs = append(fileJobs, dataDownloadFileJob{Entry: entry, Target: target})
 		}
 	}
-	recorder := &dataDownloadCheckpointRecorder{
-		client:            client,
-		transferID:        transferID,
-		checkpointEnabled: strings.TrimSpace(transferID) != "",
-	}
+	recorder := &dataDownloadCheckpointRecorder{client: client, transferID: transferID, checkpointEnabled: strings.TrimSpace(transferID) != ""}
 	if len(fileJobs) == 0 {
 		return recorder.flush()
 	}
@@ -473,18 +468,17 @@ func (c *CLI) uploadDataPlanBlobs(client *Client, workspaceID, transferID, manif
 }
 
 type dataUploadExecutor struct {
-	cli            *CLI
-	client         *Client
-	workspaceID    string
-	transferID     string
-	manifestDigest string
-	pathsByDigest  map[string]string
-	resume         bool
-	noProgress     bool
-	concurrency    int
-	pageLimit      int
-	progress       *dataProgressRenderer
-
+	cli             *CLI
+	client          *Client
+	workspaceID     string
+	transferID      string
+	manifestDigest  string
+	pathsByDigest   map[string]string
+	resume          bool
+	noProgress      bool
+	concurrency     int
+	pageLimit       int
+	progress        *dataProgressRenderer
 	mu              sync.Mutex
 	state           dataTransferState
 	checkpointBlobs []dataBlobPlan
@@ -494,12 +488,7 @@ type dataUploadExecutor struct {
 }
 
 func (c *CLI) newDataUploadExecutor(client *Client, workspaceID, transferID, manifestDigest string, pathsByDigest map[string]string, resume, noProgress bool, concurrency, pageLimit int, progress *dataProgressRenderer) (*dataUploadExecutor, error) {
-	state := dataTransferState{
-		TransferID:     transferID,
-		Direction:      model.DataTransferDirectionUpload,
-		WorkspaceID:    workspaceID,
-		ManifestDigest: manifestDigest,
-	}
+	state := dataTransferState{TransferID: transferID, Direction: model.DataTransferDirectionUpload, WorkspaceID: workspaceID, ManifestDigest: manifestDigest}
 	if resume {
 		loaded, ok, err := loadDataTransferState(".", transferID)
 		if err != nil {

@@ -2,14 +2,13 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/edgetopology"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/edgetopology"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func declaredCellCompileFixture(t testing.TB) CompileRequest {

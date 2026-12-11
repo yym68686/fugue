@@ -2,14 +2,13 @@ package store
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestHostedCapacityHandoffChecksSignedDNSChild(t *testing.T) {

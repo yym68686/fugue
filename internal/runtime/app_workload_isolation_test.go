@@ -1,11 +1,10 @@
 package runtime
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestAppServicesSelectOnlyTheirWorkload(t *testing.T) {

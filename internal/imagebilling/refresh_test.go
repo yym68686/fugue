@@ -3,10 +3,9 @@ package imagebilling
 import (
 	"context"
 	"errors"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 type billingFixture struct {

@@ -1,11 +1,10 @@
 package clusterinventory
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestTenantSharedNodeMergesWorkloadsWithoutChangingSnapshots(t *testing.T) {

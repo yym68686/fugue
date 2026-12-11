@@ -4,15 +4,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/artifactcontent"
 	"fugue/internal/testkit"
+	"net/url"
+	"testing"
+	"time"
 )
 
 func requireInlineFenceRejection(t *testing.T, err error) {

@@ -3,14 +3,13 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"fugue/internal/testkit"
+	"github.com/google/go-containerregistry/pkg/registry"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func TestObservedRegistryPreservesLocalAndNetworkResponses(t *testing.T) {

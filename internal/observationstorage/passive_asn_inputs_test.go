@@ -3,14 +3,13 @@ package observationstorage
 import (
 	"database/sql"
 	"fmt"
+	"fugue/internal/passiveasn/evidence"
+	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/passiveasn/evidence"
-	"fugue/internal/testkit"
-	"fugue/internal/testpostgres"
 )
 
 func TestPassiveASNProjectionDistinguishesReadyEmptyAndStale(t *testing.T) {

@@ -1,14 +1,13 @@
 package api
 
 import (
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestQualityCandidateOutsideDNSObtainsIndependentProofAndCapacityTarget(t *testing.T) {

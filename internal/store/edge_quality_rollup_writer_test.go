@@ -4,17 +4,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/observationstorage"
 	"fugue/internal/schemamigrate"
-	"fugue/internal/testpostgres"
-
 	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"github.com/jackc/pgx/v5/pgconn"
+	"net/url"
+	"testing"
+	"time"
 )
 
 func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {

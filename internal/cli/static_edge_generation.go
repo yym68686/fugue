@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	c "fugue/internal/staticedgecontract"
+	"fugue/internal/staticedgemanager"
+	"github.com/spf13/cobra"
 	"io"
 	"net"
 	"os"
@@ -16,10 +19,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	c "fugue/internal/staticedgecontract"
-	"fugue/internal/staticedgemanager"
-	"github.com/spf13/cobra"
 )
 
 //go:embed static_edge_generation.py

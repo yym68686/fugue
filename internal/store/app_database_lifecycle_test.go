@@ -2,11 +2,10 @@ package store
 
 import (
 	"errors"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestAppDatabaseImportRejectsSuspendedOrSuspendingManagedPostgres(t *testing.T) {

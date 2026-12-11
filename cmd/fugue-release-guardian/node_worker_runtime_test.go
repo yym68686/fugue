@@ -4,10 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
@@ -17,6 +13,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
+	"strings"
+	"testing"
+	"time"
 )
 
 func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Clientset, edgegroupfront.NodeWorkerJournal) {

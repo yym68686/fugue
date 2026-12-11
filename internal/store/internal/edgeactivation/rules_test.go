@@ -1,11 +1,10 @@
 package edgeactivation
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestReadinessUsesExactControlAndEpochIdentity(t *testing.T) {

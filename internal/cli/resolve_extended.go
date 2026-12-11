@@ -3,9 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
+	"strings"
 )
 
 func filterServices(services []model.BackingService, tenantID, projectID string) []model.BackingService {

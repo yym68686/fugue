@@ -2,13 +2,12 @@ package cli
 
 import (
 	"fmt"
-	"net/http"
-	"net/url"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
 	"github.com/spf13/cobra"
+	"net/http"
+	"net/url"
+	"time"
 )
 
 type postgresImageMigrationRequest struct {

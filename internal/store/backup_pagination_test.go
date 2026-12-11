@@ -1,12 +1,11 @@
 package store
 
 import (
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"regexp"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestPostgresBackupListQueriesUseCursorTupleAndStableOrder(t *testing.T) {

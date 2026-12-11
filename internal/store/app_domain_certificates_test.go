@@ -2,14 +2,13 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/tlscertificate"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/tlscertificate"
 )
 
 func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {

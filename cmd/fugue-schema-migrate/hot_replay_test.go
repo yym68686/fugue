@@ -3,13 +3,12 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/testkit"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // This intentionally exercises the entire real startup sequence, not just a

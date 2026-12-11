@@ -1,10 +1,9 @@
 package cli
 
 import (
+	"fugue/internal/model"
 	"net/url"
 	"strconv"
-
-	"fugue/internal/model"
 )
 
 type cliStorePromoteRequest struct {

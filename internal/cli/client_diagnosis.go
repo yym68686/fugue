@@ -1,10 +1,9 @@
 package cli
 
 import (
+	"fugue/internal/model"
 	"net/url"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type clusterNodeFilesystemUsage struct {

@@ -4,13 +4,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/observationstorage"
 	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/observationstorage"
 )
 
 func testRetentionPolicy() observationstorage.ObservationRetentionPolicy {

@@ -2,18 +2,15 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-
 	"unicode/utf8"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type appStorageView struct {
@@ -32,7 +29,6 @@ func (c *CLI) newAppStorageCommand() *cobra.Command {
 		c.newAppStorageReplicationCommand(),
 		c.newAppStorageResetCommand(),
 		c.newAppStorageDisableCommand())
-
 }
 
 func (c *CLI) newAppStorageReplicationCommand() *cobra.Command {
@@ -104,10 +100,7 @@ func (c *CLI) newAppStorageReplicationSetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.PatchAppVolumeReplication(app.ID, &model.AppVolumeReplicationSpec{
-				Mode:     mode,
-				Schedule: strings.TrimSpace(opts.Schedule),
-			})
+			response, err := client.PatchAppVolumeReplication(app.ID, &model.AppVolumeReplicationSpec{Mode: mode, Schedule: strings.TrimSpace(opts.Schedule)})
 			if err != nil {
 				return err
 			}
@@ -195,12 +188,10 @@ local file.
 			if err != nil {
 				return err
 			}
-
 			workingDir, err := os.Getwd()
 			if err != nil {
 				return fmt.Errorf("get working directory: %w", err)
 			}
-
 			spec := cloneAppSpec(app.Spec)
 			storage, err := appStorageForMutation(spec)
 			if err != nil {
@@ -229,7 +220,6 @@ local file.
 					storage.SharedSubPath = ""
 				}
 			}
-
 			if len(opts.Mounts) > 0 || len(opts.MountFiles) > 0 {
 				existing := cloneAppPersistentStorageMounts(storage.Mounts)
 				nextMounts, err := buildUpdatedAppStorageMounts(workingDir, existing, opts.Mounts, opts.MountFiles)
@@ -238,17 +228,11 @@ local file.
 				}
 				storage.Mounts = nextMounts
 			}
-
 			if len(storage.Mounts) == 0 {
 				storage.Mounts = []model.AppPersistentStorageMount{
-					{
-						Kind: model.AppPersistentStorageMountKindDirectory,
-						Path: model.DefaultAppWorkspaceMountPath,
-						Mode: 0o755,
-					},
+					{Kind: model.AppPersistentStorageMountKindDirectory, Path: model.DefaultAppWorkspaceMountPath, Mode: 0o755},
 				}
 			}
-
 			spec.Workspace = nil
 			spec.PersistentStorage = storage
 			response, err := client.DeployApp(app.ID, &spec)
@@ -299,13 +283,11 @@ func (c *CLI) newAppStorageResetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-
 			spec := cloneAppSpec(app.Spec)
 			resetToken, err := randomResetToken()
 			if err != nil {
 				return err
 			}
-
 			switch {
 			case spec.PersistentStorage != nil:
 				spec.PersistentStorage = cloneAppPersistentStorageSpec(spec.PersistentStorage)
@@ -316,7 +298,6 @@ func (c *CLI) newAppStorageResetCommand() *cobra.Command {
 			default:
 				return fmt.Errorf("app does not have persistent storage configured")
 			}
-
 			response, err := client.DeployApp(app.ID, &spec)
 			if err != nil {
 				return err
@@ -364,7 +345,6 @@ func (c *CLI) newAppStorageDisableCommand() *cobra.Command {
 			if app.Spec.PersistentStorage == nil && app.Spec.Workspace == nil {
 				return c.renderAppStorageState(app, nil, false)
 			}
-
 			spec := cloneAppSpec(app.Spec)
 			spec.PersistentStorage = nil
 			spec.Workspace = nil
@@ -412,23 +392,14 @@ func appStorageViewFromSpec(app model.App) appStorageView {
 		mode = "persistent_storage"
 		mounts = cloneAppPersistentStorageMounts(storage.Mounts)
 	}
-	return appStorageView{
-		AppID:             app.ID,
-		Enabled:           mode != "disabled",
-		StorageMode:       mode,
-		PersistentStorage: storage,
-		Mounts:            mounts,
-	}
+	return appStorageView{AppID: app.ID, Enabled: mode != "disabled", StorageMode: mode, PersistentStorage: storage, Mounts: mounts}
 }
 
 func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, resetRequested bool) error {
 	outputApp := redactAppForOutput(app)
 	view := appStorageViewFromSpec(outputApp)
 	if c.wantsJSON() {
-		payload := map[string]any{
-			"app":     outputApp,
-			"storage": view,
-		}
+		payload := map[string]any{"app": outputApp, "storage": view}
 		if operation != nil {
 			payload["operation"] = redactOperationPtrForOutput(operation)
 		}
@@ -437,7 +408,6 @@ func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, r
 		}
 		return c.writeJSON(payload)
 	}
-
 	pairs := []kvPair{
 		{Key: "app_id", Value: view.AppID},
 		{Key: "storage_enabled", Value: fmt.Sprintf("%t", view.Enabled)},
@@ -449,7 +419,6 @@ func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, r
 	if resetRequested {
 		pairs = append(pairs, kvPair{Key: "reset_requested", Value: "true"})
 	}
-
 	switch view.StorageMode {
 	case "persistent_storage":
 		pairs = append(pairs,
@@ -461,7 +430,6 @@ func (c *CLI) renderAppStorageState(app model.App, operation *model.Operation, r
 	default:
 		pairs = append(pairs, kvPair{Key: "mount_count", Value: "0"})
 	}
-
 	if err := writeKeyValues(c.stdout, pairs...); err != nil {
 		return err
 	}
@@ -521,13 +489,10 @@ func writeAppStorageMountTable(w io.Writer, mounts []model.AppPersistentStorageM
 	})
 	return writeTabTable(w,
 		"PATH\tKIND\tSECRET\tMODE", func(tw *errWriter) {
-
 			for _, mount := range sorted {
 				tw.Printf("%s\t%s\t%t\t%s\n", mount.Path, mount.Kind, mount.Secret, formatFileMode(mount.Mode))
-
 			}
 		})
-
 }
 
 func buildUpdatedAppStorageMounts(workingDir string, existing []model.AppPersistentStorageMount, mountSpecs, mountFileSpecs []string) ([]model.AppPersistentStorageMount, error) {
@@ -560,11 +525,7 @@ func parseAppStorageDirectoryMount(raw string) (model.AppPersistentStorageMount,
 	if err != nil {
 		return model.AppPersistentStorageMount{}, err
 	}
-	return model.AppPersistentStorageMount{
-		Kind: model.AppPersistentStorageMountKindDirectory,
-		Path: pathValue,
-		Mode: 0o755,
-	}, nil
+	return model.AppPersistentStorageMount{Kind: model.AppPersistentStorageMountKindDirectory, Path: pathValue, Mode: 0o755}, nil
 }
 
 func parseAppStorageFileMount(workingDir, raw string) (model.AppPersistentStorageMount, error) {
@@ -580,12 +541,7 @@ func parseAppStorageFileMount(workingDir, raw string) (model.AppPersistentStorag
 	if err != nil {
 		return model.AppPersistentStorageMount{}, err
 	}
-	return model.AppPersistentStorageMount{
-		Kind:        model.AppPersistentStorageMountKindFile,
-		Path:        pathValue,
-		SeedContent: content,
-		Mode:        modeValue,
-	}, nil
+	return model.AppPersistentStorageMount{Kind: model.AppPersistentStorageMountKindFile, Path: pathValue, SeedContent: content, Mode: modeValue}, nil
 }
 
 func upsertAppStorageMount(existing []model.AppPersistentStorageMount, mount model.AppPersistentStorageMount) ([]model.AppPersistentStorageMount, error) {

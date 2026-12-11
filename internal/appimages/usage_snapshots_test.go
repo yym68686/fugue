@@ -3,13 +3,12 @@ package appimages
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestUsageSnapshotsDetachValuesAndPartitionVisibility(t *testing.T) {

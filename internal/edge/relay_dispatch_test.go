@@ -11,6 +11,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/edge/relayroute"
+	"fugue/internal/model"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"math/big"
@@ -22,12 +27,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/edge/relayroute"
-	"fugue/internal/model"
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func relayFixtureCertificates(t *testing.T, now time.Time) (*x509.Certificate, *x509.CertPool, func(string, int64) tls.Certificate) {

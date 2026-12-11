@@ -3,11 +3,10 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 // Seed already-signed publications exactly as issued by another producer.

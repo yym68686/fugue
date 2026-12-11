@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestCompilerInputFullReadDefersDNSIndexPostgres(t *testing.T) {

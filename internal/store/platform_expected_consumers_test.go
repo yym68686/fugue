@@ -2,17 +2,16 @@ package store
 
 import (
 	"encoding/json"
-	"path/filepath"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {

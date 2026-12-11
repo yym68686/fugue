@@ -3,10 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 // Include already-current resources: an interrupted command may have committed

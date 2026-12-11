@@ -1,13 +1,12 @@
 package api
 
 import (
-	"net/http"
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"reflect"
+	"testing"
 )
 
 func TestAppListSummaryPreservesResponseAndPagination(t *testing.T) {

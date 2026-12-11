@@ -3,6 +3,12 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/edgetopology"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/platformproducer"
+	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
@@ -10,13 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/edgetopology"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/platformproducer"
-	"fugue/internal/platformsafety"
-	"fugue/internal/testkit"
 )
 
 func membershipInput(t *testing.T, s *Store, kind, scope string, value any) model.PlatformArtifact {

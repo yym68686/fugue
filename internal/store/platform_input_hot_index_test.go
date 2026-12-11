@@ -5,16 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/inputarchive"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testfixture/celldns"
+	"fugue/internal/testkit"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/inputarchive"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testfixture/celldns"
-	"fugue/internal/testkit"
 )
 
 func installHotIndexTest(t *testing.T, db *sql.DB, address string) {

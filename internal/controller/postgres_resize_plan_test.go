@@ -1,12 +1,11 @@
 package controller
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/config"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {

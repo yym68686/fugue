@@ -2,13 +2,12 @@ package api
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"testing"
+	"time"
 )
 
 func TestVerifiedPhysicalSelectionCacheRespectsTimeBounds(t *testing.T) {

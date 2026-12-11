@@ -3,12 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fugue/internal/observationstorage"
+	"fugue/internal/testkit"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/observationstorage"
-	"fugue/internal/testkit"
 )
 
 type evidenceRetentionFixture struct {

@@ -1,14 +1,13 @@
 package store
 
 import (
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestMachineSharedPoolPreservesDisabledBuildsPostgres(t *testing.T) {

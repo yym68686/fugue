@@ -5,16 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"io"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestExistingCompilerInputVerifiesStoredBytesWithoutReturningBody(t *testing.T) {

@@ -3,15 +3,14 @@ package api
 import (
 	"context"
 	"errors"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestAppResourceRecommendationIgnoresLegacyAggregateSamples(t *testing.T) {

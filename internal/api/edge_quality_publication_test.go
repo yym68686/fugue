@@ -2,13 +2,12 @@ package api
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPhysicalPublicationReconstructsMeasuredEvidenceRatherThanTrustingScores(t *testing.T) {

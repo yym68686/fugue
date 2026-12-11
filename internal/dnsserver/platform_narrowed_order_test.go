@@ -2,15 +2,14 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"reflect"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
 )
 
 func narrowedPhysicalTransitionFixture(t *testing.T, reverse bool) (*dnsServingState, *dnsReleaseBridge, []dnsReadinessFact, time.Time) {

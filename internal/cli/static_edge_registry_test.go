@@ -3,14 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	sc "fugue/internal/staticedgecontract"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	sc "fugue/internal/staticedgecontract"
-	"fugue/internal/testkit"
 )
 
 func TestStaticEdgeRegistryObservationRequiresReadyManager(t *testing.T) {

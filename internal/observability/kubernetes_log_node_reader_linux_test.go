@@ -5,7 +5,11 @@ package observability
 import (
 	"compress/gzip"
 	"encoding/json"
+	"fugue/internal/testkit"
+	"golang.org/x/sys/unix"
 	"io"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,11 +17,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"golang.org/x/sys/unix"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func newNodeReaderFixture(t *testing.T) (*nodeLogReader, kubernetesLogTarget, string) {

@@ -3,18 +3,17 @@ package dnsserver
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/platformconsumer"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/platformconsumer"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestReportDNSAssignmentFailureJoinsOneExactResponse(t *testing.T) {

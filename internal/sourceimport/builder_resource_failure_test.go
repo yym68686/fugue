@@ -3,11 +3,10 @@ package sourceimport
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestBuilderAdmissionRejectionHasEvidenceWithoutPod(t *testing.T) {

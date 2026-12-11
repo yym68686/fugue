@@ -2,18 +2,17 @@ package controller
 
 import (
 	"context"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/sourceimport"
-	"fugue/internal/testkit"
 )
 
 func githubTopologyFixture() sourceimport.NormalizedTopology {

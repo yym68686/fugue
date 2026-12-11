@@ -4,15 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"fugue/internal/model"
+	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformproducer"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPostgresProducerLocksExactImmutablePolicyScope(t *testing.T) {

@@ -3,6 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,12 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/runtime"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestReleaseEndpointReadinessValidatesPodOwnershipAndCoverage(t *testing.T) {

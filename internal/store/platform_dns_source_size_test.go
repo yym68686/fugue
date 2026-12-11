@@ -3,12 +3,11 @@ package store
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestDNSRouteSourceContentLengthMatchesWire(t *testing.T) {

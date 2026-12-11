@@ -2,19 +2,18 @@ package dnsserver
 
 import (
 	"bytes"
-	"io"
-	"log"
-	"os"
-	"path/filepath"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/config"
 	"fugue/internal/localwal"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	dns "github.com/miekg/dns"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
 )
 
 func TestDNSValueExpirationCapsEachResponseAndPreservesSignedInput(t *testing.T) {

@@ -1,15 +1,14 @@
 package api
 
 import (
-	"net/http"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
+	"time"
 )
 
 func routeDiagnosticFixture(t *testing.T) *Server {

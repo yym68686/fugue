@@ -2,15 +2,14 @@ package rollbackpreflight
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/lkgcache"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestCollectLocalCacheObservationsPassesExactRouteAndDNSGenerations(t *testing.T) {

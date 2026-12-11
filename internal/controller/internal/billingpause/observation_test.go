@@ -1,11 +1,10 @@
 package billingpause
 
 import (
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"slices"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestBillingPauseObservationKeepsTerminatingNodesUntilQuiescence(t *testing.T) {

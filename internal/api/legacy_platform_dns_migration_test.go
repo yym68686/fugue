@@ -3,13 +3,12 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"reflect"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
 )
 
 type platformDNSMigrationComparison struct {

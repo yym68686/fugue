@@ -1,15 +1,14 @@
 package api
 
 import (
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {

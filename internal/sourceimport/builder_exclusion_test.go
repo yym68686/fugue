@@ -1,11 +1,10 @@
 package sourceimport
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestBuilderExplicitExclusionOverridesSharedFallback(t *testing.T) {

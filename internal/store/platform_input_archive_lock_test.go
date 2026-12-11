@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/testkit"
-	"regexp"
-	"testing"
-
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
+	"regexp"
+	"testing"
 )
 
 func TestCompilerInputArchiveBarrierDoesNotRetryUnknownOrUnconfirmedRollback(t *testing.T) {

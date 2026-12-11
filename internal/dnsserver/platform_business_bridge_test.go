@@ -2,15 +2,14 @@ package dnsserver
 
 import (
 	"encoding/json"
-	"os"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"os"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestDNSPhysicalAliasRankChangeDoesNotVetoSharedRouteProof(t *testing.T) {

@@ -4,15 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"net/url"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 type deploymentCommandState struct {
@@ -387,10 +386,7 @@ func (c *CLI) newOpsResultCommand() *cobra.Command {
 				}
 			}
 		}
-		return c.renderJSONOr(map[string]any{"result": result}, func() error {
-
-			return renderDeploymentResult(c.stdout, result)
-		})
+		return c.renderJSONOr(map[string]any{"result": result}, func() error { return renderDeploymentResult(c.stdout, result) })
 	}}
 }
 

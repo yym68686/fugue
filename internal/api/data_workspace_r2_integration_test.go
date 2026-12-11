@@ -5,6 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"os"
@@ -12,10 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/objectstorage"
-	"fugue/internal/testkit"
 )
 
 func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {

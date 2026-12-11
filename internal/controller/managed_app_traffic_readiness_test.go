@@ -3,6 +3,11 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/releaseproof"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -10,12 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/releaseproof"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func trafficReadinessFixture(t *testing.T, stored ...model.App) (model.App, map[string]any) {

@@ -3,14 +3,12 @@ package store
 import (
 	"context"
 	"fmt"
+	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"strings"
 	"testing"
-
-	"fugue/internal/testpostgres"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestStoreStartupRequiresPostgres(t *testing.T) {

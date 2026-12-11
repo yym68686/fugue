@@ -2,15 +2,14 @@ package api
 
 import (
 	"context"
+	"fugue/internal/auth"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/auth"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {

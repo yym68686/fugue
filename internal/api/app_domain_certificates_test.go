@@ -7,15 +7,14 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/tlscertificate"
 	"math/big"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/tlscertificate"
 )
 
 func TestAppDomainCertificateImportScopeCASAndExpiry(t *testing.T) {

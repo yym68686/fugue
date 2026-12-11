@@ -2,16 +2,15 @@ package dnsserver
 
 import (
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"net"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func physicalSelectionTestRecord(now time.Time) model.EdgeDNSRecord {

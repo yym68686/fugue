@@ -3,11 +3,10 @@ package platformconfig
 import (
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestDNSPublicationDecodeReportsPolicyFailureWithoutCellReferences(t *testing.T) {

@@ -2,16 +2,15 @@ package controller
 
 import (
 	"context"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestLegacyCanonicalIdentityRequiresExactOwnedRelease(t *testing.T) {
@@ -193,13 +192,7 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 			svc.newKubeClient = func(string) (*kubeClient, error) { return client, nil }
 			if tc.promoted {
 				now := time.Now().UTC()
-				priorOp := testkit.Must(st.CreateOperation(model.Operation{
-					TenantID:      app.TenantID,
-					AppID:         app.ID,
-					Type:          model.OperationTypeDeploy,
-					DesiredSpec:   cloneControllerAppSpec(&app.Spec),
-					ExecutionMode: model.ExecutionModeManaged,
-				}))(t)
+				priorOp := testkit.Must(st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: cloneControllerAppSpec(&app.Spec), ExecutionMode: model.ExecutionModeManaged}))(t)
 				claimed, ok, err := st.TryClaimPendingOperation(priorOp.ID)
 				testkit.Requiref(t, err == nil && ok, "claim prior operation: %v", err)
 				depName := runtime.RuntimeAppResourceName(app) + "-rev-ind"
@@ -233,13 +226,7 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 				bound.PromotedAt = &now
 				rel = testkit.Must(st.UpdateAppRelease(bound))(t)
 				testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(claimed.ID, "", "fixture complete")))
-				testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
-					TenantID:        app.TenantID,
-					AppID:           app.ID,
-					Mode:            model.AppTrafficModeSingle,
-					StableReleaseID: rel.ID,
-					StableWeight:    100,
-				})))
+				testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: rel.ID, StableWeight: 100})))
 			}
 			state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, app, app)
 			mustNoErr(t, err)

@@ -4,14 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestPlatformHistoryFKIndexesPostgres(t *testing.T) {

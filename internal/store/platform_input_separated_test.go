@@ -8,19 +8,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/platformconfig"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"io"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/schemamigrate"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestSharedInputReaderBatchesPackBodies(t *testing.T) {

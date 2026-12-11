@@ -3,12 +3,11 @@ package operationworkers
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestCanceledLaneDoesNotReachClaim(t *testing.T) {

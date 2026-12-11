@@ -5,11 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
@@ -17,6 +12,10 @@ import (
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestBusinessCoverageCompilerInputRoundTrip(t *testing.T) {

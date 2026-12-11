@@ -3,13 +3,12 @@ package platformconfig
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"math"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 // The independent full encoder is the compatibility oracle. Source decoding is

@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,11 +17,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
 )
 
 func TestDNSRefreshQueueProtectsCoverageAndBoundedRenewal(t *testing.T) {

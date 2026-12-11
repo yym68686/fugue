@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"os"
 	"os/exec"
 	"strconv"
@@ -11,9 +13,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 // Explicitly opt-in: synthetic data, disposable loopback database and a local

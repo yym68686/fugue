@@ -3,6 +3,11 @@ package controller
 import (
 	"context"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/sourceimport"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"path/filepath"
@@ -11,12 +16,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/sourceimport"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 type blockingImporter struct {

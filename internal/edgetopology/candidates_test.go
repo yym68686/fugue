@@ -1,14 +1,13 @@
 package edgetopology
 
 import (
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/routebinding"
 	"fugue/internal/routeproof"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
+	"time"
 )
 
 func candidateFixture(t *testing.T) (Intent, RouteGrant, []RouteFact, time.Time) {

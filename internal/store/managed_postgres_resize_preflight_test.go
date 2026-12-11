@@ -3,12 +3,11 @@ package store
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"sync"
 	"sync/atomic"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestManagedPostgresAutomaticResizeSharesDurablePrimaryBlock(t *testing.T) {

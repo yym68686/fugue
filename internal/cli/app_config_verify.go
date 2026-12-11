@@ -6,17 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	fugueruntime "fugue/internal/runtime"
+	"github.com/spf13/cobra"
 	"io"
 	"regexp"
 	"sort"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-	fugueruntime "fugue/internal/runtime"
-
-	"github.com/spf13/cobra"
 )
 
 const (
@@ -158,11 +155,7 @@ type desiredSpecSelection struct {
 }
 
 func (c *CLI) newFilesVerifyCommand() *cobra.Command {
-	opts := appConfigVerifyOptions{
-		Source:   "auto",
-		Target:   "serving",
-		MaxBytes: defaultConfigVerifyMaxBytes,
-	}
+	opts := appConfigVerifyOptions{Source: "auto", Target: "serving", MaxBytes: defaultConfigVerifyMaxBytes}
 	cmd := &cobra.Command{
 		Use:   "verify <app> <absolute-path>",
 		Short: "Compare one declarative file with the live runtime and summarize config drift",
@@ -199,14 +192,9 @@ func (c *CLI) newFilesVerifyCommand() *cobra.Command {
 
 func (c *CLI) newFilesReconcileCommand() *cobra.Command {
 	opts := appConfigReconcileOptions{
-		appConfigVerifyOptions: appConfigVerifyOptions{
-			Source:   "auto",
-			Target:   "ready",
-			Assert:   true,
-			MaxBytes: defaultConfigVerifyMaxBytes,
-		},
-		Wait:    true,
-		Timeout: defaultConfigSwitchWait,
+		appConfigVerifyOptions: appConfigVerifyOptions{Source: "auto", Target: "ready", Assert: true, MaxBytes: defaultConfigVerifyMaxBytes},
+		Wait:                   true,
+		Timeout:                defaultConfigSwitchWait,
 	}
 	cmd := &cobra.Command{
 		Use:   "reconcile <app> <absolute-path>",
@@ -248,7 +236,6 @@ func (c *CLI) runAppConfigReconcile(client *Client, app model.App, rawPath strin
 	if err != nil {
 		return appConfigReconcileResult{}, err
 	}
-
 	expectedRevision := revisionFromOperationMessage(response.Operation.ResultMessage)
 	finalOp := response.Operation
 	if opts.Wait {
@@ -280,7 +267,6 @@ func (c *CLI) runAppConfigReconcile(client *Client, app model.App, rawPath strin
 			return result, withExitCode(waitErr, ExitCodeSystemFault)
 		}
 	}
-
 	verifyResult, verifyErr := c.runAppConfigVerify(client, app, rawPath, opts.appConfigVerifyOptions)
 	result := appConfigReconcileResult{
 		SchemaVersion:    appConfigReconcileSchemaVersion,
@@ -344,7 +330,6 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 	if err != nil {
 		return appConfigVerifyResult{}, withExitCode(err, ExitCodeUserInput)
 	}
-
 	result := appConfigVerifyResult{
 		SchemaVersion: appConfigVerifySchemaVersion,
 		App:           strings.TrimSpace(app.Name),
@@ -352,13 +337,10 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 		Path:          requestPath,
 		Source:        strings.TrimSpace(opts.Source),
 		Target:        target,
-		Desired: appConfigDesiredFile{
-			Source: "desired",
-			Path:   requestPath,
-		},
-		Live:        []appConfigLiveFile{},
-		ReadyPods:   []string{},
-		ServingPods: []string{},
+		Desired:       appConfigDesiredFile{Source: "desired", Path: requestPath},
+		Live:          []appConfigLiveFile{},
+		ReadyPods:     []string{},
+		ServingPods:   []string{},
 		State: appConfigStateDiff{
 			DesiredCommand: []string{},
 			LiveCommand:    []string{},
@@ -369,7 +351,6 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 		},
 		Warnings: []string{},
 	}
-
 	operations, err := client.ListOperationsWithDesiredState(app.ID)
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("operations unavailable: %v", err))
@@ -378,7 +359,6 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 	result.Desired.SpecSource = selected.Source
 	result.Desired.OperationID = selected.OperationID
 	result.Desired.OperationStatus = selected.OperationStatus
-
 	desiredRevision := ""
 	inventory, inventoryErr := client.GetAppRuntimePods(app.ID, "app")
 	if inventoryErr != nil {
@@ -396,7 +376,6 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 		result.Deployment = deploymentNameFromInventory(inventory)
 	}
 	result.Desired.Revision = desiredRevision
-
 	desiredContent, desiredMode, found := desiredFileFromSpec(selected.Spec, requestPath)
 	result.Desired.Found = found
 	if found {
@@ -405,7 +384,6 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 		result.Desired.SizeBytes = len(desiredBytes)
 		_ = desiredMode
 	}
-
 	envResponse, envErr := client.GetAppEnv(app.ID)
 	if envErr != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("effective env unavailable: %v", envErr))
@@ -416,7 +394,6 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 	result.State.DesiredImage = strings.TrimSpace(selected.Spec.Image)
 	result.State.DesiredCommand = normalizeCommandSummary(selected.Spec.Command, selected.Spec.Args)
 	result.State.DesiredMounts = desiredMountsFromSpec(selected.Spec)
-
 	if inventoryErr == nil {
 		observation, obsErr := c.observeLiveAppConfigState(client, app, inventory)
 		if obsErr != nil {
@@ -432,19 +409,13 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 			result.State.StateObserved = true
 		}
 	}
-
 	targetPods := verifyTargetPods(target, strings.TrimSpace(opts.Pod), result.ServingPods, result.ReadyPods)
 	if len(targetPods) == 0 && inventoryErr == nil {
 		result.Warnings = append(result.Warnings, "no target pods matched the requested verification scope")
 	}
 	revisionByPod := podRevisionMap(inventory)
 	for _, podName := range targetPods {
-		snapshot := appConfigLiveFile{
-			Source:   "live",
-			Pod:      podName,
-			Revision: revisionByPod[podName],
-			Path:     requestPath,
-		}
+		snapshot := appConfigLiveFile{Source: "live", Pod: podName, Revision: revisionByPod[podName], Path: requestPath}
 		response, readErr := client.GetAppFilesystemFile(app.ID, "app", requestPath, podName, opts.MaxBytes)
 		if readErr != nil {
 			snapshot.Error = readErr.Error()
@@ -468,7 +439,6 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 		snapshot.Match = found && snapshot.SHA256 == result.Desired.SHA256
 		result.Live = append(result.Live, snapshot)
 	}
-
 	result.ReplicaDrift = detectReplicaDrift(result.Live)
 	result.FileInSync = result.Desired.Found && !result.ReplicaDrift && allLiveSnapshotsMatch(result.Live, result.Desired.SHA256)
 	if result.State.StateObserved {
@@ -483,7 +453,6 @@ func (c *CLI) runAppConfigVerify(client *Client, app model.App, rawPath string, 
 	result.InSync = result.FileInSync && (!result.State.StateObserved || result.State.StateInSync)
 	result.AssertionPassed = result.FileInSync
 	finalizeAppConfigVerifyResult(&result)
-
 	if result.ConclusionCode == "in_sync" {
 		return result, nil
 	}
@@ -564,10 +533,7 @@ func normalizeAppConfigTarget(raw, pod string) (string, error) {
 }
 
 func desiredSpecForVerification(app model.App, operations []model.Operation) desiredSpecSelection {
-	selection := desiredSpecSelection{
-		Spec:   cloneAppSpec(app.Spec),
-		Source: "app_spec",
-	}
+	selection := desiredSpecSelection{Spec: cloneAppSpec(app.Spec), Source: "app_spec"}
 	for _, op := range operations {
 		if op.DesiredSpec == nil {
 			continue
@@ -728,12 +694,7 @@ func workloadContainerTemplate(manifest map[string]any, containerName string) (a
 			detail = firstNonEmptyTrimmed(detail, name)
 			detail = detail + " subPath=" + subPath
 		}
-		template.Mounts = append(template.Mounts, appConfigMount{
-			Path:   path,
-			Name:   name,
-			Source: source,
-			Detail: detail,
-		})
+		template.Mounts = append(template.Mounts, appConfigMount{Path: path, Name: name, Source: source, Detail: detail})
 	}
 	sort.Slice(template.Mounts, func(i, j int) bool {
 		return template.Mounts[i].Path < template.Mounts[j].Path
@@ -818,11 +779,7 @@ func desiredMountsFromSpec(spec model.AppSpec) []appConfigMount {
 	if spec.PersistentStorage != nil {
 		for _, mount := range spec.PersistentStorage.Mounts {
 			if path := strings.TrimSpace(mount.Path); path != "" {
-				out = append(out, appConfigMount{
-					Path:   path,
-					Source: "persistent_storage",
-					Detail: strings.TrimSpace(mount.Kind),
-				})
+				out = append(out, appConfigMount{Path: path, Source: "persistent_storage", Detail: strings.TrimSpace(mount.Kind)})
 			}
 		}
 	}
@@ -831,11 +788,7 @@ func desiredMountsFromSpec(spec model.AppSpec) []appConfigMount {
 		if mountPath == "" {
 			mountPath = model.DefaultAppWorkspaceMountPath
 		}
-		out = append(out, appConfigMount{
-			Path:   mountPath,
-			Source: "workspace",
-			Detail: "workspace",
-		})
+		out = append(out, appConfigMount{Path: mountPath, Source: "workspace", Detail: "workspace"})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Path < out[j].Path
@@ -892,7 +845,6 @@ func finalizeAppConfigVerifyResult(result *appConfigVerifyResult) {
 		result.ConclusionCode = "in_sync"
 		result.Conclusion = "desired and live state are in sync"
 	}
-
 	switch result.ConclusionCode {
 	case "runtime_drift", "replica_drift", "state_drift":
 		result.NextActions = append(result.NextActions,
@@ -996,7 +948,6 @@ func renderAppConfigReconcileResult(w io.Writer, result appConfigReconcileResult
 func writeAppConfigLiveTable(w io.Writer, live []appConfigLiveFile) error {
 	return writeTabTable(w,
 		"POD\tREVISION\tSHA256\tSIZE\tMATCH\tERROR", func(tw *errWriter) {
-
 			for _, entry := range live {
 				tw.Printf("%s\t%s\t%s\t%d\t%t\t%s\n",
 					entry.Pod,
@@ -1005,10 +956,8 @@ func writeAppConfigLiveTable(w io.Writer, live []appConfigLiveFile) error {
 					entry.SizeBytes,
 					entry.Match,
 					entry.Error)
-
 			}
 		})
-
 }
 
 func sanitizeAppConfigVerifyResult(result appConfigVerifyResult, redact bool) appConfigVerifyResult {

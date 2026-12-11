@@ -5,12 +5,11 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	c "fugue/internal/staticedgecontract"
+	"fugue/internal/testkit"
 	"os"
 	"sync"
 	"testing"
-
-	c "fugue/internal/staticedgecontract"
-	"fugue/internal/testkit"
 )
 
 type fakeRuntime struct {

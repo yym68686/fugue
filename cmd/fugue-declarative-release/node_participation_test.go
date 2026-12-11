@@ -2,14 +2,13 @@ package main
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"strings"
+	"testing"
 )
 
 func participationFixture() (appsv1.DaemonSet, corev1.PodList, corev1.NodeList, declarativerelease.PlanRelease) {

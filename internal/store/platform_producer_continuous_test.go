@@ -1,15 +1,14 @@
 package store
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/platformproducer"
-	"fugue/internal/testkit"
 )
 
 func continuousFixture(t *testing.T, address string) reconfigurationFixture {

@@ -1,13 +1,12 @@
 package api
 
 import (
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestUnavailableRoutePreservesIndependentInvariantOverReadyMessage(t *testing.T) {

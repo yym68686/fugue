@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
+	"github.com/gorilla/websocket"
 	"io"
 	"log"
 	"net"
@@ -14,12 +18,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-
-	"fugue/internal/testkit"
-	"github.com/gorilla/websocket"
 )
 
 func TestAppProxyDoesNotPrepareReplayBodyForHighRiskRequests(t *testing.T) {

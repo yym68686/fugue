@@ -2,11 +2,10 @@ package ui
 
 import (
 	"fmt"
-	"strings"
-	"unicode/utf8"
-
 	"fugue/internal/cli/terminal"
 	"fugue/internal/cli/viewmodel"
+	"strings"
+	"unicode/utf8"
 )
 
 const DefaultWidth = 100

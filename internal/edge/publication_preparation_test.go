@@ -5,6 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/model"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -16,12 +21,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/edgegroupfront"
-	"fugue/internal/model"
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func TestPreparedWorkerLoadsSignedCurrentBeforeTrafficActivation(t *testing.T) {

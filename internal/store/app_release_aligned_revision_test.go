@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/model"
 	retirement "fugue/internal/releaseretirement/contract"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestAlignedReleaseRevisionContractKeepsServingRelease(t *testing.T) {

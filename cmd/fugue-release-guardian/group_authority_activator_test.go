@@ -6,6 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fugue/internal/edgecontrol"
+	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
+	"k8s.io/client-go/kubernetes/fake"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,11 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/edgecontrol"
-	"fugue/internal/releaseguardian"
-	"fugue/internal/testkit"
-	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestAuthorityRouteMatchesAttestedCurrentOrExactLegacyLKG(t *testing.T) {

@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
 	corev1 "k8s.io/api/core/v1"
@@ -17,6 +14,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	kubetesting "k8s.io/client-go/testing"
+	"testing"
+	"time"
 )
 
 func TestResourcePublicationSkipsUnchangedWritesButRepairsDriftAndRemovedIntent(test *testing.T) {

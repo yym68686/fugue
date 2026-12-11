@@ -3,16 +3,15 @@ package releaseguardian
 import (
 	"context"
 	"errors"
-	"strconv"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
 )
 
 type testFrontActivator struct {

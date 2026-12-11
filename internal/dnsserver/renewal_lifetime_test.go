@@ -3,13 +3,12 @@ package dnsserver
 import (
 	"context"
 	"errors"
+	"fugue/internal/platformconsumer"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/platformconsumer"
-	"fugue/internal/testkit"
 )
 
 func TestDNSRenewalRetiresOnlySupersededPhysicalRead(t *testing.T) {

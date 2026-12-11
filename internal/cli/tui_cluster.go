@@ -2,13 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/tui"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/tui"
 )
 
 func tuiRedactToken(value, token string) string {

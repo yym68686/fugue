@@ -3,13 +3,12 @@ package declarativerelease
 import (
 	"bytes"
 	"encoding/json"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestResourceSetRequiresOrderedUniqueIdentitiesAndPrimary(t *testing.T) {

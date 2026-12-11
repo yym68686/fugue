@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store/contract"
-	"fugue/internal/testkit"
 )
 
 type transferExpiryFixture struct {

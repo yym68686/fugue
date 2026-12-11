@@ -4,15 +4,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"sync"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jackc/pgx/v5/pgconn"
+	"sync"
+	"testing"
 )
 
 func TestEnsurePlatformArtifactJSONIsIdempotentAcrossLifecycle(t *testing.T) {

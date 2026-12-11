@@ -4,20 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"net/http"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/managedssh"
 	"fugue/internal/sshidentity"
 	"fugue/internal/testkit"
 	"golang.org/x/crypto/ssh"
+	"io"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
 )
 
 type observationTransport func(*http.Request) (*http.Response, error)

@@ -3,13 +3,12 @@ package diagnosticprobe
 import (
 	"context"
 	"fmt"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestLogWindowUsesBoundedExplicitTimeAndReportsSourceCoverage(t *testing.T) {

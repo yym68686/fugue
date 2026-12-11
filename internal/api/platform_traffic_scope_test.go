@@ -2,14 +2,13 @@ package api
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestTrafficReleaseScopeSeparatesGlobalAndDeclaredCells(t *testing.T) {

@@ -2,27 +2,22 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 	"io"
 	"os"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 )
 
 func (c *CLI) newProjectRoutesCommand() *cobra.Command {
 	return newGroupCmd("routes",
-
 		"Inspect and replace the project route table", []string{"route", "entrypoints"},
-
 		c.newProjectRoutesShowCommand(),
 		c.newProjectRoutesApplyCommand(),
 		c.newProjectRoutesDeleteCommand(),
 		c.newProjectHostRoutePlanCommand(),
 		c.newProjectHostRouteStatusCommand())
-
 }
 
 func (c *CLI) newProjectRoutesShowCommand() *cobra.Command {
@@ -40,10 +35,7 @@ func (c *CLI) newProjectRoutesShowCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs())
-			})
+			return c.renderJSONOr(response, func() error { return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs()) })
 		}),
 	}
 }
@@ -84,10 +76,7 @@ fugue project routes apply sample-api-web --file routes.yaml
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs())
-			})
+			return c.renderJSONOr(response, func() error { return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs()) })
 		},
 	}
 	cmd.Flags().StringVarP(&opts.File, "file", "f", "", "YAML or JSON file containing domains and entrypoints")
@@ -179,23 +168,13 @@ func readProjectRouteTableFile(path string) (model.ProjectRouteTable, error) {
 		domains = file.RouteTable.Domains
 		entrypoints = file.RouteTable.Entrypoints
 	}
-	return model.NormalizeProjectRouteTable(model.ProjectRouteTable{
-		Domains:     convertProjectRouteDomains(domains),
-		Entrypoints: convertProjectRouteEntrypoints(entrypoints),
-	}), nil
+	return model.NormalizeProjectRouteTable(model.ProjectRouteTable{Domains: convertProjectRouteDomains(domains), Entrypoints: convertProjectRouteEntrypoints(entrypoints)}), nil
 }
 
 func convertProjectRouteDomains(items []projectRouteDomainFile) []model.ProjectRouteDomain {
 	out := make([]model.ProjectRouteDomain, 0, len(items))
 	for _, item := range items {
-		out = append(out, model.ProjectRouteDomain{
-			Name:         item.Name,
-			Hostname:     item.Hostname,
-			Host:         item.Host,
-			TLS:          item.TLS,
-			OwnerService: item.OwnerService,
-			OwnerAppID:   item.OwnerAppID,
-		})
+		out = append(out, model.ProjectRouteDomain{Name: item.Name, Hostname: item.Hostname, Host: item.Host, TLS: item.TLS, OwnerService: item.OwnerService, OwnerAppID: item.OwnerAppID})
 	}
 	return out
 }
@@ -205,20 +184,9 @@ func convertProjectRouteEntrypoints(items []projectRouteEntrypointFile) []model.
 	for _, item := range items {
 		routes := make([]model.ProjectRouteEntrypointRoute, 0, len(item.Routes))
 		for _, route := range item.Routes {
-			routes = append(routes, model.ProjectRouteEntrypointRoute{
-				Path:        route.Path,
-				PathPrefix:  route.PathPrefix,
-				Service:     route.Service,
-				AppID:       route.AppID,
-				StripPrefix: route.StripPrefix,
-				Rewrite:     route.Rewrite,
-			})
+			routes = append(routes, model.ProjectRouteEntrypointRoute{Path: route.Path, PathPrefix: route.PathPrefix, Service: route.Service, AppID: route.AppID, StripPrefix: route.StripPrefix, Rewrite: route.Rewrite})
 		}
-		out = append(out, model.ProjectRouteEntrypoint{
-			Name:   item.Name,
-			Domain: item.Domain,
-			Routes: routes,
-		})
+		out = append(out, model.ProjectRouteEntrypoint{Name: item.Name, Domain: item.Domain, Routes: routes})
 	}
 	return out
 }
@@ -244,11 +212,9 @@ func renderProjectRouteTable(w io.Writer, table model.ProjectRouteTable, showIDs
 	return writeTabTable(w, "", func(tw *errWriter) {
 		if showIDs {
 			tw.Println("HOSTNAME\tPATH\tSERVICE\tAPP ID\tENTRYPOINT\tURL")
-
 		} else {
 			tw.Println("HOSTNAME\tPATH\tSERVICE\tENTRYPOINT\tURL")
 		}
-
 		for _, binding := range table.Bindings {
 			entrypoint := strings.TrimSpace(binding.EntrypointName)
 			if entrypoint == "" {
@@ -256,12 +222,9 @@ func renderProjectRouteTable(w io.Writer, table model.ProjectRouteTable, showIDs
 			}
 			if showIDs {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\n", binding.Hostname, binding.PathPrefix, firstNonEmpty(binding.Service, binding.AppName), binding.AppID, entrypoint, binding.PublicURL)
-
 				continue
 			}
 			tw.Printf("%s\t%s\t%s\t%s\t%s\n", binding.Hostname, binding.PathPrefix, firstNonEmpty(binding.Service, binding.AppName), entrypoint, binding.PublicURL)
-
 		}
 	})
-
 }

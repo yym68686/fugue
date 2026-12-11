@@ -1,11 +1,10 @@
 package passiveasn
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPassiveFleetRanksOnlySupportedRelationships(t *testing.T) {

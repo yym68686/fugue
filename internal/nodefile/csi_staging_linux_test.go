@@ -9,6 +9,12 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
+	"golang.org/x/sys/unix"
+	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,13 +22,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/testkit"
-	"golang.org/x/sys/unix"
-	corev1 "k8s.io/api/core/v1"
-	storagev1 "k8s.io/api/storage/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
 
 type csiVolumeSourceFunc func(context.Context, Target, string) (CSILiveVolume, error)

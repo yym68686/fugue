@@ -1,10 +1,9 @@
 package releaseguardian
 
 import (
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestStableFrontRepairWorkerProofBindsGroupPlanAndCommittedCode(t *testing.T) {

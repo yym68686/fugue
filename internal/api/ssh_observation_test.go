@@ -2,18 +2,16 @@ package api
 
 import (
 	"bytes"
+	"fugue/internal/model"
+	"fugue/internal/sshidentity"
+	"fugue/internal/store"
+	"golang.org/x/crypto/ssh"
 	"net"
 	"net/http"
 	"reflect"
 	"strconv"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/sshidentity"
-	"fugue/internal/store"
-
-	"golang.org/x/crypto/ssh"
 )
 
 func TestSSHObservationUsesRealHandshakeAndDoesNotChangeWorkload(test *testing.T) {

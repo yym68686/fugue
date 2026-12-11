@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
+	"strings"
+	"testing"
 )
 
 func TestOperationPersistsExactStoragePlacementMemoryDecision(t *testing.T) {

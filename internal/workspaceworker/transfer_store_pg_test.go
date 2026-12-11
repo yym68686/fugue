@@ -5,18 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 	"fugue/internal/workspacetransferschema"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {

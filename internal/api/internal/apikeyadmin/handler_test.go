@@ -1,14 +1,13 @@
 package apikeyadmin
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/store/contract"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/store/contract"
-	"fugue/internal/testkit"
 )
 
 type keyLookup struct {

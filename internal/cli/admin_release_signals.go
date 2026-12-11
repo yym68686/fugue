@@ -3,25 +3,19 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"strings"
-
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminReleaseGuardSignalsCommand() *cobra.Command {
 	return newGroupCmd("signals",
-
 		"Manage explicit release guard workload signals", []string{"signal"},
-
 		c.newAdminReleaseGuardSignalsListCommand(),
 		c.newAdminReleaseGuardSignalsAddCommand(),
 		c.newAdminReleaseGuardSignalsRemoveCommand())
-
 }
 
 func (c *CLI) newAdminReleaseGuardSignalsListCommand() *cobra.Command {
@@ -34,10 +28,7 @@ func (c *CLI) newAdminReleaseGuardSignalsListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"signals": status.ReleaseSignals, "status": status}, func() error {
-
-				return writeReleaseSignalTable(c.stdout, status.ReleaseSignals)
-			})
+			return c.renderJSONOr(map[string]any{"signals": status.ReleaseSignals, "status": status}, func() error { return writeReleaseSignalTable(c.stdout, status.ReleaseSignals) })
 		}),
 	}
 }
@@ -52,11 +43,7 @@ func (c *CLI) newAdminReleaseGuardSignalsAddCommand() *cobra.Command {
 		Mode       string
 		Reason     string
 		Disabled   bool
-	}{
-		OwnerScope: model.ReleaseSignalOwnerScopeTenantWorkload,
-		GateScope:  model.ReleaseSignalGateScopeControlPlane,
-		Mode:       model.ReleaseSignalModeHardGate,
-	}
+	}{OwnerScope: model.ReleaseSignalOwnerScopeTenantWorkload, GateScope: model.ReleaseSignalGateScopeControlPlane, Mode: model.ReleaseSignalModeHardGate}
 	cmd := &cobra.Command{
 		Use:   "add <signal-id>",
 		Short: "Add or replace a release guard signal",
@@ -100,10 +87,7 @@ func (c *CLI) newAdminReleaseGuardSignalsAddCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"artifact": artifact, "release": release, "policy": policy, "signal": signal}, func() error {
-
-				return writeReleaseSignalPublish(c.stdout, artifact, release, policy)
-			})
+			return c.renderJSONOr(map[string]any{"artifact": artifact, "release": release, "policy": policy, "signal": signal}, func() error { return writeReleaseSignalPublish(c.stdout, artifact, release, policy) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Name, "name", "", "Human-readable signal name")
@@ -145,10 +129,7 @@ func (c *CLI) newAdminReleaseGuardSignalsRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"artifact": artifact, "release": release, "policy": policy, "removed": removed}, func() error {
-
-				return writeReleaseSignalPublish(c.stdout, artifact, release, policy)
-			})
+			return c.renderJSONOr(map[string]any{"artifact": artifact, "release": release, "policy": policy, "removed": removed}, func() error { return writeReleaseSignalPublish(c.stdout, artifact, release, policy) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Audit reason for publishing the release guard policy")
@@ -249,11 +230,7 @@ func publishReleaseSignalPolicy(client *Client, policy model.ReleaseSignalPolicy
 	if lkg == nil {
 		channel = model.PlatformArtifactReleaseChannelShadow
 	}
-	release, err := client.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: channel,
-		Reason:         strings.TrimSpace(reason),
-		IdempotencyKey: "release-signal-" + generation,
-	})
+	release, err := client.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: channel, Reason: strings.TrimSpace(reason), IdempotencyKey: "release-signal-" + generation})
 	if err != nil {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, err
 	}
@@ -275,7 +252,6 @@ func releaseSignalPolicyContent(policy model.ReleaseSignalPolicy) (map[string]an
 func writeReleaseSignalTable(w io.Writer, signals []model.ReleaseSignal) error {
 	return writeTabTable(w,
 		"ID\tENABLED\tOWNER\tGATE\tMODE\tSUBJECT\tCHECK\tREASON", func(tw *errWriter) {
-
 			for _, signal := range signals {
 				tw.Printf("%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					signal.ID,
@@ -286,10 +262,8 @@ func writeReleaseSignalTable(w io.Writer, signals []model.ReleaseSignal) error {
 					firstNonEmpty(signal.Subject, "-"),
 					firstNonEmpty(signal.CheckName, "-"),
 					firstNonEmpty(signal.Reason, "-"))
-
 			}
 		})
-
 }
 
 func writeReleaseSignalPublish(w io.Writer, artifact model.PlatformArtifact, release model.PlatformArtifactRelease, policy model.ReleaseSignalPolicy) error {

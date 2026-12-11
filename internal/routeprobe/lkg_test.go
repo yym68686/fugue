@@ -1,13 +1,12 @@
 package routeprobe
 
 import (
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func TestRetainedProofRequiresExplicitModeAndOriginalExpiredLease(t *testing.T) {

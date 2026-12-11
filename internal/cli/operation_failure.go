@@ -2,9 +2,8 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/model"
+	"strings"
 )
 
 // Only identity, terminal state and the redacted server-reported error are
@@ -23,10 +22,7 @@ type operationCommandFailure struct {
 
 func newOperationCommandFailure(op model.Operation) *operationCommandFailure {
 	reason := strings.TrimSpace(redactDiagnosticString(op.ErrorMessage))
-	result := &operationCommandFailure{Operation: failedCommandOperation{
-		ID: deploymentPublicID(op.ID), Type: strings.TrimSpace(op.Type),
-		Status: strings.TrimSpace(op.Status), ErrorMessage: reason,
-	}}
+	result := &operationCommandFailure{Operation: failedCommandOperation{ID: deploymentPublicID(op.ID), Type: strings.TrimSpace(op.Type), Status: strings.TrimSpace(op.Status), ErrorMessage: reason}}
 	if result.Operation.ID != "" {
 		result.NextActions = []string{"fugue operation show " + result.Operation.ID + " --json", "fugue operation evidence " + result.Operation.ID + " --json"}
 	}

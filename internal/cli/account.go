@@ -27,7 +27,6 @@ func (c *Client) ResolveAdminWorkspace(email string) (adminWorkspaceResolveRespo
 	}
 	query := url.Values{}
 	query.Set("email", email)
-
 	return doJSONValue[adminWorkspaceResolveResponse](c, http.MethodGet, "/api/admin/workspaces/resolve?"+query.Encode(), nil)
 }
 
@@ -42,7 +41,6 @@ func (c *CLI) resolveAccountWorkspaceTarget(client *Client) (*adminWorkspaceReso
 	if c.account != nil && strings.EqualFold(c.account.Email, email) {
 		return c.account, true, nil
 	}
-
 	context, err := client.GetAuthContext()
 	if err != nil {
 		return nil, false, fmt.Errorf("verify admin account targeting: %w", err)
@@ -50,7 +48,6 @@ func (c *CLI) resolveAccountWorkspaceTarget(client *Client) (*adminWorkspaceReso
 	if !context.Principal.PlatformAdmin {
 		return nil, false, fmt.Errorf("--account requires a platform-admin or bootstrap key")
 	}
-
 	webClient, err := c.newWebClient("")
 	if err != nil {
 		return nil, false, err
@@ -62,7 +59,6 @@ func (c *CLI) resolveAccountWorkspaceTarget(client *Client) (*adminWorkspaceReso
 	if strings.TrimSpace(resolved.Workspace.TenantID) == "" {
 		return nil, false, fmt.Errorf("account %s resolved without a tenant id", email)
 	}
-
 	c.account = &resolved
 	return c.account, true, nil
 }

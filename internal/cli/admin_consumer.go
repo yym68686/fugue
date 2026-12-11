@@ -2,18 +2,15 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"io"
 	"text/tabwriter"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminConsumerCommand() *cobra.Command {
 	return newGroupCmd("consumer",
 		"Inspect expected and observed platform consumers", nil, c.newAdminConsumerExpectedCommand())
-
 }
 
 func (c *CLI) newAdminConsumerExpectedCommand() *cobra.Command {
@@ -34,10 +31,7 @@ func (c *CLI) newAdminConsumerExpectedCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"expected_consumer_sets": sets}, func() error {
-
-				return writePlatformExpectedConsumerSets(c.stdout, sets)
-			})
+			return c.renderJSONOr(map[string]any{"expected_consumer_sets": sets}, func() error { return writePlatformExpectedConsumerSets(c.stdout, sets) })
 		},
 	}
 	cmd.Flags().StringVar(&filter.ReleaseSetID, "release-set", "", "Filter by platform release set ID")

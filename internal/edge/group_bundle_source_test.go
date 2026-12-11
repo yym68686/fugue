@@ -5,6 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -16,12 +21,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/edgegroupfront"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlackhole(t *testing.T) {

@@ -2,27 +2,22 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"fugue/internal/storagerecovery"
+	"github.com/spf13/cobra"
 	"io"
 	"sort"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminNodeUpdaterCommand() *cobra.Command {
 	return newGroupCmd("node-updater",
-
 		"Inspect host node updaters and maintenance tasks", []string{"node-updaters"},
-
 		c.newAdminNodeUpdaterListCommand(),
 		c.newAdminNodeUpdaterHealthCommand(),
 		c.newAdminNodeUpdaterTaskCommand(),
 		c.newAdminNodeUpdaterRepairHistoryCommand(),
 		c.newAdminNodeUpdaterRolloutCommand())
-
 }
 
 func (c *CLI) newAdminNodeUpdaterRolloutCommand() *cobra.Command {
@@ -30,7 +25,6 @@ func (c *CLI) newAdminNodeUpdaterRolloutCommand() *cobra.Command {
 		"Inspect and control node-updater generation rollout", nil, c.newAdminNodeUpdaterRolloutStatusCommand(),
 		c.newAdminNodeUpdaterRolloutPauseCommand(),
 		c.newAdminNodeUpdaterRolloutResumeCommand())
-
 }
 
 func (c *CLI) newAdminNodeUpdaterRolloutStatusCommand() *cobra.Command {
@@ -51,12 +45,7 @@ func (c *CLI) newAdminNodeUpdaterRolloutStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{
-				"target_generation": model.NodeUpdaterCurrentVersion,
-				"gate":              gate,
-				"node_updaters":     updaters,
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"target_generation": model.NodeUpdaterCurrentVersion, "gate": gate, "node_updaters": updaters}, func() error {
 				return writeNodeUpdaterRolloutStatus(c.stdout, gate, updaters)
 			})
 		},
@@ -74,17 +63,11 @@ func (c *CLI) newAdminNodeUpdaterRolloutPauseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := client.PromoteGatePolicy("node_updater.generation_rollout", model.GatePolicyPromoteRequest{
-				Mode:   model.GatePolicyModeDisabled,
-				Reason: firstNonEmpty(opts.Reason, "pause node-updater rollout"),
-			})
+			response, err := client.PromoteGatePolicy("node_updater.generation_rollout", model.GatePolicyPromoteRequest{Mode: model.GatePolicyModeDisabled, Reason: firstNonEmpty(opts.Reason, "pause node-updater rollout")})
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeGatePolicy(c.stdout, response.Policy)
-			})
+			return c.renderJSONOr(response, func() error { return writeGatePolicy(c.stdout, response.Policy) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Pause reason")
@@ -109,18 +92,11 @@ func (c *CLI) newAdminNodeUpdaterRolloutResumeCommand() *cobra.Command {
 			if len(canary) == 0 {
 				canary = []string{"single-node"}
 			}
-			response, err := client.PromoteGatePolicy("node_updater.generation_rollout", model.GatePolicyPromoteRequest{
-				Mode:         model.GatePolicyModeCanary,
-				Reason:       firstNonEmpty(opts.Reason, "resume node-updater rollout canary"),
-				CanaryScopes: canary,
-			})
+			response, err := client.PromoteGatePolicy("node_updater.generation_rollout", model.GatePolicyPromoteRequest{Mode: model.GatePolicyModeCanary, Reason: firstNonEmpty(opts.Reason, "resume node-updater rollout canary"), CanaryScopes: canary})
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeGatePolicy(c.stdout, response.Policy)
-			})
+			return c.renderJSONOr(response, func() error { return writeGatePolicy(c.stdout, response.Policy) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Resume reason")
@@ -143,23 +119,17 @@ func (c *CLI) newAdminNodeUpdaterListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"node_updaters": updaters}, func() error {
-
-				return writeNodeUpdaterTable(c.stdout, updaters)
-			})
+			return c.renderJSONOr(map[string]any{"node_updaters": updaters}, func() error { return writeNodeUpdaterTable(c.stdout, updaters) })
 		},
 	}
 }
 
 func (c *CLI) newAdminNodeUpdaterTaskCommand() *cobra.Command {
 	return newGroupCmd("task",
-
 		"Inspect and enqueue host maintenance tasks", []string{"tasks"},
-
 		c.newAdminNodeUpdaterTaskListCommand(),
 		c.newAdminNodeUpdaterTaskShowCommand(),
 		c.newAdminNodeUpdaterTaskCreateCommand())
-
 }
 
 func (c *CLI) newAdminNodeUpdaterRepairHistoryCommand() *cobra.Command {
@@ -186,10 +156,7 @@ func (c *CLI) newAdminNodeUpdaterRepairHistoryCommand() *cobra.Command {
 					filtered = append(filtered, task)
 				}
 			}
-			return c.renderJSONOr(map[string]any{"tasks": filtered}, func() error {
-
-				return writeNodeUpdateTaskTable(c.stdout, filtered)
-			})
+			return c.renderJSONOr(map[string]any{"tasks": filtered}, func() error { return writeNodeUpdateTaskTable(c.stdout, filtered) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.NodeUpdaterID, "node-updater", "", "Filter by node updater ID")
@@ -198,10 +165,7 @@ func (c *CLI) newAdminNodeUpdaterRepairHistoryCommand() *cobra.Command {
 }
 
 func (c *CLI) newAdminNodeUpdaterHealthCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "health",
-		Short: "Inspect node deep health and quarantine state",
-	}
+	cmd := &cobra.Command{Use: "health", Short: "Inspect node deep health and quarantine state"}
 	list := &cobra.Command{
 		Use:     "ls",
 		Aliases: []string{"list"},
@@ -216,10 +180,7 @@ func (c *CLI) newAdminNodeUpdaterHealthCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"results": results}, func() error {
-
-				return writeNodeDeepHealthTable(c.stdout, results)
-			})
+			return c.renderJSONOr(map[string]any{"results": results}, func() error { return writeNodeDeepHealthTable(c.stdout, results) })
 		},
 	}
 	show := &cobra.Command{
@@ -235,10 +196,7 @@ func (c *CLI) newAdminNodeUpdaterHealthCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"result": result}, func() error {
-
-				return writeNodeDeepHealth(c.stdout, result)
-			})
+			return c.renderJSONOr(map[string]any{"result": result}, func() error { return writeNodeDeepHealth(c.stdout, result) })
 		},
 	}
 	cmd.AddCommand(list, show)
@@ -266,10 +224,7 @@ func (c *CLI) newAdminNodeUpdaterTaskListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"tasks": tasks}, func() error {
-
-				return writeNodeUpdateTaskTable(c.stdout, tasks)
-			})
+			return c.renderJSONOr(map[string]any{"tasks": tasks}, func() error { return writeNodeUpdateTaskTable(c.stdout, tasks) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.NodeUpdaterID, "node-updater", "", "Filter by node updater ID")
@@ -295,10 +250,7 @@ func (c *CLI) newAdminNodeUpdaterTaskShowCommand() *cobra.Command {
 			if len(tasks) != 1 || tasks[0].ID != args[0] {
 				return fmt.Errorf("task %s not found or exact task lookup unsupported by server", args[0])
 			}
-			return c.renderJSONOr(map[string]any{"task": tasks[0]}, func() error {
-
-				return writeNodeUpdateTask(c.stdout, tasks[0])
-			})
+			return c.renderJSONOr(map[string]any{"task": tasks[0]}, func() error { return writeNodeUpdateTask(c.stdout, tasks[0]) })
 		}}
 }
 
@@ -386,10 +338,7 @@ func (c *CLI) newAdminNodeUpdaterTaskCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"task": task}, func() error {
-
-				return writeNodeUpdateTask(c.stdout, task)
-			})
+			return c.renderJSONOr(map[string]any{"task": task}, func() error { return writeNodeUpdateTask(c.stdout, task) })
 		},
 	}
 	cmd.Flags().StringVar(&opts.NodeUpdaterID, "node-updater", "", "Target node updater ID")
@@ -455,7 +404,6 @@ func writeNodeUpdaterTable(w io.Writer, updaters []model.NodeUpdater) error {
 	})
 	return writeTabTable(w,
 		"UPDATER\tSTATUS\tNODE\tRUNTIME\tVERSION\tK3S\tDISCOVERY\tLAST_HEARTBEAT\tERROR", func(tw *errWriter) {
-
 			for _, updater := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					firstNonEmpty(strings.TrimSpace(updater.ID), "-"),
@@ -467,10 +415,8 @@ func writeNodeUpdaterTable(w io.Writer, updaters []model.NodeUpdater) error {
 					firstNonEmpty(strings.TrimSpace(updater.DiscoveryGeneration), "-"),
 					formatOptionalTimePtr(updater.LastHeartbeatAt),
 					firstNonEmpty(strings.TrimSpace(updater.LastError), "-"))
-
 			}
 		})
-
 }
 
 func writeNodeUpdaterRolloutStatus(w io.Writer, gate model.GatePolicy, updaters []model.NodeUpdater) error {
@@ -515,7 +461,6 @@ func writeNodeDeepHealthTable(w io.Writer, results []model.NodeDeepHealthResult)
 	})
 	return writeTabTable(w,
 		"UPDATER\tNODE\tSTATUS\tQUARANTINE\tREASON\tEXPIRES\tUPDATED", func(tw *errWriter) {
-
 			for _, result := range sorted {
 				expires := "-"
 				if result.QuarantineExpiresAt != nil {
@@ -529,10 +474,8 @@ func writeNodeDeepHealthTable(w io.Writer, results []model.NodeDeepHealthResult)
 					firstNonEmpty(strings.TrimSpace(result.QuarantineReason), "-"),
 					expires,
 					formatTime(result.UpdatedAt))
-
 			}
 		})
-
 }
 
 func writeNodeDeepHealth(w io.Writer, result model.NodeDeepHealthResult) error {
@@ -573,7 +516,6 @@ func writeNodeDeepHealth(w io.Writer, result model.NodeDeepHealthResult) error {
 	}
 	return writeTabTable(w,
 		"STATUS\tHARD\tCATEGORY\tCHECK\tOBSERVED\tMESSAGE", func(tw *errWriter) {
-
 			for _, check := range result.Checks {
 				tw.Printf("%s\t%t\t%s\t%s\t%s\t%s\n",
 					firstNonEmpty(strings.TrimSpace(check.Status), "-"),
@@ -582,10 +524,8 @@ func writeNodeDeepHealth(w io.Writer, result model.NodeDeepHealthResult) error {
 					firstNonEmpty(strings.TrimSpace(check.Name), "-"),
 					firstNonEmpty(strings.TrimSpace(check.Observed), "-"),
 					firstNonEmpty(strings.TrimSpace(check.Message), "-"))
-
 			}
 		})
-
 }
 
 func writeNodeUpdateTaskTable(w io.Writer, tasks []model.NodeUpdateTask) error {
@@ -595,7 +535,6 @@ func writeNodeUpdateTaskTable(w io.Writer, tasks []model.NodeUpdateTask) error {
 	})
 	return writeTabTable(w,
 		"TASK\tTYPE\tSTATUS\tUPDATER\tNODE\tRUNTIME\tUPDATED\tRESULT", func(tw *errWriter) {
-
 			for _, task := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					firstNonEmpty(strings.TrimSpace(task.ID), "-"),
@@ -606,10 +545,8 @@ func writeNodeUpdateTaskTable(w io.Writer, tasks []model.NodeUpdateTask) error {
 					firstNonEmpty(strings.TrimSpace(task.RuntimeID), "-"),
 					formatTime(task.UpdatedAt),
 					firstNonEmpty(strings.TrimSpace(task.ResultMessage), strings.TrimSpace(task.ErrorMessage), "-"))
-
 			}
 		})
-
 }
 
 func writeNodeUpdateTask(w io.Writer, task model.NodeUpdateTask) error {

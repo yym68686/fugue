@@ -3,12 +3,11 @@ package declarativerelease
 import (
 	"bytes"
 	"encoding/json"
+	"fugue/internal/testkit"
+	appsv1 "k8s.io/api/apps/v1"
 	"os"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	appsv1 "k8s.io/api/apps/v1"
 )
 
 func TestPublicFrontObservationMountsDoNotGrantWorkerActivationAuthority(t *testing.T) {

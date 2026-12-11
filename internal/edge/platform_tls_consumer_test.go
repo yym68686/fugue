@@ -4,6 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/edgetopology"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -14,16 +23,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/edgegroupfront"
-	"fugue/internal/edgetopology"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/platformsafety"
-	"fugue/internal/testkit"
 )
 
 func tlsShadowFixtures(t *testing.T, roles ...string) (edgePlatformCandidate, edgePlatformCandidate) {

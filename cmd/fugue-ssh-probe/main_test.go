@@ -6,16 +6,15 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fugue/internal/sshidentity"
+	"fugue/internal/testkit"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/sshidentity"
-	"fugue/internal/testkit"
-	"golang.org/x/crypto/ssh"
 )
 
 func TestProbeCommandRequiresExactBoundedPublicIdentity(test *testing.T) {

@@ -2,16 +2,15 @@ package controller
 
 import (
 	"context"
-	"io"
-	"log"
-	"testing"
-	"time"
-
 	"fugue/internal/appimages"
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"io"
+	"log"
+	"testing"
+	"time"
 )
 
 func migrationArtifactGuardFixture(t *testing.T) (*store.Store, model.App, model.Operation) {

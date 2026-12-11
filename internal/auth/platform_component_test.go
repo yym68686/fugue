@@ -2,14 +2,13 @@ package auth
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestRequirePlatformComponentBindsVerifiedClaims(t *testing.T) {

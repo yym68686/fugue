@@ -3,11 +3,10 @@ package store
 import (
 	"bytes"
 	"encoding/base64"
-	"testing"
-
 	"fugue/internal/backupcredential"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestPostgresBackupWorkerCredentialBackfillAndRotation(t *testing.T) {

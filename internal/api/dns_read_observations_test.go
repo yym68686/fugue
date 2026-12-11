@@ -3,14 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/runtimeobservation"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/runtimeobservation"
-	"fugue/internal/testkit"
 )
 
 func TestDNSReadDatabaseCorrelationSeparatesSiblingCaptures(t *testing.T) {

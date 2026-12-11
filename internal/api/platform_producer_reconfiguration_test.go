@@ -1,12 +1,11 @@
 package api
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestProducerReconfigurationAPIRejectsNullAndForeignArtifactWithoutWrites(t *testing.T) {

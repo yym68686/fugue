@@ -3,15 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/qualityrollup/contract"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestEdgeQualityPercentilesPostgresMatchGroupedReference(t *testing.T) {

@@ -3,6 +3,8 @@ package api
 import (
 	"bufio"
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -11,9 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestAppDiagnosticRequestsFollowServiceHandoff(t *testing.T) {

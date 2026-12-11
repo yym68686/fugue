@@ -2,17 +2,16 @@ package dnsserver
 
 import (
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 func TestQueryFailureReplayKeepsV1ClassificationAndV2Boundary(t *testing.T) {

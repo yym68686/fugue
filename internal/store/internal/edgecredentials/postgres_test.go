@@ -3,12 +3,11 @@ package edgecredentials
 import (
 	"database/sql"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
+	"time"
 )
 
 func TestUpdaterTokenRotationPreservesServingStateAndFencesConcurrentWriters(t *testing.T) {

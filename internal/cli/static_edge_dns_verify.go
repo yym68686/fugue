@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/miekg/dns"
 	"net"
 	"strings"
 	"time"
-
-	"github.com/miekg/dns"
 )
 
 type staticEdgeDNSWaiter func(context.Context, staticEdgeDNSBackend, staticEdgeCutoverOptions, string) (bool, error)

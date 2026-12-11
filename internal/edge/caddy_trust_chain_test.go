@@ -2,12 +2,11 @@ package edge
 
 import (
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"log"
 	"strings"
 	"testing"
-
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 func TestBuildCaddyConfigOverwritesForwardedForAtLoopbackTrustBoundary(t *testing.T) {

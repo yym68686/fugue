@@ -2,11 +2,10 @@ package sharedplacement
 
 import (
 	"errors"
-	"testing"
-
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 type placementStore struct {

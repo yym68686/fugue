@@ -3,18 +3,17 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"net/url"
-	"os"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"net/url"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func testProducerMembershipShrink(t *testing.T, address string) {

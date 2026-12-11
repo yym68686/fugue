@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/httpx"
+	"fugue/internal/model"
 	"net/http"
 	"strings"
 	"time"
-
-	"fugue/internal/httpx"
-	"fugue/internal/model"
 )
 
 func (c *CLI) waitForPublicApp(client *Client, app *model.App) error {

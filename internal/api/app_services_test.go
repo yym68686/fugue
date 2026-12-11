@@ -1,10 +1,9 @@
 package api
 
 import (
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestMergedAppEnvRepairsLegacyManagedPostgresBindingHost(t *testing.T) {

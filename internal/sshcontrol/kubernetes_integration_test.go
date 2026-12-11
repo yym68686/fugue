@@ -5,7 +5,17 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"fugue/internal/managedssh"
+	"fugue/internal/model"
+	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/sshdeployment"
+	"fugue/internal/sshidentity"
+	"golang.org/x/crypto/ssh"
 	"io"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
 	"net"
 	"net/url"
 	"os"
@@ -14,18 +24,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
-	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/sshdeployment"
-	"fugue/internal/sshidentity"
-
-	"golang.org/x/crypto/ssh"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 func TestCandidatePublicationIsolatedKubernetes(test *testing.T) {

@@ -3,15 +3,14 @@ package api
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 type runtimeReadEvidence struct{ inspected map[string]bool }

@@ -1,11 +1,10 @@
 package storagemaintenance
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/objectstorage"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestDataGCIdentityRequiresUnchangedETagForTimestampPrecision(t *testing.T) {

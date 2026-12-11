@@ -1,12 +1,11 @@
 package dnsserver
 
 import (
-	"net"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"net"
+	"testing"
 )
 
 func TestDecisionECSCoverageDoesNotTreatResolverScopeAsClient(t *testing.T) {

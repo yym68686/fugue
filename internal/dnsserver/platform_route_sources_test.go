@@ -4,16 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
-	"net/http"
-	"net/http/httptest"
-	"path/filepath"
-	"reflect"
-	"strings"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/dnsroutesource"
 	"fugue/internal/model"
@@ -23,6 +13,15 @@ import (
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {

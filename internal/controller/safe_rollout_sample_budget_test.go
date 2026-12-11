@@ -2,10 +2,9 @@ package controller
 
 import (
 	"context"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestCanarySmallSampleRemainsInconclusiveUnlessAbsoluteGateFails(t *testing.T) {

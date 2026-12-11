@@ -4,17 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fugue/internal/model"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"golang.org/x/crypto/ssh"
 	"net/url"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"golang.org/x/crypto/ssh"
 )
 
 func TestRestoredSSHIdentityMatchesAuthenticatedInventory(test *testing.T) {

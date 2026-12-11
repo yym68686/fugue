@@ -4,15 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fugue/internal/managedssh"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
-	"fugue/internal/testkit"
 )
 
 func TestExecutionProtocolBackpressureAndExit(test *testing.T) {

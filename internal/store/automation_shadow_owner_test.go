@@ -1,11 +1,10 @@
 package store
 
 import (
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestAutomationShadowWriteFencesAfterTransfer(t *testing.T) {

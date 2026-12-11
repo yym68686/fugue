@@ -10,7 +10,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"fugue/internal/managedssh"
+	"fugue/internal/testkit"
 	"io"
+	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
 	"math/big"
 	"net"
 	"os"
@@ -19,10 +22,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/managedssh"
-	"fugue/internal/testkit"
-	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
 
 const nodeIdentity = "node.ssh.example.test"

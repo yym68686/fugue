@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/sourceimport"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -12,12 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/sourceimport"
-	"fugue/internal/testkit"
 )
 
 type recordingImporter struct {

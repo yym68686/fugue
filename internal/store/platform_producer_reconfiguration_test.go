@@ -5,14 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"os"
-	"reflect"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
@@ -21,6 +13,13 @@ import (
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"net/url"
+	"os"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
 type reconfigurationFixture struct {

@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
 )
 
 type unhealthyRetirementMetrics struct{ calls int }

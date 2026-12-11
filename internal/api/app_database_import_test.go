@@ -5,17 +5,16 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fugue/internal/appdbimport"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
 	"strings"
 	"testing"
-
-	"fugue/internal/appdbimport"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestImportAppDatabaseCreatesPendingJob(t *testing.T) {

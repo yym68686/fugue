@@ -4,10 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestChunkedCompilerInputVerifiesNewStoredBytesBeforeCommit(t *testing.T) {

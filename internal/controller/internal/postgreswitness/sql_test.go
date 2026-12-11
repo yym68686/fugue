@@ -3,14 +3,12 @@ package postgreswitness
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5"
 	"net/url"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5"
 )
 
 type fakeManagedPostgresPrimarySQLConnection struct {

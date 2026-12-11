@@ -2,15 +2,14 @@ package store
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/platformproducer"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/platformproducer"
-	"fugue/internal/testkit"
 )
 
 func activationFixture(t *testing.T, address string) reconfigurationFixture {

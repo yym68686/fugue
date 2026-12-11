@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"reflect"
+	"testing"
+	"time"
 )
 
 type billingPrepareCapture struct {

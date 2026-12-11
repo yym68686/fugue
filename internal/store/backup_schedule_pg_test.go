@@ -4,16 +4,14 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
-	"regexp"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/store/internal/backupfence"
 	"fugue/internal/store/internal/backuppg"
-
 	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
+	"regexp"
+	"testing"
+	"time"
 )
 
 func TestPGStartupRepairsSixHourPolicyWithCAS(t *testing.T) {

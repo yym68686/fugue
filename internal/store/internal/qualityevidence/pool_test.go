@@ -3,14 +3,13 @@ package qualityevidence
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	storecontract "fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
+	"time"
 )
 
 func TestQualityEvidenceBudgetFIFOAndImmutableAge(t *testing.T) {

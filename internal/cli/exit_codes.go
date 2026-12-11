@@ -97,13 +97,7 @@ func looksPermissionError(message string) bool {
 	if message == "" {
 		return false
 	}
-	for _, needle := range []string{
-		"status=401",
-		"status=403",
-		"unauthorized",
-		"forbidden",
-		"permission denied",
-	} {
+	for _, needle := range []string{"status=401", "status=403", "unauthorized", "forbidden", "permission denied"} {
 		if strings.Contains(message, needle) {
 			return true
 		}
@@ -115,14 +109,7 @@ func looksNotFoundError(message string) bool {
 	if message == "" {
 		return false
 	}
-	for _, needle := range []string{
-		"status=404",
-		" not found",
-		"no matching pods found",
-		"no running app pods found",
-		"path not found",
-		"resource not found",
-	} {
+	for _, needle := range []string{"status=404", " not found", "no matching pods found", "no running app pods found", "path not found", "resource not found"} {
 		if strings.Contains(message, needle) {
 			return true
 		}

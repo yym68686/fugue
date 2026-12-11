@@ -3,13 +3,12 @@ package cli
 import (
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 func (c *Client) listImages(query url.Values) ([]model.Image, error) {
@@ -140,7 +139,6 @@ func (c *CLI) newImageReadCommand(kind string) *cobra.Command {
 		}
 		if kind == "show" {
 			return c.renderJSONOr(map[string]any{"image": item}, func() error {
-
 				return writeKeyValues(c.stdout, kvPair{Key: "image_id", Value: item.ID}, kvPair{Key: "image_ref", Value: item.ImageRef}, kvPair{Key: "digest", Value: item.CanonicalDigest})
 			})
 		}

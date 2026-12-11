@@ -8,12 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fugue/internal/platformconfig"
+	"fugue/internal/testkit"
 	"io"
 	"strings"
 	"testing"
-
-	"fugue/internal/platformconfig"
-	"fugue/internal/testkit"
 )
 
 type restoreTestObjects struct {

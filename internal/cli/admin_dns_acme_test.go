@@ -2,17 +2,15 @@ package cli
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	miekgdns "github.com/miekg/dns"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	miekgdns "github.com/miekg/dns"
 )
 
 func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {

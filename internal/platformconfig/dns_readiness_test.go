@@ -2,16 +2,15 @@ package platformconfig
 
 import (
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/routebinding"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/routebinding"
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func dnsReadinessFixture() CompileRequest {

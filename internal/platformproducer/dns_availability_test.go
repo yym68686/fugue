@@ -2,11 +2,10 @@ package platformproducer
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestAvailabilityConfigurationChangesOnlyOneExplicitHost(t *testing.T) {

@@ -1,14 +1,13 @@
 package store
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {

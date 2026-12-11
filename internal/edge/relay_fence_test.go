@@ -4,14 +4,13 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fugue/internal/config"
+	"fugue/internal/edge/relayroute"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/edge/relayroute"
-	"fugue/internal/testkit"
 )
 
 func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {

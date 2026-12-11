@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/pgimage"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/pgimage"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 const migrationTestBootstrapPodPatch = `[{"op":"test","path":"/spec/initContainers/0/name","value":"bootstrap-controller"},{"op":"replace","path":"/spec/initContainers/0/resources/requests/cpu","value":"5m"}]`

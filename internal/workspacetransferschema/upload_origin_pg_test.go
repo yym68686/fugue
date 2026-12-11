@@ -4,13 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 	"fugue/internal/workspacetransferschema"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestWorkspaceUploadOriginInstallAndFence(t *testing.T) {

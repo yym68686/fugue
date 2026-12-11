@@ -1,11 +1,10 @@
 package store
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestImageReplicationTaskAdvisoryLockIdentityIsTextSafeAndUnambiguous(t *testing.T) {

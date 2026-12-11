@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/objectstorage"
+	"fugue/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,10 +16,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/objectstorage"
-	"fugue/internal/testkit"
 )
 
 func TestDataPresignTTLClamp(t *testing.T) {

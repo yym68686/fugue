@@ -1,16 +1,15 @@
 package api
 
 import (
+	"fugue/internal/httpx"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/httpx"
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func resourceAdministratorTestKey(t *testing.T, stateStore *store.Store) string {

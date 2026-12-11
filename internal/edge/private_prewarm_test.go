@@ -7,6 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,12 +23,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/edgegroupfront"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestPrivatePrewarmChecksExactOriginWithoutBusinessDispatch(t *testing.T) {

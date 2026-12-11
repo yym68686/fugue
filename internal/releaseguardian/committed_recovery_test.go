@@ -3,11 +3,10 @@ package releaseguardian
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func interruptedCommitSnapshot(t *testing.T, now time.Time) Snapshot {

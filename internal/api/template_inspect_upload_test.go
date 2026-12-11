@@ -1,12 +1,11 @@
 package api
 
 import (
+	"fugue/internal/auth"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"fugue/internal/auth"
-	"fugue/internal/testkit"
 )
 
 func TestInspectUploadTemplateReturnsComposeInspection(t *testing.T) {

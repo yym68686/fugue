@@ -2,11 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"fugue/internal/model"
 )
 
 func validateLocalDeployPreflight(rootDir string, opts deployCommonOptions) error {
@@ -14,12 +13,10 @@ func validateLocalDeployPreflight(rootDir string, opts deployCommonOptions) erro
 	if rootDir == "" {
 		return fmt.Errorf("deploy preflight failed: project directory is required")
 	}
-
 	archiveIgnore, err := loadSourceArchiveIgnore(rootDir)
 	if err != nil {
 		return err
 	}
-
 	var issues []string
 	if sourceDir := strings.TrimSpace(opts.SourceDir); sourceDir != "" {
 		issues = append(issues, validatePreflightDirectory(rootDir, sourceDir, "source_dir", archiveIgnore)...)
@@ -27,7 +24,6 @@ func validateLocalDeployPreflight(rootDir string, opts deployCommonOptions) erro
 	if buildContext := strings.TrimSpace(opts.BuildContextDir); buildContext != "" {
 		issues = append(issues, validatePreflightDirectory(rootDir, buildContext, "build_context_dir", archiveIgnore)...)
 	}
-
 	dockerfilePath := strings.TrimSpace(opts.DockerfilePath)
 	buildStrategy := strings.TrimSpace(opts.BuildStrategy)
 	if dockerfilePath != "" || strings.EqualFold(buildStrategy, model.AppBuildStrategyDockerfile) {
@@ -38,7 +34,6 @@ func validateLocalDeployPreflight(rootDir string, opts deployCommonOptions) erro
 	} else if fileExists(filepath.Join(rootDir, "Dockerfile")) {
 		issues = append(issues, validatePreflightFile(rootDir, "Dockerfile", "dockerfile_path", archiveIgnore)...)
 	}
-
 	if len(issues) > 0 {
 		return fmt.Errorf("deploy preflight failed: %s", strings.Join(issues, "; "))
 	}

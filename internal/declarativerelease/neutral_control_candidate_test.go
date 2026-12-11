@@ -2,12 +2,11 @@ package declarativerelease
 
 import (
 	"encoding/json"
+	"fugue/internal/edgetopology"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"testing"
-
-	"fugue/internal/edgetopology"
-	"fugue/internal/testkit"
 )
 
 func TestNeutralControlCandidateHasIndependentStateAndNoCoreIssuer(t *testing.T) {

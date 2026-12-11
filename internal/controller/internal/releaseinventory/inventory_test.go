@@ -1,10 +1,9 @@
 package releaseinventory
 
 import (
-	"testing"
-
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestSelectedKubernetesObjectsCannotRewriteCachedInventory(t *testing.T) {

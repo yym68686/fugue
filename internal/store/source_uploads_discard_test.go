@@ -2,10 +2,9 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func TestDiscardNewSourceUploadRequiresExactCapabilityAndRefusesReferences(t *testing.T) {

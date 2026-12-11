@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
@@ -16,6 +13,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	kubetesting "k8s.io/client-go/testing"
+	"testing"
+	"time"
 )
 
 func TestArtifactPrunerDefersDuringNodeWorkerHandoff(t *testing.T) {

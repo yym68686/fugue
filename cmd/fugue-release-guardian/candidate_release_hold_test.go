@@ -3,15 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"strings"
-	"testing"
-
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"strings"
+	"testing"
 )
 
 func TestCandidateCanaryHonorsExplicitHoldWithoutClaimingNodeRecovery(t *testing.T) {

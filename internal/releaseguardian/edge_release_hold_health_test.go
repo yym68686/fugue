@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/testkit"
@@ -15,6 +12,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	"testing"
+	"time"
 )
 
 func TestHeldEdgeHealthChecksRequiredPodsInsteadOfWholeDaemonSetCounters(t *testing.T) {

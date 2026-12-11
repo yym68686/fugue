@@ -4,16 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/observationstorage"
 	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 type passiveASNWriterInputs struct {

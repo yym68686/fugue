@@ -2,10 +2,6 @@ package dnsserver
 
 import (
 	"context"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -13,6 +9,9 @@ import (
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestCellDNSRetainsOriginalProofDeadlineWhileSourcePublicationAdvances(t *testing.T) {

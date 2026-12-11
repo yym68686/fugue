@@ -3,14 +3,13 @@ package api
 import (
 	"context"
 	"errors"
-	"net/http"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
+	"time"
 )
 
 func TestConsoleGalleryDistinguishesObservationUnknownFromConfirmedUnavailable(t *testing.T) {

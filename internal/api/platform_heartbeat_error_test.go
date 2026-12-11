@@ -3,16 +3,14 @@ package api
 import (
 	"errors"
 	"fmt"
+	"fugue/internal/httpx"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/store"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/httpx"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/store"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestTrustedHeartbeatLockContentionIsRetryableWithoutChangingValidation(t *testing.T) {

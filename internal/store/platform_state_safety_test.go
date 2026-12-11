@@ -2,14 +2,13 @@ package store
 
 import (
 	"fmt"
-	"testing"
-	"testing/quick"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"testing"
+	"testing/quick"
+	"time"
 )
 
 func TestShadowAndGrayLedgerEntriesNeverClaimProductionServingProperty(t *testing.T) {

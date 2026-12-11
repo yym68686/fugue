@@ -2,11 +2,10 @@ package resourcesizing
 
 import (
 	"errors"
-	"slices"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
 )
 
 func TestPeriodicSweepFiltersPolicyAndRuntimeUnderLock(t *testing.T) {

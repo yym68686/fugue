@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/config"
-	"testing"
-
 	"fugue/internal/model"
-
 	"fugue/internal/testkit"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"testing"
 )
 
 func TestResolveCompanionLauncherOverrideUsesSiblingLauncher(t *testing.T) {

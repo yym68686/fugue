@@ -1,12 +1,11 @@
 package store
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestOfflineConfigurationIsFencedAndPreservesServingLKG(t *testing.T) {

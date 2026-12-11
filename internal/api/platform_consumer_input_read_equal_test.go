@@ -1,13 +1,12 @@
 package api
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"math"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {

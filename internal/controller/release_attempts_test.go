@@ -1,13 +1,12 @@
 package controller
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestReleaseAttemptTracksImportDeployRolloutLifecycle(t *testing.T) {

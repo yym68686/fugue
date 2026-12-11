@@ -4,6 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
+	dns "github.com/miekg/dns"
 	"io"
 	"log"
 	"math"
@@ -15,15 +23,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/platformsafety"
-	"fugue/internal/testkit"
-	dns "github.com/miekg/dns"
 )
 
 func TestDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T) {

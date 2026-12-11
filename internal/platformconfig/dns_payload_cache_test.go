@@ -3,10 +3,9 @@ package platformconfig_test
 import (
 	"encoding/json"
 	"fmt"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestDNSPayloadCacheRevalidatesInputAndReturnsOwnedTypedPayload(t *testing.T) {

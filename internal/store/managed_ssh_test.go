@@ -2,10 +2,9 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/model"
 	"sync"
 	"testing"
-
-	"fugue/internal/model"
 )
 
 func managedSSHSpec(identityID string) model.ManagedSSHIntentSpec {

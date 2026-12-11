@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -13,11 +17,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestRefreshManagedAppStatusPublishesReadyWhileOperationIsActive(t *testing.T) {
@@ -1268,11 +1267,7 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 							DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 							Labels            map[string]string `json:"labels,omitempty"`
 							Annotations       map[string]string `json:"annotations,omitempty"`
-						}{
-							Name:              "demo-postgres-1",
-							CreationTimestamp: time.Date(2026, time.April, 12, 10, 0, 0, 0, time.UTC),
-							DeletionTimestamp: time.Date(2026, time.April, 12, 11, 0, 0, 0, time.UTC).Format(time.RFC3339),
-						},
+						}{Name: "demo-postgres-1", CreationTimestamp: time.Date(2026, time.April, 12, 10, 0, 0, 0, time.UTC), DeletionTimestamp: time.Date(2026, time.April, 12, 11, 0, 0, 0, time.UTC).Format(time.RFC3339)},
 						Spec: kubePodSpec{NodeName: "node-old"},
 					},
 					{

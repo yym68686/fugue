@@ -1,15 +1,14 @@
 package store
 
 import (
-	"fugue/internal/testkit"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
+	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestAppVersionPublicationRejectsChangedPredecessorAndExpiredProof(t *testing.T) {

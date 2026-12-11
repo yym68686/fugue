@@ -3,14 +3,13 @@ package store
 import (
 	"context"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestTaskPreparationClosureOnlyAllowsLocationChange(t *testing.T) {

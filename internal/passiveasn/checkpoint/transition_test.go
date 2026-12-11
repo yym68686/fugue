@@ -3,16 +3,15 @@ package checkpoint
 import (
 	"bytes"
 	"encoding/json"
-	"net/netip"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/testkit"
+	"net/netip"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestObservationApplyKeepsOnlySameProcessDNSProof(t *testing.T) {

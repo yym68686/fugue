@@ -3,11 +3,10 @@ package cli
 import (
 	"fmt"
 	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"net/http"
 	"net/url"
 	"time"
-
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newDataWorkspaceRetireCommand() *cobra.Command {

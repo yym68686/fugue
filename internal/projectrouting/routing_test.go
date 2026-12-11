@@ -1,11 +1,10 @@
 package projectrouting
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestHostProjectionKeepsAliasesAndIgnoresOtherHosts(t *testing.T) {

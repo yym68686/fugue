@@ -2,16 +2,15 @@ package sshcontrol
 
 import (
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kuberuntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	kubetesting "k8s.io/client-go/testing"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestEdgeSelectionDistinguishesTerminalEvidenceFromPossibleExecutors(t *testing.T) {

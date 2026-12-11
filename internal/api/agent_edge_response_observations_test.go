@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
 )
 
 func TestAgentResponseObservationsDistinguishCaptureFromSigningWithoutLeaking(t *testing.T) {

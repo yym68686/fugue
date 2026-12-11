@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"testing"
-
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestProducerRuntimeCanceledWorkerRemainsUntilReturn(t *testing.T) {

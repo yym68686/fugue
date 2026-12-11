@@ -5,16 +5,14 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"fugue/internal/appdbimport"
+	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5/pgconn"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/appdbimport"
-
-	"fugue/internal/testkit"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Use a fresh PostgreSQL database and roles in a disposable instance, not a

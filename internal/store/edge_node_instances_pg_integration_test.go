@@ -4,16 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
+	"fugue/internal/store/internal/edgeactivationpg"
+	"fugue/internal/testkit"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store/internal/edgeactivation"
-	"fugue/internal/store/internal/edgeactivationpg"
-	"fugue/internal/testkit"
 )
 
 func TestEdgeInstancePostgresSameEpochPodReplacementFencesLateOldUID(t *testing.T) {

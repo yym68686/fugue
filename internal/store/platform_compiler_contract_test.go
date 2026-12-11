@@ -4,15 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
-	"testing"
-
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"github.com/jackc/pgx/v5/pgconn"
+	"strings"
+	"testing"
 )
 
 func installCompilerContractTest(t *testing.T, s *Store) {

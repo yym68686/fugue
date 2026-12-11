@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"fmt"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"log"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 type periodicLoopStartWriter struct {

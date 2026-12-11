@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/drainprotocol"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -12,9 +14,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"fugue/internal/drainprotocol"
-	"fugue/internal/testkit"
 )
 
 // Keep transport fixtures readable while constructing the same observation call as Controller.

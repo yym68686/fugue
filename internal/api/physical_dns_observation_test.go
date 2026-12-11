@@ -6,16 +6,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"sync"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsserver"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestPhysicalDNSProbeBindsReplayedRealAnswerAfterJournalDelay(t *testing.T) {

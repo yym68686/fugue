@@ -2,13 +2,12 @@ package sourceimport
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T) {

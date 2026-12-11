@@ -4,6 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/routeprobe"
+	"fugue/internal/testkit"
+	"github.com/miekg/dns"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,14 +22,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/routeprobe"
-	"fugue/internal/testkit"
-	"github.com/miekg/dns"
 )
 
 func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {

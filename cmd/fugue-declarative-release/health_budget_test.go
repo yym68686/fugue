@@ -2,12 +2,11 @@ package main
 
 import (
 	"context"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/testkit"
 )
 
 func TestDeclaredHealthBudgetPreservesDefaultAndOuterCancellation(t *testing.T) {

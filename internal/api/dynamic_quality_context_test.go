@@ -2,13 +2,12 @@ package api
 
 import (
 	"fmt"
-	"sync"
-	"testing"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"sync"
+	"testing"
 )
 
 // Preserve the prior computation as a differential oracle for the optimization.

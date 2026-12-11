@@ -8,17 +8,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/managedssh"
 	"fugue/internal/sshdeployment"
 	"fugue/internal/sshnode"
-
 	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestNodeCredentialsRemainScopedThroughRotation(test *testing.T) {

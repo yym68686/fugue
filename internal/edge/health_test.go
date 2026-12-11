@@ -2,13 +2,12 @@ package edge
 
 import (
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 func TestCaddyRecoveryPreservesRouteHealthDecision(t *testing.T) {

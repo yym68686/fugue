@@ -3,15 +3,13 @@ package cli
 import (
 	"crypto/tls"
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
-
 	"time"
-
-	"github.com/spf13/cobra"
 )
 
 type projectVerifyResult struct {
@@ -33,7 +31,6 @@ func (c *CLI) newProjectVerifyCommand() *cobra.Command {
 		Timeout  time.Duration
 		Insecure bool
 	}{Paths: []string{"/healthz"}, Timeout: 5 * time.Second}
-
 	cmd := &cobra.Command{
 		Use:   "verify <project>",
 		Short: "Run basic HTTP acceptance checks against project routes",
@@ -47,10 +44,7 @@ func (c *CLI) newProjectVerifyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{"checks": results}, func() error {
-
-				return renderProjectVerifyResults(c.stdout, results)
-			})
+			return c.renderJSONOr(map[string]any{"checks": results}, func() error { return renderProjectVerifyResults(c.stdout, results) })
 		}),
 	}
 	cmd.Flags().StringArrayVar(&opts.Paths, "path", opts.Paths, "HTTP path to verify on each public service route (repeatable)")
@@ -67,7 +61,6 @@ func (c *CLI) verifyProjectHTTP(detail consoleProjectDetailResponse, paths, serv
 			filter[value] = struct{}{}
 		}
 	}
-
 	normalizedPaths := make([]string, 0, len(paths))
 	for _, raw := range paths {
 		raw = strings.TrimSpace(raw)
@@ -82,14 +75,12 @@ func (c *CLI) verifyProjectHTTP(detail consoleProjectDetailResponse, paths, serv
 	if len(normalizedPaths) == 0 {
 		normalizedPaths = []string{"/healthz"}
 	}
-
 	httpClient := &http.Client{Timeout: timeout}
 	if insecure {
 		httpClient.Transport = &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		}
 	}
-
 	results := make([]projectVerifyResult, 0)
 	for _, app := range detail.Apps {
 		service := projectServiceLabel(app)
@@ -115,22 +106,12 @@ func (c *CLI) verifyProjectHTTP(detail consoleProjectDetailResponse, paths, serv
 				})
 				continue
 			}
-
 			startedAt := time.Now()
 			req, err := http.NewRequest(http.MethodGet, target, nil)
 			if err != nil {
-				results = append(results, projectVerifyResult{
-					Service:   service,
-					App:       app.Name,
-					PublicURL: strings.TrimSpace(app.Route.PublicURL),
-					Path:      checkPath,
-					URL:       target,
-					OK:        false,
-					Error:     err.Error(),
-				})
+				results = append(results, projectVerifyResult{Service: service, App: app.Name, PublicURL: strings.TrimSpace(app.Route.PublicURL), Path: checkPath, URL: target, OK: false, Error: err.Error()})
 				continue
 			}
-
 			resp, err := httpClient.Do(req)
 			duration := time.Since(startedAt).Round(time.Millisecond)
 			if err != nil {
@@ -190,7 +171,6 @@ func renderProjectVerifyResults(w io.Writer, results []projectVerifyResult) erro
 	}
 	return writeTabTable(w,
 		"SERVICE\tPATH\tSTATUS\tDURATION\tRESULT", func(tw *errWriter) {
-
 			for _, result := range results {
 				status := "-"
 				if result.StatusCode > 0 {
@@ -206,10 +186,8 @@ func renderProjectVerifyResults(w io.Writer, results []projectVerifyResult) erro
 					displayProjectStatusValue(status),
 					displayProjectStatusValue(result.ResponseTime),
 					displayProjectStatusValue(outcome))
-
 			}
 		})
-
 }
 
 func resolveVerifyTarget(baseURL, pathValue string) (string, error) {

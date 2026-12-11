@@ -3,13 +3,12 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/runtime"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/runtime"
-	"fugue/internal/testkit"
 )
 
 func TestSurplusUnboundClaimRetentionPreservesServingPrimaryAndData(t *testing.T) {

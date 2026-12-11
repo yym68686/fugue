@@ -3,10 +3,6 @@ package routeartifact
 import (
 	"context"
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/edgecontrol"
 	"fugue/internal/model"
@@ -14,6 +10,9 @@ import (
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
 	"fugue/internal/trafficbinding"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func releaseFixture(t *testing.T) (model.PlatformArtifact, model.PlatformArtifact, model.PlatformConsumerAssignment, model.PlatformArtifactRelease, bundleauth.Keyring) {

@@ -2,14 +2,13 @@ package api
 
 import (
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/oomrightsizing"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestOOMTerminationAdapterPreservesKubernetesEvidence(t *testing.T) {

@@ -2,12 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"net/http"
 	"path"
 	"strconv"
-
-	"fugue/internal/model"
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAppNodeLossCommand() *cobra.Command {

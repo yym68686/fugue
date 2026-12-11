@@ -3,12 +3,11 @@ package controller
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
 )
 
 func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {

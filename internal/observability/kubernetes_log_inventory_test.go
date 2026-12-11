@@ -4,16 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"fugue/internal/testkit"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestReceiverDoesNotDiscoverPodsUntilAuthorized(t *testing.T) {

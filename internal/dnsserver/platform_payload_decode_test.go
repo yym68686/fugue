@@ -3,16 +3,15 @@ package dnsserver
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func sharedDNSPayloadFixture(t testing.TB, records int) (*Service, model.PlatformArtifact, dnsPlatformCandidate) {

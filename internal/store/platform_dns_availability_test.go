@@ -1,13 +1,12 @@
 package store
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestDNSAvailabilityTransactionPreservesServingAndRejectsStaleAuthority(t *testing.T) {

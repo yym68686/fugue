@@ -5,6 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fugue/internal/declarativerelease"
+	"fugue/internal/releaseguardian"
+	"fugue/internal/testkit"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,13 +18,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/declarativerelease"
-	"fugue/internal/releaseguardian"
-	"fugue/internal/testkit"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
 func TestStageCandidateRefreshesWorkerFactsWithoutRecoveringHealthyConfig(t *testing.T) {

@@ -3,12 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {

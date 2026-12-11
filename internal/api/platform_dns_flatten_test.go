@@ -3,14 +3,13 @@ package api
 import (
 	"context"
 	"errors"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/hosteddns"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func TestFlattenCaptureBindsFreshQueryWithoutReusingLegacyCache(t *testing.T) {

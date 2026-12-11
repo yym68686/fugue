@@ -2,10 +2,9 @@ package cli
 
 import (
 	"fmt"
-	"strings"
-
 	"fugue/internal/cli/viewmodel"
 	"fugue/internal/model"
+	"strings"
 )
 
 func buildRestartActionPlan(app model.App) viewmodel.ActionPlanView {

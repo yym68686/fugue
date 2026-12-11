@@ -3,16 +3,15 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/model"
+	"fugue/internal/platformconfig"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/platformconfig"
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func TestCompilerInputPhysicalEvidenceSurvivesPostgresJSONB(t *testing.T) {

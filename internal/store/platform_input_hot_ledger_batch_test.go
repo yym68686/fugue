@@ -4,14 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"fugue/internal/inputarchive"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/inputarchive"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 type hotInventoryQueryCounter struct {

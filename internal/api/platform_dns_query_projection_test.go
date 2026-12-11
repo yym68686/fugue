@@ -2,12 +2,11 @@ package api
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestDNSQueryMigrationSplitsSignedConfigurationFromObservedRanking(t *testing.T) {

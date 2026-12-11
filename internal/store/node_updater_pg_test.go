@@ -1,14 +1,12 @@
 package store
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"github.com/DATA-DOG/go-sqlmock"
 	"regexp"
 	"slices"
 	"testing"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPostgresStorageRescueDeliveryOrder(t *testing.T) {

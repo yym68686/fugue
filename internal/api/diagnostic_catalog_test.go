@@ -3,14 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/auth"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"fugue/internal/auth"
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 type fakeRegisteredDiagnosticBackend struct {

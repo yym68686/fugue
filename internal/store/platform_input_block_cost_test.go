@@ -6,13 +6,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"os"
-	"strings"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
+	"os"
+	"strings"
+	"testing"
 )
 
 // Offline, isolated PostgreSQL only. Report actual heap+TOAST, indexes, recipe

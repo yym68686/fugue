@@ -1,10 +1,9 @@
 package resourcesizing
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestAutoRightSizingMixedDirectionPrioritizesMaterialUpscale(t *testing.T) {

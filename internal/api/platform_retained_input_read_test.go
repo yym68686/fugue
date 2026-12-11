@@ -1,10 +1,9 @@
 package api
 
 import (
+	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"testing"
-
-	"fugue/internal/store"
 )
 
 func TestRetainedTrafficCompleteInputProof(t *testing.T) {

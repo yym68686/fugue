@@ -4,15 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store/internal/artifactcontent"
 	"fugue/internal/testkit"
+	"io"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {

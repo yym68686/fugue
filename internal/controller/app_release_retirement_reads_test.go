@@ -3,14 +3,13 @@ package controller
 import (
 	"context"
 	"errors"
+	"fugue/internal/controller/internal/edgeevidence"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/controller/internal/edgeevidence"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 type blockingRetirementEdgeLister struct {

@@ -6,17 +6,16 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
 	"fugue/internal/sshidentity"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
 )
 
 // projectedRuntime separates Secret publication from the loaded

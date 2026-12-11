@@ -8,6 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fugue/internal/bundleauth"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"fugue/internal/trafficbinding"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,11 +19,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
-	"fugue/internal/trafficbinding"
 )
 
 func TestGroupAuthorityRejectsShadowReleaseAndPreservesServing(t *testing.T) {

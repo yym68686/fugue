@@ -4,12 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/cli/terminal"
+	"fugue/internal/cli/ui"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/cli/terminal"
-	"fugue/internal/cli/ui"
 )
 
 type Controls struct {

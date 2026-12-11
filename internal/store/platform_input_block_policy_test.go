@@ -3,11 +3,10 @@ package store
 import (
 	"bytes"
 	"fmt"
-	"strings"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestCompilerInputBlockProfilesPreserveExactStream(t *testing.T) {

@@ -5,6 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/config"
+	"fugue/internal/edgecontrol"
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net/http"
@@ -16,13 +22,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/config"
-	"fugue/internal/edgecontrol"
-	"fugue/internal/edgegroupfront"
-	"fugue/internal/model"
-	"fugue/internal/platformcontrol"
-	"fugue/internal/testkit"
 )
 
 func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *testing.T) {

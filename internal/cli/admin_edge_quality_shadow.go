@@ -3,15 +3,14 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/dnsserver"
+	"fugue/internal/edgequality"
+	"github.com/spf13/cobra"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"time"
-
-	"fugue/internal/dnsserver"
-	"fugue/internal/edgequality"
-	"github.com/spf13/cobra"
 )
 
 func (c *CLI) newAdminEdgeQualityShadowCommand() *cobra.Command {

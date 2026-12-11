@@ -2,15 +2,14 @@ package api
 
 import (
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/store"
+	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store"
-	"fugue/internal/testkit"
 )
 
 func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {

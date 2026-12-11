@@ -2,11 +2,10 @@ package store
 
 import (
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func migrationLedgerFixture(t *testing.T) (*Store, model.App, model.Operation, model.Runtime) {

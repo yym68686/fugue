@@ -3,15 +3,14 @@ package platformconfig_test
 import (
 	"encoding/json"
 	"fmt"
-	"math"
-	"reflect"
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"math"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 // Keep the original complete-envelope decoder independent of field projection.

@@ -3,12 +3,11 @@ package diagnosticprobe
 import (
 	"context"
 	"fmt"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestObjectWatchStartsFromObservedVersionAndProjectsFields(t *testing.T) {

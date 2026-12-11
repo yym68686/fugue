@@ -1,11 +1,10 @@
 package projectrouteplan
 
 import (
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func TestHostPlanPreservesDomainOwnerAndUnrelatedRoutes(t *testing.T) {

@@ -1,12 +1,11 @@
 package api
 
 import (
-	"net/http"
-	"testing"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"net/http"
+	"testing"
 )
 
 func TestRuntimeSharingGrantExposesRuntimeAndNodeToGrantee(t *testing.T) {

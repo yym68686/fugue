@@ -3,13 +3,12 @@ package api
 import (
 	"bytes"
 	"encoding/json"
-	"reflect"
-	"testing"
-
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestUnifiedDNSUsesOneDecisionDespiteDifferentHistoricalBaselines(t *testing.T) {

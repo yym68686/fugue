@@ -2,9 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsfacts"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -12,6 +9,8 @@ import (
 	"fugue/internal/routeprobe"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestCellDNSRuntimeFactsKeepEachRouteAuthority(t *testing.T) {

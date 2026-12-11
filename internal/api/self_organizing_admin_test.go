@@ -2,15 +2,14 @@ package api
 
 import (
 	"context"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestRegistryReachabilityCheckFailsWhenRegistryUnavailable(t *testing.T) {
@@ -366,7 +365,6 @@ func TestDNSInventoryHealthyRespectsServingObservationOverLegacyHeartbeat(t *tes
 		ServingObservation: &model.DNSNodeServingObservation{Source: "selected_artifact_consumer", State: "ready", EvaluatedAt: now},
 	}
 	testkit.Requiref(t, dnsInventoryHealthy([]model.DNSNode{readyNode}), "expected enrolled DNS node with ready ServingObservation to pass despite stale legacy heartbeat and historical cache counters")
-
 	notReadyNode := readyNode
 	notReadyNode.LastHeartbeatAt = &now
 	notReadyNode.LastSeenAt = &now

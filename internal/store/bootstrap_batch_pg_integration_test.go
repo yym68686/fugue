@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/schemamigrate"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
-
-	"fugue/internal/schemamigrate"
-	"fugue/internal/testkit"
 )
 
 func TestBootstrapBatchPostgresIntegration(t *testing.T) {

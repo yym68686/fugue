@@ -4,18 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
-	"net/http"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"log"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
 )
 
 func activateTestProducer(t *testing.T, s *Server, generation, mode string) model.PlatformArtifactRelease {

@@ -1,14 +1,12 @@
 package sourceimport
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
+	"gopkg.in/yaml.v3"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/model"
-
-	"fugue/internal/testkit"
-	"gopkg.in/yaml.v3"
 )
 
 func TestComposeHealthDependencyRuntime(t *testing.T) {

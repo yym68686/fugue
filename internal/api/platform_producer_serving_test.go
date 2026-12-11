@@ -5,12 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
@@ -21,6 +15,11 @@ import (
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestServingProducerProgressesRecoversAndDoesNotRetryFailedSource(t *testing.T) {

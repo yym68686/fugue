@@ -4,15 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fugue/internal/frontnetwork"
+	"fugue/internal/passiveasn"
+	"fugue/internal/testkit"
 	"net/netip"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/frontnetwork"
-	"fugue/internal/passiveasn"
-	"fugue/internal/testkit"
 )
 
 func TestObservationRetainsLastCompleteWindow(t *testing.T) {

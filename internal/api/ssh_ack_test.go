@@ -1,13 +1,12 @@
 package api
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/store"
 	"net/http"
 	"reflect"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/store"
 )
 
 func TestAdminSSHFrontObservationSeparatesStoredFreshAndCurrentEvidence(test *testing.T) {

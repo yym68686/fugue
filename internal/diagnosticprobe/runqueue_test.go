@@ -3,14 +3,13 @@ package diagnosticprobe
 import (
 	"context"
 	"errors"
+	"fugue/internal/livediagnostics"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-
-	"fugue/internal/livediagnostics"
-	"fugue/internal/testkit"
 )
 
 func TestSchedulerPairsExcludeBlockedTimeAndSortCrossCPUCaptures(t *testing.T) {

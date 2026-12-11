@@ -1,11 +1,10 @@
 package releasetraffic
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestTrafficPlannerFailsClosedToStableWhenCandidateUnavailable(t *testing.T) {

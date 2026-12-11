@@ -3,14 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t *testing.T) {

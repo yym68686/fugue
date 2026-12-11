@@ -2,11 +2,10 @@ package platformconfig
 
 import (
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func businessPolicyForTest(now time.Time) model.BusinessEdgeExplorationPolicy {

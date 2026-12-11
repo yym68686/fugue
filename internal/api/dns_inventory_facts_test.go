@@ -2,15 +2,14 @@ package api
 
 import (
 	"context"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/dnsfacts"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func TestDNSInventoryServingProjectionPreservesHistoryAndRechecksExpiry(t *testing.T) {

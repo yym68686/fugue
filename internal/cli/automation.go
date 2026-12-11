@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"sort"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 const (
@@ -93,10 +91,7 @@ func (c *CLI) newAutomationListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(response, func() error {
-
-				return writeAutomationPolicyTable(c.stdout, response.Policies)
-			})
+			return c.renderJSONOr(response, func() error { return writeAutomationPolicyTable(c.stdout, response.Policies) })
 		}),
 	}
 }
@@ -119,10 +114,7 @@ func (c *CLI) newAutomationShowCommand() *cobra.Command {
 			if policy.ID != policyID {
 				return fmt.Errorf("automation lookup returned policy %q instead of %q", policy.ID, policyID)
 			}
-			return c.renderJSONOr(model.AutomationPolicyResponse{Policy: policy}, func() error {
-
-				return writeAutomationPolicy(c.stdout, policy)
-			})
+			return c.renderJSONOr(model.AutomationPolicyResponse{Policy: policy}, func() error { return writeAutomationPolicy(c.stdout, policy) })
 		},
 	}
 }
@@ -167,10 +159,7 @@ fugue automation create api --name "API unavailable recovery" --mode shadow --wi
 				policy.Scope.ID != app.ID {
 				return fmt.Errorf("automation create returned a policy outside the requested app-recovery scope")
 			}
-			return c.renderJSONOr(model.AutomationPolicyResponse{Policy: policy}, func() error {
-
-				return writeAutomationPolicy(c.stdout, policy)
-			})
+			return c.renderJSONOr(model.AutomationPolicyResponse{Policy: policy}, func() error { return writeAutomationPolicy(c.stdout, policy) })
 		}),
 	}
 	cmd.Flags().StringVar(&opts.Name, "name", "", "Policy name")
@@ -226,7 +215,6 @@ fugue automation update automation_policy_123 --generation 2 --window 3m --statu
 			if cmd.Flags().Changed("reason") && opts.ClearReason {
 				return fmt.Errorf("--reason and --clear-reason cannot be used together")
 			}
-
 			client, err := c.newClient()
 			if err != nil {
 				return err
@@ -249,10 +237,7 @@ fugue automation update automation_policy_123 --generation 2 --window 3m --statu
 			if policy.ID != policyID {
 				return fmt.Errorf("automation update returned policy %q instead of %q", policy.ID, policyID)
 			}
-			return c.renderJSONOr(model.AutomationPolicyResponse{Policy: policy}, func() error {
-
-				return writeAutomationPolicy(c.stdout, policy)
-			})
+			return c.renderJSONOr(model.AutomationPolicyResponse{Policy: policy}, func() error { return writeAutomationPolicy(c.stdout, policy) })
 		},
 	}
 	cmd.Flags().Int64Var(&opts.ExpectedGeneration, "generation", 0, "Expected current policy generation")
@@ -301,7 +286,6 @@ func (c *CLI) newAutomationDeleteCommand() *cobra.Command {
 				return fmt.Errorf("automation delete returned policy %q instead of %q", response.Policy.ID, policyID)
 			}
 			return c.renderJSONOr(response, func() error {
-
 				return writeKeyValues(c.stdout,
 					kvPair{Key: "deleted", Value: fmt.Sprintf("%t", response.Deleted)},
 					kvPair{Key: "policy_id", Value: firstNonEmpty(response.Policy.ID, "-")},
@@ -365,32 +349,22 @@ func buildCreateAutomationPolicyRequest(app model.App, opts automationCreateOpti
 		Name:        name,
 		Description: strings.TrimSpace(opts.Description),
 		Kind:        model.AutomationPolicyKindAppRecovery,
-		Scope: model.AutomationScope{
-			Type: model.AutomationScopeApp,
-			ID:   strings.TrimSpace(app.ID),
-		},
-		Mode:      mode,
-		Priority:  opts.Priority,
-		SourceRef: strings.TrimSpace(opts.SourceRef),
+		Scope:       model.AutomationScope{Type: model.AutomationScopeApp, ID: strings.TrimSpace(app.ID)},
+		Mode:        mode,
+		Priority:    opts.Priority,
+		SourceRef:   strings.TrimSpace(opts.SourceRef),
 		Rules: []model.AutomationRuleInput{{
 			ID:          ruleID,
 			Description: strings.TrimSpace(opts.RuleDescription),
 			Trigger: model.AutomationTriggerInput{
-				Type:   model.AutomationTriggerRequestMetric,
-				Source: automationRequestOutcomeSource,
-				RequestMetric: &model.AutomationRequestMetricSelector{
-					Metric:      automationHTTPStatusMetric,
-					Window:      window,
-					StatusCodes: statusCodes,
-				},
+				Type:                  model.AutomationTriggerRequestMetric,
+				Source:                automationRequestOutcomeSource,
+				RequestMetric:         &model.AutomationRequestMetricSelector{Metric: automationHTTPStatusMetric, Window: window, StatusCodes: statusCodes},
 				RequiredEvidence:      requiredEvidence,
 				MinimumSamples:        opts.MinimumSamples,
 				MinimumFailureDomains: opts.MinimumFailureDomains,
 			},
-			Action: model.AutomationActionInput{
-				Type:       automationAppRestartActionType,
-				Parameters: parameters,
-			},
+			Action: model.AutomationActionInput{Type: automationAppRestartActionType, Parameters: parameters},
 		}},
 		Metadata: metadata,
 	}, nil
@@ -415,7 +389,6 @@ func buildUpdateAutomationPolicyRequest(
 		Rules:              rules,
 		Metadata:           cloneStringMap(current.Metadata),
 	}
-
 	if cmd.Flags().Changed("name") {
 		request.Name = strings.TrimSpace(opts.Name)
 		if request.Name == "" {
@@ -448,7 +421,6 @@ func buildUpdateAutomationPolicyRequest(
 			return model.UpdateAutomationPolicyRequest{}, err
 		}
 	}
-
 	if automationUpdateHasRuleChanges(cmd) {
 		index, err := selectAutomationRule(rules, opts.RuleID)
 		if err != nil {
@@ -542,10 +514,7 @@ func automationRuleInputsFromPolicy(policy model.AutomationPolicy) ([]model.Auto
 				MinimumSamples:        rule.Trigger.MinimumSamples,
 				MinimumFailureDomains: rule.Trigger.MinimumFailureDomains,
 			},
-			Action: model.AutomationActionInput{
-				Type:       rule.Action.Type,
-				Parameters: cloneStringMap(rule.Action.Parameters),
-			},
+			Action: model.AutomationActionInput{Type: rule.Action.Type, Parameters: cloneStringMap(rule.Action.Parameters)},
 		})
 	}
 	return out, nil
@@ -594,17 +563,7 @@ func automationUpdateHasChanges(cmd *cobra.Command) bool {
 }
 
 func automationUpdateHasRuleChanges(cmd *cobra.Command) bool {
-	for _, name := range []string{
-		"rule-description",
-		"window",
-		"status-code",
-		"minimum-samples",
-		"minimum-failure-domains",
-		"require-evidence",
-		"clear-required-evidence",
-		"reason",
-		"clear-reason",
-	} {
+	for _, name := range []string{"rule-description", "window", "status-code", "minimum-samples", "minimum-failure-domains", "require-evidence", "clear-required-evidence", "reason", "clear-reason"} {
 		if cmd.Flags().Changed(name) {
 			return true
 		}

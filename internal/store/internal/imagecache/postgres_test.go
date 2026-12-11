@@ -3,13 +3,12 @@ package imagecache
 import (
 	"database/sql"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/imagecacheevidence"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
+	"testing"
+	"time"
 )
 
 func TestImageCacheIncompleteGraphEvidenceIsOptInAndNeverCarriesBytes(t *testing.T) {

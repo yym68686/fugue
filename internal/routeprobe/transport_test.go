@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"fugue/internal/routeproof"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -13,9 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"fugue/internal/routeproof"
-	"fugue/internal/testkit"
 )
 
 func TestProbeReusesAuthenticatedConnectionButNeverProofOrNonce(t *testing.T) {

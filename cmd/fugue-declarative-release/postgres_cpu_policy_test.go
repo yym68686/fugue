@@ -5,10 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func cpuPolicyFixture(t *testing.T) (declarativerelease.PlanRelease, declarativerelease.RenderedManifests, []byte) {

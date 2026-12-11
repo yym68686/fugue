@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/frontnetwork"
+	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -14,10 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/frontnetwork"
-	"fugue/internal/tcpdiag"
-	"fugue/internal/testkit"
 )
 
 func frontObservationFixture(t *testing.T) (*Service, Config, frontnetwork.Request) {

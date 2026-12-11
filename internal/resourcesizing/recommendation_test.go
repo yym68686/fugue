@@ -1,11 +1,10 @@
 package resourcesizing
 
 import (
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestRecommendAppReadsOnlyOwnedPostgresAndVersionedReplicaSamples(t *testing.T) {

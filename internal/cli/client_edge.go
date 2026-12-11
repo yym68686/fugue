@@ -1,12 +1,11 @@
 package cli
 
 import (
+	"fugue/internal/model"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 type edgeRoutePolicyDeleteResponse struct {
@@ -131,10 +130,7 @@ func (c *Client) GetEdgeRoutePolicy(hostname string) (model.EdgeRoutePolicy, err
 }
 
 func (c *Client) PutEdgeRoutePolicy(hostname, edgeGroupID, routePolicy string) (model.EdgeRoutePolicy, error) {
-	return c.PutEdgeRoutePolicyUpdate(hostname, edgeRoutePolicyUpdate{
-		EdgeGroupID: strings.TrimSpace(edgeGroupID),
-		RoutePolicy: strings.TrimSpace(routePolicy),
-	})
+	return c.PutEdgeRoutePolicyUpdate(hostname, edgeRoutePolicyUpdate{EdgeGroupID: strings.TrimSpace(edgeGroupID), RoutePolicy: strings.TrimSpace(routePolicy)})
 }
 
 func (c *Client) PutEdgeRoutePolicyUpdate(hostname string, update edgeRoutePolicyUpdate) (model.EdgeRoutePolicy, error) {

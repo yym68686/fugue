@@ -2,11 +2,10 @@ package agentedge
 
 import (
 	"encoding/json"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
 )
 
 func authorityPolicyFixture(t *testing.T) AuthorityPolicy {

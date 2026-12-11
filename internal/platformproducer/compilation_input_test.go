@@ -1,11 +1,10 @@
 package platformproducer
 
 import (
-	"reflect"
-	"testing"
-
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
 )
 
 func TestCompilationFingerprintPreservesProducerEncoding(t *testing.T) {

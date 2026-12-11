@@ -2,12 +2,11 @@ package imagecache
 
 import (
 	"fmt"
+	"fugue/internal/imagecacheevidence"
+	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
-
-	"fugue/internal/imagecacheevidence"
-	"fugue/internal/model"
 )
 
 func TestImageCacheInventoryBatchPostgresPreservesSnapshotSemantics(t *testing.T) {

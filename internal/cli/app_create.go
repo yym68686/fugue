@@ -2,12 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
+	"github.com/spf13/cobra"
 	"os"
 	"strings"
-
-	"fugue/internal/model"
-
-	"github.com/spf13/cobra"
 )
 
 type appCreateOptions struct {
@@ -23,10 +21,7 @@ type appCreateOptions struct {
 
 func (c *CLI) newAppCreateCommand() *cobra.Command {
 	opts := appCreateOptions{
-		deployCommonOptions: deployCommonOptions{
-			BuildStrategy: model.AppBuildStrategyAuto,
-			Replicas:      1,
-		},
+		deployCommonOptions: deployCommonOptions{BuildStrategy: model.AppBuildStrategyAuto, Replicas: 1},
 	}
 	cmd := &cobra.Command{
 		Use:   "create <name>",
@@ -85,7 +80,6 @@ to prepare the first release artifact.
 			if strings.TrimSpace(opts.WorkloadClass) != "" && model.NormalizeWorkloadClass(opts.WorkloadClass) == "" {
 				return fmt.Errorf("--workload-class must be critical, service, demo, or batch")
 			}
-
 			spec := model.AppSpec{
 				Env:               envVars,
 				Args:              append([]string(nil), opts.Args...),
@@ -102,29 +96,17 @@ to prepare the first release artifact.
 			}
 			applyCLIStartupCommand(&spec, opts.StartupCommand)
 			model.ApplyAppSpecDefaults(&spec)
-
-			request := createAppRequest{
-				TenantID:    tenantID,
-				Name:        strings.TrimSpace(args[0]),
-				Description: strings.TrimSpace(opts.Description),
-				Spec:        spec,
-				Source:      source,
-			}
+			request := createAppRequest{TenantID: tenantID, Name: strings.TrimSpace(args[0]), Description: strings.TrimSpace(opts.Description), Spec: spec, Source: source}
 			if strings.TrimSpace(projectSel.ID) != "" {
 				request.ProjectID = projectSel.ID
 			} else if projectSel.Create != nil {
 				return fmt.Errorf("app create does not support creating a project implicitly; create the project first or pass an existing --project")
 			}
-
 			app, err := client.CreateApp(request)
 			if err != nil {
 				return err
 			}
-			return c.renderJSONOr(map[string]any{
-				"app":       app,
-				"next_step": fmt.Sprintf("fugue app build %s", app.Name),
-			}, func() error {
-
+			return c.renderJSONOr(map[string]any{"app": app, "next_step": fmt.Sprintf("fugue app build %s", app.Name)}, func() error {
 				return c.renderAppCreateResult(app)
 			})
 		},
@@ -185,10 +167,7 @@ func buildCreateAppSource(opts appCreateOptions) (*model.AppSource, error) {
 	case hasImage && hasGitHub:
 		return nil, fmt.Errorf("--image and --github cannot be used together")
 	case hasImage:
-		source := model.AppSource{
-			Type:     model.AppSourceTypeDockerImage,
-			ImageRef: strings.TrimSpace(opts.ImageRef),
-		}
+		source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: strings.TrimSpace(opts.ImageRef)}
 		return &source, nil
 	case hasGitHub:
 		sourceType := model.AppSourceTypeGitHubPublic

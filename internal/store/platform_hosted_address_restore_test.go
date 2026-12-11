@@ -2,13 +2,12 @@ package store
 
 import (
 	"errors"
-	"maps"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/testfixture/celldns"
+	"maps"
+	"testing"
+	"time"
 )
 
 func TestHostedDeclarationHistoryRequiresExactSignedVerifiedFull(t *testing.T) {

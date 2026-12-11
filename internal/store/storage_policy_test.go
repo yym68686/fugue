@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/store/internal/storagepolicy"
+	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/store/internal/storagepolicy"
-	"fugue/internal/testkit"
 )
 
 type storagePolicySnapshot = storagepolicy.Snapshot

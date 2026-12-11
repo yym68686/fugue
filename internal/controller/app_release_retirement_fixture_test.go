@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"errors"
-
 	"fugue/internal/model"
 	"fugue/internal/store"
 )

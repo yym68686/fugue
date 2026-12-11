@@ -3,17 +3,16 @@ package routeartifact
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testkit"
+	"maps"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundleauth.Keyring, time.Time) {

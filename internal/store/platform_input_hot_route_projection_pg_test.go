@@ -4,15 +4,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/inputarchive"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"math/big"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/inputarchive"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 const hotRouteTestTextSource = ` CROSS JOIN LATERAL (SELECT content_json::text AS compiler_input_source_text OFFSET 0) hot_source`

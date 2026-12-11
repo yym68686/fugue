@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/testkit"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -11,10 +14,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/testkit"
 )
 
 func TestRejectedRouteCandidatePreservesServingLKG(t *testing.T) {

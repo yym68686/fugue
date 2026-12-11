@@ -3,12 +3,11 @@ package hostedpaths
 import (
 	"encoding/json"
 	"errors"
-	"slices"
-	"testing"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"slices"
+	"testing"
 )
 
 func TestPendingPathsCachesOnlyVerifiedLineageAndReturnsIndependentSlices(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fugue/internal/model"
 	"io"
 	"log"
 	"net"
@@ -12,8 +13,6 @@ import (
 	"strconv"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func TestRunWaitsForEstablishedStreamsDuringShutdown(test *testing.T) {

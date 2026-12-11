@@ -1,9 +1,8 @@
 package cli
 
 import (
-	"strings"
-
 	"fugue/internal/model"
+	"strings"
 )
 
 // appObservedDisplayProjection is the CLI's one rendering adapter for the

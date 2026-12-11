@@ -3,11 +3,10 @@ package controller
 import (
 	"context"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 type retirementScanDrainFunc func(context.Context, model.App, model.AppRelease, time.Time) (safeRolloutDrainMetrics, error)

@@ -3,15 +3,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"fugue/internal/model"
+	"fugue/internal/releaseflow"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/model"
-	"fugue/internal/releaseflow"
-	"fugue/internal/testkit"
 )
 
 type matchedLatencyGateQuerier struct {

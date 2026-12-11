@@ -3,12 +3,11 @@ package schemamigrate
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/testkit"
+	"fugue/internal/testpostgres"
 	"net/url"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"fugue/internal/testpostgres"
 )
 
 func TestNodeWorkerPublicationWindowMigration(t *testing.T) {

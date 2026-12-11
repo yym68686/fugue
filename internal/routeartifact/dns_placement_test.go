@@ -2,13 +2,12 @@ package routeartifact
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"reflect"
+	"testing"
+	"time"
 )
 
 func dnsGroupCompileFixture(t *testing.T) platformconfig.CompileRequest {

@@ -1,13 +1,12 @@
 package platformconfig
 
 import (
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"maps"
 	"reflect"
 	"slices"
 	"testing"
-
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t *testing.T) {

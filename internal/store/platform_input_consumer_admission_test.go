@@ -4,13 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func consumerInputEnvelope(t *testing.T, s *Store, release model.PlatformArtifactRelease) (model.PlatformExpectedConsumerSet, platformcontrol.PlatformComponentIdentityClaims, platformcontrol.PlatformConsumerHeartbeatEnvelope) {

@@ -2,17 +2,16 @@ package store
 
 import (
 	"encoding/json"
-	"reflect"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
 func testShadowObservationIsolation(t *testing.T, s *Store, parent model.PlatformArtifact, release model.PlatformArtifactRelease) func() {

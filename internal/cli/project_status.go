@@ -2,11 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"fugue/internal/model"
 	"io"
 	"sort"
 	"strings"
-
-	"fugue/internal/model"
 )
 
 type projectServiceStatus struct {
@@ -65,7 +64,6 @@ func (c *CLI) buildProjectStatusFromAppsAndOperations(client *Client, apps []mod
 		}
 		return left < right
 	})
-
 	opsByApp := make(map[string][]model.Operation, len(operations))
 	for _, op := range operations {
 		appID := strings.TrimSpace(op.AppID)
@@ -74,7 +72,6 @@ func (c *CLI) buildProjectStatusFromAppsAndOperations(client *Client, apps []mod
 		}
 		opsByApp[appID] = append(opsByApp[appID], op)
 	}
-
 	status := &projectStatusResponse{}
 	currentApps := make(map[string]model.App, len(apps))
 	for _, app := range apps {
@@ -82,16 +79,13 @@ func (c *CLI) buildProjectStatusFromAppsAndOperations(client *Client, apps []mod
 		if !shouldIncludeProjectStatusApp(app, filters) {
 			continue
 		}
-
 		appOps := append([]model.Operation(nil), opsByApp[strings.TrimSpace(app.ID)]...)
 		sortOperationsNewestFirst(appOps)
-
 		var (
 			images       *appImageInventoryResponse
 			podInventory *model.AppRuntimePodInventory
 			appWarnings  []string
 		)
-
 		if projectStatusNeedsArtifactInventory(app, appOps) {
 			if inventory, err := client.GetAppImages(app.ID); err == nil {
 				images = &inventory
@@ -104,7 +98,6 @@ func (c *CLI) buildProjectStatusFromAppsAndOperations(client *Client, apps []mod
 				appWarnings = appendUniqueString(appWarnings, fmt.Sprintf("runtime pod inventory unavailable: %v", err))
 			}
 		}
-
 		report, latestImport, latestDeploy := summarizeAppBuildArtifact(app, appOps, images, podInventory)
 		if report != nil {
 			if projectStatusNeedsExtendedBuildEvidence(report) {
@@ -116,11 +109,9 @@ func (c *CLI) buildProjectStatusFromAppsAndOperations(client *Client, apps []mod
 		} else if len(appWarnings) > 0 {
 			report = &appBuildArtifactReport{Warnings: append([]string(nil), appWarnings...)}
 		}
-
 		diagnosis := summarizeAppOverviewDiagnosis(app, latestImport, latestDeploy, nil, report)
 		status.Services = append(status.Services, buildProjectServiceStatus(app, report, diagnosis))
 	}
-
 	deleteStatuses := make([]projectDeleteStatus, 0)
 	for _, op := range operations {
 		if !strings.EqualFold(strings.TrimSpace(op.Type), model.OperationTypeDelete) {
@@ -157,7 +148,6 @@ func buildProjectServiceStatus(app model.App, report *appBuildArtifactReport, di
 	if report != nil && strings.TrimSpace(report.Service) != "" {
 		service = firstNonEmptyTrimmed(strings.TrimSpace(report.Service), service)
 	}
-
 	phase, _, _, statusMessage := appObservedDisplayProjection(app)
 	summary := phase
 	if diagnosis != nil && strings.TrimSpace(diagnosis.Summary) != "" {
@@ -171,7 +161,6 @@ func buildProjectServiceStatus(app model.App, report *appBuildArtifactReport, di
 	if summary == "" {
 		summary = "no live service signal was observed"
 	}
-
 	status := projectServiceStatus{
 		Service:   service,
 		AppID:     strings.TrimSpace(app.ID),
@@ -244,7 +233,6 @@ func writeProjectServiceStatusTable(w io.Writer, services []projectServiceStatus
 	})
 	return writeTabTable(w,
 		"SERVICE\tAPP\tBUILD\tPUSH\tPUBLISH\tDEPLOY\tRUNTIME\tURL\tSUMMARY", func(tw *errWriter) {
-
 			for _, service := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					displayProjectStatusValue(service.Service),
@@ -256,10 +244,8 @@ func writeProjectServiceStatusTable(w io.Writer, services []projectServiceStatus
 					displayProjectStatusValue(service.Runtime),
 					displayProjectStatusValue(service.PublicURL),
 					displayProjectStatusValue(service.Summary))
-
 			}
 		})
-
 }
 
 func writeProjectDeleteStatusTable(w io.Writer, deletes []projectDeleteStatus) error {
@@ -272,17 +258,14 @@ func writeProjectDeleteStatusTable(w io.Writer, deletes []projectDeleteStatus) e
 	})
 	return writeTabTable(w,
 		"APP\tOPERATION\tSTATUS\tSUMMARY", func(tw *errWriter) {
-
 			for _, item := range sorted {
 				tw.Printf("%s\t%s\t%s\t%s\n",
 					displayProjectStatusValue(firstNonEmptyTrimmed(item.AppName, item.AppID)),
 					displayProjectStatusValue(item.OperationID),
 					displayProjectStatusValue(item.Status),
 					displayProjectStatusValue(item.Summary))
-
 			}
 		})
-
 }
 
 func shouldIncludeProjectStatusApp(app model.App, filters projectStatusFilters) bool {

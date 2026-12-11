@@ -3,6 +3,9 @@ package edgegroupfront
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/frontnetwork"
+	"fugue/internal/tcpdiag"
+	"fugue/internal/testkit"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,10 +14,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"fugue/internal/frontnetwork"
-	"fugue/internal/tcpdiag"
-	"fugue/internal/testkit"
 )
 
 type indexedObservationConn struct {

@@ -2,11 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"github.com/spf13/cobra"
 	"io"
 	"os"
 	"strings"
-
-	"github.com/spf13/cobra"
 )
 
 type inspectTemplateOptions struct {
@@ -34,11 +33,7 @@ func (c *CLI) runInspectGitHubTemplate(repoURL string, opts inspectTemplateOptio
 	if err != nil {
 		return err
 	}
-	request := inspectGitHubTemplateRequest{
-		RepoURL:       repoURL,
-		Branch:        strings.TrimSpace(opts.Branch),
-		RepoAuthToken: strings.TrimSpace(opts.RepoToken),
-	}
+	request := inspectGitHubTemplateRequest{RepoURL: repoURL, Branch: strings.TrimSpace(opts.Branch), RepoAuthToken: strings.TrimSpace(opts.RepoToken)}
 	if opts.Private {
 		request.RepoVisibility = "private"
 	}
@@ -46,10 +41,7 @@ func (c *CLI) runInspectGitHubTemplate(repoURL string, opts inspectTemplateOptio
 	if err != nil {
 		return err
 	}
-	return c.renderJSONOr(response, func() error {
-
-		return renderTemplateView(c.stdout, inspectViewFromGitHub(response), mode)
-	})
+	return c.renderJSONOr(response, func() error { return renderTemplateView(c.stdout, inspectViewFromGitHub(response), mode) })
 }
 
 func (c *CLI) runInspectTemplateTarget(target string, opts inspectTemplateOptions, mode string) error {
@@ -77,7 +69,6 @@ func (c *CLI) runInspectUploadTemplate(pathArg, mode string) error {
 	if err != nil {
 		return err
 	}
-
 	name := defaultDeployAppName(workingDir, "")
 	if name == "" {
 		name = "app"
@@ -90,29 +81,17 @@ func (c *CLI) runInspectUploadTemplate(pathArg, mode string) error {
 	if err != nil {
 		return err
 	}
-	return c.renderJSONOr(response, func() error {
-
-		return renderTemplateView(c.stdout, inspectViewFromUpload(response), mode)
-	})
+	return c.renderJSONOr(response, func() error { return renderTemplateView(c.stdout, inspectViewFromUpload(response), mode) })
 }
 
 func inspectViewFromGitHub(response inspectGitHubTemplateResponse) templateInspectionView {
 	repository := response.Repository
-	return templateInspectionView{
-		Repository:    &repository,
-		FugueManifest: response.FugueManifest,
-		ComposeStack:  response.ComposeStack,
-		Template:      response.Template,
-	}
+	return templateInspectionView{Repository: &repository, FugueManifest: response.FugueManifest, ComposeStack: response.ComposeStack, Template: response.Template}
 }
 
 func inspectViewFromUpload(response inspectUploadTemplateResponse) templateInspectionView {
 	upload := response.Upload
-	return templateInspectionView{
-		Upload:        &upload,
-		FugueManifest: response.FugueManifest,
-		ComposeStack:  response.ComposeStack,
-	}
+	return templateInspectionView{Upload: &upload, FugueManifest: response.FugueManifest, ComposeStack: response.ComposeStack}
 }
 
 func resolveTemplateInspectTarget(target string) (string, string, error) {
@@ -152,7 +131,6 @@ func looksLikeGitHubInspectTarget(target string) bool {
 	case strings.HasPrefix(target, "."), strings.HasPrefix(target, "/"), strings.HasPrefix(target, "~"):
 		return false
 	}
-
 	parts := strings.Split(strings.Trim(target, "/"), "/")
 	if len(parts) != 2 {
 		return false
@@ -218,7 +196,6 @@ func renderTemplateView(w io.Writer, view templateInspectionView, mode string) e
 	if err := writeKeyValues(w, pairs...); err != nil {
 		return err
 	}
-
 	if domains := view.domains(); len(domains) > 0 {
 		if _, err := fmt.Fprintln(w); err != nil {
 			return err

@@ -3,15 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
+	"time"
 )
 
 func retainedTrafficAPIFixture(t *testing.T, configure ...func(*platformconfig.CompileRequest)) (*Server, platformconfig.CompileRequest, model.PlatformArtifact, string) {

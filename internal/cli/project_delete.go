@@ -4,10 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/model"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func (c *CLI) renderProjectDeleteResult(response projectDeleteResponse, waited bool) error {
@@ -49,14 +48,12 @@ func (c *CLI) waitForProjectDelete(client *Client, project model.Project, interv
 	if interval <= 0 {
 		interval = 3 * time.Second
 	}
-
 	var (
 		lastDetail       *consoleProjectDetailResponse
 		lastStatus       *projectStatusResponse
 		lastSnapshotHash [32]byte
 		haveSnapshot     bool
 	)
-
 	for {
 		detail, err := client.TryGetConsoleProjectWithLiveStatus(project.ID, true)
 		if err != nil {
@@ -65,26 +62,19 @@ func (c *CLI) waitForProjectDelete(client *Client, project model.Project, interv
 		if detail == nil {
 			return lastDetail, lastStatus, nil
 		}
-
 		status, err := c.loadProjectStatus(client, *detail)
 		if err != nil {
 			return lastDetail, lastStatus, err
 		}
 		lastDetail = detail
 		lastStatus = status
-
 		if !c.wantsJSON() {
 			snapshotBytes, err := json.Marshal(struct {
 				ProjectID   string                 `json:"project_id"`
 				Apps        []model.App            `json:"apps"`
 				Operations  []model.Operation      `json:"operations"`
 				ServiceView *projectStatusResponse `json:"status,omitempty"`
-			}{
-				ProjectID:   detail.ProjectID,
-				Apps:        detail.Apps,
-				Operations:  detail.Operations,
-				ServiceView: status,
-			})
+			}{ProjectID: detail.ProjectID, Apps: detail.Apps, Operations: detail.Operations, ServiceView: status})
 			if err != nil {
 				return lastDetail, lastStatus, err
 			}
@@ -102,7 +92,6 @@ func (c *CLI) waitForProjectDelete(client *Client, project model.Project, interv
 				haveSnapshot = true
 			}
 		}
-
 		time.Sleep(interval)
 	}
 }

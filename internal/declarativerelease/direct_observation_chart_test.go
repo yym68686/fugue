@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
+	"gopkg.in/yaml.v3"
 	"io"
 	"os"
 	"os/exec"
@@ -11,9 +13,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"fugue/internal/testkit"
-	"gopkg.in/yaml.v3"
 )
 
 func TestDirectObservationChart(t *testing.T) {

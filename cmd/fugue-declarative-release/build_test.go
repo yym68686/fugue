@@ -1,11 +1,10 @@
 package main
 
 import (
-	"strings"
-	"testing"
-
 	"fugue/internal/declarativerelease"
 	"fugue/internal/testkit"
+	"strings"
+	"testing"
 )
 
 func TestBuildArgumentsAreSingleComponentImmutablePush(t *testing.T) {

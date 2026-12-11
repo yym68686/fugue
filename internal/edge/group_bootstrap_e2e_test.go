@@ -7,6 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/edgecontrol"
+	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"net"
@@ -17,12 +22,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/edgecontrol"
-	"fugue/internal/model"
-	"fugue/internal/testkit"
 )
 
 func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {

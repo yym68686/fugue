@@ -1,11 +1,10 @@
 package declarativerelease
 
 import (
-	"os"
-	"testing"
-
 	"fugue/internal/testkit"
 	"gopkg.in/yaml.v3"
+	"os"
+	"testing"
 )
 
 func TestAPIAndDNSReleaseQueuesRetainPendingPredecessors(t *testing.T) {

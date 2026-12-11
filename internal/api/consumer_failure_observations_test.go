@@ -4,14 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"reflect"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconsumer"
@@ -20,6 +12,13 @@ import (
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5/pgconn"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
 func TestConsumerUnavailableCorrelatesOnlyFinalAuthenticatedDNSFailure(t *testing.T) {

@@ -3,12 +3,11 @@ package dynamicquality
 import (
 	"context"
 	"encoding/json"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
+	"testing"
+	"time"
 )
 
 func TestEvidenceInputsAndPublicationSnapshotsCannotChangeStoredState(t *testing.T) {

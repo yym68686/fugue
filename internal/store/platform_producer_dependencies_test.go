@@ -3,19 +3,18 @@ package store
 import (
 	"context"
 	"errors"
-	"net/url"
-	"os"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testfixture/celldns"
 	"fugue/internal/testkit"
+	"net/url"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 )
 
 func dependencyFixture(t *testing.T, address string) reconfigurationFixture {
