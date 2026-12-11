@@ -647,6 +647,9 @@ func (s *Service) waitSafeRolloutCanaryEdgeRouteBundleApplied(ctx context.Contex
 	if !observation.Ready {
 		status = model.ReleaseStepStatusRunning
 		summary = fmt.Sprintf("traffic publication pending: canary edge route bundle not applied at %d%%", weight)
+		if observation.HasCapabilityMismatch() {
+			summary = fmt.Sprintf("traffic publication blocked: origin VIP worker capability mismatch (%s)", strings.Join(observation.WaitingNodes, ", "))
+		}
 	}
 	s.recordSafeRolloutReleaseStep(op, state.CandidateApp, "canary_edge_bundle_wait", status, summary, state.Candidate.ID, payload)
 	if !observation.Ready {
@@ -656,6 +659,7 @@ func (s *Service) waitSafeRolloutCanaryEdgeRouteBundleApplied(ctx context.Contex
 			"candidate_weight": fmt.Sprintf("%d", weight),
 			"required_nodes":   fmt.Sprintf("%d", observation.RequiredNodes),
 			"ready_nodes":      fmt.Sprintf("%d", observation.ReadyNodes),
+			"waiting_nodes":    strings.Join(observation.WaitingNodes, ","),
 		})
 	}
 	return observation.Ready
@@ -690,6 +694,9 @@ func (s *Service) waitSafeRolloutEdgeRouteBundleApplied(ctx context.Context, op 
 	if !observation.Ready {
 		status = model.ReleaseStepStatusRunning
 		summary = "traffic publication pending: waiting for edge route bundle application"
+		if observation.HasCapabilityMismatch() {
+			summary = fmt.Sprintf("traffic publication blocked: origin VIP worker capability mismatch (%s)", strings.Join(observation.WaitingNodes, ", "))
+		}
 	}
 	s.recordSafeRolloutReleaseStep(op, state.CandidateApp, "edge_bundle_wait", status, summary, state.Candidate.ID, payload)
 	if !observation.Ready {
@@ -698,6 +705,7 @@ func (s *Service) waitSafeRolloutEdgeRouteBundleApplied(ctx context.Context, op 
 			"phase":          "edge_bundle_wait",
 			"required_nodes": fmt.Sprintf("%d", observation.RequiredNodes),
 			"ready_nodes":    fmt.Sprintf("%d", observation.ReadyNodes),
+			"waiting_nodes":  strings.Join(observation.WaitingNodes, ","),
 		})
 	}
 	return observation.Ready
@@ -752,6 +760,9 @@ func (s *Service) waitSafeRolloutStableReleaseEdgeRouteBundleApplied(ctx context
 	if !observation.Ready {
 		status = model.ReleaseStepStatusRunning
 		summary = "traffic publication pending: waiting for canonical edge route bundle application"
+		if observation.HasCapabilityMismatch() {
+			summary = fmt.Sprintf("traffic publication blocked: origin VIP worker capability mismatch (%s)", strings.Join(observation.WaitingNodes, ", "))
+		}
 	}
 	s.recordSafeRolloutReleaseStep(op, state.CandidateApp, "stable_release_edge_bundle_wait", status, summary, state.Candidate.ID, payload)
 	if !observation.Ready {
@@ -760,6 +771,7 @@ func (s *Service) waitSafeRolloutStableReleaseEdgeRouteBundleApplied(ctx context
 			"phase":          "stable_release_edge_bundle_wait",
 			"required_nodes": fmt.Sprintf("%d", observation.RequiredNodes),
 			"ready_nodes":    fmt.Sprintf("%d", observation.ReadyNodes),
+			"waiting_nodes":  strings.Join(observation.WaitingNodes, ","),
 		})
 	}
 	return observation.Ready

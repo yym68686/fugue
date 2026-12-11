@@ -28,17 +28,18 @@ type Proof struct {
 	Kind string `json:"kind,omitempty"`
 	// Nonzero only for an explicitly requested retained-LKG observation.
 	// ValidUntil then bounds offline observation, not a renewed bundle lease.
-	BundleValidUntil time.Time                    `json:"bundle_valid_until,omitzero"`
-	AppTrafficDigest string                       `json:"app_traffic_digest,omitempty"`
-	OriginDispatch   *routeproof.OriginDispatch   `json:"origin_dispatch,omitempty"`
-	TrafficRelease   *model.TrafficReleaseBinding `json:"traffic_release,omitempty"`
-	Digest           string                       `json:"digest"`
-	Version          string                       `json:"version"`
-	EdgeID           string                       `json:"edge_id"`
-	GroupID          string                       `json:"group_id"`
-	State            string                       `json:"state,omitempty"`
-	ValidUntil       time.Time                    `json:"valid_until"`
-	CheckedAt        time.Time                    `json:"checked_at"`
+	BundleValidUntil         time.Time                    `json:"bundle_valid_until,omitzero"`
+	AppTrafficDigest         string                       `json:"app_traffic_digest,omitempty"`
+	OriginDispatch           *routeproof.OriginDispatch   `json:"origin_dispatch,omitempty"`
+	OriginDispatchCapability string                       `json:"origin_dispatch_capability,omitempty"`
+	TrafficRelease           *model.TrafficReleaseBinding `json:"traffic_release,omitempty"`
+	Digest                   string                       `json:"digest"`
+	Version                  string                       `json:"version"`
+	EdgeID                   string                       `json:"edge_id"`
+	GroupID                  string                       `json:"group_id"`
+	State                    string                       `json:"state,omitempty"`
+	ValidUntil               time.Time                    `json:"valid_until"`
+	CheckedAt                time.Time                    `json:"checked_at"`
 }
 
 // ErrUnavailable means no authenticated response was obtained before the
@@ -187,7 +188,7 @@ func probeDecisionWithPool(ctx context.Context, host, path, address, expectedSta
 	if proof.State != expectedState {
 		return Proof{}, errors.New("placement route state proof mismatch")
 	}
-	if proof.OriginDispatch != nil && originAuthorization == "" {
+	if (proof.OriginDispatch != nil || proof.OriginDispatchCapability != "") && originAuthorization == "" {
 		return Proof{}, errors.New("unexpected origin dispatch proof")
 	}
 	// A route lease cannot outlive the certificate chain that authenticated it.
@@ -261,6 +262,13 @@ func parseResponse(response *http.Response, nonce string, now time.Time, allowRe
 			return Proof{}, fail
 		}
 	}
+	originDispatchCapability := ""
+	if values := response.Header.Values(routeproof.OriginDispatchCapabilityHeader); len(values) != 0 {
+		if len(values) != 1 || appTraffic == "" || state != "" || hasMode || !routeproof.ValidOriginDispatchCapability(values[0]) {
+			return Proof{}, fail
+		}
+		originDispatchCapability = values[0]
+	}
 	var originDispatch *routeproof.OriginDispatch
 	if values := response.Header.Values(routeproof.OriginDispatchHeader); len(values) != 0 {
 		if len(values) != 1 || len(values[0]) > 128 || appTraffic == "" || state != "" || hasMode {
@@ -288,7 +296,7 @@ func parseResponse(response *http.Response, nonce string, now time.Time, allowRe
 			return Proof{}, fail
 		}
 	}
-	return Proof{BundleValidUntil: bundleExpiry, AppTrafficDigest: appTraffic, OriginDispatch: originDispatch, TrafficRelease: binding, Digest: digest, Version: response.Header.Get(routeproof.VersionHeader), EdgeID: response.Header.Get(routeproof.EdgeHeader), GroupID: response.Header.Get(routeproof.GroupHeader), ValidUntil: expires, State: state}, nil
+	return Proof{BundleValidUntil: bundleExpiry, AppTrafficDigest: appTraffic, OriginDispatch: originDispatch, OriginDispatchCapability: originDispatchCapability, TrafficRelease: binding, Digest: digest, Version: response.Header.Get(routeproof.VersionHeader), EdgeID: response.Header.Get(routeproof.EdgeHeader), GroupID: response.Header.Get(routeproof.GroupHeader), ValidUntil: expires, State: state}, nil
 }
 
 // A host result has no global release attribution. Do not expose it to
@@ -302,7 +310,7 @@ func ParseHostedResponse(resp *http.Response, nonce, decision string, now time.T
 	if resp == nil || !validHostedDecision(decision) || len(resp.Header.Values(routeproof.HostedDecisionHeader)) != 1 || resp.Header.Get(routeproof.HostedDecisionHeader) != decision || resp.Header.Get(routeproof.VersionHeader) != decision {
 		return Proof{}, errors.New("invalid scoped decision")
 	}
-	for _, h := range []string{routeproof.TrafficHeader, routeproof.ModeHeader, routeproof.AppTrafficHeader, routeproof.BundleExpiryHeader, routeproof.OriginDispatchHeader} {
+	for _, h := range []string{routeproof.TrafficHeader, routeproof.ModeHeader, routeproof.AppTrafficHeader, routeproof.BundleExpiryHeader, routeproof.OriginDispatchHeader, routeproof.OriginDispatchCapabilityHeader} {
 		if len(resp.Header.Values(h)) != 0 {
 			return Proof{}, errors.New("mixed scoped and global proof")
 		}

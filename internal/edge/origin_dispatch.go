@@ -59,7 +59,7 @@ func (s *Service) recordOriginDispatch(obs edgeProxyObservation) {
 	}
 }
 
-func (s *Service) originDispatchCapability(r *http.Request, route model.EdgeRouteBinding) string {
+func (s *Service) originDispatchCapability(r *http.Request, route model.EdgeRouteBinding, now time.Time) string {
 	values := r.Header.Values(routeproof.OriginDispatchAuthorizationHeader)
 	if len(values) == 0 {
 		return ""
@@ -75,14 +75,22 @@ func (s *Service) originDispatchCapability(r *http.Request, route model.EdgeRout
 	if len(key) < 32 {
 		return routeproof.OriginDispatchCapabilityMissingProofKey
 	}
-	if len(values) != 1 || !routeproof.ValidOriginDispatchAuthorization(key, r.Header.Get(routeproof.NonceHeader), r.Host, r.URL.Path, values[0]) {
+	if len(values) != 1 || !routeproof.ValidOriginDispatchAuthorization(key, r.Header.Get(routeproof.NonceHeader),
+		normalizeRouteHost(r.Host), r.URL.Path, values[0]) {
 		return routeproof.OriginDispatchCapabilityAuthMismatch
 	}
-	selected, err := originbinding.SelectApplication(s.RouteBundleSource.OriginDirectTargets, route.TenantID, route.AppID)
-	if err != nil || !selected {
+	if !s.originDirectApplication(route) {
 		return routeproof.OriginDispatchCapabilityTargetNotEnrolled
 	}
-	if _, ok := originbinding.SelectRouteUpstream(route, s.RouteBundleSource.OriginClusterID); !ok {
+	if len(route.Upstreams) != 1 {
+		return routeproof.OriginDispatchCapabilityUpstreamNotDirect
+	}
+	upstream := route.Upstreams[0]
+	if upstream.Role != model.AppReleaseRoleStable || upstream.Weight != 100 {
+		return routeproof.OriginDispatchCapabilityUpstreamNotDirect
+	}
+	selected := edgeRouteWithUpstream(route, upstream)
+	if _, direct, err := s.originServiceDial(selected, upstream.ReleaseID, now); !direct || err != nil {
 		return routeproof.OriginDispatchCapabilityUpstreamNotDirect
 	}
 	return routeproof.OriginDispatchCapabilityReady

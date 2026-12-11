@@ -1218,12 +1218,25 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 				}
 				timer.Mark("postgres_storage_convergence")
 			}
+			if safeRollout != nil && safeRollout.Candidate.RevisionWorkload != nil && releaseCapacity != nil {
+				releaseCapacity("traffic_publication_wait")
+			}
 			rolloutErr := s.completeSafeZeroDowntimeRollout(ctx, op, safeRollout)
 			timer.Mark("traffic_publication_wait")
 			if rolloutErr != nil {
 				return rolloutErr
 			}
 			if safeRollout != nil && safeRollout.StableAlignmentAllowed {
+				if releaseCapacity != nil && unlockCapacityDomain == nil {
+					releaseAlign, lockErr := s.lockManagedRolloutCapacityDomainContext(ctx, scheduling, op.ID)
+					if lockErr != nil {
+						return fmt.Errorf("wait for alignment admission after safe rollout %s: %w", app.ID, lockErr)
+					}
+					defer releaseAlign()
+					if err := s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
+						return err
+					}
+				}
 				s.retireHistoricalRevisionsDuringHandoff(ctx, op, safeRollout)
 				alignedApp, err := s.applyManagedAppDesiredStateResult(applyCtx, app, scheduling)
 				if errors.Is(err, errSafeCanonicalHandoffPending) {

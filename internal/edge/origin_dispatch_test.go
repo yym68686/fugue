@@ -146,60 +146,59 @@ func TestOriginDispatchDoesNotReinstateAnOlderSuccess(t *testing.T) {
 }
 
 func TestOriginDispatchCapabilityHeader(t *testing.T) {
-	baseService := func(mode edgeOriginBindingMode, key, targets string) *Service {
-		s := &Service{
-			cfg: &Config{EdgeID: "edge-test-1", EdgeGroupID: "group-test"},
-			RouteBundleSource: RouteBundleSourceConfig{
-				OriginBindingMode:      mode,
-				OriginClusterID:        "cluster-a",
-				OriginDirectTargets:    targets,
-				OriginDispatchProofKey: key,
-			},
-		}
-		idx := &edgeRouteIndex{
-			hostMap: map[string][]edgeRouteEntry{{
-				"api.example.test": {{
-					binding: model.EdgeRouteBinding{
-						TenantID: "tenant-a", AppID: "app-a", Host: "api.example.test",
-						Upstreams: []model.EdgeRouteUpstream{{OriginClusterID: "cluster-a", Address: "10.0.0.10:8080", Service: "svc-a", ReleaseID: "rel-1"}},
-					},
-				}},
-			}},
-		}
-		idx.hostMap["api.example.test"][0].binding.Version = "v1"
-		s.routeIndex.Store(idx)
-		s.appliedRouteVersion.Store("v1")
+	const nonce = "0123456789abcdef0123456789abcdef"
+	now := time.Now().UTC()
+	route := vipTestRoute("198.51.100.10", 8080, now)
+	route.EdgeGroupID, route.RoutePolicy = "group-a", model.EdgeRoutePolicyEnabled
+	route.PathPrefix = "/"
+	makeService := func(cfg RouteBundleSourceConfig) *Service {
+		s := originProbeService(t)
+		s.RouteBundleSource = cfg
+		bundle := model.EdgeRouteBundle{Version: "v1", ValidUntil: now.Add(time.Hour), Routes: []model.EdgeRouteBinding{route}}
+		s.recordSyncSuccess(bundle, "", now, false)
+		s.mu.Lock()
+		s.snapshot.Healthy, s.snapshot.CaddyAppliedVersion = true, bundle.Version
+		s.mu.Unlock()
 		return s
 	}
 	probe := func(s *Service, auth string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, "[https://api.example.test](https://api.example.test)"+routeproof.ProofPath, nil)
-		req.Host = "api.example.test"
-		req.Header.Set(routeproof.NonceHeader, "0123456789abcdef0123")
+		req := httptest.NewRequest(http.MethodHead, "https://app.example.test/", nil)
+		req.Header.Set(routeproof.RequestHeader, "1")
+		req.Header.Set(routeproof.NonceHeader, nonce)
 		if auth != "" {
 			req.Header.Set(routeproof.OriginDispatchAuthorizationHeader, auth)
 		}
-		rec := httptest.NewRecorder()
-		s.routeProofHandler(http.NotFoundHandler()).ServeHTTP(rec, req)
-		return rec
+		w := httptest.NewRecorder()
+		s.ProxyHandler().ServeHTTP(w, req)
+		return w
 	}
-	key := "0123456789abcdef0123456789abcdef"
-	validAuth := routeproof.OriginDispatchAuthorization(key, "0123456789abcdef0123", "api.example.test", routeproof.ProofPath)
-	if rec := probe(baseService(edgeOriginBindingShadow, "", ""), ""); rec.Header().Get(routeproof.OriginDispatchCapabilityHeader) != "" {
-		t.Fatalf("unauthenticated probe exposed capability header: %q", rec.Header().Get(routeproof.OriginDispatchCapabilityHeader))
+	base := vipTestConfig()
+	validAuth := routeproof.OriginDispatchAuthorization(base.OriginDispatchProofKey, nonce, "app.example.test", "/")
+
+	shadowCfg := base
+	shadowCfg.OriginBindingMode, shadowCfg.OriginDirectTargets, shadowCfg.OriginDispatchProofKey = edgeOriginBindingShadow, "", ""
+	if w := probe(makeService(shadowCfg), ""); w.Code != http.StatusNoContent || w.Header().Get(routeproof.OriginDispatchCapabilityHeader) != "" {
+		t.Fatalf("unauthenticated probe exposed capability header: status=%d cap=%q", w.Code, w.Header().Get(routeproof.OriginDispatchCapabilityHeader))
 	}
-	if got := probe(baseService(edgeOriginBindingShadow, "", ""), validAuth).Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityModeShadow {
+	if got := probe(makeService(shadowCfg), validAuth).Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityModeShadow {
 		t.Fatalf("shadow worker capability = %q, want %q", got, routeproof.OriginDispatchCapabilityModeShadow)
 	}
-	if got := probe(baseService(edgeOriginBindingDirect, "short", "tenant-a/app-a"), validAuth).Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityMissingProofKey {
+
+	noKeyCfg := base
+	noKeyCfg.OriginDispatchProofKey = "short"
+	if got := probe(makeService(noKeyCfg), validAuth).Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityMissingProofKey {
 		t.Fatalf("missing key capability = %q, want %q", got, routeproof.OriginDispatchCapabilityMissingProofKey)
 	}
-	if got := probe(baseService(edgeOriginBindingDirect, key, "tenant-a/app-a"), "bad-auth").Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityAuthMismatch {
+	if got := probe(makeService(base), "bad-auth").Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityAuthMismatch {
 		t.Fatalf("bad auth capability = %q, want %q", got, routeproof.OriginDispatchCapabilityAuthMismatch)
 	}
-	if got := probe(baseService(edgeOriginBindingDirect, key, "tenant-a/other"), validAuth).Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityTargetNotEnrolled {
+
+	otherTargetCfg := base
+	otherTargetCfg.OriginDirectTargets = "tenant/other"
+	if got := probe(makeService(otherTargetCfg), validAuth).Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityTargetNotEnrolled {
 		t.Fatalf("unenrolled capability = %q, want %q", got, routeproof.OriginDispatchCapabilityTargetNotEnrolled)
 	}
-	if got := probe(baseService(edgeOriginBindingDirect, key, "tenant-a/app-a"), validAuth).Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityReady {
+	if got := probe(makeService(base), validAuth).Header().Get(routeproof.OriginDispatchCapabilityHeader); got != routeproof.OriginDispatchCapabilityReady {
 		t.Fatalf("ready capability = %q, want %q", got, routeproof.OriginDispatchCapabilityReady)
 	}
 }

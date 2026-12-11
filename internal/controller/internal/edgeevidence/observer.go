@@ -33,6 +33,15 @@ type Observation struct {
 	Summary         map[string]any
 }
 
+func (o Observation) HasCapabilityMismatch() bool {
+	for _, node := range o.WaitingNodes {
+		if strings.Contains(node, ":origin_vip_worker_capability_mismatch:") {
+			return true
+		}
+	}
+	return false
+}
+
 type trafficReader interface {
 	GetAppTrafficPolicy(tenantID string, platformAdmin bool, appID string) (model.AppTrafficPolicy, error)
 	ListAppReleaseMetadata(filter model.AppReleaseFilter) ([]model.AppRelease, error)
@@ -151,7 +160,7 @@ func (o Observer) WaitForSafeRolloutEdgeRouteBundle(ctx context.Context, app mod
 			observation.Summary["wait_reason_counts"] = reasons
 		}
 		last = observation
-		if observation.Ready || !o.now().Before(deadline) {
+		if observation.Ready || observation.HasCapabilityMismatch() || !o.now().Before(deadline) {
 			return observation, nil
 		}
 		if err := o.sleep(ctx, interval); err != nil {
@@ -326,6 +335,8 @@ func (o Observer) observeWait(ctx context.Context, app model.App, release model.
 				reason = "app_traffic_bundle_mismatch"
 			case (proof.State != "" && !excluded) || proof.CheckedAt.Before(started) || proof.CheckedAt.After(o.now()) || !proof.ValidUntil.After(o.now()):
 				reason = "app_traffic_proof_stale"
+			case requireDispatch && !excluded && proof.OriginDispatchCapability != "" && proof.OriginDispatchCapability != routeproof.OriginDispatchCapabilityReady:
+				reason = "origin_vip_worker_capability_mismatch:" + proof.OriginDispatchCapability
 			case requireDispatch && !excluded && (proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(o.now(), dispatchSince)):
 				reason = "origin_vip_dispatch_unconfirmed"
 			case requireDispatch && !excluded && dispatchIdentities[group] == "":
