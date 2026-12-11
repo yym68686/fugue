@@ -188,7 +188,10 @@ func autoRightSizingDownscaleTarget(current, recommended model.ResourceSpec, dow
 // Do not silently drop simultaneous memory or limit recommendations. Those
 // continue through the existing deployment path with their complete target.
 func CPURequestOnlyChange(current, target *model.ResourceSpec) bool {
-	if current == nil || target == nil || current.CPUMilliCores == target.CPUMilliCores {
+	if current == nil || target == nil || current.CPUMilliCores <= 0 || target.CPUMilliCores <= 0 || current.CPUMilliCores == target.CPUMilliCores {
+		return false
+	}
+	if current.CPULimitMilliCores > 0 && target.CPUMilliCores > current.CPULimitMilliCores {
 		return false
 	}
 	other := *target
@@ -197,16 +200,25 @@ func CPURequestOnlyChange(current, target *model.ResourceSpec) bool {
 }
 
 func AutomaticCPURequestChange(current, target *model.ResourceSpec) Decision {
-	if current == nil || target == nil {
+	if current == nil || target == nil || current.CPUMilliCores <= 0 || target.CPUMilliCores <= 0 {
 		return AutomaticChange(current, current)
 	}
 	cpuOnly := model.CloneResourceSpec(current)
 	cpuOnly.CPUMilliCores = target.CPUMilliCores
-	return AutomaticChange(current, cpuOnly)
+	decision := AutomaticChange(current, cpuOnly)
+	if decision.Resources != nil {
+		if current.CPULimitMilliCores > 0 && decision.Resources.CPUMilliCores > current.CPULimitMilliCores {
+			decision.Allowed = false
+		}
+	}
+	return decision
 }
 
 func MemoryRequestOnlyChange(current, target *model.ResourceSpec) bool {
-	if current == nil || target == nil || current.MemoryMebibytes == target.MemoryMebibytes {
+	if current == nil || target == nil || current.MemoryMebibytes <= 0 || target.MemoryMebibytes <= 0 || current.MemoryMebibytes == target.MemoryMebibytes {
+		return false
+	}
+	if current.MemoryLimitMebibytes > 0 && target.MemoryMebibytes > current.MemoryLimitMebibytes {
 		return false
 	}
 	other := *target
@@ -215,7 +227,7 @@ func MemoryRequestOnlyChange(current, target *model.ResourceSpec) bool {
 }
 
 func AutomaticMemoryRequestChange(current, target *model.ResourceSpec) Decision {
-	if current == nil || target == nil {
+	if current == nil || target == nil || current.MemoryMebibytes <= 0 || target.MemoryMebibytes <= 0 {
 		return AutomaticChange(current, current)
 	}
 	memoryOnly := model.CloneResourceSpec(current)

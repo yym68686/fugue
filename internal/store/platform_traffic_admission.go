@@ -82,7 +82,7 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 				return fail("hosted address source differs between release and DNS")
 			}
 		}
-		if err := validateRetainedTrafficExpiry(member, now); err != nil {
+		if err := validateRetainedTrafficMetadata(member, now, !verifiedRecovery); err != nil {
 			return err
 		}
 		leased = leased || platformconfig.DNSArtifactRequiresTrafficRelease(member)

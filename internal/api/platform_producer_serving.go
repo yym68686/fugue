@@ -74,10 +74,11 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 				state.full.RollbackTargetGeneration == state.lkg.Generation &&
 				state.full.PinnedRollbackGeneration == state.lkg.Generation &&
 				state.fullArtifact.Metadata[platformproducer.PolicyReleaseMetadata] != "" &&
-				(state.fullArtifact.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID ||
-					legacyProducedCompiler(state.fullArtifact) ||
-					time.Since(state.full.ReleasedAt) >= time.Duration(policy.Serving.RolloutTimeoutSeconds)*time.Second) &&
-				!s.validateReleaseSetConvergence(ctx, state.fullArtifact).Pass {
+				(s.releaseSetHasExpiredRetainedTraffic(state.fullArtifact, time.Now().UTC()) ||
+					((state.fullArtifact.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID ||
+						legacyProducedCompiler(state.fullArtifact) ||
+						time.Since(state.full.ReleasedAt) >= time.Duration(policy.Serving.RolloutTimeoutSeconds)*time.Second) &&
+						!s.validateReleaseSetConvergence(ctx, state.fullArtifact).Pass)) {
 				return false, nil
 			}
 			if _, err := s.preparePlatformReleaseSetConsumers(ctx, principal, state.fullArtifact, state.full); err != nil {
@@ -307,4 +308,31 @@ func (s *Server) stageProducedTraffic(ctx context.Context, policy platformproduc
 	}
 	s.appendAudit(platformProducerPrincipal(), "platform_config.gray_produced", "platform_release_set", parent.ID, "", map[string]string{"policy_release_id": authority.ID, "release_id": release.ID})
 	return nil
+}
+
+func (s *Server) releaseSetHasExpiredRetainedTraffic(parent model.PlatformArtifact, now time.Time) bool {
+	if s == nil || s.store == nil || parent.ArtifactKind != model.PlatformArtifactKindReleaseSet {
+		return false
+	}
+	ids, _ := parent.Content["artifact_ids"].([]any)
+	for _, raw := range ids {
+		id, ok := raw.(string)
+		if !ok || id == "" {
+			continue
+		}
+		member, err := s.store.GetPlatformArtifactReadOnly(id)
+		if err != nil {
+			continue
+		}
+		parts, err := platformconfig.RetainedTrafficPartitionsFromArtifact(member)
+		if err != nil {
+			continue
+		}
+		for _, part := range parts {
+			if !part.ExpiresAt.After(now) {
+				return true
+			}
+		}
+	}
+	return false
 }

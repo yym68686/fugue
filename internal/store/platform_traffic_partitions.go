@@ -128,12 +128,21 @@ func retainedTrafficSourceRouteIDs(child model.PlatformArtifact) ([]string, erro
 	return ids, nil
 }
 
-// Apply expiration to every serving admission, including manual release and
-// rollback paths, not only the automatic producer's phase guard.
+// Apply expiration to every ordinary serving admission, including manual
+// release and manual rollback paths, not only the automatic producer's phase
+// guard. Exact verified LKG recovery still validates metadata structure while
+// allowing timeout/policy recovery to clear a failed candidate.
 func validateRetainedTrafficExpiry(child model.PlatformArtifact, now time.Time) error {
+	return validateRetainedTrafficMetadata(child, now, true)
+}
+
+func validateRetainedTrafficMetadata(child model.PlatformArtifact, now time.Time, enforceExpiry bool) error {
 	parts, err := platformconfig.RetainedTrafficPartitionsFromArtifact(child)
 	if err != nil {
 		return fmt.Errorf("%w: retained traffic partition evidence invalid", ErrConflict)
+	}
+	if !enforceExpiry {
+		return nil
 	}
 	for _, part := range parts {
 		if !part.ExpiresAt.After(now) {

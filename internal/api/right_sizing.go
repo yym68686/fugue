@@ -108,7 +108,7 @@ func (s *Server) applyAppRightSizingRecommendation(
 	if err != nil {
 		return recommendation, nil, false, err
 	}
-	if recommendation.App.Ready && resourcesizing.CPURequestOnlyChange(app.Spec.Resources, recommendation.App.RequestTarget) && s.appCPUResizeEnabled(app) && !backingServiceRightSizingChange(app, recommendation) {
+	if recommendation.App.Ready && app.Spec.Replicas > 0 && app.Status.CurrentReplicas == app.Spec.Replicas && resourcesizing.CPURequestOnlyChange(app.Spec.Resources, recommendation.App.RequestTarget) && s.appCPUResizeEnabled(app) && !backingServiceRightSizingChange(app, recommendation) {
 		op, err := s.queueAppCPUResize(app, recommendation.App.RequestTarget.CPUMilliCores, actorType, actorID)
 		return recommendation, op, op == nil && err == nil, err
 	}
@@ -205,7 +205,7 @@ func (s *Server) applyAutoAppRightSizingRecommendation(
 	}
 	// Free memory reservations before CPU admission can defer another dimension.
 	cpuDecision := resourcesizing.AutomaticCPURequestChange(app.Spec.Resources, recommendation.App.RequestTarget)
-	if recommendation.App.Ready && cpuDecision.Allowed && s.appCPUResizeEnabled(app) {
+	if recommendation.App.Ready && app.Spec.Replicas > 0 && app.Status.CurrentReplicas == app.Spec.Replicas && cpuDecision.Allowed && s.appCPUResizeEnabled(app) {
 		op, err := s.queueAppCPUResize(app, cpuDecision.Resources.CPUMilliCores, model.ActorTypeSystem, cpuDecision.RequestedByID)
 		if errors.Is(err, store.ErrConflict) {
 			s.logRightSizingDecision(app, "active_operation_exists", "in-place CPU resize deferred while another app operation is active", nil)

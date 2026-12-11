@@ -227,3 +227,13 @@ func TestAutoAppMemoryRequestChangePreservesOtherDimensionsAndThreshold(t *testi
 	}
 	testkit.Require(t, !AutomaticMemoryRequestChange(&model.ResourceSpec{MemoryMebibytes: 128, MemoryLimitMebibytes: 256}, &model.ResourceSpec{MemoryMebibytes: 512}).Allowed, "request-only resize raised a limit")
 }
+
+func TestInPlaceRequestChangesRejectUnsetCurrentOrExceededLimit(t *testing.T) {
+	testkit.Require(t, !AutomaticMemoryRequestChange(&model.ResourceSpec{CPUMilliCores: 25}, &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 128}).Allowed, "unset memory request attempted in-place resize")
+	testkit.Require(t, !MemoryRequestOnlyChange(&model.ResourceSpec{CPUMilliCores: 25}, &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 128}), "unset memory request matched request-only resize")
+	testkit.Require(t, !MemoryRequestOnlyChange(&model.ResourceSpec{MemoryMebibytes: 128, MemoryLimitMebibytes: 256}, &model.ResourceSpec{MemoryMebibytes: 512, MemoryLimitMebibytes: 256}), "memory request-only resize exceeded limit")
+	testkit.Require(t, !AutomaticCPURequestChange(&model.ResourceSpec{MemoryMebibytes: 128}, &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 128}).Allowed, "unset CPU request attempted in-place resize")
+	testkit.Require(t, !AutomaticCPURequestChange(&model.ResourceSpec{CPUMilliCores: 100, CPULimitMilliCores: 200}, &model.ResourceSpec{CPUMilliCores: 300}).Allowed, "CPU request-only resize exceeded limit")
+	testkit.Require(t, !CPURequestOnlyChange(&model.ResourceSpec{MemoryMebibytes: 128}, &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 128}), "unset CPU request matched request-only resize")
+	testkit.Require(t, !CPURequestOnlyChange(&model.ResourceSpec{CPUMilliCores: 100, CPULimitMilliCores: 200}, &model.ResourceSpec{CPUMilliCores: 300, CPULimitMilliCores: 200}), "CPU request-only resize exceeded limit")
+}
