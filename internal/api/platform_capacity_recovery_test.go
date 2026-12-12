@@ -377,7 +377,9 @@ func TestCapacityCodeFailuresCannotInventOrRetainACatchupPlan(t *testing.T) {
 			testkit.Require(t, !(err != nil || result.Admitted), result, err)
 			testkit.Require(t, (result.CodePlan != nil) == (scenario == "code-old"), "stale or speculative code plan retained", result)
 			testkit.Require(t, !(scenario == "timeout" && result.LastResult != "code_observation_unavailable"), "timeout claimed obsolete code", result)
-			testkit.Require(t, !(scenario == "recovered-observation" && (result.CodeDetail != "" || result.LastResult != "capacity_unavailable")), "code plan contaminated later capacity failure", result)
+			if scenario == "recovered-observation" {
+				testkit.Require(t, result.CodeDetail == "" && result.LastResult == "evidence_unavailable", "measurement timeout retained code detail or blamed the edge", result)
+			}
 		})
 	}
 }
