@@ -15,6 +15,10 @@ func TestOfflineCapacityHandoffChangesOnlyOneQuotaContract(t *testing.T) {
 		want bool
 	}{
 		{"quota policy only", nil, true},
+		{"migrate to passive recovery", func(h []OfflineEdge) []OfflineEdge {
+			h[0].Recovery = &OfflineEdgeRecoveryPolicy{PassiveSince: time.Unix(100, 0).UTC(), SuccessThreshold: 1, FailureThreshold: 1}
+			return h
+		}, true},
 		{"not a quota hold", func(h []OfflineEdge) []OfflineEdge { h[0].Reason = "maintenance"; return h }, false},
 		{"probe path", func(h []OfflineEdge) []OfflineEdge { h[0].Recovery.Path = "/other"; return h }, false},
 		{"address", func(h []OfflineEdge) []OfflineEdge { h[0].PublicIPv4 = "1.1.1.1"; return h }, false},

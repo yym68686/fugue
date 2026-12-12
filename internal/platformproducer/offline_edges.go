@@ -187,9 +187,15 @@ func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge) (string, error)
 			continue
 		}
 		if changed != "" || old.EdgeID != next.EdgeID || old.Reason != "quota_exhausted" ||
-			old.Recovery == nil || old.Recovery.Capacity == nil || next.Recovery == nil || next.Recovery.Capacity == nil ||
+			old.Recovery == nil || old.Recovery.Capacity == nil || next.Recovery == nil ||
 			reflect.DeepEqual(old.Recovery.Capacity, next.Recovery.Capacity) {
 			return "", bad
+		}
+		if next.Recovery.Capacity == nil {
+			if next.Recovery.PassiveSince.IsZero() || next.Recovery.Validate() != nil {
+				return "", bad
+			}
+			next.Recovery = old.Recovery
 		}
 		recovery := *next.Recovery
 		recovery.Capacity = old.Recovery.Capacity
