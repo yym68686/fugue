@@ -128,11 +128,11 @@ jobs:
           retention-days: 30
 
   edge_capacity_external_observation:
-    if: ${{ github.event_name == 'schedule' }}
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     environment: production
     concurrency: {group: fugue-edge-capacity-external-observation, cancel-in-progress: false, queue: max}
-    timeout-minutes: 3
+    timeout-minutes: 15
     permissions: {contents: read}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -142,12 +142,19 @@ jobs:
         env:
           FUGUE_SMOKE_URL: ${{ vars.FUGUE_SMOKE_URL }}
           FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
-        run: FUGUE_API_URL="${FUGUE_SMOKE_URL%/healthz}" python3 -m scripts.observe_capacity_recovery --report "$RUNNER_TEMP/edge-capacity-external.json"
+        run: |
+          export FUGUE_API_URL="${FUGUE_SMOKE_URL%/healthz}"
+          for round in 1 2 3; do
+            report="$RUNNER_TEMP/edge-capacity-external-$round.json"
+            python3 -m scripts.observe_capacity_recovery --report "$report"
+            if ! jq -e '.result == "capacity_verified"' "$report" >/dev/null; then break; fi
+            if [ "$round" -lt 3 ]; then sleep 305; fi
+          done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
           name: fugue-edge-capacity-external-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/edge-capacity-external.json
+          path: ${{ runner.temp }}/edge-capacity-external-*.json
           if-no-files-found: ignore
           retention-days: 7
 
