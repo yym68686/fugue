@@ -20,13 +20,14 @@ const (
 // Observation contains one pass's inputs. Applying it does not read or write
 // storage; the caller is responsible for choosing and fencing the checkpoint.
 type Observation struct {
-	At             time.Time
-	Windows        evidence.ClosedWindows
-	Classification evidence.ClosedClassification
-	Identities     map[string]edgequality.PassiveEdgeIdentity
-	Attribution    evidence.Attribution
-	Holds          []edgequality.PassiveEndpoint
-	DNSProofs      map[string]DNSProof
+	At                 time.Time
+	Windows            evidence.ClosedWindows
+	Classification     evidence.ClosedClassification
+	Identities         map[string]edgequality.PassiveEdgeIdentity
+	Attribution        evidence.Attribution
+	Holds              []edgequality.PassiveEndpoint
+	ForwardingFailures []edgequality.PassiveEndpoint
+	DNSProofs          map[string]DNSProof
 }
 
 type FleetStatus struct {
@@ -120,6 +121,7 @@ func (o Observation) Apply(raw []byte) ([]byte, TransitionResult, error) {
 	next.Classification = o.Classification.Witness
 	next.CohortExploration = true
 	next.ExplorationHolds = o.Holds
+	next.ForwardingFailures = o.ForwardingFailures
 	cohorts := collectCohorts(o.Identities, resolve, o.Windows.Current, o.Windows.Prior)
 	next.Cohorts = retainCohorts(cohorts, next.Cohorts, resolve)
 	if o.DNSProofs != nil {

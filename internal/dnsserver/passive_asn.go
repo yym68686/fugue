@@ -286,6 +286,26 @@ func (st *dnsServingState) passiveASNSelection(rt *dnsPassiveRuntime, req *dns.M
 	}
 	mode := view.Mode
 	result.Decision.Mode = mode
+	incumbent := passiveEndpoint(audit.Answered[0])
+	if view.ForwardingFailed(incumbent) {
+		result.Decision.Incumbent = incumbent.EdgeID
+		result.Decision.Reason = "forwarding_failure_no_alternative"
+		ordered, _ := edgeDNSOrderedCandidatesWithDecision(record, dnsGeoHint{}, now, false)
+		for _, candidate := range ordered {
+			endpoint := passiveEndpoint(candidate)
+			if endpoint.EdgeID == incumbent.EdgeID || view.ForwardingFailed(endpoint) {
+				continue
+			}
+			result.Decision.Reason = "passive_forwarding_failover"
+			result.Decision.ComparedChoice = endpoint.EdgeID
+			if remaining := view.ExpiresAt.Sub(now) / time.Second; mode == "active" && remaining >= 1 {
+				result.Chosen = &endpoint
+				result.TTL = min(30, uint32(remaining))
+			}
+			break
+		}
+		return result
+	}
 	ip, _, _ := net.SplitHostPort(remote)
 	resolver, _ := netip.ParseAddr(ip)
 	asn, reason := view.Classify(prefix, resolver.Unmap(), now)
@@ -310,9 +330,12 @@ func (st *dnsServingState) passiveASNSelection(rt *dnsPassiveRuntime, req *dns.M
 	// Existing selector's signed eligible order is the upper bound, never a
 	// restatement of the producer's broader inventory.
 	ordered, _ := edgeDNSOrderedCandidatesWithDecision(record, dnsGeoHint{}, now, false)
-	endpoints := []edgequality.PassiveEndpoint{passiveEndpoint(audit.Answered[0])}
+	endpoints := []edgequality.PassiveEndpoint{incumbent}
 	for _, candidate := range ordered {
 		endpoint := passiveEndpoint(candidate)
+		if view.ForwardingFailed(endpoint) {
+			continue
+		}
 		if !slices.ContainsFunc(endpoints, func(prior edgequality.PassiveEndpoint) bool { return prior.EdgeID == endpoint.EdgeID }) {
 			endpoints = append(endpoints, endpoint)
 		}
@@ -361,7 +384,8 @@ func applyPassiveASNSelection(result *dnsPassiveASNSelection, record model.EdgeD
 	}
 	audit.PassiveASN = &result.Decision
 	globalAggregate := result.Scope == 0 && result.Decision.ASN == 0 && result.Decision.Reason == "passive_aggregate_preferred"
-	if result.Decision.Mode != "active" || result.Scope == 0 && !globalAggregate || len(rrs) != 1 || len(audit.Answered) != 1 {
+	forwardingFailover := result.Decision.Reason == "passive_forwarding_failover"
+	if result.Decision.Mode != "active" || result.Scope == 0 && !globalAggregate && !forwardingFailover || len(rrs) != 1 || len(audit.Answered) != 1 {
 		return
 	}
 	if result.TTL > 0 {

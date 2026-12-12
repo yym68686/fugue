@@ -135,6 +135,13 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 		}
 		return strings.Compare(a.Address, b.Address)
 	})
+	var failures []edgequality.PassiveEndpoint
+	for _, endpoint := range holds {
+		row := fleet[endpoint.EdgeID]
+		if row.Status == "ready" && identities[endpoint.EdgeID].Front != nil && row.Stats.ForwardingFailed() {
+			failures = append(failures, endpoint)
+		}
+	}
 	sampleReadCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	windows, err := evidence.ReadClosedWindows(sampleReadCtx, now, edgeIDs, s.store.ListPassiveEdgeNetworkSamples)
 	cancel()
@@ -156,7 +163,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	if rules > 0 || mapping == evidence.RISMapping {
 		observation := checkpoint.Observation{
 			At: now, Windows: windows, Classification: classification, Identities: identities,
-			Attribution: attribution, Holds: holds, DNSProofs: window.dnsProofs,
+			Attribution: attribution, Holds: holds, ForwardingFailures: failures, DNSProofs: window.dnsProofs,
 		}
 		updated, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, func(raw []byte) ([]byte, error) {
 			next, details, err := observation.Apply(raw)

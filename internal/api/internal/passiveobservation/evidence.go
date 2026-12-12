@@ -18,6 +18,5 @@ func ExplorationHold(stats *frontnetwork.PassiveStats) bool {
 	if stats == nil {
 		return true // require feedback before sending exploratory traffic
 	}
-	failures, ok := stats.RecentForwardError, stats.RecentForwardOK
-	return failures >= 3 && (failures >= 10 || ok >= 10-failures) && failures > ok/9
+	return stats.ForwardingFailed()
 }

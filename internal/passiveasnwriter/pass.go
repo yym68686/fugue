@@ -167,6 +167,7 @@ func runPassWithBackends(ctx context.Context, at time.Time, inputs Inputs, conne
 	identities := make(map[string]edgequality.PassiveEdgeIdentity, len(nodes))
 	var samples []model.EdgeNetworkSample
 	var holds []edgequality.PassiveEndpoint
+	var failures []edgequality.PassiveEndpoint
 	for i, node := range nodes {
 		read := &frontReads[i]
 		id := edgequality.PassiveEdgeIdentity{GroupID: node.EdgeGroupID, IPv4: node.PublicIPv4, IPv6: node.PublicIPv6, Bundle: node.RouteBundleVersion}
@@ -178,7 +179,11 @@ func runPassWithBackends(ctx context.Context, at time.Time, inputs Inputs, conne
 		if explorationHold(*read) || id.Front == nil {
 			for _, address := range []string{id.IPv4, id.IPv6} {
 				if address != "" {
-					holds = append(holds, edgequality.PassiveEndpoint{EdgeID: node.ID, GroupID: id.GroupID, Address: address})
+					endpoint := edgequality.PassiveEndpoint{EdgeID: node.ID, GroupID: id.GroupID, Address: address}
+					holds = append(holds, endpoint)
+					if read.Status == "ready" && id.Front != nil && read.Stats.ForwardingFailed() {
+						failures = append(failures, endpoint)
+					}
 				}
 			}
 		}
@@ -210,7 +215,7 @@ func runPassWithBackends(ctx context.Context, at time.Time, inputs Inputs, conne
 			}
 			observation := checkpoint.Observation{At: at, Windows: windows,
 				Classification: evidence.ClassifyClosedWindows(windows, identities, attribution, risDigest, at),
-				Identities:     identities, Attribution: attribution, Holds: holds, DNSProofs: proofs}
+				Identities:     identities, Attribution: attribution, Holds: holds, ForwardingFailures: failures, DNSProofs: proofs}
 			next, _, err := observation.Apply(raw)
 			return next, err
 		})
@@ -227,8 +232,5 @@ func explorationHold(read backendreader.FrontResult) bool {
 	if read.Status != "ready" || read.Stats == nil {
 		return true
 	}
-	// Match the incumbent API's canary guard. The only counted failures
-	// are explicit Front-to-Worker forwarding failures.
-	failures, ok := read.Stats.RecentForwardError, read.Stats.RecentForwardOK
-	return failures >= 3 && (failures >= 10 || ok >= 10-failures) && failures > ok/9
+	return read.Stats.ForwardingFailed()
 }

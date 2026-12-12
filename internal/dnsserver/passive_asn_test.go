@@ -48,6 +48,40 @@ func passiveASNTestQuery(subnet string, bits uint8) *dns.Msg {
 	return req
 }
 
+func TestPassiveASNForwardingFailoverAndRecovery(t *testing.T) {
+	st, runtime, now := passiveASNTestRuntime(t, "active", true)
+	keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
+	p := runtime.view.Publication
+	primary, backup := p.Pairs[0].Left, p.Pairs[0].Right
+	assignment := st.record.Candidate.Assignment
+	assignment.ArtifactID = st.record.Candidate.Artifact.ID
+	assignment.ContentHash = st.record.Candidate.Artifact.ContentHash
+	for _, tc := range []struct {
+		name            string
+		holds, failures []edgequality.PassiveEndpoint
+		want            string
+	}{
+		{"missing feedback", []edgequality.PassiveEndpoint{primary}, nil, primary.Address},
+		{"failed primary", []edgequality.PassiveEndpoint{primary}, []edgequality.PassiveEndpoint{primary}, backup.Address},
+		{"recovered primary", nil, nil, primary.Address},
+		{"failed preferred challenger", []edgequality.PassiveEndpoint{backup}, []edgequality.PassiveEndpoint{backup}, primary.Address},
+	} {
+		now = now.Add(time.Second)
+		p.ObservedAt = now
+		p.ExplorationHolds, p.ForwardingFailures = tc.holds, tc.failures
+		signed := testkit.Must(passiveasn.Sign(p, keys))(t)
+		runtime.view = testkit.Must(passiveasn.Verify(signed, assignment, runtime.node, keys, now))(t)
+		req := passiveASNTestQuery("", 0)
+		if slices.Contains(tc.failures, backup) {
+			req = passiveASNTestQuery("203.0.113.0", 24)
+		}
+		ans := st.answerObserved(req, "198.51.100.2:53", now, nil, runtime)
+		if ans.Rcode != dns.RcodeSuccess || len(ans.Answer) != 1 || ans.Answer[0].(*dns.A).A.String() != tc.want {
+			t.Fatalf("%s: expected %s, got %v", tc.name, tc.want, ans)
+		}
+	}
+}
+
 func TestPassiveASNWireSelectionAndReceipt(t *testing.T) {
 	for _, test := range []struct {
 		mode, subnet, remote, answer, reason string

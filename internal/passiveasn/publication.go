@@ -29,21 +29,22 @@ type Binding struct {
 // Publication is a supplemental observation, never a source of DNS candidate
 // authority. It cannot be attached to a different signed serving release.
 type Publication struct {
-	Mode              string                             `json:"mode"`
-	DNSArtifactID     string                             `json:"dns_artifact_id"`
-	DNSDigest         string                             `json:"dns_digest"`
-	ReleaseSetID      string                             `json:"release_set_id"`
-	ConsumerSetID     string                             `json:"consumer_set_id"`
-	FencingToken      int64                              `json:"fencing_token"`
-	NodeID            string                             `json:"node_id"`
-	ObservedAt        time.Time                          `json:"observed_at"`
-	ExpiresAt         time.Time                          `json:"expires_at"`
-	Bindings          []Binding                          `json:"bindings"`
-	Resolvers         []netip.Prefix                     `json:"resolvers"`
-	ResolverSourceAt  time.Time                          `json:"resolver_source_at"`
-	Pairs             []edgequality.PassiveASNComparison `json:"pairs"`
-	ExplorationHolds  []edgequality.PassiveEndpoint      `json:"exploration_holds,omitempty"`
-	CohortExploration bool                               `json:"cohort_exploration,omitempty"`
+	Mode               string                             `json:"mode"`
+	DNSArtifactID      string                             `json:"dns_artifact_id"`
+	DNSDigest          string                             `json:"dns_digest"`
+	ReleaseSetID       string                             `json:"release_set_id"`
+	ConsumerSetID      string                             `json:"consumer_set_id"`
+	FencingToken       int64                              `json:"fencing_token"`
+	NodeID             string                             `json:"node_id"`
+	ObservedAt         time.Time                          `json:"observed_at"`
+	ExpiresAt          time.Time                          `json:"expires_at"`
+	Bindings           []Binding                          `json:"bindings"`
+	Resolvers          []netip.Prefix                     `json:"resolvers"`
+	ResolverSourceAt   time.Time                          `json:"resolver_source_at"`
+	Pairs              []edgequality.PassiveASNComparison `json:"pairs"`
+	ExplorationHolds   []edgequality.PassiveEndpoint      `json:"exploration_holds,omitempty"`
+	ForwardingFailures []edgequality.PassiveEndpoint      `json:"forwarding_failures,omitempty"`
+	CohortExploration  bool                               `json:"cohort_exploration,omitempty"`
 }
 
 type View struct {
@@ -55,6 +56,11 @@ type View struct {
 	pairs                        map[comparisonKey]edgequality.PassiveASNComparison
 	aggregate                    map[comparisonKey]aggregatePair
 	explorationHolds             map[edgequality.PassiveEndpoint]bool
+	forwardingFailures           map[edgequality.PassiveEndpoint]bool
+}
+
+func (v *View) ForwardingFailed(endpoint edgequality.PassiveEndpoint) bool {
+	return v.forwardingFailures[endpoint]
 }
 
 type comparisonKey struct {
@@ -130,7 +136,7 @@ func buildView(p Publication) (*View, error) {
 		p.ConsumerSetID == "" || p.FencingToken <= 0 ||
 		p.ObservedAt.IsZero() || !p.ExpiresAt.After(p.ObservedAt) || p.ExpiresAt.Sub(p.ObservedAt) > PublicationTTL ||
 		len(p.Bindings) > MaxBindings || len(p.Resolvers) == 0 || len(p.Resolvers) > MaxResolvers || len(p.Pairs) > edgequality.MaxPassiveASNComparisons ||
-		len(p.ExplorationHolds) > 64 {
+		len(p.ExplorationHolds) > 64 || len(p.ForwardingFailures) > 64 {
 		return nil, errors.New("passive ASN publication exceeds validity bounds")
 	}
 	v := &View{Publication: p, bindings: make(map[netip.Prefix]uint32, len(p.Bindings)),
@@ -141,6 +147,13 @@ func buildView(p Publication) (*View, error) {
 			return nil, errors.New("invalid or duplicate exploration hold")
 		}
 		v.explorationHolds[edge] = true
+	}
+	v.forwardingFailures = make(map[edgequality.PassiveEndpoint]bool, len(p.ForwardingFailures))
+	for _, edge := range p.ForwardingFailures {
+		if !v.explorationHolds[edge] || v.forwardingFailures[edge] {
+			return nil, errors.New("invalid passive forwarding failure")
+		}
+		v.forwardingFailures[edge] = true
 	}
 	for _, b := range p.Bindings {
 		if !validPrefix(b.Prefix) || b.ASN == 0 || b.Prefix.Bits() != cohortBits(b.Prefix.Addr()) || v.bindings[b.Prefix] != 0 {

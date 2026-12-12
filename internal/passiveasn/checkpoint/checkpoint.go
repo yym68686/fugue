@@ -12,18 +12,19 @@ import (
 )
 
 type State struct {
-	CohortExploration bool                                        `json:"cohort_exploration,omitempty"`
-	Mapping           string                                      `json:"mapping"`
-	Comparisons       map[string]edgequality.PassiveASNComparison `json:"comparisons"`
-	Cohorts           []passiveasn.Binding                        `json:"cohorts,omitempty"`
-	ObservedAt        time.Time                                   `json:"observed_at,omitempty"`
-	DNSProofs         map[string]DNSProof                         `json:"dns_proofs,omitempty"`
-	ExplorationHolds  []edgequality.PassiveEndpoint               `json:"exploration_holds,omitempty"`
-	Estimates         map[string]edgequality.PassiveASNComparison `json:"fleet_estimates,omitempty"`
-	FleetSnapshots    map[int]FleetSnapshot                       `json:"fleet_snapshots,omitempty"`
-	FleetLive         map[int][2]FleetSnapshot                    `json:"fleet_live_windows,omitempty"`
-	FleetBootstrap    map[int]FleetSnapshot                       `json:"fleet_bootstrap,omitempty"`
-	Classification    *evidence.ClassificationWitness             `json:"classification_witness,omitempty"`
+	CohortExploration  bool                                        `json:"cohort_exploration,omitempty"`
+	Mapping            string                                      `json:"mapping"`
+	Comparisons        map[string]edgequality.PassiveASNComparison `json:"comparisons"`
+	Cohorts            []passiveasn.Binding                        `json:"cohorts,omitempty"`
+	ObservedAt         time.Time                                   `json:"observed_at,omitempty"`
+	DNSProofs          map[string]DNSProof                         `json:"dns_proofs,omitempty"`
+	ExplorationHolds   []edgequality.PassiveEndpoint               `json:"exploration_holds,omitempty"`
+	ForwardingFailures []edgequality.PassiveEndpoint               `json:"forwarding_failures,omitempty"`
+	Estimates          map[string]edgequality.PassiveASNComparison `json:"fleet_estimates,omitempty"`
+	FleetSnapshots     map[int]FleetSnapshot                       `json:"fleet_snapshots,omitempty"`
+	FleetLive          map[int][2]FleetSnapshot                    `json:"fleet_live_windows,omitempty"`
+	FleetBootstrap     map[int]FleetSnapshot                       `json:"fleet_bootstrap,omitempty"`
+	Classification     *evidence.ClassificationWitness             `json:"classification_witness,omitempty"`
 }
 
 type DNSProof struct {

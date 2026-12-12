@@ -43,3 +43,13 @@ type PassiveStats struct {
 	RecentForwardOK    uint64 `json:"recent_forward_ok"`
 	RecentForwardError uint64 `json:"recent_forward_error"`
 }
+
+// ForwardingFailed counts only Front-to-Worker failures. Missing observations
+// can pause exploration but cannot establish a forwarding fault.
+func (stats *PassiveStats) ForwardingFailed() bool {
+	if stats == nil {
+		return false
+	}
+	failures, ok := stats.RecentForwardError, stats.RecentForwardOK
+	return failures >= 3 && (failures >= 10 || ok >= 10-failures) && failures > ok/9
+}
