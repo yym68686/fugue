@@ -15,6 +15,42 @@ import (
 	"time"
 )
 
+func TestLostCapacityClaimAllowsRecoveryOnNextInterval(t *testing.T) {
+	server, _, hold, input := capacityRecoveryFixture(t)
+	hold.Recovery.SuccessThreshold, hold.Recovery.FailureThreshold = 1, 1
+	hold.Recovery.Capacity.Version, hold.Recovery.Capacity.MinimumStableSeconds = platformproducer.CapacitySingleVersion, 0
+	input.OfflineEdges = []platformproducer.OfflineEdge{hold}
+	ctx := t.Context()
+	lost, blocked, err := server.claimExternalCapacity(ctx, hold, input.OfflineEdges, "observer-a")
+	mustNoErr(t, err)
+	testkit.Require(t, lost != nil && blocked == "", "initial claim failed", blocked)
+	locked, err := server.store.UpdateObservationCheckpoint(ctx, platformproducer.OfflineRecoveryKey(hold), func(raw []byte) ([]byte, error) {
+		var observation platformproducer.OfflineRecoveryObservation
+		if err := json.Unmarshal(raw, &observation); err != nil {
+			return nil, err
+		}
+		observation.LastAttempt = observation.LastAttempt.Add(-time.Duration(hold.Recovery.ProbeIntervalSeconds) * time.Second)
+		return json.Marshal(observation)
+	})
+	mustNoErr(t, err)
+	testkit.Require(t, locked, "failed to advance claim interval")
+	next, blocked, err := server.claimExternalCapacity(ctx, hold, input.OfflineEdges, "observer-b")
+	mustNoErr(t, err)
+	testkit.Require(t, next != nil && next.Plan.RoundID != lost.Plan.RoundID, "missing fresh plan", blocked)
+	started := time.Now().UTC()
+	time.Sleep(time.Millisecond)
+	finished := time.Now().UTC()
+	late := capacityReport(t, server, lost.Plan, started, finished)
+	_, err = server.recordExternalCapacity(ctx, input.OfflineEdges, "observer-a", late)
+	testkit.WantErr(t, err, "superseded report accepted")
+	report := capacityReport(t, server, next.Plan, started, finished)
+	result, err := server.recordExternalCapacity(ctx, input.OfflineEdges, "observer-b", report)
+	mustNoErr(t, err)
+	observed, err := server.readOfflineRecovery(ctx, hold)
+	mustNoErr(t, err)
+	testkit.Require(t, result == "capacity_verified" && observed.Ready(hold, time.Now().UTC()), "replacement round failed to restore admission", result)
+}
+
 func TestSingleCapacityRoundRestoresPublishedMembershipAndSurvivesRestart(t *testing.T) {
 	s, _, hold, input := capacityRecoveryFixture(t)
 	hold.Recovery.SuccessThreshold, hold.Recovery.FailureThreshold = 1, 1

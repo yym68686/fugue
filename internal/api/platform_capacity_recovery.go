@@ -123,7 +123,7 @@ func (s *Server) probeCapacityRecovery(parent context.Context, hold platformprod
 	report, err := measure(measureCtx, round.Plan)
 	stop()
 	if err != nil || !reflect.DeepEqual(report.Plan, round.Plan) {
-		return capacityRecoveryResult{reason: "capacity_unavailable"}
+		return capacityRecoveryResult{reason: "evidence_unavailable"}
 	}
 	return s.finishCapacityRecovery(ctx, hold, *round, report)
 }
@@ -159,10 +159,10 @@ func (s *Server) finishCapacityRecovery(ctx context.Context, hold platformproduc
 
 func (s *Server) evaluateCapacityRound(hold platformproducer.OfflineEdge, reference string, report model.EdgeClientProbeReport, code platformproducer.CapacityCodeIdentity, at time.Time) (*platformproducer.CapacityRecoveryEvidence, string) {
 	if hold.Recovery == nil || hold.Recovery.Capacity == nil || !code.Valid() || len(report.Plan.Permits) != 2 || report.Plan.Permits[0].Address == report.Plan.Permits[1].Address {
-		return nil, "capacity_unavailable"
+		return nil, "evidence_unavailable"
 	}
 	if _, err := clientmeasurement.ValidateReport(report); err != nil {
-		return nil, "capacity_unavailable"
+		return nil, "evidence_unavailable"
 	}
 	keys := s.clientProbeKeys()
 	var held *platformproducer.CapacityRecoveryEvidence
@@ -170,12 +170,12 @@ func (s *Server) evaluateCapacityRound(hold platformproducer.OfflineEdge, refere
 	subjectUnavailable, referenceUnavailable, belowPolicy := false, false, false
 	for _, permit := range report.Plan.Permits {
 		if permit.ObserverID != platformproducer.OfflineRecoveryDigest(hold) || permit.Hostname != hold.Recovery.Hostname || permit.Path != hold.Recovery.Path || permit.TrafficClass != hold.Recovery.Capacity.TrafficClass || (permit.EdgeID != hold.EdgeID && permit.EdgeID != reference) || clientmeasurement.VerifyPermit(permit, keys, at) != nil {
-			return nil, "capacity_unavailable"
+			return nil, "evidence_unavailable"
 		}
 		i := slices.IndexFunc(report.Outcomes, func(o model.EdgeClientProbeOutcome) bool { return o.AttemptID == permit.AttemptID })
 		outcome := report.Outcomes[i]
 		if outcome.StartedAt.Before(permit.IssuedAt.Add(-clientmeasurement.ClientClockSkew)) || outcome.CompletedAt.After(at.Add(clientmeasurement.ClientClockSkew)) || outcome.Attestation != nil && clientmeasurement.VerifyAttestation(*outcome.Attestation, permit, keys) != nil {
-			return nil, "capacity_unavailable"
+			return nil, "evidence_unavailable"
 		}
 		if outcome.Failure != "" || outcome.HTTPStatus != 200 || outcome.Attestation == nil {
 			if permit.EdgeID == reference {

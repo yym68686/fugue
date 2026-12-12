@@ -107,6 +107,11 @@ func main() {
 	default:
 		logger.Fatal("FUGUE_REQUIRE_PLATFORM_PRODUCER_WRITER_FENCE must be true or false")
 	}
+	switch os.Getenv("FUGUE_EDGE_CAPACITY_OBSERVER") {
+	case "", "internal", "external":
+	default:
+		logger.Fatal("FUGUE_EDGE_CAPACITY_OBSERVER must be empty, internal or external")
+	}
 	switch os.Getenv("FUGUE_ROUTE_RECOVERY_CHECKPOINT") {
 	case "fenced":
 		if os.Getenv("FUGUE_EDGE_CAPACITY_OBSERVER") != "external" {

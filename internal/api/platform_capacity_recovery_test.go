@@ -19,8 +19,18 @@ import (
 
 func capacityRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, platformproducer.OfflineEdge, platformproducer.ProjectionPolicyInput) {
 	t.Helper()
+	return capacityRecoveryFixtureVersion(t, platformproducer.CapacityRecoveryVersion)
+}
+
+func capacityRecoveryFixtureVersion(t *testing.T, version string) (*Server, platformproducer.Policy, platformproducer.OfflineEdge, platformproducer.ProjectionPolicyInput) {
+	t.Helper()
 	s, p, h, input := offlineRecoveryFixture(t)
 	h.Recovery.Capacity = &platformproducer.CapacityRecoveryPolicy{Version: platformproducer.CapacityRecoveryVersion, TrafficClass: "streaming", ReferenceEdgeIDs: []string{"edge-b"}, MinimumBytesPerSecond: 262144, MaxElapsedMilliseconds: 5000, MinimumStableSeconds: 600}
+	if version == platformproducer.CapacitySingleVersion {
+		h.Recovery.Capacity.Version = version
+		h.Recovery.Capacity.MinimumStableSeconds = 0
+		h.Recovery.SuccessThreshold, h.Recovery.FailureThreshold = 1, 1
+	}
 	input.OfflineEdges = []platformproducer.OfflineEdge{h}
 	input.Generation += "-capacity"
 	raw, _ := json.Marshal(input)
@@ -54,6 +64,50 @@ func capacityReport(t *testing.T, s *Server, plan model.EdgeClientProbePlan, sta
 		report.Outcomes = append(report.Outcomes, model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: started, CompletedAt: completed, BytesReceived: clientmeasurement.BodyBytes, BodySHA256: permit.BodySHA256, BodySeconds: completed.Sub(started).Seconds() / 2, HTTPStatus: 200, Attestation: &attestation})
 	}
 	return report
+}
+
+func TestSingleRecoveryInternalWorkerRestoresDNSWithoutCI(t *testing.T) {
+	t.Setenv("FUGUE_EDGE_CAPACITY_OBSERVER", "internal")
+	server, policy, hold, input := capacityRecoveryFixtureVersion(t, platformproducer.CapacitySingleVersion)
+	ctx := t.Context()
+	nodes := []model.EdgeNode{{ID: hold.EdgeID, EdgeGroupID: hold.EdgeGroupID, PublicIPv4: hold.PublicIPv4}, {ID: "edge-b", EdgeGroupID: hold.EdgeGroupID, PublicIPv4: "9.9.9.9"}}
+	checkMembership := func(at time.Time, expected int) {
+		t.Helper()
+		projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
+		mustNoErr(t, server.projectDNSReadinessWithRecovery(ctx, &projection, nodes, at, &input))
+		testkit.Require(t, len(projection.RuntimeSnapshot.DNSEdgeEndpoints) == expected, "unexpected DNS candidate count", projection.RuntimeSnapshot.DNSEdgeEndpoints)
+	}
+	checkMembership(time.Now().UTC(), 1)
+	server.offlineCapacityMeasure = func(ctx context.Context, plan model.EdgeClientProbePlan) (model.EdgeClientProbeReport, error) {
+		started := time.Now().UTC()
+		time.Sleep(time.Millisecond)
+		return capacityReport(t, server, plan, started, time.Now().UTC()), nil
+	}
+	mustNoErr(t, server.reconcileOfflineEdgeRecovery(ctx, policy))
+	checkMembership(time.Now().UTC(), 2)
+	checkMembership(time.Now().UTC().Add(24*time.Hour), 2)
+}
+
+func TestCapacityRecoveryColdStartWithoutExternalReport(t *testing.T) {
+	t.Setenv("FUGUE_EDGE_CAPACITY_OBSERVER", "")
+	server, policy, hold, _ := capacityRecoveryFixture(t)
+	ctx := t.Context()
+	before, err := server.readOfflineRecovery(ctx, hold)
+	mustNoErr(t, err)
+	testkit.Require(t, before.LastAttempt.IsZero() && !before.Ready(hold, time.Now().UTC()), "expected a suspended member without evidence")
+	measurements := 0
+	server.offlineCapacityMeasure = func(ctx context.Context, plan model.EdgeClientProbePlan) (model.EdgeClientProbeReport, error) {
+		measurements++
+		started := time.Now().UTC()
+		time.Sleep(time.Millisecond)
+		return capacityReport(t, server, plan, started, time.Now().UTC()), nil
+	}
+	mustNoErr(t, server.reconcileOfflineEdgeRecovery(ctx, policy))
+	mustNoErr(t, server.reconcileOfflineEdgeRecovery(ctx, policy))
+	after, err := server.readOfflineRecovery(ctx, hold)
+	mustNoErr(t, err)
+	testkit.Require(t, measurements == 1 && after.Successes == 1 && after.LastResult == "capacity_verified" && after.Capacity != nil, "missing or duplicate first measurement", after)
+	testkit.Require(t, !after.Ready(hold, time.Now().UTC()), "first measurement bypassed stability threshold")
 }
 
 func TestCapacityRecoveryRoundRequiresBothSignaturesFullElapsedAndPhysicalIdentity(t *testing.T) {
@@ -134,6 +188,10 @@ func TestCapacityRecoveryRoundRequiresBothSignaturesFullElapsedAndPhysicalIdenti
 				report.Outcomes[1].BytesReceived = 0
 			}
 			e, reason := s.evaluateCapacityRound(h, "edge-b", report, code, time.Now().UTC())
+			switch scenario {
+			case "forged_permit", "forged_attestation", "revoked_key", "foreign_observer", "wrong_class", "future", "duplicate_edge", "missing_reference":
+				testkit.Require(t, reason == "evidence_unavailable", "untrusted observation attributed to node", reason)
+			}
 			testkit.Require(t, (e != nil && reason == "capacity_verified") == (scenario == "valid" || scenario == "bounded_clock_skew"), scenario, e, reason)
 			testkit.Require(t, !(e != nil && e.ElapsedMilliseconds != 2000), "used body-only time for capacity", e)
 			want := map[string]string{"valid": "capacity_verified", "held_slow_headers": "capacity_below_policy", "reference_slow_headers": "reference_unavailable", "reference_failed": "reference_unavailable", "subject_failed": "capacity_unavailable", "subject_rejected": "capacity_unavailable", "subject_slow_reference_rejected": "reference_unavailable"}[scenario]
@@ -192,6 +250,9 @@ func TestCapacityRecoveryPersistsSignedRoundBeforeAdmittingAndRejectsCodeChange(
 			observed, err := s.readOfflineRecovery(context.Background(), h)
 			mustNoErr(t, err)
 			testkit.Require(t, observed.Ready(h, time.Now().UTC()) == (scenario == "valid"), "incorrect readmission", scenario, observed)
+			if scenario == "deadline" || scenario == "report_replaced" {
+				testkit.Require(t, observed.LastResult == "evidence_unavailable", "measurement failure attributed to edge", observed)
+			}
 			testkit.Require(t, !(scenario == "code_missing" && measureCalls != 0), "spent network budget without current code")
 			if scenario == "valid" {
 				raw, err := s.store.ReadObservationCheckpoint(context.Background(), platformproducer.OfflineRecoveryKey(h)+"/capacity-rounds")

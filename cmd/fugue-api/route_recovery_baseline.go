@@ -15,8 +15,10 @@ import (
 )
 
 func runRouteRecoveryBaseline(cfg config.APIConfig, externalCapacity, checkpointMode string, out io.Writer) error {
-	if externalCapacity != "external" || (checkpointMode != "" && checkpointMode != "fenced") {
-		return errors.New("route recovery baseline requires external capacity scheduling and a known checkpoint mode")
+	internal := externalCapacity == "internal" && checkpointMode == ""
+	external := externalCapacity == "external" && (checkpointMode == "" || checkpointMode == "fenced")
+	if !internal && !external {
+		return errors.New("route recovery baseline requires external capacity scheduling and a known checkpoint mode, or internal scheduling with checkpoints disabled")
 	}
 	dbConfig, keys, err := routeRecoveryInputConfig(cfg)
 	if err != nil {

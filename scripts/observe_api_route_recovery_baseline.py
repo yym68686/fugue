@@ -34,7 +34,8 @@ def runtime_options(template, component):
     env = container.get("env", [])
     capacity = [v for v in env if v["name"] == "FUGUE_EDGE_CAPACITY_OBSERVER"]
     checkpoints = [v for v in env if v["name"] == "FUGUE_ROUTE_RECOVERY_CHECKPOINT"]
-    if capacity != [{"name": "FUGUE_EDGE_CAPACITY_OBSERVER", "value": "external"}] or checkpoints not in (
+    internal = capacity == [{"name": "FUGUE_EDGE_CAPACITY_OBSERVER", "value": "internal"}] and not checkpoints
+    if not internal and capacity != [{"name": "FUGUE_EDGE_CAPACITY_OBSERVER", "value": "external"}] or checkpoints not in (
         [], [{"name": "FUGUE_ROUTE_RECOVERY_CHECKPOINT", "value": "fenced"}],
     ):
         raise ProvisionError("API route recovery runtime settings are unknown")

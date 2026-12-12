@@ -8,6 +8,14 @@ from scripts.test_verify_route_recovery_schedule_comparison import preview
 
 
 class RouteRecoveryBaselineTest(unittest.TestCase):
+    def test_internal_observer_requires_disabled_checkpoints(self):
+        env = [{"name": "FUGUE_EDGE_CAPACITY_OBSERVER", "value": "internal"}]
+        template = {"spec": {"containers": [{"name": "api", "env": env}]}}
+        runtime_options(template, {"container": "api"})
+        env.append({"name": "FUGUE_ROUTE_RECOVERY_CHECKPOINT", "value": "fenced"})
+        with self.assertRaises(ProvisionError):
+            runtime_options(template, {"container": "api"})
+
     def test_requires_the_exact_api_image_and_known_runtime_options(self):
         request = {"schema": SCHEMA, "revision": "a" * 40, "image": "ghcr.io/yym68686/fugue-api@sha256:" + "b" * 64, "request": 1}
         component = target(request)
