@@ -1,38 +1,13 @@
 {
   "apiVersion": "transport.fugue.dev/v4",
-  "generation": 141,
-  "handoffs": [],
-  "acme_handoff": {
-    "failed_query": {"hostname": "api.fugue.pro", "type": "A"},
-    "predecessors": [
+  "generation": 143,
+  "handoffs": [
     {
-      "listener": "fugue-dns-public-de",
-      "selector": {
-        "app.kubernetes.io/component": "dns-de-g",
-        "app.kubernetes.io/instance": "fugue",
-        "app.kubernetes.io/name": "fugue"
-      },
-      "service_uid": "be149bb0-24a0-4835-9f82-40aae5645323",
-      "pod_uid": "03651082-cbac-4244-b73d-b46e51dc0851",
-      "revision": "e649ee5e4585d868e7fd71ec4ccab3e9893a8e1d",
-      "image": "ghcr.io/yym68686/fugue-edge@sha256:7d71fcd0c29185b8c4f3c7914941820aa5f1228f37607f5945fa6c65a4957a5d",
-      "generation": 137
-    },
-    {
-      "listener": "fugue-dns-public-us",
-      "selector": {
-        "app.kubernetes.io/component": "dns-us-e",
-        "app.kubernetes.io/instance": "fugue",
-        "app.kubernetes.io/name": "fugue"
-      },
-      "service_uid": "182da187-4dbc-4a7b-a42b-5725d72e0ca1",
-      "pod_uid": "d822f00b-f51a-463b-8afe-516b578ff1a8",
-      "revision": "541651f4d78b09eeff43e62f6bc4cca95f2130f8",
-      "image": "ghcr.io/yym68686/fugue-edge@sha256:cf3115cfb0d5090ea146b9828f4f8c02df7128afed5688016a5b820f2d3d59ff",
-      "generation": 139
+      "address": "51.38.126.103",
+      "previous_revision": "2750b3b21f8f5dcd2f13035c477bf6866158005b",
+      "candidate_revision": "d470a00c5aed6b0631ef42f980b3bde7b3fe932c"
     }
-    ]
-  },
+  ],
   "kind": "DNSLocalTransport",
   "listeners": [
     {
@@ -62,7 +37,7 @@
       "name": "fugue-dns-public-de",
       "port": 53,
       "selector": {
-        "app.kubernetes.io/component": "dns-de-h",
+        "app.kubernetes.io/component": "dns-de-g",
         "app.kubernetes.io/instance": "fugue",
         "app.kubernetes.io/name": "fugue"
       },
@@ -81,5 +56,5 @@
     }
   ],
   "namespace": "fugue-system",
-  "rollback_generation": 142
+  "rollback_generation": 144
 }
