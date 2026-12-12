@@ -747,6 +747,13 @@ func Execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared Ex
 			}
 			if err == nil {
 				err = cluster.Converged(ctx, release, witness)
+				if err != nil && release.Workload.Kind == "DaemonSet" && release.Workload.Container == "edge-front" {
+					if retired, ok := cluster.(interface {
+						VerifyRetiredFront(context.Context, PlanRelease, []byte) error
+					}); ok {
+						err = retired.VerifyRetiredFront(ctx, release, witness)
+					}
+				}
 			}
 		}
 	} else {
