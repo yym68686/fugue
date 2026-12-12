@@ -2415,6 +2415,25 @@ func (cluster *kubectlCluster) VerifyRetiredFront(ctx context.Context, release d
 	return cluster.verifyResourceSet(ctx, release, manifest, true)
 }
 
+func verifyRetiredFrontStatus(live map[string]any) error {
+	generation := int64Value(mapField(live, "metadata")["generation"])
+	status := mapField(live, "status")
+	if generation < 1 || int64Value(status["observedGeneration"]) != generation {
+		return errors.New("retired Front controller has not observed the current generation")
+	}
+	for _, key := range []string{"desiredNumberScheduled", "currentNumberScheduled", "numberReady", "numberMisscheduled"} {
+		if status[key] == nil {
+			return fmt.Errorf("retired Front status missing %s", key)
+		}
+	}
+	for _, key := range []string{"desiredNumberScheduled", "currentNumberScheduled", "numberReady", "numberMisscheduled", "numberAvailable", "updatedNumberScheduled", "numberUnavailable"} {
+		if int64Value(status[key]) != 0 {
+			return fmt.Errorf("retired Front has nonzero %s", key)
+		}
+	}
+	return nil
+}
+
 func matchRetiredSelector(desired, live map[string]any) error {
 	podSpec := func(resource map[string]any) map[string]any {
 		return mapField(mapField(mapField(resource, "spec"), "template"), "spec")
@@ -2454,6 +2473,9 @@ func (cluster *kubectlCluster) verifyResourceSet(ctx context.Context, release de
 			return decodeErr
 		}
 		if retired && identity.Kind == "DaemonSet" && identity.Name == release.Workload.Name && identity.Namespace == release.Workload.Namespace && identity.APIVersion == release.Workload.APIVersion {
+			if err := verifyRetiredFrontStatus(live); err != nil {
+				return err
+			}
 			if err := matchRetiredSelector(desired, live); err != nil {
 				return err
 			}
@@ -3787,15 +3809,6 @@ func parseDegradedObservation(workloadRaw []byte, release declarativerelease.Pla
 		ManifestSHA:    templateAnnotations["fugue.pro/source-commit"],
 		OCIRevision:    templateAnnotations["fugue.pro/oci-revision"],
 		TemplateDigest: digestJSON(template), FieldManagers: managedFieldManagers(metadata),
-	}
-	if release.Workload.Kind == "DaemonSet" {
-		status := mapField(workload, "status")
-		observation.ObservedGeneration = int64Value(status["observedGeneration"])
-		observation.Desired = int32(int64Value(status["desiredNumberScheduled"]))
-		observation.Ready = int32(int64Value(status["numberReady"]))
-		observation.Available = int32(int64Value(status["numberAvailable"]))
-		observation.Updated = int32(int64Value(status["updatedNumberScheduled"]))
-		observation.Unavailable = int32(int64Value(status["numberUnavailable"]))
 	}
 	return observation, nil
 }

@@ -12,8 +12,28 @@ func TestDegradedDaemonSetRetainsControllerStatus(t *testing.T) {
 	release.Workload.Container = "edge-front"
 	raw := []byte(`{"metadata":{"generation":7},"spec":{"template":{"spec":{"containers":[{"name":"edge-front","image":"example"}]}}},"status":{"observedGeneration":6,"desiredNumberScheduled":3,"numberReady":2,"numberAvailable":1,"updatedNumberScheduled":2,"numberUnavailable":2}}`)
 	obs, err := parseDegradedObservation(raw, release)
-	if err != nil || obs.Generation != 7 || obs.ObservedGeneration != 6 || obs.Desired != 3 || obs.Ready != 2 || obs.Available != 1 || obs.Updated != 2 || obs.Unavailable != 2 {
-		t.Fatalf("lost controller state: %+v %v", obs, err)
+	if err != nil || obs.Generation != 7 || obs.ObservedGeneration != 0 || obs.Desired != 0 || obs.Ready != 0 || obs.Available != 0 || obs.Updated != 0 || obs.Unavailable != 0 {
+		t.Fatalf("degraded identity must exclude health state: %+v %v", obs, err)
+	}
+}
+
+func TestRetiredFrontControllerStatus(t *testing.T) {
+	status := map[string]any{"observedGeneration": int64(6), "currentNumberScheduled": int64(0), "desiredNumberScheduled": int64(0), "numberReady": int64(0), "numberMisscheduled": int64(0)}
+	live := map[string]any{"metadata": map[string]any{"generation": int64(6)}, "status": status}
+	if err := verifyRetiredFrontStatus(live); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"observedGeneration", "currentNumberScheduled", "numberReady", "numberAvailable", "numberMisscheduled"} {
+		old := status[key]
+		status[key] = int64(1)
+		if verifyRetiredFrontStatus(live) == nil {
+			t.Fatalf("accepted invalid %s", key)
+		}
+		status[key] = old
+	}
+	delete(status, "desiredNumberScheduled")
+	if verifyRetiredFrontStatus(live) == nil {
+		t.Fatal("accepted missing desired count")
 	}
 }
 

@@ -658,8 +658,7 @@ func prepareOwnedDegradedPredecessor(ctx context.Context, cluster Cluster, relea
 		retired, ok := cluster.(interface {
 			VerifyRetiredFront(context.Context, PlanRelease, []byte) error
 		})
-		if !ok || release.Workload.Kind != "DaemonSet" || release.Workload.Container != "edge-front" ||
-			first.Desired != 0 || first.Ready != 0 || first.Available != 0 || first.Generation != first.ObservedGeneration {
+		if !ok || release.Workload.Kind != "DaemonSet" || release.Workload.Container != "edge-front" {
 			return Observation{}, fmt.Errorf("degraded predecessor manifest drift: LKG=%v retry=%w", lkgDrift, err)
 		}
 		if retiredErr := retired.VerifyRetiredFront(ctx, release, witness); retiredErr != nil {
