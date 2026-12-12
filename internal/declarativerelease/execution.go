@@ -655,7 +655,16 @@ func prepareOwnedDegradedPredecessor(ctx context.Context, cluster Cluster, relea
 		return Observation{}, errors.New("owned degraded predecessor identity is absent")
 	}
 	if err := cluster.Converged(ctx, release, witness); err != nil {
-		return Observation{}, fmt.Errorf("degraded predecessor manifest drift: LKG=%v retry=%w", lkgDrift, err)
+		retired, ok := cluster.(interface {
+			VerifyRetiredFront(context.Context, PlanRelease, []byte) error
+		})
+		if !ok || release.Workload.Kind != "DaemonSet" || release.Workload.Container != "edge-front" ||
+			first.Desired != 0 || first.Ready != 0 || first.Available != 0 || first.Generation != first.ObservedGeneration {
+			return Observation{}, fmt.Errorf("degraded predecessor manifest drift: LKG=%v retry=%w", lkgDrift, err)
+		}
+		if retiredErr := retired.VerifyRetiredFront(ctx, release, witness); retiredErr != nil {
+			return Observation{}, fmt.Errorf("degraded predecessor manifest drift: retry=%v retired=%w", err, retiredErr)
+		}
 	}
 	second, err := cluster.ObserveDegraded(ctx, release, forwardManifest)
 	if err != nil {

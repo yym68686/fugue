@@ -2408,6 +2408,31 @@ func healthSoakDuration(release declarativerelease.PlanRelease) time.Duration {
 }
 
 func (cluster *kubectlCluster) Converged(ctx context.Context, release declarativerelease.PlanRelease, manifest []byte) error {
+	return cluster.verifyResourceSet(ctx, release, manifest, false)
+}
+
+func (cluster *kubectlCluster) VerifyRetiredFront(ctx context.Context, release declarativerelease.PlanRelease, manifest []byte) error {
+	return cluster.verifyResourceSet(ctx, release, manifest, true)
+}
+
+func matchRetiredSelector(desired, live map[string]any) error {
+	podSpec := func(resource map[string]any) map[string]any {
+		return mapField(mapField(mapField(resource, "spec"), "template"), "spec")
+	}
+	pod := podSpec(desired)
+	declared := mapField(pod, "nodeSelector")
+	host, _ := declared["kubernetes.io/hostname"].(string)
+	actual := mapField(podSpec(live), "nodeSelector")
+	if len(declared) != 1 || host == "" || len(actual) != 1 || actual["fugue.io/retired-slot"] != "true" {
+		return errors.New("expected an exact retired Front selector and single-host declaration")
+	}
+	// ResourceSetItem returns a private copy used only for predecessor comparison.
+	pod["nodeSelector"] = map[string]any{"fugue.io/retired-slot": "true"}
+	return nil
+}
+
+func (cluster *kubectlCluster) verifyResourceSet(ctx context.Context, release declarativerelease.PlanRelease, manifest []byte, retired bool) error {
+	matched := false
 	identities, err := declarativerelease.ResourceSetIdentities(manifest)
 	if err != nil {
 		return err
@@ -2428,9 +2453,18 @@ func (cluster *kubectlCluster) Converged(ctx context.Context, release declarativ
 		if decodeErr != nil {
 			return decodeErr
 		}
+		if retired && identity.Kind == "DaemonSet" && identity.Name == release.Workload.Name && identity.Namespace == release.Workload.Namespace && identity.APIVersion == release.Workload.APIVersion {
+			if err := matchRetiredSelector(desired, live); err != nil {
+				return err
+			}
+			matched = true
+		}
 		if mismatch := declarativerelease.ResourceDesiredMismatch(desired, live); mismatch != "" {
 			return fmt.Errorf("declared resource %s/%s has not converged at %s", identity.Kind, identity.Name, mismatch)
 		}
+	}
+	if retired && !matched {
+		return errors.New("retired Front missing from predecessor manifest")
 	}
 	return nil
 }
