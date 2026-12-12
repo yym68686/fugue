@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/observationdiagnostics"
 	"fugue/internal/platformconfig"
+	"fugue/internal/platformproducer/offlinerecovery/edgecode"
 	"fugue/internal/servingidentity"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -50,6 +51,7 @@ type Diagnostics interface {
 }
 
 type Reader struct {
+	business  *edgecode.Reader
 	namespace string
 	inventory Inventory
 	read      Diagnostics
@@ -82,7 +84,12 @@ func OpenInCluster(namespace string, read Diagnostics) (*Reader, error) {
 	if err != nil {
 		return nil, ErrInventory
 	}
-	return New(namespace, kubeInventory{core.Services(namespace), core.Pods(namespace), discovery.EndpointSlices(namespace), core.Nodes()}, read)
+	reader, err := New(namespace, kubeInventory{core.Services(namespace), core.Pods(namespace), discovery.EndpointSlices(namespace), core.Nodes()}, read)
+	if err != nil {
+		return nil, err
+	}
+	reader.business = &edgecode.Reader{Client: hc, BaseURL: cfg.Host, Namespace: namespace}
+	return reader, nil
 }
 
 type kubeInventory struct {

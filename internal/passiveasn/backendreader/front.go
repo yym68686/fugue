@@ -91,8 +91,16 @@ func (r *Reader) ReadFront(ctx context.Context, node model.EdgeNode) (FrontResul
 		return result, ErrDiagnostics
 	}
 	result.Samples, result.Status = backendproof.BindFrontBatch(batch, node, &result.Identity, time.Now().UTC())
-	if result.Status == "ready" {
-		result.Stats = batch.Stats
+	if result.Status == "ready" && batch.Stats != nil {
+		stats := *batch.Stats
+		stats.LastForwardSuccess = time.Time{}
+		if r.business != nil {
+			code, success, err := r.business.ObserveBusiness(ctx, node, false)
+			if err == nil && code.FrontPodUID == backend.PodUID && code.ServiceUID == backend.ServiceUID && success.After(result.Identity.ProcessStartedAt) {
+				stats.LastForwardSuccess = success
+			}
+		}
+		result.Stats = &stats
 	}
 	return result, nil
 }

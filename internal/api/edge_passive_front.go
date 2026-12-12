@@ -91,8 +91,16 @@ func (s *Server) readPassiveFront(ctx context.Context, client *clusterNodeClient
 		return result
 	}
 	result.samples, result.status = backendproof.BindFrontBatch(batch, node, identity, time.Now().UTC())
-	if result.status == "ready" {
-		result.stats = batch.Stats
+	if result.status == "ready" && batch.Stats != nil {
+		stats := *batch.Stats
+		// TCP byte exchange alone cannot establish a successful business request.
+		stats.LastForwardSuccess = time.Time{}
+		reader := capacityCodeReader(client, s.controlPlaneNamespace)
+		code, success, err := reader.ObserveBusiness(ctx, node, false)
+		if err == nil && code.FrontPodUID == backend.PodUID && code.ServiceUID == backend.ServiceUID && success.After(identity.ProcessStartedAt) {
+			stats.LastForwardSuccess = success
+		}
+		result.stats = &stats
 	}
 	return result
 }

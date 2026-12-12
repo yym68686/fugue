@@ -91,6 +91,20 @@ func BindRecovery(hold platformproducer.OfflineEdge, code platformproducer.Capac
 // The caller captures it on both sides of a signed public transfer. Missing,
 // changing, or ambiguous physical ownership keeps the member quarantined.
 func (r Reader) Observe(parent context.Context, edge model.EdgeNode, requireRelease bool) (platformproducer.CapacityCodeIdentity, error) {
+	return r.observe(parent, edge, requireRelease, nil)
+}
+
+// ObserveBusiness returns evidence only after the selected route passes all identity checks.
+func (r Reader) ObserveBusiness(ctx context.Context, edge model.EdgeNode, requireRelease bool) (platformproducer.CapacityCodeIdentity, time.Time, error) {
+	var success time.Time
+	code, err := r.observe(ctx, edge, requireRelease, &success)
+	if err != nil || !code.Valid() {
+		return code, time.Time{}, err
+	}
+	return code, success, nil
+}
+
+func (r Reader) observe(parent context.Context, edge model.EdgeNode, requireRelease bool, success *time.Time) (platformproducer.CapacityCodeIdentity, error) {
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	var result platformproducer.CapacityCodeIdentity
@@ -189,6 +203,12 @@ func (r Reader) Observe(parent context.Context, edge model.EdgeNode, requireRele
 	result = platformproducer.CapacityCodeIdentity{NodeUID: string(node.UID), FrontPodUID: string(front.UID), WorkerPodUID: string(worker.UID), ServiceUID: string(service.UID), AuthorityUID: string(authority.UID), AuthorityRecordDigest: current.Record, WorkerSourceSHA: health.Source, WorkerImageDigest: health.Image, FrontImageDigest: frontImage, ProxyImageDigest: runningCapacityImage(*worker, "caddy"), Slot: health.Slot, Fence: health.Fence, Bundle: health.Bundle}
 	if !result.Valid() {
 		return fail("code_identity_conflict", "code_binding")
+	}
+	if success != nil {
+		at := r.workerBusinessSuccess(ctx, base, worker)
+		if at.After(front.CreationTimestamp.Time) {
+			*success = at
+		}
 	}
 	var latest corev1.ConfigMap
 	if !read(authorityPath, &latest) {
@@ -344,31 +364,9 @@ func (r Reader) readMetadata(ctx context.Context, path string, out any) error {
 }
 
 func (r Reader) readJSON(ctx context.Context, path string, out any, limit int64, strict bool) error {
-	if r.Client == nil || r.BaseURL == "" || r.Namespace == "" {
-		return errors.New("capacity metadata reader not configured")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.BaseURL+path, nil)
+	raw, err := r.readBody(ctx, path, limit, "application/json")
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+r.Token)
-	req.Header.Set("Accept", "application/json")
-	httpClient := *r.Client
-	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return errCapacityMetadataNotFound
-	}
-	if resp.StatusCode != http.StatusOK {
-		return errors.New("capacity metadata read unavailable")
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || int64(len(raw)) > limit {
-		return errors.New("capacity metadata response exceeds bound")
 	}
 	if !strict {
 		return json.Unmarshal(raw, out)
@@ -382,4 +380,37 @@ func (r Reader) readJSON(ctx context.Context, path string, out any, limit int64,
 		return errors.New("unexpected trailing Front observation data")
 	}
 	return nil
+}
+
+func (r Reader) readBody(ctx context.Context, path string, limit int64, accept string) ([]byte, error) {
+	if r.Client == nil || r.BaseURL == "" || r.Namespace == "" {
+		return nil, errors.New("capacity metadata reader not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.BaseURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	// In-cluster client-go transports supply their own rotating credentials.
+	if r.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+r.Token)
+	}
+	req.Header.Set("Accept", accept)
+	httpClient := *r.Client
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errCapacityMetadataNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("capacity metadata read unavailable")
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || int64(len(raw)) > limit {
+		return nil, errors.New("capacity metadata response exceeds bound")
+	}
+	return raw, nil
 }

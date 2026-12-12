@@ -34,7 +34,15 @@ func (s *Server) persistPassiveRecovery(ctx context.Context, nodes map[string]mo
 			if front.node != node.ID || front.status != "ready" || front.identity == nil || front.stats == nil {
 				continue
 			}
-			code, err := s.readOfflineCode(ctx, hold, node)
+			client, err := s.edgeEnrollmentClusterClient()
+			if err != nil {
+				return codeObservationError("code_observation_unavailable", "cluster_client")
+			}
+			code, success, err := capacityCodeReader(client, s.controlPlaneNamespace).ObserveBusiness(ctx, node, hold.Recovery.WorkerTarget != nil)
+			client.closeIdleConnections()
+			if err == nil {
+				code, err = edgecode.BindRecovery(hold, code)
+			}
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
@@ -50,7 +58,7 @@ func (s *Server) persistPassiveRecovery(ctx context.Context, nodes map[string]mo
 				if len(raw) > 4096 || len(raw) != 0 && json.Unmarshal(raw, &old) != nil {
 					return nil, fmt.Errorf("invalid passive recovery checkpoint")
 				}
-				next := old.RecordPassive(hold, code, front.stats.LastForwardFailure, front.stats.LastForwardSuccess, at)
+				next := old.RecordPassive(hold, code, front.stats.LastForwardFailure, success, at)
 				if reflect.DeepEqual(old, next) {
 					return nil, nil
 				}
