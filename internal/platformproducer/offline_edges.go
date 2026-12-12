@@ -206,9 +206,6 @@ func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge) (string, error)
 	return changed, nil
 }
 
-// validateOfflineCapacityHandoffMembership compares the actual signed
-// membership, not the intended holds. The changed edge must already be held.
-// No readmission/withdrawal may share this first custody publication.
 func validateOfflineCapacityHandoffMembership(prior model.PlatformArtifact, candidate *model.PlatformArtifact, before, after []OfflineEdge) ([]OfflineEdge, error) {
 	changed, err := offlineCapacityOnlyChangedEdge(before, after)
 	if err != nil {
@@ -217,10 +214,6 @@ func validateOfflineCapacityHandoffMembership(prior model.PlatformArtifact, cand
 	old, err := PublicationOfflineHolds(prior, before)
 	if err != nil {
 		return nil, err
-	}
-	bad := fmt.Errorf("capacity-policy handoff cannot change effective offline membership")
-	if !slices.ContainsFunc(old, func(hold OfflineEdge) bool { return hold.EdgeID == changed }) {
-		return nil, bad
 	}
 	if candidate == nil {
 		return old, nil
@@ -232,10 +225,16 @@ func validateOfflineCapacityHandoffMembership(prior model.PlatformArtifact, cand
 	match := func(left, right OfflineEdge) bool {
 		return left.EdgeID == right.EdgeID && left.EdgeGroupID == right.EdgeGroupID && left.PublicIPv4 == right.PublicIPv4
 	}
-	if !slices.EqualFunc(old, effective, match) {
-		return nil, bad
+	expected := make([]OfflineEdge, 0, len(after))
+	for _, hold := range after {
+		if hold.EdgeID == changed || slices.ContainsFunc(old, func(previous OfflineEdge) bool { return match(previous, hold) }) {
+			expected = append(expected, hold)
+		}
 	}
-	return old, nil
+	if !slices.EqualFunc(expected, effective, match) {
+		return nil, fmt.Errorf("capacity-policy handoff must exclude the changed edge and preserve unrelated membership")
+	}
+	return effective, nil
 }
 
 func validateOfflinePolicyDelta(previous, next ProjectionPolicyInput) error {

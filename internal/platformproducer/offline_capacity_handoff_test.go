@@ -51,6 +51,7 @@ func TestOfflineCapacityHandoffRequiresTheSameSignedExclusions(t *testing.T) {
 		want      bool
 	}{
 		{"held in predecessor and successor", nil, nil, true},
+		{"expired admission is withdrawn under a new contract", []OfflineRecoveryObservation{handoffRecoveredHold(old, at)}, nil, true},
 		{"unrelated historical recovery is carried", []OfflineRecoveryObservation{handoffRecoveredHold(other, at)}, []OfflineRecoveryObservation{handoffRecoveredHold(other, at)}, true},
 		{"changed quota endpoint is already serving", []OfflineRecoveryObservation{handoffRecoveredHold(old, at)}, []OfflineRecoveryObservation{handoffRecoveredHold(next, at)}, false},
 		{"newly recovered endpoint must publish separately", nil, []OfflineRecoveryObservation{handoffRecoveredHold(next, at)}, false},
@@ -69,8 +70,15 @@ func TestOfflineCapacityHandoffRequiresTheSameSignedExclusions(t *testing.T) {
 			}
 			parent, candidate := artifact(c.prior), artifact(c.successor)
 			testkit.NoErr(t, testkit.Err(PublicationOfflineHolds(parent, before)), "invalid predecessor fixture")
-			if _, err := validateOfflineCapacityHandoffMembership(parent, &candidate, before, after); (err == nil) != c.want {
+			previous, err := validateOfflineCapacityHandoffMembership(parent, nil, before, after)
+			testkit.NoErr(t, err)
+			testkit.Require(t, len(previous) == len(before)-len(c.prior), "incorrect predecessor exclusion count")
+			held, err := validateOfflineCapacityHandoffMembership(parent, &candidate, before, after)
+			if (err == nil) != c.want {
 				t.Fatalf("unexpected membership result: %v", err)
+			}
+			if c.want {
+				testkit.Require(t, len(held) == len(after)-len(c.successor) && held[0].EdgeID == next.EdgeID, "missing successor exclusion")
 			}
 		})
 	}
