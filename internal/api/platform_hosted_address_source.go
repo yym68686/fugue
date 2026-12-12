@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -272,7 +273,7 @@ func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platform
 	}
 	err = s.store.CheckPlatformInputRead(ctx, selections)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("hosted address input read validation: %w", err)
 	}
 	if !old.lkg.ExpiresAt.After(time.Now()) || ctx.Err() != nil {
 		return out, bad
@@ -282,7 +283,7 @@ func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platform
 		validate = s.store.ValidateHostedFleetHandoffSelection
 	}
 	if err = validate(ctx, model.PlatformPublicationPrecondition{ArtifactID: producer.ID, ContentHash: producer.ContentHash, ReleaseID: active.ID, FencingToken: active.FencingToken}, model.PlatformPublicationPrecondition{ArtifactID: old.parent.ID, ContentHash: old.parent.ContentHash, ReleaseID: old.release.ID, FencingToken: old.release.FencingToken}); err != nil {
-		return out, err
+		return out, fmt.Errorf("hosted address producer release %s and full release %s selection: %w", active.ID, old.release.ID, err)
 	}
 	return platformconfig.HostedAddressSource{Publication: pin, PriorIntent: old.intent, Prior: payload, PriorRuntime: old.snapshot, PriorRoute: &old.route, PriorTLS: &tls,
 		Authority:          platformconfig.HostedProposalAuthority{Producer: model.PlatformPublicationPrecondition{ArtifactID: producer.ID, ContentHash: producer.ContentHash, ReleaseID: active.ID, FencingToken: active.FencingToken}, LKGID: old.lkg.ID, EvidenceHash: old.lkg.VerificationEvidenceHash, ExpiresAt: old.lkg.ExpiresAt},
