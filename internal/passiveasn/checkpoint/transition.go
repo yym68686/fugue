@@ -20,6 +20,7 @@ const (
 // Observation contains one pass's inputs. Applying it does not read or write
 // storage; the caller is responsible for choosing and fencing the checkpoint.
 type Observation struct {
+	ForwardSuccess     map[string]time.Time
 	At                 time.Time
 	Windows            evidence.ClosedWindows
 	Classification     evidence.ClosedClassification
@@ -51,6 +52,9 @@ func (o Observation) Apply(raw []byte) ([]byte, TransitionResult, error) {
 	var last State
 	if len(raw) > 0 && json.Unmarshal(raw, &last) != nil {
 		return nil, result, errors.New("passive ASN checkpoint is invalid")
+	}
+	if o.At.Before(last.ObservedAt) || o.At.Before(last.ForwardingAt) {
+		return nil, result, nil
 	}
 	resolve, mapping := o.Attribution.Lookup, o.Attribution.Mapping
 	current, historical := o.Classification.Current, o.Classification.Prior
@@ -120,8 +124,7 @@ func (o Observation) Apply(raw []byte) ([]byte, TransitionResult, error) {
 	next.ObservedAt = o.At
 	next.Classification = o.Classification.Witness
 	next.CohortExploration = true
-	next.ExplorationHolds = o.Holds
-	next.ForwardingFailures = o.ForwardingFailures
+	o.mergeFailures(last, &next)
 	cohorts := collectCohorts(o.Identities, resolve, o.Windows.Current, o.Windows.Prior)
 	next.Cohorts = retainCohorts(cohorts, next.Cohorts, resolve)
 	if o.DNSProofs != nil {
@@ -139,7 +142,7 @@ func (o Observation) Apply(raw []byte) ([]byte, TransitionResult, error) {
 			result.DNSVerified++
 		}
 	}
-	if !changed && last.ObservedAt.Equal(o.At) {
+	if !changed && last.ObservedAt.Equal(o.At) && slices.Equal(last.ForwardingFailures, next.ForwardingFailures) {
 		return nil, result, nil
 	}
 	encoded, err := json.Marshal(next)

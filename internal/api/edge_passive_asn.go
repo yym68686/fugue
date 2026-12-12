@@ -38,7 +38,83 @@ func (s *Server) StartBackgroundPassiveASN(ctx context.Context) {
 	if s.log != nil {
 		logf = s.log.Printf
 	}
+	fastCtx, stop := context.WithCancel(ctx)
+	var fast sync.WaitGroup
+	fast.Go(func() { s.runPassiveForwarding(fastCtx) })
 	s.passiveASN.Run(ctx, s.store.WithAPIPassiveASNObservation, s.observePassiveASN, logf)
+	stop()
+	fast.Wait()
+}
+
+func (s *Server) runPassiveForwarding(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	var lastWarning time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		pass, cancel := context.WithTimeout(ctx, 4*time.Second)
+		_, err := s.store.WithAPIPassiveASNObservation(pass, func() error {
+			return s.observePassiveForwarding(pass, time.Now().UTC())
+		})
+		cancel()
+		if err != nil && ctx.Err() == nil && s.log != nil && time.Since(lastWarning) >= time.Minute {
+			s.log.Printf("passive forwarding update failed: %v", err)
+			lastWarning = time.Now()
+		}
+	}
+}
+
+func (s *Server) observePassiveForwarding(ctx context.Context, at time.Time) error {
+	nodes, _, err := s.store.ListActiveEdgeNodes("")
+	if err != nil {
+		return err
+	}
+	if len(nodes) > 32 {
+		return errors.New("passive forwarding inventory exceeds observation bound")
+	}
+	eligible := make([]model.EdgeNode, 0, len(nodes))
+	byID := make(map[string]model.EdgeNode, len(nodes))
+	for _, node := range nodes {
+		if !evidence.EligibleFront(node, at) {
+			continue
+		}
+		if _, exists := byID[node.ID]; exists {
+			return errors.New("ambiguous passive forwarding identity")
+		}
+		byID[node.ID] = node
+		eligible = append(eligible, node)
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	fronts := s.collectPassiveFronts(readCtx, eligible)
+	cancel()
+	obs := checkpoint.Observation{At: at, ForwardSuccess: make(map[string]time.Time)}
+	obs.Identities = make(map[string]edgequality.PassiveEdgeIdentity)
+	for _, read := range fronts {
+		node, found := byID[read.node]
+		if !found || read.status != "ready" || read.identity == nil || read.stats == nil {
+			continue
+		}
+		if read.stats.ForwardingFailed() {
+			for _, address := range []string{node.PublicIPv4, node.PublicIPv6} {
+				if address != "" {
+					obs.ForwardingFailures = append(obs.ForwardingFailures, edgequality.PassiveEndpoint{EdgeID: node.ID, GroupID: node.EdgeGroupID, Address: address})
+				}
+			}
+		} else if !read.stats.LastForwardSuccess.IsZero() {
+			obs.Identities[node.ID] = edgequality.PassiveEdgeIdentity{GroupID: node.EdgeGroupID, IPv4: node.PublicIPv4, IPv6: node.PublicIPv6}
+			obs.ForwardSuccess[node.ID] = read.stats.LastForwardSuccess
+		}
+	}
+	if len(obs.ForwardingFailures)+len(obs.ForwardSuccess) > 0 {
+		if _, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, obs.ApplyForwarding); err != nil {
+			return err
+		}
+	}
+	return s.persistPassiveRecovery(ctx, byID, fronts)
 }
 
 func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveobservation.Window, error) {
@@ -116,8 +192,12 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 		}
 	}
 	cancel()
+	successes := make(map[string]time.Time)
 	for edge, id := range identities {
 		row := fleet[edge]
+		if row.Status == "ready" && id.Front != nil && row.Stats != nil && !row.Stats.ForwardingFailed() {
+			successes[edge] = row.Stats.LastForwardSuccess
+		}
 		// Without a selected Front providing feedback, the endpoint may
 		// keep serving but must not receive exploratory traffic.
 		if row.Status == "ready" && !passiveobservation.ExplorationHold(row.Stats) {
@@ -162,7 +242,8 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	s.observePassiveASNDNS(ctx, policies, &window)
 	if rules > 0 || mapping == evidence.RISMapping {
 		observation := checkpoint.Observation{
-			At: now, Windows: windows, Classification: classification, Identities: identities,
+			ForwardSuccess: successes,
+			At:             now, Windows: windows, Classification: classification, Identities: identities,
 			Attribution: attribution, Holds: holds, ForwardingFailures: failures, DNSProofs: window.dnsProofs,
 		}
 		updated, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, func(raw []byte) ([]byte, error) {

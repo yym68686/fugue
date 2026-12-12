@@ -136,7 +136,7 @@ func (p RouteProjection) validate(now time.Time, current ReleaseBinding) error {
 		return errProjection
 	}
 	for i, hold := range p.RouteHolds {
-		if hold.Recovery == nil || hold.Recovery.Capacity != nil ||
+		if hold.Recovery == nil || !hold.Recovery.PassiveSince.IsZero() || hold.Recovery.Capacity != nil ||
 			p.RouteKeys != nil && p.RouteKeys[i] != platformproducer.OfflineRecoveryDigest(hold) {
 			return errProjection
 		}

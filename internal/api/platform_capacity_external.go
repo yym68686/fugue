@@ -38,6 +38,10 @@ func (s *Server) externalCapacityHolds(ctx context.Context) ([]platformproducer.
 	if !externalCapacityRecoveryEnabled() {
 		return nil, errors.New("external capacity observation is not configured")
 	}
+	return s.signedRecoveryHolds(ctx)
+}
+
+func (s *Server) signedRecoveryHolds(ctx context.Context) ([]platformproducer.OfflineEdge, error) {
 	artifact, _, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow")
 	if err != nil || !found {
 		return nil, errors.New("active recovery policy unavailable")

@@ -18,6 +18,7 @@ const OfflineRecoveryMetadata = "producer_offline_recovery"
 const OfflinePredecessorMetadata = "producer_offline_predecessor"
 
 type OfflineEdgeRecoveryPolicy struct {
+	PassiveSince         time.Time               `json:"passive_since,omitzero"`
 	Hostname             string                  `json:"hostname"`
 	Path                 string                  `json:"path"`
 	ProbeIntervalSeconds int                     `json:"probe_interval_seconds"`
@@ -53,6 +54,15 @@ func (t OfflineWorkerTarget) Matches(c CapacityCodeIdentity) bool {
 }
 
 func (p OfflineEdgeRecoveryPolicy) Validate() error {
+	if !p.PassiveSince.IsZero() {
+		if p.Capacity != nil || p.Hostname != "" || p.Path != "" || p.ProbeIntervalSeconds != 0 || p.ProbeTimeoutSeconds != 0 || p.FreshnessSeconds != 0 {
+			return fmt.Errorf("passive recovery cannot include active probe settings")
+		}
+		if p.SuccessThreshold < 1 || p.SuccessThreshold > 5 || p.FailureThreshold != 1 || p.WorkerTarget != nil && !p.WorkerTarget.valid() {
+			return fmt.Errorf("invalid passive recovery thresholds or Worker identity")
+		}
+		return nil
+	}
 	u, err := url.ParseRequestURI(p.Path)
 	if p.Hostname == "" || len(p.Hostname) > 253 || strings.ToLower(p.Hostname) != p.Hostname || !strings.Contains(p.Hostname, ".") || len(p.Path) > 1024 || !strings.HasPrefix(p.Path, "/") || strings.HasPrefix(p.Path, "//") || err != nil || u.RawQuery != "" || u.Fragment != "" || u.Host != "" {
 		return fmt.Errorf("invalid recovery probe target")
@@ -84,20 +94,22 @@ func (p OfflineEdgeRecoveryPolicy) Validate() error {
 // This is a rebuildable observation. Only a signed candidate can pin it for
 // historical membership; this checkpoint is never serving authority.
 type OfflineRecoveryObservation struct {
-	CodeDetail        string                      `json:"code_detail,omitempty"`
-	CodePlan          *model.EdgeCodeRecoveryPlan `json:"code_plan,omitempty"`
-	EdgeID            string                      `json:"edge_id"`
-	DeclarationDigest string                      `json:"declaration_digest"`
-	LastAttempt       time.Time                   `json:"last_attempt"`
-	LastSuccess       time.Time                   `json:"last_success"`
-	ProofValidUntil   time.Time                   `json:"proof_valid_until"`
-	Successes         int                         `json:"successes"`
-	Failures          int                         `json:"failures"`
-	Admitted          bool                        `json:"admitted"`
-	FirstSuccess      time.Time                   `json:"first_success,omitzero"`
-	LastResult        string                      `json:"last_result,omitempty"`
-	Capacity          *CapacityRecoveryEvidence   `json:"capacity,omitempty"`
-	RouteCode         *CapacityCodeIdentity       `json:"route_code,omitempty"`
+	PassiveIdentitySince time.Time                   `json:"passive_identity_since,omitzero"`
+	PassiveFailure       time.Time                   `json:"passive_failure,omitzero"`
+	CodeDetail           string                      `json:"code_detail,omitempty"`
+	CodePlan             *model.EdgeCodeRecoveryPlan `json:"code_plan,omitempty"`
+	EdgeID               string                      `json:"edge_id"`
+	DeclarationDigest    string                      `json:"declaration_digest"`
+	LastAttempt          time.Time                   `json:"last_attempt"`
+	LastSuccess          time.Time                   `json:"last_success"`
+	ProofValidUntil      time.Time                   `json:"proof_valid_until"`
+	Successes            int                         `json:"successes"`
+	Failures             int                         `json:"failures"`
+	Admitted             bool                        `json:"admitted"`
+	FirstSuccess         time.Time                   `json:"first_success,omitzero"`
+	LastResult           string                      `json:"last_result,omitempty"`
+	Capacity             *CapacityRecoveryEvidence   `json:"capacity,omitempty"`
+	RouteCode            *CapacityCodeIdentity       `json:"route_code,omitempty"`
 }
 
 func OfflineRecoveryKey(hold OfflineEdge) string {
@@ -118,8 +130,52 @@ func OfflineRecoveryDigest(hold OfflineEdge) string {
 	return d
 }
 
+// RecordPassive consumes cumulative Front timestamps. Repeated reads of the
+// same connection must never advance the recovery threshold.
+func (o OfflineRecoveryObservation) RecordPassive(hold OfflineEdge, code CapacityCodeIdentity, failure, success, observed time.Time) OfflineRecoveryObservation {
+	p := hold.Recovery
+	if p == nil || p.PassiveSince.IsZero() || p.Validate() != nil || !code.Valid() || observed.Before(p.PassiveSince) || failure.After(observed) || success.After(observed) {
+		return o
+	}
+	digest := OfflineRecoveryDigest(hold)
+	if o.DeclarationDigest == digest && observed.Before(o.LastAttempt) {
+		return o
+	}
+	if o.DeclarationDigest != digest || o.EdgeID != hold.EdgeID || o.RouteCode == nil || *o.RouteCode != code {
+		return OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: digest, RouteCode: &code, PassiveIdentitySince: observed, LastAttempt: observed}
+	}
+	if failure.After(p.PassiveSince) && failure.After(o.PassiveFailure) {
+		o.PassiveFailure = failure
+		o.LastAttempt = observed
+		o.FirstSuccess, o.LastSuccess = time.Time{}, time.Time{}
+		o.Admitted, o.Successes, o.Failures = false, 0, 1
+		o.LastResult = "passive_forward_failed"
+	}
+	if !success.After(p.PassiveSince) || !success.After(o.PassiveIdentitySince) || !success.After(o.PassiveFailure) || !success.After(o.LastSuccess) || o.Admitted {
+		return o
+	}
+	if o.Successes == 0 {
+		o.FirstSuccess = success
+	}
+	o.LastAttempt, o.LastSuccess, o.Failures = observed, success, 0
+	o.Successes++
+	o.Admitted = o.Successes == p.SuccessThreshold
+	o.LastResult = "passive_forward_verified"
+	return o
+}
+
 func (o OfflineRecoveryObservation) Ready(hold OfflineEdge, at time.Time) bool {
 	p := hold.Recovery
+	if p != nil && !p.PassiveSince.IsZero() {
+		return p.Validate() == nil && p.Capacity == nil && o.Capacity == nil &&
+			o.EdgeID == hold.EdgeID && o.DeclarationDigest == OfflineRecoveryDigest(hold) &&
+			o.LastResult == "passive_forward_verified" && o.Admitted && o.Failures == 0 &&
+			!o.PassiveIdentitySince.Before(p.PassiveSince) && o.FirstSuccess.After(o.PassiveIdentitySince) &&
+			o.Successes == p.SuccessThreshold && o.FirstSuccess.After(p.PassiveSince) && o.FirstSuccess.After(o.PassiveFailure) &&
+			!o.FirstSuccess.After(o.LastSuccess) && (p.SuccessThreshold == 1 || o.LastSuccess.After(o.FirstSuccess)) &&
+			!o.LastSuccess.After(o.LastAttempt) && !o.LastAttempt.After(at) &&
+			o.RouteCode != nil && o.RouteCode.Valid() && (p.WorkerTarget == nil || p.WorkerTarget.Matches(*o.RouteCode))
+	}
 	if p != nil && p.WorkerTarget != nil {
 		if p.Capacity != nil {
 			if o.Capacity == nil || !p.WorkerTarget.Matches(o.Capacity.Code) {

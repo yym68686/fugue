@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"time"
 
 	"fugue/internal/model"
@@ -14,6 +15,55 @@ import (
 	"fugue/internal/platformproducer/offlinerecovery/edgecode"
 	"fugue/internal/store"
 )
+
+func (s *Server) persistPassiveRecovery(ctx context.Context, nodes map[string]model.EdgeNode, fronts []passiveFrontRead) error {
+	holds, err := s.signedRecoveryHolds(ctx)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, hold := range holds {
+		if hold.Recovery == nil || hold.Recovery.PassiveSince.IsZero() {
+			continue
+		}
+		node, found := nodes[hold.EdgeID]
+		if !found || node.Draining || node.EdgeGroupID != hold.EdgeGroupID || node.PublicIPv4 != hold.PublicIPv4 {
+			continue
+		}
+		for _, front := range fronts {
+			if front.node != node.ID || front.status != "ready" || front.identity == nil || front.stats == nil {
+				continue
+			}
+			code, err := s.readOfflineCode(ctx, hold, node)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if code.FrontPodUID != front.identity.Backend.PodUID || !code.Valid() {
+				continue
+			}
+			at := time.Now().UTC()
+			_, err = s.store.UpdateObservationCheckpoint(ctx, platformproducer.OfflineRecoveryKey(hold), func(raw []byte) ([]byte, error) {
+				var old platformproducer.OfflineRecoveryObservation
+				if len(raw) > 4096 || len(raw) != 0 && json.Unmarshal(raw, &old) != nil {
+					return nil, fmt.Errorf("invalid passive recovery checkpoint")
+				}
+				next := old.RecordPassive(hold, code, front.stats.LastForwardFailure, front.stats.LastForwardSuccess, at)
+				if reflect.DeepEqual(old, next) {
+					return nil, nil
+				}
+				return json.Marshal(next)
+			})
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+			break
+		}
+	}
+	return firstErr
+}
 
 func (s *Server) readOfflineRecovery(ctx context.Context, hold platformproducer.OfflineEdge) (platformproducer.OfflineRecoveryObservation, error) {
 	return offlinerecovery.ReadObservation(ctx, s.store.ReadObservationCheckpoint, hold)
@@ -41,14 +91,14 @@ func (s *Server) offlineRecoveryReady(ctx context.Context, hold platformproducer
 	if !o.Ready(hold, at) {
 		return false
 	}
-	if !offlinerecovery.RequiresRouteCode(hold) && hold.Recovery.WorkerTarget == nil {
+	if hold.Recovery.PassiveSince.IsZero() && !offlinerecovery.RequiresRouteCode(hold) && hold.Recovery.WorkerTarget == nil {
 		return true
 	}
 	expected := o.RouteCode
 	if hold.Recovery.Capacity != nil && o.Capacity != nil {
 		expected = &o.Capacity.Code
 	}
-	if expected == nil || !expected.Valid() || hold.Recovery.Capacity == nil && o.LastResult != "route_code_verified" || node.ID != hold.EdgeID ||
+	if expected == nil || !expected.Valid() || hold.Recovery.PassiveSince.IsZero() && hold.Recovery.Capacity == nil && o.LastResult != "route_code_verified" || node.ID != hold.EdgeID ||
 		node.EdgeGroupID != hold.EdgeGroupID || node.PublicIPv4 != hold.PublicIPv4 || node.Draining ||
 		!edgeNodeRouteServingCapable(node, time.Now().UTC()) {
 		return false
@@ -113,7 +163,7 @@ func (s *Server) effectiveOfflineEdgeHolds(ctx context.Context, nodes []model.Ed
 				}
 				continue
 			}
-			if (offlinerecovery.RequiresRouteCode(hold) || hold.Recovery.WorkerTarget != nil) && inventory == nil {
+			if (!hold.Recovery.PassiveSince.IsZero() || offlinerecovery.RequiresRouteCode(hold) || hold.Recovery.WorkerTarget != nil) && inventory == nil {
 				inventory = make(map[string]model.EdgeNode, len(nodes))
 				for _, node := range nodes {
 					inventory[node.ID] = node

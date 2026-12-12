@@ -12,6 +12,8 @@ import (
 )
 
 type State struct {
+	ForwardingAt       time.Time                                   `json:"forwarding_at,omitzero"`
+	FailureSince       map[string]time.Time                        `json:"failure_since,omitempty"`
 	CohortExploration  bool                                        `json:"cohort_exploration,omitempty"`
 	Mapping            string                                      `json:"mapping"`
 	Comparisons        map[string]edgequality.PassiveASNComparison `json:"comparisons"`

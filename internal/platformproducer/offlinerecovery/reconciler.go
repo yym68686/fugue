@@ -185,7 +185,7 @@ func validateRouteOnlyHolds(holds []platformproducer.OfflineEdge) error {
 		return err
 	}
 	for _, hold := range holds {
-		if hold.Recovery == nil || hold.Recovery.Capacity != nil {
+		if hold.Recovery == nil || !hold.Recovery.PassiveSince.IsZero() || hold.Recovery.Capacity != nil {
 			return errors.New("verified route projection contains a non-route recovery task")
 		}
 	}
@@ -195,7 +195,7 @@ func validateRouteOnlyHolds(holds []platformproducer.OfflineEdge) error {
 func authorizedHolds(holds []platformproducer.OfflineEdge, routes []model.PlatformRoute, externalCapacity bool) ([]platformproducer.OfflineEdge, error) {
 	var enabled []platformproducer.OfflineEdge
 	for _, hold := range holds {
-		if hold.Recovery == nil || hold.Recovery.Capacity != nil && externalCapacity {
+		if hold.Recovery == nil || !hold.Recovery.PassiveSince.IsZero() || hold.Recovery.Capacity != nil && externalCapacity {
 			continue
 		}
 		authorized := false
