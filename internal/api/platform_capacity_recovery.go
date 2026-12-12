@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"reflect"
 	"slices"
 	"time"
@@ -63,16 +64,23 @@ func (s *Server) prepareCapacityRecovery(ctx context.Context, hold platformprodu
 	}
 	var reference model.EdgeNode
 	var referenceProof routeprobe.Proof
+	var heldCount, lookupFailures, ineligible, proofFailures int
 	for _, id := range hold.Recovery.Capacity.ReferenceEdgeIDs {
 		if ctx.Err() != nil {
 			break
 		}
 		// A recovery subject cannot serve as another subject's control sample.
 		if slices.ContainsFunc(holds, func(h platformproducer.OfflineEdge) bool { return h.EdgeID == id }) {
+			heldCount++
 			continue
 		}
 		candidate, _, err := s.store.GetEdgeNode(id)
-		if err != nil || candidate.ID == node.ID || candidate.PublicIPv4 == node.PublicIPv4 || !edgeNodeRouteServingCapable(candidate, time.Now().UTC()) || candidate.Draining {
+		if err != nil {
+			lookupFailures++
+			continue
+		}
+		if candidate.ID == node.ID || candidate.PublicIPv4 == node.PublicIPv4 || !edgeNodeRouteServingCapable(candidate, time.Now().UTC()) || candidate.Draining {
+			ineligible++
 			continue
 		}
 		p, err := getProof(candidate)
@@ -80,8 +88,12 @@ func (s *Server) prepareCapacityRecovery(ctx context.Context, hold platformprodu
 			reference, referenceProof = candidate, p
 			break
 		}
+		proofFailures++
 	}
 	if reference.ID == "" {
+		slog.WarnContext(ctx, "capacity recovery reference selection failed", "edge", hold.EdgeID,
+			"held", heldCount, "lookup_failures", lookupFailures, "ineligible", ineligible,
+			"proof_failures", proofFailures, "context_error", ctx.Err())
 		return fail("reference_unavailable")
 	}
 	seed := make([]byte, 32)
@@ -179,6 +191,9 @@ func (s *Server) evaluateCapacityRound(hold platformproducer.OfflineEdge, refere
 		}
 		if outcome.Failure != "" || outcome.HTTPStatus != 200 || outcome.Attestation == nil {
 			if permit.EdgeID == reference {
+				slog.Warn("capacity recovery reference response failed", "edge", hold.EdgeID,
+					"reference", reference, "failure", outcome.Failure, "status", outcome.HTTPStatus,
+					"attested", outcome.Attestation != nil, "bytes", outcome.BytesReceived)
 				referenceUnavailable = true
 			} else {
 				subjectUnavailable = true
@@ -189,6 +204,8 @@ func (s *Server) evaluateCapacityRound(hold platformproducer.OfflineEdge, refere
 		e := &platformproducer.CapacityRecoveryEvidence{CheckedAt: at, ReportDigest: clientmeasurement.Digest(raw), ReferenceEdgeID: reference, Bytes: outcome.BytesReceived, ElapsedMilliseconds: elapsed, BytesPerSecond: float64(outcome.BytesReceived) * 1000 / elapsed, Code: code, RouteDigest: permit.RouteDigest}
 		if !e.Passes(*hold.Recovery.Capacity, hold.EdgeID) {
 			if permit.EdgeID == reference {
+				slog.Warn("capacity recovery reference below policy", "edge", hold.EdgeID,
+					"reference", reference, "elapsed_ms", elapsed, "bytes", e.Bytes, "bytes_per_second", e.BytesPerSecond)
 				referenceUnavailable = true
 			} else {
 				belowPolicy = true
