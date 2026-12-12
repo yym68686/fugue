@@ -16,7 +16,21 @@ func (r Reader) workerBusinessSuccess(ctx context.Context, base string, worker *
 		return time.Time{}
 	}
 	path := base + "/pods/" + url.PathEscape(worker.Name)
-	raw, err := r.readBody(ctx, path+":health/proxy/metrics", 8<<20, "text/plain")
+	var port int32
+	for _, container := range worker.Spec.Containers {
+		if container.Name != "edge" {
+			continue
+		}
+		for _, declared := range container.Ports {
+			if declared.Name == "health" && declared.Protocol == corev1.ProtocolTCP {
+				port = declared.ContainerPort
+			}
+		}
+	}
+	if port < 1 || port > 65535 {
+		return time.Time{}
+	}
+	raw, err := r.readBody(ctx, path+":"+strconv.Itoa(int(port))+"/proxy/metrics", 8<<20, "text/plain")
 	if err != nil {
 		return time.Time{}
 	}
