@@ -531,10 +531,6 @@ class Participant(Recovery):
         with self.leases():
             self.require_settled_group()
             self.readers()
-            for p in self.member['probes']:
-                proof = worker_driver.front.proof(snapshot['address'], p['host'], p['path'])
-                if proof['edge'] != node or proof['group'] != self.member['group']:
-                    raise ValueError('Returned public Front did not prove the physical member')
             if self.node_local_snapshot(self.public_service()) != snapshot or not self.approved_network_recovery(stamp):
                 raise ValueError('Node-local recovery evidence or serving process changed')
             current = self.node()

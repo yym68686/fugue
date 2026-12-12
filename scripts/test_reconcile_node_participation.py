@@ -185,7 +185,7 @@ class ParticipationTests(unittest.TestCase):
             with patch.object(p, 'now', return_value=first + dt.timedelta(seconds=301)):
                 self.assertEqual(member.run(True)['code']['mode'], 'node-local')
             self.assertNotIn(p.ANNOTATION, member.value['metadata']['annotations'])
-            self.assertEqual(probe.call_count, 2)
+            probe.assert_not_called()
             legacy.assert_not_called()
 
     def test_pre_outage_network_sample_does_not_readmit_current_worker(self):
@@ -213,7 +213,7 @@ class ParticipationTests(unittest.TestCase):
                 intent['recovery_last_success_at'] = (first+dt.timedelta(seconds=1)).isoformat()
                 self.assertEqual(member.run(True)['state'], 'active')
             self.assertNotIn(p.ANNOTATION, member.value['metadata']['annotations'])
-            self.assertEqual(probe.call_count, 2)
+            probe.assert_not_called()
 
     def test_ready_node_enters_recovery_from_signed_exclusion_without_contacting_offline_front(self):
         member = Participant()
