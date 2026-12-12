@@ -72,15 +72,23 @@ func TestPassiveForwardingIgnoresUpstream503(t *testing.T) {
 		if _, err = reader.ReadString('\n'); err != nil {
 			t.Fatal(err)
 		}
+		// Drain the request headers before close so unread data cannot reset the TCP stream.
+		if line, err := reader.ReadString('\n'); err != nil || line != "\r\n" {
+			t.Fatalf("request terminator %q: %v", line, err)
+		}
 		if _, err = io.WriteString(worker, response); err != nil {
 			t.Fatal(err)
 		}
-		worker.Close()
 		data := make([]byte, len(response))
 		if _, err = io.ReadFull(client, data); err != nil || string(data) != response {
 			t.Fatalf("response %q: %v", data, err)
 		}
 		client.Close()
+		// Wait for the proxy's TCP half-close before closing the response side.
+		if _, err := reader.ReadByte(); err != io.EOF {
+			t.Fatalf("expected request EOF, got %v", err)
+		}
+		worker.Close()
 		select {
 		case <-done:
 		case <-time.After(time.Second):
