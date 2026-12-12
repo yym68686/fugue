@@ -317,8 +317,15 @@ def observe(config, *, node_worker=False, pinned_serving=False, shared_state=Non
         for target in config["probes"]:
             previous = proof(old["status"]["podIP"], target["host"], target["path"])
             current = proof(candidate["status"]["podIP"], target["host"], target["path"])
-            if previous != current or current["edge"] != config["node"] or current["group"] != config["group"]:
-                raise ValueError("candidate Front route or publication differs")
+            differences = {key for key in previous.keys() | current.keys()
+                           if key not in previous or key not in current or previous[key] != current[key]}
+            if current["edge"] != config["node"]:
+                differences.add("expected_edge")
+            if current["group"] != config["group"]:
+                differences.add("expected_group")
+            if differences:
+                fields = ",".join(sorted(differences))
+                raise ValueError(f"candidate Front route or publication differs for {target['host']} ({fields})")
             proofs.append({"host": target["host"], "path": target["path"], "proof_digest": "sha256:" + hashlib.sha256(canonical(current).encode()).hexdigest()})
         if shared_state is None:
             unchanged = state(config, old) == before and state(config, candidate) == before
