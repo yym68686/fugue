@@ -212,6 +212,7 @@ func (st *dnsServingState) answerObserved(req *dns.Msg, remote string, now time.
 		return resp
 	}
 	recordName, rows, exists := st.rowsForQuery(zone, name, q.Qtype)
+	passiveWithdrawal := false
 	answer := func(kind string) {
 		for _, entry := range rows {
 			if entry.record.Type != kind {
@@ -253,6 +254,16 @@ func (st *dnsServingState) answerObserved(req *dns.Msg, remote string, now time.
 			if passive != nil {
 				applyPassiveASNSelection(passive, records[0], rrs, &audit, selectionAt)
 				passiveScope = passive.Scope
+				if passive.Decision.Mode == "active" && passive.Decision.Reason == "forwarding_failure_no_alternative" {
+					audit.Answered = nil
+					audit.SelectionResult = passive.Decision.Reason
+					capture.record(entry, &records[0], hint, selectionAt, audit, "")
+					// A successor route proof cannot clear a forwarding failure.
+					passiveWithdrawal = true
+					resp.Rcode = dns.RcodeServerFailure
+					resp.Answer = nil
+					return
+				}
 			}
 			capture.record(entry, &records[0], hint, selectionAt, audit, "")
 			// A route quorum may survive only on candidates excluded by the
@@ -269,6 +280,9 @@ func (st *dnsServingState) answerObserved(req *dns.Msg, remote string, now time.
 		}
 	}
 	answer(dns.TypeToString[q.Qtype])
+	if resp.Rcode == dns.RcodeServerFailure && passiveWithdrawal {
+		return resp
+	}
 	if resp.Rcode == dns.RcodeSuccess && len(resp.Answer) == 0 && (q.Qtype == dns.TypeA || q.Qtype == dns.TypeAAAA) {
 		answer("CNAME")
 	}

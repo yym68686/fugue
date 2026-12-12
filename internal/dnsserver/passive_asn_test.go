@@ -53,6 +53,9 @@ func TestPassiveASNForwardingFailoverAndRecovery(t *testing.T) {
 	keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
 	p := runtime.view.Publication
 	primary, backup := p.Pairs[0].Left, p.Pairs[0].Right
+	successor, _, _ := passiveASNTestRuntime(t, "active", true)
+	successor.record.Candidate.Artifact.ID = "successor"
+	st.transition = &dnsRecordTransition{state: successor, hosts: map[string]bool{"target.example.test": true}}
 	assignment := st.record.Candidate.Assignment
 	assignment.ArtifactID = st.record.Candidate.Artifact.ID
 	assignment.ContentHash = st.record.Candidate.Artifact.ContentHash
@@ -63,6 +66,7 @@ func TestPassiveASNForwardingFailoverAndRecovery(t *testing.T) {
 	}{
 		{"missing feedback", []edgequality.PassiveEndpoint{primary}, nil, primary.Address},
 		{"failed primary", []edgequality.PassiveEndpoint{primary}, []edgequality.PassiveEndpoint{primary}, backup.Address},
+		{"all failed", []edgequality.PassiveEndpoint{primary, backup}, []edgequality.PassiveEndpoint{primary, backup}, ""},
 		{"recovered primary", nil, nil, primary.Address},
 		{"failed preferred challenger", []edgequality.PassiveEndpoint{backup}, []edgequality.PassiveEndpoint{backup}, primary.Address},
 	} {
@@ -76,6 +80,16 @@ func TestPassiveASNForwardingFailoverAndRecovery(t *testing.T) {
 			req = passiveASNTestQuery("203.0.113.0", 24)
 		}
 		ans := st.answerObserved(req, "198.51.100.2:53", now, nil, runtime)
+		if tc.want == "" {
+			fallback := successor.answerObserved(req, "198.51.100.2:53", now, nil, runtime)
+			if fallback.Rcode != dns.RcodeSuccess || len(fallback.Answer) == 0 {
+				t.Fatalf("expected a usable successor to exercise withdrawal: %v", fallback)
+			}
+			if ans.Rcode != dns.RcodeServerFailure || len(ans.Answer) != 0 {
+				t.Fatalf("%s: expected SERVFAIL without addresses, got %v", tc.name, ans)
+			}
+			continue
+		}
 		if ans.Rcode != dns.RcodeSuccess || len(ans.Answer) != 1 || ans.Answer[0].(*dns.A).A.String() != tc.want {
 			t.Fatalf("%s: expected %s, got %v", tc.name, tc.want, ans)
 		}
@@ -135,8 +149,8 @@ func TestPassiveASNRefreshFollowsBindingWithoutUsingStaleEvidence(t *testing.T) 
 	testkit.Require(t, !(!binding.refreshDue(binding, time.Time{}, now, nil) ||
 		binding.refreshDue(binding, now.Add(-5*time.Second), now, nil) ||
 		!binding.refreshDue(binding, now.Add(-15*time.Second), now, nil) ||
-		binding.refreshDue(binding, now.Add(-30*time.Second), now, rt.view) ||
-		!binding.refreshDue(binding, now.Add(-time.Minute), now, rt.view)), "refresh budget should distinguish active and pending observations")
+		binding.refreshDue(binding, now.Add(-5*time.Second+time.Nanosecond), now, rt.view) ||
+		!binding.refreshDue(binding, now.Add(-5*time.Second), now, rt.view)), "refresh budget should distinguish active and pending observations")
 	shadow := *rt.view
 	shadow.Mode = "shadow"
 	testkit.Require(t, binding.refreshDue(binding, now.Add(-15*time.Second), now, &shadow), "shadow should be polled for promotion")

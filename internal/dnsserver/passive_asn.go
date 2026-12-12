@@ -84,9 +84,7 @@ func passiveExploration(prefix netip.Prefix, now time.Time) uint64 {
 }
 
 func (s *Service) runPassiveASNDNS(ctx context.Context) {
-	// Detect a newly loaded binding locally rather than waiting a full minute
-	// to fetch it. HTTP work remains serial and bounded even when DNS or the
-	// publisher is recovering.
+	// Keep signed forwarding decisions current without concurrent fetches.
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	var prior passiveASNBinding
@@ -131,7 +129,7 @@ func (b passiveASNBinding) refreshDue(prior passiveASNBinding, attempted, now ti
 	}
 	interval := 15 * time.Second
 	if b.matchesView(view, now) && view.Mode == "active" {
-		interval = time.Minute
+		interval = 5 * time.Second
 	}
 	return now.Sub(attempted) >= interval
 }
