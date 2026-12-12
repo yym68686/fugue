@@ -34,6 +34,35 @@ func TestPassiveRecoveryRequiresDistinctPostFailureTraffic(t *testing.T) {
 	}
 }
 
+func TestPassiveAdmissionWithoutExternalObservations(t *testing.T) {
+	hold, prior, start := singleRecoveryFixture(t)
+	hold.Recovery = &OfflineEdgeRecoveryPolicy{PassiveSince: start, SuccessThreshold: 1, FailureThreshold: 1}
+	code := prior.Capacity.Code
+	var state OfflineRecoveryObservation
+	state = state.RecordPassive(hold, code, time.Time{}, time.Time{}, start)
+	success := start.Add(time.Second)
+	state = state.RecordPassive(hold, code, time.Time{}, success, success)
+	idle := start.Add(7 * 24 * time.Hour)
+	if !state.Ready(hold, idle) {
+		t.Fatal("healthy admission expired without external observations")
+	}
+	failure := idle.Add(time.Second)
+	state = state.RecordPassive(hold, code, failure, success, failure)
+	if state.Ready(hold, failure) {
+		t.Fatal("confirmed forwarding failure did not immediately withdraw admission")
+	}
+	later := failure.Add(24 * time.Hour)
+	state = state.RecordPassive(hold, code, time.Time{}, success, later)
+	if state.Ready(hold, later) {
+		t.Fatal("idle time or replayed traffic restored admission")
+	}
+	fresh := later.Add(time.Second)
+	state = state.RecordPassive(hold, code, failure, fresh, fresh)
+	if !state.Ready(hold, fresh) {
+		t.Fatal("new traffic failed to restore admission without external observations")
+	}
+}
+
 func TestReplacementCannotReusePassiveSuccess(t *testing.T) {
 	hold, prior, at := singleRecoveryFixture(t)
 	hold.Recovery = &OfflineEdgeRecoveryPolicy{PassiveSince: at, SuccessThreshold: 1, FailureThreshold: 1}
