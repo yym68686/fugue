@@ -6,7 +6,7 @@
   "expectedGeneration": 8,
   "generation": 9,
   "rollbackGeneration": 10,
-  "verificationSeconds": 60,
+  "verificationSeconds": 90,
   "observation": {
     "schema": "fugue.front-observation/v1",
     "namespace": "fugue-system",
