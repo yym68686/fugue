@@ -480,12 +480,15 @@ func (s *Service) handleTCPConnection(cfg Config, protocol string, downstream ne
 	} else {
 		slot, _, targets, selected = s.selectedWorker(cfg)
 	}
-	if !selected {
-		return
-	}
 	connection, samplePublic := passiveConnection(cfg, protocol, slot, "", downstream, startedAt)
 	if samplePublic {
 		s.passiveState.eligible.Add(1)
+	}
+	if !selected {
+		if samplePublic {
+			s.recordPassiveForwarding(false, time.Now())
+		}
+		return
 	}
 	target := targets.HTTPSAddress
 	if protocol == ProtocolHTTP {

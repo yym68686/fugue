@@ -10,6 +10,26 @@ import (
 
 type passivePublicTestConn struct{ net.Conn }
 
+func TestPassiveMissingSelectionCountsOnlyPublicHTTPS(t *testing.T) {
+	for _, drain := range []string{"", "drain-grant"} {
+		cfg := Config{EdgeID: "edge-a", EdgeGroupID: "group-a", ProxyProtocol: true,
+			WorkerDrainGrantPath: drain, WorkerTransport: "unavailable", ActiveSlotFile: t.TempDir() + "/absent"}
+		front := NewService(cfg, nil)
+		for range 10 {
+			client, downstream := net.Pipe()
+			front.handleTCPConnection(cfg, ProtocolHTTPS, downstream)
+			client.Close()
+			client, downstream = net.Pipe()
+			front.handleTCPConnection(cfg, ProtocolHTTPS, passivePublicTestConn{downstream})
+			client.Close()
+		}
+		stats := front.passiveStatsLocked(time.Now())
+		if stats.Eligible != 10 || stats.RecentForwardError != 10 || !stats.ForwardingFailed() {
+			t.Fatalf("drain %q: unexpected missing selection counters: %+v", drain, stats)
+		}
+	}
+}
+
 func (passivePublicTestConn) RemoteAddr() net.Addr {
 	return &net.TCPAddr{IP: net.ParseIP("192.0.2.25"), Port: 32100}
 }
