@@ -26,6 +26,29 @@ func attachReleaseHold(n *corev1.Node) {
 	n.Annotations = map[string]string{"fugue.io/edge-release-hold": string(raw)}
 }
 
+func TestMixedBaselineWithHeldExtension(t *testing.T) {
+	nodes := releaseHoldNodes()
+	nodes[0].Labels["fugue.io/edge-workload"] = "static"
+	attachReleaseHold(&nodes[1])
+	attachReleaseHold(&nodes[2])
+	if _, err := FromNodes(nodes, "edge-pool-a", 2); err == nil {
+		t.Fatal("static inventory masked an empty dynamic release")
+	}
+	nodes[2].Annotations = nil
+	cohort, err := FromNodes(nodes, "edge-pool-a", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pods []corev1.Pod
+	for _, node := range nodes {
+		pods = append(pods, corev1.Pod{Spec: corev1.PodSpec{NodeName: node.Name}})
+	}
+	selected := cohort.FilterPods(pods)
+	if cohort.Expected != 1 || len(selected) != 1 || selected[0].Spec.NodeName != nodes[2].Name {
+		t.Fatalf("wrong dynamic membership: %+v", cohort)
+	}
+}
+
 func TestReleaseHoldIsIndependentOfNodeReadyAndPreservesUnheldMembers(t *testing.T) {
 	for _, index := range []int{0, 2} {
 		nodes := releaseHoldNodes()

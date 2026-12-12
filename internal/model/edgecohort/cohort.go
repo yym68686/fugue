@@ -28,7 +28,7 @@ func FromNodes(nodes []corev1.Node, group string, baseline int) (Snapshot, error
 	if group == "" || baseline < 1 || baseline > 100 {
 		return s, errors.New("invalid Edge cohort baseline")
 	}
-	baselineMembers, baselineHolds := 0, 0
+	baselineMembers, excludedBaseline := 0, 0
 	seen := map[string]bool{}
 	for _, n := range nodes {
 		if n.Labels["fugue.io/edge-group-id"] != group || n.Labels["fugue.io/role.edge"] != "true" {
@@ -54,8 +54,15 @@ func FromNodes(nodes []corev1.Node, group string, baseline int) (Snapshot, error
 		phase := n.Labels[PhaseLabel]
 		if phase == "" {
 			baselineMembers++
-			if held {
-				baselineHolds++
+			static := n.Labels["fugue.io/edge-workload"] == "static"
+			if static {
+				if n.Name == "" || n.UID == "" || n.ResourceVersion == "" || n.DeletionTimestamp != nil {
+					return s, errors.New("invalid static Edge inventory identity")
+				}
+				s.Suspended[n.Name] = true
+			}
+			if held || static {
+				excludedBaseline++
 			}
 			continue
 		}
@@ -71,25 +78,25 @@ func FromNodes(nodes []corev1.Node, group string, baseline int) (Snapshot, error
 			return s, errors.New("unknown managed Edge enrollment phase")
 		}
 	}
-	// Only an explicit UID-bound hold may reduce the fixed baseline. Require
-	// its complete physical inventory so a missing or extra baseline member
-	// cannot be silently replaced by a lower minimum. Readiness never does so.
-	if baselineHolds > 0 {
+	// Static members belong to physical inventory but have no dynamic Worker.
+	// Require the complete inventory before subtracting any exclusions.
+	if excludedBaseline > 0 {
 		if baselineMembers != baseline {
 			return s, errors.New("held Edge baseline membership is incomplete or ambiguous")
 		}
-		s.Expected -= baselineHolds
+		s.Expected -= excludedBaseline
 	}
 	// Count the same explicitly enrolled extensions that FilterPods includes.
 	// A suspended extension must not leave an impossible extra required slot.
-	// Without an explicit identity-bound hold, the fixed baseline remains intact,
-	// including when nodes are absent or report scheduling failure.
 	for node := range s.Admitted {
 		if !s.Suspended[node] {
 			s.Expected++
 		}
 	}
-	if s.Expected < 1 || s.Expected > 100 {
+	if s.Expected < 1 {
+		return s, errors.New("no participating dynamic Edge release members")
+	}
+	if s.Expected > 100 {
 		return s, errors.New("managed Edge cohort exceeds capacity")
 	}
 	return s, nil
