@@ -8,6 +8,36 @@ from scripts.test_reconfigure_physical_dns import fixture as physical_fixture
 
 
 class OfflineConfigurationTests(unittest.TestCase):
+    def test_passive_worker_result_binding(self):
+        target = {key: 'test-' + key for key in offline.WORKER_TARGET_FIELDS}
+        code = dict(target)
+        code['worker_release_digest'] = code.pop('release_digest')
+        policy = {'worker_target': target, 'passive_since': '2026-01-01T00:00:00Z'}
+        observation = {'last_result': 'passive_forward_verified', 'route_code': code}
+        self.assertTrue(offline.worker_target_observed(policy, observation))
+        self.assertFalse(offline.worker_target_observed({'worker_target': target}, observation))
+        self.assertFalse(offline.worker_target_observed(policy, dict(observation, last_result='route_code_verified')))
+        code['worker_release_digest'] = 'other'
+        self.assertFalse(offline.worker_target_observed(policy, observation))
+
+    def test_passive_recovery_uses_no_probe_parameters(self):
+        config, _ = self.fixture()
+        policy = config['projection_policy']
+        hold = policy['offline_edges'][0]
+        hold['recovery'] = {'passive_since': '2026-01-01T00:00:00Z',
+                            'success_threshold': 2, 'failure_threshold': 1}
+        self.assertEqual(offline.holds(policy)[0], hold)
+        declaration = dict(edge_id='edge-a', edge_group_id='edge-group-a', public_ipv4='8.8.8.8',
+                           reason='quota_exhausted', recovery=hold['recovery'])
+        self.assertEqual(offline.recovery_declaration_digest(declaration),
+                         'sha256:d0f39425e91255fd25bf4deda99483fefb74c105e8c2d88d3da97cc4b9936762')
+        for key, value in [('capacity', {}), ('hostname', 'app.example.test'),
+                           ('probe_interval_seconds', 300), ('success_threshold', True)]:
+            changed = copy.deepcopy(policy)
+            changed['offline_edges'][0]['recovery'][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                offline.holds(changed)
+
     def test_publication_uses_bounded_complete_preview_client(self):
         import json
         from pathlib import Path

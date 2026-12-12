@@ -45,7 +45,8 @@ def worker_target_observed(recovery, observation):
         capacity = observation.get('capacity')
         code = capacity.get('code') if isinstance(capacity, dict) else None
     else:
-        if observation.get('last_result') != 'route_code_verified':
+        expected = 'passive_forward_verified' if 'passive_since' in recovery else 'route_code_verified'
+        if observation.get('last_result') != expected:
             return False
         code = observation.get('route_code')
     return isinstance(code, dict) and all(code.get('worker_release_digest' if key == 'release_digest' else key) == target[key]
@@ -71,7 +72,18 @@ def holds(policy):
             datetime.date.fromisoformat(hold['expected_recovery_date'])
         if 'keep_hosted_route_tls' in hold and (type(hold['keep_hosted_route_tls']) is not bool or hold['keep_hosted_route_tls'] and (hold['reason'] != 'quota_exhausted' or 'recovery' not in hold)):
             raise ValueError('hosted route/TLS retention requires an explicit quota recovery hold')
-        if 'recovery' in hold:
+        if isinstance(hold.get('recovery'), dict) and 'passive_since' in hold['recovery']:
+            p = hold['recovery']
+            required_policy = {'passive_since', 'success_threshold', 'failure_threshold'}
+            if set(p) - {'worker_target'} != required_policy or not isinstance(p['passive_since'], str):
+                raise ValueError('invalid passive recovery declaration')
+            since = datetime.datetime.strptime(p['passive_since'], '%Y-%m-%dT%H:%M:%SZ')
+            if (since.isoformat() + 'Z' != p['passive_since'] or since == datetime.datetime.min
+                    or type(p['success_threshold']) is not int or not 1 <= p['success_threshold'] <= 5
+                    or type(p['failure_threshold']) is not int or p['failure_threshold'] != 1
+                    or 'worker_target' in p and not valid_worker_target(p['worker_target'])):
+                raise ValueError('invalid passive recovery bounds or Worker identity')
+        elif 'recovery' in hold:
             p = hold['recovery']
             numeric = {'probe_interval_seconds', 'probe_timeout_seconds', 'success_threshold', 'failure_threshold', 'freshness_seconds'}
             if not isinstance(p, dict) or not numeric | {'hostname', 'path'} <= set(p) or set(p) - numeric - {'hostname', 'path', 'capacity', 'worker_target'} or any(type(p[k]) is not int for k in numeric):
@@ -210,7 +222,12 @@ def recovery_declaration_digest(hold):
     if hold.get('expected_recovery_date'):
         value['expected_recovery_date'] = hold['expected_recovery_date']
     if hold.get('recovery'):
-        value['recovery'] = {key: hold['recovery'][key] for key in ('hostname', 'path', 'probe_interval_seconds', 'probe_timeout_seconds', 'success_threshold', 'failure_threshold', 'freshness_seconds')}
+        recovery = hold['recovery']
+        value['recovery'] = {}
+        if 'passive_since' in recovery:
+            value['recovery']['passive_since'] = recovery['passive_since']
+        for key in ('hostname', 'path', 'probe_interval_seconds', 'probe_timeout_seconds', 'success_threshold', 'failure_threshold', 'freshness_seconds'):
+            value['recovery'][key] = recovery.get(key, '' if key in ('hostname', 'path') else 0)
         if 'capacity' in hold['recovery']:
             value['recovery']['capacity'] = {key: hold['recovery']['capacity'][key] for key in ('version', 'traffic_class', 'reference_edge_ids', 'minimum_bytes_per_second', 'max_elapsed_milliseconds', 'minimum_stable_seconds')}
             if hold['recovery']['capacity'].get('retain_admission_seconds'):
@@ -256,6 +273,19 @@ def validate_preview(previous, current, policy):
             at = datetime.datetime.fromisoformat(fact['captured_at'].replace('Z', '+00:00'))
             attempt = datetime.datetime.fromisoformat(o['last_attempt'].replace('Z', '+00:00'))
             success = datetime.datetime.fromisoformat(o['last_success'].replace('Z', '+00:00'))
+            if 'passive_since' in p:
+                since = datetime.datetime.fromisoformat(p['passive_since'].replace('Z', '+00:00'))
+                identity = datetime.datetime.fromisoformat(o['passive_identity_since'].replace('Z', '+00:00'))
+                first = datetime.datetime.fromisoformat(o['first_success'].replace('Z', '+00:00'))
+                failure = datetime.datetime.fromisoformat(o.get('passive_failure', p['passive_since']).replace('Z', '+00:00'))
+                if (since <= identity < first <= success <= attempt <= at and failure < first
+                        and (p['success_threshold'] == 1 or first < success)
+                        and o.get('last_result') == 'passive_forward_verified' and o.get('route_code')
+                        and o.get('failures') == 0 and o.get('successes') == p['success_threshold']
+                        and 'capacity' not in o):
+                    suspended.remove(hold['edge_id'])
+                    break
+                continue
             expiry = datetime.datetime.fromisoformat(o['proof_valid_until'].replace('Z', '+00:00'))
             single = p.get('capacity', {}).get('version') == 'edge-capacity-recovery-single-v3'
             continuity = p.get('capacity', {}).get('version') == 'edge-capacity-recovery-continuity-v2'
