@@ -1179,6 +1179,16 @@ func (cluster *kubectlCluster) applyResourceWithOwnershipConvergence(ctx context
 		if decodeErr != nil {
 			return decodeErr
 		}
+		if retiredFrontTransfer(release, identity, desired, live, applyErr) {
+			// Apply the complete candidate atomically. Changing only the selector
+			// would schedule the retired image before the new template arrives.
+			bound, err := declarativerelease.CanonicalJSON(desired)
+			if err != nil {
+				return err
+			}
+			_, err = cluster.kubectlRun(ctx, bound, append(applyArguments(release, dryRun), "--force-conflicts")...)
+			return err
+		}
 		if evidenceErr := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, release.Workload.FieldManager, applyErr); evidenceErr != nil {
 			return errors.Join(applyErr, evidenceErr)
 		}
@@ -2434,7 +2444,29 @@ func verifyRetiredFrontStatus(live map[string]any) error {
 	return nil
 }
 
-func matchRetiredSelector(desired, live map[string]any) error {
+func retiredFrontTransfer(release declarativerelease.PlanRelease, identity declarativerelease.ResourceIdentity, desired, live map[string]any, failure error) bool {
+	w := release.Workload
+	if w.Container != "edge-front" || w.Kind != "DaemonSet" || identity.Kind != w.Kind || identity.Name != w.Name || identity.Namespace != w.Namespace || identity.APIVersion != w.APIVersion {
+		return false
+	}
+	conflicts, err := parseEmergencySSAConflicts(failure)
+	if err != nil || len(conflicts) != 1 || conflicts[0].manager != "kubectl-patch" || conflicts[0].field != ".spec.template.spec.nodeSelector" {
+		return false
+	}
+	dm, lm := mapField(desired, "metadata"), mapField(live, "metadata")
+	if stringValue(dm["uid"]) == "" || dm["uid"] != lm["uid"] || !validKubernetesResourceVersion(stringValue(dm["resourceVersion"])) || dm["resourceVersion"] != lm["resourceVersion"] || verifyRetiredFrontStatus(live) != nil || !retiredSelectorMatches(desired, live) {
+		return false
+	}
+	for _, raw := range anySlice(lm["managedFields"]) {
+		entry, _ := raw.(map[string]any)
+		if entry["manager"] == "kubectl-patch" && entry["operation"] == "Update" && stringValue(entry["subresource"]) == "" && managedFieldsEntryOwnsPointers(mapField(entry, "fieldsV1"), []string{"/spec/template/spec/nodeSelector"}, true) {
+			return true
+		}
+	}
+	return false
+}
+
+func retiredSelectorMatches(desired, live map[string]any) bool {
 	podSpec := func(resource map[string]any) map[string]any {
 		return mapField(mapField(mapField(resource, "spec"), "template"), "spec")
 	}
@@ -2442,11 +2474,15 @@ func matchRetiredSelector(desired, live map[string]any) error {
 	declared := mapField(pod, "nodeSelector")
 	host, _ := declared["kubernetes.io/hostname"].(string)
 	actual := mapField(podSpec(live), "nodeSelector")
-	if len(declared) != 1 || host == "" || len(actual) != 1 || actual["fugue.io/retired-slot"] != "true" {
+	return len(declared) == 1 && host != "" && len(actual) == 1 && actual["fugue.io/retired-slot"] == "true"
+}
+
+func matchRetiredSelector(desired, live map[string]any) error {
+	if !retiredSelectorMatches(desired, live) {
 		return errors.New("expected an exact retired Front selector and single-host declaration")
 	}
 	// ResourceSetItem returns a private copy used only for predecessor comparison.
-	pod["nodeSelector"] = map[string]any{"fugue.io/retired-slot": "true"}
+	mapField(mapField(mapField(desired, "spec"), "template"), "spec")["nodeSelector"] = map[string]any{"fugue.io/retired-slot": "true"}
 	return nil
 }
 

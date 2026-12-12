@@ -1,10 +1,45 @@
 package main
 
 import (
+	"errors"
 	"testing"
 
 	"fugue/internal/declarativerelease"
 )
+
+func TestRetiredFrontTransfer(t *testing.T) {
+	var release declarativerelease.PlanRelease
+	w := &release.Workload
+	w.Kind, w.Container, w.Name, w.Namespace, w.APIVersion = "DaemonSet", "edge-front", "candidate", "system", "apps/v1"
+	id := declarativerelease.ResourceIdentity{Kind: w.Kind, Name: w.Name, Namespace: w.Namespace, APIVersion: w.APIVersion}
+	desired, err := decodeJSONObject([]byte(`{"metadata":{"uid":"u","resourceVersion":"12"},"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"node"}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := decodeJSONObject([]byte(`{"metadata":{"uid":"u","resourceVersion":"12","generation":3,"managedFields":[{"manager":"kubectl-patch","operation":"Update","fieldsV1":{"f:spec":{"f:template":{"f:spec":{"f:nodeSelector":{}}}}}}]},"spec":{"template":{"spec":{"nodeSelector":{"fugue.io/retired-slot":"true"}}}},"status":{"observedGeneration":3,"desiredNumberScheduled":0,"currentNumberScheduled":0,"numberReady":0,"numberMisscheduled":0}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflict := errors.New(`error: Apply failed with 1 conflict: conflict with "kubectl-patch" using apps/v1: .spec.template.spec.nodeSelector`)
+	if !retiredFrontTransfer(release, id, desired, live, conflict) {
+		t.Fatal("retired candidate rejected")
+	}
+	if retiredFrontTransfer(release, id, desired, live, errors.New(conflict.Error()+"\n"+conflict.Error())) {
+		t.Fatal("multiple conflicts accepted")
+	}
+	for key, value := range map[string]any{"resourceVersion": "13", "uid": "other", "managedFields": nil, "numberReady": int64(1)} {
+		section := mapField(live, "metadata")
+		if key == "numberReady" {
+			section = mapField(live, "status")
+		}
+		old := section[key]
+		section[key] = value
+		if retiredFrontTransfer(release, id, desired, live, conflict) {
+			t.Fatalf("accepted changed %s", key)
+		}
+		section[key] = old
+	}
+}
 
 func TestDegradedDaemonSetRetainsControllerStatus(t *testing.T) {
 	var release declarativerelease.PlanRelease
