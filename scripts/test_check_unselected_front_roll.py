@@ -21,6 +21,23 @@ class RolloutSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeding authorized limit"):
             check_sessions(f"{tcp}{SOCKET}\n", 1)
 
+    def test_retired_slot_requires_exact_empty_controller(self):
+        config = dict(retired=True, daemonSetUID="controller", daemonSetGeneration=6)
+        status = dict(observedGeneration=6, desiredNumberScheduled=0, numberReady=0,
+                      currentNumberScheduled=0, numberMisscheduled=0)
+        template = {"nodeSelector": {"fugue.io/retired-slot": "true"}, "containers": []}
+        workload = {"metadata": {"uid": "controller", "generation": 6}, "status": status,
+                    "spec": {"template": {"spec": template},
+                             "updateStrategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0}}}}
+        self.assertIsNone(guard.check_workload(config, workload, []))
+        with self.assertRaisesRegex(ValueError, "retired Front still has Pods"):
+            guard.check_workload(config, workload, [{}])
+        with self.assertRaisesRegex(ValueError, "Front controller"):
+            guard.check_workload(dict(config, daemonSetGeneration=5), workload, [])
+        template["nodeSelector"] = {"kubernetes.io/hostname": "active"}
+        with self.assertRaisesRegex(ValueError, "Front controller"):
+            guard.check_workload(config, workload, [])
+
     def test_incomplete_inventory_never_means_zero(self):
         for tcp in (f"{HEADER}\n{LISTENERS}", f"{HEADER}\n{HEADER}"):
             with self.assertRaisesRegex(ValueError, "complete TCP inventories"):

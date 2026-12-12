@@ -62,7 +62,14 @@ func TestPassiveForwardingIgnoresUpstream503(t *testing.T) {
 			t.Fatal(err)
 		}
 		worker.SetDeadline(deadline)
-		if _, err = bufio.NewReader(worker).ReadString('\n'); err != nil {
+		reader := bufio.NewReader(worker)
+		if _, err = reader.ReadString('\n'); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = io.WriteString(client, "GET / HTTP/1.0\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = reader.ReadString('\n'); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = io.WriteString(worker, response); err != nil {
@@ -95,5 +102,24 @@ func TestPassiveForwardingIgnoresUpstream503(t *testing.T) {
 	stats = front.passiveStatsLocked(time.Now())
 	if stats.RecentForwardError != 10 || !stats.ForwardingFailed() {
 		t.Fatalf("missing Worker did not trigger failover: %+v", stats)
+	}
+}
+
+func TestPassiveFailureSurvivesIdleAndOlderStreams(t *testing.T) {
+	front := NewService(Config{}, nil)
+	at := time.Now()
+	front.recordForwardingOutcome(false, at, at)
+	front.recordForwardingOutcome(true, at.Add(-time.Second), at.Add(time.Hour))
+	stats := front.passiveStatsLocked(at.Add(time.Hour))
+	if stats.RecentForwardOK != 1 || stats.RecentForwardError != 0 {
+		t.Fatalf("incorrect completion window: %+v", stats)
+	}
+	if !stats.ForwardingFailed() {
+		t.Fatal("lost failure without fresh traffic")
+	}
+	front.recordForwardingOutcome(true, at.Add(time.Hour), at.Add(time.Hour))
+	stats = front.passiveStatsLocked(at.Add(time.Hour))
+	if stats.ForwardingFailed() {
+		t.Fatal("new stream did not recover")
 	}
 }

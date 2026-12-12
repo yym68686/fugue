@@ -32,6 +32,7 @@ const (
 )
 
 type passiveNetworkState struct {
+	lastFailure, lastSuccess                                                       time.Time                        // guarded by passiveMu
 	active                                                                         map[string]passiveLiveConnection // guarded by passiveMu
 	eligible, noPayload, noRTT, invalid, lockBusy                                  atomic.Uint64
 	prefixLimited, bucketLimited, activeLimited, activeSamples, delivery, recorded atomic.Uint64
@@ -215,10 +216,21 @@ func (s *Service) addPassiveSampleLocked(sample, baseline model.EdgeClientNetwor
 	return true
 }
 
-func (s *Service) recordPassiveForwarding(ok bool, now time.Time) {
+func (s *Service) recordPassiveForwarding(ok bool, started time.Time) {
+	s.recordForwardingOutcome(ok, started, time.Now())
+}
+
+func (s *Service) recordForwardingOutcome(ok bool, started, completed time.Time) {
 	s.passiveMu.Lock()
 	defer s.passiveMu.Unlock()
-	if b := s.passiveBucketLocked(now); b != nil {
+	if ok {
+		if started.After(s.passiveState.lastSuccess) {
+			s.passiveState.lastSuccess = started
+		}
+	} else if completed.After(s.passiveState.lastFailure) {
+		s.passiveState.lastFailure = completed
+	}
+	if b := s.passiveBucketLocked(completed); b != nil {
 		if ok {
 			b.forwardOK++
 		} else {
@@ -230,6 +242,7 @@ func (s *Service) recordPassiveForwarding(ok bool, now time.Time) {
 func (s *Service) passiveStatsLocked(now time.Time) frontnetwork.PassiveStats {
 	p := &s.passiveState
 	stats := frontnetwork.PassiveStats{
+		LastForwardFailure: p.lastFailure, LastForwardSuccess: p.lastSuccess,
 		Eligible: p.eligible.Load(), NoPayload: p.noPayload.Load(), NoRTT: p.noRTT.Load(),
 		Invalid: p.invalid.Load(), LockBusy: p.lockBusy.Load(), PrefixLimited: p.prefixLimited.Load(),
 		BucketLimited: p.bucketLimited.Load(), ActiveLimited: p.activeLimited.Load(),

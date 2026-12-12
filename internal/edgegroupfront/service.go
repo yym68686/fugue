@@ -535,7 +535,6 @@ func (s *Service) handleTCPConnection(cfg Config, protocol string, downstream ne
 	var baseline model.EdgeClientNetworkSample
 	if samplePublic {
 		connection.ID = connectionID
-		s.recordPassiveForwarding(true, time.Now())
 		baseline = publicClientNetworkSample(connection, tcpdiag.SnapshotFromConn(downstream), time.Now().UTC())
 		s.trackPassiveConnection(connection, baseline)
 	}
@@ -547,6 +546,10 @@ func (s *Service) handleTCPConnection(cfg Config, protocol string, downstream ne
 			baseline = previous
 		}
 		if clientToWorker.Bytes > 0 && workerToClient.Bytes > 0 {
+			// An older stream closing after a failure cannot establish recovery.
+			if clientToWorker.Err == nil && workerToClient.Err == nil {
+				s.recordPassiveForwarding(true, startedAt)
+			}
 			if !sampled {
 				s.recordPassiveNetworkSample(connection, baseline, clientTCPInfo, time.Now().UTC())
 			}

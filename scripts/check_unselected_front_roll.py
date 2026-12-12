@@ -18,6 +18,10 @@ def validate(config):
     require(type(config) is dict, "exact unselected Front declaration required")
     fields = set("schema namespace group node address daemonSet daemonSetUID daemonSetGeneration oldUID frontUID maxSessions serving probe".split())
     pinned = config.get("schema") == PINNED_TRANSPORT
+    if pinned and "retired" in config:
+        require(config["retired"] is True and config.get("verifyImagesBeforeRoll") is True
+                and config.get("maxSessions") == 0, "retired Front requires image verification and zero sessions")
+        fields.add("retired")
     if pinned and "verifyImagesBeforeRoll" in config:
         require(config["verifyImagesBeforeRoll"] is True, "Front image verification must be explicitly enabled")
         fields.add("verifyImagesBeforeRoll")
@@ -47,14 +51,20 @@ def check_workload(config, workload, pods):
     require = transport.require
     meta, status, spec = workload["metadata"], workload["status"], workload["spec"]
     template = spec["template"]["spec"]
+    retired = config.get("retired") is True
+    expected = 0 if retired else 1
     require(meta["uid"] == config["daemonSetUID"] and meta["generation"] == config["daemonSetGeneration"]
             and not meta.get("deletionTimestamp") and status["observedGeneration"] == meta["generation"]
-            and status["desiredNumberScheduled"] == status["numberReady"] == status["currentNumberScheduled"] == 1
+            and status["desiredNumberScheduled"] == status["numberReady"] == status["currentNumberScheduled"] == expected
             and spec["updateStrategy"]["type"] == "RollingUpdate"
             and spec["updateStrategy"]["rollingUpdate"]["maxSurge"] == 0
-            and template["nodeSelector"]["kubernetes.io/hostname"] == config["node"]
+            and (template["nodeSelector"] == {"fugue.io/retired-slot": "true"} if retired
+                 else template["nodeSelector"]["kubernetes.io/hostname"] == config["node"])
             and not template.get("hostNetwork") and not transport.has_host_ports(template),
             "Front controller is not the exact, no-surge, unselected one-node workload")
+    if retired:
+        require(pods == [] and status["numberMisscheduled"] == 0, "retired Front still has Pods")
+        return None
     require(len(pods) == 1, "old Front selector does not have exactly one Pod")
     pod = pods[0]
     require(pod["metadata"]["uid"] == config["oldUID"] and not pod["metadata"].get("deletionTimestamp")
@@ -116,10 +126,10 @@ def pinned_ingress(cluster, isolated_labels, old):
         if meta["namespace"] == cluster.ns and selector:
             require(not all(isolated_labels.get(k) == v for k, v in selector.items()),
                     "a Service selector could admit the isolated Front")
-            require(not all(old["metadata"]["labels"].get(k) == v for k, v in selector.items()),
+            require(old is None or not all(old["metadata"]["labels"].get(k) == v for k, v in selector.items()),
                         "a Service selector still targets the old Front")
     for s in cluster.list("endpointslices", "-A"):
-        require(not any((x.get("targetRef") or {}).get("uid") == c["oldUID"] or old["status"]["podIP"] in x.get("addresses", [])
+        require(not any((x.get("targetRef") or {}).get("uid") == c["oldUID"] or (old is not None and old["status"]["podIP"] in x.get("addresses", []))
                         for x in (s.get("endpoints") or [])),
                 "an EndpointSlice still targets the old Front")
     return selected
@@ -131,6 +141,9 @@ def snapshot(config, cluster):
     transport.require(labels and not workload["spec"]["selector"].get("matchExpressions"), "ambiguous standby selector")
     selected = ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
     old = check_workload(config, workload, cluster.list("pods", "-l", selected))
+    if old is None:
+        transport.require(not any(transport.owner(p, config["daemonSet"], config["daemonSetUID"])
+                                  for p in cluster.list("pods", "-n", cluster.ns)), "retired Front still owns a Pod")
     cluster.no_worker_transaction()
     labels = workload["spec"]["template"]["metadata"]["labels"]
     if config["schema"] == PINNED_TRANSPORT:
@@ -153,6 +166,10 @@ def observe(config, cluster):
     failures = []
     for websockets in ("false", None, "false"):
         old, current = snapshot(config, cluster)
+        if old is None:
+            standby, serving = snapshot(config, cluster)
+            transport.require(standby is None and identity(current) == identity(serving), "retired Front inventory changed")
+            return {"retired": True, "servingUID": current["metadata"]["uid"]}
         observed = (identity(old), identity(current))
         if initial is None:
             initial = observed
