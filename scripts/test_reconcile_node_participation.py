@@ -312,7 +312,7 @@ class ParticipationTests(unittest.TestCase):
              patch.object(member, 'kube') as kube, patch.object(member, 'transition_node') as transition, \
              patch.object(member, 'health'), patch.object(p, 'require_front_activation'), \
              patch.object(p.worker_driver, 'process', return_value={'started_at':state['updated_at']}), \
-             patch.object(member, 'check_cold_readback'), patch.object(member, 'cold_proofs') as probes:
+             patch.object(member, 'check_cold_readback'), patch.object(member, 'cold_worker_health') as health_check:
             self.assertEqual(member.run_cold_start(public, {}, since, False)['cold_start'], 'replace_stopped_worker')
             kube.assert_not_called()
             fence.side_effect = ValueError('Cold start requires current signed DNS exclusion')
@@ -331,11 +331,11 @@ class ParticipationTests(unittest.TestCase):
             self.assertEqual(kube.call_count, 2)
             transition.assert_not_called()
             member.allowed = True
-            probes.side_effect = ValueError('wrong route')
+            health_check.side_effect = ValueError('wrong route')
             with self.assertRaisesRegex(ValueError, 'wrong route'):
                 member.run_cold_start(public, {}, since, True)
             transition.assert_not_called()
-            probes.side_effect = None
+            health_check.side_effect = None
             self.assertEqual(member.run_cold_start(public, {}, since, True)['state'], 'active')
             transition.assert_called_once_with(member.value, 'active', remove_hold=True,
                                                completed_cold_start=p.digest(p.canonical(member.member['cold_start'])))

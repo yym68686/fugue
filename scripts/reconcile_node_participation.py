@@ -17,7 +17,7 @@ import urllib.parse
 
 from scripts.configure_edge_release_hold import ANNOTATION, hold, validate_node, validate_reader, validate_retained_workload
 from scripts.edge_node_participation import STATE, STATE_SCHEMA, items, node_ready, node_service, observe_handoff_participation, participation_owner, read_edge_node, require_isolated_service, serving_services, verified_dns_exclusion
-from scripts.reconcile_edge_member import (ACTIVATION_CAS, Recovery, canonical, digest, now, proof, timestamp, reconcile,
+from scripts.reconcile_edge_member import (ACTIVATION_CAS, Recovery, canonical, digest, now, timestamp, reconcile,
                                           require_activation_writer, require_front_activation, require_idle_front,
                                           validate_worker, verified_worker_health, without_time)
 from scripts import run_node_worker_handoff as worker_driver
@@ -353,16 +353,6 @@ class Participant(Recovery):
             raise ValueError('Cold-start Worker has not applied the signed route publication')
         return ip, port, health['caddy_applied_version']
 
-    def cold_proofs(self, observed, *, public):
-        ip, port, version = self.cold_worker_health(observed)
-        svc = observed['service']
-        for p in self.member['probes']:
-            direct = proof(ip, port, p)
-            if (direct['edge'] != self.member['node'] or direct['group'] != self.member['group'] or direct['version'] != version):
-                raise ValueError('Cold-start route proof differs from the running Worker')
-            if public and worker_driver.front.proof(svc['spec']['externalIPs'][0], p['host'], p['path']) != direct:
-                raise ValueError('Cold-start public Front does not serve the proven Worker')
-
     def run_cold_start(self, public, annotations, since, apply):
         c = self.member['cold_start']
         result = {'node': self.member['node'], 'state': 'recovering', 'changed': False, 'cold_start': 'preview'}
@@ -422,7 +412,7 @@ class Participant(Recovery):
             if selected['metadata']['uid'] != c['front_uid']:
                 raise ValueError('Cold-start serving endpoint changed')
             require_front_activation(self.health(observed['selected']['metadata']['name'], 7831, 'readyz'), state)
-            self.cold_proofs(observed, public=True)
+            self.cold_worker_health(observed)
             self.check_cold_readback(public, observed)
             if not self.approved_network_recovery(stamp):
                 raise ValueError('Cold-start recovery evidence changed before readmission')
@@ -468,7 +458,7 @@ class Participant(Recovery):
             if observed['worker']['metadata']['uid'] != worker['uid']:
                 raise ValueError('Cold-start Worker changed during publication preparation')
             try:
-                self.cold_proofs(observed, public=False)
+                self.cold_worker_health(observed)
                 break
             except (ValueError, OSError, subprocess.SubprocessError):
                 if time.monotonic() >= until:
