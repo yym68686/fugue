@@ -189,18 +189,18 @@ func (s *Server) evaluateCapacityRound(hold platformproducer.OfflineEdge, refere
 		if outcome.StartedAt.Before(permit.IssuedAt.Add(-clientmeasurement.ClientClockSkew)) || outcome.CompletedAt.After(at.Add(clientmeasurement.ClientClockSkew)) || outcome.Attestation != nil && clientmeasurement.VerifyAttestation(*outcome.Attestation, permit, keys) != nil {
 			return nil, "evidence_unavailable"
 		}
+		elapsed := outcome.CompletedAt.Sub(outcome.StartedAt).Seconds() * 1000
 		if outcome.Failure != "" || outcome.HTTPStatus != 200 || outcome.Attestation == nil {
+			slog.Warn("capacity recovery response failed", "edge", hold.EdgeID, "measured_edge", permit.EdgeID,
+				"attempt", permit.AttemptID, "elapsed_ms", elapsed, "failure", outcome.Failure, "status", outcome.HTTPStatus,
+				"attested", outcome.Attestation != nil, "bytes", outcome.BytesReceived)
 			if permit.EdgeID == reference {
-				slog.Warn("capacity recovery reference response failed", "edge", hold.EdgeID,
-					"reference", reference, "failure", outcome.Failure, "status", outcome.HTTPStatus,
-					"attested", outcome.Attestation != nil, "bytes", outcome.BytesReceived)
 				referenceUnavailable = true
 			} else {
 				subjectUnavailable = true
 			}
 			continue
 		}
-		elapsed := outcome.CompletedAt.Sub(outcome.StartedAt).Seconds() * 1000
 		e := &platformproducer.CapacityRecoveryEvidence{CheckedAt: at, ReportDigest: clientmeasurement.Digest(raw), ReferenceEdgeID: reference, Bytes: outcome.BytesReceived, ElapsedMilliseconds: elapsed, BytesPerSecond: float64(outcome.BytesReceived) * 1000 / elapsed, Code: code, RouteDigest: permit.RouteDigest}
 		if !e.Passes(*hold.Recovery.Capacity, hold.EdgeID) {
 			if permit.EdgeID == reference {
