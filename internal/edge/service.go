@@ -77,9 +77,10 @@ const (
 )
 
 type Service struct {
-	Config            config.EdgeConfig
-	PlatformTokenFile string
-	RouteBundleSource RouteBundleSourceConfig
+	lastBusinessSuccess time.Time // Protected by mu, ordered by request start.
+	Config              config.EdgeConfig
+	PlatformTokenFile   string
+	RouteBundleSource   RouteBundleSourceConfig
 	// requireEdgeControlRouteSource is false only for package-local unit
 	// fixtures. Production constructors always set it to true.
 	requireEdgeControlRouteSource bool
@@ -1394,6 +1395,9 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 			completed.ClientCanceled = true
 		}
 		completed.Duration = time.Since(startedAt)
+		if !publication.Candidate && clientContext.Err() == nil && businessHTTPSRequest(r) {
+			s.recordBusinessSuccess(completed, startedAt)
+		}
 		if !publication.Candidate && publication.HostedDecision == "" {
 			s.recordOriginDispatch(completed)
 		}
@@ -3059,6 +3063,14 @@ func (s *Service) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "fugue_edge_origin_service_binding_rejections_total{reason=\"missing\"} %d\n", edgeOriginDirectMissing.Load())
 	fmt.Fprintf(w, "fugue_edge_origin_service_shadow_probes_total %d\n", edgeOriginShadowProbes.Load())
 	fmt.Fprintf(w, "fugue_edge_origin_service_shadow_probe_failures_total %d\n", edgeOriginShadowFailures.Load())
+	s.mu.Lock()
+	lastSuccess := s.lastBusinessSuccess
+	s.mu.Unlock()
+	if !lastSuccess.IsZero() {
+		fmt.Fprintln(w, "# HELP fugue_edge_last_business_success_timestamp_seconds Start time of the latest completed successful business request.")
+		fmt.Fprintln(w, "# TYPE fugue_edge_last_business_success_timestamp_seconds gauge")
+		fmt.Fprintf(w, "fugue_edge_last_business_success_timestamp_seconds %d.%09d\n", lastSuccess.Unix(), lastSuccess.Nanosecond())
+	}
 	fmt.Fprintln(w, "# HELP fugue_edge_info Static low-cardinality fugue-edge identity labels.")
 	fmt.Fprintln(w, "# TYPE fugue_edge_info gauge")
 	fmt.Fprintf(w, "fugue_edge_info{component=\"worker\",group=\"%s\",slot=\"%s\",release_epoch=\"%s\"} 1\n", prometheusLabelValue(status.EdgeGroupID), prometheusLabelValue(s.Config.EdgeSlot), prometheusLabelValue(s.Config.EdgeReleaseEpoch))
@@ -4574,6 +4586,28 @@ func (s *Service) recordCaddyEquivalentVersion(bundleVersion, configSignature st
 	}
 	s.metrics.CaddyAppliedVersion = strings.TrimSpace(bundleVersion)
 	s.snapshot.CaddyAppliedVersion = s.metrics.CaddyAppliedVersion
+}
+
+func businessHTTPSRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	// The local reverse proxy terminates TLS before forwarding to the worker.
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	return err == nil && net.ParseIP(host).IsLoopback() && r.Header.Get("X-Forwarded-Proto") == "https"
+}
+
+func (s *Service) recordBusinessSuccess(obs edgeProxyObservation, started time.Time) {
+	if !obs.Proxied || obs.StatusCode < 200 || obs.StatusCode >= 300 || obs.HealthProbe || obs.InternalWarmup ||
+		obs.HealthProbeID != "" || obs.HealthProbeSource != "" || obs.HealthProbeTargetIP != "" || obs.CacheWarmupID != "" || obs.ClientCanceled ||
+		obs.OriginResponseBodyErrorKind != "" || obs.ResponseWriteErrorKind != "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if started.After(s.lastBusinessSuccess) {
+		s.lastBusinessSuccess = started.UTC()
+	}
 }
 
 func (s *Service) recordProxyObservation(observed edgeProxyObservation) {
