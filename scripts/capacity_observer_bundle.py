@@ -8,7 +8,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-UNITS = 'deploy/environments/production/edge-offline'
+UNITS = 'deploy/environments/production/capacity-observer'
 FILES = {
     'scripts/observe_capacity_recovery.py': 'scripts/observe_capacity_recovery.py',
     'scripts/setup_capacity_namespace.py': 'scripts/setup_capacity_namespace.py',

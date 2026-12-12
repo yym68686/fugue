@@ -697,8 +697,8 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         "scripts/test_capacity_observer_bundle.py",
         "scripts/setup_capacity_namespace.py",
         "scripts/test_setup_capacity_namespace.py",
-        "deploy/environments/production/edge-offline/fugue-capacity-observer.service",
-        "deploy/environments/production/edge-offline/fugue-capacity-netns.service", "scripts/test_capacity_observer.py", ".github/workflows/ci.yml"} for name in paths):
+        "deploy/environments/production/capacity-observer/fugue-capacity-observer.service",
+        "deploy/environments/production/capacity-observer/fugue-capacity-netns.service", "scripts/test_capacity_observer.py", ".github/workflows/ci.yml"} for name in paths):
         non_go_tasks["capacity-observer-tests"] = [
             "python3", "-m", "unittest", "scripts.test_capacity_observer", "scripts.test_setup_capacity_namespace",
             "scripts.test_capacity_observer_bundle",
