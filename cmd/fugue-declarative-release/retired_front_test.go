@@ -6,6 +6,17 @@ import (
 	"fugue/internal/declarativerelease"
 )
 
+func TestDegradedDaemonSetRetainsControllerStatus(t *testing.T) {
+	var release declarativerelease.PlanRelease
+	release.Workload.Kind = "DaemonSet"
+	release.Workload.Container = "edge-front"
+	raw := []byte(`{"metadata":{"generation":7},"spec":{"template":{"spec":{"containers":[{"name":"edge-front","image":"example"}]}}},"status":{"observedGeneration":6,"desiredNumberScheduled":3,"numberReady":2,"numberAvailable":1,"updatedNumberScheduled":2,"numberUnavailable":2}}`)
+	obs, err := parseDegradedObservation(raw, release)
+	if err != nil || obs.Generation != 7 || obs.ObservedGeneration != 6 || obs.Desired != 3 || obs.Ready != 2 || obs.Available != 1 || obs.Updated != 2 || obs.Unavailable != 2 {
+		t.Fatalf("lost controller state: %+v %v", obs, err)
+	}
+}
+
 func TestRetiredFrontSelector(t *testing.T) {
 	resource := func(selector map[string]any, network bool) map[string]any {
 		pod := map[string]any{"nodeSelector": selector, "hostNetwork": network}

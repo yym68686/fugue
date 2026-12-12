@@ -3775,7 +3775,7 @@ func parseDegradedObservation(workloadRaw []byte, release declarativerelease.Pla
 		}
 	}
 	workloadAnnotations := mapStringField(metadata, "annotations")
-	return declarativerelease.Observation{
+	observation := declarativerelease.Observation{
 		Present: true,
 		Primary: declarativerelease.ResourceIdentity{
 			APIVersion: release.Workload.APIVersion, Kind: release.Workload.Kind,
@@ -3787,7 +3787,17 @@ func parseDegradedObservation(workloadRaw []byte, release declarativerelease.Pla
 		ManifestSHA:    templateAnnotations["fugue.pro/source-commit"],
 		OCIRevision:    templateAnnotations["fugue.pro/oci-revision"],
 		TemplateDigest: digestJSON(template), FieldManagers: managedFieldManagers(metadata),
-	}, nil
+	}
+	if release.Workload.Kind == "DaemonSet" {
+		status := mapField(workload, "status")
+		observation.ObservedGeneration = int64Value(status["observedGeneration"])
+		observation.Desired = int32(int64Value(status["desiredNumberScheduled"]))
+		observation.Ready = int32(int64Value(status["numberReady"]))
+		observation.Available = int32(int64Value(status["numberAvailable"]))
+		observation.Updated = int32(int64Value(status["updatedNumberScheduled"]))
+		observation.Unavailable = int32(int64Value(status["numberUnavailable"]))
+	}
+	return observation, nil
 }
 
 type terminalJobFailure struct {
