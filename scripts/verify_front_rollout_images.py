@@ -59,6 +59,21 @@ def read(directory, name):
     return json.loads(raw), "sha256:" + sha256(raw).hexdigest()
 
 
+def valid_predecessor(config, prepared):
+    if not prepared.get('degradedPredecessor'):
+        return not config.get('retired')
+    # The live retired selector and absence of Pods are checked by the
+    # unselected Front guard. Bind that declaration to the prepared LKG.
+    before = prepared['prewrite']
+    return (config.get('retired') is True and prepared['degradedPredecessor'] is True
+            and before.get('present') is True and config.get('maxSessions') == 0
+            and before.get('primary') == {'apiVersion': 'apps/v1', 'kind': 'DaemonSet',
+                                          'namespace': config['namespace'], 'name': config['daemonSet']}
+            and all(before.get(field) == 0 for field in ('desired', 'ready', 'available', 'updated', 'unavailable'))
+            and all(before.get(field) and before[field] == prepared['lkg'].get(field)
+                    for field in ('imageRef', 'configSha', 'manifestSha', 'ociRevision')))
+
+
 def images(config, directory, *, component, revision):
     require(config.get("verifyImagesBeforeRoll") is True and kube.valid(kube.NAME, component)
             and component.startswith("edge-client-front-") and kube.valid(SHA, revision),
@@ -72,7 +87,7 @@ def images(config, directory, *, component, revision):
             and prepared["forward"]["ociRevision"] == artifact["ociRevision"] == revision
             and prepared["prewrite"]["uid"] == config["daemonSetUID"]
             and prepared["prewrite"]["generation"] == config["daemonSetGeneration"]
-            and not prepared.get("degradedPredecessor") and not prepared.get("alreadyConverged")
+            and valid_predecessor(config, prepared) and not prepared.get("alreadyConverged")
             and artifact["platform"] == "linux/amd64" and kube.valid(DIGEST, artifact["platformManifestDigest"]),
             "candidate image check is not bound to the prepared Front release")
     pinned, tolerations = {}, None

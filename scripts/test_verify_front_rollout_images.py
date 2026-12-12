@@ -14,6 +14,17 @@ def uid(num):
 
 
 class RolloutImageTest(unittest.TestCase):
+    def test_retired_predecessor_requires_empty_matching_lkg(self):
+        config = dict(self.config, retired=True, maxSessions=0)
+        previous = dict(imageRef=self.lkg, configSha='a' * 40, manifestSha='b' * 40, ociRevision='c' * 40)
+        before = dict(previous, present=True, desired=0, ready=0, available=0, updated=0, unavailable=0,
+                      primary=dict(apiVersion='apps/v1', kind='DaemonSet', namespace=config['namespace'], name=config['daemonSet']))
+        plan = dict(degradedPredecessor=True, prewrite=before, lkg=previous)
+        self.assertTrue(verify.valid_predecessor(config, plan))
+        self.assertFalse(verify.valid_predecessor(self.config, plan))
+        for change in (dict(ready=1), dict(desired=1), dict(imageRef=self.candidate), dict(primary={}), dict(present=False)):
+            self.assertFalse(verify.valid_predecessor(config, dict(plan, prewrite=dict(before, **change))))
+
     component = "edge-client-front-fixture"
     revision = "a" * 40
     lkg = "registry.example/front@sha256:" + "b" * 64
