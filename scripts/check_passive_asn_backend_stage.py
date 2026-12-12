@@ -59,12 +59,18 @@ def verify_front_account_baseline(previous, forward, declaration, daemonset, pod
     [workload] = base["items"]
     meta, spec = workload["metadata"], workload["spec"]
     live, status = daemonset["metadata"], daemonset["status"]
+    retired = daemonset['spec'].get('template', {}).get('spec', {}).get('nodeSelector') == {'fugue.io/retired-slot': 'true'}
+    if retired:
+        controller_ready = (all(status.get(k) == 0 for k in ('desiredNumberScheduled', 'currentNumberScheduled', 'numberReady', 'numberMisscheduled'))
+                            and all(status.get(k, 0) == 0 for k in ('updatedNumberScheduled', 'numberAvailable', 'numberUnavailable')))
+    else:
+        controller_ready = all(status.get(k) == 1 for k in ('desiredNumberScheduled', 'numberReady', 'updatedNumberScheduled'))
     ns, name = meta["namespace"], meta["name"]
     if (workload["kind"] != "DaemonSet" or daemonset["kind"] != "DaemonSet"
             or (live["namespace"], live["name"], live["uid"]) != (ns, name, declaration["workloadUID"])
             or live.get("deletionTimestamp") or spec["selector"] != daemonset["spec"]["selector"]
             or status.get("observedGeneration") != live["generation"]
-            or any(status.get(k) != 1 for k in ("desiredNumberScheduled", "numberReady", "updatedNumberScheduled"))):
+            or not controller_ready):
         raise ValueError("Front account baseline predecessor changed")
     rollback_spec = spec["template"]["spec"]
     verify_token_free_front(rollback_spec, name, allow_default=True)
@@ -83,8 +89,14 @@ def verify_front_account_baseline(previous, forward, declaration, daemonset, pod
     labels = spec["selector"]["matchLabels"]
     if not labels or spec["selector"].keys() != {"matchLabels"}:
         raise ValueError("Front account baseline requires a narrow Pod selector")
-    [pod] = [p for p in pods if p["metadata"]["namespace"] == ns
+    matching = [p for p in pods if p["metadata"]["namespace"] == ns
              and all(p["metadata"].get("labels", {}).get(k) == v for k, v in labels.items())]
+    if retired:
+        if matching:
+            raise ValueError("retired Front still has Pods")
+        return {"backendUID": live["uid"], "generation": live["generation"], "retired": True,
+                "accountUID": account["metadata"]["uid"], "defaultAccountUID": default_account["metadata"]["uid"]}
+    [pod] = matching
     pod_meta = pod["metadata"]
     owners = [(x["kind"], x["name"], x["uid"]) for x in pod_meta.get("ownerReferences", ()) if x.get("controller") is True]
     if (pod_meta.get("deletionTimestamp") or owners != [("DaemonSet", name, live["uid"])]
