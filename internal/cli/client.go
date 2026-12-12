@@ -1,6 +1,6 @@
 package cli
 
-//go:generate go run ../../cmd/fugue-openapi-gen -spec ../../openapi/openapi.yaml -cli-client-out ./client_openapi_gen.go
+//go:generate go run ../../cmd/fugue-openapi-gen -spec ../../openapi/openapi.yaml -routes-out ../api/routes_gen.go -spec-out ../apispec/spec_gen.go -cli-client-out ./client_openapi_gen.go
 
 import (
 	"bytes"

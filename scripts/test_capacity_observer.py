@@ -28,6 +28,34 @@ class Response(io.BytesIO):
 
 
 class CapacityObserverTest(unittest.TestCase):
+    def test_truncated_claim_never_logs_partial_permits(self):
+        from scripts import observe_capacity_recovery as observer
+
+        error = observer.http.client.IncompleteRead(b'partial-permit', 100)
+        with patch.object(observer, 'api_post', side_effect=error):
+            receipt, code = observer.run('https://api.example.test', 'test-key')
+        self.assertEqual(code, 1)
+        self.assertEqual(receipt['reason'], 'response_truncated')
+        self.assertNotIn('partial-permit', json.dumps(receipt))
+
+    def test_watch_retries_after_transport_failure_without_replaying_a_claim(self):
+        from scripts import observe_capacity_recovery as observer
+
+        config = {'FUGUE_API_URL': 'https://api.example.test', 'FUGUE_API_KEY': 'test-key'}
+        replies = [ConnectionResetError(), (None, {'status': 'no_due_capacity_round'})]
+        with patch.dict(observer.os.environ, config), \
+                patch.object(observer.sys, 'argv', ['observer', '--watch']), \
+                patch.object(observer, 'api_post', side_effect=replies) as post, \
+                patch.object(observer.time, 'sleep', side_effect=[None, KeyboardInterrupt]) as wait, \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            with self.assertRaises(KeyboardInterrupt):
+                observer.main()
+        self.assertEqual([call.args for call in wait.call_args_list], [(30,), (30,)])
+        self.assertEqual([call.args[2] for call in post.call_args_list], ['/v1/admin/edge-recovery/client-probes'] * 2)
+        receipts = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([item['status'] for item in receipts], ['observation_failed', 'no_due_capacity_round'])
+        self.assertFalse(any(item['submitted'] for item in receipts))
+
     def test_transport_failure_retains_safe_claim_stage_receipt(self):
         for error, reason in [(socket.gaierror(-5, 'private resolver detail'), 'dns_resolution_failed'), (ssl.SSLCertVerificationError(1, 'private certificate detail'), 'tls_certificate_verification_failed'), (TimeoutError('private network detail'), 'transport_timeout')]:
             with self.subTest(reason=reason), TemporaryDirectory() as directory:

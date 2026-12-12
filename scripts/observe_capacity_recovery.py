@@ -146,6 +146,12 @@ def failure_reason(error):
         return 'tls_handshake_failed'
     if isinstance(error, TimeoutError):
         return 'transport_timeout'
+    if isinstance(error, http.client.IncompleteRead):
+        return 'response_truncated'
+    if isinstance(error, http.client.RemoteDisconnected):
+        return 'remote_disconnected'
+    if isinstance(error, ConnectionResetError):
+        return 'connection_reset'
     if isinstance(error, (OSError, http.client.HTTPException)):
         return 'transport_unavailable'
     return 'invalid_protocol_data'
@@ -193,19 +199,23 @@ def run(base, key):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path)
+    parser.add_argument('--watch', action='store_true', help='poll the control plane for due recovery rounds')
     args = parser.parse_args()
     base, key = os.environ.get('FUGUE_API_URL'), os.environ.get('FUGUE_API_KEY')
     if not base or not key:
         evidence, code = ({'schema': 'fugue.external-capacity-observation/v1', 'status': 'observation_failed',
                            'stage': 'configuration', 'reason': 'observer_not_configured', 'submitted': False,
                            'completed_at': stamp()}, 1)
-    else:
-        evidence, code = run(base, key)
-    encoded = json.dumps(evidence, separators=(',', ':'))
-    if args.report:
-        args.report.write_text(encoded + '\n')
-    print(encoded)
-    return code
+    while True:
+        if base and key:
+            evidence, code = run(base, key)
+        encoded = json.dumps(evidence, separators=(',', ':'))
+        if args.report:
+            args.report.write_text(encoded + '\n')
+        print(encoded, flush=True)
+        if not args.watch or not base or not key:
+            return code
+        time.sleep(30)
 
 
 if __name__ == '__main__':
