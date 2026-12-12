@@ -33,6 +33,35 @@ class CapacityBundleTest(unittest.TestCase):
                 self.assertEqual(set(result['files']), set(release.FILES))
                 raw = json.dumps(result['files'], sort_keys=True, separators=(',', ':')).encode()
                 self.assertEqual(result['bundle_sha256'], hashlib.sha256(raw).hexdigest())
+                install = root / 'install'
+                staged = release.stage_release(install, result)
+                self.assertEqual(staged, release.stage_release(install, result))
+                observed = []
+
+                def verify(version, restart):
+                    current = install / 'current'
+                    self.assertEqual(current.resolve().name if current.exists() else None, version)
+                    observed.append((version, restart))
+                    if version == 'a' * 40:
+                        raise RuntimeError('start failed')
+
+                failed = dict(result, revision='a' * 40)
+                with self.assertRaisesRegex(RuntimeError, 'start failed'):
+                    release.activate_release(install, failed, None, verify)
+                self.assertFalse((install / 'current').is_symlink())
+                release.activate_release(install, result, None, verify)
+                release.activate_release(install, result, None, verify)
+                self.assertEqual(observed[-2:], [(revision, True), (revision, False)])
+                with self.assertRaisesRegex(ValueError, 'predecessor differs'):
+                    release.activate_release(install, failed, None, verify)
+                with self.assertRaisesRegex(RuntimeError, 'start failed'):
+                    release.activate_release(install, failed, revision, verify)
+                self.assertEqual(observed[-1], (revision, True))
+                with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                    release.stage_release(install, dict(result, bundle_sha256='0' * 64))
+                (staged / 'scripts/observe_capacity_recovery.py').write_text('changed')
+                with self.assertRaisesRegex(ValueError, 'file differs'):
+                    release.stage_release(install, result)
                 with self.assertRaises(ValueError):
                     release.bundle('HEAD')
                 target.write_text('changed')
