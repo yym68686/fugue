@@ -8,6 +8,13 @@ import (
 )
 
 func TestBusinessSuccessHTTPSIngress(t *testing.T) {
+	for _, header := range []string{"X-Fugue-Route-Probe", "X-Fugue-Route-Probe-Nonce"} {
+		probe := httptest.NewRequest("HEAD", "https://example.test/", nil)
+		probe.Header.Set(header, "1")
+		if businessHTTPSRequest(probe) {
+			t.Fatalf("accepted release verification with %s", header)
+		}
+	}
 	r := httptest.NewRequest("GET", "http://example.test/", nil)
 	r.Header.Set("X-Forwarded-Proto", "https")
 	if businessHTTPSRequest(r) {

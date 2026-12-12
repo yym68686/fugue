@@ -4589,6 +4589,9 @@ func (s *Service) recordCaddyEquivalentVersion(bundleVersion, configSignature st
 }
 
 func businessHTTPSRequest(r *http.Request) bool {
+	if r.Header.Get("X-Fugue-Route-Probe") != "" || r.Header.Get("X-Fugue-Route-Probe-Nonce") != "" {
+		return false
+	}
 	if r.TLS != nil {
 		return true
 	}
