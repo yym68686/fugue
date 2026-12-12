@@ -340,6 +340,51 @@ class ParticipationTests(unittest.TestCase):
             transition.assert_called_once_with(member.value, 'active', remove_hold=True,
                                                completed_cold_start=p.digest(p.canonical(member.member['cold_start'])))
 
+    def test_worker_release_requires_owned_recovery_and_verified_exclusion(self):
+        member = Participant()
+        member.member['cold_start'] = {'init_script': 'new'}
+        member.value['status']['conditions'][0]['status'] = 'True'
+        with member.leases():
+            member.transition_node(member.node(), 'recovering', completed_cold_start=p.digest(p.canonical(member.member['cold_start'])))
+        service = {'spec': {'externalIPs': ['192.0.2.1']}}
+        intent = dict(state='suspended', reason=member.member['reason'], serving_evidence='excluded_from_verified_full')
+        observed = dict(public_ipv4='192.0.2.1', observation=dict(heartbeat_fresh=True, dns_admission_intent=intent))
+        self.assertTrue(member.worker_release_eligible(member.node(), service, observed))
+        for target, key, value in [(intent, 'serving_evidence', None), (observed, 'draining', True),
+                                   (observed['observation'], 'heartbeat_fresh', False),
+                                   (member.member, 'reason', 'maintenance'),
+                                   (member.member['cold_start'], 'init_script', 'changed'),
+                                   (member.value['metadata'], 'uid', 'replacement')]:
+            with self.subTest(key=key), patch.dict(target, {key: value}):
+                self.assertFalse(member.worker_release_eligible(member.value, service, observed))
+
+    def test_worker_release_waits_for_passive_readmission_without_repeated_writes(self):
+        member = Participant()
+        member.allowed = False
+        member.member['cold_start'] = {'init_script': 'new'}
+        since = p.now() - dt.timedelta(minutes=10)
+        member.value['status']['conditions'][0].update(status='True', lastTransitionTime=since.isoformat())
+        with member.leases():
+            member.transition_node(member.node(), 'recovering', since=since.isoformat(),
+                                   completed_cold_start=p.digest(p.canonical(member.member['cold_start'])))
+        service = {'spec': {'externalIPs': ['192.0.2.1']}}
+        intent = dict(state='suspended', reason=member.member['reason'], serving_evidence='excluded_from_verified_full')
+        observed = dict(public_ipv4='192.0.2.1', observation=dict(heartbeat_fresh=True, dns_admission_intent=intent))
+        snapshot = {'activation': {'updated_at': since.isoformat()}}
+        with patch.object(member, 'public_service', return_value=(object(), service)), \
+                patch.object(member, 'node_local_snapshot', return_value=snapshot), \
+                patch.object(member, 'require_settled_group'), patch.object(p, 'read_edge_node', return_value=observed):
+            self.assertEqual(member.run(True)['worker_release'], 'eligible')
+            self.assertNotIn(p.ANNOTATION, member.value['metadata']['annotations'])
+            writes = member.writes
+            self.assertEqual(member.run(True)['state'], 'recovering')
+            intent['state'] = 'allowed'
+            self.assertEqual(member.run(True)['state'], 'recovering')
+            self.assertEqual(member.writes, writes)
+            member.allowed = True
+            self.assertEqual(member.run(True)['state'], 'active')
+            self.assertEqual(json.loads(member.value['metadata']['annotations'][p.STATE])['phase'], 'active')
+
     def test_completed_cold_start_does_not_override_later_outages(self):
         member = Participant()
         member.member['cold_start'] = {'init_script': 'new'}

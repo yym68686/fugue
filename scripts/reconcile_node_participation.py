@@ -253,7 +253,8 @@ class Participant(Recovery):
         observation = value.get('observation', {})
         intent = observation.get('dns_admission_intent', {})
         excluded = verified_dns_exclusion(value, svc) and intent.get('reason') == self.member['reason']
-        if existing is None and not excluded:
+        state = json.loads(node['metadata'].get('annotations', {}).get(STATE, '{}'))
+        if existing is None and not excluded and state.get('phase') != 'recovering':
             return 'active'
         # A signed exclusion lets an explicitly authorized cold start proceed
         # before the stopped Worker can produce a new heartbeat.
@@ -512,12 +513,51 @@ class Participant(Recovery):
         return dict(activation=state, front=worker_driver.process(selected, 'edge-front'), worker_uid=uid,
                     worker=worker_driver.worker_process(worker), endpoint=endpoint, address=svc['spec']['externalIPs'][0])
 
+    def worker_release_eligible(self, node, service, observed):
+        meta = node['metadata']
+        annotations = meta.get('annotations', {})
+        state = json.loads(annotations.get(STATE, '{}'))
+        declaration = self.member.get('cold_start')
+        observation = observed.get('observation', {})
+        return (bool(declaration) and meta['uid'] == self.member['node_uid'] and
+                meta['name'] == self.member['node'] and node_ready(node) and
+                state.get('schema') == STATE_SCHEMA and state.get('owner') == self.owner and
+                state.get('phase') == 'recovering' and
+                state.get('completed_cold_start') == digest(canonical(declaration)) and
+                self.member['reason'] in ('network_unavailable', 'quota_exhausted') and
+                json.loads(annotations.get(ANNOTATION, 'null')) == hold(self.config) and
+                not observed.get('draining') and observation.get('heartbeat_fresh') is True and
+                verified_dns_exclusion(observed, service) and
+                observation['dns_admission_intent'].get('reason') == self.member['reason'])
+
     def readmit_node_local(self, snapshot, annotations, existing, apply, since):
         node = self.member['node']
         result = {'node': node, 'state': 'recovering', 'changed': False}
         stamp = max(since, timestamp(snapshot['activation']['updated_at']))
-        if not apply or not self.approved_network_recovery(stamp):
+        if not apply:
             return result
+        if not self.approved_network_recovery(stamp):
+            if existing is None or not self.member.get('cold_start'):
+                return result
+            with self.leases():
+                self.require_settled_group()
+                self.readers()
+                public = self.public_service()
+                if public is None or self.node_local_snapshot(public) != snapshot:
+                    raise ValueError('Serving identity changed before Worker release')
+                observed = read_edge_node(self.policy, self.member)
+                current = self.node()
+                a = current['metadata'].get('annotations', {})
+                if (a.get(STATE) != annotations.get(STATE) or a.get(ANNOTATION) != existing or
+                        not self.worker_release_eligible(current, public[1], observed)):
+                    return result
+                state = json.loads(a[STATE])
+                if recovery_since(current, state['since']) != since:
+                    return result
+                # The release hold controls Worker rollout. DNS stays suspended
+                # until the serving policy observes a real post-activation success.
+                self.transition_node(current, 'recovering', since=state['since'], remove_hold=True)
+                return dict(result, changed=True, worker_release='eligible')
         with self.leases():
             self.require_settled_group()
             self.readers()
