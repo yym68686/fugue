@@ -196,18 +196,66 @@ def run(base, key):
     return finish(0)
 
 
+def verify_observer_namespace(namespace):
+    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}', namespace):
+        raise ValueError('invalid observer network namespace')
+    current = Path('/proc/self/ns/net')
+    try:
+        # The privileged unit preflight checks PID 1. DynamicUser can inspect only its own namespace.
+        isolated = current.samefile(Path('/run/netns') / namespace)
+    except OSError as exc:
+        raise argparse.ArgumentTypeError('cannot verify observer network namespace') from exc
+    if not isolated:
+        raise ValueError('observer requires its declared isolated network namespace')
+    return namespace
+
+
+def has_default_route(routes):
+    # /proc/net/route is scoped to the calling process's network namespace.
+    for line in routes.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) < 8 or fields[0] == 'lo' or fields[1] != '00000000' or fields[7] != '00000000':
+            continue
+        flags = int(fields[3], 16)
+        if flags & 0x1 and not flags & 0x200:  # RTF_UP without RTF_REJECT
+            return True
+    return False
+
+
+def observer_key(watch):
+    if not watch:
+        return os.environ.get('FUGUE_API_KEY')
+    directory = os.environ.get('CREDENTIALS_DIRECTORY')
+    if not directory or not Path(directory).is_absolute():
+        return None
+    try:
+        with (Path(directory) / 'observer-key').open('rb') as credential:
+            key = credential.read(4097).rstrip(b'\r\n')
+    except OSError:
+        return None
+    if not re.fullmatch(rb'[!-~]{1,4096}', key):
+        return None
+    return key.decode('ascii')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path)
+    parser.add_argument('--require-netns', type=verify_observer_namespace)
     parser.add_argument('--watch', action='store_true', help='poll the control plane for due recovery rounds')
     args = parser.parse_args()
-    base, key = os.environ.get('FUGUE_API_URL'), os.environ.get('FUGUE_API_KEY')
+    base, key = os.environ.get('FUGUE_API_URL'), observer_key(args.watch)
     if not base or not key:
         evidence, code = ({'schema': 'fugue.external-capacity-observation/v1', 'status': 'observation_failed',
                            'stage': 'configuration', 'reason': 'observer_not_configured', 'submitted': False,
                            'completed_at': stamp()}, 1)
     while True:
-        if base and key:
+        if args.require_netns and not has_default_route(Path('/proc/net/route').read_text()):
+            evidence = dict(schema='fugue.external-capacity-observation/v1', status='observation_failed',
+                            stage='configuration', reason='missing_default_route', submitted=False,
+                            completed_at=stamp())
+            code = 1
+        elif base and key:
             evidence, code = run(base, key)
         encoded = json.dumps(evidence, separators=(',', ':'))
         if args.report:

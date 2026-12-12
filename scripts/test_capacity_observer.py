@@ -28,6 +28,69 @@ class Response(io.BytesIO):
 
 
 class CapacityObserverTest(unittest.TestCase):
+    def test_namespace_rejected_before_claim(self):
+        for name, checks in [('observer', [False]), ('observer', [FileNotFoundError()]),
+                             ('observer', [PermissionError()]), ('../host', [])]:
+            with self.subTest(name=name, checks=checks), patch.object(Path, 'samefile', side_effect=checks), \
+                    patch('sys.argv', ['observer', '--require-netns', name]), \
+                    patch('sys.stderr', new_callable=io.StringIO), patch.object(observer, 'run') as run:
+                with self.assertRaises(SystemExit) as exit_status:
+                    observer.main()
+                self.assertEqual(exit_status.exception.code, 2)
+                run.assert_not_called()
+
+    def test_namespace_matches_declared_network(self):
+        with patch.object(Path, 'samefile', side_effect=[True]) as compare:
+            self.assertEqual(observer.verify_observer_namespace('observer'), 'observer')
+            compare.assert_called_with(Path('/run/netns/observer'))
+
+    def test_watch_requires_its_own_credential(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts import observe_capacity_recovery as observer
+        with TemporaryDirectory() as directory, patch.dict(observer.os.environ, {
+            'CREDENTIALS_DIRECTORY': directory, 'FUGUE_API_KEY': 'legacy-test',
+        }):
+            self.assertEqual(observer.observer_key(False), 'legacy-test')
+            self.assertIsNone(observer.observer_key(True))
+            path = Path(directory) / 'observer-key'
+            path.write_bytes(b'only-observe\n')
+            self.assertEqual(observer.observer_key(True), 'only-observe')
+            path.write_bytes(b'bad\nvalue')
+            self.assertIsNone(observer.observer_key(True))
+
+    def test_watch_skips_claim_during_route_loss_and_resumes(self):
+        from unittest.mock import patch
+        from scripts import observe_capacity_recovery as observer
+        with patch('sys.argv', ['observer', '--watch', '--require-netns', 'observer']), \
+                patch.dict(observer.os.environ, FUGUE_API_URL='https://example.org', FUGUE_API_KEY='test'), \
+                patch.object(observer, 'observer_key', return_value='test'), \
+                patch.object(observer, 'verify_observer_namespace', return_value='observer'), \
+                patch.object(observer.Path, 'read_text', return_value=''), \
+                patch.object(observer, 'has_default_route', side_effect=[True, False, True]), \
+                patch.object(observer, 'run', return_value=({}, 0)) as claim, \
+                patch.object(observer.time, 'sleep', side_effect=[None, None, StopIteration]), \
+                patch('builtins.print') as output:
+            with self.assertRaises(StopIteration):
+                observer.main()
+            self.assertEqual(claim.call_count, 2)
+            self.assertIn('missing_default_route', output.call_args_list[1].args[0])
+
+    def test_observer_requires_active_default_route(self):
+        from scripts.observe_capacity_recovery import has_default_route
+        header = 'Iface Destination Gateway Flags RefCnt Use Metric Mask'
+        for interface, flags, mask, expected in [
+            ('lo', '0001', '00000000', False),
+            ('eth0', '0000', '00000000', False),
+            ('eth0', '0201', '00000000', False),
+            ('eth0', '0003', '00FFFFFF', False),
+            ('eth0', '0003', '00000000', True),
+        ]:
+            row = f'{interface} 00000000 0100000A {flags} 0 0 0 {mask}'
+            with self.subTest(row=row):
+                self.assertEqual(has_default_route(header + '\n' + row), expected)
+
     def test_truncated_claim_never_logs_partial_permits(self):
         from scripts import observe_capacity_recovery as observer
 
@@ -41,7 +104,12 @@ class CapacityObserverTest(unittest.TestCase):
     def test_watch_retries_after_transport_failure_without_replaying_a_claim(self):
         from scripts import observe_capacity_recovery as observer
 
-        config = {'FUGUE_API_URL': 'https://api.example.test', 'FUGUE_API_KEY': 'test-key'}
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        credentials = TemporaryDirectory()
+        self.addCleanup(credentials.cleanup)
+        (Path(credentials.name) / 'observer-key').write_bytes(b'test-key')
+        config = {'FUGUE_API_URL': 'https://api.example.test', 'CREDENTIALS_DIRECTORY': credentials.name}
         replies = [ConnectionResetError(), (None, {'status': 'no_due_capacity_round'})]
         with patch.dict(observer.os.environ, config), \
                 patch.object(observer.sys, 'argv', ['observer', '--watch']), \

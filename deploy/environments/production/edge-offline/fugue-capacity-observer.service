@@ -1,0 +1,37 @@
+[Unit]
+Description=Fugue public Edge capacity observer
+Wants=network-online.target
+BindsTo=fugue-capacity-netns.service
+PartOf=fugue-capacity-netns.service
+After=network-online.target fugue-capacity-netns.service
+AssertPathExists=/run/netns/fugue-capacity
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+DynamicUser=yes
+WorkingDirectory=/opt/fugue/capacity-observer/current
+NetworkNamespacePath=/run/netns/fugue-capacity
+ExecStartPre=+/usr/bin/python3 -I -c 'import os, sys; sys.exit(int(os.path.samefile("/proc/1/ns/net", "/run/netns/fugue-capacity")))'
+EnvironmentFile=/etc/fugue/capacity-observer.env
+LoadCredential=observer-key:/etc/fugue/capacity-observer.key
+UnsetEnvironment=FUGUE_API_KEY
+ExecStart=/usr/bin/python3 -B -m scripts.observe_capacity_recovery --require-netns fugue-capacity --watch
+Restart=on-failure
+RestartSec=30s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

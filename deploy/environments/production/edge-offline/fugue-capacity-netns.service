@@ -1,0 +1,13 @@
+[Unit]
+Description=Network namespace for Fugue public capacity measurements
+Wants=network-online.target
+After=network-online.target
+Before=fugue-capacity-observer.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -IB /opt/fugue/capacity-observer/current/scripts/setup_capacity_namespace.py
+ExecStop=/usr/bin/python3 -IB /opt/fugue/capacity-observer/current/scripts/setup_capacity_namespace.py stop
+TimeoutStartSec=30s
+TimeoutStopSec=30s
