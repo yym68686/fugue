@@ -1,0 +1,58 @@
+{
+  "schema": "fugue.node-worker-handoff/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-us",
+  "node": "86eabf26-42a9-4f9d-998a-754115f8b829",
+  "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
+  "probeIngress": {
+    "service": "fugue-front-probe-us-managed",
+    "uid": "b8295bd2-60c3-435a-93ef-d7e0485c1995",
+    "generation": 6,
+    "port": 15443
+  },
+  "front": {
+    "service": "fugue-front-serving-us-managed",
+    "uid": "33a28c0e-3dd2-4d49-84d9-c22b5531bfd0",
+    "generation": 10,
+    "address": "154.51.41.196",
+    "source": "8080840af8060bb9bd9484955638af0096c56ba2",
+    "imageDigest": "sha256:ee4d0f5e1ab17f06d689e5495bf570a06ccc922138187e68c7d0818b0a533606"
+  },
+  "guardian": {
+    "deployment": "fugue-release-guardian",
+    "proberDeployment": "fugue-release-canary-prober",
+    "source": "78acea73576b78abcca17b45436ff7c57fbec0d1",
+    "imageDigest": "sha256:d2ef3e893f062dfe88ba06d44acf8c87dd534579cb77fb071984d4f6036ef0b4"
+  },
+  "expected": {
+    "schema": "edge-front-group-activation/v1",
+    "edge_group_id": "edge-group-country-us",
+    "generation": 915,
+    "active_slot": "a",
+    "previous_slot": "b",
+    "bundle_generation": "edgegroupbundle_95b6d5273d77e9000f19ecc934d898b447694d6d85c48d4c38d9df39339be746.p75146.r185",
+    "worker_source_commit": "031887bcd74d79072562d9ba176168cde4aa76d7",
+    "worker_image_digest": "sha256:b14e0defe0f4e90cbaaf76f3e995830f382d6783ef3bb5ad01dba115ac51c3d4",
+    "authority": "edge-control",
+    "operation": "promote",
+    "reason": "advance fixed Worker using journal sha256:1cb8d980a68206d0b0497e565165ba8788e0b5b2c67229d179c23ae846f24069",
+    "updated_at": "2026-12-13T22:44:13.847650318Z"
+  },
+  "candidate": {
+    "daemonSet": "fugue-edge-worker-us-managed-b",
+    "component": "edge-worker-us-managed-b",
+    "source": "f9140bf81fc1184f099c627308e9caa8ae17f36f",
+    "imageDigest": "sha256:cfe17f9b06cde65ddc1093314fed406a9378bf32d42617e7949ae9ef10223cf1",
+    "slot": "b",
+    "bundleGeneration": "edgegroupbundle_11340d1bdea264ab74a439b20276f9694ce603856f0220b03a6e98d64b767bf1.p75166.r185",
+    "releaseDigest": "sha256:42890f4b0de121aa47ce86efbf506cb5bf77cc98439a34d016b4b6ebea24df19"
+  },
+  "probe": {
+    "host": "edge-observe-canary-0731-1333.fugue.pro",
+    "path": "/",
+    "bodyDigest": "sha256:fb47468a2cd3953c7131431991afcc6a2703f14640520102eea0a685a7e8d6de"
+  },
+  "verifyDrain": true,
+  "fixedRotation": true,
+  "evidenceProtocol": "independent_canary_v1"
+}
