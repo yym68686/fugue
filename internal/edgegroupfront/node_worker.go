@@ -95,10 +95,7 @@ func (j NodeWorkerJournal) CandidateHTTPSPort() uint16 {
 	if !j.FixedTransport {
 		return 38443
 	}
-	if j.Candidate.Slot == "a" {
-		return 18443
-	}
-	return 28443
+	return FixedWorkerPorts(j.Candidate.Slot)[1]
 }
 
 // PredecessorHTTPSPort is a closed transport choice sealed into the journal.
@@ -107,10 +104,7 @@ func (j NodeWorkerJournal) PredecessorHTTPSPort() uint16 {
 	if j.OverlapPredecessor {
 		return 38443
 	}
-	if j.Expected.ActiveSlot == "a" {
-		return 18443
-	}
-	return 28443
+	return FixedWorkerPorts(j.Expected.ActiveSlot)[1]
 }
 
 // NodeWorkerProcessDigest pins the Edge and Caddy container incarnations,

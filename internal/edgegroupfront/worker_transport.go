@@ -105,10 +105,7 @@ func (cfg *Config) bindWorkerTransport(httpPort, httpsPort uint16) error {
 			return fail
 		}
 		t := cfg.Slots[p.Slot]
-		fixedPorts := [2]uint16{18080, 18443}
-		if p.Slot == "b" {
-			fixedPorts = [2]uint16{28080, 28443}
-		}
+		fixedPorts := FixedWorkerPorts(p.Slot)
 		for i, addr := range []string{t.HTTPAddress, t.HTTPSAddress} {
 			ep, e := netip.ParseAddrPort(addr)
 			if e != nil || ep.Addr() != ip || ep.Port() < 1024 || taken[ep.Port()] {
@@ -152,4 +149,16 @@ func (s *Service) selectedWorker(cfg Config) (string, *ActivationState, SlotTarg
 	}
 	t, _, ok := cfg.activationWorkerTargets(a)
 	return a.ActiveSlot, &a, t, ok
+}
+
+// FixedWorkerPorts returns the HTTP and HTTPS ports, in that order, for
+// the node-local slot used by both the Front and its ingress policy.
+func FixedWorkerPorts(slot string) [2]uint16 {
+	switch slot {
+	case "a":
+		return [2]uint16{18080, 18443}
+	case "b":
+		return [2]uint16{28080, 28443}
+	}
+	return [2]uint16{}
 }

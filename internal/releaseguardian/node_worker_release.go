@@ -5,14 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/edgegroupfront"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -134,9 +137,6 @@ func (store *AuthorityStore) verifyFixedNodeWorkerArtifact(ctx context.Context, 
 			return errors.Join(reject, err)
 		}
 		nodeOnly := release.Transition == nil
-		if nodeOnly && len(resources.Items) != 1 {
-			return reject
-		}
 		for _, object := range resources.Items {
 			meta, _ := object["metadata"].(map[string]any)
 			if object["kind"] != "DaemonSet" || meta["name"] != owner.Name || meta["namespace"] != pod.Namespace {
@@ -153,6 +153,11 @@ func (store *AuthorityStore) verifyFixedNodeWorkerArtifact(ctx context.Context, 
 			if nodeOnly && !fixedWorkerNodeTemplate(rendered.Spec.Template, j) {
 				return reject
 			}
+			if nodeOnly && len(resources.Items) != 1 {
+				if err := store.verifyFixedWorkerIngress(ctx, j, &rendered, resources); err != nil {
+					return errors.Join(reject, err)
+				}
+			}
 			isolated = nodeOnly
 		}
 	}
@@ -164,7 +169,8 @@ func (store *AuthorityStore) verifyFixedNodeWorkerArtifact(ctx context.Context, 
 	if err != nil || ds.UID != owner.UID || ds.DeletionTimestamp != nil || ds.Spec.UpdateStrategy.Type != appsv1.OnDeleteDaemonSetStrategyType {
 		return errors.Join(reject, err)
 	}
-	if isolated && (!fixedWorkerNodeTemplate(ds.Spec.Template, j) || pod.Labels["fugue.io/edge-node"] != j.Recipient.Node) {
+	if isolated && (!fixedWorkerNodeTemplate(ds.Spec.Template, j) || pod.Labels["fugue.io/edge-node"] != j.Recipient.Node ||
+		!reflect.DeepEqual(ds.Spec.Selector, rendered.Spec.Selector)) {
 		return reject
 	}
 	revision, err := store.readFixedNodeWorkerRevision(ctx, pod.Labels[appsv1.ControllerRevisionHashLabelKey], owner)
@@ -243,4 +249,85 @@ func (store *AuthorityStore) readFixedNodeWorkerRevision(ctx context.Context, ha
 		return nil, errors.New("Worker ControllerRevision does not belong to the exact DaemonSet")
 	}
 	return revision, nil
+}
+
+// An isolated release may carry its own ingress boundary. It cannot add
+// another workload, isolate a peer, or grant access outside its declared
+// listeners. Recheck the exact policy during claim and before activation.
+func (store *AuthorityStore) verifyFixedWorkerIngress(ctx context.Context, j edgegroupfront.NodeWorkerJournal, ds *appsv1.DaemonSet, resources declarativerelease.ResourceSet) error {
+	if len(resources.Items) != 2 {
+		return errors.New("fixed Worker requires one DaemonSet and at most its own ingress policy")
+	}
+	obj := resources.Items[0]
+	if obj["kind"] == "DaemonSet" {
+		obj = resources.Items[1]
+	}
+	var policy netv1.NetworkPolicy
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&policy); err != nil {
+		return err
+	}
+	if policy.APIVersion != "networking.k8s.io/v1" || policy.Kind != "NetworkPolicy" || policy.Name != ds.Name ||
+		policy.Namespace != ds.Namespace || ds.Spec.Selector == nil || !reflect.DeepEqual(*ds.Spec.Selector, policy.Spec.PodSelector) {
+		return errors.New("fixed Worker policy must select exactly its own DaemonSet")
+	}
+	if err := validateFixedWorkerIngress(policy.Spec, j); err != nil {
+		return err
+	}
+	live, err := store.client.NetworkingV1().NetworkPolicies(ds.Namespace).Get(ctx, policy.Name, metav1.GetOptions{})
+	if err != nil {
+		return errors.Join(errors.New("cannot observe fixed Worker ingress"), err)
+	}
+	if live.UID == "" || live.ResourceVersion == "" || live.DeletionTimestamp != nil || !reflect.DeepEqual(live.Spec, policy.Spec) {
+		return errors.New("live fixed Worker policy differs from the immutable release")
+	}
+	for _, key := range []string{"fugue.pro/production-config-sha", "fugue.pro/release-plan-digest", "fugue.pro/artifact-receipt-digest"} {
+		value := ds.Annotations[key]
+		if value == "" || policy.Annotations[key] != value || live.Annotations[key] != value {
+			return errors.New("fixed Worker policy release identity changed")
+		}
+	}
+	return nil
+}
+
+func validateFixedWorkerIngress(spec netv1.NetworkPolicySpec, j edgegroupfront.NodeWorkerJournal) error {
+	const component = "app.kubernetes.io/component"
+	scope := spec.PodSelector.MatchLabels
+	if len(spec.PodSelector.MatchExpressions) != 0 || scope[component] != j.CandidateComponent ||
+		scope["fugue.io/edge-node"] != j.Recipient.Node || scope["fugue.io/edge-group-id"] != j.Recipient.Group ||
+		scope["fugue.io/edge-slot"] != j.Candidate.Slot || len(spec.PolicyTypes) != 1 || spec.PolicyTypes[0] != netv1.PolicyTypeIngress ||
+		len(spec.Egress) != 0 || len(spec.Ingress) == 0 {
+		return errors.New("invalid fixed Worker ingress scope")
+	}
+	ports := edgegroupfront.FixedWorkerPorts(j.Candidate.Slot)
+	if !j.FixedTransport || ports[0] == 0 {
+		return errors.New("fixed Worker policy requires a physical slot")
+	}
+	for _, rule := range spec.Ingress {
+		if len(rule.From) == 0 || len(rule.Ports) == 0 {
+			return errors.New("unbounded fixed Worker ingress")
+		}
+		for _, peer := range rule.From {
+			if peer.NamespaceSelector != nil || peer.IPBlock != nil || peer.PodSelector == nil ||
+				peer.PodSelector.MatchLabels[component] == "" || len(peer.PodSelector.MatchExpressions) != 0 {
+				return errors.New("fixed Worker ingress requires a local component selector")
+			}
+		}
+		for _, p := range rule.Ports {
+			if p.Protocol == nil || *p.Protocol != corev1.ProtocolTCP || p.Port == nil || p.Port.Type != intstr.Int || p.EndPort != nil {
+				return errors.New("fixed Worker ingress requires a single numeric TCP port")
+			}
+			switch p.Port.IntVal {
+			case 7832, int32(ports[0]), int32(ports[1]):
+			default:
+				return errors.New("fixed Worker ingress port outside slot")
+			}
+		}
+	}
+	return nil
 }
