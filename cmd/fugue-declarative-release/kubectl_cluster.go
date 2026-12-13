@@ -945,6 +945,7 @@ func resourceGVR(identity declarativerelease.ResourceIdentity) (schema.GroupVers
 			"fugue-observation-identity-bindings-r1-worker-v2-standby-5",
 			"fugue-observation-identity-bindings-r1-worker-v2-standby-6",
 			"fugue-observation-identity-bindings-r1-worker-v2-standby-7",
+			"fugue-observation-identity-bindings-r1-worker-v2-standby-8",
 			"fugue-observation-identity-bindings-r1-worker-v2-compare-4":
 			return schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, nil
 		}
