@@ -71,6 +71,22 @@ class Cluster:
 
 
 class RetirementTests(unittest.TestCase):
+    def test_unknown_execution_or_protected_service_stops_confirmation_without_waiting(self):
+        for unknown in (True, False):
+            c = Cluster()
+            c.apply()
+            c.add_pod()
+            if unknown:
+                c.resources['nodes'][0]['status']['conditions'][0]['status'] = 'Unknown'
+            else:
+                c.resources['services'][0]['spec']['selector'] = {'slot': 'candidate'}
+            obj = c.workloads['candidate']
+            waits = []
+            with self.subTest(unknown=unknown), self.assertRaisesRegex(RuntimeError, 'unconfirmed'):
+                mod.confirm_retirement(c.kube, sample_config(), sample_config()['workloads'][1],
+                                       mod.identity(obj), waits.append)
+            self.assertEqual(waits, [])
+
     def test_identity_guarded_and_idempotent(self):
         c = Cluster()
         with tempfile.TemporaryDirectory() as tmp:

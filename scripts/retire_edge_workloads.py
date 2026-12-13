@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from scripts.reconcile_agent_edge_trust import canonical, strict_json
@@ -121,11 +122,23 @@ def runtime_references(pods, namespace):
     return subscriptions, retained
 
 
+def publication_scopes(spec):
+    scopes = set()
+    for container in spec.get('containers', []):
+        for var in container.get('env', []):
+            if var['name'] in ('FUGUE_PLATFORM_ARTIFACT_SCOPE', 'FUGUE_EDGE_PLATFORM_ARTIFACT_SCOPE'):
+                scopes.add(var.get('value') or '')
+    return scopes
+
+
 def workload_dependencies(obj, members, services, references, kube):
     subscriptions, retained = references
     template = obj['spec']['template']
     spec = template['spec']
-    reasons, scopes = set(), set()
+    reasons, scopes = set(), publication_scopes(spec)
+    if '' in scopes:
+        reasons.add('publication scope unresolved')
+        scopes.remove('')
     for service in services:
         if subscriptions.get(service):
             reasons.add('Worker subscription still targets ' + service)
@@ -136,12 +149,6 @@ def workload_dependencies(obj, members, services, references, kube):
         for target in retained.get(container['image'].split('@')[-1], ()):
             if all(not observed or observed == expected for observed, expected in zip(identity, target)):
                 reasons.add('retained in Front worker transport' if all(identity) else 'ambiguous retained Worker identity')
-        for var in container.get('env', []):
-            if var['name'] in ('FUGUE_PLATFORM_ARTIFACT_SCOPE', 'FUGUE_EDGE_PLATFORM_ARTIFACT_SCOPE'):
-                if not var.get('value'):
-                    reasons.add('publication scope unresolved')
-                else:
-                    scopes.add(var['value'])
     if not workload_already_retired(obj):
         if spec.get('hostNetwork') or any(port.get('hostPort') for c in spec.get('containers', []) for port in c.get('ports', [])):
             reasons.add('direct node ingress requires a protected handoff')
@@ -163,13 +170,27 @@ def workload_dependencies(obj, members, services, references, kube):
     return sorted(scopes), reasons
 
 
+def listed_resources(kube, namespace, kind):
+    scope = {'nodes': (), 'endpointslices': ('-A',)}.get(kind, ('-n', namespace))
+    result = json.loads(kube('get', kind, '-o', 'json', *scope))
+    if result.get('metadata', {}).get('continue') or not isinstance(result.get('items'), list):
+        raise RuntimeError('incomplete ' + kind + ' inventory')
+    return result['items']
+
+
+class Inventory(NamedTuple):
+    services: dict
+    ready: set
+    replicasets: list
+    pods: list
+    slices: list
+    references: tuple
+    kube: object
+
+
 def inventory(kube, config):
     def listed(kind):
-        scope = {'nodes': (), 'endpointslices': ('-A',)}.get(kind, ('-n', config['namespace']))
-        items = json.loads(kube('get', kind, '-o', 'json', *scope))['items']
-        if not isinstance(items, list):
-            raise RuntimeError('invalid ' + kind + ' inventory')
-        return items
+        return listed_resources(kube, config['namespace'], kind)
 
     services = {svc['metadata']['name']: svc['spec'].get('selector') for svc in listed('services')}
     for name in config['protectedServices']:
@@ -182,13 +203,14 @@ def inventory(kube, config):
              any(c['type'] == 'Ready' and c['status'] == 'True' for c in node['status'].get('conditions', []))}
     pods = listed('pods')
     references = runtime_references(pods, config['namespace'])
-    return services, ready, listed('replicasets'), pods, listed('endpointslices'), references, kube
+    return Inventory(services, ready, listed('replicasets'), pods, listed('endpointslices'), references, kube)
 
 
 def inspect_workload(obj, config, live):
     services, ready, replicasets, pods, slices, references, kube = live
     meta, spec, status = obj['metadata'], obj['spec'], obj.get('status', {})
     kind = obj['kind']
+    unsafe = False
     owners = {meta['uid']}
     reasons = set()
     if kind == 'Deployment':
@@ -210,6 +232,7 @@ def inspect_workload(obj, config, live):
                      if any(selector_matches_labels(selector, label) for label in labels))
     for service in matched:
         if service in config['protectedServices']:
+            unsafe = True
             reasons.add('selected by protected service ' + service)
         elif not workload_already_retired(obj) or members:
             reasons.add('selected by service ' + service)
@@ -233,10 +256,12 @@ def inspect_workload(obj, config, live):
             if ref.get('uid') in ids or (same_namespace and ref.get('name') in names) or addresses.intersection(ep['addresses']):
                 reasons.add('still referenced by EndpointSlice ' + item['metadata']['name'])
             elif same_namespace and service in config['protectedServices'] and not ref.get('uid'):
+                unsafe = True
                 reasons.add('unidentified endpoint on protected service ' + service)
     for pod in members:
         node = pod['spec'].get('nodeName')
         if node and node not in ready:
+            unsafe = True
             reasons.add('execution unknown on unreachable node ' + node)
         if pod['metadata'].get('deletionTimestamp'):
             reasons.add('terminating Pod remains')
@@ -250,7 +275,7 @@ def inspect_workload(obj, config, live):
             reasons.add('controller has not confirmed zero instances')
     return {**identity(obj), 'kind': kind, 'name': meta['name'], 'alreadyRetired': retired,
             'pods': sorted(names), 'podUIDs': sorted(ids), 'scopes': scopes, 'matchingServices': matched,
-            'blockers': sorted(reasons), 'verified': retired and not reasons}
+            'blockers': sorted(reasons), 'unsafeToWait': unsafe, 'verified': retired and not reasons}
 
 
 def read_workload(kube, ns, entry):
@@ -268,7 +293,7 @@ def confirm_retirement(kube, config, entry, expected, sleep):
         result = inspect_workload(obj, config, inventory(kube, config))
         if result['verified']:
             return result
-        if any('unreachable' in reason or 'protected service' in reason for reason in result['blockers']):
+        if result['unsafeToWait']:
             break
         if attempt < 9:
             sleep(min(12, 2 ** (attempt + 1)))

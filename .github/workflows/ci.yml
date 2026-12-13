@@ -2204,8 +2204,8 @@ jobs:
               runner=scripts.expand_cell_membership
             fi
             git fetch origin main
-            if git diff --quiet HEAD origin/main -- "$config" scripts/configure_runtime_input.py scripts/test_configure_runtime_input.py scripts/refresh_producer_dependencies.py scripts/test_refresh_producer_dependencies.py scripts/reconfigure_cell_producer.py scripts/test_reconfigure_cell_producer.py scripts/expand_cell_membership.py scripts/test_expand_cell_membership.py scripts/bootstrap_cell_producer.py scripts/publish_agent_edge_shadow.py; then
-              python3 -m unittest scripts.test_configure_runtime_input scripts.test_reconfigure_cell_producer scripts.test_expand_cell_membership scripts.test_refresh_producer_dependencies
+            if git diff --quiet HEAD origin/main -- "$config" scripts/configure_runtime_input.py scripts/test_configure_runtime_input.py scripts/refresh_producer_dependencies.py scripts/test_refresh_producer_dependencies.py scripts/reconfigure_cell_producer.py scripts/cell_producer_lifecycle.py scripts/test_cell_producer_lifecycle.py scripts/retire_edge_workloads.py scripts/test_retire_edge_workloads.py scripts/reconcile_agent_edge_trust.py scripts/observe_front_candidate.py deploy/environments/production/edge-workload-retire/config.json .github/workflows/ci.yml scripts/test_reconfigure_cell_producer.py scripts/expand_cell_membership.py scripts/test_expand_cell_membership.py scripts/bootstrap_cell_producer.py scripts/publish_agent_edge_shadow.py; then
+              python3 -m unittest scripts.test_configure_runtime_input scripts.test_reconfigure_cell_producer scripts.test_expand_cell_membership scripts.test_refresh_producer_dependencies scripts.test_cell_producer_lifecycle scripts.test_retire_edge_workloads
               python3 -m "$runner" "$config" --validate-only
               echo "config=$config" >> "$GITHUB_OUTPUT"
               echo "runner=$runner" >> "$GITHUB_OUTPUT"

@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import urllib.parse
 
+from scripts import cell_producer_lifecycle as lifecycle
 from scripts.bootstrap_cell_producer import authority_identity, digest, ensure_input, exact, selected
 from scripts.observe_front_candidate import now, timestamp
 from scripts.publish_agent_edge_shadow import API, canonical
@@ -33,7 +34,10 @@ def validate(config):
     if config.get("schema") == "fugue.producer-dependency-refresh/v1":
         from scripts.refresh_producer_dependencies import validate as validate_dependencies
         return validate_dependencies(config)
-    if set(config) != {"schema", "generation", "origin", "authority_cell_id", "precondition", "policy"} or config["schema"] != "fugue.cell-producer-reconfiguration/v1" or type(config["generation"]) is not int or config["generation"] < 1:
+    fields = {"schema", "generation", "origin", "authority_cell_id", "precondition", "policy"}
+    if config.get("precondition", {}).get("operation") == "pause_cell":
+        fields.add("retired_workloads")
+    if set(config) != fields or config["schema"] != "fugue.cell-producer-reconfiguration/v1" or type(config["generation"]) is not int or config["generation"] < 1:
         raise ValueError("explicit producer reconfiguration declaration required")
     cell = config["authority_cell_id"]
     if not isinstance(cell, str) or len(cell) > 128 or not re.fullmatch(r"cell-[a-z0-9]+(?:-[a-z0-9]+)*", cell):
@@ -44,10 +48,16 @@ def validate(config):
     precondition, policy = config["precondition"], config["policy"]
     required = {"previous_policy", "serving_full", "verification_evidence_hash"}
     operation = precondition.get("operation", "placement")
-    if not required.issubset(precondition) or set(precondition) - required - {"operation"} or operation not in ["placement", "activate_serving", "refresh_serving", "continuous_serving", "expand_membership", "shrink_membership"] or not DIGEST.fullmatch(precondition.get("verification_evidence_hash", "")):
+    operations = {"placement", "activate_serving", "refresh_serving", "continuous_serving",
+                  "expand_membership", "shrink_membership", *lifecycle.MODES}
+    if not required.issubset(precondition) or set(precondition) - required - {"operation"} or operation not in operations or not DIGEST.fullmatch(precondition.get("verification_evidence_hash", "")):
         raise ValueError("exact producer and verified serving baseline required")
     for field in ["previous_policy", "serving_full"]:
         validate_ref(precondition[field])
+    if operation in lifecycle.MODES:
+        if not IDENTITY.fullmatch(policy.get("generation", "")):
+            raise ValueError("expected an exact policy generation")
+        return lifecycle.validate(config)
     fields = {"schema_version", "generation", "publication_role", "authority_cell_id", "mode", "input_source", "target_scope", "interval_seconds", "refresh_seconds", "require_application_domains", "require_route_defaults", "static_intent_artifact_id", "static_intent_digest", "dns_policy_artifact_id", "dns_policy_digest", "route_placement_transition"}
     allowed = {"require_dns_query_policy", "hosted_zone_templates"}
     if operation != "placement":
@@ -137,6 +147,8 @@ def publish(config, api, save):
         return publish_dependencies(config, api, save)
     validate(config)
     operation = config["precondition"].get("operation", "placement")
+    if operation in lifecycle.MODES:
+        return lifecycle.publish(config, api, save)
     scope = "platform-config-producer:" + config["authority_cell_id"]
     full = baseline(config, api)
     current = selected(api, scope, "shadow")
