@@ -121,8 +121,12 @@ class StandbyProofTest(TestCase):
         self.provision.find_primary.return_value = ("primary", "database")
         self.provision.get.return_value = None
         self.identity = (("deployment", 3, (("worker", "pod-uid"),)), {"worker": ("container", 0, "start")})
-        self.fleet = {"front": (("svc1", "front1"),), "dns": (("dns-svc", "dns1"),)}
-        self.proof = trial.TrialPreflight(self.provision, issuer_target={"revision": "issue-new"}, issuer_predecessor={}, issuer_manifest={}, issuer_rollback={}, network={}, admission={}, original={}, release={}, worker={"revision": "worker-sha"}, incumbent={}, helper="", template={}, rollback_template={}, dns_nodes=(), backends=[], backend_helper="", clock=lambda: 222)
+        self.fleet = {role: (trial.serving.ServingPod(role + "-svc", "1", role + "-pod", "2", (), role + "-uid"),)
+                      for role in ("front", "dns")}
+        self.active = [({"name": role, "role": role, "uid": role + "-uid"}, {}) for role in self.fleet]
+        self.bindings = self.active + [({"name": "retired", "role": "dns", "uid": "old"}, {})]
+        observations = {role: {"daemonSetUID": role + "-uid", "podUIDs": [role + "-pod"]} for role in self.fleet}
+        self.proof = trial.TrialPreflight(self.provision, issuer_target={"revision": "issue-new"}, issuer_predecessor={}, issuer_manifest={}, issuer_rollback={}, network={}, admission={}, original={}, release={}, worker={"revision": "worker-sha"}, incumbent={}, helper="", template={}, rollback_template={}, dns_nodes=(), backends=self.bindings, backend_helper="", clock=lambda: 222)
         self.proof.issuer_identity = Mock(return_value={"issuerGeneration": 9})
         self.proof.ready_fleet = Mock(return_value=(201, self.fleet))
         self.proof.worker_identity = Mock(return_value=self.identity)
@@ -130,7 +134,7 @@ class StandbyProofTest(TestCase):
         self.admission_observation = patch.object(trial.serving, "observe_admission_gap", return_value={"daemonSet": "edge-daemon", "daemonSetUID": "deployment-uid", "pod": "edge-pod", "podUID": "serving-pod-uid", "image": "registry.example/edge@sha256:" + "a" * 64})
         self.observe_admission_gap = self.admission_observation.start()
         self.addCleanup(self.admission_observation.stop)
-        patches = (patch.object(trial.server_binding, "observe_backends", return_value={"item": {"uid": "workload"}}), patch.object(trial.verify, "observe_denied_current", side_effect=self.denied), patch.object(trial.verify, "require_closed_trial_acl"),)
+        patches = (patch.object(trial.server_binding, "observe_backends", return_value=observations), patch.object(trial.verify, "observe_denied_current", side_effect=self.denied), patch.object(trial.verify, "require_closed_trial_acl"),)
         self.observe_backends, self.observe_denied, self.check_acl = (mock.start() for mock in patches)
         for mock in patches:
             self.addCleanup(mock.stop)
@@ -149,6 +153,27 @@ class StandbyProofTest(TestCase):
         self.inventory.grant.assert_not_called()
         self.check_acl.assert_called_once_with(self.provision, ("primary", "database"))
         self.provision.sql.assert_not_called()
+
+    def test_dormant_registration_is_not_a_runtime_requirement(self):
+        self.proof.observe_standby(self.inventory)
+        self.assertEqual(self.observe_backends.call_count, 2)
+        for call in self.observe_backends.call_args_list:
+            self.assertEqual(call.args[2], self.active)
+
+    def test_missing_or_duplicate_selected_binding_refuses_trial(self):
+        for entries in (self.bindings[1:], self.bindings + self.active[:1]):
+            self.proof.backends = entries
+            with self.assertRaisesRegex(ProvisionError, "missing or ambiguous"):
+                self.proof.observe_standby(self.inventory)
+        self.observe_backends.assert_not_called()
+        self.inventory.grant.assert_not_called()
+
+    def test_backend_observation_must_still_contain_the_selected_pod(self):
+        for drift in ({"podUIDs": ["new-pod"]}, {"daemonSetUID": "different"}):
+            with patch.dict(self.observe_backends.return_value["dns"], drift):
+                with self.assertRaisesRegex(ProvisionError, "diagnostic identities changed"):
+                    self.proof.observe_standby(self.inventory)
+        self.inventory.grant.assert_not_called()
 
     def test_existing_journal_blocks_preflight_even_if_grants_are_denied(self):
         for checks in ([{}], [None, {}], [None, None, {}]):

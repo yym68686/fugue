@@ -108,7 +108,12 @@ class ServingEvidenceTest(TestCase):
                 evidence.discover(self.provision, "primary", 914, backends, approved_dns_nodes=("different-node",))
             result = evidence.discover(self.provision, "primary", 914, backends, **opts)
             self.assertEqual(result["front"][0][2], uid(5))
-            self.assertEqual(result["dns"][0][2], uid(7))
+            self.assertEqual(result["dns"][0].pod_uid, uid(7))
+            self.assertEqual(result["dns"][0].workload_uid, dns.workload_uid)
+            self.assertEqual(result["front"][0].workload_uid, front.workload_uid)
+            with patch.dict(backends[0][0], uid=uid(123)):
+                with self.assertRaisesRegex(ProvisionError, "reviewed workload"):
+                    evidence.discover(self.provision, "primary", 914, backends, **opts)
             authority.assert_called_with(self.provision, "primary", 914)
             standby = backends[0][0], {"matchLabels": {"app.kubernetes.io/component": "front-standby"}}
             with self.assertRaisesRegex(ProvisionError, r"uniquely admitted backend: front/front-transport \(no admission\)"):

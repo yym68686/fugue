@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from ipaddress import ip_address
 import json
 import time
+from typing import NamedTuple
 
 from scripts import reconcile_dns_transport as dns_transport
 from scripts import reconcile_front_probe_transport as transport
@@ -36,6 +37,15 @@ class Target:
     container: str = ""
     image: str = ""
     service_version: str = ""
+
+
+class ServingPod(NamedTuple):
+    service_uid: str
+    service_version: str
+    pod_uid: str
+    pod_version: str
+    slice_ids: tuple
+    workload_uid: str
 
 
 def current_reference(provision, primary, now):
@@ -353,8 +363,8 @@ def observe(provision, targets):
         if target.container and active_image(pod, target.container) != target.image:
             raise ProvisionError("Passive ASN serving container is not running the admitted image")
         pods.add(meta["uid"])
-        snapshots[target.role].append((svc_meta["uid"], svc_meta["resourceVersion"], meta["uid"],
-                                       meta["resourceVersion"], slice_ids))
+        snapshots[target.role].append(ServingPod(svc_meta["uid"], svc_meta["resourceVersion"], meta["uid"],
+                                                 meta["resourceVersion"], slice_ids, target.workload_uid))
     if not 1 <= len(snapshots["front"]) <= 32 or not 1 <= len(snapshots["dns"]) <= 8:
         raise ProvisionError("Passive ASN serving fleet is incomplete or outside bounds")
     return {role: tuple(sorted(rows)) for role, rows in snapshots.items()}

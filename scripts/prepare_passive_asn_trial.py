@@ -76,6 +76,23 @@ class TrialPreflight:
             raise ProvisionError("Passive ASN primary or reference changed during fleet preflight")
         return reference, fleet
 
+    def observe_serving_backends(self, fleet):
+        # Discovery checks every authoritative Service against the entire registry.
+        # Only its selected workloads must also be running during the trial.
+        required = {(role, pod.workload_uid) for role, pods in fleet.items() for pod in pods}
+        active = [(binding, selector) for binding, selector in self.backends
+                  if (binding["role"], binding["uid"]) in required]
+        by_identity = {(binding["role"], binding["uid"]): binding["name"] for binding, _ in active}
+        if by_identity.keys() != required or len(active) != len(required):
+            raise ProvisionError("Passive ASN serving workload admissions are missing or ambiguous")
+        observations = server_binding.observe_backends(self.provision, self.original, active, self.backend_helper)
+        for role, pods in fleet.items():
+            for pod in pods:
+                observed = observations.get(by_identity[role, pod.workload_uid], {})
+                if observed.get("daemonSetUID") != pod.workload_uid or pod.pod_uid not in observed.get("podUIDs", ()):
+                    raise ProvisionError("Passive ASN diagnostic identities changed for a serving Pod")
+        return observations
+
     def observe_worker_denied(self, grants, standby):
         # Read a fresh point-in-time credential metric after the fleet checks.
         # Do not wait across a certificate lifetime or assert renewal.
@@ -127,12 +144,12 @@ class TrialPreflight:
             raise
 
         standby = self.worker_identity()
-        backends = server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper)
+        backends = self.observe_serving_backends(initial_fleet)
         reference, fleet = self.ready_fleet()
         if fleet != initial_fleet or self.worker_identity() != standby:
             raise ProvisionError("Passive ASN serving fleet or Worker changed during trial preflight")
         if (self.issuer_identity() != live_issuer
-                or server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper) != backends):
+                or self.observe_serving_backends(fleet) != backends):
             raise ProvisionError("Passive ASN trial inputs changed during standby observation")
         self.require_idle_trial(grants)
         proof = self.observe_worker_denied(grants, standby)
@@ -179,7 +196,7 @@ class TrialPreflight:
                                             self.worker_rollback, backends=self.backends, approved_dns_nodes=self.dns_nodes,
                                             started_after=started_after, observe_serving=pinned_serving, clock=self.clock)
             if (self.issuer_identity() != issuer_identity or
-                    server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper) != backends):
+                    self.observe_serving_backends(fleet) != backends):
                 raise ProvisionError("Passive ASN diagnostic identities changed during comparison")
             return result
 
