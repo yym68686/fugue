@@ -23,6 +23,16 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) == 3 && os.Args[1] == "check-loopback-http3" {
+		result, err := edge.CheckLoopbackHTTP3(ctx, cfg, os.Args[2])
+		if err != nil {
+			logger.Fatal(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			logger.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		if len(os.Args) != 2 || os.Args[1] != "check-private-prewarm" {
 			logger.Fatal("unknown Edge command")

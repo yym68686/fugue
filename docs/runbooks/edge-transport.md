@@ -1,0 +1,97 @@
+# Edge transport and admission
+
+## Identify the serving path
+
+Record the precise Git revision, image digest and Pod UID for each hop. Check
+the serving Service and its ready EndpointSlice, then the selected Front's
+activation, Worker identity and real request. A deployed candidate or a
+successful loopback check cannot establish public traffic. A previous binary
+can legitimately finish a request on a retained connection.
+
+The Front proxies TCP and writes a PROXY header to the selected Caddy slot.
+Caddy forwards the public protocol and client endpoint over the private proxy
+connection. The Worker trusts the protocol header from loopback only and
+removes it before origin dispatch. A single TCP connection can carry multiple
+HTTP/2 streams. QUIC requests do not contribute TCP path quality samples.
+
+## HTTP/3 activation and withdrawal
+
+Keep TCP-only sites at their existing settings. A TLS-enabled Worker can
+listen on a separate UDP endpoint via `FUGUE_EDGE_CADDY_HTTP3_LISTEN_ADDR`.
+Use a numeric address, for example `127.0.0.1:19443` for a private rehearsal.
+Leave `FUGUE_EDGE_CADDY_HTTP3_ADVERTISE_PORT` unset during preparation. The
+UDP server shares host matching, certificates and origin routing with TCP.
+It does not parse TCP PROXY headers. Requests marked as TLS early data return
+425 before origin dispatch.
+
+On the shared-certificate consumer, run the following read-only command in
+the Edge container with an enrolled TLS host.
+
+```sh
+fugue-edge check-loopback-http3 "$HOST"
+```
+
+The probe sends a nonce-bound HEAD request on loopback without following
+redirects or forwarding to the application. It verifies the certificate,
+ALPN and HTTP/3 response. A 503 with no-store means the Worker withheld
+routing proof. A 204 must echo the nonce. Neither result proves public UDP
+reachability, DNS selection or business success.
+
+An external announcement requires a separately verified UDP ingress on
+every advertised address, preserving client identity, exact Worker selection,
+existing connections, rollback and drain. Never point a public Service at
+a private Worker or advertise a slot port. The TCP-only Front cannot carry
+QUIC. Only after external verification should the public UDP port be declared
+for Alt-Svc on matching client HTTP/1 and HTTP/2 responses. Its lifetime is
+60 seconds. Withdraw discovery first, allow cached alternatives to expire
+and verify existing QUIC sessions have drained before removing the listener.
+Use the declarative release pipeline for each transition.
+
+## Pressure, scheduling and isolation
+
+The budget is per Worker process. Resource sampling accounts for memory
+working set and file descriptors with a quarter held back. Each new flow
+is estimated at 256 KiB and three descriptors. The dispatch window starts
+from the execution budget. It can grow on demand and shrinks when at least
+a quarter of active streams have a write blocked for 250 ms. Final response
+headers release dispatch capacity. Slow downloads still consume the active
+budget through completion.
+
+Waiting requests are FIFO within the route owner's tenant and rotate among
+tenants. One tenant cannot fill the final eighth of a sufficiently large
+dispatch or active window. Its queued requests cannot occupy more than half
+of the process budget. Active and waiting work share one resource ceiling. This is local scheduling,
+not a distributed bandwidth guarantee. Optional cache copies can be bypassed.
+Requests without capacity after at most two seconds of waiting receive a
+non-cacheable 503 with Retry-After before reading the body or contacting
+the origin. The scheduler never retries an upload. Resource pressure does
+not evict running streams.
+
+## Localize a stall
+
+* Inspect `fugue_edge_flow_*` gauges and counter changes on the private
+  Worker metrics endpoint. Compare active and dispatching, queued tenants,
+  capacity, memory and descriptor budgets, slow responses and rejections.
+  Resource values reflect the last scheduling sample. Before the first
+  admission these gauges are uninitialized. Protocol counts use bounded
+  labels in `fugue_edge_client_requests_total`.
+* Associate the request ID and time range with `request_fact.summary_json`.
+  Compare `protocol` with `proxy_protocol`. Check `dispatch_wait_ms`,
+  `edge_capacity_rejected`, body read blocking, maximum read gap, spool
+  writes, `before_origin_ms`, `origin_acquire_ms`, origin header wait and
+  `max_response_write_ms`. Intervals overlap. Avoid summing them. Streaming
+  bodies do not have spool writes. A delayed write measures the local hop
+  to Caddy and cannot identify a specific client HTTP/2 control frame.
+* For TCP, correlate the endpoint and time with the same Front connection
+  in the private `/edge/tcp-connections` snapshots. Compare changes on the
+  client and Worker sockets separately. `tcp_notsent_bytes` measures bytes
+  awaiting transmission and `tcp_snd_wnd_bytes` the peer's advertised window.
+  Compare deltas of `tcp_rwnd_limited_us` and `tcp_sndbuf_limited_us` across
+  samples on the same socket. The connection completion event prefixes these
+  fields with `client_` and `worker_`. An unavailable snapshot is unknown.
+  End-of-connection samples alone can miss a temporary stall.
+* Compare equal bodies at equal concurrency, with and without a pending
+  download on the same connection. Check integrity and one origin dispatch
+  per POST. Rehearse on a disposable Linux host with
+  `bash scripts/rehearse_edge_origin_relay.sh`. It runs the real pinned
+  Caddy image offline before the private origin relay exercise.

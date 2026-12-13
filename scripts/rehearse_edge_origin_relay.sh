@@ -46,7 +46,18 @@ cleanup() {
 trap cleanup EXIT
 
 cd "$root"
-go test -c -o "$dir/rehearsal.test" ./internal/edge
+CGO_ENABLED=0 go test -c -o "$dir/rehearsal.test" ./internal/edge
+
+# Exercise the client-facing leg with the same Caddy binary as the Worker.
+# Keep this in an offline container before any relay material is generated.
+phase='verify HTTP/2, HTTP/3 and backpressure with the release proxy'
+caddy_image=$(awk '/^FROM docker.io\/library\/caddy:.* AS caddy$/ {print $2}' Dockerfile.edge)
+[[ "$caddy_image" =~ ^docker\.io/library/caddy:[^@]+@sha256:[0-9a-f]{64}$ ]]
+docker run --rm --network none --memory 1g --cpus 2 \
+  -v "$dir/rehearsal.test:/rehearsal.test:ro" -e FUGUE_TEST_CADDY_BINARY=/usr/bin/caddy \
+  "$caddy_image" /rehearsal.test -test.v -test.timeout=60s -test.run '^Test(EdgeHTTP3|EdgeFlow)'
+
+phase='generate private relay material'
 FUGUE_RELAY_REHEARSAL_ROLE=material FUGUE_RELAY_REHEARSAL_DIR="$dir" \
   "$dir/rehearsal.test" -test.run '^TestOriginRelayPrivateNetworkRehearsal$' -test.timeout=10s
 

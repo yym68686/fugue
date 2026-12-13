@@ -7,11 +7,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +22,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"fugue/internal/edgegroupfront"
 
 	"github.com/quic-go/quic-go/http3"
 )
@@ -54,6 +59,11 @@ func TestEdgeHTTP3ExplicitTransport(t *testing.T) {
 	quic, tcp := doc.Apps.HTTP.Servers["fugue_http3"], doc.Apps.HTTP.Servers["fugue_edge"]
 	if fmt.Sprint(quic.Protocols) != "[h3]" || len(quic.Wrappers) != 0 || len(tcp.Wrappers) == 0 || fmt.Sprint(tcp.Protocols) != "[h1 h2]" || len(quic.Routes) != len(tcp.Routes) || bytes.Contains(data, []byte("Alt-Svc")) {
 		t.Fatal("unverified listener advertised, lost routes or changed TCP semantics")
+	}
+	quicRoutes, err := json.Marshal(quic.Routes)
+	mustNoErr(t, err)
+	if bytes.Contains(quicRoutes, []byte(`"close":true`)) {
+		t.Fatal("HTTP/3 proof rejection would send a prohibited Connection header")
 	}
 	s.Config.CaddyHTTP3AdvertisePort = "443"
 	after, err := s.caddyConfigSignature(b)
@@ -151,6 +161,8 @@ func TestEdgeHTTP3RealCaddy(t *testing.T) {
 	cfg.CaddyAdminURL = "http://" + addr()
 	cfg.CaddyTLSMode = caddyTLSModeSharedOnly
 	cfg.CaddyListenAddr = addr()
+	cfg.CaddyProxyProtocolEnabled = true
+	cfg.CaddyProxyProtocolTrustedCIDRs = []string{"127.0.0.1/32"}
 	cfg.CaddyHTTP3ListenAddr = quicAddr
 	cfg.CaddyHTTP3AdvertisePort = port
 	s, logs := recoveryService(t, cfg, origin.URL)
@@ -183,26 +195,68 @@ func TestEdgeHTTP3RealCaddy(t *testing.T) {
 	defer client.CloseIdleConnections()
 	quic := &http3.Transport{TLSClientConfig: tlsCfg.Clone()}
 	defer quic.Close()
-	for deadline := time.Now().Add(8 * time.Second); ; {
-		conn, err := net.DialTimeout("tcp", cfg.CaddyListenAddr, 100*time.Millisecond)
-		if err == nil {
-			_ = conn.Close()
-			break
+	waitForTCP := func(target string) {
+		t.Helper()
+		for deadline := time.Now().Add(8 * time.Second); ; {
+			conn, err := net.DialTimeout("tcp", target, 100*time.Millisecond)
+			if err == nil {
+				_ = conn.Close()
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("listener %s unavailable: %v", target, err)
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Caddy unavailable: %v", err)
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
+	waitForTCP(cfg.CaddyListenAddr)
+	frontAddr := addr()
+	frontLog := &recoveryLog{}
+	front := edgegroupfront.NewService(edgegroupfront.Config{
+		HTTPMode: edgegroupfront.HTTPModeDisabled, HTTPSListenAddr: frontAddr,
+		ProxyProtocol: true, Slots: map[string]edgegroupfront.SlotTargets{
+			"a": {HTTPSAddress: cfg.CaddyListenAddr}, "b": {HTTPSAddress: cfg.CaddyListenAddr},
+		},
+	}, log.New(frontLog, "", 0))
+	frontCtx, stopFront := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- front.Run(frontCtx) }()
+	defer func() {
+		client.CloseIdleConnections()
+		stopFront()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("Front: %v", err)
+		}
+		if !strings.Contains(frontLog.String(), `"worker_tcp_info_available"`) || !strings.Contains(frontLog.String(), `"client_tcp_info_available"`) {
+			t.Error("missing Front diagnostic evidence for the two TCP legs")
+		}
+	}()
+	waitForTCP(frontAddr)
 	for _, tc := range []struct {
 		addr      string
 		transport http.RoundTripper
 		proto     string
-	}{{cfg.CaddyListenAddr, client, "HTTP/2.0"}, {quicAddr, quic, "HTTP/3.0"}} {
+	}{{frontAddr, client, "HTTP/2.0"}, {quicAddr, quic, "HTTP/3.0"}} {
+		var connection string
 		request := func(method, path string, body io.Reader) *http.Response {
 			r, err := http.NewRequestWithContext(ctx, method, "https://"+tc.addr+path, body)
 			mustNoErr(t, err)
 			r.Host = host
+			r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
+				GotConn: func(info httptrace.GotConnInfo) {
+					local := info.Conn.LocalAddr().String()
+					// The QUIC client can bind a dual-stack wildcard. The
+					// loopback destination determines its source address.
+					if udp, ok := info.Conn.LocalAddr().(*net.UDPAddr); ok && udp.IP.IsUnspecified() {
+						local = fmt.Sprintf("127.0.0.1:%d", udp.Port)
+					}
+					if method == "GET" {
+						connection = local
+					} else if !info.Reused || connection != local {
+						t.Errorf("%s POST did not reuse connection", tc.proto)
+					}
+				},
+			}))
 			r.Header.Set(edgeClientProtocolHeader, "forged")
 			r.Header.Set("Content-Type", "application/json")
 			resp, err := tc.transport.RoundTrip(r)
@@ -228,10 +282,62 @@ func TestEdgeHTTP3RealCaddy(t *testing.T) {
 		if !strings.Contains(logs.String(), "protocol="+tc.proto+" method=POST") {
 			t.Fatalf("missing %s protocol evidence", tc.proto)
 		}
+		if connection == "" || !strings.Contains(logs.String(), "client_remote_addr="+connection+" protocol="+tc.proto+" method=POST") {
+			t.Fatalf("%s client endpoint %q lost before Worker", tc.proto, connection)
+		}
 		t.Logf("%s POST bytes=%d elapsed=%s concurrent unread response=32MiB", tc.proto, len(payload), time.Since(start))
+		if tc.proto == "HTTP/3.0" {
+			// Withdraw discovery while a QUIC response is in flight. A new
+			// TCP client must see the withdrawal without truncating the stream.
+			next := s.Config
+			next.CaddyHTTP3AdvertisePort = ""
+			reload := &Service{Config: next, HTTPClient: s.HTTPClient}
+			_, err := reload.applyCaddyConfigOnly(ctx, b)
+			mustNoErr(t, err)
+			fresh := client.Clone()
+			defer fresh.CloseIdleConnections()
+			r, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+frontAddr+"/", nil)
+			mustNoErr(t, err)
+			r.Host = host
+			after, err := fresh.RoundTrip(r)
+			mustNoErr(t, err)
+			_ = after.Body.Close()
+			if after.StatusCode != http.StatusOK || after.ProtoMajor != 2 || len(after.Header.Values("Alt-Svc")) > 0 {
+				t.Fatalf("discovery withdrawal failed: status=%d proto=%s alt-svc=%q", after.StatusCode, after.Proto, after.Header.Values("Alt-Svc"))
+			}
+			n, err := io.Copy(io.Discard, slow.Body)
+			if err != nil || n != 32<<20 {
+				t.Fatalf("QUIC response truncated across Caddy reload: bytes=%d err=%v", n, err)
+			}
+		}
 		_ = slow.Body.Close()
+	}
+	probe, err := checkLoopbackHTTP3(ctx, cfg, host, roots)
+	mustNoErr(t, err)
+	if probe.Protocol != "HTTP/3.0" || probe.ALPN != "h3" || probe.RouteProbeStatus != http.StatusServiceUnavailable {
+		t.Fatalf("private transport check confused with a serving proof: %+v", probe)
+	}
+	if _, err := checkLoopbackHTTP3(ctx, cfg, "wrong.example.test", roots); err == nil {
+		t.Fatal("untrusted name accepted")
 	}
 	if hits.Load() != 2 {
 		t.Fatalf("two requests generated %d origin calls", hits.Load())
+	}
+}
+
+func TestEdgeHTTP3TransportProbeBoundToLocalConsumer(t *testing.T) {
+	for _, tc := range []struct{ addr, mode, host string }{
+		{"192.0.2.1:19443", caddyTLSModeSharedOnly, "app.example.test"},
+		{"127.0.0.1:19443", caddyTLSModePublicOnDemand, "app.example.test"},
+		{"127.0.0.1:19443", caddyTLSModeSharedOnly, "app.example.test:443"},
+		{"", caddyTLSModeSharedOnly, "app.example.test"},
+	} {
+		cfg := recoveryConfig(t)
+		cfg.CaddyEnabled = true
+		cfg.CaddyTLSMode = tc.mode
+		cfg.CaddyHTTP3ListenAddr = tc.addr
+		if _, err := CheckLoopbackHTTP3(t.Context(), cfg, tc.host); err == nil || !strings.Contains(err.Error(), "requires loopback") {
+			t.Fatalf("transport scope not rejected before dial: %+v err=%v", tc, err)
+		}
 	}
 }

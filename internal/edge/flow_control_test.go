@@ -16,7 +16,7 @@ import (
 )
 
 func fixedFlowControl(window, capacity int) *edgeFlowControl {
-	return &edgeFlowControl{window: window, capacity: capacity, queueLimit: capacity, nextSample: time.Now().Add(time.Hour)}
+	return &edgeFlowControl{window: window, capacity: capacity, nextSample: time.Now().Add(time.Hour)}
 }
 
 func requireEdgeFlow(t *testing.T, c *edgeFlowControl, tenant string) *edgeFlow {
@@ -198,11 +198,14 @@ func TestEdgeFlowRejectsBeforeReadingOrSendingPost(t *testing.T) {
 	defer origin.Close()
 	s, logs := recoveryService(t, recoveryConfig(t), origin.URL)
 	s.flows.nextSample = time.Now().Add(time.Hour)
-	r, _ := recoveryRequest([]byte(`{"input":"test"}`), "text/event-stream", "application/json")
+	r, body := recoveryRequest([]byte(`{"input":"test"}`), "text/event-stream", "application/json")
 	w := httptest.NewRecorder()
 	s.ProxyHandler().ServeHTTP(w, r)
 	if w.Code != 503 || w.Header().Get("Retry-After") == "" || calls.Load() != 0 {
 		t.Fatalf("overload status=%d origin=%d", w.Code, calls.Load())
+	}
+	if body.n.Load() != 0 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("rejection consumed %d bytes or was cacheable", body.n.Load())
 	}
 	if recoverySummary(t, logs)["edge_capacity_rejected"] != true {
 		t.Fatal("missing rejection evidence")
@@ -346,4 +349,210 @@ func TestEdgeFlowStreamingReadEvidence(t *testing.T) {
 		t.Fatalf("streaming request missing timings or reported as disk buffered: %v", fact)
 	}
 	checkFlowDrained(t, &s.flows)
+}
+
+// A completion between samples is not proof that the exhausted resource
+// recovered. Replenishing from stale usage can sustain overload indefinitely.
+func TestEdgeFlowPressureRequiresFreshHeadroom(t *testing.T) {
+	for _, resource := range []string{"memory", "descriptors"} {
+		t.Run(resource, func(t *testing.T) {
+			healthy := edgeFlowResources{memoryLimit: 128 << 20, memoryUsed: 32 << 20, descriptorLimit: 512, descriptorUsed: 24}
+			sample := healthy
+			c := &edgeFlowControl{sample: func() edgeFlowResources { return sample }}
+			one := requireEdgeFlow(t, c, "one")
+			two := requireEdgeFlow(t, c, "two")
+			one.headers()
+			two.headers()
+			if resource == "memory" {
+				sample.memoryUsed = 96 << 20
+			} else {
+				sample.descriptorUsed = 384
+			}
+			c.nextSample = time.Time{}
+			if _, err := c.acquire(t.Context(), "new"); !errors.Is(err, errEdgeBusy) {
+				t.Fatal("admitted while exhausted")
+			}
+			one.finish()
+			if f, err := c.acquire(t.Context(), "other"); !errors.Is(err, errEdgeBusy) {
+				if f != nil {
+					f.finish()
+				}
+				t.Fatal("admitted on a stale exhausted resource sample after a completion")
+			}
+			sample = healthy
+			c.nextSample = time.Time{}
+			requireEdgeFlow(t, c, "recovered").finish()
+			two.finish()
+			checkFlowDrained(t, c)
+		})
+	}
+}
+
+// This is a resource model, not a network throughput benchmark. Hold every
+// response open at the same time and leave one tenant free to start uploads.
+func TestEdgeFlowScalesWithBudget(t *testing.T) {
+	for _, n := range []int{100, 1000, 10000} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			// Only grow the available process resources. No per-session or
+			// per-workload concurrency setting changes between test cases.
+			resources := edgeFlowResources{
+				memoryLimit:     int64(n) * 2 * edgeFlowWorkingSet,
+				descriptorLimit: int64(n) * 6,
+			}
+			c := &edgeFlowControl{sample: func() edgeFlowResources { return resources }}
+			open := make([]*edgeFlow, 0, n)
+			for i := range n {
+				f := requireEdgeFlow(t, c, "downloads")
+				f.headers()
+				f.beginWrite()
+				open = append(open, f)
+				resources.memoryUsed += edgeFlowWorkingSet
+				resources.descriptorUsed += 3
+				if i%100 == 99 {
+					c.nextSample = time.Time{}
+				}
+			}
+			// Advance only the sample time. No real downloads or sockets
+			// are allocated by this scheduler test.
+			now := time.Now().Add(2 * edgeFlowSampleInterval)
+			c.refreshLocked(now)
+			if c.blockedLocked(now) != n || c.active != n || c.dispatching != 0 {
+				t.Fatalf("active=%d dispatching=%d slow=%d", c.active, c.dispatching, c.blockedLocked(now))
+			}
+			post := requireEdgeFlow(t, c, "upload")
+			if post.wait != 0 {
+				t.Fatalf("unrelated upload queued for %v", post.wait)
+			}
+			t.Logf("simultaneous open responses=%d capacity=%d dispatch window=%d upload wait=%v", n, c.capacity, c.window, post.wait)
+			post.finish()
+			for _, f := range open {
+				f.finish()
+			}
+			checkFlowDrained(t, c)
+		})
+	}
+}
+
+type blockedResponseWriter struct {
+	*httptest.ResponseRecorder
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *blockedResponseWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() {
+		close(w.started)
+		<-w.release
+	})
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestEdgeFlowDispatchUsesRouteOwnerAcrossAliases(t *testing.T) {
+	var calls atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte("from origin"))
+	}))
+	defer origin.Close()
+	s, _ := recoveryService(t, recoveryConfig(t), origin.URL)
+	b, _ := s.Bundle()
+	route := b.Routes[0]
+	route.Hostname = "download.example.test"
+	route.TenantID = "owner-a"
+	b.Routes[0] = route
+	route.Hostname = "alias.example.test"
+	b.Routes = append(b.Routes, route)
+	route.Hostname = "upload.example.test"
+	route.TenantID = "owner-b"
+	route.AppID = "isolated"
+	b.Routes = append(b.Routes, route)
+	b.Version = "multi-owner"
+	s.recordSyncSuccess(b, "", time.Now().UTC(), false)
+	c := &s.flows
+	c.window, c.capacity = 1, 8
+	c.nextSample = time.Now().Add(time.Hour)
+	handler := s.ProxyHandler()
+	slow := &blockedResponseWriter{
+		ResponseRecorder: httptest.NewRecorder(), started: make(chan struct{}), release: make(chan struct{}),
+	}
+	var wg sync.WaitGroup
+	defer func() {
+		close(slow.release)
+		wg.Wait()
+		checkFlowDrained(t, c)
+	}()
+	wg.Go(func() { handler.ServeHTTP(slow, httptest.NewRequest("GET", "http://download.example.test/file", nil)) })
+	select {
+	case <-slow.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("download did not reach downstream write")
+	}
+	var held []*edgeFlow
+	defer func() {
+		for _, f := range held {
+			f.finish()
+		}
+	}()
+	for range 6 {
+		f := requireEdgeFlow(t, c, "owner-a")
+		f.headers()
+		held = append(held, f)
+	}
+	for _, tc := range []struct {
+		host string
+		code int
+	}{{"alias", 503}, {"upload", 200}} {
+		req := httptest.NewRequest("POST", "http://"+tc.host+".example.test/tasks", strings.NewReader("test"))
+		req.Header.Set("X-Fugue-Tenant-ID", "made-up")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.code {
+			t.Fatalf("host=%s status=%d want=%d", tc.host, w.Code, tc.code)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected download and independent upload only, got %d origin calls", calls.Load())
+	}
+}
+
+// A 2-core process can start with 32 dispatch slots while memory and FD
+// budgets can retain many more waiters. A cold burst must not be rejected
+// solely because no window-growth sample has run yet.
+func TestEdgeFlowColdBurstUsesAvailableResources(t *testing.T) {
+	resources := edgeFlowResources{memoryLimit: 1 << 30, memoryUsed: 128 << 20, descriptorLimit: 8192, descriptorUsed: 128}
+	original := runtime.GOMAXPROCS(2)
+	defer runtime.GOMAXPROCS(original)
+	c := &edgeFlowControl{sample: func() edgeFlowResources { return resources }}
+	c.refreshLocked(time.Now())
+	if c.window != 32 {
+		t.Fatalf("expected a cold two-core dispatch window of 32, got %d", c.window)
+	}
+	c.nextSample = time.Now().Add(time.Hour)
+	var active []*edgeFlow
+	for range 28 {
+		active = append(active, requireEdgeFlow(t, c, "one"))
+	}
+	var wg sync.WaitGroup
+	for range 72 {
+		wg.Go(func() {
+			f, err := c.acquire(t.Context(), "one")
+			if err != nil {
+				t.Errorf("cold burst failed: %v", err)
+				return
+			}
+			f.finish()
+		})
+	}
+	waitForFlowQueue(t, c, 72)
+	other := requireEdgeFlow(t, c, "two")
+	other.finish()
+	for _, f := range active {
+		f.finish()
+	}
+	wg.Wait()
+	if c.rejected != 0 || c.admitted != 101 {
+		t.Fatalf("unexpected results admitted=%d rejected=%d", c.admitted, c.rejected)
+	}
+	checkFlowDrained(t, c)
 }

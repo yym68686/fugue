@@ -27,7 +27,7 @@ type edgeFlowControl struct {
 	responses                                map[*edgeFlow]struct{}
 	ready                                    list.List // owners with queued work, in round-robin order
 	active, dispatching, queued              int
-	window, capacity, queueLimit             int
+	window, capacity                         int
 	nextSample                               time.Time
 	wakeup                                   *time.Timer
 	cacheBytes                               int64
@@ -160,13 +160,20 @@ func sampleEdgeFlowResources() edgeFlowResources {
 // and other allocations. Recompute headroom as usage changes. Never evict
 // existing streams just because a resource limit has fallen.
 func (r edgeFlowResources) available(active int) int {
-	remaining := max(int64(0), r.memoryLimit-r.memoryLimit/4-r.memoryUsed)
-	capacity := min((r.memoryLimit-r.memoryLimit/4)/edgeFlowWorkingSet, int64(active)+remaining/edgeFlowWorkingSet)
+	// A fully consumed budget closes admission for the whole sample. A
+	// stream finishing is not evidence that memory or descriptors returned.
+	memory := r.memoryLimit - r.memoryLimit/4
+	headroom := (memory - r.memoryUsed) / edgeFlowWorkingSet
+	ceiling := memory / edgeFlowWorkingSet
 	if r.descriptorLimit > 0 {
-		budget := r.descriptorLimit - r.descriptorLimit/4
-		capacity = min(capacity, budget/3, int64(active)+max(int64(0), budget-r.descriptorUsed)/3)
+		files := r.descriptorLimit - r.descriptorLimit/4
+		headroom = min(headroom, (files-r.descriptorUsed)/3)
+		ceiling = min(ceiling, files/3)
 	}
-	return int(max(int64(0), capacity))
+	if headroom <= 0 {
+		return 0
+	}
+	return int(min(ceiling, int64(active)+headroom))
 }
 
 func (c *edgeFlowControl) refreshLocked(now time.Time) {
@@ -193,7 +200,6 @@ func (c *edgeFlowControl) refreshLocked(now time.Time) {
 		c.window = max(base, c.window*3/4)
 	}
 	c.window = min(c.window, c.capacity)
-	c.queueLimit = min(2*c.window, c.capacity)
 }
 
 // Leave a small share of both budgets for other owners. A single
@@ -214,9 +220,22 @@ func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow
 	c.mu.Lock()
 	c.refreshLocked(start)
 	c.dispatchLocked()
+	if err := ctx.Err(); err != nil {
+		c.canceled++
+		c.mu.Unlock()
+		return nil, err
+	}
 	owner := c.owners[tenant]
 	if owner == nil {
 		owner = &edgeFlowOwner{name: tenant}
+	}
+	// Count each request once, whether it is active or waiting. The
+	// dispatch window limits concurrent work, not the size of a burst
+	// that can wait safely within the process resource budget.
+	if c.active+c.queued >= c.capacity || owner.active+owner.waiters.Len() >= c.capacity-c.capacity/8 {
+		c.rejected++
+		c.mu.Unlock()
+		return nil, errEdgeBusy
 	}
 	flow := &edgeFlow{control: c, owner: owner}
 	if owner.waiters.Len() == 0 && c.canGrant(owner) {
@@ -225,10 +244,8 @@ func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow
 		c.mu.Unlock()
 		return flow, nil
 	}
-	// A single owner may borrow idle dispatch capacity but cannot consume
-	// the last half of the waiting room while other owners arrive.
-	if c.queued >= c.queueLimit || c.active+c.queued >= c.capacity ||
-		owner.waiters.Len() >= (c.queueLimit+1)/2 || owner.active+owner.waiters.Len() >= c.capacity-c.capacity/8 {
+	// Leave at least half of the process budget outside any one queue.
+	if owner.waiters.Len() >= (c.capacity+1)/2 {
 		c.rejected++
 		c.mu.Unlock()
 		return nil, errEdgeBusy
@@ -243,7 +260,7 @@ func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow
 	c.scheduleLocked()
 	c.mu.Unlock()
 
-	timer := time.NewTimer(edgeFlowMaxWait)
+	timer := time.NewTimer(time.Until(start.Add(edgeFlowMaxWait)))
 	defer timer.Stop()
 	var err error
 	select {
@@ -444,7 +461,7 @@ func (c *edgeFlowControl) observeProtocol(proto string) {
 func (c *edgeFlowControl) writeMetrics(w io.Writer) {
 	c.mu.Lock()
 	active, dispatching, queued, owners, slow := c.active, c.dispatching, c.queued, c.ready.Len(), c.blockedLocked(time.Now())
-	capacity, window, limit, sample := c.capacity, c.window, c.queueLimit, c.last
+	capacity, window, limit, sample := c.capacity, c.window, max(0, c.capacity-c.active), c.last
 	admitted, rejected, canceled, slowWrites := c.admitted, c.rejected, c.canceled, c.slowWrites
 	cacheBytes, cacheBypasses := c.cacheBytes, c.cacheBypasses
 	wait, blocked, protocols := c.wait, c.blocked, c.protocols
@@ -456,6 +473,7 @@ func (c *edgeFlowControl) writeMetrics(w io.Writer) {
 		{"active", active}, {"dispatching", dispatching}, {"queued", queued}, {"queued_tenants", owners}, {"slow_responses", slow},
 		{"cache_reserved_bytes", cacheBytes}, {"cache_bypasses_total", cacheBypasses},
 		{"capacity", capacity}, {"dispatch_window", window}, {"queue_limit", limit}, {"memory_used_bytes", sample.memoryUsed}, {"open_descriptors", sample.descriptorUsed},
+		{"memory_limit_bytes", sample.memoryLimit}, {"descriptor_limit", sample.descriptorLimit},
 		{"admitted_total", admitted}, {"rejected_total", rejected}, {"canceled_total", canceled}, {"slow_writes_total", slowWrites},
 		{"queue_seconds_total", wait.Seconds()}, {"slow_write_seconds_total", blocked.Seconds()},
 	} {

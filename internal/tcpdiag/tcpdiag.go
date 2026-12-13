@@ -32,13 +32,19 @@ type Snapshot struct {
 	DeliveryRateBPS        uint64
 	DeliveryRateAppLimited bool
 	BusyTimeUsec           uint64
-	LastDataSentMS         uint32
-	RcvSpace               uint32
-	RcvMSS                 uint32
-	SndMSS                 uint32
-	LastDataRecvMS         uint32
-	TotalRTO               uint16
-	TotalRTOTimeMS         uint32
+	// Queue and advertised window are gauges. Limited times accumulate
+	// over the life of the socket, so compare samples of the same leg.
+	NotSentBytes             uint32
+	PeerWindowBytes          uint32
+	ReceiveWindowLimitedUsec uint64
+	SendBufferLimitedUsec    uint64
+	LastDataSentMS           uint32
+	RcvSpace                 uint32
+	RcvMSS                   uint32
+	SndMSS                   uint32
+	LastDataRecvMS           uint32
+	TotalRTO                 uint16
+	TotalRTOTimeMS           uint32
 }
 
 type ProcMetric struct {
@@ -82,6 +88,10 @@ func SnapshotFields(prefix string, snapshot Snapshot) map[string]any {
 	fields[prefix+"tcp_delivery_rate_bps"] = snapshot.DeliveryRateBPS
 	fields[prefix+"tcp_delivery_rate_app_limited"] = snapshot.DeliveryRateAppLimited
 	fields[prefix+"tcp_busy_time_us"] = snapshot.BusyTimeUsec
+	fields[prefix+"tcp_notsent_bytes"] = snapshot.NotSentBytes
+	fields[prefix+"tcp_snd_wnd_bytes"] = snapshot.PeerWindowBytes
+	fields[prefix+"tcp_rwnd_limited_us"] = snapshot.ReceiveWindowLimitedUsec
+	fields[prefix+"tcp_sndbuf_limited_us"] = snapshot.SendBufferLimitedUsec
 	fields[prefix+"tcp_last_data_sent_ms"] = snapshot.LastDataSentMS
 	fields[prefix+"tcp_rcv_space"] = snapshot.RcvSpace
 	fields[prefix+"tcp_rcv_mss"] = snapshot.RcvMSS

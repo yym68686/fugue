@@ -269,64 +269,11 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 	tlsMode := s.normalizedCaddyTLSMode()
 
 	hosts := s.uniqueBundleHosts(bundle)
-	routes := make([]any, 0, len(hosts)+2)
-	for _, host := range hosts {
-		routes = append(routes, map[string]any{
-			// Preserve the first matching hostname, including wildcard precedence,
-			// without provisioning a reverse proxy and connection pool per host.
-			"group": "fugue_route_host",
-			"match": []any{
-				map[string]any{
-					"host": []string{host},
-				},
-			},
-			"handle": []any{
-				map[string]any{"handler": "vars", "fugue_route_host": host},
-			},
-		})
-	}
-	if len(hosts) > 0 {
-		routes = append(routes, map[string]any{
-			"match": []any{map[string]any{"vars": map[string][]string{"fugue_route_host": hosts}}},
-			"handle": []any{
-				map[string]any{
-					"handler": "reverse_proxy",
-					"upstreams": []any{
-						map[string]string{"dial": proxyDial},
-					},
-					"handle_response": rejectedRouteProofResponseHandlers(),
-					"headers": map[string]any{
-						"request": map[string]any{
-							"set": map[string][]string{
-								edgeClientProtocolHeader:          {"{http.request.proto}"},
-								"X-Fugue-Edge-Route-Host":         []string{"{http.vars.fugue_route_host}"},
-								"X-Fugue-Edge-Client-Remote-Addr": []string{"{http.request.remote}"},
-								"X-Forwarded-For":                 []string{"{http.request.remote.host}"},
-								"X-Forwarded-Host":                []string{"{http.request.hostport}"},
-								"X-Forwarded-Proto":               []string{"{http.request.scheme}"},
-							},
-						},
-					},
-				},
-			},
-			"terminal": true,
-		})
-	}
-	routes = append(routes, map[string]any{
-		"handle": []any{
-			map[string]any{
-				"handler":     "static_response",
-				"status_code": 404,
-				"body":        "fugue route not found\n",
-			},
-		},
-		"terminal": true,
-	})
-
+	tcpRoutes := caddyProxyRoutes(hosts, proxyDial, rejectedRouteProofResponseHandlers())
 	server := map[string]any{
 		"listen":    []string{listenAddr},
 		"protocols": caddyHTTPProtocols(),
-		"routes":    routes,
+		"routes":    tcpRoutes,
 		"logs": map[string]any{
 			"default_logger_name": "fugue_edge_access",
 		},
@@ -441,7 +388,7 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 			"listen": []string{addr}, "protocols": []string{"h3"},
 			"tls_connection_policies": server["tls_connection_policies"],
 			"automatic_https":         map[string]any{"disable_certificates": true, "disable_redirects": true},
-			"routes":                  routes, "logs": server["logs"],
+			"routes":                  caddyProxyRoutes(hosts, proxyDial, nil), "logs": server["logs"],
 		}
 		if port := s.Config.CaddyHTTP3AdvertisePort; port != "" && len(hosts) > 0 {
 			announce := map[string]any{
@@ -450,7 +397,7 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 					"set": map[string][]string{"Alt-Svc": {`h3=":` + port + `"; ma=60`}}, "deferred": true,
 				}}},
 			}
-			server["routes"] = append([]any{announce}, routes...)
+			server["routes"] = append([]any{announce}, tcpRoutes...)
 		}
 	}
 
@@ -482,10 +429,70 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 	return data, len(hosts), nil
 }
 
+func caddyProxyRoutes(hosts []string, proxyDial string, responseHandlers []any) []any {
+	routes := make([]any, 0, len(hosts)+2)
+	for _, host := range hosts {
+		routes = append(routes, map[string]any{
+			// Preserve the first matching hostname, including wildcard precedence,
+			// without provisioning a reverse proxy and connection pool per host.
+			"group": "fugue_route_host",
+			"match": []any{
+				map[string]any{
+					"host": []string{host},
+				},
+			},
+			"handle": []any{
+				map[string]any{"handler": "vars", "fugue_route_host": host},
+			},
+		})
+	}
+	if len(hosts) > 0 {
+		routes = append(routes, map[string]any{
+			"match": []any{map[string]any{"vars": map[string][]string{"fugue_route_host": hosts}}},
+			"handle": []any{
+				map[string]any{
+					"handler": "reverse_proxy",
+					"upstreams": []any{
+						map[string]string{"dial": proxyDial},
+					},
+					"handle_response": responseHandlers,
+					"headers": map[string]any{
+						"request": map[string]any{
+							"set": map[string][]string{
+								edgeClientProtocolHeader:          {"{http.request.proto}"},
+								"X-Fugue-Edge-Route-Host":         []string{"{http.vars.fugue_route_host}"},
+								"X-Fugue-Edge-Client-Remote-Addr": []string{"{http.request.remote}"},
+								"X-Forwarded-For":                 []string{"{http.request.remote.host}"},
+								"X-Forwarded-Host":                []string{"{http.request.hostport}"},
+								"X-Forwarded-Proto":               []string{"{http.request.scheme}"},
+							},
+						},
+					},
+				},
+			},
+			"terminal": true,
+		})
+	}
+	routes = append(routes, map[string]any{
+		"handle": []any{
+			map[string]any{
+				"handler":     "static_response",
+				"status_code": 404,
+				"body":        "fugue route not found\n",
+			},
+		},
+		"terminal": true,
+	})
+
+	return routes
+}
+
 // Connection is hop-by-hop: the worker's rejection cannot itself drain the
 // observer's TLS connection through Caddy. Preserve the rejection status and
 // make only rejected route-probe responses close gracefully at the TLS edge.
 // Ordinary application errors are copied unchanged by the fallback route.
+// Caddy writes Connection: close for this handler. HTTP/3 forbids that
+// field, so leave the Worker response intact on the UDP server.
 func rejectedRouteProofResponseHandlers() []any {
 	return []any{map[string]any{
 		"match": map[string]any{"status_code": []int{400, 404, 503}},
