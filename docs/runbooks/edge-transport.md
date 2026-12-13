@@ -98,3 +98,20 @@ not evict running streams.
   per POST. Rehearse on a disposable Linux host with
   `bash scripts/rehearse_edge_origin_relay.sh`. It runs the real pinned
   Caddy image offline before the private origin relay exercise.
+
+## Replacing a drained fixed listener
+
+A verified handoff may leave the previous process running on a shared
+OnDelete controller. To reuse its physical listener, declare the exact slot,
+controller, old Pod, new serving generation and ordered prior node exclusions
+in the successor's idle-slot.json. Bind drainedHandoff to the immutable
+archive, Front drain and verified result from that transition. This does not
+replace a retirement receipt for a controller that was already removed.
+
+The release checks both live process identities against the fixed rotation,
+requires both TCP listeners and rejects in-flight sockets on either port. It
+checks peer identities, the two ingress paths, lease ownership and the held
+public connection before excluding the node. The declarative writer prepares
+a replacement only after its predecessor has vacated the ports. Selection
+is a separate node handoff, with a fresh independent witness and the current
+activation. No UDP port is published by this procedure.

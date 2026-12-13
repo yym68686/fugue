@@ -25,8 +25,10 @@ require = handoff.require
 
 def validate(c):
     retired = isinstance(c, dict) and "retirement" in c
+    drained = isinstance(c, dict) and "drainedHandoff" in c
     handoff.fields(c, "schema namespace group node nodeUID old peers active front probeIngress next host"
                    + (" retirement" if retired else "") + (" slot" if isinstance(c, dict) and "slot" in c else "")
+                   + (" drainedHandoff" if drained else "")
                    + (" priorExclusions" if isinstance(c, dict) and "priorExclusions" in c else "")
                    + (" overlapPredecessor" if isinstance(c, dict) and "overlapPredecessor" in c else ""))
     require("overlapPredecessor" not in c or (c["overlapPredecessor"] is True and retired),
@@ -42,12 +44,15 @@ def validate(c):
             handoff.matches(handoff.NAME, c["next"]["component"]) and c["next"]["component"].startswith("edge-worker-") and
             c["next"]["controller"] == "fugue-" + c["next"]["component"] and c["next"]["controller"] != c["old"]["controller"],
             "exact, distinct fixed Worker controllers required")
-    if retired and "declarationDigest" in c["retirement"]:
+    if drained:
+        require(not retired and "slot" in c, "drain evidence requires one explicit, still installed slot")
+        handoff.fields(c["drainedHandoff"], "journalDigest archiveUID drainUID resultUID")
+        validate_history(c["drainedHandoff"])
+    elif retired and "declarationDigest" in c["retirement"]:
         proof = c["retirement"]
         handoff.fields(proof, "declarationDigest journalDigest archiveUID drainUID resultUID")
-        require(handoff.matches(handoff.DIGEST, proof["declarationDigest"]) and handoff.matches(handoff.DIGEST, proof["journalDigest"])
-                and all(handoff.matches(handoff.UID, proof[key]) for key in ("archiveUID", "drainUID", "resultUID")),
-                "exact retirement declaration and verified handoff records required")
+        require(handoff.matches(handoff.DIGEST, proof["declarationDigest"]), "exact retirement declaration required")
+        validate_history(proof)
     elif retired:
         handoff.fields(c["retirement"], "journalDigest receiptUID" +
                        (" controllerPeers" if "controllerPeers" in c["retirement"] else ""))
@@ -57,8 +62,8 @@ def validate(c):
         require(isinstance(controller_peers, dict) and set(controller_peers) <= set(c["peers"]) and
                 all(handoff.matches(handoff.UID, uid) for uid in controller_peers.values()),
                 "shared retired controller must pin every retained peer")
-    require(c.get("slot", "a") in ("a", "b") and ("slot" not in c or retired),
-            "an explicit slot requires retirement evidence")
+    require(c.get("slot", "a") in ("a", "b") and ("slot" not in c or retired or drained),
+            "an explicit slot requires retirement or verified drain evidence")
     require(c["probeIngress"]["port"] == 15443 and isinstance(c["peers"], dict)
             and all(handoff.matches(handoff.NAME, node) for node in c["peers"]) and c["node"] not in c["peers"],
             "independent probe and exact peer roster required")
@@ -74,12 +79,18 @@ def validate(c):
 
 
 def slot_ports(slot):
+    require(slot in ("a", "b"), "unknown fixed Worker slot")
     return PORTS[0 if slot == "a" else 1]
 
 
-def require_retirement_history(c, ds, cluster):
-    retirement = c["retirement"]
-    digest = retirement["journalDigest"]
+def validate_history(proof):
+    require(handoff.matches(handoff.DIGEST, proof["journalDigest"])
+            and all(handoff.matches(handoff.UID, proof[key]) for key in ("archiveUID", "drainUID", "resultUID")),
+            "exact verified handoff records required")
+
+
+def require_handoff_history(c, ds, cluster, proof):
+    digest = proof["journalDigest"]
 
     def record(name, kind, field, uid):
         resource = cluster.get("configmap", "fugue-node-worker-" + name + "-" + digest[7:39])
@@ -92,9 +103,9 @@ def require_retirement_history(c, ds, cluster):
                 set(resource["data"]) == {field}, "missing or foreign immutable handoff evidence")
         return json.loads(resource["data"][field])
 
-    journal = record("archive", "node-worker-archive", "journal.json", retirement["archiveUID"])
-    drain = record("front-drained", "node-worker-front-drain", "drain.json", retirement["drainUID"])
-    result = record("result", "node-worker-result", "result.json", retirement["resultUID"])
+    journal = record("archive", "node-worker-archive", "journal.json", proof["archiveUID"])
+    drain = record("front-drained", "node-worker-front-drain", "drain.json", proof["drainUID"])
+    result = record("result", "node-worker-result", "result.json", proof["resultUID"])
     prior, active = journal["expected"], c["active"]
     template = ds["spec"]["template"]
     edge = handoff.one([v for v in template["spec"]["containers"] if v["name"] == "edge"], "retired Worker")
@@ -112,6 +123,26 @@ def require_retirement_history(c, ds, cluster):
             drain["front_uid"] == journal["recipient"]["pod_uid"] and drain["generation"] == activation["generation"] == active["generation"] and
             activation["worker_source_commit"] == active["source"] and activation["worker_image_digest"] == active["imageDigest"],
             "verified activation and completed drain do not match the serving Worker")
+    return journal, activation
+
+
+def verify_drained_handoff(c, ds, cluster, pod, active_process):
+    # A completed handoff proves a past drain, never current idleness. Both
+    # processes must still match it, then the live socket checks must pass.
+    journal, activation = require_handoff_history(c, ds, cluster, c["drainedHandoff"])
+    require(journal.get("fixed_transport") is True and journal.get("fixed_rotation") is True
+            and not journal.get("overlap_predecessor") and journal["recipient"]["pod_uid"] == c["front"]["podUID"]
+            and activation["active_slot"] == ("b" if c["slot"] == "a" else "a")
+            and journal["candidate_process"] == active_process, "serving process changed since the fixed handoff")
+    if pod is None:
+        return
+    labels = pod["metadata"]["labels"]
+    require(labels.get("fugue.io/edge-slot") == c["slot"] and labels.get("fugue.io/edge-group-id") == c["group"]
+            and owns_fixed_ports(pod["spec"], c["slot"])
+            and journal["predecessor_process"] == handoff.worker_process(pod),
+            "drained process, group or slot changed after handoff")
+    prior = journal["expected"]
+    handoff.pin_image(pod, "edge", prior["worker_source_commit"], prior["worker_image_digest"])
 
 
 def require_parked_workload(c, ds, declaration):
@@ -130,7 +161,7 @@ def require_parked_workload(c, ds, declaration):
             meta["namespace"] == c["namespace"] and meta["generation"] == status.get("observedGeneration") == old["generation"] and
             all(status.get(k) == 0 for k in ("desiredNumberScheduled", "currentNumberScheduled", "numberReady", "numberMisscheduled")) and
             spec["updateStrategy"] == {"type": "OnDelete"} and kube.digest(template) == old["templateDigest"] and
-            not pod.get("hostNetwork") and hostports(pod) == slot_ports(slot) and
+            owns_fixed_ports(pod, slot) and
             labels.get("fugue.io/edge-group-id") == c["group"] and labels.get("fugue.io/edge-slot") == slot and
             labels.get("fugue.io/edge-node") == node and pod.get("affinity") == parking.node_affinity(node, "In"),
             "retired workload is not the exact empty node-local controller")
@@ -187,7 +218,8 @@ def worker_component(c, registry):
             and worker["concurrency"] == "fugue-production-" + worker["id"] and worker["id"] != c["next"]["component"],
             "Worker group release lease differs from the declared target")
     if "retirement" not in c:
-        require(transition["workerAName"] == c["old"]["controller"], "old A controller differs from the group declaration")
+        key = "workerAName" if c.get("slot", "a") == "a" else "workerBName"
+        require(transition[key] == c["old"]["controller"], "old controller differs from the group slot declaration")
     return worker["id"]
 
 
@@ -195,11 +227,11 @@ def parked_patch(c, ds):
     meta, spec, old = ds["metadata"], ds["spec"], c["old"]
     require(meta["uid"] == old["controllerUID"] and meta["name"] == old["controller"] and
             not meta.get("deletionTimestamp") and spec["updateStrategy"] == {"type": "OnDelete"},
-            "old A must be the exact OnDelete controller")
+            "old Worker must be the exact OnDelete controller")
     template = copy.deepcopy(spec["template"])
     pod_spec = template["spec"]
-    require(not pod_spec.get("hostNetwork") and hostports(pod_spec) == PORTS[0],
-            "old A no longer owns the exact slot A ports")
+    require(owns_fixed_ports(pod_spec, c.get("slot", "a")),
+            "old Worker no longer owns the declared slot ports")
     annotations = meta.get("annotations", {})
     prior = c.get("priorExclusions", [])
     key = ANNOTATION + "-" + hashlib.sha256(c["node"].encode()).hexdigest()[:20] if prior else ANNOTATION
@@ -233,20 +265,34 @@ def hostports(spec):
                         for p in x.get("ports", []) if p.get("hostPort")))
 
 
+def owns_fixed_ports(spec, slot):
+    if spec.get("hostNetwork") or hostports(spec) != slot_ports(slot):
+        return False
+    return all(p.get("protocol", "TCP") == "TCP" and p.get("containerPort", p["hostPort"]) == p["hostPort"]
+               for container in spec["containers"] + spec.get("initContainers", [])
+               for p in container.get("ports", []) if p.get("hostPort"))
+
+
 def endpoint_targets_worker(endpoint_slices, uid, address):
     return any((ep.get("targetRef") or {}).get("uid") == uid or address in (ep.get("addresses") or [])
                for s in endpoint_slices for ep in (s.get("endpoints") or []))
 
 
-def require_empty_tcp(raw):
+def require_empty_tcp(raw, slot):
+    ports = slot_ports(slot)
+    listeners = set()
     require(raw.count("local_address") == 2, "IPv4 and IPv6 socket tables are required")
     for line in raw.splitlines():
         fields = line.split()
         if not fields or fields[0] == "sl":
             continue
         require(len(fields) >= 4 and ":" in fields[1], "invalid slot socket inventory")
-        if int(fields[1].rsplit(":", 1)[1], 16) in PORTS[0]:
-            require(fields[3] in ("0A", "06"), "idle A still has an established or in-flight connection")
+        port = int(fields[1].rsplit(":", 1)[1], 16)
+        if port in ports:
+            require(fields[3] in ("0A", "06"), "idle Worker still has an established or in-flight connection")
+            if fields[3] == "0A":
+                listeners.add(port)
+    require(listeners == set(ports), "missing fixed Worker listeners")
 
 
 def verify_idle(c, pod, tool):
@@ -255,6 +301,7 @@ def verify_idle(c, pod, tool):
             pod["spec"]["nodeName"] == c["node"] and meta["namespace"] == c["namespace"], "idle Worker identity changed")
     proxy = handoff.one([status for status in pod["status"]["containerStatuses"] if status["name"] == "caddy"], "idle proxy")
     if "terminated" in proxy["state"]:
+        require("drainedHandoff" not in c, "drained process is no longer running")
         subprocess.run([str(tool), "verify-retired-worker", c["namespace"], c["node"], meta["uid"], meta["resourceVersion"]],
                        input=front.canonical(pod), text=True, check=True, timeout=12)
         return
@@ -262,7 +309,7 @@ def verify_idle(c, pod, tool):
     raw = subprocess.run(["kubectl", "-n", c["namespace"], "exec", meta["name"], "-c", "caddy",
                           "--", "cat", "/proc/net/tcp", "/proc/net/tcp6"], check=True, capture_output=True, text=True, timeout=12).stdout
     require(len(raw) < 2 << 20, "old Worker socket inventory exceeds limit")
-    require_empty_tcp(raw)
+    require_empty_tcp(raw, c.get("slot", "a"))
 
 
 def ready_scope(c, forward):
@@ -291,7 +338,7 @@ def ready_scope(c, forward):
     pod = template["spec"]
     slot = c.get("slot", "a")
     require(ds["kind"] == "DaemonSet" and meta["name"] == c["next"]["controller"] and meta["namespace"] == c["namespace"] and
-            spec["updateStrategy"] == {"type": "OnDelete"} and not pod.get("hostNetwork") and hostports(pod) == slot_ports(slot) and
+            spec["updateStrategy"] == {"type": "OnDelete"} and owns_fixed_ports(pod, slot) and
             not pod.get("nodeName") and pod["nodeSelector"]["kubernetes.io/hostname"] == c["node"] and
             pod.get("affinity") == parking.node_affinity(c["node"], "In") and
             labels["fugue.io/edge-node"] == c["node"] and labels["fugue.io/edge-group-id"] == c["group"] and
@@ -341,12 +388,12 @@ def release(c, execution, run, record, tool):
     k = parking.Cluster(dict(c, legacy=old["controller"]))
     live = handoff.ActiveCluster(c)
 
-    def inventory():
+    def inventory(active_process):
         ds = k.get("daemonset", old["controller"])
         if retired and "declarationDigest" in retired:
             declaration = json.loads(Path("deploy/environments/production/edge-workload-retire/config.json").read_text())
             require_parked_workload(c, ds, declaration)
-            require_retirement_history(c, ds, k)
+            require_handoff_history(c, ds, k, retired)
             patch = []
         elif retired:
             name = "fugue-node-worker-retired-" + retired["journalDigest"][7:39]
@@ -359,7 +406,7 @@ def release(c, execution, run, record, tool):
         pods = [p for p in live.pods(selector["matchLabels"]) if parking.owner(p, old["controller"], old["controllerUID"])]
         target = [p for p in pods if p["spec"]["nodeName"] == c["node"]]
         require(len(target) <= 1 and (not patch or len(target) == 1) and
-                all(p["metadata"]["uid"] == old["podUID"] for p in target), "old A pod changed")
+                all(p["metadata"]["uid"] == old["podUID"] for p in target), "old Worker pod changed")
         peers = {p["spec"]["nodeName"]: (p["metadata"]["uid"], handoff.worker_process(p))
                  for p in pods if p["spec"]["nodeName"] != c["node"]}
         expected = retired.get("controllerPeers", {}) if retired else c["peers"]
@@ -369,6 +416,8 @@ def release(c, execution, run, record, tool):
             require(status.get("observedGeneration") == ds["metadata"]["generation"] and status.get("numberMisscheduled") == 0
                     and status.get("desiredNumberScheduled") == status.get("currentNumberScheduled") == len(pods),
                     "old Worker controller inventory is incomplete")
+        if "drainedHandoff" in c and (patch or not target):
+            verify_drained_handoff(c, ds, k, target[0] if target else None, active_process)
         return ds, patch, target, peers
 
     def retired_peers():
@@ -386,10 +435,10 @@ def release(c, execution, run, record, tool):
             selector = s["spec"].get("selector")
             if s["metadata"]["namespace"] == c["namespace"] and selector:
                 require(not any(all(identity.get(key) == val for key, val in selector.items()) for identity in identities),
-                        "a Service directly selects an A Worker")
+                        "a Service directly selects the idle Worker")
         if pod:
             require(not endpoint_targets_worker(k.list("endpointslices", "-A"), old["podUID"], pod["status"]["podIP"]),
-                    "an EndpointSlice directly selects the old A Worker")
+                    "an EndpointSlice directly selects the old Worker")
 
     def unchanged(previous):
         selected, state, process = check_ingress(c, k, live)
@@ -412,49 +461,49 @@ def release(c, execution, run, record, tool):
             require(fact["slot"] == active_slot and fact["target"] == socket_target(address, port),
                     "public connection does not reach the pinned serving Worker")
             front.stable_proof_pair(address, c["probeIngress"]["port"], c["host"], path, c["node"], group)
-            _, patch, target, peers = inventory()
+            _, patch, target, peers = inventory(process)
             if retired:
                 require(not target, "retired controller still owns a Pod")
                 controller_peers = peers
                 peers = retired_peers()
             no_direct_ingress(target[0] if target else None)
             if patch:
-                require(k.get("daemonset", c["next"]["controller"], optional=True) is None, "new A exists before the old A is parked")
+                require(k.get("daemonset", c["next"]["controller"], optional=True) is None, "new Worker exists before its predecessor is parked")
                 require(not parked_patch(c, k.write_exclusion(patch, dry=True)), "dry-run exclusion changed outside the declared node")
                 verify_idle(c, target[0], tool)
                 time.sleep(3)
                 fresh = unchanged((state, process))
-                _, patch2, current, peer_now = inventory()
+                _, patch2, current, peer_now = inventory(process)
                 require(patch2 and peer_now == peers and handoff.obj_uid(current[0]) == handoff.obj_uid(target[0]) and
-                        current[0]["metadata"]["resourceVersion"] == target[0]["metadata"]["resourceVersion"], "A inventory changed")
+                        current[0]["metadata"]["resourceVersion"] == target[0]["metadata"]["resourceVersion"], "idle Worker inventory changed")
                 no_direct_ingress(current[0])
                 verify_idle(c, current[0], tool)
-                require(connection.fact(live.profile, fresh, held) == fact, "held B connection changed before parking idle A")
+                require(connection.fact(live.profile, fresh, held) == fact, "held connection changed before parking idle Worker")
                 unchanged((state, process))
                 for lock in locks:
                     k.held(lock, renew=True)
                 record("prepared", peers=peers, old_uid=old["podUID"], held=fact)
-                require(not parked_patch(c, k.write_exclusion(patch2)), "parked A controller did not match")
+                require(not parked_patch(c, k.write_exclusion(patch2)), "parked Worker controller did not match")
             end = time.monotonic() + 80
             while True:
-                ds, pending, local, peer_now = inventory()
+                ds, pending, local, peer_now = inventory(process)
                 require(not pending and (retired_peers() if retired else peer_now) == peers
                         and (not retired or peer_now == controller_peers),
                         "peer process or target exclusion changed")
                 if not local and ds["status"].get("observedGeneration") == ds["metadata"]["generation"] and ds["status"]["desiredNumberScheduled"] == len(peer_now):
                     break
-                require(time.monotonic() < end, "idle A did not stop on the declared node")
+                require(time.monotonic() < end, "idle Worker did not stop on the declared node")
                 time.sleep(3)
             record(f"old-{slot}-parked")
             current_front = unchanged((state, process))
-            if retired:
+            if retired or "drainedHandoff" in c:
                 port_holders = [p for p in live.pods(node=c["node"])
                                 if p["status"]["phase"] not in ("Succeeded", "Failed") and
                                 set(hostports(p["spec"])).intersection(slot_ports(slot))]
                 require(not port_holders and not endpoint_targets_worker(k.list("endpointslices", "-A"), old["podUID"], None),
                         "retired Worker still owns an endpoint or the fixed slot ports")
                 require(connection.fact(live.profile, current_front, held) == fact, "serving connection changed before release")
-                require(not inventory()[2], "retired controller regained a Pod")
+                require(not inventory(process)[2], "parked controller regained a Pod")
             for lock in locks:
                 k.held(lock, renew=True)
             def renew():
@@ -466,7 +515,7 @@ def release(c, execution, run, record, tool):
             require(rc == 0, "declarative release did not verify; serving Worker remains selected and old slot parked")
             end_pod = unchanged((state, process))
             same_authority(held, path)
-            observed_peers = inventory()[3]
+            observed_peers = inventory(process)[3]
             require(connection.fact(live.profile, end_pod, held) == fact and
                     (retired_peers() if retired else observed_peers) == peers
                     and (not retired or observed_peers == controller_peers),
@@ -519,7 +568,7 @@ def main():
                         p.kill()
 
     def interrupted(*_):
-        raise RuntimeError("replacement interrupted; retain serving B and exact parked state")
+        raise RuntimeError("replacement interrupted; retain serving Worker and exact parked state")
 
     signal.signal(signal.SIGTERM, interrupted)
     record("started")

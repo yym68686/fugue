@@ -113,12 +113,87 @@ class IdleSlotPreparationTests(unittest.TestCase):
                         immutable=True, data={key: json.dumps(value)})
 
         cluster.get.side_effect = get
-        idle.require_retirement_history(c, ds, cluster)
+        idle.require_handoff_history(c, ds, cluster, c["retirement"])
         for record, key in [(c['retirement'], 'archiveUID'), (journal, 'candidate_worker_uid'), (journal, 'service_uid'),
                             (journal, 'probe_service_uid'), (drain, 'front_uid'), (drain, 'journal_digest'),
                             (result, 'outcome'), (result['activation'], 'worker_image_digest')]:
             with self.subTest(key=key), patch.dict(record, {key: 'other'}), self.assertRaises(ValueError):
-                idle.require_retirement_history(c, ds, cluster)
+                idle.require_handoff_history(c, ds, cluster, c["retirement"])
+
+    def test_installed_slot_needs_both_original_processes_and_successful_drain(self):
+        c = dict(group="group", front={"podUID": "front"}, slot="b", drainedHandoff={})
+        journal = dict(fixed_transport=True, fixed_rotation=True, recipient=dict(pod_uid="front"),
+                       expected=dict(worker_source_commit="rev", worker_image_digest="sha"),
+                       predecessor_process="prior", candidate_process="active")
+        activation = dict(active_slot="a")
+        pod = dict(metadata=dict(labels={"fugue.io/edge-slot": "b", "fugue.io/edge-group-id": "group"}),
+                   spec=dict(containers=[dict(ports=[dict(hostPort=p) for p in idle.slot_ports("b")])]))
+        with patch.object(idle, "require_handoff_history", return_value=(journal, activation)), \
+                patch.object(driver, "worker_process", return_value="prior"), patch.object(driver, "pin_image") as pin:
+            idle.verify_drained_handoff(c, {}, None, pod, "active")
+            pin.assert_called_once_with(pod, "edge", "rev", "sha")
+            for obj, key, value in [(journal, "predecessor_process", "restarted"),
+                                    (journal, "candidate_process", "restarted"),
+                                    (journal, "overlap_predecessor", True),
+                                    (journal, "fixed_rotation", False),
+                                    (journal["recipient"], "pod_uid", "replacement"),
+                                    (activation, "active_slot", "b"), (pod["spec"], "hostNetwork", True),
+                                    (pod["metadata"]["labels"], "fugue.io/edge-slot", "a")]:
+                with self.subTest(key=key), patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                    idle.verify_drained_handoff(c, {}, None, pod, "active")
+
+    def test_socket_witness_requires_both_listeners_and_no_live_session_on_either_port(self):
+        header = "sl local_address remote_address st\n"
+        def row(port, state):
+            return f"1: 00000000:{port:04X} 00000000:0000 {state}\n"
+
+        for slot, ports in [("a", (18080, 18443)), ("b", (28080, 28443))]:
+            tables = header + row(ports[0], "0A") + header + row(ports[1], "0A")
+            idle.require_empty_tcp(tables + row(ports[1], "06"), slot)
+            for port in ports:
+                for state in ("01", "02", "03", "08", "09"):
+                    with self.subTest(slot=slot, port=port, state=state), self.assertRaises(ValueError):
+                        idle.require_empty_tcp(tables + row(port, state), slot)
+                with self.assertRaises(ValueError):
+                    idle.require_empty_tcp(tables.replace(row(port, "0A"), ""), slot)
+            with self.assertRaises(ValueError):
+                idle.require_empty_tcp(tables, "a" if slot == "b" else "b")
+
+    def test_explicit_slot_requires_bound_history_before_parking(self):
+        uid = "10000000-0000-4000-8000-000000000001"
+        proof = dict(journalDigest="sha256:" + "a" * 64, archiveUID=uid, drainUID=uid, resultUID=uid)
+        cfg = dict(schema="fugue.idle-fixed-worker-replacement/v1", namespace="system", group="region",
+                   node="node-a", nodeUID=uid, peers={}, host="edge.example.test", slot="b", drainedHandoff=proof,
+                   old=dict(controller="worker-b", controllerUID=uid, generation=4, templateDigest="d", podUID=uid),
+                   active=dict(podUID=uid, source="a", imageDigest="i", generation=8),
+                   front=dict(service="public", uid=uid, generation=2, address="192.0.2.1", source="r", imageDigest="i", podUID=uid),
+                   probeIngress=dict(service="probe", uid=uid, generation=3, port=15443),
+                   next=dict(component="edge-worker-fixed", controller="fugue-edge-worker-fixed"))
+        idle.validate(cfg)
+        for key in ("slot", "drainedHandoff"):
+            invalid = dict(cfg)
+            invalid.pop(key)
+            with self.assertRaises(ValueError):
+                idle.validate(invalid)
+        for key in proof:
+            with self.subTest(key=key), patch.dict(proof, {key: ""}), self.assertRaises(ValueError):
+                idle.validate(cfg)
+        with self.assertRaises(ValueError):
+            idle.validate(dict(cfg, retirement=proof))
+        with self.assertRaises(ValueError):
+            idle.validate(dict(cfg, overlapPredecessor=True))
+        controller = dict(metadata=dict(uid=uid, name="worker-b", generation=4, resourceVersion="7"),
+                          spec=dict(updateStrategy=dict(type="OnDelete"), template=dict(spec=dict(
+                              containers=[dict(ports=[dict(hostPort=28080), dict(hostPort=28443)])]))))
+        cfg["old"]["templateDigest"] = idle.kube.digest(controller["spec"]["template"])
+        patch_ops = idle.parked_patch(cfg, controller)
+        self.assertEqual(patch_ops[-1]["value"], idle.parking.exclusion_affinity(["node-a"]))
+        with self.assertRaises(ValueError):
+            idle.parked_patch(dict(cfg, slot="a"), controller)
+        spec = controller["spec"]["template"]["spec"]
+        for change in (dict(protocol="UDP"), dict(containerPort=18443)):
+            with patch.dict(spec["containers"][0]["ports"][1], change):
+                self.assertFalse(idle.owns_fixed_ports(spec, "b"))
 
     def test_fixed_candidate_allows_only_its_own_scoped_ingress(self):
         cfg = dict(namespace='edge', node='local', group='pool', next=dict(controller='new', component='candidate'))
@@ -175,9 +250,12 @@ class IdleSlotPreparationTests(unittest.TestCase):
         config = {"group": "group-test", "namespace": "system", "next": {"component": "edge-worker-fixed"},
                   "old": {"controller": "shared"}}
         worker = {"id": "edge-worker-region", "workload": {"namespace": "system"}, "concurrency": "fugue-production-edge-worker-region",
-                  "transition": {"edgeGroupAB": {"groupId": "group-test", "workerAName": "shared"}}}
+                  "transition": {"edgeGroupAB": {"groupId": "group-test", "workerAName": "shared", "workerBName": "spare"}}}
         registry = {"groups": [{"groupId": "group-test", "worker": worker}]}
         self.assertEqual(idle.worker_component(config, registry), worker["id"])
+        self.assertEqual(idle.worker_component(dict(config, slot="b", old={"controller": "spare"}), registry), worker["id"])
+        with self.assertRaises(ValueError):
+            idle.worker_component(dict(config, slot="b"), registry)
         for changed in (dict(config, group="other"), dict(config, old={"controller": "other"})):
             with self.assertRaises(ValueError):
                 idle.worker_component(changed, registry)
