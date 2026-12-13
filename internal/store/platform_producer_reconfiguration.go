@@ -48,7 +48,11 @@ func validateProducerReconfigurationRequest(a model.PlatformArtifact, req model.
 		return p, ErrInvalidInput
 	}
 	r := req.ProducerReconfiguration
-	if dependencyReconfiguration(r.Operation) {
+	if cellLifecycle(r.Operation) {
+		if p.AuthorityCellID == "" || (p.PublicationRole != platformconfig.PublicationRoleCellRoutes && p.PublicationRole != platformconfig.PublicationRoleCellDNS) || p.Serving == nil || p.Serving.SinglePublication {
+			return p, ErrInvalidInput
+		}
+	} else if dependencyReconfiguration(r.Operation) {
 		if p.Mode != "serving" || p.Serving == nil || p.Serving.SinglePublication ||
 			r.Operation == "placement_constraints" && (p.PublicationRole != platformconfig.PublicationRoleCellRoutes || p.RoutePlacementTransition == nil) ||
 			r.Operation == "dns_source" && (p.PublicationRole != platformconfig.PublicationRoleCellDNS || p.DNSSource == nil) {
@@ -66,6 +70,10 @@ func validateProducerReconfigurationRequest(a model.PlatformArtifact, req model.
 		return p, ErrInvalidInput
 	}
 	switch r.Operation {
+	case "pause_cell":
+		if p.Mode != "paused" {
+			return p, ErrInvalidInput
+		}
 	case "", "placement":
 		if p.Mode != "shadow" {
 			return p, ErrInvalidInput
@@ -74,7 +82,7 @@ func validateProducerReconfigurationRequest(a model.PlatformArtifact, req model.
 		if p.Mode != "serving" || p.Serving == nil || !p.Serving.SinglePublication {
 			return p, ErrInvalidInput
 		}
-	case "placement_constraints", "dns_source", "continuous_serving", "physical_dns", "retire_dns_selector", "dynamic_quality", "edge_offline", "business_exploration", "dns_availability", "dns_availability_recovery", "runtime_input":
+	case "resume_cell", "placement_constraints", "dns_source", "continuous_serving", "physical_dns", "retire_dns_selector", "dynamic_quality", "edge_offline", "business_exploration", "dns_availability", "dns_availability_recovery", "runtime_input":
 		if p.Mode != "serving" || p.Serving == nil || p.Serving.SinglePublication {
 			return p, ErrInvalidInput
 		}
@@ -144,7 +152,11 @@ func validateProducerReconfiguration(state *storeProjection, a model.PlatformArt
 	if err != nil || p.Generation == previous.Generation || a.GenerationSequence <= old.GenerationSequence {
 		return ErrConflict
 	}
-	if sourcePolicyReconfiguration(r.Operation) {
+	if cellLifecycle(r.Operation) {
+		if previous.Mode == p.Mode || (previous.Mode != "paused" && previous.Mode != "serving") {
+			return ErrConflict
+		}
+	} else if sourcePolicyReconfiguration(r.Operation) {
 		if previous.Mode != "serving" || previous.Serving == nil || previous.Serving.SinglePublication {
 			return ErrConflict
 		}
@@ -219,7 +231,7 @@ func validateProducerReconfiguration(state *storeProjection, a model.PlatformArt
 	} else if sourcePolicyReconfiguration(r.Operation) {
 		previous.DNSPolicyArtifactID, p.DNSPolicyArtifactID = "", ""
 		previous.DNSPolicyDigest, p.DNSPolicyDigest = "", ""
-	} else if r.Operation != "refresh_serving" {
+	} else if r.Operation != "refresh_serving" && !cellLifecycle(r.Operation) {
 		previous.RoutePlacementTransition, p.RoutePlacementTransition = nil, nil
 	}
 	previous.Mode = p.Mode
@@ -242,6 +254,9 @@ func validateProducerReconfiguration(state *storeProjection, a model.PlatformArt
 	full, release, err := exactPublication(state, r.ServingFull, model.PlatformArtifactKindReleaseSet, p.TargetScope, "full", keys, true)
 	if err != nil {
 		return ErrConflict
+	}
+	if cellLifecycle(r.Operation) {
+		return validateCellLifecycle(state, p, r, full, release, keys, now)
 	}
 	if r.Operation == "runtime_input" {
 		role, _ := full.Content["publication_role"].(string)
@@ -367,7 +382,8 @@ func (s *Store) pgProducerReconfiguration(ctx context.Context, tx *sql.Tx, a mod
 		platformsafety.ReleaseLaneKey(a.ArtifactKind, a.ScopeKey, "full"),
 		platformsafety.ReleaseLaneKey(model.PlatformArtifactKindReleaseSet, p.TargetScope, "full"),
 	}
-	if membershipReconfiguration(r.Operation) || sourcePolicyReconfiguration(r.Operation) {
+	includeGray := membershipReconfiguration(r.Operation) || sourcePolicyReconfiguration(r.Operation) || cellLifecycle(r.Operation)
+	if includeGray {
 		laneKeys = append(laneKeys, platformsafety.ReleaseLaneKey(model.PlatformArtifactKindReleaseSet, p.TargetScope, "gray"))
 	}
 	for _, key := range laneKeys {
@@ -379,12 +395,17 @@ func (s *Store) pgProducerReconfiguration(ctx context.Context, tx *sql.Tx, a mod
 			return err
 		}
 		state.PlatformReleaseLanes = append(state.PlatformReleaseLanes, lane)
-		if (membershipReconfiguration(r.Operation) || sourcePolicyReconfiguration(r.Operation)) && lane.ArtifactKind == model.PlatformArtifactKindReleaseSet && lane.ReleaseChannel == "gray" && lane.ActiveReleaseID != "" {
+		if includeGray && lane.ArtifactKind == model.PlatformArtifactKindReleaseSet && lane.ReleaseChannel == "gray" && lane.ActiveReleaseID != "" {
 			gray, err := pgGetPlatformArtifactRelease(ctx, tx, lane.ActiveReleaseID, false)
 			if err != nil {
 				return err
 			}
 			state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, gray)
+		}
+	}
+	if cellLifecycle(r.Operation) {
+		if err := s.pgLoadCellLifecycle(ctx, tx, state, p, r); err != nil {
+			return err
 		}
 	}
 	if existing, found, err := pgGetPlatformArtifactReleaseByIdempotency(ctx, tx, platformsafety.ReleaseLaneKey(a.ArtifactKind, a.ScopeKey, "shadow"), req.IdempotencyKey); err != nil {

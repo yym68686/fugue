@@ -99,6 +99,13 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithDomains(ctx context.Context, s
 }
 
 func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, source edgeRouteIntentSource, capture func([]model.App), configuredRoutes []model.PlatformRoute, domainsConfig applicationDomainConfig, collectRuntime bool) (model.EdgeRouteIntentSnapshot, error) {
+	return s.projectRouteSnapshot(ctx, source, capture, configuredRoutes, domainsConfig, collectRuntime, &routeProjectionStats{})
+}
+
+func (s *Server) projectRouteSnapshot(ctx context.Context, source edgeRouteIntentSource, capture func([]model.App), configuredRoutes []model.PlatformRoute, domainsConfig applicationDomainConfig, collectRuntime bool, stats *routeProjectionStats) (model.EdgeRouteIntentSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return model.EdgeRouteIntentSnapshot{}, err
+	}
 	apps, err := source.ListAppsMetadata("", true)
 	if err != nil {
 		return model.EdgeRouteIntentSnapshot{}, err
@@ -136,11 +143,17 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 	for _, runtimeObj := range runtimes {
 		runtimeByID[strings.TrimSpace(runtimeObj.ID)] = runtimeObj
 	}
+	stats.apps = len(apps)
+	stats.phase("node_inventory")
 	var runtimeNodeLabelsByID map[string]map[string]string
 	var provenanceByAppID map[string]managedAppObservationProvenance
 	if collectRuntime {
 		runtimeNodeLabelsByID = s.edgeRouteRuntimeNodeLabels(ctx)
 	}
+	if err := ctx.Err(); err != nil {
+		return model.EdgeRouteIntentSnapshot{}, err
+	}
+	stats.phase("observation_merge")
 	// Every route in this snapshot evaluates the same observation at the same time.
 	evaluatedAt := time.Now().UTC()
 	snapshotGeneratedAt := evaluatedAt
@@ -152,8 +165,9 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 			}
 		}
 	}
+	stats.phase("route_compile")
 	compileBinding := func(app model.App, hostname, path string, port int, kind, tls string, created, updated time.Time) model.EdgeRouteBinding {
-		input := s.edgeRouteBindingInputWithCaptureAt(ctx, app, hostname, path, port, kind, tls, created, updated, runtimeByID, runtimeNodeLabelsByID, collectRuntime, evaluatedAt)
+		input := s.edgeRouteBindingInputWithCaptureAt(ctx, app, hostname, path, port, kind, tls, created, updated, runtimeByID, runtimeNodeLabelsByID, false, evaluatedAt)
 		return trafficepoch.CompileRouteBinding(input)
 	}
 	if capture != nil {
@@ -191,24 +205,25 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 		}
 	}
 	policyByHostname := edgeRoutePolicyByHostname(policies)
+	if stats.safety != nil {
+		stats.safety.policies, stats.safety.policyTime = policyByHostname, policyTime
+	}
 	releaseByID := appReleaseByID(releases)
 	trafficPolicyByApp := appTrafficPolicyByApp(trafficPolicies)
 
-	intents := make([]model.EdgeRouteIntent, 0, len(apps)+len(domains)+len(configuredRoutes))
+	bindings := make([]model.EdgeRouteBinding, 0, len(apps)+len(domains))
 	tlsAllowlist := make([]model.EdgeTLSAllowlistEntry, 0, len(domains))
-	appendBinding := func(binding model.EdgeRouteBinding) {
-		binding = applyAppReleaseTraffic(binding, trafficPolicyByApp, releaseByID)
-		intents = append(intents, edgeRouteIntentFromBinding(binding, policyByHostname[normalizeExternalAppDomain(binding.Hostname)], policyTime))
-	}
+	appendBinding := func(binding model.EdgeRouteBinding) { bindings = append(bindings, binding) }
 	for _, app := range apps {
+		if err := ctx.Err(); err != nil {
+			return model.EdgeRouteIntentSnapshot{}, err
+		}
 		if app.Route == nil || strings.TrimSpace(app.Route.Hostname) == "" {
 			continue
 		}
 		appendBinding(compileBinding(app, strings.TrimSpace(app.Route.Hostname), edgeRoutePathPrefix(app, model.EdgeRouteKindPlatform), 0, model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, app.CreatedAt, app.UpdatedAt))
 	}
-	for _, route := range platformRoutes {
-		intents = append(intents, edgeRouteIntentFromPlatformRoute(route))
-	}
+	platformStart := len(bindings)
 	for _, domain := range domains {
 		hostname := normalizeExternalAppDomain(domain.Hostname)
 		app, ok := appByID[strings.TrimSpace(domain.AppID)]
@@ -231,6 +246,9 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 		tlsAllowlist = append(tlsAllowlist, model.EdgeTLSAllowlistEntry{Hostname: hostname, AppID: domain.AppID, TenantID: domain.TenantID, Status: domain.Status, TLSStatus: domain.TLSStatus})
 	}
 	for _, table := range projectRouteTables {
+		if err := ctx.Err(); err != nil {
+			return model.EdgeRouteIntentSnapshot{}, err
+		}
 		for _, routeBinding := range projectrouting.TryCompileBindings(table, appsByProjectID[strings.TrimSpace(table.ProjectID)]) {
 			app, ok := appByID[strings.TrimSpace(routeBinding.AppID)]
 			if !ok {
@@ -254,6 +272,25 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 			appendBinding(binding)
 		}
 	}
+	stats.phase("service_resolution")
+	if collectRuntime {
+		if err := s.resolveRouteServices(ctx, bindings, appByID, stats); err != nil {
+			return model.EdgeRouteIntentSnapshot{}, err
+		}
+	}
+	stats.phase("route_compile")
+	intents := make([]model.EdgeRouteIntent, 0, len(bindings)+len(platformRoutes))
+	appendIntents := func(batch []model.EdgeRouteBinding) {
+		for _, b := range batch {
+			binding := applyAppReleaseTraffic(b, trafficPolicyByApp, releaseByID)
+			intents = append(intents, edgeRouteIntentFromBinding(binding, policyByHostname[normalizeExternalAppDomain(binding.Hostname)], policyTime))
+		}
+	}
+	appendIntents(bindings[:platformStart])
+	for _, route := range platformRoutes {
+		intents = append(intents, edgeRouteIntentFromPlatformRoute(route))
+	}
+	appendIntents(bindings[platformStart:])
 	intents = dedupeEdgeRouteIntents(intents)
 	sort.Slice(intents, func(i, j int) bool {
 		if intents[i].Hostname != intents[j].Hostname {
@@ -270,6 +307,12 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 		if strings.TrimSpace(intent.CachePolicyID) != "" {
 			snapshot.CachePolicies = defaultEdgeCachePolicies()
 			break
+		}
+	}
+	stats.routes = len(intents)
+	for i := range intents {
+		if i == 0 || intents[i].Hostname != intents[i-1].Hostname {
+			stats.hosts++
 		}
 	}
 	snapshot.Generation = edgeRouteIntentSnapshotGeneration(snapshot)

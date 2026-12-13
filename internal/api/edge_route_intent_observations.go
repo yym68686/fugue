@@ -27,10 +27,6 @@ func (s *Server) logEdgeRouteIntentObservations(snapshot model.EdgeRouteIntentSn
 			Status:               intent.OriginStatus, StatusReason: intent.OriginStatusReason,
 		}
 		material := edgeRouteDecisionMaterialFor(app, binding, p)
-		encoded, err := json.Marshal(material)
-		if err != nil {
-			continue
-		}
 		// Refresh bookkeeping alone must not turn every polling cycle into a
 		// full fleet of duplicate events. Preserve those times in the evidence
 		// body without treating them as a change in the serving facts.
@@ -39,6 +35,10 @@ func (s *Server) logEdgeRouteIntentObservations(snapshot model.EdgeRouteIntentSn
 		identityMaterial.ImageLocationObservedAt = ""
 		observationID := "intent_observation_" + strings.TrimPrefix(edgeRouteDecisionID(identityMaterial), "decision_")
 		if !s.routeDecisionObservations.IntentChanged(app.ID, intent.Hostname, intent.PathPrefix, intent.RouteKind, observationID) {
+			continue
+		}
+		encoded, err := json.Marshal(material)
+		if err != nil {
 			continue
 		}
 		s.logStructuredEvent(map[string]any{

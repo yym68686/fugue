@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime/metrics"
 	"slices"
 	"sort"
 	"strconv"
@@ -136,14 +137,27 @@ func (s *Server) capturePlatformIntentWithInputs(ctx context.Context, principal 
 func (s *Server) projectPlatformIntentWithInputs(ctx context.Context, principal model.Principal, static platformproducer.StaticIntentInput, dnsPolicy *platformproducer.ProjectionPolicyInput, templates []platformproducer.HostedZoneTemplate, collectRuntime bool, producerPolicies ...platformproducer.Policy) (result platformIntentProjectionResponse, resultErr error) {
 	started, phaseStarted, phase := time.Now(), time.Now(), "business_snapshot"
 	durations := map[string]int64{}
+	var heapHigh uint64
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 	advance := func(next string) {
-		durations[phase] += time.Since(phaseStarted).Milliseconds()
-		phase, phaseStarted = next, time.Now()
+		now := time.Now()
+		durations[phase] += now.Sub(phaseStarted).Milliseconds()
+		phase, phaseStarted = next, now
+		if collectRuntime && s.log != nil {
+			metrics.Read(sample)
+			heapHigh = max(heapHigh, sample[0].Value.Uint64())
+		}
+	}
+	stats := routeProjectionStats{advance: advance}
+	var concurrent int64
+	if collectRuntime {
+		concurrent = s.activeRouteCaptures.Add(1)
+		defer s.activeRouteCaptures.Add(-1)
 	}
 	defer func() {
-		if collectRuntime && s.log != nil && (resultErr != nil || time.Since(started) > 30*time.Second) {
-			durations[phase] += time.Since(phaseStarted).Milliseconds()
-			s.log.Printf("platform runtime capture phase timing scope=%s phase=%s elapsed_ms=%d durations_ms=%v error=%v", static.Scope, phase, time.Since(started).Milliseconds(), durations, resultErr)
+		if collectRuntime && s.log != nil {
+			advance(phase)
+			s.log.Printf("platform runtime capture phase timing scope=%s phase=%s elapsed_ms=%d durations_ms=%v apps=%d routes=%d hosts=%d services=%d dns_queries=%d service_cache_hits=%d legacy_hosts=%d concurrent_at_start=%d heap_bytes=%d heap_sample_max_bytes=%d failed=%t", static.Scope, phase, time.Since(started).Milliseconds(), durations, stats.apps, stats.routes, stats.hosts, stats.services, stats.queries, stats.hits, stats.legacy, concurrent, sample[0].Value.Uint64(), heapHigh, resultErr != nil)
 		}
 	}()
 	domainsConfig, err := s.applicationDomainsForProjection(static.ApplicationDomains)
@@ -162,15 +176,21 @@ func (s *Server) projectPlatformIntentWithInputs(ctx context.Context, principal 
 	}
 	source := &platformProjectionSource{edgeRouteIntentSource: routeBusinessSource{business}}
 	observed := map[string]model.App{}
-	advance("route_projection")
-	snapshot, err := s.deriveEdgeRouteIntentSnapshotWithCapture(ctx, source, func(apps []model.App) {
+	advance("route_inputs")
+	routeStarted := phaseStarted
+	snapshot, err := s.projectRouteSnapshot(ctx, source, func(apps []model.App) {
 		for _, app := range apps {
 			observed[app.ID] = app
 		}
-	}, static.Routes, domainsConfig, collectRuntime)
+	}, static.Routes, domainsConfig, collectRuntime, &stats)
+	durations["route_projection"] = time.Since(routeStarted).Milliseconds()
 	if err != nil {
 		return platformIntentProjectionResponse{}, errors.New("business route projection unavailable")
 	}
+	if err := ctx.Err(); err != nil {
+		return platformIntentProjectionResponse{}, err
+	}
+	advance("route_draft")
 	var defaults *platformconfig.PolicySnapshot
 	if dnsPolicy != nil {
 		value, present, err := dnsPolicy.RouteDefaults()
@@ -213,6 +233,7 @@ func (s *Server) projectPlatformIntentWithInputs(ctx context.Context, principal 
 			projection.RuntimeSnapshot.PolicyGeneration = projection.Policy.Generation
 		}
 	}
+	advance("tls_lifecycle")
 	if err := projectDomainTLSLifecycle(&projection, snapshot.TLSAllowlist, business.Domains); err != nil {
 		return platformIntentProjectionResponse{}, errors.New("TLS domain lifecycle projection invalid")
 	}

@@ -108,18 +108,15 @@ func (s *Server) handleExplainTrafficSafety(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, http.StatusBadRequest, "hostname is required")
 		return
 	}
-	explain, err := s.explainRouteForRobustness(r, hostname)
+	view, err := s.trafficSafetySnapshot(r.Context(), s.store)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
+	explain := view.explain(hostname)
 	minHealthy := queryIntDefault(r, "min_healthy_edges", 1)
 	eligible, gated := trafficSafetyEdgeGroups(explain)
-	healthyEdgeCount, err := s.trafficSafetyEligibleEdgeNodeCount(r.Context(), hostname)
-	if err != nil {
-		s.writeStoreError(w, err)
-		return
-	}
+	healthyEdgeCount := view.eligibleNodeCount(hostname)
 	gateReasons := trafficSafetyHardGateReasons(explain)
 	blockers := []string{}
 	if healthyEdgeCount < minHealthy {
@@ -159,25 +156,38 @@ func (s *Server) handleExplainTrafficSafety(w http.ResponseWriter, r *http.Reque
 	httpx.WriteJSON(w, http.StatusOK, model.TrafficSafetyExplainResponse{State: state})
 }
 
-func (s *Server) trafficSafetyEligibleEdgeNodeCount(ctx context.Context, hostname string) (int, error) {
-	_, healthyNodeIDsByGroup, _, _, err := s.edgeRouteGroupInventory(ctx)
+type trafficSafetySnapshot struct {
+	routes        []model.EdgeRouteBinding
+	healthyGroups map[string]bool
+	nodes         map[string][]string
+	policies      map[string]model.EdgeRoutePolicy
+	policyTime    time.Time
+}
+
+// Populate eligibility from the same policies and clock as the route compiler.
+// Inventory is read once per request, including subject-specific explanations.
+func (s *Server) trafficSafetySnapshot(ctx context.Context, source edgeRouteIntentSource) (trafficSafetySnapshot, error) {
+	var inventory trafficSafetySnapshot
+	stats := routeProjectionStats{safety: &inventory}
+	snapshot, err := s.projectRouteSnapshot(ctx, source, nil, s.platformRoutes, s.legacyApplicationDomains(), true, &stats)
 	if err != nil {
-		return 0, err
+		return inventory, err
 	}
-	policies, err := s.store.ListEdgeRoutePolicies()
-	if err != nil {
-		return 0, err
+	if err := ctx.Err(); err != nil {
+		return inventory, err
 	}
-	policy := edgeRoutePolicyByHostname(policies)[normalizeExternalAppDomain(hostname)]
-	now, err := s.store.EdgeRoutePolicyTime()
-	if err != nil {
-		return 0, err
-	}
-	exclusions := edgeRoutePolicyActiveExclusions(policy, now)
+	inventory.routes = edgeRouteIntentDiagnosticBindings(snapshot.Routes)
+	inventory.healthyGroups, inventory.nodes, err = s.edgeRouteHealthyEdgeGroupInventory(ctx)
+	return inventory, err
+}
+
+func (view *trafficSafetySnapshot) eligibleNodeCount(hostname string) int {
+	policy := view.policies[normalizeExternalAppDomain(hostname)]
+	exclusions := edgeRoutePolicyActiveExclusions(policy, view.policyTime)
 	if groupID := strings.TrimSpace(policy.EdgeGroupID); groupID != "" {
-		return edgeRouteHealthyNodeCountForGroupsAfterExclusions(healthyNodeIDsByGroup, []string{groupID}, exclusions), nil
+		return edgeRouteHealthyNodeCountForGroupsAfterExclusions(view.nodes, []string{groupID}, exclusions)
 	}
-	return edgeRouteHealthyNodeCountAfterExclusions(healthyNodeIDsByGroup, exclusions), nil
+	return edgeRouteHealthyNodeCountAfterExclusions(view.nodes, exclusions)
 }
 
 func (s *Server) handleExplainRequest(w http.ResponseWriter, r *http.Request) {

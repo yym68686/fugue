@@ -90,7 +90,7 @@ func (s *Server) edgeRouteBindingInputWithCaptureAt(ctx context.Context, app mod
 	if servicePort <= 0 {
 		servicePort = edgeServicePortForApp(app)
 	}
-	upstream := s.edgeRouteUpstreamWithCapture(ctx, app, runtimeObj, runtimeFound, collectRuntime)
+	upstream := s.edgeRouteUpstreamWithCapture(ctx, app, runtimeObj, runtimeFound, collectRuntime && status == model.EdgeRouteStatusActive)
 	input := trafficepoch.RouteBindingInput{
 		Hostname:                    hostname,
 		PathPrefix:                  pathPrefix,

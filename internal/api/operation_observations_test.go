@@ -21,6 +21,7 @@ func TestOperationObservationsAreBoundedAndConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 	s.observeOperation("dns-snapshot-replacement-retry")()
+	s.observeOperation("agent-publication-recapture")()
 	value := testkit.Must(s.OperationSnapshot(context.Background()))(t)
 	raw, _ := json.Marshal(value)
 	var result struct {
@@ -29,11 +30,17 @@ func TestOperationObservationsAreBoundedAndConcurrent(t *testing.T) {
 			Count int    `json:"count"`
 		} `json:"stages"`
 	}
-	testkit.Require(t, !(json.Unmarshal(raw, &result) != nil || len(result.Stages) != 41), "unexpected stage inventory")
+	testkit.Require(t, !(json.Unmarshal(raw, &result) != nil || len(result.Stages) != 43), "unexpected stage inventory")
 	stages := map[string]int{}
 	for _, stage := range result.Stages {
 		testkit.Require(t, !(stage.Stage == "untrusted-request-value" || stage.Stage == "consumer-assignment" && stage.Count != 24), "unbounded or inaccurate operation observations")
 		stages[stage.Stage] = stage.Count
+	}
+	if count, ok := stages["agent-publication-recapture"]; !ok || count != 1 {
+		t.Fatal("publication recapture was not counted")
+	}
+	if count, ok := stages["agent-publication-recovered"]; !ok || count != 0 {
+		t.Fatal("recapture recorded recovery without a new valid grant")
 	}
 	if count, ok := stages["dns-snapshot-replacement-retry"]; !ok || count != 1 {
 		t.Fatal("replacement retry was not counted")

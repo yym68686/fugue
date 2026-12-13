@@ -122,6 +122,61 @@ func validateProducerPolicyPublication(a model.PlatformArtifact, channel string)
 	return nil
 }
 
+func validateProducerStaticSources(state *storeProjection, parent model.PlatformArtifact, policy platformproducer.Policy, keys bundleauth.Keyring) error {
+	index := platformArtifactIndex(state.PlatformArtifacts, policy.StaticIntentArtifactID)
+	if index < 0 {
+		return ErrConflict
+	}
+	base := state.PlatformArtifacts[index]
+	if base.ID != policy.StaticIntentArtifactID || base.ContentHash != policy.StaticIntentDigest || base.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(base, keys).Pass || parent.Metadata[platformproducer.StaticIntentIDMetadata] != base.ID || parent.Metadata[platformproducer.StaticIntentDigestMetadata] != base.ContentHash {
+		return ErrConflict
+	}
+	static, err := platformproducer.DecodeStaticIntent(base)
+	if err != nil {
+		return ErrConflict
+	}
+	if policy.RequireApplicationDomains && static.ApplicationDomains == nil {
+		return ErrConflict
+	}
+	var projectionPolicy *platformproducer.ProjectionPolicyInput
+	if policy.DNSPolicyArtifactID != "" {
+		index := platformArtifactIndex(state.PlatformArtifacts, policy.DNSPolicyArtifactID)
+		if index < 0 {
+			return ErrConflict
+		}
+		a := state.PlatformArtifacts[index]
+		if a.ID != policy.DNSPolicyArtifactID || a.ContentHash != policy.DNSPolicyDigest || a.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(a, keys).Pass || parent.Metadata[platformproducer.DNSPolicyIDMetadata] != a.ID || parent.Metadata[platformproducer.DNSPolicyDigestMetadata] != a.ContentHash {
+			return ErrConflict
+		}
+		input, err := platformproducer.DecodeProjectionPolicy(a, static.Consumers, policy.HostedZoneTemplates)
+		if err != nil {
+			return ErrConflict
+		}
+		projectionPolicy = &input
+		if policy.Mode == "serving" && policy.PublicationRole != platformconfig.PublicationRoleCellRoutes && input.DNSPlacementMode != platformconfig.DNSPlacementConsumerReadiness {
+			return ErrConflict
+		}
+		if policy.RequireDNSQueryPolicy && input.DNSQueryPolicy == nil {
+			return ErrConflict
+		}
+		if _, present, err := input.RouteDefaults(); err != nil || policy.RequireRouteDefaults && !present {
+			return ErrConflict
+		}
+	} else if len(static.Consumers) > 0 || parent.Metadata[platformproducer.DNSPolicyIDMetadata] != "" || parent.Metadata[platformproducer.DNSPolicyDigestMetadata] != "" {
+		return ErrConflict
+	}
+	if err := platformproducer.ValidatePinnedSources(policy, static, projectionPolicy); err != nil {
+		return ErrConflict
+	}
+	if policy.AuthorityCellID != "" {
+		topology, err := platformconfig.TrafficConsumersFromRelease(parent)
+		if err != nil || topology == nil || topology.PublicationRole != policy.PublicationRole || topology.AuthorityCellID != policy.AuthorityCellID || projectionPolicy == nil || parent.Metadata["consumer_topology_digest"] != projectionPolicy.ConsumerTopologyDigest {
+			return ErrConflict
+		}
+	}
+	return nil
+}
+
 func producerRecoveryPhase(guard *platformProducerReleaseGuard) bool {
 	return guard.Phase == "rollback" || guard.Phase == "verify-recovery"
 }
@@ -181,56 +236,8 @@ func validateProducerReleaseGuardWithTrace(state *storeProjection, parent model.
 		}
 		if policy.InputSource == "business-static-intent" {
 			trace.advance(producerGuardStaticSources)
-			index := platformArtifactIndex(state.PlatformArtifacts, policy.StaticIntentArtifactID)
-			if index < 0 {
-				return ErrConflict
-			}
-			base := state.PlatformArtifacts[index]
-			if base.ID != policy.StaticIntentArtifactID || base.ContentHash != policy.StaticIntentDigest || base.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(base, keys).Pass || parent.Metadata[platformproducer.StaticIntentIDMetadata] != base.ID || parent.Metadata[platformproducer.StaticIntentDigestMetadata] != base.ContentHash {
-				return ErrConflict
-			}
-			static, err := platformproducer.DecodeStaticIntent(base)
-			if err != nil {
-				return ErrConflict
-			}
-			if policy.RequireApplicationDomains && static.ApplicationDomains == nil {
-				return ErrConflict
-			}
-			var projectionPolicy *platformproducer.ProjectionPolicyInput
-			if policy.DNSPolicyArtifactID != "" {
-				index := platformArtifactIndex(state.PlatformArtifacts, policy.DNSPolicyArtifactID)
-				if index < 0 {
-					return ErrConflict
-				}
-				a := state.PlatformArtifacts[index]
-				if a.ID != policy.DNSPolicyArtifactID || a.ContentHash != policy.DNSPolicyDigest || a.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(a, keys).Pass || parent.Metadata[platformproducer.DNSPolicyIDMetadata] != a.ID || parent.Metadata[platformproducer.DNSPolicyDigestMetadata] != a.ContentHash {
-					return ErrConflict
-				}
-				input, err := platformproducer.DecodeProjectionPolicy(a, static.Consumers, policy.HostedZoneTemplates)
-				if err != nil {
-					return ErrConflict
-				}
-				projectionPolicy = &input
-				if policy.Mode == "serving" && policy.PublicationRole != platformconfig.PublicationRoleCellRoutes && input.DNSPlacementMode != platformconfig.DNSPlacementConsumerReadiness {
-					return ErrConflict
-				}
-				if policy.RequireDNSQueryPolicy && input.DNSQueryPolicy == nil {
-					return ErrConflict
-				}
-				if _, present, err := input.RouteDefaults(); err != nil || policy.RequireRouteDefaults && !present {
-					return ErrConflict
-				}
-			} else if len(static.Consumers) > 0 || parent.Metadata[platformproducer.DNSPolicyIDMetadata] != "" || parent.Metadata[platformproducer.DNSPolicyDigestMetadata] != "" {
-				return ErrConflict
-			}
-			if err := platformproducer.ValidatePinnedSources(policy, static, projectionPolicy); err != nil {
-				return ErrConflict
-			}
-			if policy.AuthorityCellID != "" {
-				topology, err := platformconfig.TrafficConsumersFromRelease(parent)
-				if err != nil || topology == nil || topology.PublicationRole != policy.PublicationRole || topology.AuthorityCellID != policy.AuthorityCellID || projectionPolicy == nil || parent.Metadata["consumer_topology_digest"] != projectionPolicy.ConsumerTopologyDigest {
-					return ErrConflict
-				}
+			if err := validateProducerStaticSources(state, parent, policy, keys); err != nil {
+				return err
 			}
 		} else if parent.Metadata[platformproducer.StaticIntentIDMetadata] != "" || parent.Metadata[platformproducer.StaticIntentDigestMetadata] != "" || parent.Metadata[platformproducer.DNSPolicyIDMetadata] != "" || parent.Metadata[platformproducer.DNSPolicyDigestMetadata] != "" {
 			return ErrConflict

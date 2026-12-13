@@ -157,6 +157,10 @@ func buildClusterNodePolicyStatus(snapshot clusterNodeSnapshot, machine *model.M
 func clusterNodePolicyRolloutGate(status model.ClusterNodePolicyStatus) (bool, string) {
 	switch {
 	case !status.Ready:
+		ready, found := status.Conditions[clusterNodeConditionReady]
+		if !found || strings.EqualFold(strings.TrimSpace(ready.Status), "Unknown") || strings.TrimSpace(ready.Status) == "" {
+			return true, "node readiness unknown, workload execution unconfirmed"
+		}
 		return true, "node is not ready"
 	case status.DiskPressure:
 		return true, "node reports disk pressure"

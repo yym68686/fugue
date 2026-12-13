@@ -182,20 +182,8 @@ func (s *Store) pgReleaseSetSnapshot(ctx context.Context, tx *sql.Tx, parent mod
 // DNS transaction and can exhaust its deadline before admission even starts.
 func (s *Store) pgRoutingReleaseSetSnapshot(ctx context.Context, tx *sql.Tx, parent model.PlatformArtifact) (*storeProjection, error) {
 	state := &storeProjection{PlatformArtifacts: []model.PlatformArtifact{parent}}
-	ids, ok := parent.Content["artifact_ids"].([]any)
-	if !ok || len(ids) == 0 || len(ids) > 64 {
-		return nil, fmt.Errorf("%w: release set members invalid", ErrConflict)
-	}
-	for _, raw := range ids {
-		id, ok := raw.(string)
-		if !ok || id == parent.ID {
-			return nil, ErrConflict
-		}
-		child, err := pgGetPlatformArtifactForUpdate(ctx, tx, id, true)
-		if err != nil {
-			return nil, err
-		}
-		state.PlatformArtifacts = append(state.PlatformArtifacts, child)
+	if err := pgLoadReleaseSetMembers(ctx, tx, parent, state); err != nil {
+		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT lane_key, artifact_kind, scope_key, release_channel, fencing_token, version,
  active_release_id, frozen, freeze_reason, updated_at
@@ -227,6 +215,25 @@ func (s *Store) pgRoutingReleaseSetSnapshot(ctx context.Context, tx *sql.Tx, par
 		state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, release)
 	}
 	return state, nil
+}
+
+func pgLoadReleaseSetMembers(ctx context.Context, tx *sql.Tx, parent model.PlatformArtifact, state *storeProjection) error {
+	ids, ok := parent.Content["artifact_ids"].([]any)
+	if !ok || len(ids) == 0 || len(ids) > 64 {
+		return fmt.Errorf("%w: release set members invalid", ErrConflict)
+	}
+	for _, raw := range ids {
+		id, ok := raw.(string)
+		if !ok || id == parent.ID {
+			return ErrConflict
+		}
+		child, err := pgGetPlatformArtifactForUpdate(ctx, tx, id, true)
+		if err != nil {
+			return err
+		}
+		state.PlatformArtifacts = append(state.PlatformArtifacts, child)
+	}
+	return nil
 }
 
 func pgLoadReleaseSetConsumers(ctx context.Context, tx *sql.Tx, parent model.PlatformArtifact, state *storeProjection) (*storeProjection, error) {

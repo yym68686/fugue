@@ -136,11 +136,15 @@ func pgLoadDependencyReconfiguration(ctx context.Context, tx *sql.Tx, state *sto
 	if p.DNSSource == nil {
 		return nil
 	}
+	return pgLoadDNSProducerSelection(ctx, tx, state, p)
+}
+
+func pgLoadDNSProducerSelection(ctx context.Context, tx *sql.Tx, state *storeProjection, p platformproducer.Policy) error {
 	if err := pgTrySharedPromotionScope(ctx, tx, platformproducer.Scope); err != nil {
 		return err
 	}
 	read := pgDNSRouteSourceReader(ctx, tx)
-	lane, err = read.lane(platformsafety.ReleaseLaneKey(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow"))
+	lane, err := read.lane(platformsafety.ReleaseLaneKey(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow"))
 	if err != nil {
 		return err
 	}

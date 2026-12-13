@@ -196,6 +196,7 @@ type Server struct {
 	runtimeLogFollow                       runtimeLogFollowHub
 	oomRightSizing                         oomrightsizing.Service
 	passiveASN                             passiveobservation.State
+	activeRouteCaptures                    atomic.Int64
 	ready                                  atomic.Bool
 	trafficOverrideRouteProbe              trafficOverrideRouteProbeFunc
 	agentEdgeSigningKeyFile                string

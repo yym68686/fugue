@@ -307,6 +307,37 @@ func cloneAgentMinimums(m map[string]int) map[string]int {
 }
 
 func (s *Server) captureAgentEdgeGrant(ctx context.Context, audience, preferred string) (result agentedge.Grant, policy agentedge.AuthorityPolicy, details map[string]string, captureErr error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	result, policy, details, captureErr = s.captureAgentEdgeGrantOnce(ctx, audience, preferred)
+	if !errors.Is(captureErr, errAgentPublicationTransition) {
+		return
+	}
+	// Never splice observations across versions. Retain only the authority
+	// reference, and use the original deadline for the entire second batch.
+	previous := result.PolicyReference
+	s.operationObservations().Observe("agent-publication-recapture", 0)
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return agentedge.Grant{}, policy, details, ctx.Err()
+	case <-timer.C:
+	}
+	result, policy, details, captureErr = s.captureAgentEdgeGrantOnce(ctx, audience, preferred)
+	if captureErr == nil && !reflect.DeepEqual(previous, result.PolicyReference) {
+		s.operationObservations().Observe("agent-authority-changed", 0)
+		return agentedge.Grant{}, policy, details, errAgentEdgeUnavailable
+	}
+	if captureErr == nil {
+		s.operationObservations().Observe("agent-publication-recovered", 0)
+	}
+	return
+}
+
+var errAgentPublicationTransition = errors.New("Agent Edge publication transition")
+
+func (s *Server) captureAgentEdgeGrantOnce(ctx context.Context, audience, preferred string) (result agentedge.Grant, policy agentedge.AuthorityPolicy, details map[string]string, captureErr error) {
 	defer s.observeOperation("agent-grant")()
 	kind, _ := ctx.Value(capturePurposeKey{}).(string)
 	if kind != "agent-request" && kind != "agent-preview" {
@@ -330,8 +361,9 @@ func (s *Server) captureAgentEdgeGrant(ctx context.Context, audience, preferred 
 		}
 		s.finishCaptureTrace(trace, outcome, captureErr, len(result.Candidates), max(result.MinimumCandidates, policy.Constraint.MinCandidates))
 	}()
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return result, policy, diagnostics, err
+	}
 	p, policyArtifact, policyRelease, err := s.currentAgentAuthority()
 	if err != nil {
 		diagnostics["authority"] = "policy_unavailable"
@@ -390,6 +422,7 @@ func (s *Server) captureAgentEdgeGrant(ctx context.Context, audience, preferred 
 		fact      edgetopology.RouteFact
 	}
 	observations := []observation{}
+	publicationChanged := false
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
@@ -464,7 +497,7 @@ func (s *Server) captureAgentEdgeGrant(ctx context.Context, audience, preferred 
 				return
 			}
 			observed := s.observeOperation("agent-observation")
-			value, reason := captureAgentEdgeObservationWithObserver(ctx, client, p, edge, node, source, prober, func(stage string) {
+			value, reason := s.captureAgentEdgeObservationWithObserver(ctx, client, p, edge, node, source, prober, func(stage string) {
 				s.operationObservations().Observe(stage, 0)
 				if !strings.HasPrefix(stage, "agent-capacity-") {
 					observeCapture(ctx, captureEvent{Stage: stage, Node: edge.ID})
@@ -475,6 +508,10 @@ func (s *Server) captureAgentEdgeGrant(ctx context.Context, audience, preferred 
 			defer mu.Unlock()
 			if reason != "" {
 				s.operationObservations().Observe("agent-observation-unavailable", 0)
+				if reason == "publication_transition" {
+					publicationChanged = true
+					reason = "fresh_route_or_capacity_unavailable"
+				}
 				diagnostics[edge.ID] = reason
 			} else {
 				observations = append(observations, value)
@@ -525,6 +562,9 @@ func (s *Server) captureAgentEdgeGrant(ctx context.Context, audience, preferred 
 			// A cell's publication race removes that cell's observation only.
 			// Other cells retain independent authority; final grant validation
 			// still enforces every signed hard floor using surviving candidates.
+			if e == nil && found && current.ScopeKey == source.parent.ScopeKey && release.ID != source.release.ID && release.ReleasedAt.After(source.release.ReleasedAt) {
+				publicationChanged = true
+			}
 			diagnostics[o.candidate.EdgeID] = "cell_publication_changed"
 			continue
 		}
@@ -553,12 +593,15 @@ func (s *Server) captureAgentEdgeGrant(ctx context.Context, audience, preferred 
 	stage = "grant_constraint"
 	if result.Validate() != nil {
 		s.operationObservations().Observe("agent-grant-constraint-unmet", 0)
+		if publicationChanged && kind == "agent-request" && ctx.Err() == nil {
+			return result, p, diagnostics, errAgentPublicationTransition
+		}
 		return result, p, diagnostics, errAgentEdgeUnavailable
 	}
 	return result, p, diagnostics, nil
 }
 
-func captureAgentEdgeObservationWithObserver(ctx context.Context, client *clusterNodeClient, p agentedge.AuthorityPolicy, edge edgetopology.Edge, node model.EdgeNode, source agentCellSource, probe agentEdgeProbeFunc, observe func(string)) (struct {
+func (s *Server) captureAgentEdgeObservationWithObserver(ctx context.Context, client *clusterNodeClient, p agentedge.AuthorityPolicy, edge edgetopology.Edge, node model.EdgeNode, source agentCellSource, probe agentEdgeProbeFunc, observe func(string)) (struct {
 	candidate agentedge.Candidate
 	fact      edgetopology.RouteFact
 }, string) {
@@ -567,6 +610,7 @@ func captureAgentEdgeObservationWithObserver(ctx context.Context, client *cluste
 		fact      edgetopology.RouteFact
 	}
 	fail := func(reason string) (resultType, string) { return resultType{}, reason }
+	rejection := "fresh_route_or_capacity_unavailable"
 	for _, address := range []string{node.PublicIPv4, node.PublicIPv6} {
 		ip, err := netip.ParseAddr(address)
 		if err != nil || !platformconfig.PublicDNSFlattenIP(ip) {
@@ -602,13 +646,14 @@ func captureAgentEdgeObservationWithObserver(ctx context.Context, client *cluste
 			digest := source.paths[path]
 			proof, err := probe(ctx, p.Constraint.Hostname, path, address, "", source.probeTimeout)
 			b := proof.TrafficRelease
-			if err != nil || proof.Version == "" || proof.Digest != digest || proof.EdgeID != edge.ID || proof.GroupID != source.cell.ServingGroupID() || proof.State != "" || proof.CheckedAt.IsZero() || proof.CheckedAt.After(time.Now()) || b == nil ||
-				b.ReleaseSetID != source.parent.ID || b.ReleaseSetDigest != source.parent.ContentHash || b.RouteArtifactID != source.route.ID || b.RouteArtifactDigest != source.route.ContentHash ||
-				b.ReleaseID != source.release.ID || b.ReleaseChannel != source.release.ReleaseChannel || b.FencingToken != source.release.FencingToken || b.ScopeKey != source.publication.ScopeKey ||
-				b.PolicyDigest != source.publication.PolicyDigest || b.IntentDigest != source.publication.IntentDigest || b.InputSnapshotDigest != source.publication.InputSnapshotDigest {
+			now := time.Now()
+			mismatches := agentRouteProofMismatches(proof, edge, source, digest, now)
+			if err != nil || len(mismatches) != 0 {
 				observeCapture(ctx, captureEvent{Stage: "route_proof_rejected", Node: edge.ID, ErrorClass: captureErrorClass(err),
-					Mismatches:  agentRouteProofMismatches(proof, edge, source, digest, time.Now()),
-					Publication: agentPublicationEvidence(source, b, err == nil)})
+					Mismatches: mismatches, Publication: agentPublicationEvidence(source, b, err == nil)})
+				if err == nil && ctx.Err() == nil && s.agentPublicationTransition(source, proof, mismatches, p, observed, until, now) {
+					rejection = "publication_transition"
+				}
 				if observe != nil {
 					if err != nil {
 						observe("agent-route-proof-unavailable")
@@ -645,7 +690,38 @@ func captureAgentEdgeObservationWithObserver(ctx context.Context, client *cluste
 		observeCapture(ctx, captureEvent{Stage: "candidate_ready", Node: edge.ID})
 		return resultType{candidate: candidate, fact: fact}, ""
 	}
-	return fail("fresh_route_or_capacity_unavailable")
+	return fail(rejection)
+}
+
+// A stale gray/full proof is only a reason to collect again, never a grant.
+// Check the other channel against its recorded release, scoped signed set and
+// original freshness bounds. Unknown, out-of-scope and expired proofs stay closed.
+func (s *Server) agentPublicationTransition(source agentCellSource, proof routeprobe.Proof, mismatches []string, p agentedge.AuthorityPolicy, observed, until, now time.Time) bool {
+	b := proof.TrafficRelease
+	if b == nil || b.ReleaseID == "" || b.ReleaseID == source.release.ID || b.ScopeKey != source.parent.ScopeKey ||
+		!((source.release.ReleaseChannel == "gray" && b.ReleaseChannel == "full") || (source.release.ReleaseChannel == "full" && b.ReleaseChannel == "gray")) {
+		return false
+	}
+	for _, field := range mismatches {
+		switch field {
+		case "release_set_id", "release_set_digest", "route_artifact_id", "route_artifact_digest", "release_id", "release_channel", "fencing_token", "policy_digest", "intent_digest", "input_snapshot_digest":
+		default:
+			return false
+		}
+	}
+	maxAge := time.Duration(min(source.grant.FactMaxAgeSeconds, p.Selection.FactMaxAgeSeconds)) * time.Second
+	minimum := now.Add(p.MinimumLease())
+	if source.release.ReleasedAt.After(now) || source.release.ReleasedAt.Before(now.Add(-maxAge)) ||
+		until.Before(minimum) || observed.Add(maxAge).Before(minimum) || proof.ValidUntil.Before(minimum) || proof.CheckedAt.Add(maxAge).Before(minimum) {
+		return false
+	}
+	previous, err := s.store.GetPlatformArtifactRelease(b.ReleaseID)
+	if err != nil || previous.ArtifactKind != model.PlatformArtifactKindReleaseSet || previous.ScopeKey != b.ScopeKey || previous.ArtifactID != b.ReleaseSetID ||
+		previous.ReleaseChannel != b.ReleaseChannel || previous.FencingToken != b.FencingToken || !previous.ReleasedAt.Before(source.release.ReleasedAt) {
+		return false
+	}
+	parent, err := s.store.GetPlatformArtifact(previous.ArtifactID)
+	return err == nil && parent.ContentHash == b.ReleaseSetDigest && parent.Status == model.PlatformArtifactStatusValidated && s.store.VerifyPlatformArtifactIntegrity(parent) == nil
 }
 
 // Describe only mismatched field names, never Host/path/address, proofs or keys.

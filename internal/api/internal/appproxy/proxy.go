@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -54,9 +55,10 @@ type Dependencies struct {
 }
 
 type Proxy struct {
-	deps         Dependencies
-	routes       responsecache.Cache[model.App]
-	serviceHosts responsecache.Cache[string]
+	deps           Dependencies
+	routes         responsecache.Cache[model.App]
+	serviceHosts   responsecache.Cache[string]
+	serviceLookups sync.Map // service pair -> completion channel
 }
 
 func New(deps Dependencies) *Proxy {
@@ -585,6 +587,14 @@ func isInternalControlPlaneHost(host string) bool {
 		strings.HasSuffix(host, ".svc.cluster.local")
 }
 
+// ServiceNames is independent of a binding's port and includes its tenant namespace.
+type ServiceNames struct{ Primary, Legacy string }
+
+func NamesForApp(app model.App) ServiceNames {
+	ns := runtime.NamespaceForTenant(app.TenantID)
+	return ServiceNames{Primary: ServiceHost(ns, runtime.RuntimeAppServiceName(app)), Legacy: ServiceHost(ns, runtime.RuntimeServiceName(app.Name))}
+}
+
 func (s *Proxy) ServiceURL(ctx context.Context, app model.App) string {
 	port := 80
 	if app.Route != nil && app.Route.ServicePort > 0 {
@@ -592,38 +602,64 @@ func (s *Proxy) ServiceURL(ctx context.Context, app model.App) string {
 	} else if len(app.Spec.Ports) > 0 {
 		port = app.Spec.Ports[0]
 	}
-	return "http://" + s.serviceHostForApp(ctx, app) + ":" + strconv.Itoa(port)
+	names := NamesForApp(app)
+	host, _, _, err := s.ResolveServiceHost(ctx, names)
+	if err != nil {
+		host = names.Primary
+	}
+	return "http://" + host + ":" + strconv.Itoa(port)
 }
 
-func (s *Proxy) serviceHostForApp(ctx context.Context, app model.App) string {
-	cacheKey := strings.TrimSpace(app.ID + "|" + app.TenantID + "|" + app.Name)
-	if cacheKey == "" {
-		return s.resolveServiceHostForApp(ctx, app)
+// ResolveServiceHost keeps the primary/legacy fallback identical for proxy and
+// projection. An interrupted lookup must never publish a fallback to the cache.
+func (s *Proxy) ResolveServiceHost(ctx context.Context, names ServiceNames) (host string, queries int, cached bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", 0, false, err
 	}
-
-	resolved, err := s.serviceHosts.Load(cacheKey, func() (string, error) {
-		return s.resolveServiceHostForApp(ctx, app), nil
-	})
-	if err != nil || strings.TrimSpace(resolved) == "" {
-		return s.resolveServiceHostForApp(ctx, app)
+	if names.Legacy == "" || names.Legacy == names.Primary {
+		return names.Primary, 0, false, nil
 	}
-	return resolved
-}
-
-func (s *Proxy) resolveServiceHostForApp(ctx context.Context, app model.App) string {
-	namespace := runtime.NamespaceForTenant(app.TenantID)
-	primaryHost := ServiceHost(namespace, runtime.RuntimeAppServiceName(app))
-	legacyHost := ServiceHost(namespace, runtime.RuntimeServiceName(app.Name))
-	if legacyHost == "" || legacyHost == primaryHost {
-		return primaryHost
+	key := names.Primary + "\x00" + names.Legacy
+	// The owner runs the lookup synchronously. Waiters can leave independently
+	// or elect a new owner if the previous request was canceled before caching.
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", 0, false, err
+		}
+		if value, ok := s.serviceHosts.Get(key); ok {
+			return value, 0, true, nil
+		}
+		done := make(chan struct{})
+		active, loaded := s.serviceLookups.LoadOrStore(key, done)
+		if !loaded {
+			defer func() { s.serviceLookups.Delete(key); close(done) }()
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return "", 0, false, ctx.Err()
+		case <-active.(chan struct{}):
+		}
 	}
-	if s.serviceHostResolves(ctx, primaryHost) {
-		return primaryHost
+	if value, ok := s.serviceHosts.Get(key); ok {
+		return value, 0, true, nil
 	}
-	if s.serviceHostResolves(ctx, legacyHost) {
-		return legacyHost
+	host = names.Primary
+	for _, name := range []string{names.Primary, names.Legacy} {
+		if err := ctx.Err(); err != nil {
+			return "", queries, false, err
+		}
+		queries++
+		if s.serviceHostResolves(ctx, name) {
+			host = name
+			break
+		}
 	}
-	return primaryHost
+	if err := ctx.Err(); err != nil {
+		return "", queries, false, err
+	}
+	s.serviceHosts.Set(key, host)
+	return host, queries, false, nil
 }
 
 func (s *Proxy) serviceHostResolves(ctx context.Context, host string) bool {

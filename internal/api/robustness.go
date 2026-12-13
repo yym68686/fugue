@@ -200,11 +200,18 @@ func (s *Server) buildRobustnessStatus(r *http.Request, principal model.Principa
 		return model.RobustnessStatus{}, err
 	}
 	checks = append(checks, topologyChecks...)
-	trafficSafetyChecks, err := s.robustnessTrafficSafetyChecks(r)
+	view, err := s.trafficSafetySnapshot(r.Context(), s.store)
+	if err != nil {
+		return model.RobustnessStatus{}, err
+	}
+	trafficSafetyChecks, err := view.checks(r.Context())
 	if err != nil {
 		return model.RobustnessStatus{}, err
 	}
 	checks = append(checks, trafficSafetyChecks...)
+	if err := r.Context().Err(); err != nil {
+		return model.RobustnessStatus{}, err
+	}
 	nodeDeepHealthChecks, err := s.robustnessNodeDeepHealthChecks()
 	if err != nil {
 		return model.RobustnessStatus{}, err
@@ -247,10 +254,7 @@ func (s *Server) buildRobustnessStatus(r *http.Request, principal model.Principa
 	checks = append(checks, robustnessHardObservedInvariantChecks(runtimeContinuity)...)
 	var routeExplain *model.RouteExplainResponse
 	if subject != "" {
-		explain, err := s.explainRouteForRobustness(r, subject)
-		if err != nil {
-			return model.RobustnessStatus{}, err
-		}
+		explain := view.explain(subject)
 		routeExplain = &explain
 		checks = append(checks, robustnessChecksFromRouteExplain(explain)...)
 	}
@@ -1397,26 +1401,18 @@ func formatStringStringMap(values map[string]string) string {
 	return strings.Join(parts, ",")
 }
 
-func (s *Server) explainRouteForRobustness(r *http.Request, hostname string) (model.RouteExplainResponse, error) {
+func (view *trafficSafetySnapshot) explain(hostname string) model.RouteExplainResponse {
 	hostname = normalizeExternalAppDomain(hostname)
 	if hostname == "" {
-		return model.RouteExplainResponse{}, nil
-	}
-	snapshot, err := s.deriveEdgeRouteIntentSnapshot(r, s.store)
-	if err != nil {
-		return model.RouteExplainResponse{}, err
-	}
-	healthyEdgeGroups, err := s.edgeRouteHealthyEdgeGroups(r.Context())
-	if err != nil {
-		return model.RouteExplainResponse{}, err
+		return model.RouteExplainResponse{}
 	}
 	response := model.RouteExplainResponse{
 		Hostname:          hostname,
 		ServingMode:       "unrouted",
-		HealthyEdgeGroups: healthyEdgeGroups,
+		HealthyEdgeGroups: view.healthyGroups,
 		GeneratedAt:       time.Now().UTC(),
 	}
-	for _, route := range edgeRouteIntentDiagnosticBindings(snapshot.Routes) {
+	for _, route := range view.routes {
 		if !strings.EqualFold(normalizeExternalAppDomain(route.Hostname), hostname) {
 			continue
 		}
@@ -1429,16 +1425,12 @@ func (s *Server) explainRouteForRobustness(r *http.Request, hostname string) (mo
 			response.Reasons = routeExplainReasons(route)
 		}
 	}
-	return response, nil
+	return response
 }
 
-func (s *Server) robustnessTrafficSafetyChecks(r *http.Request) ([]model.RobustnessCheck, error) {
-	snapshot, err := s.deriveEdgeRouteIntentSnapshot(r, s.store)
-	if err != nil {
-		return nil, err
-	}
+func (view *trafficSafetySnapshot) checks(ctx context.Context) ([]model.RobustnessCheck, error) {
 	latestBySubject := map[string]model.EdgeRouteBinding{}
-	for _, route := range edgeRouteIntentDiagnosticBindings(snapshot.Routes) {
+	for _, route := range view.routes {
 		hostname := normalizeExternalAppDomain(route.Hostname)
 		if hostname == "" {
 			continue
@@ -1479,15 +1471,15 @@ func (s *Server) robustnessTrafficSafetyChecks(r *http.Request) ([]model.Robustn
 	atRisk := 0
 	eligibleByHostname := map[string]int{}
 	for _, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		route := latestBySubject[key]
 		minHealthy := route.MinHealthyEdgeNodes
 		hostname := normalizeExternalAppDomain(route.Hostname)
 		healthy, ok := eligibleByHostname[hostname]
 		if !ok {
-			healthy, err = s.trafficSafetyEligibleEdgeNodeCount(r.Context(), hostname)
-			if err != nil {
-				return nil, err
-			}
+			healthy = view.eligibleNodeCount(hostname)
 			eligibleByHostname[hostname] = healthy
 		}
 		pass := healthy >= minHealthy
