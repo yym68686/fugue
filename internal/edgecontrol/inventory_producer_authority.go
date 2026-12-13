@@ -65,8 +65,11 @@ func (handler *groupInventoryHeartbeatHandler) serveAuthorityHeartbeat(
 	stored, err := handler.store.StoreGroupInventoryProducerHeartbeat(request.Context(), identity, heartbeat, now)
 	if err != nil {
 		switch {
-		case errors.Is(err, ErrGroupInventoryCASConflict), errors.Is(err, ErrGroupInventorySequence),
-			errors.Is(err, ErrGroupInventoryProducerReplay), errors.Is(err, ErrGroupInventoryProducerGeneration), errors.Is(err, ErrGroupInventoryProducerEpoch):
+		case errors.Is(err, ErrGroupInventoryProducerEpoch):
+			writeInventoryHeartbeatError(w, http.StatusConflict, "activation_epoch_conflict")
+		case errors.Is(err, ErrGroupInventoryProducerReplay):
+			writeInventoryHeartbeatError(w, http.StatusConflict, "producer_replay")
+		case errors.Is(err, ErrGroupInventoryCASConflict), errors.Is(err, ErrGroupInventorySequence), errors.Is(err, ErrGroupInventoryProducerGeneration):
 			writeInventoryHeartbeatError(w, http.StatusConflict, "sequence_conflict")
 		case errors.Is(err, ErrGroupInventoryProducerIdentity), errors.Is(err, errGroupInventoryInvalid):
 			writeInventoryHeartbeatError(w, http.StatusBadRequest, "inventory_rejected")

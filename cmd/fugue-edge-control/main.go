@@ -50,6 +50,7 @@ type config struct {
 	RouteIntentServerName    string
 	InventoryKeyringDir      string
 	DeferInventoryEpochWrite bool
+	NodeWorkerGroup          string
 	CompressStateWrites      bool
 	RetainCompileInputs      bool
 	AuthorityRuntimeEnabled  bool
@@ -233,6 +234,15 @@ func configFromEnv(getenv func(string) string) (config, error) {
 		if err != nil {
 			return config{}, fmt.Errorf("FUGUE_EDGE_CONTROL_AUTHORITY_GROUP_IDS: %w", err)
 		}
+		// Guardian writes an immutable canonical mode record on entering
+		// node-local operation. Never enable this from a Worker request.
+		if raw := getenv("FUGUE_EDGE_CONTROL_NODE_WORKER_MODE"); raw != "" {
+			if len(cfg.AuthorityGroupIDs) != 1 || cfg.DeferInventoryEpochWrite ||
+				raw != fmt.Sprintf(`{"group":%q,"schema":"edge-node-worker-mode/v1"}`, cfg.AuthorityGroupIDs[0]) {
+				return config{}, errors.New("invalid Guardian node Worker mode for authority group")
+			}
+			cfg.NodeWorkerGroup = cfg.AuthorityGroupIDs[0]
+		}
 		cfg.AuthorityPollInterval = defaultAuthorityInterval
 		if raw := strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_AUTHORITY_RECONCILE_INTERVAL")); raw != "" {
 			cfg.AuthorityPollInterval, err = time.ParseDuration(raw)
@@ -348,7 +358,7 @@ func buildAuthorityProcess(cfg config) (*edgecontrol.AuthorityRuntime, http.Hand
 	if !cfg.AuthorityRuntimeEnabled {
 		return nil, nil, nil
 	}
-	store, err := edgecontrol.OpenPersistentGroupStoreWithOptions(cfg.AuthorityStateDir, edgecontrol.PersistentGroupStoreOptions{DeferInventoryEpochWrite: cfg.DeferInventoryEpochWrite, CompressStateWrites: cfg.CompressStateWrites, RetainCompileInputs: cfg.RetainCompileInputs, CompileInputKeyringDir: cfg.GroupSigningKeyringDir})
+	store, err := edgecontrol.OpenPersistentGroupStoreWithOptions(cfg.AuthorityStateDir, edgecontrol.PersistentGroupStoreOptions{NodeWorkerGroup: cfg.NodeWorkerGroup, DeferInventoryEpochWrite: cfg.DeferInventoryEpochWrite, CompressStateWrites: cfg.CompressStateWrites, RetainCompileInputs: cfg.RetainCompileInputs, CompileInputKeyringDir: cfg.GroupSigningKeyringDir})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -70,6 +70,7 @@ type persistentGroupState struct {
 type PersistentGroupStore struct {
 	root                     string
 	deferInventoryEpochWrite bool
+	nodeWorkerGroup          string
 	compressStateWrites      bool
 	retainCompileInputs      bool
 	compileInputKeyringDir   string
@@ -95,6 +96,8 @@ type persistentGroupSummary struct {
 // changes no serving policy or positive publication. Deferral is only usable
 // for a single producer until the preceding code can read per-producer epochs.
 type PersistentGroupStoreOptions struct {
+	// Set only by the immutable Guardian mode for this group.
+	NodeWorkerGroup          string
 	DeferInventoryEpochWrite bool
 	CompressStateWrites      bool
 	// Reader-first format capability; never enabled implicitly. Once a group
@@ -148,7 +151,7 @@ func OpenPersistentGroupStoreWithOptions(root string, options PersistentGroupSto
 			}
 		}
 	}
-	return &PersistentGroupStore{root: root, deferInventoryEpochWrite: options.DeferInventoryEpochWrite, compressStateWrites: options.CompressStateWrites, retainCompileInputs: options.RetainCompileInputs, compileInputKeyringDir: keyringDir, summaries: make(map[string]persistentGroupSummary), validated: make(map[string]validatedGroupState), compressedGroups: map[string]bool{}, storageReports: map[string]time.Time{}}, nil
+	return &PersistentGroupStore{root: root, nodeWorkerGroup: options.NodeWorkerGroup, deferInventoryEpochWrite: options.DeferInventoryEpochWrite, compressStateWrites: options.CompressStateWrites, retainCompileInputs: options.RetainCompileInputs, compileInputKeyringDir: keyringDir, summaries: make(map[string]persistentGroupSummary), validated: make(map[string]validatedGroupState), compressedGroups: map[string]bool{}, storageReports: map[string]time.Time{}}, nil
 }
 
 func (store *PersistentGroupStore) StoreGroupInventoryCAS(ctx context.Context, groupID string, expectedSequence uint64, snapshot GroupInventorySnapshot) error {
@@ -1296,40 +1299,75 @@ func hasCompactablePersistentBundles(state *persistentGroupState) bool {
 	return false
 }
 
+func persistentJSONSize(value any) (int, error) {
+	var counter countingWriter
+	if err := json.NewEncoder(&counter).Encode(value); err != nil {
+		return 0, fmt.Errorf("encode edge-control group state for compaction: %w", err)
+	}
+	return int(counter) - 1, nil // Encoder appends a newline.
+}
+
 func compactPersistentGroupStateForLimit(state *persistentGroupState, limit int) error {
 	if state == nil {
 		return nil
 	}
-	encodedSize := func() (int, error) {
-		copy := *state
-		copy.Digest = persistentGroupStateDigestPlaceholder
-		var counter countingWriter
-		enc := json.NewEncoder(&counter)
-		enc.SetEscapeHTML(true)
-		if err := enc.Encode(copy); err != nil {
-			return 0, fmt.Errorf("encode edge-control group state for compaction: %w", err)
-		}
-		// json.Encoder appends one trailing newline compared to json.Marshal.
-		if counter > 0 {
-			counter--
-		}
-		return int(counter), nil
-	}
-	size, err := encodedSize()
-	if err != nil || size <= targetPersistentGroupStateBytes {
+	copy := *state
+	copy.Digest = persistentGroupStateDigestPlaceholder
+	size, err := persistentJSONSize(copy)
+	target := min(limit, targetPersistentGroupStateBytes)
+	if err != nil || size <= target {
 		return err
 	}
-	for size > targetPersistentGroupStateBytes && len(state.CandidateHistory) > 0 {
-		state.CandidateHistory = append([]GroupCandidateBundle(nil), state.CandidateHistory[1:]...)
-		compactPersistentGroupState(state)
-		size, err = encodedSize()
+	// The ledger can be much larger than a retained bundle. Account only for
+	// changed JSON values. The writer still verifies the final encoded size.
+	archive := func(entry *GroupShadowLedgerEntry) error {
+		before, err := persistentJSONSize(entry)
 		if err != nil {
 			return err
+		}
+		entry.Bundle = nil
+		entry.BundleArchived = true
+		after, err := persistentJSONSize(entry)
+		if err != nil {
+			return err
+		}
+		size -= before - after
+		return nil
+	}
+	for size > target && len(state.CandidateHistory) > 0 {
+		removed := state.CandidateHistory[0]
+		n, err := persistentJSONSize(removed)
+		if err != nil {
+			return err
+		}
+		if len(state.CandidateHistory) == 1 {
+			size -= n + len(`,"candidate_history":[]`)
+		} else {
+			size -= n + 1
+		}
+		state.CandidateHistory = state.CandidateHistory[1:]
+		// Removing the history reference may free its ledger bundle too.
+		keep := persistentGroupStateMandatorySequences(state)
+		remaining := retainedGroupCandidateBundles
+		for i := len(state.Ledger) - 1; i >= 0; i-- {
+			e := &state.Ledger[i]
+			if e.Status != GroupShadowStatusCompiled || e.Bundle == nil {
+				continue
+			}
+			if remaining > 0 {
+				remaining--
+				continue
+			}
+			if _, ok := keep[e.Sequence]; !ok {
+				if err := archive(e); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	mandatory := persistentGroupStateMandatorySequences(state)
 	for index := range state.Ledger {
-		if size <= targetPersistentGroupStateBytes {
+		if size <= target {
 			break
 		}
 		entry := &state.Ledger[index]
@@ -1339,10 +1377,7 @@ func compactPersistentGroupStateForLimit(state *persistentGroupState, limit int)
 		if _, retained := mandatory[entry.Sequence]; retained {
 			continue
 		}
-		entry.Bundle = nil
-		entry.BundleArchived = true
-		size, err = encodedSize()
-		if err != nil {
+		if err := archive(entry); err != nil {
 			return err
 		}
 	}

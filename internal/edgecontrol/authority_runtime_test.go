@@ -16,6 +16,41 @@ type changingTrafficSource struct {
 	calls     int
 }
 
+func TestRepeatedRouteFetchDelayIsBounded(t *testing.T) {
+	const cadence = 30 * time.Second
+	var delay time.Duration
+	for _, want := range []time.Duration{cadence, 2 * cadence, 4 * cadence, 4 * cadence} {
+		delay = routeFetchDelay(cadence, delay, ErrRouteIntentFetch)
+		if delay != want {
+			t.Fatalf("delay=%v want=%v", delay, want)
+		}
+	}
+	for _, err := range []error{nil, ErrRouteIntentCredential, ErrRouteIntentVersionBinding, ErrRouteIntentUnauthorized} {
+		if routeFetchDelay(cadence, delay, err) != cadence {
+			t.Fatalf("carried source outage into %v", err)
+		}
+	}
+	if got := routeFetchDelay(5*time.Minute, 5*time.Minute, ErrRouteIntentFetch); got != 5*time.Minute {
+		t.Fatal(got)
+	}
+}
+
+type failingAuthoritySource struct{}
+
+func (failingAuthoritySource) FetchRouteIntents(context.Context) (model.EdgeRouteIntentSnapshot, error) {
+	return model.EdgeRouteIntentSnapshot{}, ErrRouteIntentFetch
+}
+
+func TestAuthorityBackoffStopsImmediatelyOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := AuthorityRuntime{RouteIntents: failingAuthoritySource{}}
+	calls := 0
+	if err := r.Run(ctx, time.Hour, func(o AuthorityRuntimeObservation) { calls++; cancel() }); err != nil || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
+	}
+}
+
 func (s *changingTrafficSource) FetchRouteIntents(context.Context) (model.EdgeRouteIntentSnapshot, error) {
 	i := min(s.calls, len(s.snapshots)-1)
 	s.calls++

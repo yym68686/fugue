@@ -118,6 +118,15 @@ type AuthorityRuntimeObservation struct {
 	SkippedUnchanged      bool   `json:"skipped_unchanged,omitempty"`
 }
 
+// Slow only repeated source outages. An observed change, an authorization
+// decision or a valid fetch restores the ordinary reconciliation cadence.
+func routeFetchDelay(interval, previous time.Duration, err error) time.Duration {
+	if !errors.Is(err, ErrRouteIntentFetch) || previous == 0 || interval >= 2*time.Minute {
+		return interval
+	}
+	return min(2*time.Minute, 2*previous)
+}
+
 func (runtime *AuthorityRuntime) Run(ctx context.Context, interval time.Duration, observe func(AuthorityRuntimeObservation)) error {
 	if ctx == nil {
 		return errors.New("edge-control authority runtime context is nil")
@@ -131,9 +140,11 @@ func (runtime *AuthorityRuntime) Run(ctx context.Context, interval time.Duration
 	if err := ctx.Err(); err != nil {
 		return nil
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	var retry time.Duration
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
+		started := time.Now()
 		batch, skipped, err := runtime.RunOnce(ctx)
 		observation := AuthorityRuntimeObservation{}
 		if err != nil {
@@ -154,10 +165,18 @@ func (runtime *AuthorityRuntime) Run(ctx context.Context, interval time.Duration
 			runtime.Status.Observe(observation)
 		}
 		observe(observation)
+		delay := routeFetchDelay(interval, retry, err)
+		retry = 0
+		if errors.Is(err, ErrRouteIntentFetch) {
+			retry = delay
+		} else {
+			delay = max(0, interval-time.Since(started))
+		}
+		timer.Reset(delay)
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case <-timer.C:
 		}
 	}
 }

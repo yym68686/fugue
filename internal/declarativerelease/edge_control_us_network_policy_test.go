@@ -61,7 +61,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 			copyPod := copyUS["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 			basePod := sharedItems[index]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 			copyContainer := copyPod["containers"].([]any)[0].(map[string]any)
-			stripWorkerTLSProjection(t, copyPod, basePod, "edge-control-us", "r2")
+			stripWorkerAuthorityProjection(t, copyPod, basePod, "edge-control-us", "r2", us.Control.ManifestVariables["GROUP_ID"])
 			var copiedEnv []any
 			memoryBudget := ""
 			compressedStateWrites := 0
@@ -149,7 +149,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || len(bound.Releases) != 1 || bound.Releases[0].ComponentID != "edge-control-us"), "US Edge Control prerequisite planner expanded: releases=%+v err=%v", bound.Releases, err)
 }
 
-func stripWorkerTLSProjection(t *testing.T, pod, base map[string]any, authority, generation string) {
+func stripWorkerAuthorityProjection(t *testing.T, pod, base map[string]any, authority, generation, group string) {
 	t.Helper()
 	const out = "/var/run/fugue-worker-tls"
 	const input = "/var/run/fugue-worker-tls-input"
@@ -162,9 +162,14 @@ func stripWorkerTLSProjection(t *testing.T, pod, base map[string]any, authority,
 	strip := func(obj map[string]any, key string, want ...any) {
 		t.Helper()
 		values := obj[key].([]any)
-		testkit.Requiref(t, !(len(values) < len(want) || !equalCanonicalJSON(values[len(values)-len(want):], want)), "Worker TLS %s suffix differs: %v", key, values)
+		testkit.Requiref(t, !(len(values) < len(want) || !equalCanonicalJSON(values[len(values)-len(want):], want)), "Worker authority %s suffix differs: %v", key, values)
 		obj[key] = values[:len(values)-len(want)]
 	}
+	strip(container, "env", map[string]any{
+		"name": "FUGUE_EDGE_CONTROL_NODE_WORKER_MODE",
+		"valueFrom": map[string]any{"configMapKeyRef": map[string]any{
+			"name": "fugue-authority-node-mode-" + group, "key": "mode.json"}},
+	})
 	strip(container, "env", map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_BIND_ADDR", "value": "0.0.0.0:8443"}, map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_PROJECTION_DIR", "value": out}, map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_SERVER_NAME", "value": authority + ".fugue-system.svc"})
 	strip(container, "ports", map[string]any{"name": "worker-tls", "protocol": "TCP", "containerPort": json.Number("8443")})
 	strip(container, "volumeMounts", map[string]any{"name": "worker-authority-tls", "mountPath": out, "readOnly": true})

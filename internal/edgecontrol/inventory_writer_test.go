@@ -98,6 +98,12 @@ func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(
 	if recorder := performAuthorityInventoryHeartbeat(t, de.handler, deReplay, de.token); recorder.Code != http.StatusConflict {
 		t.Fatalf("DE replay status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
+	stale := authorityInventoryHeartbeatFixture(groups[0], de.nodeID, 1, 2, current, "old-fence-heartbeat-00001")
+	stale.Inventory.ActiveEpoch.FenceSequence--
+	rejected := performAuthorityInventoryHeartbeat(t, de.handler, stale, de.token)
+	if rejected.Code != http.StatusConflict || !bytes.Contains(rejected.Body.Bytes(), []byte(`"error":"activation_epoch_conflict"`)) {
+		t.Fatalf("a fresh cursor cannot fix an obsolete activation: %d %s", rejected.Code, rejected.Body.String())
+	}
 	us := fixtures[groups[1]]
 	crossGroup := authorityInventoryHeartbeatFixture(groups[1], us.nodeID, 1, 2, current, "heartbeat-cross-group-0001")
 	if recorder := performAuthorityInventoryHeartbeat(t, us.handler, crossGroup, de.token); recorder.Code != http.StatusUnauthorized {

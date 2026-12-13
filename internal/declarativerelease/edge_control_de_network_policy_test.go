@@ -45,7 +45,7 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 		case "Deployment":
 			pod := item["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 			basePod := baseItems[i]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-			stripWorkerTLSProjection(t, pod, basePod, "edge-control-de", "r3")
+			stripWorkerAuthorityProjection(t, pod, basePod, "edge-control-de", "r3", de.Control.ManifestVariables["GROUP_ID"])
 			container := pod["containers"].([]any)[0].(map[string]any)
 			env := container["env"].([]any)
 			testkit.Require(t, reflect.DeepEqual(env[len(env)-1], map[string]any{"name": "FUGUE_EDGE_CONTROL_ROUTE_INTENT_BOOTSTRAP_IP", "value": "10.43.125.37"}), "DE must use the verified API TLS ClusterIP without changing its server name")

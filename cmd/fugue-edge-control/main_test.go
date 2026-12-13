@@ -71,6 +71,17 @@ func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 		!reflect.DeepEqual(cfg.AuthorityGroupIDs, []string{"edge-group-country-us"})), "unexpected authority config: %+v", cfg)
 	values["FUGUE_EDGE_CONTROL_DEFER_INVENTORY_EPOCH_WRITE"] = "maybe"
 	testkit.WantErr(t, testkit.Err(configFromEnv(func(key string) string { return values[key] })), "invalid durable-format option accepted")
+	values["FUGUE_EDGE_CONTROL_NODE_WORKER_MODE"] = `{"group":"wrong-group","schema":"edge-node-worker-mode/v1"}`
+	if _, err := configFromEnv(func(key string) string { return values[key] }); err == nil {
+		t.Fatal("foreign node Worker authority was accepted")
+	}
+	values["FUGUE_EDGE_CONTROL_NODE_WORKER_MODE"] = `{"group":"` + values["FUGUE_EDGE_CONTROL_AUTHORITY_GROUP_IDS"] + `","schema":"edge-node-worker-mode/v1"}`
+	values["FUGUE_EDGE_CONTROL_DEFER_INVENTORY_EPOCH_WRITE"] = "false"
+	bound, err := configFromEnv(func(key string) string { return values[key] })
+	if err != nil || bound.NodeWorkerGroup != values["FUGUE_EDGE_CONTROL_AUTHORITY_GROUP_IDS"] {
+		t.Fatal("node Worker authority unavailable", err)
+	}
+	delete(values, "FUGUE_EDGE_CONTROL_NODE_WORKER_MODE")
 	values["FUGUE_EDGE_CONTROL_DEFER_INVENTORY_EPOCH_WRITE"] = "true"
 	values["FUGUE_EDGE_CONTROL_COMPRESS_STATE_WRITES"] = "maybe"
 	testkit.WantErr(t, testkit.Err(configFromEnv(func(key string) string { return values[key] })), "invalid compression format option accepted")

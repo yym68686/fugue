@@ -192,3 +192,52 @@ func TestInventoryServingEpochRejectsOtherMembersOriginalFence(t *testing.T) {
 		t.Fatal("fresh original-fence observations did not restore quorum", view, err)
 	}
 }
+
+func TestIndependentMemberObservationNeverRenewsGroupAuthority(t *testing.T) {
+	ctx, now, group := context.Background(), time.Now().UTC().Truncate(time.Second), "edge-group-independent"
+	root := privateStateDir(t)
+	codeA, codeB := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	store := testkit.Must(OpenPersistentGroupStoreWithOptions(root, PersistentGroupStoreOptions{NodeWorkerGroup: group}))(t)
+	storeInventoryEpoch(t, store, group, "member", codeA, 7, 1, now)
+	active := storeInventoryEpoch(t, store, group, "leader", codeB, 12, 1, now)
+	seen := storeInventoryEpoch(t, store, group, "member", codeA, 8, 1, now.Add(time.Second))
+	if seen.ActiveEpoch != active.ActiveEpoch || groupInventorySemanticDigest(active) != groupInventorySemanticDigest(seen) || seen.Sequence != active.Sequence+1 {
+		t.Fatal("member heartbeat changed group authority or was not stored")
+	}
+	// An old binary must still load the aggregate with its existing rules.
+	reader := testkit.Must(OpenPersistentGroupStore(root))(t)
+	snapshot := testkit.Must(reader.ReadGroupInventory(ctx, group))(t)
+	view, err := validateGroupInventory(group, snapshot, false, now.Add(time.Second))
+	if err != nil || !reflect.DeepEqual(view.servingEdgeIDs, []string{"leader"}) {
+		t.Fatal("an independent original fence changed voting members", view, err)
+	}
+	var original GroupActiveEpoch
+	for _, o := range snapshot.verifiedProducer.Observations {
+		if o.NodeID == "member" {
+			original = *o.ServingEpoch
+		}
+	}
+	if original.FenceSequence != 8 || !snapshot.verifiedProducer.acceptsMemberObservation("member", original) {
+		t.Fatal("latest member observation did not survive restart")
+	}
+	if snapshot.verifiedProducer.acceptsMemberObservation("foreign", original) {
+		t.Fatal("lagging envelope enrolled an unknown member")
+	}
+	for _, change := range []func(*GroupActiveEpoch){
+		func(e *GroupActiveEpoch) { e.FenceSequence-- },
+		func(e *GroupActiveEpoch) { e.Slot = "other" },
+		func(e *GroupActiveEpoch) { e.ReleaseEpoch = codeB },
+		func(e *GroupActiveEpoch) { e.MinHealthyInstances++ },
+		func(e *GroupActiveEpoch) { e.FaultDomainID = "other" },
+	} {
+		next := original
+		change(&next)
+		if snapshot.verifiedProducer.acceptsMemberObservation("member", next) {
+			t.Fatal("accepted local regression, equivocation or scope change", next)
+		}
+	}
+	stale := storeInventoryEpoch(t, store, group, "member", codeA, 8, 1, now.Add(maxInventoryHeartbeatTTL+time.Second))
+	if _, err = validateGroupInventory(group, stale, false, now.Add(maxInventoryHeartbeatTTL+time.Second)); err == nil {
+		t.Fatal("member renewed an expired group vote")
+	}
+}

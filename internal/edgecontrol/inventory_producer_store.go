@@ -81,16 +81,21 @@ func (store *PersistentGroupStore) StoreGroupInventoryProducerHeartbeat(
 			len(producer.Observations) == 1 && (producer.Observations[0].NodeID != identity.NodeID || producer.Observations[0].Slot != epoch.Slot)) {
 			return ErrGroupInventoryProducerEpoch
 		}
-		if producer.Generation > 0 {
-			switch {
-			case epoch.FenceSequence < producer.ActiveEpoch.FenceSequence:
-				return ErrGroupInventoryProducerEpoch
-			case epoch.FenceSequence == producer.ActiveEpoch.FenceSequence && !equalGroupServingEpoch(epoch, producer.ActiveEpoch):
+		switch {
+		case epoch.FenceSequence < producer.ActiveEpoch.FenceSequence:
+			// Independent Front generations are ordered on their own node.
+			// Record the authenticated observation without changing the group
+			// fence. The compiler still requires exact original epoch equality.
+			if store.nodeWorkerGroup != groupID || deferEpoch || heartbeat.Inventory.Instances[0].BootstrapEligibility != nil ||
+				!producer.acceptsMemberObservation(identity.NodeID, epoch) {
 				return ErrGroupInventoryProducerEpoch
 			}
+		case epoch.FenceSequence == producer.ActiveEpoch.FenceSequence && !equalGroupServingEpoch(epoch, producer.ActiveEpoch):
+			return ErrGroupInventoryProducerEpoch
+		default:
+			producer.ActiveEpoch = epoch
 		}
 		producer.Generation = heartbeat.ProducerGeneration
-		producer.ActiveEpoch = epoch
 		producer.RecentNonces = append(producer.RecentNonces, heartbeat.Nonce)
 		if len(producer.RecentNonces) > maxGroupInventoryProducerNonces {
 			producer.RecentNonces = append([]string(nil), producer.RecentNonces[len(producer.RecentNonces)-maxGroupInventoryProducerNonces:]...)
@@ -151,6 +156,31 @@ func (store *PersistentGroupStore) StoreGroupInventoryProducerHeartbeat(
 		stored.allowLegacySingleProducer = store.deferInventoryEpochWrite
 	}
 	return cloneGroupInventorySnapshot(stored), err
+}
+
+// This is only an observation of a known single-writer member. It cannot
+// enroll a node, restore a previous slot, or change an existing local fence.
+func (producer *GroupInventoryProducerState) acceptsMemberObservation(node string, epoch GroupActiveEpoch) bool {
+	if epoch.MinHealthyInstances != 1 || producer.ActiveEpoch.MinHealthyInstances != 1 {
+		return false
+	}
+	var latest *GroupActiveEpoch
+	for _, observation := range producer.Observations {
+		if observation.NodeID != node {
+			continue
+		}
+		previous := observation.ServingEpoch
+		if previous == nil {
+			return false
+		}
+		if latest == nil || previous.FenceSequence > latest.FenceSequence {
+			latest = previous
+		}
+	}
+	if latest == nil || latest.FaultDomainID != epoch.FaultDomainID || latest.EdgePoolID != epoch.EdgePoolID {
+		return false
+	}
+	return epoch == *latest || epoch.FenceSequence > latest.FenceSequence
 }
 
 func inventoryWithProducer(snapshot GroupInventorySnapshot, producer *GroupInventoryProducerState, allowLegacySingleProducer bool) GroupInventorySnapshot {
