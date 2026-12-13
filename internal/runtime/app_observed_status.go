@@ -33,6 +33,8 @@ const (
 // an item absent from a complete list. A failed request must set Complete=false
 // and never masquerades as an absent runtime object.
 type AppRuntimeObservation struct {
+	BillingPausePhase       string
+	BillingPauseReadFailed  bool
 	ManagedApp              ManagedAppObject
 	Found                   bool
 	Complete                bool
@@ -77,6 +79,22 @@ func CalculateAppObservedStatus(app model.App, evidence AppRuntimeObservation) m
 		status.EvidenceSources = []string{source}
 	}
 
+	if evidence.BillingPauseReadFailed {
+		status.Fresh = false
+		status.Reason = "billing_pause_unknown"
+		status.Message = "billing pause state could not be verified"
+		return status
+	}
+	if evidence.BillingPausePhase != "" {
+		status.DesiredReplicas = 0
+		if !evidence.Complete || !evidence.Fresh || observedAt.IsZero() || status.ClusterID == "" {
+			status.Fresh = false
+			status.Reason = "billing_pause_pending"
+			status.Phase = "pausing"
+			status.Message = "billing hold active while waiting for runtime observation"
+			return status
+		}
+	}
 	if !evidence.Complete {
 		status.Fresh = false
 		status.Reason = AppObservationReasonKubernetesQueryFailed
@@ -115,6 +133,20 @@ func CalculateAppObservedStatus(app model.App, evidence AppRuntimeObservation) m
 	status.ImagePresent = cloneBoolPointer(evidence.ImagePresent)
 	status.ImageRef = strings.TrimSpace(evidence.ImageRef)
 	status.InvariantViolations = append([]string(nil), evidence.InvariantViolations...)
+	if evidence.BillingPausePhase != "" {
+		status.Phase = "pausing"
+		status.Reason = "billing_pause_pending"
+		status.Message = "stopping workload for billing"
+		status.ReadyReplicas = cloneIntPointer(evidence.ServingReplicas)
+		if evidence.BillingPausePhase == model.BillingWorkloadPaused && !intPointerAtLeast(status.PhysicalReplicas, 1) && !intPointerAtLeast(status.ServingReplicas, 1) && !intPointerAtLeast(status.PhysicalDesired, 1) && !boolPointerIsTrue(status.EndpointReady) {
+			ready := 0
+			status.ReadyReplicas = &ready
+			status.Phase = "paused_for_billing"
+			status.Reason = "billing_pause_confirmed"
+			status.Message = "paused for billing until explicit resume"
+		}
+		return status
+	}
 	if !evidence.Found {
 		ready := 0
 		status.Phase = "unavailable"

@@ -148,6 +148,8 @@ type Evidence struct {
 	ManagedImageDigest           string
 	ManagedDesiredReplicas       int
 	ManagedReadyReplicas         int
+	DeploymentUID                string
+	DeploymentReleaseKey         string
 	DeploymentGeneration         int64
 	DeploymentObservedGeneration int64
 	DeploymentImageDigest        string

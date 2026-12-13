@@ -398,6 +398,7 @@
     "enabled": true
   },
   "trafficPublicationAlerts": true,
+  "backupFreshnessAlerts": true,
   "etcdDirectCutover": true,
   "cadvisorDirectNodes": [
     {

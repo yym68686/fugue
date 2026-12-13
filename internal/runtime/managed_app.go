@@ -17,12 +17,14 @@ const (
 	ManagedAppKind       = "ManagedApp"
 	ManagedAppPlural     = "managedapps"
 
-	ManagedAppPhasePending     = "Pending"
-	ManagedAppPhaseProgressing = "Progressing"
-	ManagedAppPhaseReady       = "Ready"
-	ManagedAppPhaseDisabled    = "Disabled"
-	ManagedAppPhaseDeleting    = "Deleting"
-	ManagedAppPhaseError       = "Error"
+	ManagedAppPhasePending          = "Pending"
+	ManagedAppPhaseProgressing      = "Progressing"
+	ManagedAppPhaseReady            = "Ready"
+	ManagedAppPhasePausing          = "Pausing"
+	ManagedAppPhasePausedForBilling = "PausedForBilling"
+	ManagedAppPhaseDisabled         = "Disabled"
+	ManagedAppPhaseDeleting         = "Deleting"
+	ManagedAppPhaseError            = "Error"
 )
 
 type OwnerReference struct {
@@ -293,6 +295,10 @@ func OverlayAppStatusFromManagedApp(app model.App, managed ManagedAppObject) mod
 	switch strings.TrimSpace(status.Phase) {
 	case ManagedAppPhaseReady:
 		out.Status.Phase = "deployed"
+	case ManagedAppPhasePausing:
+		out.Status.Phase = "pausing"
+	case ManagedAppPhasePausedForBilling:
+		out.Status.Phase = "paused_for_billing"
 	case ManagedAppPhaseDisabled:
 		out.Status.Phase = "disabled"
 	case ManagedAppPhaseDeleting:

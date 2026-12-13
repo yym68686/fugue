@@ -196,6 +196,14 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 
 func edgeRouteStatusAt(app model.App, runtimeID string, runtimeFound bool, now time.Time) (string, string) {
 	now = now.UTC()
+	if observed := app.ObservedStatus; observed != nil {
+		switch {
+		case observed.Reason == "billing_pause_unknown":
+			return model.EdgeRouteStatusUnavailable, observed.Message
+		case observed.Phase == "pausing" || observed.Phase == "paused_for_billing":
+			return model.EdgeRouteStatusDisabled, observed.Message
+		}
+	}
 	// An authoritative runtime absence belongs to observed state and must win
 	// over a desired replica count of zero. Otherwise Edge would relabel the
 	// shared calculator's unavailable result as merely disabled.

@@ -87,7 +87,7 @@ func projectScopedManagedPostgresServiceName(projectID string, service sourceimp
 	if aliasName == "" {
 		return ""
 	}
-	return model.NormalizePostgresServiceName(aliasName+"-postgres", "")
+	return model.NewPostgresClusterName(aliasName+"-postgres", "")
 }
 
 var defaultComposeImportNamingStrategy = composeImportNamingStrategy{

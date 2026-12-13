@@ -142,6 +142,19 @@ class ScrapePolicyTest(unittest.TestCase):
         self.assertIn("storage_available", HEARTBEAT_SCRAPE)
         self.assertIn("timestamp(", HEARTBEAT_SCRAPE)
 
+    def test_backup_freshness_rules_share_chart_source_and_are_reversible(self):
+        from scripts.reconcile_prometheus_scrape_policy import backup_rules, BACKUP_RULE_PATH
+        policy = json.loads(Path("deploy/environments/production/observability/scrape-policy.json").read_text())
+        rules = backup_rules(policy)
+        self.assertIn("alert: FugueBackupScheduleBlocked", rules)
+        self.assertIn("alert: FugueBackupSuccessOverdue", rules)
+        original = "rule_files:\n" + LIFECYCLE_RULE_PATH + TRAFFIC_RULE_PATH
+        added = managed_rule_path(original, BACKUP_RULE_PATH, rules)
+        self.assertEqual(added, managed_rule_path(added, BACKUP_RULE_PATH, rules))
+        self.assertEqual(original, managed_rule_path(added, BACKUP_RULE_PATH, backup_rules({})))
+        with self.assertRaises(ValueError):
+            backup_rules({"backupFreshnessAlerts": "false"})
+
     def test_publication_alert_shares_chart_rule_and_is_reversible(self):
         policy = json.loads(Path("deploy/environments/production/observability/scrape-policy.json").read_text())
         rules = traffic_rules(policy)

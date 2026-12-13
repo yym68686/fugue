@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/appmanageddb"
 	"fugue/internal/model"
 	"fugue/internal/operationcancel"
 	"fugue/internal/pgimage"
@@ -1972,6 +1973,10 @@ LIMIT 1
 }
 
 func (s *Store) pgCreateApp(tenantID, projectID, name, description string, spec model.AppSpec, source *model.AppSource, route *model.AppRoute, parent ...*model.Principal) (model.App, error) {
+	if spec.Postgres != nil {
+		spec.Postgres = model.CloneAppPostgresSpec(spec.Postgres)
+		spec.Postgres.ServiceName = appmanageddb.NewPostgresServiceName(name, spec.Postgres.ServiceName)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 

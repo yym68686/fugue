@@ -2100,12 +2100,36 @@ func looksExternalPlatformEndpoint(raw string) bool {
 		!strings.HasPrefix(value, "100.64.")
 }
 
+func writePolicyFreshness(w io.Writer, policies []model.BackupPolicy, now time.Time) {
+	observability.WriteMetricHeader(w, "fugue_backup_last_success_timestamp_seconds", "Last successful backup in UTC, zero before first success.", "gauge")
+	observability.WriteMetricHeader(w, "fugue_backup_schedule_overdue_seconds", "Seconds since the oldest unstarted scheduled backup.", "gauge")
+	observability.WriteMetricHeader(w, "fugue_backup_success_overdue_seconds", "Seconds past the first scheduled backup after the last success or creation.", "gauge")
+	for _, p := range policies {
+		if !p.Enabled || p.Status != model.BackupPolicyStatusActive || p.Schedule == "" {
+			continue
+		}
+		labels := map[string]string{"policy_id": p.ID, "target_type": p.Target.Type}
+		anchor, success := p.CreatedAt, int64(0)
+		if p.LastSuccessfulAt != nil && !p.LastSuccessfulAt.IsZero() {
+			anchor, success = *p.LastSuccessfulAt, p.LastSuccessfulAt.Unix()
+		}
+		observability.WriteMetricSample(w, "fugue_backup_last_success_timestamp_seconds", labels, float64(success))
+		if p.NextRunAt != nil {
+			observability.WriteMetricSample(w, "fugue_backup_schedule_overdue_seconds", labels, max(0, now.Sub(*p.NextRunAt).Seconds()))
+		}
+		if due, err := backupschedule.Next(p.Schedule, anchor); err == nil && !anchor.IsZero() {
+			observability.WriteMetricSample(w, "fugue_backup_success_overdue_seconds", labels, max(0, now.Sub(due).Seconds()))
+		}
+	}
+}
+
 func (s *Server) writeBackupMetrics(ctx context.Context, w io.Writer) error {
 	policies, err := s.store.ListBackupPolicies(store.BackupPolicyFilter{IncludeDisabled: true, PlatformAdmin: true, Limit: 500})
 	if err != nil {
 		return err
 	}
 	{
+		writePolicyFreshness(w, policies, time.Now().UTC())
 		policyCounts := map[string]float64{}
 		for _, policy := range policies {
 			key := strings.Join([]string{policy.Status, policy.Scope, policy.Target.Type}, "\x00")

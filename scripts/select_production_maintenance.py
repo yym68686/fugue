@@ -113,6 +113,7 @@ RUNNER_JOB_INPUTS = {
     'automation_shadow_writer_handoff': ('deploy/releases/automation-shadow-worker/writer-handoff.json',),
     'observability_configuration': (
         OBSERVABILITY, 'deploy/helm/fugue/files/fugue-traffic-publication-rules.yml',
+        'deploy/helm/fugue/files/fugue-backup-freshness-rules.yml',
         'scripts/reconcile_prometheus_scrape_policy.py', 'scripts/stage_log_receiver_storage.sh',
         'scripts/stage_log_receiver_authority.sh', 'scripts/stage_log_receiver_canary.sh',
         'scripts/verify_log_receiver_baseline.sh', 'scripts/verify_log_handoff_preflight.py',

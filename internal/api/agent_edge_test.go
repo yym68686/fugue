@@ -417,3 +417,33 @@ func TestAuthorityServiceMappingAcceptsNeutralIDsWithoutImplicitCountry(t *testi
 		testkit.Require(t, !trafficSourceGroup.MatchString(id), "malformed or implicit country authority accepted", id)
 	}
 }
+
+func TestAgentRequestCaptureSharesOnlyConcurrentIdenticalInputs(t *testing.T) {
+	f := setupAgentAuthorityFixture(t)
+	original := f.s.agentEdgeProbe
+	resume := make(chan struct{})
+	f.s.agentEdgeProbe = func(ctx context.Context, host, path, address, state string, timeout time.Duration) (routeprobe.Proof, error) {
+		select {
+		case <-resume:
+			return original(ctx, host, path, address, state, timeout)
+		case <-ctx.Done():
+			return routeprobe.Proof{}, ctx.Err()
+		}
+	}
+	first := f.s.startAgentRequestCapture(f.runtimeID, "edge-a")
+	duplicate := f.s.startAgentRequestCapture(f.runtimeID, "edge-a")
+	different := f.s.startAgentRequestCapture(f.runtimeID, "edge-b")
+	foreign := f.s.startAgentRequestCapture("other-runtime", "edge-a")
+	close(resume)
+	a, b, c, d := <-first, <-duplicate, <-different, <-foreign
+	if !a.Shared || !b.Shared || a.Err != nil || b.Err != nil || !reflect.DeepEqual(a.Val, b.Val) {
+		t.Fatalf("concurrent capture was not shared: %v %v", a.Err, b.Err)
+	}
+	if c.Shared || c.Err != nil || d.Shared || d.Err == nil {
+		t.Fatalf("capture crossed runtime or preferred Edge: %v %v", c.Err, d.Err)
+	}
+	fresh := <-f.s.startAgentRequestCapture(f.runtimeID, "edge-a")
+	if fresh.Shared || fresh.Err != nil || len(captureReceipts(t, f.s)) != 4 {
+		t.Fatalf("a completed observation must not be cached: %v", fresh.Err)
+	}
+}

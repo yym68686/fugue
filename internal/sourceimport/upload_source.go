@@ -105,6 +105,9 @@ func (i *Importer) importUploadedArchiveSource(ctx context.Context, req UploadSo
 			return GitHubSourceImportOutput{}, err
 		}
 		defer releaseExtractedUploadSource(src)
+		if err := checkBuildInput(ctx, src.ArchiveSHA256); err != nil {
+			return GitHubSourceImportOutput{}, err
+		}
 	} else {
 		src = *prepared
 	}

@@ -312,6 +312,23 @@ class NodeWorkerDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rearm"):
             driver.validate(dict(config, rearm={"journalDigest": "sha256:" + "b" * 64}))
 
+    def test_new_independent_submission_requires_explicit_enrollment(self):
+        flag = {"name": "FUGUE_RELEASE_GUARDIAN_NODE_WORKER_INDEPENDENT", "value": "true"}
+        pod = {"containers": [{"name": "release-guardian", "env": [flag]}]}
+        driver.require_independent_submission(pod)
+        for env in ([], [dict(flag, value="false")], [flag, flag]):
+            pod["containers"][0]["env"] = env
+            with self.subTest(env=env), self.assertRaisesRegex(ValueError, "not enrolled"):
+                driver.require_independent_submission(pod)
+        with TemporaryDirectory() as folder, patch.dict(driver.os.environ, {"GITHUB_SHA": "a" * 40}), patch.object(driver, "ActiveCluster") as cluster:
+            c = cluster.return_value
+            c.deployment_actor.return_value = {"spec": pod}
+            c.exec_guardian.return_value = b'{"phase":"not_found"}'
+            with self.assertRaisesRegex(ValueError, "not enrolled"):
+                driver.run(independent_declaration(), Path(folder) / "receipt.json")
+            c.exact_actors.assert_not_called()
+            self.assertEqual(c.exec_guardian.call_count, 1)
+
     def test_independent_resume_consumes_only_guardian_outcome(self):
         config = independent_declaration()
         driver.validate(config)

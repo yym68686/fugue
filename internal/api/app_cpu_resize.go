@@ -3,10 +3,8 @@ package api
 import (
 	"os"
 	"strings"
-	"time"
 
 	"fugue/internal/model"
-	"fugue/internal/store"
 )
 
 func (s *Server) appCPUResizeEnabled(app model.App) bool {
@@ -23,14 +21,6 @@ func (s *Server) queueAppCPUResize(app model.App, cpu int64, actorType, actorID 
 	spec.Resources.CPUMilliCores = cpu
 	if err := s.validateAutoscalingTenantEnvelope(app, spec); err != nil {
 		return nil, err
-	}
-	blocked, err := s.appHasRecentAutoRightSizingFailure(app, spec, time.Now().UTC().Add(-rightSizingAutoFailureBackoff))
-	if err != nil {
-		return nil, err
-	}
-	if blocked {
-		s.logRightSizingDecision(app, "failure_backoff", "in-place CPU resize target failed recently; no rolling fallback", nil)
-		return nil, store.ErrConflict
 	}
 	op, err := s.enqueueSizingRequest(model.Operation{
 		TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppCPUResize,

@@ -44,6 +44,11 @@ func ServiceResourceName(name string) string {
 	return name
 }
 
+// NewPostgresServiceName is used only before a managed database has an identity.
+func NewPostgresServiceName(appName, explicit string) string {
+	return model.NewPostgresClusterName(explicit, model.Slugify(appName)+"-postgres")
+}
+
 func NormalizePostgresSpec(appName, appRuntimeID string, spec model.AppPostgresSpec) model.AppPostgresSpec {
 	out := *model.CloneAppPostgresSpec(&spec)
 	resourceName := ServiceResourceName(appName)

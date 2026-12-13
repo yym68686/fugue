@@ -23,6 +23,7 @@ import (
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 	"fugue/internal/staticedgecontract"
+	"golang.org/x/sync/singleflight"
 )
 
 var errAgentEdgeUnavailable = errors.New("authorized Agent Edge candidates unavailable")
@@ -81,6 +82,22 @@ func (s *Server) handlePreviewAgentEdgeCandidates(w http.ResponseWriter, r *http
 	httpx.WriteJSON(w, 200, result)
 }
 
+type agentRequestCapture struct {
+	grant  agentedge.Grant
+	policy agentedge.AuthorityPolicy
+}
+
+// Share only in-flight measurements for one authenticated runtime and hint.
+// Capture has its own bounded deadline. Request cancellation cannot abort
+// another waiter's observation. Each response still rechecks and signs.
+func (s *Server) startAgentRequestCapture(audience, preferred string) <-chan singleflight.Result {
+	return s.agentGrantFlight.DoChan(audience+"\x00"+preferred, func() (any, error) {
+		ctx := context.WithValue(context.Background(), capturePurposeKey{}, "agent-request")
+		grant, policy, _, err := s.captureAgentEdgeGrant(ctx, audience, preferred)
+		return agentRequestCapture{grant: grant, policy: policy}, err
+	})
+}
+
 func (s *Server) handleAgentEdgeCandidates(w http.ResponseWriter, r *http.Request) {
 	p := mustPrincipal(r)
 	if p.ActorType != model.ActorTypeRuntime {
@@ -97,8 +114,17 @@ func (s *Server) handleAgentEdgeCandidates(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	grant, policy, _, err := s.captureAgentEdgeGrant(context.WithValue(r.Context(), capturePurposeKey{}, "agent-request"), p.ActorID, hint)
-	if err != nil {
+	if r.Context().Err() != nil {
+		return
+	}
+	var result singleflight.Result
+	select {
+	case <-r.Context().Done():
+		s.operationObservations().Observe("agent-response-context-canceled", 0)
+		return
+	case result = <-s.startAgentRequestCapture(p.ActorID, hint):
+	}
+	if err := result.Err; err != nil {
 		s.operationObservations().Observe("agent-response-capture-failed", 0)
 		if errors.Is(err, context.DeadlineExceeded) {
 			s.operationObservations().Observe("agent-response-context-deadline", 0)
@@ -108,6 +134,8 @@ func (s *Server) handleAgentEdgeCandidates(w http.ResponseWriter, r *http.Reques
 		httpx.WriteError(w, 503, errAgentEdgeUnavailable.Error())
 		return
 	}
+	capture := result.Val.(agentRequestCapture)
+	grant, policy := capture.grant, capture.policy
 	ring, err := agentedge.LoadPrivateKeyring(s.agentEdgeSigningKeyFile)
 	if err != nil {
 		s.operationObservations().Observe("agent-response-keyring-unavailable", 0)

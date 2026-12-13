@@ -1,0 +1,20 @@
+# Managed Fugue backup freshness alerts v1
+groups:
+  - name: fugue-backup-freshness
+    rules:
+      - alert: FugueBackupScheduleBlocked
+        expr: max by (policy_id, target_type) (fugue_backup_schedule_overdue_seconds) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduled backup has not started"
+          description: "Check execution ownership and the scheduler's target binding reason for this policy."
+      - alert: FugueBackupSuccessOverdue
+        expr: max by (policy_id, target_type) (fugue_backup_success_overdue_seconds) > 1800
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "A scheduled backup has no recent success"
+          description: "Check the last successful artifact, running attempts and target connectivity."

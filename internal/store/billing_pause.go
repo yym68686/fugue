@@ -134,6 +134,10 @@ func (s *Store) RunBillingPause(ctx context.Context, tenantID, id string, reconc
 		}, reconcile)
 }
 
+func (s *Store) AppBillingPausePhases(ctx context.Context, apps []model.App) (map[string]string, error) {
+	return billingpausepg.AppPhases(ctx, s.db, apps)
+}
+
 func (s *Store) BillingWorkloadHeld(ctx context.Context, tenantID, id string) (bool, error) {
 	return billingpausepg.Held(ctx, s.db, tenantID, id)
 }

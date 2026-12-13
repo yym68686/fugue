@@ -471,6 +471,15 @@ func (s *Server) appHasRecentAutoRightSizingFailure(app model.App, desired model
 func (s *Server) enqueueSizingRequest(op model.Operation, baseline model.AppSpec) (model.Operation, error) {
 	if op.RequestedByType == model.ActorTypeSystem &&
 		(op.RequestedByID == model.OperationRequestedByRightSizing || op.RequestedByID == model.OperationRequestedByRightSizingDownscale) {
+		app := model.App{TenantID: op.TenantID, ID: op.AppID, Spec: baseline}
+		blocked, err := s.appHasRecentAutoRightSizingFailure(app, *op.DesiredSpec, time.Now().UTC().Add(-rightSizingAutoFailureBackoff))
+		if err != nil {
+			return model.Operation{}, err
+		}
+		if blocked {
+			s.logRightSizingDecision(app, "failure_backoff", "automatic request resize target failed recently", nil)
+			return model.Operation{}, store.ErrConflict
+		}
 		return s.store.EnqueueAutomaticResourceSizingRequest(op, baseline)
 	}
 	return s.store.CreateAppRequestResizeOperation(op, baseline)
@@ -482,7 +491,13 @@ func (s *Server) startRightSizingAutoApplyLoop(ctx context.Context) <-chan struc
 	}
 	ports := resourcesizing.PeriodicPorts{
 		WithLock: s.store.RunAutomaticResourceSizing,
-		Apps:     func() ([]model.App, error) { return s.store.ListApps("", true) },
+		Apps: func() ([]model.App, error) {
+			apps, err := s.store.ListApps("", true)
+			if err != nil || len(apps) == 0 {
+				return apps, err
+			}
+			return s.automaticSizingCandidates(ctx, apps)
+		},
 		Managed: func(app model.App) bool {
 			rt, err := s.store.GetRuntime(app.Spec.RuntimeID)
 			return err == nil && rt.Type != model.RuntimeTypeExternalOwned

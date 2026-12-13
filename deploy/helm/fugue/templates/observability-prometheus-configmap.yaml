@@ -6,6 +6,8 @@ metadata:
   labels:
     {{- include "fugue.componentLabels" (dict "root" . "component" "observability-prometheus") | nindent 4 }}
 data:
+  fugue-backup-freshness-rules.yml: |
+{{ .Files.Get "files/fugue-backup-freshness-rules.yml" | indent 4 }}
   fugue-traffic-publication-rules.yml: |
 {{ .Files.Get "files/fugue-traffic-publication-rules.yml" | indent 4 }}
   prometheus.yml: |
@@ -15,6 +17,7 @@ data:
     rule_files:
       - /etc/prometheus/fugue-alerts.yml
       - /etc/prometheus/fugue-traffic-publication-*.yml
+      - /etc/prometheus/fugue-backup-freshness-*.yml
     {{ if .Values.observability.alerts.enabled }}
     alerting:
       alertmanagers:

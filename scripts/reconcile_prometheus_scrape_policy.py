@@ -19,6 +19,9 @@ LIFECYCLE_RULE_OWNER = '# Managed Fugue storage lifecycle alerts v1\n'
 TRAFFIC_RULE_FILE = 'fugue-traffic-publication-rules.yml'
 TRAFFIC_RULE_PATH = '  - /etc/prometheus/fugue-traffic-publication-*.yml\n'
 TRAFFIC_RULE_OWNER = '# Managed Fugue traffic publication alerts v1\n'
+BACKUP_RULE_FILE = 'fugue-backup-freshness-rules.yml'
+BACKUP_RULE_PATH = '  - /etc/prometheus/fugue-backup-freshness-*.yml\n'
+BACKUP_RULE_OWNER = '# Managed Fugue backup freshness alerts v1\n'
 ETCD_LEGACY_JOB = "fugue-etcd"
 ETCD_DIRECT_JOB = "fugue-etcd-direct-canary"
 CADVISOR_PROXY_JOB = "fugue-kubernetes-cadvisor"
@@ -294,14 +297,22 @@ def node_proxy_health_selection(config, enabled):
 
 
 def traffic_rules(policy):
-    enabled = policy.get('trafficPublicationAlerts', False)
+    return static_rules(policy, 'trafficPublicationAlerts', TRAFFIC_RULE_FILE, TRAFFIC_RULE_OWNER)
+
+
+def backup_rules(policy):
+    return static_rules(policy, 'backupFreshnessAlerts', BACKUP_RULE_FILE, BACKUP_RULE_OWNER)
+
+
+def static_rules(policy, setting, filename, owner):
+    enabled = policy.get(setting, False)
     if type(enabled) is not bool:
-        raise ValueError('invalid traffic publication alert configuration')
+        raise ValueError(f'invalid {setting} alert configuration')
     if not enabled:
         return None
-    body = (Path(__file__).resolve().parents[1] / 'deploy/helm/fugue/files' / TRAFFIC_RULE_FILE).read_text()
-    if not body.startswith(TRAFFIC_RULE_OWNER):
-        raise ValueError('traffic rule ownership marker missing')
+    body = (Path(__file__).resolve().parents[1] / 'deploy/helm/fugue/files' / filename).read_text()
+    if not body.startswith(owner):
+        raise ValueError(f'{filename} ownership marker missing')
     return body
 
 
@@ -456,6 +467,7 @@ def project(config, policy):
     block = rule.sub(replace, block)
     new = lifecycle_rule_path(additional_scrapes(config[:start] + block + config[end:], policy), policy)
     new = managed_rule_path(new, TRAFFIC_RULE_PATH, traffic_rules(policy))
+    new = managed_rule_path(new, BACKUP_RULE_PATH, backup_rules(policy))
     new = cadvisor_proxy_selection(new, cadvisor_direct_nodes(policy))
     drop_nodes, dedup_nodes = kubelet_direct_nodes(policy)
     new = kubelet_proxy_selection(new, drop_nodes, dedup_nodes)
@@ -773,6 +785,7 @@ def main():
         raise ValueError("legacy etcd job is owned outside the managed block")
     rules = lifecycle_rules(policy)
     files = {LIFECYCLE_RULE_FILE: (rules, LIFECYCLE_RULE_OWNER),
+             BACKUP_RULE_FILE: (backup_rules(policy), BACKUP_RULE_OWNER),
              TRAFFIC_RULE_FILE: (traffic_rules(policy), TRAFFIC_RULE_OWNER)}
     for filename, (_, owner) in files.items():
         if filename in cm['data'] and not cm['data'][filename].startswith(owner):
@@ -875,7 +888,7 @@ def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes,
         if kubelet_drop_nodes or kubelet_dedup_nodes:
             verify_kubelet_direct_cutover(proxy, base, kubelet_drop_nodes or {}, kubelet_dedup_nodes or {}, loaded=True)
         verify_queries(proxy, policy.get("verificationQueries", []))
-        if rules is not None or files[TRAFFIC_RULE_FILE][0] is not None:
+        if any(body is not None for body, _ in files.values()):
             loaded_rules = json.loads(run(['kubectl', 'get', '--raw', proxy + '/api/v1/rules']))
             groups = loaded_rules.get('data', {}).get('groups', [])
             expected_alerts = {rule['alert'] for rule in json.loads(rules.removeprefix(LIFECYCLE_RULE_OWNER))['groups'][0]['rules']} if rules else set()
@@ -886,6 +899,11 @@ def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes,
                     g.get('name') == 'fugue-traffic-publication' and
                     [r.get('name') for r in g.get('rules', [])] == ['FugueTrafficPublicationTimedOut'] for g in groups):
                 raise RuntimeError('Prometheus did not load traffic publication alert')
+            if files[BACKUP_RULE_FILE][0] is not None and not any(
+                    g.get('name') == 'fugue-backup-freshness' and
+                    {r.get('name') for r in g.get('rules', [])} == {'FugueBackupScheduleBlocked', 'FugueBackupSuccessOverdue'}
+                    for g in groups):
+                raise RuntimeError('Prometheus did not load backup freshness alerts')
         if policy.get("publicDNSTargets"):
             verify_public_dns_targets(base, proxy, policy["publicDNSTargets"])
 

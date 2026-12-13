@@ -55,6 +55,7 @@ func (s *Server) handleEdgeRouteIntents(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if snapshot, found, err := s.edgeRouteIntentSnapshotForRead(r.Context(), group, claims.ScopeKey); err != nil {
+		s.logRouteIntentFailure(group, err)
 		httpx.WriteError(w, http.StatusServiceUnavailable, "traffic release recovery state is unavailable; retain the current serving bundle")
 		return
 	} else if found {
@@ -66,6 +67,7 @@ func (s *Server) handleEdgeRouteIntents(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteJSON(w, http.StatusOK, snapshot)
 		return
 	}
+	s.logRouteIntentFailure(group, nil)
 	httpx.WriteError(w, http.StatusServiceUnavailable, "no published traffic release for this group; retain the current serving artifact")
 }
 

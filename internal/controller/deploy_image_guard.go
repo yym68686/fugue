@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/appimages"
+	"fugue/internal/buildadmission"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
@@ -559,7 +560,7 @@ func (s *Service) handleMissingDeployImage(ctx context.Context, op model.Operati
 	if backgroundReconcile && (s == nil || s.Store == nil) {
 		return fmt.Errorf("deploy blocked because %s %s is missing and needs rebuild", label, imageRef)
 	}
-	if retryAt, blocked, err := s.imageRebuildRetryAt(app); err != nil {
+	if retryAt, blocked, err := s.imageRebuildRetryAt(ctx, app, *source); err != nil {
 		return fmt.Errorf("check image rebuild retry backoff: %w", err)
 	} else if blocked {
 		message := fmt.Sprintf("%s %s is missing; image rebuild deferred until %s after a recent failed rebuild", label, imageRef, retryAt.Format(time.RFC3339))
@@ -650,7 +651,26 @@ func (s *Service) imageRefUsesConfiguredInternalRegistry(ref string) bool {
 	return false
 }
 
-func (s *Service) imageRebuildRetryAt(app model.App) (time.Time, bool, error) {
+func (s *Service) imageRebuildRetryAt(ctx context.Context, app model.App, source model.AppSource) (time.Time, bool, error) {
+	// Import resolves a mutable branch before checking its actual commit. Only
+	// the archive digest or a pinned Compose commit is known before enqueue.
+	var ledger buildadmission.FailureLedger
+	var fingerprint string
+	if source.Type == model.AppSourceTypeUpload && source.ArchiveSHA256 != "" ||
+		model.IsGitHubAppSourceType(source.Type) && app.Spec.ComposeRuntime != nil && source.CommitSHA != "" {
+		if source.Type == model.AppSourceTypeUpload {
+			source.CommitSHA = source.ArchiveSHA256
+		}
+		fingerprint = buildadmission.InputFingerprint(source, app.Spec, s.effectiveImportBuilderPolicy(s.importBuilderMemoryCeilingBytes(app.TenantID)))
+		var err error
+		ledger, err = s.buildAdmission().ReadFailureLedger(ctx, app)
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if rejection := buildadmission.CachedRejection(ledger, fingerprint); rejection != nil {
+			return time.Time{}, false, fmt.Errorf("automatic image rebuild blocked until build inputs or resource policy change: %w", rejection)
+		}
+	}
 	ops, err := s.Store.ListOperationsByApp(app.TenantID, false, app.ID)
 	if err != nil {
 		return time.Time{}, false, err
@@ -667,6 +687,9 @@ func (s *Service) imageRebuildRetryAt(app model.App) (time.Time, bool, error) {
 		backoff := time.Duration(0)
 		switch candidate.Type {
 		case model.OperationTypeImport:
+			if buildadmission.PolicyChangedSinceFailure(ledger, candidate, fingerprint) {
+				continue
+			}
 			backoff = imageRebuildFailureBackoff
 		case model.OperationTypeDeploy:
 			backoff = imageRebuildDeployFailureBackoff

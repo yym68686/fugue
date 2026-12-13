@@ -93,6 +93,20 @@ func NormalizePostgresServiceName(name, fallbackName string) string {
 	return DNS1035Label(name, "postgres")
 }
 
+// NewPostgresClusterName limits new CloudNativePG identities. Persisted
+// names must go through NormalizePostgresServiceName without shortening.
+func NewPostgresClusterName(name, fallback string) string {
+	if strings.TrimSpace(name) == "" {
+		name = fallback
+	}
+	canonical := NormalizePostgresServiceName(name, "")
+	if len(canonical) <= 50 {
+		return canonical
+	}
+	sum := sha256.Sum256([]byte(slugify(name)))
+	return strings.TrimRight(canonical[:37], "-") + "-" + hex.EncodeToString(sum[:6])
+}
+
 func slugify(input string) string {
 	input = strings.ToLower(strings.TrimSpace(input))
 	var b strings.Builder

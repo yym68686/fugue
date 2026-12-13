@@ -20,6 +20,39 @@ import (
 var trafficSourceGroup = regexp.MustCompile(edgetopology.AuthorityIDPattern)
 var errTrafficSourceChanged = errors.New("traffic release changed during route observation")
 
+// Keep the caller-facing error stable. Only bounded stage codes and the
+// store's redacted observation are available to the HTTP diagnostic log.
+type routeSourceError struct {
+	reason string
+	input  store.PlatformInputReadFailure
+	cause  error
+}
+
+func (e routeSourceError) Error() string { return "traffic release route source is unavailable" }
+func (e routeSourceError) Unwrap() error { return e.cause }
+
+func (s *Server) logRouteIntentFailure(group string, err error) {
+	if s.log == nil {
+		return
+	}
+	var rejection routeSourceError
+	switch {
+	case errors.As(err, &rejection):
+	case errors.Is(err, errTrafficSourceChanged):
+		rejection.reason = "release_changed"
+	case errors.Is(err, context.DeadlineExceeded):
+		rejection.reason = "deadline"
+	case errors.Is(err, context.Canceled):
+		return
+	case err == nil:
+		rejection.reason = "no_publication"
+	default:
+		rejection.reason = "release_selection"
+	}
+	f := rejection.input
+	s.log.Printf("route intent unavailable group=%s reason=%s phase=%s check=%s relation=%s key_hash=%s class=%s sqlstate=%s changed_fields=%v", group, rejection.reason, f.Phase, f.Check, f.Relation, f.KeyHash, f.ErrorClass, f.SQLState, f.ChangedFields)
+}
+
 // The serving HTTP read consumes the complete selected publication's input
 // proof, then repeats the original authority/topology observation using a new
 // immutable-body cache. Metadata-only assignment selection stays independent:
@@ -31,13 +64,16 @@ func (s *Server) edgeRouteIntentSnapshotForRead(ctx context.Context, group, scop
 	if err != nil || !found {
 		return before, found, err
 	}
-	if err := s.store.CheckPlatformInputRead(ctx, reads); err != nil {
-		return model.EdgeRouteIntentSnapshot{}, true, err
+	if failure, err := s.store.CheckPlatformInputReadObserved(ctx, reads); err != nil {
+		return model.EdgeRouteIntentSnapshot{}, true, routeSourceError{reason: "input_admission", input: failure, cause: err}
 	}
 	var freshReads []store.PlatformInputReadSelection
 	afterSession := s.store.NewPlatformArtifactReadOnlySessionContext(ctx)
 	after, found, err := s.trafficRouteSourceWithInputCapture(ctx, group, scope, newConsumerArtifactReader(afterSession), nil, func(r []store.PlatformInputReadSelection) { freshReads = r })
-	if err != nil || !found || !reflect.DeepEqual(before, after) || !reflect.DeepEqual(reads, freshReads) {
+	if err != nil {
+		return model.EdgeRouteIntentSnapshot{}, true, err
+	}
+	if !found || !reflect.DeepEqual(before, after) || !reflect.DeepEqual(reads, freshReads) {
 		return model.EdgeRouteIntentSnapshot{}, true, errTrafficSourceChanged
 	}
 	if err := ctx.Err(); err != nil {
@@ -88,11 +124,11 @@ func (s *Server) observeTrafficRouteSourceWithInputCapture(ctx context.Context, 
 	if err != nil || !found {
 		return model.EdgeRouteIntentSnapshot{}, found, err
 	}
-	fail := func() (model.EdgeRouteIntentSnapshot, bool, error) {
-		return model.EdgeRouteIntentSnapshot{}, true, errors.New("traffic release route source is unavailable")
+	fail := func(reason string) (model.EdgeRouteIntentSnapshot, bool, error) {
+		return model.EdgeRouteIntentSnapshot{}, true, routeSourceError{reason: reason}
 	}
 	if !validateReleaseSetReferences(parent, readArtifact).Pass {
-		return fail()
+		return fail("release_references")
 	}
 	var child model.PlatformArtifact
 	var latest model.PlatformExpectedConsumerSet
@@ -101,16 +137,16 @@ func (s *Server) observeTrafficRouteSourceWithInputCapture(ctx context.Context, 
 	// traffic release still requires route, DNS and TLS membership.
 	kinds, err := platformconfig.ValidateReleaseComposition(parent)
 	if err != nil {
-		return fail()
+		return fail("release_composition")
 	}
 	for _, kind := range kinds {
 		artifact, err := consumerAssignmentChild(parent, kind, readArtifact)
 		if err != nil || artifact.ScopeKey != parent.ScopeKey || s.store.VerifyPlatformArtifactIntegrity(artifact) != nil {
-			return fail()
+			return fail("child_integrity")
 		}
 		sets, err := s.store.ListPlatformExpectedConsumerSetsContext(ctx, model.PlatformExpectedConsumerSetFilter{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID, ArtifactKind: kind, ScopeKey: parent.ScopeKey})
 		if err != nil {
-			return fail()
+			return fail("consumer_lookup")
 		}
 		var set model.PlatformExpectedConsumerSet
 		for _, candidate := range sets {
@@ -119,10 +155,10 @@ func (s *Server) observeTrafficRouteSourceWithInputCapture(ctx context.Context, 
 			}
 		}
 		if set.ID == "" || set.ExpectedGeneration != artifact.Generation {
-			return fail()
+			return fail("consumer_generation")
 		}
 		if platformcontrol.ValidateDeclaredTrafficConsumerSet(parent, set) != nil {
-			return fail()
+			return fail("consumer_topology")
 		}
 		component := model.PlatformConsumerComponentEdgeWorker
 		if kind == model.PlatformArtifactKindDNSAnswerBundle {
@@ -136,7 +172,7 @@ func (s *Server) observeTrafficRouteSourceWithInputCapture(ctx context.Context, 
 			}
 		}
 		if !member {
-			return fail()
+			return fail("consumer_membership")
 		}
 		if capture != nil {
 			reads = append(reads, store.PlatformInputReadSelection{ArtifactID: artifact.ID, ContentHash: artifact.ContentHash,
@@ -154,13 +190,13 @@ func (s *Server) observeTrafficRouteSourceWithInputCapture(ctx context.Context, 
 		snapshot.TrafficRelease, err = readBinding(parent, child, a, release, s.bundleKeyring())
 	}
 	if err != nil || trafficbinding.ValidateGroup(snapshot.TrafficRelease, group, true) != nil {
-		return fail()
+		return fail("route_binding")
 	}
 	// Publication/rollback can supersede an assignment while its artifacts
 	// are read. Never return a mixed release snapshot to the executor.
 	current, active, found, err := s.selectTrafficRouteReleaseInScopeWithReader(ctx, group, scope, s.store.NewPlatformArtifactReadOnlySessionContext(ctx), nil)
 	if err != nil || !found || active.Status != model.PlatformArtifactReleaseStatusActive {
-		return fail()
+		return fail("release_recheck")
 	}
 	if current.ID != parent.ID || current.ContentHash != parent.ContentHash || active.ID != release.ID || active.FencingToken != release.FencingToken || active.CanaryRuleRef != release.CanaryRuleRef {
 		return model.EdgeRouteIntentSnapshot{}, true, errTrafficSourceChanged

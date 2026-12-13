@@ -866,6 +866,14 @@ class ClaimedHandoff:
         raise ValueError("the selected Front did not mount the exact Guardian journal")
 
 
+def require_independent_submission(pod_spec):
+    guardian = one([c for c in pod_spec.get("containers", []) if c.get("name") == "release-guardian"],
+                   "release Guardian container")
+    flag = "FUGUE_RELEASE_GUARDIAN_NODE_WORKER_INDEPENDENT"
+    require([e for e in guardian.get("env", []) if e.get("name") == flag] == [{"name": flag, "value": "true"}],
+            "independent node Worker submission is not enrolled on this Guardian")
+
+
 def run_independent(config, evidence_path):
     """Submit one exact local handoff and report only Guardian readback."""
     cluster = ActiveCluster(config)
@@ -905,6 +913,7 @@ def run_independent(config, evidence_path):
             if status["phase"] == "reserved":
                 unsigned = {k: v for k, v in status["journal"].items() if k != "digest"}
             else:
+                require_independent_submission(guardian["spec"])
                 selected, observed_guardian, unsigned = cluster.exact_actors()
                 require(obj_uid(observed_guardian) == obj_uid(guardian), "Guardian changed before submission")
                 record(qualification=cluster.qualify_ingress(selected, guardian))
@@ -1038,6 +1047,12 @@ def main():
     parser.add_argument("--participation-policy", type=Path)
     args = parser.parse_args()
     cfg = validate(json.loads(args.config.read_text()))
+    if args.operation == "validate" and cfg.get("evidenceProtocol") == "independent_canary_v1":
+        resources = json.loads((Path(__file__).resolve().parents[1] / "deploy/releases/guardian/resources.json").read_text())
+        deployment = one([item for item in resources["items"] if item["kind"] == "Deployment"
+                          and item["metadata"]["name"] == cfg["guardian"]["deployment"]
+                          and item["metadata"]["namespace"] == cfg["namespace"]], "declared Guardian deployment")
+        require_independent_submission(deployment["spec"]["template"]["spec"])
     if args.operation == "run":
         require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
                 and os.environ.get("GITHUB_REF") == "refs/heads/main" and matches(SHA, os.environ.get("GITHUB_SHA")),

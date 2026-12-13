@@ -367,7 +367,7 @@ func ManagedPostgresSpec(service ComposeService, ownerAppName string) (model.App
 	// this normalization at topology construction time so every importer path
 	// shares the same service identity and generated env values remain routable
 	// across fresh and repeated topology imports.
-	spec.ServiceName = model.NormalizePostgresServiceName(spec.ServiceName, ownerAppName+"-"+service.Name+"-postgres")
+	spec.ServiceName = model.NewPostgresClusterName(spec.ServiceName, ownerAppName+"-"+service.Name+"-postgres")
 	spec.Image = model.NormalizeManagedPostgresImage(spec.Image)
 	if spec.Database == "" {
 		spec.Database = ownerAppName

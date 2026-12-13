@@ -64,6 +64,42 @@ ORDER BY p.kind,p.name,p.workload_id`, tenantID, projectID, appID)
 	return pauses, rows.Err()
 }
 
+// AppPhases reads billing intent independently of cached Kubernetes evidence.
+func AppPhases(ctx context.Context, db *sql.DB, apps []model.App) (map[string]string, error) {
+	tenants := make(map[string]string, len(apps))
+	ids := make([]string, 0, len(apps))
+	for i := range apps {
+		if apps[i].ID != "" && apps[i].TenantID != "" {
+			tenants[apps[i].ID] = apps[i].TenantID
+			ids = append(ids, apps[i].ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := db.QueryContext(ctx, "SELECT workload_id,tenant_id,stopped_at IS NOT NULL FROM fugue_billing_workload_pauses WHERE kind='app' AND workload_id=ANY($1::text[])", ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	phases := make(map[string]string)
+	for rows.Next() {
+		var id, tenant string
+		var stopped bool
+		if err := rows.Scan(&id, &tenant, &stopped); err != nil {
+			return nil, err
+		}
+		if tenants[id] != tenant {
+			continue
+		}
+		phases[id] = model.BillingWorkloadPausing
+		if stopped {
+			phases[id] = model.BillingWorkloadPaused
+		}
+	}
+	return phases, rows.Err()
+}
+
 // Held accepts a DB or the caller's open transaction. Admission decisions
 // remain in the same transaction as their existing operation writes.
 func Held(ctx context.Context, query interface {

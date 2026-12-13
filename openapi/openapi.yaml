@@ -25713,7 +25713,8 @@ components:
           description: Fresh Deployment ready/available replicas across the serving and target revisions. This is availability evidence, not proof that the desired release has converged. During a same-runtime rollout Edge may retain a previously serving route only with positive endpoint, namespace, service and image evidence; desired deployment readiness remains independent.
         phase:
           type: string
-          enum: [deployed, deploying, disabled, deleting, failed, unavailable, unknown]
+          enum: [deployed, deploying, disabled, pausing, paused_for_billing, deleting, failed, unavailable, unknown]
+          description: A billing hold is pausing until the controller confirms the stop. A confirmed stop remains paused_for_billing until explicit resume. Neither state grants authority to start a workload.
         runtime_id:
           type: string
         serving_release_id:
@@ -25725,6 +25726,7 @@ components:
         desired_replicas:
           type: integer
           format: int32
+          description: Effective workload target. A billing hold sets this to zero while spec.replicas retains the user's configuration.
         ready_replicas:
           type: integer
           format: int32

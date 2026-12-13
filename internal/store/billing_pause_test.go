@@ -47,6 +47,19 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	if ok, err := s.BeginBillingPause(ctx, target, nil); err != nil || ok {
 		t.Fatalf("duplicate pause: %v %v", ok, err)
 	}
+	assertPhase := func(want string) {
+		t.Helper()
+		phases, err := s.AppBillingPausePhases(ctx, []model.App{app, {ID: "other", TenantID: app.TenantID}})
+		if err != nil || phases[app.ID] != want || phases["other"] != "" {
+			t.Fatalf("billing intent %q: %v %v", want, phases, err)
+		}
+		unrelated := app
+		unrelated.TenantID = "unrelated"
+		if other, err := s.AppBillingPausePhases(ctx, []model.App{unrelated}); err != nil || len(other) != 0 {
+			t.Fatalf("unexpected tenant billing pauses: %v %v", other, err)
+		}
+	}
+	assertPhase(model.BillingWorkloadPausing)
 	active, err := s.BillingPauseTargets(ctx)
 	testkit.Requiref(t, !(err != nil || len(active) != 1 || active[0].ID != app.ID || active[0].ProjectID != project.ID), "controller reconciliation targets: %+v %v", active, err)
 	pausing, err := s.BillingWorkloadPauses(ctx, tenant.ID, project.ID, app.ID)
@@ -76,13 +89,16 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	}); err != nil || !ok {
 		t.Fatalf("observe pause: %v %v", ok, err)
 	}
+	assertPhase(model.BillingWorkloadPaused)
 	testkit.ErrIs(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor), ErrBillingBalanceDepleted, "resume during delinquency")
 	testkit.NoErr(t, testkit.Err(s.SetTenantBillingBalance(tenant.ID, 100, nil)))
 	otherProject := model.Principal{TenantID: tenant.ID, ProjectID: "different", Scopes: actor.Scopes}
 	testkit.ErrIs(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, otherProject), ErrBillingResumeForbidden, "project isolation")
 	pauses, err := s.BillingWorkloadPauses(ctx, tenant.ID, "", "")
 	testkit.Requiref(t, !(err != nil || len(pauses) != 1 || pauses[0].Phase != model.BillingWorkloadPaused), "top-up should keep verified pause: %+v %v", pauses, err)
+	assertPhase(model.BillingWorkloadPaused)
 	mustNoErr(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor))
+	assertPhase("")
 	if held, err := s.BillingWorkloadHeld(ctx, tenant.ID, app.ID); err != nil || held {
 		t.Fatalf("resumed episode still reported held: %v %v", held, err)
 	}

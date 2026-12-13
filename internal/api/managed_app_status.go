@@ -541,7 +541,21 @@ func (s *Server) overlayManagedAppStatusesForEdgeRoutesCachedWithProvenanceAt(ap
 	return s.applyUnknownManagedAppObservationAt(apps, runtimeByID, "live runtime observation is pending", now), managedAppUnknownObservationProvenance(apps)
 }
 
+func (s *Server) observedBillingPauses(apps []model.App) (map[string]string, error) {
+	if s == nil || s.store == nil {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return s.store.AppBillingPausePhases(ctx, apps)
+}
+
 func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatusCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage string) model.App {
+	phases, err := s.observedBillingPauses([]model.App{app})
+	return s.applyManagedAppObservationWithPause(app, entry, runtimeByID, fresh, errorMessage, phases[app.ID], err != nil)
+}
+
+func (s *Server) applyManagedAppObservationWithPause(app model.App, entry managedAppStatusCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage, pause string, pauseFailed bool) model.App {
 	if !entry.Found && !appMayUseManagedRuntime(app, runtimeByID) {
 		return app
 	}
@@ -556,7 +570,7 @@ func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatu
 		errorMessage = "live runtime observation is unavailable"
 	}
 	managed := entry.Managed
-	if complete && fresh && entry.Evidence.ServingReleaseReady {
+	if complete && fresh && entry.Evidence.ServingReleaseReady && pause == "" && !pauseFailed {
 		if managed.Metadata.Generation <= 0 {
 			managed.Metadata.Generation = 1
 		}
@@ -567,6 +581,7 @@ func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatu
 		managed.Status.Message = "stable release " + entry.Evidence.ServingReleaseID + " is serving the desired image"
 	}
 	observed := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
+		BillingPausePhase: pause, BillingPauseReadFailed: pauseFailed,
 		ManagedApp:              managed,
 		Found:                   entry.Found,
 		Complete:                complete,
@@ -608,10 +623,11 @@ func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatu
 }
 
 func (s *Server) applyManagedAppListObservation(apps []model.App, entry managedAppStatusListCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage string) []model.App {
+	phases, err := s.observedBillingPauses(apps)
 	out := make([]model.App, 0, len(apps))
 	for _, app := range apps {
 		observation := entry.App(strings.TrimSpace(app.ID))
-		out = append(out, s.applyManagedAppObservation(app, observation, runtimeByID, fresh, errorMessage))
+		out = append(out, s.applyManagedAppObservationWithPause(app, observation, runtimeByID, fresh, errorMessage, phases[app.ID], err != nil))
 	}
 	return out
 }
@@ -621,10 +637,11 @@ func (s *Server) applyUnknownManagedAppObservation(apps []model.App, runtimeByID
 }
 
 func (s *Server) applyUnknownManagedAppObservationAt(apps []model.App, runtimeByID map[string]model.Runtime, errorMessage string, observedAt time.Time) []model.App {
+	phases, err := s.observedBillingPauses(apps)
 	entry := managedAppStatusCacheEntry{OK: false, RefreshedAt: observedAt.UTC()}
 	out := make([]model.App, 0, len(apps))
 	for _, app := range apps {
-		out = append(out, s.applyManagedAppObservation(app, entry, runtimeByID, false, errorMessage))
+		out = append(out, s.applyManagedAppObservationWithPause(app, entry, runtimeByID, false, errorMessage, phases[app.ID], err != nil))
 	}
 	return out
 }
@@ -912,6 +929,8 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 		servingReady := 0
 		if deploymentExists {
 			servingReady = model.MinObservedReplicaCount(deployment.Status.ReadyReplicas, deployment.Status.AvailableReplicas)
+			evidence.DeploymentUID = deployment.Metadata.UID
+			evidence.DeploymentReleaseKey = deployment.Spec.Template.Metadata.Annotations.ReleaseKey
 			evidence.DeploymentGeneration = deployment.Metadata.Generation
 			evidence.DeploymentObservedGeneration = deployment.Status.ObservedGeneration
 			evidence.DeploymentImageDigest = edgeObservationDigest(firstDeploymentContainerImage(deployment))

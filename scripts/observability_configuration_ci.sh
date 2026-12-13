@@ -28,6 +28,7 @@ worker_support=( "$stage_worker" "$verify_worker" deploy/helm/fugue-direct-obser
                  scripts/worker_direct_observation_targets.jq scripts/worker_direct_observation_legacy.jq scripts/worker_direct_observation_nodes.jq
                  scripts/worker_direct_observation_placement.jq scripts/worker_direct_observation_stopped.jq )
 scrape=( "$dir" deploy/helm/fugue/files/fugue-traffic-publication-rules.yml
+         deploy/helm/fugue/files/fugue-backup-freshness-rules.yml
          scripts/reconcile_prometheus_scrape_policy.py ":(exclude)$storage" ":(exclude)$authority" ":(exclude)$canary" ":(exclude)$baseline" ":(exclude)$standby"
          ":(exclude)$courier" ":(exclude)$handoff" ":(exclude,glob)$dir/worker-direct-observation-*.json" )
 workflow=.github/workflows/ci.yml

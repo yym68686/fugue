@@ -189,8 +189,16 @@ func (s *Service) reconcileManagedAppObject(ctx context.Context, client *kubeCli
 		if tenant.Status == model.TenantStatusAccessHeld {
 			return s.pauseHeldAppDeployments(ctx, client, namespace, storedApp)
 		}
-		if held, err := s.Store.BillingWorkloadHeld(ctx, storedApp.TenantID, storedApp.ID); err != nil || held {
+		pauses, err := s.Store.AppBillingPausePhases(ctx, []model.App{storedApp})
+		if err != nil {
 			return err
+		}
+		if phase := pauses[storedApp.ID]; phase != "" {
+			status := billingHoldStatus(managed.Status, phase)
+			if managedAppStatusEquivalent(managed.Status, status) {
+				return nil
+			}
+			return client.patchManagedAppStatus(ctx, namespace, managed.Metadata.Name, status)
 		}
 		if handled, err := s.reconcileAppRecovery(ctx, client, managed, storedApp); handled || err != nil {
 			return err
@@ -2049,6 +2057,20 @@ func managedDeploymentProgressMessage(deployment kubeDeployment, desiredReplicas
 		return fmt.Sprintf("waiting for deployment %s old replicas to terminate (%d total, desired=%d)", deploymentName, deployment.Status.Replicas, desiredReplicas)
 	}
 	return fmt.Sprintf("deployment progressing (%d/%d ready replicas)", maxInt(deployment.Status.ReadyReplicas, deployment.Status.AvailableReplicas), desiredReplicas)
+}
+
+// A hold updates only the effective intent. It cannot acknowledge a new spec
+// generation, authorize a start, or fabricate a completed stop.
+func billingHoldStatus(status runtime.ManagedAppStatus, phase string) runtime.ManagedAppStatus {
+	status.DesiredReplicas = 0
+	status.Phase = runtime.ManagedAppPhasePausing
+	status.Message = "stopping workload for billing"
+	if phase == model.BillingWorkloadPaused {
+		status.Phase = runtime.ManagedAppPhasePausedForBilling
+		status.ReadyReplicas = 0
+		status.Message = "paused for billing until explicit resume"
+	}
+	return status
 }
 
 func managedAppBaseStatus(managed runtime.ManagedAppObject, app model.App) runtime.ManagedAppStatus {

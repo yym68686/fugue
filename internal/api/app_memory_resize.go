@@ -3,7 +3,6 @@ package api
 import (
 	"os"
 	"strings"
-	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -25,14 +24,6 @@ func (s *Server) queueAppMemoryResize(app model.App, memory int64, actorType, ac
 	spec.Resources.MemoryMebibytes = memory
 	if err := s.validateAutoscalingTenantEnvelope(app, spec); err != nil {
 		return nil, err
-	}
-	blocked, err := s.appHasRecentAutoRightSizingFailure(app, spec, time.Now().UTC().Add(-rightSizingAutoFailureBackoff))
-	if err != nil {
-		return nil, err
-	}
-	if blocked {
-		s.logRightSizingDecision(app, "failure_backoff", "in-place memory resize target failed recently; no rolling fallback", nil)
-		return nil, store.ErrConflict
 	}
 	op, err := s.enqueueSizingRequest(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppMemoryResize,
 		RequestedByType: actorType, RequestedByID: actorID, DesiredSpec: &spec}, app.Spec)

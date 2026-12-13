@@ -125,6 +125,9 @@ WHERE id = $1 AND tenant_id = $2
 			CreatedAt:   now,
 			UpdatedAt:   now,
 		}
+		if pg := service.Spec.Postgres; pg != nil {
+			pg.ServiceName = appmanageddb.NewPostgresServiceName(service.Name, pg.ServiceName)
+		}
 		if err := normalizeBackingServiceForPersist(&service, nil); err != nil {
 			return model.BackingService{}, err
 		}
@@ -410,6 +413,7 @@ func applyDesiredSpecBackingServicesState(state *storeProjection, app *model.App
 	if cloned := cloneAppSpec(desiredSpec); cloned != nil {
 		appCopy.Spec = *cloned
 	}
+	appCopy.Spec.Postgres.ServiceName = appmanageddb.NewPostgresServiceName(appCopy.Name, appCopy.Spec.Postgres.ServiceName)
 	service, binding := ownedManagedPostgresResources(appCopy)
 	service.Name = nextAvailableBackingServiceName(state, app.TenantID, app.ProjectID, service.Name)
 	state.BackingServices = append(state.BackingServices, service)
