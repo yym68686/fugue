@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"fugue/internal/declarativerelease"
@@ -30,6 +32,20 @@ func TestWorkerDrainRequiresCompleteSandboxRetirement(t *testing.T) {
 	}
 	if !retiredWorkerSandbox(pod, now) {
 		t.Fatal("failed initialization after retirement of both serving processes must be repairable")
+	}
+	pod.Kind, pod.APIVersion = "Pod", "v1"
+	pod.Namespace, pod.Spec.NodeName, pod.UID, pod.ResourceVersion = "system", "node-a", "old", "10"
+	args := []string{"verify-retired-worker", "system", "node-a", "old", "10"}
+	raw, err := json.Marshal(pod)
+	if err != nil || verifyRetiredWorker(args, bytes.NewReader(raw), now) != nil {
+		t.Fatal("node-scoped preparation must accept the same complete retirement witness")
+	}
+	for index := 1; index < len(args); index++ {
+		changed := slices.Clone(args)
+		changed[index] += "-changed"
+		if verifyRetiredWorker(changed, bytes.NewReader(raw), now) == nil {
+			t.Fatalf("accepted mismatched identity at %d", index)
+		}
 	}
 	for name, change := range map[string]func(*corev1.Pod){
 		"host network":    func(copy *corev1.Pod) { copy.Spec.HostNetwork = true },

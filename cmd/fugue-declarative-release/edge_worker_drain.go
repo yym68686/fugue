@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -105,6 +107,21 @@ func (cluster *kubectlCluster) observeEdgeWorkerDrain(ctx context.Context, clien
 	}
 	if err := verifyEdgeWorkerDrain(slot, time.Now().UTC(), readActivation, readSockets); err != nil {
 		return fmt.Errorf("refuse to replace Worker Pod/%s: %w", pod.Name, err)
+	}
+	return nil
+}
+
+func verifyRetiredWorker(args []string, input io.Reader, now time.Time) error {
+	if len(args) != 5 {
+		return errors.New("usage: verify-retired-worker NAMESPACE NODE POD_UID RESOURCE_VERSION")
+	}
+	var pod corev1.Pod
+	raw, err := io.ReadAll(io.LimitReader(input, 2<<20))
+	if err != nil || len(raw) >= 2<<20 || json.Unmarshal(raw, &pod) != nil || pod.Kind != "Pod" || pod.APIVersion != "v1" ||
+		pod.Namespace == "" || pod.Namespace != args[1] || pod.Spec.NodeName == "" || pod.Spec.NodeName != args[2] ||
+		pod.UID == "" || string(pod.UID) != args[3] || pod.ResourceVersion == "" || pod.ResourceVersion != args[4] ||
+		pod.DeletionTimestamp != nil || !retiredWorkerSandbox(pod, now) {
+		return errors.New("exact Worker sandbox retirement is unproven")
 	}
 	return nil
 }

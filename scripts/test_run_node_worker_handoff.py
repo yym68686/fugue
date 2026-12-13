@@ -8,8 +8,64 @@ import unittest
 from unittest.mock import patch
 
 from scripts import run_node_worker_handoff as driver
+from scripts import replace_idle_worker_slot as idle
 from scripts import edge_node_participation as participation
 from scripts.test_node_worker_handoff import Fixture
+
+
+class IdleSlotPreparationTests(unittest.TestCase):
+    def test_preserves_prior_exclusions_and_rejects_unbound_changes(self):
+        previous = ["node-b", "node-c"]
+        template = {"spec": {"containers": [{"ports": [{"hostPort": port} for port in idle.slot_ports("a")]}],
+                             "affinity": idle.parking.exclusion_affinity(previous)}}
+        old = {"controller": "shared", "controllerUID": "owner", "generation": 12, "templateDigest": idle.kube.digest(template)}
+        config = {"node": "node-a", "old": old, "priorExclusions": previous}
+        controller = {"metadata": {"name": "shared", "uid": "owner", "resourceVersion": "60", "generation": 12,
+                                   "annotations": {idle.ANNOTATION: "earlier"}},
+                      "spec": {"updateStrategy": {"type": "OnDelete"}, "template": template}}
+        change = idle.parked_patch(config, controller)
+        self.assertEqual(change[-1]["value"], idle.parking.exclusion_affinity([*previous, "node-a"]))
+        self.assertEqual(change[-2]["value"][idle.ANNOTATION], "earlier")
+        for prior in ([], ["node-b"], list(reversed(previous))):
+            with self.assertRaises(ValueError):
+                idle.parked_patch(dict(config, priorExclusions=prior), controller)
+        controller["metadata"].update(generation=13, annotations=change[-2]["value"])
+        template["spec"]["affinity"] = change[-1]["value"]
+        self.assertEqual(idle.parked_patch(config, controller), [])
+        with self.assertRaises(ValueError):
+            idle.parked_patch(dict(config, node="other"), controller)
+
+    def test_lease_must_match_declared_group_and_slot(self):
+        config = {"group": "group-test", "namespace": "system", "next": {"component": "edge-worker-fixed"},
+                  "old": {"controller": "shared"}}
+        worker = {"id": "edge-worker-region", "workload": {"namespace": "system"}, "concurrency": "fugue-production-edge-worker-region",
+                  "transition": {"edgeGroupAB": {"groupId": "group-test", "workerAName": "shared"}}}
+        registry = {"groups": [{"groupId": "group-test", "worker": worker}]}
+        self.assertEqual(idle.worker_component(config, registry), worker["id"])
+        for changed in (dict(config, group="other"), dict(config, old={"controller": "other"})):
+            with self.assertRaises(ValueError):
+                idle.worker_component(changed, registry)
+        registry["groups"] *= 2
+        with self.assertRaises(ValueError):
+            idle.worker_component(config, registry)
+
+    def test_unknown_and_live_proxy_never_use_retirement_fallback(self):
+        config = {"namespace": "system", "node": "node-a", "old": {"podUID": "prior"}}
+        proxy = {"name": "caddy", "state": {"waiting": {}}}
+        pod = {"metadata": {"uid": "prior", "name": "old", "namespace": "system", "resourceVersion": "18"},
+               "spec": {"nodeName": "node-a"}, "status": {"containerStatuses": [proxy]}}
+        with patch.object(idle.subprocess, "run") as run:
+            with self.assertRaises(ValueError):
+                idle.verify_idle(config, pod, "release")
+            run.assert_not_called()
+            proxy["state"] = {"running": {}}
+            run.return_value.stdout = "sl local_address remote_address st\n" * 2 + "1: 0000:480B 0000:0000 01\n"
+            with self.assertRaises(ValueError):
+                idle.verify_idle(config, pod, "release")
+            self.assertEqual(run.call_args.args[0][0], "kubectl")
+            proxy["state"] = {"terminated": {}}
+            idle.verify_idle(config, pod, "release")
+            self.assertEqual(run.call_args.args[0], ["release", "verify-retired-worker", "system", "node-a", "prior", "18"])
 
 
 class PeerServingIdentityTest(unittest.TestCase):
