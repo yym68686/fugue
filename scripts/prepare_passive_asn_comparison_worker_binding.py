@@ -189,6 +189,28 @@ def release_manifest(previous, predecessor, original, network, admission, declar
     return name, forward, targets, renewer
 
 
+def verify_stage_inputs(revision, directory, read, *, installed):
+    # The release monitor proves which Worker is installed. A later request
+    # may advance attempt metadata without replacing that verified workload.
+    for filename in ("resources.json", "enrollment-only.json", "comparison-stage.json", "intent.json"):
+        path = directory / filename
+        expected, current = comparison.git_json(revision, path), read(path)
+        if installed and filename == "comparison-stage.json":
+            if type(current.get("attempt")) is not int or current["attempt"] < expected["attempt"]:
+                raise ProvisionError("staged Worker attempt regressed")
+            current = {**current, "attempt": expected["attempt"]}
+        if installed and filename == "intent.json" and current != expected:
+            if (current.get("component") != "observation-worker" or current.get("expectedPreviousPresent") is not True
+                    or current.get("rollback") != "previous-git-lkg" or current.get("generation", 0) <= expected["generation"]
+                    or any(current.get(key) != revision for key in ("expectedPreviousManifestSha", "expectedPreviousConfigSha",
+                                                                   "expectedPreviousOciRevision"))
+                    or current.get("expectedPreviousImageDigest") != installed.split("@")[-1]):
+                raise ProvisionError("newer Worker intent does not identify the installed release")
+            continue
+        if expected != current:
+            raise ProvisionError("staged Observation Worker inputs changed after the declared rollout")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("render", "validate", "preflight", "verify"))
@@ -224,14 +246,10 @@ def main():
             raise ProvisionError("comparison issuer release exceeds the exact Worker binding change")
         enrolled_revision = initial_admission["workerRevision"]
         worker_resources = worker_dir / "resources.json"
-        worker_intent = worker_dir / "intent.json"
         stage_config = worker_dir / "comparison-stage.json"
         revision = declaration["workerRevision"]
-        # The staged Worker and the two exact historical templates are Git-bound
-        # before the live snapshot or a potential production release.
-        for resource in (worker_resources, worker_intent, stage_config, worker_dir / "enrollment-only.json"):
-            if comparison.git_json(revision, resource) != read(resource):
-                raise ProvisionError("staged Observation Worker inputs changed after the declared rollout")
+        verify_stage_inputs(revision, worker_dir, read,
+                            installed=declaration["workerImage"] if args.extend_backends else None)
         helper = read(worker_dir / "enrollment-only.json")["issuerImage"]
         release, incumbent, rollback_template, template = stage.staging_inputs(
             comparison.git_json(original["worker"]["revision"], worker_resources),

@@ -115,6 +115,36 @@ class ComparisonWorkerBindingTest(TestCase):
             with self.assertRaisesRegex(ProvisionError, "exceeds its exact declaration"):
                 backend_admission.read_predecessor(extension, final, *options)
 
+    def test_installed_stage_is_fenced_to_verified_image_and_unchanged_grants(self):
+        revision = "e" * 40
+        base = worker_admission.issuer.BASE
+        inputs = {"resources.json": {"items": []}, "enrollment-only.json": {"issuerImage": self.helper},
+                  "comparison-stage.json": {"attempt": 2, "dnsNodes": ["node-a", "node-b"]},
+                  "intent.json": {"component": "observation-worker", "generation": 4, "rollback": "previous-git-lkg"}}
+        current = deepcopy(inputs)
+        current["comparison-stage.json"]["attempt"] = 3
+        current["intent.json"].update(generation=5, expectedPreviousPresent=True, expectedPreviousManifestSha=revision,
+                                      expectedPreviousConfigSha=revision, expectedPreviousOciRevision=revision,
+                                      expectedPreviousImageDigest=self.image.split("@")[-1])
+
+        def check(value, installed=self.image):
+            with patch.object(backend_admission, "git_json", side_effect=lambda rev, p: inputs[p.name]):
+                worker_admission.verify_stage_inputs(revision, base, lambda p: value[p.name], installed=installed)
+
+        check(current)
+        check(inputs, None)
+        with self.assertRaises(ProvisionError):
+            check(current, None)
+        for path, key, value in (("intent.json", "expectedPreviousImageDigest", "sha256:" + "0" * 64),
+                                 ("intent.json", "expectedPreviousManifestSha", "d" * 40),
+                                 ("comparison-stage.json", "dnsNodes", ["node-c"]),
+                                 ("comparison-stage.json", "attempt", 1), ("resources.json", "items", [{}]),
+                                 ("enrollment-only.json", "issuerImage", "changed")):
+            invalid = deepcopy(current)
+            invalid[path][key] = value
+            with self.subTest(path=path, key=key), self.assertRaises(ProvisionError):
+                check(invalid)
+
     def test_selector_accepts_distinct_git_atoms_and_rejects_mixed_changes(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as temporary:
