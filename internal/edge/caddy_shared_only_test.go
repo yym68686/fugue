@@ -128,7 +128,8 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 	defer func() { cancel(); _ = cmd.Wait() }()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		conn, err := net.DialTimeout("tcp", strings.TrimPrefix(s.Config.CaddyAdminURL, "http://"), 200*time.Millisecond)
+		// The admin endpoint starts before the TLS application.
+		conn, err := net.DialTimeout("tcp", s.Config.CaddyListenAddr, 200*time.Millisecond)
 		if err == nil {
 			conn.Close()
 			break

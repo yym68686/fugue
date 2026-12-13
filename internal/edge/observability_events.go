@@ -89,6 +89,14 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 		"traffic_weight":          observed.TrafficWeight,
 		"edge_request_id":         strings.TrimSpace(observed.EdgeRequestID),
 		"protocol":                strings.TrimSpace(observed.Protocol),
+		"proxy_protocol":          observed.ProxyProtocol,
+		"dispatch_wait_ms":        durationMilliseconds(observed.DispatchWait),
+		"before_origin_ms":        durationMilliseconds(observed.BeforeOrigin),
+		"origin_acquire_ms":       durationMilliseconds(observed.OriginAcquire),
+		"edge_capacity_rejected":  observed.FlowRejected,
+		"response_write_ms":       durationMilliseconds(observed.ResponseWrite),
+		"max_response_write_ms":   durationMilliseconds(observed.MaxResponseWrite),
+		"slow_writes":             observed.SlowWrites,
 		"client_ip":               strings.TrimSpace(observed.ClientIP),
 		"client_remote_addr":      strings.TrimSpace(observed.ClientRemoteAddr),
 		"edge_group_id":           firstNonEmpty(route.EdgeGroupID, cfg.EdgeGroupID),
@@ -144,9 +152,11 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 	if observed.OriginTLSErrorKind != "" {
 		summary["origin_tls_error_kind"] = observed.OriginTLSErrorKind
 	}
+	if observed.RequestBytes > 0 || observed.RequestBodyReadBytes > 0 {
+		summary["request_body_read_bytes"] = nonNegativeInt64(observed.RequestBodyReadBytes)
+	}
 	if observed.RequestBytes > 0 {
 		summary["request_content_length"] = observed.RequestBytes
-		summary["request_body_read_bytes"] = nonNegativeInt64(observed.RequestBodyReadBytes)
 		if observed.RequestBodyReadBytes < observed.RequestBytes {
 			summary["request_body_complete"] = false
 			summary["request_body_missing_bytes"] = observed.RequestBytes - observed.RequestBodyReadBytes
@@ -176,17 +186,19 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 		summary["request_body_buffer_budget_bytes"] = nonNegativeInt64(observed.RequestBodyBufferBudget)
 		summary["request_body_buffer_used_bytes"] = nonNegativeInt64(observed.RequestBodyBufferUsed)
 		summary["request_body_buffer_active_requests"] = nonNegativeInt64(observed.RequestBodyBufferActive)
-		summary["body_read_block_ms"] = durationMilliseconds(observed.BodyReadBlock)
 		summary["file_write_ms"] = durationMilliseconds(observed.FileWrite)
-		summary["first_body_byte_ms"] = durationMilliseconds(observed.FirstBodyByte)
-		summary["last_body_byte_ms"] = durationMilliseconds(observed.LastBodyByte)
-		summary["max_read_gap_ms"] = durationMilliseconds(observed.MaxReadGap)
-		summary["read_calls"] = nonNegativeInt64(observed.ReadCalls)
 		summary["avg_bps"] = nonNegativeInt64(observed.AvgBPS)
 		summary["min_window_bps"] = nonNegativeInt64(observed.MinWindowBPS)
 		for key, value := range tcpdiag.SnapshotFields("edge_proxy", observed.EdgeProxyTCPInfo) {
 			summary[key] = value
 		}
+	}
+	if observed.RequestBodyBuffered || observed.RequestBodyReadBytes > 0 || observed.RequestBodyReadError != "" {
+		summary["body_read_block_ms"] = durationMilliseconds(observed.BodyReadBlock)
+		summary["first_body_byte_ms"] = durationMilliseconds(observed.FirstBodyByte)
+		summary["last_body_byte_ms"] = durationMilliseconds(observed.LastBodyByte)
+		summary["max_read_gap_ms"] = durationMilliseconds(observed.MaxReadGap)
+		summary["read_calls"] = nonNegativeInt64(observed.ReadCalls)
 	}
 	if errText := logSafeValue(observed.RequestBodyBufferError); errText != "-" {
 		summary["request_body_buffer_error"] = errText

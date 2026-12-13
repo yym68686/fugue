@@ -171,6 +171,10 @@
                     "value": ":18443"
                   },
                   {
+                    "name": "FUGUE_EDGE_CADDY_HTTP3_LISTEN_ADDR",
+                    "value": "127.0.0.1:19443"
+                  },
+                  {
                     "name": "FUGUE_EDGE_CADDY_TLS_MODE",
                     "value": "shared-only"
                   },

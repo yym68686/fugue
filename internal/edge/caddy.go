@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 )
 
 const (
+	edgeClientProtocolHeader      = "X-Fugue-Edge-Client-Protocol"
 	caddyConfigReapplyInterval    = 5 * time.Minute
 	caddySharedTLSRefreshInterval = time.Hour
 	defaultCaddyDataDir           = "/data/caddy"
@@ -249,6 +251,9 @@ func (s *Service) needsCaddyApply(signature string) bool {
 }
 
 func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, error) {
+	if err := s.validateHTTP3(); err != nil {
+		return nil, 0, err
+	}
 	adminURL, err := s.normalizedCaddyAdminURL()
 	if err != nil {
 		return nil, 0, err
@@ -293,6 +298,7 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 					"headers": map[string]any{
 						"request": map[string]any{
 							"set": map[string][]string{
+								edgeClientProtocolHeader:          {"{http.request.proto}"},
 								"X-Fugue-Edge-Route-Host":         []string{"{http.vars.fugue_route_host}"},
 								"X-Fugue-Edge-Client-Remote-Addr": []string{"{http.request.remote}"},
 								"X-Forwarded-For":                 []string{"{http.request.remote.host}"},
@@ -426,6 +432,26 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 	}
 	if len(loadFiles) > 0 {
 		ensureCaddyTLSApp(apps)["certificates"] = map[string]any{"load_files": loadFiles}
+	}
+	if addr := s.Config.CaddyHTTP3ListenAddr; addr != "" {
+		// A separate UDP-only server avoids advertising Caddy's private slot
+		// port on TCP. The TCP PROXY listener wrapper never handles datagrams.
+		servers := apps["http"].(map[string]any)["servers"].(map[string]any)
+		servers["fugue_http3"] = map[string]any{
+			"listen": []string{addr}, "protocols": []string{"h3"},
+			"tls_connection_policies": server["tls_connection_policies"],
+			"automatic_https":         map[string]any{"disable_certificates": true, "disable_redirects": true},
+			"routes":                  routes, "logs": server["logs"],
+		}
+		if port := s.Config.CaddyHTTP3AdvertisePort; port != "" && len(hosts) > 0 {
+			announce := map[string]any{
+				"match": []any{map[string]any{"host": hosts}},
+				"handle": []any{map[string]any{"handler": "headers", "response": map[string]any{
+					"set": map[string][]string{"Alt-Svc": {`h3=":` + port + `"; ma=60`}}, "deferred": true,
+				}}},
+			}
+			server["routes"] = append([]any{announce}, routes...)
+		}
 	}
 
 	config := map[string]any{
@@ -630,9 +656,11 @@ func (s *Service) uniqueBundleHosts(bundle model.EdgeRouteBundle) []string {
 
 func (s *Service) caddyConfigSignature(bundle model.EdgeRouteBundle) (string, error) {
 	parts := []string{
-		"proxy_pool=shared-v1",
+		"proxy_pool=shared-v2",
 		"hosts=" + strings.Join(s.uniqueBundleHosts(bundle), ","),
 		"listen=" + strings.TrimSpace(s.Config.CaddyListenAddr),
+		"h3_listen=" + s.Config.CaddyHTTP3ListenAddr,
+		"h3_public_port=" + s.Config.CaddyHTTP3AdvertisePort,
 		"http_challenge_listen=" + strings.TrimSpace(s.Config.CaddyHTTPListenAddr),
 		"protocols=" + strings.Join(caddyHTTPProtocols(), ","),
 		"proxy=" + caddyProxyDialAddress(s.Config.CaddyProxyListenAddr),
@@ -678,6 +706,43 @@ func (s *Service) caddyConfigSignature(bundle model.EdgeRouteBundle) (string, er
 
 func caddyHTTPProtocols() []string {
 	return []string{"h1", "h2"}
+}
+
+func (s *Service) validateHTTP3() error {
+	addr, public := s.Config.CaddyHTTP3ListenAddr, s.Config.CaddyHTTP3AdvertisePort
+	if addr == "" && public == "" {
+		return nil
+	}
+	if s.normalizedCaddyTLSMode() == caddyTLSModeOff || !s.Config.CaddyEnabled {
+		return errors.New("HTTP/3 requires a TLS-enabled Caddy listener")
+	}
+	host, port, err := net.SplitHostPort(addr)
+	validPort := func(value string) bool {
+		n, err := strconv.ParseUint(value, 10, 16)
+		return err == nil && n > 0 && strconv.FormatUint(n, 10) == value
+	}
+	if err != nil || (host != "" && net.ParseIP(host) == nil) || !validPort(port) {
+		return errors.New("FUGUE_EDGE_CADDY_HTTP3_LISTEN_ADDR requires a UDP address and port")
+	}
+	if public != "" && !validPort(public) {
+		return errors.New("FUGUE_EDGE_CADDY_HTTP3_ADVERTISE_PORT requires a verified public UDP port")
+	}
+	return nil
+}
+
+// Caddy replaces this header on its loopback-only data connection. Never
+// infer a public protocol from an untrusted header or the local transport.
+func (s *Service) clientProtocol(r *http.Request) string {
+	if !s.Config.CaddyEnabled {
+		return r.Proto
+	}
+	if edgeRemoteAddressIsLoopback(r.RemoteAddr) {
+		switch p := r.Header.Get(edgeClientProtocolHeader); p {
+		case "HTTP/1.0", "HTTP/1.1", "HTTP/2.0", "HTTP/3.0":
+			return p
+		}
+	}
+	return "unknown"
 }
 
 func staticTLSFileFingerprint(certFile, keyFile string) (string, error) {
@@ -1134,7 +1199,9 @@ func (s *Service) installSharedCaddyTLSCertificate(hostname string, bundle caddy
 	if err := os.MkdirAll(issuerDir, 0o700); err != nil {
 		return false, fmt.Errorf("create Caddy certificate directory for %s: %w", hostname, err)
 	}
-	stagedDir, err := os.MkdirTemp(issuerDir, ".fugue-tls-"+hostname+"-*")
+	// CertMagic removes empty site directories during its storage sweep.
+	// Stage outside certificates/ on the same volume, then publish atomically.
+	stagedDir, err := os.MkdirTemp(s.caddyDataDir(), ".fugue-tls-*")
 	if err != nil {
 		return false, fmt.Errorf("stage Caddy certificate directory for %s: %w", hostname, err)
 	}
@@ -1170,7 +1237,7 @@ func (s *Service) installSharedCaddyTLSCertificate(hostname string, bundle caddy
 	} else if err := exchangeDirectories(stagedDir, hostDir); err != nil {
 		return false, fmt.Errorf("atomically replace Caddy certificate directory for %s: %w", hostname, err)
 	}
-	if err := syncDirectory(issuerDir); err != nil {
+	if err := errors.Join(syncDirectory(issuerDir), syncDirectory(s.caddyDataDir())); err != nil {
 		return false, fmt.Errorf("sync Caddy certificate parent directory for %s: %w", hostname, err)
 	}
 	return true, nil

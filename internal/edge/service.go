@@ -144,6 +144,7 @@ type Service struct {
 	bodyBufferActiveMu       sync.Mutex
 	activeBodyBufferReads    map[string]edgeActiveRequestBodyBuffer
 	activeProxyRequests      int64
+	flows                    edgeFlowControl
 	walMu                    sync.Mutex
 	walActionLast            map[string]time.Time
 	platformConsumerMu       sync.Mutex
@@ -400,6 +401,11 @@ type edgeProxyObservation struct {
 	RequestID               string
 	EdgeRequestID           string
 	Protocol                string
+	ProxyProtocol           string
+	DispatchWait            time.Duration
+	FlowRejected            bool
+	MaxResponseWrite        time.Duration
+	SlowWrites              int64
 	ClientIP                string
 	ClientRemoteAddr        string
 	ClientCountry           string
@@ -535,6 +541,7 @@ func (o *edgeProxyObservation) originServerTimingSnapshot() edgeProxyObservation
 		defer o.originTraceMu.RUnlock()
 	}
 	return edgeProxyObservation{
+		DispatchWait:       o.DispatchWait,
 		CacheLookup:        o.CacheLookup,
 		BeforeOrigin:       o.BeforeOrigin,
 		OriginAcquire:      o.OriginAcquire,
@@ -1304,6 +1311,13 @@ func (s *Service) routeCanIssueTLS(route model.EdgeRouteBinding, allowlist []mod
 }
 
 func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
+	clientProtocol := s.clientProtocol(r)
+	r.Header.Del(edgeClientProtocolHeader)
+	if clientProtocol == "HTTP/3.0" && r.Header.Get("Early-Data") == "1" {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusTooEarly)
+		return
+	}
 	if s.originRelay != nil {
 		stripOriginRelayHeaders(r.Header)
 	}
@@ -1352,7 +1366,8 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		TraceID:              traceID,
 		RequestID:            edgeRequestIDFromRequest(r),
 		EdgeRequestID:        edgeRequestID,
-		Protocol:             strings.TrimSpace(r.Proto),
+		Protocol:             clientProtocol,
+		ProxyProtocol:        r.Proto,
 		ClientIP:             edgeClientIPFromRequest(r),
 		ClientRemoteAddr:     edgeClientRemoteAddrFromRequest(r),
 		ClientCountry:        edgeClientCountryFromRequest(r),
@@ -1374,7 +1389,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		observed.RequestBytes = r.ContentLength
 	}
 	observed.Streaming = observed.WebSocket || observed.SSE
-	if ok {
+	if ok && clientProtocol != "HTTP/3.0" {
 		s.observePublicClientNetwork(r, route, bundleVersion, startedAt)
 	}
 	cacheDecision := s.edgeCacheDecisionForSelection(r, selectedRoute, publication.HostedDecision)
@@ -1390,6 +1405,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	// The request-body policy below can install and cancel an internal child
 	// context during cleanup. Only the incoming context proves client cancel.
 	clientContext := r.Context()
+	s.flows.observeProtocol(clientProtocol)
 	defer func() {
 		completed := observed.originTraceSnapshot()
 		completed.completePeerOutcome()
@@ -1443,6 +1459,25 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "edge route upstream is unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	queueStart := time.Now()
+	flow, err := s.flows.acquire(clientContext, selectedRoute.TenantID)
+	if err != nil {
+		observed.DispatchWait = time.Since(queueStart)
+		if clientContext.Err() != nil {
+			observed.StatusCode = edgeStatusClientClosedRequest
+			observed.ClientCanceled = true
+			w.WriteHeader(observed.StatusCode)
+			return
+		}
+		observed.FlowRejected = true
+		observed.StatusCode = http.StatusServiceUnavailable
+		w.Header().Set("Retry-After", "1")
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "edge temporarily busy", observed.StatusCode)
+		return
+	}
+	defer flow.finish()
+	observed.DispatchWait = flow.wait
 	var releaseRequestBodyPolicy func()
 	// Body instrumentation can wrap http.NoBody. Determine eligibility from
 	// the original request before applying either wrapper.
@@ -1467,10 +1502,11 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	observeEdgeProxyRequestBody(r, &observed)
 	observedWriter := newEdgeProxyObservationResponseWriter(w, startedAt, &observed)
+	observedWriter.flow = flow
 	observed.Proxied = true
 	if cacheDecision.Enabled {
 		cacheLookupStarted := time.Now()
-		entry, ok := s.edgeCacheLoad(cacheDecision)
+		entry, ok := s.edgeCacheLoad(cacheDecision, flow)
 		observed.CacheLookup = time.Since(cacheLookupStarted)
 		if ok {
 			if served, status, cacheStatus := s.edgeCacheServeIfFresh(observedWriter, cacheDecision, entry, edgeProxyServerTiming(observed, false)); served {
@@ -1480,7 +1516,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 				observed.Proxied = false
 				observed.StatusCode = status
 				observed.CacheStatus = cacheStatus
-				observed.ResponseBytes = entry.BodySize
+				observed.ResponseBytes = observedWriter.bytesWritten
 				return
 			}
 		}
@@ -1508,7 +1544,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if observed.UpstreamError != "" && !observedWriter.wroteHeader && peerFallbackAllowed {
-		if s.proxyPeerFallback(w, r, host, selectedRoute, &observed) {
+		if s.proxyPeerFallback(w, r, host, selectedRoute, &observed, flow) {
 			return
 		}
 		if r.Context().Err() != nil {
@@ -1591,6 +1627,11 @@ func (s *Service) edgeCacheRevalidate(r *http.Request, target *url.URL, route mo
 	}
 	defer cancel()
 
+	flow, err := s.flows.acquire(ctx, route.TenantID)
+	if err != nil {
+		return err
+	}
+	defer flow.finish()
 	req := r.Clone(ctx)
 	req.Body = nil
 	req.GetBody = nil
@@ -1615,6 +1656,7 @@ func (s *Service) edgeCacheRevalidate(r *http.Request, target *url.URL, route mo
 		AssetClass:    decision.AssetClass,
 	}
 	writer := newEdgeProxyObservationResponseWriter(newEdgeCacheRevalidationResponseWriter(), time.Now(), &observed)
+	writer.flow = flow
 	cacheDecision := decision
 	cacheDecision.Status = edgeCacheStatusMiss
 	cacheDecision.Cacheable = true
@@ -1850,6 +1892,8 @@ type edgeProxyObservedRequestBody struct {
 	io.ReadCloser
 	observation *edgeProxyObservation
 	sawEOF      bool
+	firstRead   time.Time
+	lastRead    time.Time
 }
 
 func observeEdgeProxyRequestBody(r *http.Request, observed *edgeProxyObservation) {
@@ -2212,10 +2256,31 @@ func (b *edgeProxyObservedRequestBody) Read(data []byte) (int, error) {
 	if b.sawEOF {
 		return 0, io.EOF
 	}
+	started := time.Now()
 	n, err := b.ReadCloser.Read(data)
+	finished := time.Now()
 	b.sawEOF = err == io.EOF
 	if b.observation != nil {
 		b.observation.withOriginTraceUpdate(func(o *edgeProxyObservation) {
+			// The spool copy loop also samples disk time and progress. Keep
+			// its measurements authoritative for bodies it actually buffers.
+			if !o.RequestBodyBuffered {
+				if b.firstRead.IsZero() {
+					b.firstRead = started
+				}
+				o.BodyReadBlock += finished.Sub(started)
+				o.ReadCalls++
+				if n > 0 {
+					if o.RequestBodyReadBytes == 0 {
+						o.FirstBodyByte = finished.Sub(b.firstRead)
+					}
+					if !b.lastRead.IsZero() {
+						o.MaxReadGap = max(o.MaxReadGap, finished.Sub(b.lastRead))
+					}
+					o.LastBodyByte = finished.Sub(b.firstRead)
+					b.lastRead = finished
+				}
+			}
 			if n > 0 {
 				o.RequestBodyReadBytes += int64(n)
 			}
@@ -3050,6 +3115,7 @@ func (s *Service) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	status := snapshot.Status
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	s.edgeRequestBodyBufferManager().writeMetrics(w)
+	s.flows.writeMetrics(w)
 	s.writeHTTPCacheMetrics(w)
 	fmt.Fprintln(w, "# HELP fugue_edge_origin_dns_tcp_fallback_attempts_total Kubernetes origin DNS retries over TCP after a UDP transport failure.")
 	fmt.Fprintln(w, "# TYPE fugue_edge_origin_dns_tcp_fallback_attempts_total counter")
@@ -4097,6 +4163,9 @@ func (s *Service) validateConfig() error {
 	staticTLSKeyFile := strings.TrimSpace(s.Config.CaddyStaticTLSKeyFile)
 	if (staticTLSCertFile == "") != (staticTLSKeyFile == "") {
 		return fmt.Errorf("FUGUE_EDGE_CADDY_STATIC_TLS_CERT_FILE and FUGUE_EDGE_CADDY_STATIC_TLS_KEY_FILE must be configured together")
+	}
+	if err := s.validateHTTP3(); err != nil {
+		return err
 	}
 	if s.Config.CaddyEnabled {
 		if strings.TrimSpace(s.Config.EdgeGroupID) == "" {
@@ -5298,6 +5367,9 @@ func logSafeValue(value string) string {
 
 func edgeProxyServerTiming(observed edgeProxyObservation, proxied bool) string {
 	parts := make([]string, 0, 4)
+	if observed.DispatchWait > 0 {
+		parts = append(parts, edgeServerTimingMetric("fugue_queue", observed.DispatchWait))
+	}
 	if observed.CacheLookup > 0 {
 		parts = append(parts, edgeServerTimingMetric("fugue_cache_lookup", observed.CacheLookup))
 	}
@@ -5363,6 +5435,7 @@ func staleAgeSeconds(stale bool, lastSuccessAt *time.Time, now time.Time) float6
 
 type edgeProxyObservationResponseWriter struct {
 	http.ResponseWriter
+	flow           *edgeFlow
 	startedAt      time.Time
 	observation    *edgeProxyObservation
 	wroteHeader    bool
@@ -5419,6 +5492,8 @@ func (w *edgeProxyObservationResponseWriter) WriteHeader(statusCode int) {
 		return
 	}
 
+	w.flow.headers()
+	w.flow.beginWrite()
 	writeStarted := time.Now()
 	w.wroteHeader = true
 	w.status = statusCode
@@ -5450,11 +5525,20 @@ func (w *edgeProxyObservationResponseWriter) Write(data []byte) (int, error) {
 				chunk = chunk[:remaining]
 				w.overflow = true
 			}
-			w.body = append(w.body, chunk...)
+			// A missed reservation disables only the cache copy. The
+			// downstream still receives this chunk and every following one.
+			size := int64(len(w.body) + len(chunk))
+			if w.flow.reserveCache(5 * size) {
+				w.body = append(w.body, chunk...)
+			} else {
+				w.overflow = true
+				w.body = nil
+			}
 		} else {
 			w.overflow = true
 		}
 	}
+	w.flow.beginWrite()
 	writeStarted := time.Now()
 	n, err := w.ResponseWriter.Write(data)
 	w.bytesWritten += int64(n)
@@ -5481,7 +5565,10 @@ func (w *edgeProxyObservationResponseWriter) Flush() {
 		w.WriteHeader(http.StatusOK)
 	}
 	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		w.flow.beginWrite()
+		start := time.Now()
 		flusher.Flush()
+		w.addResponseWriteDuration(time.Since(start))
 	}
 }
 
@@ -5490,7 +5577,11 @@ func (w *edgeProxyObservationResponseWriter) Hijack() (net.Conn, *bufio.ReadWrit
 	if !ok {
 		return nil, nil, fmt.Errorf("response writer does not support hijacking")
 	}
-	return hijacker.Hijack()
+	conn, rw, err := hijacker.Hijack()
+	if err == nil {
+		w.flow.headers()
+	}
+	return conn, rw, err
 }
 
 func (w *edgeProxyObservationResponseWriter) statusCode() int {
@@ -5501,10 +5592,20 @@ func (w *edgeProxyObservationResponseWriter) statusCode() int {
 }
 
 func (w *edgeProxyObservationResponseWriter) addResponseWriteDuration(duration time.Duration) {
-	if w == nil || w.observation == nil || duration <= 0 {
+	if w == nil {
 		return
 	}
-	w.observation.ResponseWrite += duration
+	w.flow.recordWrite(duration)
+	if w.observation == nil || duration <= 0 {
+		return
+	}
+	w.observation.withOriginTraceUpdate(func(o *edgeProxyObservation) {
+		o.ResponseWrite += duration
+		o.MaxResponseWrite = max(o.MaxResponseWrite, duration)
+		if duration >= edgeSlowWrite {
+			o.SlowWrites++
+		}
+	})
 }
 
 func normalizeRouteHost(host string) string {

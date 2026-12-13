@@ -91,7 +91,7 @@ func (s *Service) resolvePeer(ctx context.Context, host string) (netip.Addr, str
 	return netip.Addr{}, "no_distinct_peer"
 }
 
-func (s *Service) proxyPeerFallback(w http.ResponseWriter, r *http.Request, host string, route model.EdgeRouteBinding, observed *edgeProxyObservation) bool {
+func (s *Service) proxyPeerFallback(w http.ResponseWriter, r *http.Request, host string, route model.EdgeRouteBinding, observed *edgeProxyObservation, flow *edgeFlow) bool {
 	if r.Context().Err() != nil {
 		return false
 	}
@@ -140,10 +140,11 @@ func (s *Service) proxyPeerFallback(w http.ResponseWriter, r *http.Request, host
 		Route: route, Host: host, Proxied: true, PeerFallback: true,
 		EdgeRequestID: observed.EdgeRequestID, TraceID: observed.TraceID,
 		RequestID: observed.RequestID, ReleaseID: observed.ReleaseID, ReleaseRole: observed.ReleaseRole,
-		OriginDNS: dnsDuration,
+		OriginDNS: dnsDuration, ReceivedAt: observed.ReceivedAt, DispatchWait: observed.DispatchWait,
 	}
 	peer.initializeOriginTrace()
 	writer := newEdgeProxyObservationResponseWriter(w, observed.ReceivedAt, peer)
+	writer.flow = flow
 	observed.PeerFallback = true
 	observed.FallbackHit = true
 	observed.PeerAddress = ip.String()
@@ -206,6 +207,8 @@ func (o *edgeProxyObservation) completePeerOutcome() {
 	}
 	o.RequestID, o.SSE, o.Streaming = peer.RequestID, peer.SSE, peer.Streaming
 	o.TTFB, o.Upstream, o.ResponseWrite = peer.TTFB, peer.Upstream, peer.ResponseWrite
+	o.MaxResponseWrite, o.SlowWrites = peer.MaxResponseWrite, peer.SlowWrites
+	o.BeforeOrigin, o.OriginAcquire = peer.BeforeOrigin, peer.OriginAcquire
 	o.OriginDNS, o.OriginDNSError = peer.OriginDNS, peer.OriginDNSError
 	o.OriginConnect, o.OriginConnectError = peer.OriginConnect, peer.OriginConnectError
 	o.OriginGotConn, o.OriginConnectionReused = peer.OriginGotConn, peer.OriginConnectionReused

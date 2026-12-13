@@ -1,0 +1,467 @@
+package edge
+
+import (
+	"container/list"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// Only work up to the final response headers occupies the dispatch window.
+// Streaming responses still count against process resources until completion.
+// Queues are keyed by the route owner, never a client-supplied header or host.
+type edgeFlowControl struct {
+	mu                                       sync.Mutex
+	owners                                   map[string]*edgeFlowOwner
+	responses                                map[*edgeFlow]struct{}
+	ready                                    list.List // owners with queued work, in round-robin order
+	active, dispatching, queued              int
+	window, capacity, queueLimit             int
+	nextSample                               time.Time
+	wakeup                                   *time.Timer
+	cacheBytes                               int64
+	cacheBypasses                            uint64
+	sample                                   func() edgeFlowResources
+	last                                     edgeFlowResources
+	admitted, rejected, canceled, slowWrites uint64
+	wait, blocked                            time.Duration
+	protocols                                [4]uint64
+}
+
+type edgeFlowOwner struct {
+	name                string
+	active, dispatching int
+	waiters             list.List
+	turn                *list.Element
+}
+
+type edgeFlow struct {
+	control      *edgeFlowControl
+	owner        *edgeFlowOwner
+	entry        *list.Element
+	ready        chan struct{}
+	wait         time.Duration
+	dispatching  bool
+	writeStarted atomic.Int64
+	cacheBytes   int64
+}
+
+type edgeFlowResources struct {
+	memoryLimit, memoryUsed, descriptorLimit, descriptorUsed int64
+}
+
+const (
+	edgeFlowSampleInterval = time.Second
+	edgeFlowMaxWait        = 2 * time.Second
+	edgeSlowWrite          = 250 * time.Millisecond
+	// Account for proxy copy buffers, request metadata and two network legs.
+	edgeFlowWorkingSet = 256 << 10
+)
+
+var errEdgeBusy = errors.New("edge resource pressure")
+
+// Monotonic stamps let the sampler detect writes that have not returned,
+// without allocating a timer or a goroutine for each response chunk.
+var edgeFlowEpoch = time.Now()
+
+func (f *edgeFlow) beginWrite() {
+	if f != nil {
+		f.writeStarted.Store(int64(time.Since(edgeFlowEpoch)) + 1)
+	}
+}
+
+func (c *edgeFlowControl) blockedLocked(now time.Time) int {
+	cutoff := int64(now.Sub(edgeFlowEpoch)-edgeSlowWrite) + 1
+	n := 0
+	for f := range c.responses {
+		if start := f.writeStarted.Load(); start > 0 && start <= cutoff {
+			n++
+		}
+	}
+	return n
+}
+
+func readResourceValue(path string) int64 {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return -1
+	}
+	v, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil {
+		return -1
+	}
+	return v
+}
+
+func edgeWorkingMemory(used int64, stat, key string) int64 {
+	for line := range strings.SplitSeq(stat, "\n") {
+		if raw, ok := strings.CutPrefix(line, key+" "); ok {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err == nil && n >= 0 && n <= used {
+				return used - n
+			}
+		}
+	}
+	return used
+}
+
+func sampleEdgeFlowResources() edgeFlowResources {
+	var r edgeFlowResources
+	r.memoryLimit = readResourceValue("/sys/fs/cgroup/memory.max")
+	r.memoryUsed = readResourceValue("/sys/fs/cgroup/memory.current")
+	stat, key := "/sys/fs/cgroup/memory.stat", "inactive_file"
+	if r.memoryLimit <= 0 || r.memoryUsed < 0 {
+		r.memoryLimit = readResourceValue("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+		r.memoryUsed = readResourceValue("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+		stat, key = "/sys/fs/cgroup/memory/memory.stat", "total_inactive_file"
+	}
+	// Do not permanently close admission after sequential disk buffering
+	// has populated reclaimable page cache.
+	if r.memoryLimit > 0 && r.memoryUsed > 0 {
+		if data, err := os.ReadFile(stat); err == nil {
+			r.memoryUsed = edgeWorkingMemory(r.memoryUsed, string(data), key)
+		}
+	}
+	if limit := debug.SetMemoryLimit(-1); r.memoryLimit <= 0 || r.memoryUsed < 0 || limit < r.memoryLimit {
+		r.memoryLimit = limit
+		samples := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+		metrics.Read(samples)
+		r.memoryUsed = int64(samples[0].Value.Uint64()) - int64(samples[1].Value.Uint64())
+	}
+	var files syscall.Rlimit
+	if syscall.Getrlimit(syscall.RLIMIT_NOFILE, &files) == nil {
+		r.descriptorLimit = int64(files.Cur)
+		if dir, err := os.Open("/proc/self/fd"); err == nil {
+			// Counting names needs neither a sorted listing nor a stat per fd.
+			names, readErr := dir.Readdirnames(-1)
+			_ = dir.Close()
+			if readErr == nil {
+				r.descriptorUsed = int64(len(names))
+			}
+		} else if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+			r.descriptorUsed = r.descriptorLimit
+		}
+	}
+	return r
+}
+
+// Leave a quarter of memory and descriptors for TLS, cache, control traffic
+// and other allocations. Recompute headroom as usage changes. Never evict
+// existing streams just because a resource limit has fallen.
+func (r edgeFlowResources) available(active int) int {
+	remaining := max(int64(0), r.memoryLimit-r.memoryLimit/4-r.memoryUsed)
+	capacity := min((r.memoryLimit-r.memoryLimit/4)/edgeFlowWorkingSet, int64(active)+remaining/edgeFlowWorkingSet)
+	if r.descriptorLimit > 0 {
+		budget := r.descriptorLimit - r.descriptorLimit/4
+		capacity = min(capacity, budget/3, int64(active)+max(int64(0), budget-r.descriptorUsed)/3)
+	}
+	return int(max(int64(0), capacity))
+}
+
+func (c *edgeFlowControl) refreshLocked(now time.Time) {
+	if now.Before(c.nextSample) {
+		return
+	}
+	if c.sample == nil {
+		c.sample = sampleEdgeFlowResources
+	}
+	c.last = c.sample()
+	c.nextSample = now.Add(edgeFlowSampleInterval)
+	c.capacity = c.last.available(c.active)
+	// Start with enough parallel I/O for the execution budget. Grow only
+	// with demand, and contract when blocked consumers retain resources.
+	base := runtime.GOMAXPROCS(0) * 16
+	if c.window == 0 {
+		c.window = base
+	}
+	if slow := c.blockedLocked(now); slow > 0 && slow*4 >= c.active {
+		c.window = max(base/2, c.window/2)
+	} else if c.queued > 0 || c.dispatching >= c.window-c.window/8 {
+		c.window += max(1, c.window/4)
+	} else if c.dispatching < c.window/2 {
+		c.window = max(base, c.window*3/4)
+	}
+	c.window = min(c.window, c.capacity)
+	c.queueLimit = min(2*c.window, c.capacity)
+}
+
+// Leave a small share of both budgets for other owners. A single
+// upstream that never returns headers, or long-lived downloads from one
+// tenant, must not strand unrelated requests. Tiny windows remain usable.
+func (c *edgeFlowControl) canGrant(o *edgeFlowOwner) bool {
+	if c.dispatching >= c.window || c.active >= c.capacity {
+		return false
+	}
+	return o.dispatching < c.window-c.window/8 && o.active < c.capacity-c.capacity/8
+}
+
+func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	start := time.Now()
+	c.mu.Lock()
+	c.refreshLocked(start)
+	c.dispatchLocked()
+	owner := c.owners[tenant]
+	if owner == nil {
+		owner = &edgeFlowOwner{name: tenant}
+	}
+	flow := &edgeFlow{control: c, owner: owner}
+	if owner.waiters.Len() == 0 && c.canGrant(owner) {
+		c.grantLocked(flow)
+		c.admitted++
+		c.mu.Unlock()
+		return flow, nil
+	}
+	// A single owner may borrow idle dispatch capacity but cannot consume
+	// the last half of the waiting room while other owners arrive.
+	if c.queued >= c.queueLimit || c.active+c.queued >= c.capacity ||
+		owner.waiters.Len() >= (c.queueLimit+1)/2 || owner.active+owner.waiters.Len() >= c.capacity-c.capacity/8 {
+		c.rejected++
+		c.mu.Unlock()
+		return nil, errEdgeBusy
+	}
+	if owner.turn == nil {
+		c.registerLocked(owner)
+		owner.turn = c.ready.PushBack(owner)
+	}
+	flow.ready = make(chan struct{})
+	flow.entry = owner.waiters.PushBack(flow)
+	c.queued++
+	c.scheduleLocked()
+	c.mu.Unlock()
+
+	timer := time.NewTimer(edgeFlowMaxWait)
+	defer timer.Stop()
+	var err error
+	select {
+	case <-flow.ready:
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-timer.C:
+		err = errEdgeBusy
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	flow.wait = time.Since(start)
+	c.wait += flow.wait
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		c.admitted++
+		return flow, nil
+	}
+	if flow.entry != nil {
+		c.dequeueLocked(flow)
+	} else {
+		// Grant raced cancellation. Return both permissions exactly once.
+		c.releaseLocked(flow)
+	}
+	if err == errEdgeBusy {
+		c.rejected++
+	} else {
+		c.canceled++
+	}
+	c.dispatchLocked()
+	return nil, err
+}
+
+func (c *edgeFlowControl) dequeueLocked(f *edgeFlow) {
+	o := f.owner
+	o.waiters.Remove(f.entry)
+	f.entry = nil
+	c.queued--
+	if o.waiters.Len() == 0 {
+		c.ready.Remove(o.turn)
+		o.turn = nil
+		if o.active == 0 {
+			delete(c.owners, o.name)
+		}
+	}
+	if c.queued == 0 && c.wakeup != nil && c.wakeup.Stop() {
+		c.wakeup = nil
+	}
+}
+
+func (c *edgeFlowControl) registerLocked(o *edgeFlowOwner) {
+	if c.owners == nil {
+		c.owners = make(map[string]*edgeFlowOwner)
+	}
+	c.owners[o.name] = o
+}
+
+func (c *edgeFlowControl) grantLocked(f *edgeFlow) {
+	c.registerLocked(f.owner)
+	f.owner.active++
+	f.owner.dispatching++
+	c.active++
+	c.dispatching++
+	f.dispatching = true
+}
+
+// A single timer exists only while requests are queued. Even if every
+// in-flight upload stalls, re-evaluate headroom before the queue deadline.
+func (c *edgeFlowControl) scheduleLocked() {
+	if c.wakeup != nil || c.queued == 0 {
+		return
+	}
+	c.wakeup = time.AfterFunc(time.Until(c.nextSample), func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.wakeup = nil
+		if c.queued == 0 {
+			return
+		}
+		c.refreshLocked(time.Now())
+		c.dispatchLocked()
+		c.scheduleLocked()
+	})
+}
+
+func (c *edgeFlowControl) dispatchLocked() {
+	turns := c.ready.Len()
+	for turns > 0 && c.dispatching < c.window && c.active < c.capacity {
+		o := c.ready.Front().Value.(*edgeFlowOwner)
+		c.ready.MoveToBack(o.turn)
+		if !c.canGrant(o) {
+			turns--
+			continue
+		}
+		f := o.waiters.Front().Value.(*edgeFlow)
+		c.dequeueLocked(f)
+		c.grantLocked(f)
+		close(f.ready)
+		turns = c.ready.Len()
+	}
+}
+
+func (f *edgeFlow) headers() {
+	if f == nil {
+		return
+	}
+	c := f.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if f.dispatching {
+		f.dispatching = false
+		f.owner.dispatching--
+		c.dispatching--
+		if c.responses == nil {
+			c.responses = make(map[*edgeFlow]struct{})
+		}
+		c.responses[f] = struct{}{}
+		c.refreshLocked(time.Now())
+		c.dispatchLocked()
+	}
+}
+
+func (f *edgeFlow) finish() {
+	c := f.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.releaseLocked(f)
+	c.refreshLocked(time.Now())
+	c.dispatchLocked()
+}
+
+func (c *edgeFlowControl) releaseLocked(f *edgeFlow) {
+	if f.dispatching {
+		c.dispatching--
+		f.owner.dispatching--
+	}
+	delete(c.responses, f)
+	c.active--
+	c.cacheBytes -= f.cacheBytes
+	f.owner.active--
+	if f.owner.active == 0 && f.owner.turn == nil {
+		delete(c.owners, f.owner.name)
+	}
+}
+
+// Retain at most one quarter of memory for optional cache work, including
+// transient allocations for buffer growth and JSON/base64 copies. Reserve
+// before reading a file or growing a miss, and keep the charge until finish.
+func (f *edgeFlow) reserveCache(bytes int64) bool {
+	if f == nil || bytes <= f.cacheBytes {
+		return true
+	}
+	c := f.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	budget := min(c.last.memoryLimit/4, (c.last.memoryLimit-c.last.memoryUsed)/2)
+	if bytes-f.cacheBytes > budget-c.cacheBytes {
+		c.cacheBypasses++
+		return false
+	}
+	c.cacheBytes += bytes - f.cacheBytes
+	f.cacheBytes = bytes
+	return true
+}
+
+func (f *edgeFlow) recordWrite(d time.Duration) {
+	if f == nil {
+		return
+	}
+	f.writeStarted.Store(0)
+	if d < edgeSlowWrite {
+		return
+	}
+	c := f.control
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.slowWrites++
+	c.blocked += d
+}
+
+func (c *edgeFlowControl) observeProtocol(proto string) {
+	var index int
+	switch proto {
+	case "HTTP/1.0", "HTTP/1.1":
+		index = 1
+	case "HTTP/2.0":
+		index = 2
+	case "HTTP/3.0":
+		index = 3
+	}
+	c.mu.Lock()
+	c.protocols[index]++
+	c.mu.Unlock()
+}
+
+func (c *edgeFlowControl) writeMetrics(w io.Writer) {
+	c.mu.Lock()
+	active, dispatching, queued, owners, slow := c.active, c.dispatching, c.queued, c.ready.Len(), c.blockedLocked(time.Now())
+	capacity, window, limit, sample := c.capacity, c.window, c.queueLimit, c.last
+	admitted, rejected, canceled, slowWrites := c.admitted, c.rejected, c.canceled, c.slowWrites
+	cacheBytes, cacheBypasses := c.cacheBytes, c.cacheBypasses
+	wait, blocked, protocols := c.wait, c.blocked, c.protocols
+	c.mu.Unlock()
+	for _, m := range []struct {
+		name  string
+		value any
+	}{
+		{"active", active}, {"dispatching", dispatching}, {"queued", queued}, {"queued_tenants", owners}, {"slow_responses", slow},
+		{"cache_reserved_bytes", cacheBytes}, {"cache_bypasses_total", cacheBypasses},
+		{"capacity", capacity}, {"dispatch_window", window}, {"queue_limit", limit}, {"memory_used_bytes", sample.memoryUsed}, {"open_descriptors", sample.descriptorUsed},
+		{"admitted_total", admitted}, {"rejected_total", rejected}, {"canceled_total", canceled}, {"slow_writes_total", slowWrites},
+		{"queue_seconds_total", wait.Seconds()}, {"slow_write_seconds_total", blocked.Seconds()},
+	} {
+		fmt.Fprintf(w, "fugue_edge_flow_%s %v\n", m.name, m.value)
+	}
+	for i, p := range []string{"unknown", "h1", "h2", "h3"} {
+		fmt.Fprintf(w, "fugue_edge_client_requests_total{protocol=%q} %d\n", p, protocols[i])
+	}
+}

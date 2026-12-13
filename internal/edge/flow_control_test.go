@@ -1,0 +1,349 @@
+package edge
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func fixedFlowControl(window, capacity int) *edgeFlowControl {
+	return &edgeFlowControl{window: window, capacity: capacity, queueLimit: capacity, nextSample: time.Now().Add(time.Hour)}
+}
+
+func requireEdgeFlow(t *testing.T, c *edgeFlowControl, tenant string) *edgeFlow {
+	t.Helper()
+	f, err := c.acquire(t.Context(), tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func waitForFlowQueue(t *testing.T, c *edgeFlowControl, n int) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		queued := c.queued
+		c.mu.Unlock()
+		if queued == n {
+			return
+		}
+		runtime.Gosched()
+	}
+	t.Fatalf("queue never reached %d requests", n)
+}
+
+func checkFlowDrained(t *testing.T, c *edgeFlowControl) {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.queued != 0 || c.active != 0 || len(c.responses) != 0 || c.dispatching != 0 || len(c.owners) != 0 || c.ready.Len() != 0 || c.cacheBytes != 0 {
+		t.Fatalf("leaked work: queued=%d active=%d responses=%d dispatching=%d owners=%d", c.queued, c.active, len(c.responses), c.dispatching, len(c.owners))
+	}
+}
+
+func TestEdgeFlowRotateOwnersAndPreserveFIFO(t *testing.T) {
+	c := fixedFlowControl(1, 12)
+	first := requireEdgeFlow(t, c, "a")
+	grants := make(chan int, 5)
+	var wg sync.WaitGroup
+	for i, owner := range []string{"a", "a", "a", "b", "c"} {
+		wg.Go(func() {
+			f, err := c.acquire(t.Context(), owner)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			grants <- i
+			f.finish()
+		})
+		waitForFlowQueue(t, c, i+1)
+	}
+	first.finish()
+	wg.Wait()
+	close(grants)
+	for _, want := range []int{0, 3, 4, 1, 2} {
+		if got, ok := <-grants; !ok || got != want {
+			t.Fatalf("grant %d want %d", got, want)
+		}
+	}
+	checkFlowDrained(t, c)
+}
+
+func TestEdgeFlowCancelGrantRace(t *testing.T) {
+	c := fixedFlowControl(1, 10)
+	for range 100 {
+		first := requireEdgeFlow(t, c, "a")
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			f, err := c.acquire(ctx, "b")
+			if err == nil {
+				f.finish()
+			} else if !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		}()
+		waitForFlowQueue(t, c, 1)
+		cancel()
+		first.finish()
+		<-done
+		checkFlowDrained(t, c)
+	}
+}
+
+func TestEdgeFlowSlowResponseReturnsDispatchBeforeWrite(t *testing.T) {
+	c := fixedFlowControl(1, 3)
+	first := requireEdgeFlow(t, c, "a")
+	obs := &edgeProxyObservation{}
+	w := newEdgeProxyObservationResponseWriter(httptest.NewRecorder(), time.Now(), obs)
+	w.flow = first
+	w.WriteHeader(http.StatusEarlyHints)
+	if c.dispatching != 1 {
+		t.Fatal("informational response released work")
+	}
+	w.WriteHeader(http.StatusOK)
+	first.beginWrite()
+	if c.blockedLocked(time.Now().Add(time.Second)) != 1 {
+		t.Fatal("blocked write invisible until completion")
+	}
+	w.addResponseWriteDuration(time.Second)
+	other := requireEdgeFlow(t, c, "b")
+	if c.blockedLocked(time.Now().Add(time.Second)) != 0 || c.active != 2 || c.dispatching != 1 || obs.SlowWrites != 1 || obs.MaxResponseWrite != time.Second {
+		t.Fatal("slow stream lost its resource charge or held dispatch")
+	}
+	other.finish()
+	first.finish()
+	checkFlowDrained(t, c)
+}
+
+func TestEdgeFlowPressureRecovery(t *testing.T) {
+	r := edgeFlowResources{memoryLimit: 128 << 20, memoryUsed: 32 << 20, descriptorLimit: 512, descriptorUsed: 24}
+	c := &edgeFlowControl{sample: func() edgeFlowResources { return r }}
+	first := requireEdgeFlow(t, c, "a")
+	first.headers()
+	capacity := c.capacity
+	r.memoryUsed = 120 << 20
+	c.nextSample = time.Time{}
+	if _, err := c.acquire(t.Context(), "b"); !errors.Is(err, errEdgeBusy) {
+		t.Fatal("memory pressure admitted new work")
+	}
+	r.memoryUsed = 32 << 20
+	r.descriptorUsed = 500
+	c.nextSample = time.Time{}
+	if _, err := c.acquire(t.Context(), "b"); !errors.Is(err, errEdgeBusy) {
+		t.Fatal("descriptor pressure admitted new work")
+	}
+	r.descriptorUsed = 24
+	c.nextSample = time.Time{}
+	other := requireEdgeFlow(t, c, "b")
+	if c.capacity < capacity || c.rejected != 2 {
+		t.Fatalf("insufficient recovery capacity=%d rejected=%d", c.capacity, c.rejected)
+	}
+	other.finish()
+	first.finish()
+	checkFlowDrained(t, c)
+}
+
+func TestEdgeFlowBurstAccounting(t *testing.T) {
+	for _, n := range []int{100, 1000, 10000} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			c := fixedFlowControl(32, 128)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			var served, busy atomic.Int64
+			for i := range n {
+				wg.Go(func() {
+					<-start
+					f, err := c.acquire(t.Context(), fmt.Sprint(i%16))
+					if errors.Is(err, errEdgeBusy) {
+						busy.Add(1)
+						return
+					}
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					f.headers()
+					runtime.Gosched()
+					f.finish()
+					served.Add(1)
+				})
+			}
+			close(start)
+			wg.Wait()
+			checkFlowDrained(t, c)
+			if served.Load() == 0 || served.Load()+busy.Load() != int64(n) || int64(c.rejected) != busy.Load() {
+				t.Fatal("unaccounted work")
+			}
+			t.Logf("dispatch attempts=%d admitted=%d overload=%d", n, served.Load(), busy.Load())
+		})
+	}
+}
+
+func TestEdgeFlowRejectsBeforeReadingOrSendingPost(t *testing.T) {
+	var calls atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer origin.Close()
+	s, logs := recoveryService(t, recoveryConfig(t), origin.URL)
+	s.flows.nextSample = time.Now().Add(time.Hour)
+	r, _ := recoveryRequest([]byte(`{"input":"test"}`), "text/event-stream", "application/json")
+	w := httptest.NewRecorder()
+	s.ProxyHandler().ServeHTTP(w, r)
+	if w.Code != 503 || w.Header().Get("Retry-After") == "" || calls.Load() != 0 {
+		t.Fatalf("overload status=%d origin=%d", w.Code, calls.Load())
+	}
+	if recoverySummary(t, logs)["edge_capacity_rejected"] != true {
+		t.Fatal("missing rejection evidence")
+	}
+	recoveryNoReservation(t, s)
+	checkFlowDrained(t, &s.flows)
+}
+
+func TestEdgeFlowClientProtocolTrustAndLabels(t *testing.T) {
+	s := &Service{}
+	s.Config.CaddyEnabled = true
+	r := httptest.NewRequest("GET", "https://example.invalid/", nil)
+	r.Header.Set(edgeClientProtocolHeader, "HTTP/3.0")
+	if s.clientProtocol(r) != "unknown" {
+		t.Fatal("remote client selected a protocol label")
+	}
+	r.RemoteAddr = "127.0.0.1:31415"
+	if s.clientProtocol(r) != "HTTP/3.0" {
+		t.Fatal("lost public protocol")
+	}
+	s.flows.observeProtocol(s.clientProtocol(r))
+	s.flows.observeProtocol("untrusted")
+	var out bytes.Buffer
+	s.flows.writeMetrics(&out)
+	if !strings.Contains(out.String(), `fugue_edge_client_requests_total{protocol="h3"} 1`) || strings.Contains(out.String(), "untrusted") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestEdgeFlowBlockedTenantDoesNotBlockOtherOwners(t *testing.T) {
+	c := fixedFlowControl(8, 16)
+	var occupied []*edgeFlow
+	for range 7 {
+		occupied = append(occupied, requireEdgeFlow(t, c, "upload"))
+	}
+	done := make(chan error, 1)
+	go func() {
+		f, err := c.acquire(t.Context(), "upload")
+		if err == nil {
+			f.finish()
+		}
+		done <- err
+	}()
+	waitForFlowQueue(t, c, 1)
+	other := requireEdgeFlow(t, c, "other")
+	other.headers()
+	for _, f := range occupied {
+		f.headers()
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for range 7 {
+		f := requireEdgeFlow(t, c, "upload")
+		f.headers()
+		occupied = append(occupied, f)
+	}
+	if _, err := c.acquire(t.Context(), "upload"); !errors.Is(err, errEdgeBusy) {
+		t.Fatal("one tenant took the protected stream capacity")
+	}
+	last := requireEdgeFlow(t, c, "other")
+	last.finish()
+	other.finish()
+	for _, f := range occupied {
+		f.finish()
+	}
+	checkFlowDrained(t, c)
+}
+
+func TestEdgeFlowResamplesWithoutRequestCompletions(t *testing.T) {
+	c := fixedFlowControl(1, 8)
+	first := requireEdgeFlow(t, c, "first")
+	c.sample = func() edgeFlowResources { return edgeFlowResources{memoryLimit: 64 << 20} }
+	c.nextSample = time.Now().Add(20 * time.Millisecond)
+	second := requireEdgeFlow(t, c, "second")
+	if c.window < 2 || second.wait == 0 {
+		t.Fatal("queue did not wake on increased capacity")
+	}
+	second.finish()
+	first.finish()
+	checkFlowDrained(t, c)
+}
+
+func TestEdgeFlowCachePressurePreservesBody(t *testing.T) {
+	c := fixedFlowControl(4, 16)
+	c.last.memoryLimit = 64 << 20
+	first := requireEdgeFlow(t, c, "first")
+	if !first.reserveCache(16 << 20) {
+		t.Fatal("first cache reservation failed")
+	}
+	second := requireEdgeFlow(t, c, "second")
+	recorder := httptest.NewRecorder()
+	w := newEdgeProxyObservationResponseWriter(recorder, time.Now(), &edgeProxyObservation{})
+	w.flow = second
+	w.maxBytes = 1 << 20
+	w.cacheDecision = &edgeHTTPCacheDecision{Cacheable: true}
+	for _, part := range []string{"complete", " payload"} {
+		if _, err := w.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if recorder.Body.String() != "complete payload" || len(w.body) != 0 || !w.overflow || c.cacheBypasses != 1 {
+		t.Fatal("cache pressure changed client data or retained an unusable copy")
+	}
+	first.finish()
+	if !second.reserveCache(1 << 20) {
+		t.Fatal("cache reservation not released")
+	}
+	second.finish()
+	checkFlowDrained(t, c)
+}
+
+func TestEdgeFlowWorkingSet(t *testing.T) {
+	for _, stat := range []string{"inactive_file 101", "inactive_file -3", "inactive_file unknown", "total_inactive_file 65"} {
+		if got := edgeWorkingMemory(100, stat, "inactive_file"); got != 100 {
+			t.Fatalf("invalid counter %q lowered working set to %d", stat, got)
+		}
+	}
+	if got := edgeWorkingMemory(100, "anon 40\ninactive_file 60\n", "inactive_file"); got != 40 {
+		t.Fatal(got)
+	}
+}
+
+func TestEdgeFlowStreamingReadEvidence(t *testing.T) {
+	body := []byte(strings.Repeat("a", 128<<10))
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got bytes.Buffer
+		if _, err := got.ReadFrom(r.Body); err != nil || !bytes.Equal(got.Bytes(), body) {
+			t.Error("streamed body incomplete")
+		}
+	}))
+	defer origin.Close()
+	s, logs := recoveryService(t, recoveryConfig(t), origin.URL)
+	r, _ := recoveryRequest(body, "application/json", "application/octet-stream")
+	r.ContentLength = -1
+	r.TransferEncoding = []string{"chunked"}
+	w := httptest.NewRecorder()
+	s.ProxyHandler().ServeHTTP(w, r)
+	fact := recoverySummary(t, logs)
+	if w.Code != 200 || fact["request_body_buffered"] == true || fact["request_body_read_bytes"] != float64(len(body)) || fact["read_calls"] == nil || fact["body_read_block_ms"] == nil || fact["file_write_ms"] != nil {
+		t.Fatalf("streaming request missing timings or reported as disk buffered: %v", fact)
+	}
+	checkFlowDrained(t, &s.flows)
+}

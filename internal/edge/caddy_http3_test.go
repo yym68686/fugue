@@ -1,0 +1,237 @@
+package edge
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/quic-go/quic-go/http3"
+)
+
+func TestEdgeHTTP3ExplicitTransport(t *testing.T) {
+	cfg := recoveryConfig(t)
+	cfg.CaddyEnabled = true
+	cfg.CaddyListenAddr = ":18443"
+	cfg.CaddyHTTP3ListenAddr = ":19443"
+	cfg.CaddyTLSMode = caddyTLSModeSharedOnly
+	cfg.CaddyProxyProtocolEnabled = true
+	cfg.CaddyProxyProtocolTrustedCIDRs = []string{"127.0.0.1/32"}
+	cfg.CaddyAdminURL = "http://127.0.0.1:2019"
+	cfg.CaddyProxyListenAddr = "127.0.0.1:7833"
+	s, _ := recoveryService(t, cfg, "http://127.0.0.1:1")
+	b, _ := s.Bundle()
+	before, err := s.caddyConfigSignature(b)
+	mustNoErr(t, err)
+	data, _, err := s.buildCaddyConfig(b)
+	mustNoErr(t, err)
+	var doc struct {
+		Apps struct {
+			HTTP struct {
+				Servers map[string]struct {
+					Protocols []string `json:"protocols"`
+					Wrappers  []any    `json:"listener_wrappers"`
+					Routes    []any    `json:"routes"`
+				} `json:"servers"`
+			} `json:"http"`
+		} `json:"apps"`
+	}
+	mustNoErr(t, json.Unmarshal(data, &doc))
+	quic, tcp := doc.Apps.HTTP.Servers["fugue_http3"], doc.Apps.HTTP.Servers["fugue_edge"]
+	if fmt.Sprint(quic.Protocols) != "[h3]" || len(quic.Wrappers) != 0 || len(tcp.Wrappers) == 0 || fmt.Sprint(tcp.Protocols) != "[h1 h2]" || len(quic.Routes) != len(tcp.Routes) || bytes.Contains(data, []byte("Alt-Svc")) {
+		t.Fatal("unverified listener advertised, lost routes or changed TCP semantics")
+	}
+	s.Config.CaddyHTTP3AdvertisePort = "443"
+	after, err := s.caddyConfigSignature(b)
+	mustNoErr(t, err)
+	if before == after {
+		t.Fatal("announcement must trigger a configuration reload")
+	}
+	data, _, err = s.buildCaddyConfig(b)
+	mustNoErr(t, err)
+	if !bytes.Contains(data, []byte(`h3=\":443\"; ma=60`)) {
+		t.Fatal("missing public Alt-Svc")
+	}
+	for _, bad := range []struct{ addr, public, mode string }{{"", "443", caddyTLSModeInternal}, {":19443", "0", caddyTLSModeInternal}, {":19443", "443\r\n", caddyTLSModeInternal}, {":19443", "65536", caddyTLSModeInternal}, {":19443", "443", caddyTLSModeOff}, {"bad:1", "", caddyTLSModeInternal}} {
+		s.Config.CaddyHTTP3ListenAddr, s.Config.CaddyHTTP3AdvertisePort, s.Config.CaddyTLSMode = bad.addr, bad.public, bad.mode
+		if _, _, err := s.buildCaddyConfig(b); err == nil {
+			t.Fatalf("invalid HTTP/3 binding accepted: %+v", bad)
+		}
+	}
+}
+
+func TestEdgeHTTP3RejectsEarlyDataBeforeOrigin(t *testing.T) {
+	var sent atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+	defer origin.Close()
+	cfg := recoveryConfig(t)
+	cfg.CaddyEnabled = true
+	s, _ := recoveryService(t, cfg, origin.URL)
+	r, body := recoveryRequest([]byte(`{}`), "application/json", "application/json")
+	r.RemoteAddr = "127.0.0.1:12345"
+	r.Header.Set(edgeClientProtocolHeader, "HTTP/3.0")
+	r.Header.Set("Early-Data", "1")
+	w := httptest.NewRecorder()
+	s.ProxyHandler().ServeHTTP(w, r)
+	if w.Code != 425 || sent.Load() != 0 || body.n.Load() != 0 {
+		t.Fatalf("status=%d sent=%d bytes=%d", w.Code, sent.Load(), body.n.Load())
+	}
+}
+
+func TestEdgeHTTP3RealCaddy(t *testing.T) {
+	bin := os.Getenv("FUGUE_TEST_CADDY_BINARY")
+	if bin == "" {
+		t.Skip("set FUGUE_TEST_CADDY_BINARY to the pinned Caddy executable")
+	}
+	const host = "app.example.test"
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	var hits atomic.Int32
+	payload := bytes.Repeat([]byte("x"), 5<<20+123)
+	want := sha256.Sum256(payload)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(edgeClientProtocolHeader) != "" {
+			t.Error("private protocol header leaked to upstream")
+		}
+		if r.URL.Path == "/slow" {
+			block := make([]byte, 32<<10)
+			for range 1024 {
+				if _, err := w.Write(block); err != nil {
+					return
+				}
+			}
+			return
+		}
+		if r.Method == http.MethodPost {
+			hits.Add(1)
+			h := sha256.New()
+			n, err := io.Copy(h, r.Body)
+			if err != nil || n != int64(len(payload)) || !bytes.Equal(h.Sum(nil), want[:]) {
+				t.Errorf("body corruption bytes=%d err=%v", n, err)
+			}
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer origin.Close()
+	addr := func() string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		mustNoErr(t, err)
+		defer ln.Close()
+		return ln.Addr().String()
+	}
+	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	mustNoErr(t, err)
+	quicAddr := udp.LocalAddr().String()
+	_, port, err := net.SplitHostPort(quicAddr)
+	mustNoErr(t, err)
+	mustNoErr(t, udp.Close())
+	dir := t.TempDir()
+	cert, key := testCaddyTLSKeyPair(t, host)
+	cfg := recoveryConfig(t)
+	cfg.RequestBodyBufferReserveBytes = 0
+	cfg.CaddyStaticTLSCertFile = filepath.Join(dir, "cert.pem")
+	cfg.CaddyStaticTLSKeyFile = filepath.Join(dir, "key.pem")
+	mustNoErr(t, os.WriteFile(cfg.CaddyStaticTLSCertFile, []byte(cert), 0600))
+	mustNoErr(t, os.WriteFile(cfg.CaddyStaticTLSKeyFile, []byte(key), 0600))
+	cfg.CaddyEnabled = true
+	cfg.CaddyAdminURL = "http://" + addr()
+	cfg.CaddyTLSMode = caddyTLSModeSharedOnly
+	cfg.CaddyListenAddr = addr()
+	cfg.CaddyHTTP3ListenAddr = quicAddr
+	cfg.CaddyHTTP3AdvertisePort = port
+	s, logs := recoveryService(t, cfg, origin.URL)
+	proxy := httptest.NewServer(s.ProxyHandler())
+	defer proxy.Close()
+	s.Config.CaddyProxyListenAddr = proxy.Listener.Addr().String()
+	b, _ := s.Bundle()
+	data, _, err := s.buildCaddyConfig(b)
+	mustNoErr(t, err)
+	file := filepath.Join(dir, "config.json")
+	mustNoErr(t, os.WriteFile(file, data, 0600))
+	cmd := exec.CommandContext(ctx, bin, "run", "--config", file)
+	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir, "HOME="+dir)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	mustNoErr(t, cmd.Start())
+	defer func() {
+		cancel()
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Log(stderr.String())
+		}
+	}()
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(cert)) {
+		t.Fatal("invalid fixture certificate")
+	}
+	tlsCfg := &tls.Config{ServerName: host, RootCAs: roots}
+	client := &http.Transport{TLSClientConfig: tlsCfg, ForceAttemptHTTP2: true, MaxConnsPerHost: 1}
+	defer client.CloseIdleConnections()
+	quic := &http3.Transport{TLSClientConfig: tlsCfg.Clone()}
+	defer quic.Close()
+	for deadline := time.Now().Add(8 * time.Second); ; {
+		conn, err := net.DialTimeout("tcp", cfg.CaddyListenAddr, 100*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Caddy unavailable: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, tc := range []struct {
+		addr      string
+		transport http.RoundTripper
+		proto     string
+	}{{cfg.CaddyListenAddr, client, "HTTP/2.0"}, {quicAddr, quic, "HTTP/3.0"}} {
+		request := func(method, path string, body io.Reader) *http.Response {
+			r, err := http.NewRequestWithContext(ctx, method, "https://"+tc.addr+path, body)
+			mustNoErr(t, err)
+			r.Host = host
+			r.Header.Set(edgeClientProtocolHeader, "forged")
+			r.Header.Set("Content-Type", "application/json")
+			resp, err := tc.transport.RoundTrip(r)
+			mustNoErr(t, err)
+			if resp.StatusCode != 200 || resp.Proto != tc.proto {
+				resp.Body.Close()
+				t.Fatalf("%s status=%d proto=%s", tc.proto, resp.StatusCode, resp.Proto)
+			}
+			return resp
+		}
+		slow := request("GET", "/slow", nil)
+		if tc.proto == "HTTP/2.0" && strings.Join(slow.Header.Values("Alt-Svc"), ",") != `h3=":`+port+`"; ma=60` {
+			t.Fatalf("unexpected discovery: %v", slow.Header.Values("Alt-Svc"))
+		}
+		start := time.Now()
+		resp := request("POST", "/v1/tasks", bytes.NewReader(payload))
+		got, err := io.ReadAll(resp.Body)
+		mustNoErr(t, err)
+		mustNoErr(t, resp.Body.Close())
+		if string(got) != "ok" {
+			t.Fatal("wrong origin response")
+		}
+		if !strings.Contains(logs.String(), "protocol="+tc.proto+" method=POST") {
+			t.Fatalf("missing %s protocol evidence", tc.proto)
+		}
+		t.Logf("%s POST bytes=%d elapsed=%s concurrent unread response=32MiB", tc.proto, len(payload), time.Since(start))
+		_ = slow.Body.Close()
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("two requests generated %d origin calls", hits.Load())
+	}
+}

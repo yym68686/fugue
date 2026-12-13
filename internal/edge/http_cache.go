@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -496,12 +497,22 @@ func (s *Service) edgeCacheFilePath(decision edgeHTTPCacheDecision) string {
 	return filepath.Join(strings.TrimSpace(s.Config.AssetCachePath), decision.Namespace, decision.KeyHash+".json")
 }
 
-func (s *Service) edgeCacheLoad(decision edgeHTTPCacheDecision) (edgeHTTPCacheEntry, bool) {
+func (s *Service) edgeCacheLoad(decision edgeHTTPCacheDecision, flow *edgeFlow) (edgeHTTPCacheEntry, bool) {
 	path := s.edgeCacheFilePath(decision)
 	if path == "" {
 		return edgeHTTPCacheEntry{}, false
 	}
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
+	if err != nil {
+		return edgeHTTPCacheEntry{}, false
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() < 1 || stat.Size() > 1<<32 || !flow.reserveCache(2*stat.Size()) {
+		return edgeHTTPCacheEntry{}, false
+	}
+	data := make([]byte, stat.Size())
+	_, err = io.ReadFull(file, data)
 	if err != nil {
 		return edgeHTTPCacheEntry{}, false
 	}

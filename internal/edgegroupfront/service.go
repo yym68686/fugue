@@ -96,6 +96,7 @@ type edgeFrontActiveTCPConnection struct {
 	StartedAt        time.Time
 	ProxyProtocol    bool
 	Downstream       net.Conn
+	Upstream         net.Conn
 }
 
 type edgeFrontMetrics struct {
@@ -580,6 +581,7 @@ func (s *Service) startTCPConnection(protocol, slot, target string, downstream, 
 		StartedAt:        startedAt.UTC(),
 		ProxyProtocol:    proxyProtocol,
 		Downstream:       downstream,
+		Upstream:         upstream,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -705,6 +707,7 @@ type edgeFrontTCPConnectionDebug struct {
 	ElapsedMS        int64          `json:"elapsed_ms"`
 	ProxyProtocol    bool           `json:"proxy_protocol"`
 	ClientTCPInfo    map[string]any `json:"client_tcp_info,omitempty"`
+	WorkerTCPInfo    map[string]any `json:"worker_tcp_info,omitempty"`
 }
 
 func (s *Service) handleTCPConnections(w http.ResponseWriter, r *http.Request) {
@@ -732,6 +735,7 @@ func (s *Service) handleTCPConnections(w http.ResponseWriter, r *http.Request) {
 			ElapsedMS:        elapsed.Milliseconds(),
 			ProxyProtocol:    conn.ProxyProtocol,
 			ClientTCPInfo:    tcpdiag.SnapshotFields("", tcpdiag.SnapshotFromConn(conn.Downstream)),
+			WorkerTCPInfo:    tcpdiag.SnapshotFields("", tcpdiag.SnapshotFromConn(conn.Upstream)),
 		})
 	}
 	writeJSON(w, http.StatusOK, edgeFrontTCPConnectionsResponse{Count: len(active), Active: active})
@@ -742,11 +746,11 @@ func (s *Service) activeTCPConnections() []edgeFrontActiveTCPConnection {
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := make([]edgeFrontActiveTCPConnection, 0, len(s.active))
 	for _, conn := range s.active {
 		out = append(out, conn)
 	}
+	s.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].StartedAt.Equal(out[j].StartedAt) {
 			return out[i].ID < out[j].ID
@@ -1066,6 +1070,9 @@ func (s *Service) logTCPConnection(protocol, slot, target string, downstream, up
 		"proxy_protocol":         proxyProtocol,
 	}
 	for key, value := range tcpdiag.SnapshotFields("client", clientTCPInfo) {
+		fields[key] = value
+	}
+	for key, value := range tcpdiag.SnapshotFields("worker", tcpdiag.SnapshotFromConn(upstream)) {
 		fields[key] = value
 	}
 	writeStructuredLog(s.Logger, fields)

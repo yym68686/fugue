@@ -2371,7 +2371,7 @@ func TestProxyHandlerCachesHTMLDocumentsWithShortTTL(t *testing.T) {
 		t.Fatalf("expected HTML cache hit to expose only cache timing, got %q", timing)
 	}
 	decision := service.edgeCacheDecision(secondReq, bundle.Routes[0])
-	entry, ok := service.edgeCacheLoad(decision)
+	entry, ok := service.edgeCacheLoad(decision, nil)
 	testkit.Require(t, ok, "expected cached HTML entry")
 	entry.ExpiresAt = time.Now().Add(-time.Second)
 	mustNoErr(t, service.edgeCacheStore(decision, entry))
@@ -2389,13 +2389,13 @@ func TestProxyHandlerCachesHTMLDocumentsWithShortTTL(t *testing.T) {
 	testkit.Requiref(t, upstreamHits.Load() == 2, "expected stale response to trigger one background revalidation, hits=%d", upstreamHits.Load())
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		entry, ok = service.edgeCacheLoad(decision)
+		entry, ok = service.edgeCacheLoad(decision, nil)
 		if ok && strings.Contains(string(entry.Body), "shell 2") {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	entry, ok = service.edgeCacheLoad(decision)
+	entry, ok = service.edgeCacheLoad(decision, nil)
 	testkit.Requiref(t, !(!ok || !strings.Contains(string(entry.Body), "shell 2")), "expected background revalidation to refresh cached shell, ok=%t body=%q", ok, string(entry.Body))
 	// The rename makes the refreshed entry readable before the writer finishes
 	// disk accounting and releases its lock. Wait for that writer: subsequent

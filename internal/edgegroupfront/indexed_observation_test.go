@@ -251,3 +251,20 @@ func TestIndexedFrontObservationUnaffectedByUnrelatedConnections(t *testing.T) {
 	testkit.Requiref(t, !(writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &result) != nil || result.Schema != query.Schema || result.Nonce != query.Nonce || result.EdgeID != query.EdgeID || result.GroupID != query.GroupID || result.Sample.Slot != query.Slot || result.Sample.ConnectionID == ""), "exact observation must not depend on unrelated inventory size: status=%d bytes=%d schema=%q", writer.Code, writer.Body.Len(), result.Schema)
 	testkit.Require(t, !(writer.Body.Len() > 4096 || strings.Contains(writer.Body.String(), query.RemoteAddr) || strings.Contains(writer.Body.String(), "10.0.0.5")), "unbounded or raw peer inventory returned")
 }
+
+func TestFrontDebugShowsBothLegsOfOneConnection(t *testing.T) {
+	service, _, _, upstream := indexedObservationFixture(t)
+	connections := service.activeTCPConnections()
+	if len(connections) != 1 || connections[0].Upstream != upstream {
+		t.Fatal("Worker socket not bound to its accepted connection")
+	}
+	recorder := httptest.NewRecorder()
+	service.handleTCPConnections(recorder, httptest.NewRequest(http.MethodGet, "/edge/tcp-connections", nil))
+	var response edgeFrontTCPConnectionsResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Active) != 1 || response.Active[0].ClientTCPInfo["tcp_info_available"] != false || response.Active[0].WorkerTCPInfo["tcp_info_available"] != false {
+		t.Fatalf("unavailable observations must be explicit for both pipes: %v", response)
+	}
+}
