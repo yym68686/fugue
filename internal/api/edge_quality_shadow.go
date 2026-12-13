@@ -93,7 +93,7 @@ type physicalQualityBatchSnapshot struct {
 	quarantine   map[string]model.NodeDeepHealthResult
 	hasAdmission bool
 	admission    model.EdgeDNSAdmissionIntent
-	holds        []platformproducer.OfflineEdge
+	holds        map[string][]platformproducer.OfflineEdge
 
 	capacityMu     sync.RWMutex
 	capacities     map[batchNodeCapacityKey]batchNodeCapacityEntry
@@ -290,7 +290,8 @@ func (s *Server) withPhysicalQualityBatchSnapshot(ctx context.Context, needConti
 		hostSamples:   make(map[batchHostSamplesKey]batchHostSamplesEntry, 64),
 	}
 	if needContinuityAdmission {
-		snap.admission, snap.holds = s.observeGlobalDNSAdmission(time.Now().UTC())
+		intent, holds := s.observeGlobalDNSAdmission(time.Now().UTC())
+		snap.admission, snap.holds = intent, indexOfflineHolds(holds)
 		snap.hasAdmission = true
 	}
 	return context.WithValue(ctx, physicalQualityBatchSnapshotKey{}, snap)
@@ -334,20 +335,21 @@ func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname,
 		quarantine = s.activeNodeQuarantineByName()
 	}
 	var admission model.EdgeDNSAdmissionIntent
-	var holds []platformproducer.OfflineEdge
+	var holds map[string][]platformproducer.OfflineEdge
 	if model.IsContinuityPhysicalNetworkPolicy(networkPolicy.Version) {
 		if batchSnap != nil && batchSnap.hasAdmission {
 			admission, holds = batchSnap.admission, batchSnap.holds
 		} else {
-			admission, holds = s.observeGlobalDNSAdmission(now)
+			intent, all := s.observeGlobalDNSAdmission(now)
+			admission, holds = intent, indexOfflineHolds(all)
 		}
 	}
 	for _, node := range nodes {
 		legacy := edgeQualityRankCandidateForNode(node, policy, now, quarantine)
 		candidate := edgequality.Candidate{EdgeID: legacy.EdgeID, EdgeGroupID: legacy.EdgeGroupID, HardGates: []string{}}
 		if model.IsContinuityPhysicalNetworkPolicy(networkPolicy.Version) {
-			intent := dnsAdmissionForNode(node, admission, holds)
-			s.observeOfflineRecovery(node, intent, holds, now)
+			intent := dnsAdmissionForNode(node, admission, holds[node.ID])
+			s.observeOfflineRecovery(node, intent, holds[node.ID], now)
 			if intent.State != "allowed" && intent.State != "not_configured" {
 				candidate.ServingBlockedReason = "dns_admission_" + intent.State
 			}

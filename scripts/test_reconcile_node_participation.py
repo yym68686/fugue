@@ -188,6 +188,47 @@ class ParticipationTests(unittest.TestCase):
             probe.assert_not_called()
             legacy.assert_not_called()
 
+    def test_release_facts_do_not_promote_a_probe_or_an_old_request(self):
+        participant, cluster = Participant(), Mock(ns='system')
+        at = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+        source, digest = 'a'*40, 'sha256:'+'b'*64
+        intent = dict(state='allowed', recovery_state='recovering', evaluated_at=at.isoformat())
+        observed = dict(public_ipv4='192.0.2.5', observation=dict(heartbeat_fresh=True, eligible=True, admission_allows_dns=True,
+                        fresh_until=(at+dt.timedelta(minutes=1)).isoformat(), dns_admission_intent=intent))
+        public = cluster, dict(spec=dict(externalIPs=['192.0.2.5']))
+        worker = dict(metadata=dict(annotations={'fugue.pro/source-commit': source}, uid='new'),
+                      spec=dict(containers=[dict(name='edge', image='runtime@'+digest)]))
+        cluster.service_front.return_value = ({'metadata': {'name': 'front'}}, 'endpoint')
+        state = dict(generation=3, active_slot='b', worker_source_commit=source, worker_image_digest=digest,
+                     updated_at=(at-dt.timedelta(seconds=5)).isoformat())
+        with patch.object(p, 'now', return_value=at), patch.object(participant, 'group_workers', return_value=[worker]), \
+             patch.object(participant, 'activation', return_value=(state, None)), \
+             patch.object(p.worker_driver, 'pin_image', return_value={'started_at': (at-dt.timedelta(minutes=1)).isoformat()}), \
+             patch.object(p.worker_driver, 'peer_serving_identity', return_value=dict(state, activation_generation=3)), \
+             patch.object(p.worker_driver, 'peer_selected_worker', return_value='old') as selected:
+            def observe():
+                return participant.observe_release(public, observed, source, digest)
+            first = observe()
+            self.assertTrue(first['worker_installed'])
+            self.assertFalse(first['front_selected'])
+            self.assertTrue(first['dns_eligible'])
+            self.assertIsNone(first['dns_consumer_applied'])
+            selected.return_value = 'new'
+            intent.update(serving_evidence='included_in_verified_full', recovery_last_result='capacity_verified',
+                          recovery_last_success_at=at.isoformat(), recovery_state='ready')
+            self.assertTrue(observe()['dns_consumer_applied'])
+            self.assertIsNone(observe()['business_success'])
+            intent.update(recovery_last_result='passive_forward_verified', recovery_last_success_at=state['updated_at'])
+            self.assertIsNone(observe()['business_success'])
+            intent['recovery_last_success_at'] = at.isoformat()
+            self.assertTrue(observe()['business_success'])
+            observed['public_ipv4'] = '192.0.2.7'
+            self.assertIsNone(observe()['dns_consumer_applied'])
+            self.assertIsNone(observe()['business_success'])
+            selected.side_effect = ValueError('unknown endpoint')
+            self.assertIsNone(observe()['front_selected'])
+            self.assertEqual(participant.writes, 0)
+
     def test_trial_needs_fresh_verified_membership_without_business_success(self):
         member = Participant()
         stamp = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)

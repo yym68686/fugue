@@ -287,16 +287,8 @@ func PrepareExecution(ctx context.Context, cluster Cluster, releasePlan Plan, co
 	if err := bindManifestTransition(cluster, release, rendered.Forward, rendered.LKG); err != nil {
 		return ExecutionPlan{}, err
 	}
-	lkg := TargetIdentity{
-		Present:        release.ExpectedPreviousPresent,
-		ManifestDigest: rendered.LKGDigest,
-	}
-	if release.ExpectedPreviousPresent {
-		lkg.ImageRef = artifact.Repository + "@" + release.ExpectedPreviousImageDigest
-		lkg.ConfigSHA = release.ExpectedPreviousConfigSHA
-		lkg.ManifestSHA = release.ExpectedPreviousManifestSHA
-		lkg.OCIRevision = release.ExpectedPreviousOCIRevision
-	}
+	lkg := release.PredecessorIdentity()
+	lkg.ManifestDigest = rendered.LKGDigest
 	forward := TargetIdentity{
 		Present:  true,
 		ImageRef: artifact.ImmutableRef, ConfigSHA: releasePlan.HeadSHA,
@@ -1301,7 +1293,42 @@ func degradedPredecessorAuthorized(release PlanRelease) bool {
 		(release.RetrySameLKG || shaPattern.MatchString(release.SupersedesFailedConfigSHA))
 }
 
+func (release PlanRelease) PredecessorIdentity() TargetIdentity {
+	if !release.ExpectedPreviousPresent {
+		return TargetIdentity{}
+	}
+	return TargetIdentity{Present: true, ImageRef: release.Artifact.Repository + "@" + release.ExpectedPreviousImageDigest,
+		ConfigSHA: release.ExpectedPreviousConfigSHA, ManifestSHA: release.ExpectedPreviousManifestSHA, OCIRevision: release.ExpectedPreviousOCIRevision}
+}
+
+// Before rendering we can reject conflicting identity and ownership. A retry
+// still needs provenance, convergence and the complete two-read CAS later.
+func (observation Observation) CheckPredecessor(release PlanRelease) error {
+	previous := release.PredecessorIdentity()
+	if !observation.Present {
+		if !previous.Present || release.Workload.Kind == "Job" {
+			return nil
+		}
+		return errors.New("expected predecessor is absent")
+	}
+	if previous.Present && observation.MatchesIdentity(previous, false) {
+		return nil
+	}
+	if degradedPredecessorAuthorized(release) && (observation.MatchesSupersededFailedAtom(release) ||
+		release.RetrySameLKG && strings.HasPrefix(observation.ImageRef, release.Artifact.Repository+"@")) {
+		return observation.validateDegradedIdentity(release)
+	}
+	return fmt.Errorf("predecessor differs from declared revision %s (observed %s, manifest %s, OCI %s, image %s)", previous.ConfigSHA, observation.ConfigSHA, observation.ManifestSHA, observation.OCIRevision, observation.ImageRef)
+}
+
 func (observation Observation) ValidateDegradedPredecessor(release PlanRelease) error {
+	if err := observation.validateDegradedIdentity(release); err != nil {
+		return err
+	}
+	return observation.validateResourceCAS()
+}
+
+func (observation Observation) validateDegradedIdentity(release PlanRelease) error {
 	if !observation.Present || observation.UID == "" || !resourceVersionPattern.MatchString(observation.ResourceVersion) || observation.Generation < 1 {
 		return errors.New("degraded predecessor CAS is invalid")
 	}
@@ -1333,7 +1360,7 @@ func (observation Observation) ValidateDegradedPredecessor(release PlanRelease) 
 			return errors.New("owned degraded predecessor field manager is invalid")
 		}
 	}
-	return observation.validateResourceCAS()
+	return nil
 }
 
 // MatchesSupersededFailedAtom identifies the executable identity produced by
@@ -1396,6 +1423,18 @@ func (observation Observation) ValidateMustBeStable() error {
 	return observation.validateResourceCAS()
 }
 
+// MatchesIdentity deliberately makes no readiness or ownership claim. A full
+// observation at execution time must additionally pass Matches and the CAS.
+func (observation Observation) MatchesIdentity(target TargetIdentity, allowLegacyManager bool) bool {
+	imageMatches := observation.ImageRef == target.ImageRef
+	if !imageMatches && allowLegacyManager {
+		separator := strings.LastIndex(target.ImageRef, "@")
+		imageMatches = separator > 0 && observation.ImageID == target.ImageRef[separator+1:]
+	}
+	return imageMatches && observation.ConfigSHA == target.ConfigSHA &&
+		observation.ManifestSHA == target.ManifestSHA && observation.OCIRevision == target.OCIRevision
+}
+
 func (observation Observation) Matches(target TargetIdentity, release PlanRelease, allowLegacyManager bool) bool {
 	if observation.Present != target.Present {
 		return false
@@ -1408,14 +1447,8 @@ func (observation Observation) Matches(target TargetIdentity, release PlanReleas
 		}
 		return true
 	}
-	imageMatches := observation.ImageRef == target.ImageRef
-	if !imageMatches && allowLegacyManager {
-		separator := strings.LastIndex(target.ImageRef, "@")
-		imageMatches = separator > 0 && observation.ImageID == target.ImageRef[separator+1:]
-	}
 	activeDesired := observation.Desired - int32(release.Workload.PreservedUnavailable)
-	if !imageMatches || observation.ConfigSHA != target.ConfigSHA ||
-		observation.ManifestSHA != target.ManifestSHA || observation.OCIRevision != target.OCIRevision ||
+	if !observation.MatchesIdentity(target, allowLegacyManager) ||
 		observation.ObservedGeneration != observation.Generation || activeDesired < 1 || observation.Updated != activeDesired ||
 		observation.Ready != activeDesired || observation.Available != activeDesired ||
 		observation.Unavailable != int32(release.Workload.PreservedUnavailable) {

@@ -340,25 +340,40 @@ func safeRolloutDNSMembershipCheck(artifact model.PlatformArtifact, holds []plat
 	if recovery != nil && !recoveryTargetPresent(plan, *recovery) {
 		return "recovery_target_missing"
 	}
+	if targetsOfflineEdge(plan, holds) {
+		return "dns_readiness_offline_exclusion"
+	}
+	return ""
+}
+
+func targetsOfflineEdge(plan *platformconfig.DNSReadinessPlan, holds []platformproducer.OfflineEdge) bool {
+	if len(holds) == 0 {
+		return false
+	}
+	ids, addresses := make(map[string]bool, len(holds)), make(map[string]bool, len(holds))
 	for _, hold := range holds {
-		matches := func(id, address string) bool {
-			host, _, _ := net.SplitHostPort(address)
-			return id == hold.EdgeID || address == hold.PublicIPv4 || host == hold.PublicIPv4
+		ids[hold.EdgeID], addresses[hold.PublicIPv4] = true, true
+	}
+	matches := func(id, address string) bool {
+		if ids[id] || addresses[address] {
+			return true
 		}
-		for _, probe := range plan.Probes {
-			if matches(probe.EdgeID, probe.Address) {
-				return "dns_readiness_offline_exclusion"
-			}
+		host, _, _ := net.SplitHostPort(address)
+		return addresses[host]
+	}
+	for _, probe := range plan.Probes {
+		if matches(probe.EdgeID, probe.Address) {
+			return true
 		}
-		for _, record := range plan.Records {
-			for _, target := range record.Targets {
-				if matches(target.EdgeID, target.Address) {
-					return "dns_readiness_offline_exclusion"
-				}
+	}
+	for _, record := range plan.Records {
+		for _, target := range record.Targets {
+			if matches(target.EdgeID, target.Address) {
+				return true
 			}
 		}
 	}
-	return ""
+	return false
 }
 
 func recoveryTargetPresent(plan *platformconfig.DNSReadinessPlan, node model.EdgeNode) bool {

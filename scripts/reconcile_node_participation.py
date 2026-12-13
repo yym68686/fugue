@@ -23,6 +23,26 @@ from scripts.reconcile_edge_member import (ACTIVATION_CAS, Recovery, canonical, 
 from scripts import run_node_worker_handoff as worker_driver
 
 
+def release_facts(node, svc, at):
+    """Keep authorization, verified membership, and passive traffic independent."""
+    facts = dict.fromkeys(('worker_installed', 'front_selected', 'dns_eligible', 'dns_consumer_applied', 'business_success'))
+    o = node.get('observation', {})
+    intent = o.get('dns_admission_intent', {})
+    if (not node.get('public_ipv4') or svc['spec'].get('externalIPs') != [node['public_ipv4']] or
+            not intent.get('evaluated_at') or not dt.timedelta(0) <= at - timestamp(intent['evaluated_at']) <= dt.timedelta(minutes=10)):
+        return facts
+    if intent.get('state') == 'suspended':
+        facts['dns_eligible'] = False
+    elif intent.get('state') == 'allowed' and o.get('fresh_until') and timestamp(o['fresh_until']) > at:
+        if all(type(o.get(k)) is bool for k in ('heartbeat_fresh', 'admission_allows_dns', 'eligible')):
+            facts['dns_eligible'] = not node.get('draining') and o['heartbeat_fresh'] and o['admission_allows_dns'] and o['eligible']
+    if verified_dns_exclusion(node, svc):
+        facts['dns_consumer_applied'] = False
+    elif intent.get('serving_evidence') == 'included_in_verified_full' and intent.get('state') == 'allowed':
+        facts['dns_consumer_applied'] = True
+    return facts
+
+
 def validate(policy):
     if set(policy) != {'schema', 'generation', 'namespace', 'origin', 'readers', 'members'} or policy['schema'] != 'fugue.automatic-node-participation/v1' or type(policy['generation']) is not int or policy['generation'] < 1:
         raise ValueError('Exact automatic participation policy required')
@@ -231,13 +251,16 @@ class Participant(Recovery):
                                         address=address[0]))
         return cluster, svc
 
-    def observe_handoff(self):
+    def observe_handoff(self, release=None):
         node = self.node()
         public = self.public_service()
         if public is None:
             raise ValueError("No unambiguous node-local public Service to observe")
         _, svc = public
-        result = observe_handoff_participation(self.policy, self.member, node, svc, read_edge_node(self.policy, self.member))
+        observed = read_edge_node(self.policy, self.member)
+        result = observe_handoff_participation(self.policy, self.member, node, svc, observed)
+        if release:
+            result['release'] = self.observe_release(public, observed, *release)
         current = self.public_service()
         node_now = self.node()
         if (current is None or current[1]["metadata"].get("resourceVersion") != svc["metadata"].get("resourceVersion")
@@ -245,6 +268,40 @@ class Participant(Recovery):
                 or node_now["metadata"].get("annotations", {}).get(ANNOTATION) != node["metadata"].get("annotations", {}).get(ANNOTATION)):
             raise ValueError("Member or public transport changed across handoff participation observations")
         return result
+
+    def observe_release(self, public, observed, source, image):
+        cluster, svc = public
+        at = now()
+        facts = release_facts(observed, svc, at)
+        facts.update(revision=source, image_digest=image)
+        try:
+            workers = self.group_workers(cluster)
+            installed = {}
+            for pod in workers:
+                if pod['metadata'].get('annotations', {}).get('fugue.pro/source-commit') != source:
+                    continue
+                if not any(c['name'] == 'edge' and c['image'].endswith('@' + image) for c in pod['spec']['containers']):
+                    continue
+                proc = worker_driver.pin_image(pod, 'edge', source, image)
+                installed[pod['metadata']['uid']] = proc['started_at']
+            facts['worker_installed'] = bool(installed)
+            front, _ = cluster.service_front(svc, self.member['node'])
+            identity = worker_driver.peer_serving_identity(cluster.ns, front)
+            uid = worker_driver.peer_selected_worker(cluster, workers, identity)
+            facts['front_selected'] = uid in installed
+            facts['selected_revision'] = identity['worker_source_commit']
+            intent = observed.get('observation', {}).get('dns_admission_intent', {})
+            success = intent.get('recovery_last_success_at')
+            if (uid in installed and success and intent.get('recovery_last_result') == 'passive_forward_verified'
+                    and intent.get('recovery_state') == 'ready' and facts['dns_eligible'] is True):
+                state, _ = self.activation(front['metadata']['name'])
+                if (state['generation'] == identity['activation_generation'] and state['worker_source_commit'] == source
+                        and state['worker_image_digest'] == image and state['active_slot'] == identity['active_slot']
+                        and max(timestamp(installed[uid]), timestamp(state['updated_at'])) < timestamp(success) <= at):
+                    facts.update(business_success=True, business_success_at=success)
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
+            facts['unavailable'] = str(exc)[:512]
+        return facts
 
     def recovery_phase(self, node, public, existing):
         if not node_ready(node):
@@ -527,13 +584,16 @@ class Participant(Recovery):
         }
         if state.get('edge_group_id') != group or any(identity[k] != v for k, v in expected.items()):
             raise ValueError('Returned Front disagrees with the live activation')
-        workers = [p for p in cluster.pods(node=node) if
-                   p['metadata'].get('labels', {}).get('fugue.io/edge-group-id') == group and
-                   {'edge', 'caddy'} <= {c['name'] for c in p['spec']['containers']}]
+        workers = self.group_workers(cluster)
         uid = worker_driver.peer_selected_worker(cluster, workers, identity)
         worker = next(p for p in workers if p['metadata']['uid'] == uid)
         return dict(activation=state, front=worker_driver.process(selected, 'edge-front'), worker_uid=uid,
                     worker=worker_driver.worker_process(worker), endpoint=endpoint, address=svc['spec']['externalIPs'][0])
+
+    def group_workers(self, cluster):
+        return [p for p in cluster.pods(node=self.member['node'])
+                if p['metadata'].get('labels', {}).get('fugue.io/edge-group-id') == self.member['group']
+                and {'edge', 'caddy'} <= {c['name'] for c in p['spec']['containers']}]
 
     def worker_release_eligible(self, node, service, observed):
         meta = node['metadata']
@@ -712,12 +772,16 @@ def main():
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--observe-handoff', action='store_true',
                         help='Only report scoped handoff evidence; never reconcile or write production state')
+    parser.add_argument('--worker-release', nargs=2, metavar=('REVISION', 'IMAGE_DIGEST'))
     parser.add_argument('--evidence')
     parser.add_argument('--member-index', type=int)
     parser.add_argument('--local-origin')
     args = parser.parse_args()
     if args.observe_handoff and args.apply:
         parser.error('handoff observation cannot apply changes')
+    if args.worker_release and (not args.observe_handoff or not worker_driver.matches(worker_driver.SHA, args.worker_release[0])
+                                or not worker_driver.matches(worker_driver.DIGEST, args.worker_release[1])):
+        parser.error('worker release requires --observe-handoff and an exact source revision and image digest')
     policy = validate(json.loads(Path(args.policy).read_text()))
     members = policy['members']
     if args.member_index is not None:
@@ -736,7 +800,7 @@ def main():
         try:
             participant = Participant(policy, member)
             if args.observe_handoff:
-                results.append({'node': member['node'], 'handoff': participant.observe_handoff()})
+                results.append({'node': member['node'], 'handoff': participant.observe_handoff(args.worker_release)})
             else:
                 results.append(participant.run(args.apply))
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:

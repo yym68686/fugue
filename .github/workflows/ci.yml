@@ -1137,11 +1137,70 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  prepush:
+  release_plan:
     if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    outputs:
+      release_count: ${{ steps.release.outputs.release_count }}
+      traffic_safety_changed: ${{ steps.release.outputs.traffic_safety_changed }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod}
+      - name: Materialize the exact declarative component plan
+        id: release
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: bash scripts/check_release_plan.sh "$BASE_SHA" "$GITHUB_OUTPUT" >"$RUNNER_TEMP/fugue-production-release-plan.json"
+      - name: Upload the immutable release plan
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-production-release-plan-${{ github.sha }}
+          path: ${{ runner.temp }}/fugue-production-release-plan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  release_preflight:
+    needs: release_plan
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release_plan.outputs.release_count != '0' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    timeout-minutes: 15
+    permissions: {actions: read, contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', clean: false, persist-credentials: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod, cache: false}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: fugue-production-release-plan-${{ github.sha }}
+          path: ${{ runner.temp }}/fugue-preflight-plan
+      - name: Check management mode and predecessor without mutation
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          go run ./cmd/fugue-declarative-release preflight "$RUNNER_TEMP/fugue-preflight-plan/fugue-production-release-plan.json" "$GITHUB_SHA" "$RUNNER_TEMP/fugue-preflight-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: fugue-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-preflight-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          retention-days: 30
+
+  prepush:
+    needs: [release_plan, release_preflight]
+    if: ${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.release_plan.outputs.release_count == '0'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     services:
       postgres:
         image: postgres:17
@@ -1171,7 +1230,7 @@ jobs:
       edge_control_matrix: ${{ steps.release.outputs.edge_control_matrix }}
       edge_worker_count: ${{ steps.release.outputs.edge_worker_count }}
       edge_worker_matrix: ${{ steps.release.outputs.edge_worker_matrix }}
-      traffic_safety_changed: ${{ steps.release.outputs.traffic_safety_changed }}
+      traffic_safety_changed: ${{ needs.release_plan.outputs.traffic_safety_changed }}
       edge_origin_relay_trust: ${{ steps.edge_origin_relay_trust.outputs.selected }}
       edge_origin_relay_policy: ${{ steps.edge_origin_relay_policy.outputs.selected }}
       observation_writer_handoff: ${{ steps.observation_writer_handoff.outputs.selected }}
@@ -1202,6 +1261,13 @@ jobs:
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: fugue-production-release-plan-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: Read checked plan for component selection
+        id: release
+        run: go run ./cmd/fugue-declarative-release emit-github-output "$RUNNER_TEMP/fugue-production-release-plan.json" "$GITHUB_OUTPUT"
       - name: Setup Helm for bounded prepush
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
         with:
@@ -1560,29 +1626,6 @@ jobs:
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
         run: bash scripts/rehearse_passive_asn_kubernetes.sh
-      - name: Materialize the exact declarative component plan
-        id: release
-        env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          PLAN: ${{ runner.temp }}/fugue-production-release-plan.json
-          CHANGED: ${{ runner.temp }}/fugue-production-changed-paths.txt
-          RELEASE_TOOL: ${{ runner.temp }}/fugue-declarative-release
-        run: |
-          set -euo pipefail
-          base="${BASE_SHA}"
-          if [[ ! "${base}" =~ ^[0-9a-f]{40}$ || "${base}" == 0000000000000000000000000000000000000000 ]]; then
-            base="$(git rev-parse HEAD^)"
-          fi
-          git diff --no-renames --name-only "${base}...HEAD" -- >"${CHANGED}"
-          scripts/emit_traffic_safety_changed.sh "${CHANGED}" "${GITHUB_OUTPUT}" "${base}" "${GITHUB_SHA}"
-          go build -trimpath -o "${RELEASE_TOOL}" ./cmd/fugue-declarative-release
-          "${RELEASE_TOOL}" plan deploy/releases/components.json "${base}" "${GITHUB_SHA}" "${CHANGED}" >"${PLAN}"
-          selected_components=$(jq -r '(.releases // [])[] | .component' "${PLAN}")
-          while IFS= read -r component; do
-            [[ -n "$component" ]] || continue
-            python3 -B -m scripts.artifact_content_storage --component "$component" --candidate-revision "$GITHUB_SHA"
-          done <<< "$selected_components"
-          "${RELEASE_TOOL}" emit-github-output "${PLAN}" "${GITHUB_OUTPUT}"
       - name: Admit only a declaration for Guardian route preview database reads
         id: guardian_route_preview_database
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -1740,14 +1783,6 @@ jobs:
         id: storage_audit_activation
         if: ${{ steps.storage_audit_activation_intent.outputs.selected == 'true' && steps.storage_audit_worker_rehearsal.outputs.verified == 'true' }}
         run: echo 'verified=true' >> "$GITHUB_OUTPUT"
-      - name: Upload the immutable release plan
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: fugue-production-release-plan-${{ github.sha }}
-          path: ${{ runner.temp }}/fugue-production-release-plan.json
-          if-no-files-found: error
-          include-hidden-files: false
-          retention-days: 7
 
   agent_edge_activation:
     needs: production_maintenance_plan

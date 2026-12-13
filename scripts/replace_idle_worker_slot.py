@@ -5,6 +5,7 @@ import hashlib
 import json
 import signal
 import subprocess
+import sys
 import time
 from contextlib import closing
 from pathlib import Path
@@ -211,6 +212,30 @@ def ready_scope(c, forward):
     return labels
 
 
+def check_ingress(c, k, live):
+    node = front.read("get", "node", c["node"], "-o", "json")
+    require(node["metadata"]["uid"] == c["nodeUID"] and node["metadata"]["labels"]["kubernetes.io/hostname"] == c["node"],
+            "replacement node changed")
+    mode = k.get("configmap", "fugue-authority-node-mode-" + c["group"])
+    require(mode.get("immutable") is True, "the legacy group writer is not fenced")
+    k.no_worker_transaction()
+    public = live.read_service(dict(c["front"], node=c["node"]))
+    selected, _ = live.service_front(public, c["node"])
+    live.require_probe_ingress(c["probeIngress"], public, selected)
+    require(selected["metadata"]["uid"] == c["front"]["podUID"], "selected Front changed")
+    handoff.pin_image(selected, "edge-front", c["front"]["source"], c["front"]["imageDigest"])
+    state = front.state(live.profile, selected)
+    active = c["active"]
+    active_slot = "b" if c.get("slot", "a") == "a" else "a"
+    require(state["active_slot"] == active_slot and state["generation"] == active["generation"] and
+            state["worker_source_commit"] == active["source"] and state["worker_image_digest"] == active["imageDigest"],
+            "the replacement slot is not the declared inactive slot")
+    worker = live.worker_at(live.pods(node=c["node"]), slot_ports(active_slot)[1])
+    require(worker["metadata"]["uid"] == active["podUID"], "serving Worker Pod changed")
+    handoff.pin_image(worker, "edge", active["source"], active["imageDigest"])
+    return selected, state, handoff.worker_process(worker)
+
+
 def release(c, execution, run, record, tool):
     require(json.loads((execution / "execution-plan.json").read_text())["component"] == c["next"]["component"],
             "idle Worker declaration is not bound to this execution")
@@ -256,24 +281,6 @@ def release(c, execution, run, record, tool):
             peers[node] = (uid, handoff.worker_process(pod))
         return peers
 
-    def check_ingress():
-        k.no_worker_transaction()
-        public = live.read_service(dict(c["front"], node=c["node"]))
-        selected, _ = live.service_front(public, c["node"])
-        live.require_probe_ingress(c["probeIngress"], public, selected)
-        require(selected["metadata"]["uid"] == c["front"]["podUID"], "selected Front changed")
-        handoff.pin_image(selected, "edge-front", c["front"]["source"], c["front"]["imageDigest"])
-        state = front.state(live.profile, selected)
-        active = c["active"]
-        require(state["active_slot"] == active_slot and state["generation"] == active["generation"] and
-                state["worker_source_commit"] == active["source"] and state["worker_image_digest"] == active["imageDigest"],
-                "the replacement slot is not the declared inactive slot")
-        local = live.pods(node=c["node"])
-        worker = live.worker_at(local, slot_ports(active_slot)[1])
-        require(worker["metadata"]["uid"] == active["podUID"], "serving Worker Pod changed")
-        handoff.pin_image(worker, "edge", active["source"], active["imageDigest"])
-        return selected, state, handoff.worker_process(worker)
-
     def no_direct_ingress(pod):
         identities = [labels, pod["metadata"]["labels"]] if pod else [labels]
         for s in k.list("services", "-A"):
@@ -286,7 +293,7 @@ def release(c, execution, run, record, tool):
                     "an EndpointSlice directly selects the old A Worker")
 
     def unchanged(previous):
-        selected, state, process = check_ingress()
+        selected, state, process = check_ingress(c, k, live)
         require((state, process) == previous, "serving Worker activation or process changed during replacement")
         return selected
 
@@ -294,15 +301,10 @@ def release(c, execution, run, record, tool):
         proof = held.proof(path)
         require(proof["edge"] == c["node"] and proof["group"] == c["group"], "held connection lost the pinned node authority")
 
-    node = front.read("get", "node", c["node"], "-o", "json")
-    require(node["metadata"]["uid"] == c["nodeUID"] and node["metadata"]["labels"]["kubernetes.io/hostname"] == c["node"],
-            "replacement node changed")
     group = c["group"]
-    mode = k.get("configmap", "fugue-authority-node-mode-" + group)
-    require(mode.get("immutable") is True, "the legacy group writer is not fenced")
     component = worker_component(c, json.loads(Path("deploy/releases/edge-groups.json").read_text()))
     with handoff.rearm_leases(k, component, group) as locks:
-        selected, state, process = check_ingress()
+        selected, state, process = check_ingress(c, k, live)
         path, address = "/healthz", c["front"]["address"]
         with closing(connection.HeldTLS(address, c["host"])) as held:
             same_authority(held, path)
@@ -377,11 +379,23 @@ def release(c, execution, run, record, tool):
 
 
 def main():
+    if sys.argv[1:] == ["--preflight"]:
+        c = validate(json.load(sys.stdin))
+        worker_component(c, json.loads(Path("deploy/releases/edge-groups.json").read_text()))
+        check_ingress(c, parking.Cluster(dict(c, legacy=c["old"]["controller"])), handoff.ActiveCluster(c))
+        return
     parser = argparse.ArgumentParser()
     for arg in ("config", "execution", "tool", "result", "evidence"):
         parser.add_argument(arg, type=Path)
     args = parser.parse_args()
-    c = validate(json.loads(args.config.read_text()))
+    require(not args.config.is_symlink() and args.config.is_file(), "expected a regular idle Worker declaration")
+    raw = args.config.read_bytes()
+    c = validate(json.loads(raw))
+    plan = json.loads((args.execution / "release-plan.json").read_text())
+    release_target = handoff.one([r for r in plan["releases"] if r["component"] == c["next"]["component"]], "planned Worker")
+    require(release_target.get("workerTarget") == {"scope": "node", "group": c["group"], "node": c["node"],
+            "nodeUID": c["nodeUID"], "slot": c.get("slot", "a"), "idleSlotDigest": "sha256:" + hashlib.sha256(raw).hexdigest()},
+            "idle Worker declaration differs from the bound release plan")
     evidence = {"schema": c["schema"], "declaration": kube.digest(c)}
 
     def record(phase, **data):

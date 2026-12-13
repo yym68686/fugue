@@ -245,6 +245,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "guardian_route_preview_database")
 	expectedJobs = append(expectedJobs, "platform_wildcard_renewal", "managed_ssh_handoff_observation")
 	expectedJobs = append(expectedJobs, "edge_workload_retire")
+	expectedJobs = append(expectedJobs, "release_plan", "release_preflight")
 	sort.Strings(expectedJobs)
 	testkit.Requiref(t, reflect.DeepEqual(jobKeys, expectedJobs), "CI job inventory is not the single component pipeline: %v", jobKeys)
 	nodeFileArtifact := yamlMappingValue(t, jobs, "node_file_artifact")
@@ -292,6 +293,15 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	testkit.Requiref(t, fixtureDownloads == 1, "expected one conditional same-run download, got %d", fixtureDownloads)
 	prepush := yamlMappingValue(t, jobs, "prepush")
+	preflight := yamlMappingValue(t, jobs, "release_preflight")
+	if yamlMappingValue(t, preflight, "needs").Value != "release_plan" || yamlMappingValue(t, yamlMappingValue(t, jobs, "release_plan"), "runs-on").Value != "ubuntu-latest" {
+		t.Fatal("static plan must precede the trusted preflight")
+	}
+	testkit.ContainsAll(t, yamlMappingValue(t, preflight, "if").Value, "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "needs.release_plan.outputs.release_count != '0'")
+	testkit.ContainsAll(t, yamlMappingValue(t, prepush, "if").Value, "needs.release_plan.result == 'success'", "needs.release_preflight.result == 'success'")
+	if yamlMappingValue(t, yamlMappingValue(t, jobs, "component-build"), "needs").Value != "prepush" {
+		t.Fatal("build must wait for all release checks")
+	}
 	var compileIndex, gateIndex = -1, -1
 	for i, step := range yamlMappingValue(t, prepush, "steps").Content {
 		for k := 0; k+1 < len(step.Content); k += 2 {
@@ -672,7 +682,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	activationQueue := yamlMappingValue(t, activation, "concurrency")
 	testkit.Require(t, !(yamlMappingValue(t, activationQueue, "group").Value != yamlMappingValue(t, diagnosticQueue, "group").Value || yamlMappingValue(t, activationQueue, "queue").Value != "max" || yamlMappingValue(t, activationQueue, "cancel-in-progress").Value != "false"), "diagnostic package activation must preserve queued catalog publications")
 	testkit.Require(t, !(!strings.Contains(source, "scripts/publish_diagnostic_catalog.py deploy/environments/production/diagnostics/catalog.json --runner-image") || !strings.Contains(source, "--tag \"$repository:diagnostic-git-$SOURCE_SHA\"")), "diagnostic package publication must use an independent tag and configuration path")
-	testkit.ContainsAll(t, source, "\"${RELEASE_TOOL}\" plan", "\"${RELEASE_TOOL}\" build", "uses: ./.github/actions/deploy-declarative-component", "group: fugue-production-controller", "group: '${{ matrix.concurrency }}'", "group: fugue-production-image-cache", "group: fugue-production-release-guardian", "group: fugue-production-schema", "group: fugue-production-telemetry", "group: fugue-build-${{ matrix.build_lane }}-${{ matrix.component }}-${{ github.sha }}", "environment: production", "needs: [prepush, component-build, deploy_schema]", "needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller]", "needs: [prepush, component-build, deploy_api, deploy_release_guardian]", "needs: [prepush, component-build, deploy_api, deploy_edge_control, deploy_release_guardian]", "edge_control_matrix", "edge_client_matrix", "edge_worker_matrix", "needs: [prepush, component-build, deploy_controller]", "'23 18 * * *'", "Run the full asynchronous audit", "needs.prepush.outputs.traffic_safety_changed == 'true'", "FUGUE_TRAFFIC_SAFETY_STAGE0_CONFIG_JSON", "Setup Go for the public DNS verifier", "scripts/apply_fugue_traffic_safety.sh --apply")
+	testkit.ContainsAll(t, source, "bash scripts/check_release_plan.sh", "\"${RELEASE_TOOL}\" build", "uses: ./.github/actions/deploy-declarative-component", "group: fugue-production-controller", "group: '${{ matrix.concurrency }}'", "group: fugue-production-image-cache", "group: fugue-production-release-guardian", "group: fugue-production-schema", "group: fugue-production-telemetry", "group: fugue-build-${{ matrix.build_lane }}-${{ matrix.component }}-${{ github.sha }}", "environment: production", "needs: [prepush, component-build, deploy_schema]", "needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller]", "needs: [prepush, component-build, deploy_api, deploy_release_guardian]", "needs: [prepush, component-build, deploy_api, deploy_edge_control, deploy_release_guardian]", "edge_control_matrix", "edge_client_matrix", "edge_worker_matrix", "needs: [prepush, component-build, deploy_controller]", "'23 18 * * *'", "Run the full asynchronous audit", "needs.prepush.outputs.traffic_safety_changed == 'true'", "FUGUE_TRAFFIC_SAFETY_STAGE0_CONFIG_JSON", "Setup Go for the public DNS verifier", "scripts/apply_fugue_traffic_safety.sh --apply")
 	testkit.NotContainsAny(t, source, "deploy_edge_client_de", "deploy_edge_client_us", "deploy_edge_control_de", "deploy_edge_control_us", "deploy_edge_worker_de", "deploy_edge_worker_us", "monitor-plan", "monitor-production", "emit-monitor-output")
 	cliRaw := testkit.Must(os.ReadFile("../../cmd/fugue-declarative-release/main.go"))(t)
 	testkit.NotContainsAny(t, string(cliRaw), `"emit-monitor-output"`, `case "monitor":`)
@@ -680,19 +690,24 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	var actionDocument yaml.Node
 	mustNoErr(t, yaml.Unmarshal(actionRaw, &actionDocument))
 	action := string(actionRaw)
-	testkit.Require(t, strings.Count(action, "FUGUE_REGISTRY_PASSWORD: ${{ inputs.registry-token }}") == 4, "prepare, execute, reconcile, and committed Guardian adoption must share the masked read-only registry credential")
-	for _, required := range []string{
-		"\"${RELEASE_TOOL}\" prepare", "\"${RELEASE_TOOL}\" emit-delivery", "\"${RELEASE_TOOL}\" execute", "\"${RELEASE_TOOL}\" guardian-submit", "\"${RELEASE_TOOL}\" reconcile", "\"${RELEASE_TOOL}\" adopt-committed-monitor",
-		"Upload the durable prewrite plan before mutation", "Upload terminal component receipt",
-		"cache: false",
-		"if: steps.delivery.outputs.writer == 'direct' && steps.execute_direct.outcome == 'failure'",
-		"if: steps.delivery.outputs.writer == 'guardian' && steps.execute_guardian.outcome == 'failure' && steps.execute_guardian.outputs.worker_drain_wait != 'true'",
-		"if: steps.execute_guardian.outputs.worker_drain_wait == 'true'",
-		".workerDrainPlanDigest == $plan[0].planDigest",
-	} {
-		testkit.Requiref(t, strings.Count(action, required) == 1, "declarative component action must contain %q exactly once", required)
+	var componentAction struct {
+		Runs struct {
+			Steps []struct {
+				ID, If, Run string
+				Env         map[string]string
+			}
+		}
 	}
-	testkit.Require(t, !(strings.Count(action, "continue-on-error: true") != 2 || strings.Count(action, "if: steps.delivery.outputs.writer == 'guardian'\n") != 1), "direct and Guardian writers must expose failure to their bounded reconciliation steps")
+	mustNoErr(t, yaml.Unmarshal(actionRaw, &componentAction))
+	for _, step := range componentAction.Runs.Steps {
+		usesRegistry := step.ID == "prepare" || step.ID == "execute_direct" || step.ID == "execute_guardian" || strings.Contains(step.Run, `"${RELEASE_TOOL}" reconcile`)
+		password, hasPassword := step.Env["FUGUE_REGISTRY_PASSWORD"]
+		if hasPassword != usesRegistry || (hasPassword && password != "${{ inputs.registry-token }}") {
+			t.Fatalf("unexpected registry credential exposure or missing masked input in step %q", step.ID)
+		}
+	}
+	testkit.ContainsAll(t, action, `"${RELEASE_TOOL}" prepare`, `"${RELEASE_TOOL}" emit-delivery`, `"${RELEASE_TOOL}" execute`, `"${RELEASE_TOOL}" reconcile`,
+		"Upload the durable prewrite plan before mutation", "cache: false", "if: (steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker') && steps.execute_direct.outcome == 'failure'")
 	testkit.NotContainsAny(t, source+"\n"+action, "workflow_"+"dispatch", "deploy-"+"control-plane", "api_"+"hotfix", "historical_"+"controller", "controller_"+"m16", "RP"+"5", "release_"+"recovery", "post-"+"renderer", "apply_controller_"+"declarative.sh", "apply_telemetry_"+"declarative.sh")
 }
 

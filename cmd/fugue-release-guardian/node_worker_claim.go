@@ -165,6 +165,31 @@ func runNodeWorkerSeal(args []string, in io.Reader, out io.Writer) error {
 	return err
 }
 
+// The independent witness reads Front state directly. Only Progress interprets
+// a generation, activation or rollback as belonging to this sealed journal.
+func runNodeWorkerProgress(args []string, in io.Reader, out io.Writer) error {
+	if len(args) != 0 || in == nil || out == nil {
+		return errors.New("node-worker-progress requires one journal and activation on stdin")
+	}
+	raw, err := readClaimStdin(in)
+	if err != nil {
+		return err
+	}
+	var observation struct {
+		Journal edgegroupfront.NodeWorkerJournal `json:"journal"`
+		State   edgegroupfront.ActivationState   `json:"activation"`
+	}
+	if err := decodeStrictJSON(raw, &observation); err != nil {
+		return err
+	}
+	phase := observation.Journal.Progress(observation.State)
+	if phase == edgegroupfront.NodeWorkerConflict {
+		return errors.New("public Front durable activation changed outside this journal")
+	}
+	_, err = io.WriteString(out, string(phase))
+	return err
+}
+
 func readClaimStdin(in io.Reader) ([]byte, error) {
 	const limit = 16 << 10
 	raw, err := io.ReadAll(io.LimitReader(in, limit+1))

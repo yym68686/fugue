@@ -130,6 +130,10 @@ prepush-shadow:
 prepush-local:
 	@python3 -m scripts.prepush_local
 
+.PHONY: release-check
+release-check:
+	@bash scripts/check_release_plan.sh "$(or $(PREPUSH_BASE_REF),HEAD^)"
+
 prepush:
 	@python3 ./scripts/prepush.py
 

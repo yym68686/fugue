@@ -83,6 +83,26 @@ func TestIndependentNodeWorkerClaimOnlyResumesExactJournal(t *testing.T) {
 	check("claimed")
 }
 
+func TestNodeWorkerProgressBindsSealedJournalToFrontState(t *testing.T) {
+	_, _, j := nodeWorkerRuntimeFixture(t)
+	input := testkit.Must(json.Marshal(map[string]any{"journal": j, "activation": j.Expected}))(t)
+	var out bytes.Buffer
+	testkit.NoErr(t, runNodeWorkerProgress(nil, bytes.NewReader(input), &out))
+	if out.String() != "pending" {
+		t.Fatal(out.String())
+	}
+	bad := j.Expected
+	bad.Generation++
+	mismatch := testkit.Must(json.Marshal(map[string]any{"journal": j, "activation": bad}))(t)
+	for _, raw := range []string{string(mismatch), `{}`, string(input) + `{}`, strings.Replace(string(input), j.Digest, "", 1),
+		strings.Replace(string(input), `"activation"`, `"extra":0,"activation"`, 1), strings.Repeat(" ", 16<<10) + string(input)} {
+		out.Reset()
+		if err := runNodeWorkerProgress(nil, strings.NewReader(raw), &out); err == nil || out.Len() != 0 {
+			t.Fatal("invalid observation returned a phase")
+		}
+	}
+}
+
 func TestNodeWorkerSealOutputsExactlyTheClaimWireFormat(t *testing.T) {
 	_, _, journal := nodeWorkerRuntimeFixture(t)
 	want := journal.Digest

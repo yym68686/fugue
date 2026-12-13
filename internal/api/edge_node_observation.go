@@ -97,6 +97,25 @@ func (s *Server) observeGlobalDNSAdmission(now time.Time) (model.EdgeDNSAdmissio
 	return result, declaration.OfflineEdges
 }
 
+// Preserve declaration order, including conflicting entries. Admission and
+// recovery consult different fields of the first applicable declaration.
+func indexOfflineHolds(holds []platformproducer.OfflineEdge) map[string][]platformproducer.OfflineEdge {
+	if len(holds) == 0 {
+		return nil
+	}
+	byID := make(map[string][]platformproducer.OfflineEdge, len(holds))
+	for i := range holds {
+		id := holds[i].EdgeID
+		if prev := byID[id]; prev != nil {
+			byID[id] = append(prev, holds[i])
+		} else {
+			// Cap the slice so appending a duplicate cannot overwrite its neighbor.
+			byID[id] = holds[i : i+1 : i+1]
+		}
+	}
+	return byID
+}
+
 func dnsAdmissionForNode(node model.EdgeNode, state model.EdgeDNSAdmissionIntent, holds []platformproducer.OfflineEdge) *model.EdgeDNSAdmissionIntent {
 	if state.State != "allowed" {
 		return &state

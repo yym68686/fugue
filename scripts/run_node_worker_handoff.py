@@ -659,7 +659,7 @@ class ActiveCluster:
         return snapshots
 
     def exec_guardian(self, pod, command, raw, *args):
-        require(command in ("node-worker-seal", "node-worker-claim", "node-worker-status", "node-worker-retirement-version"),
+        require(command in ("node-worker-seal", "node-worker-progress", "node-worker-claim", "node-worker-status", "node-worker-retirement-version"),
                 "unexpected Guardian command")
         name = pod["metadata"]["name"]
         current = self.get("pod", name)
@@ -677,8 +677,18 @@ class ActiveCluster:
 
 
 class ClaimedHandoff:
-    def __init__(self, cluster, selected, journal):
+    def __init__(self, cluster, selected, journal, guardian):
         self.cluster, self.selected, self.journal = cluster, selected, journal
+        self.guardian = guardian
+        self.last_observation = None
+
+    def phase(self, state):
+        observation = front.canonical({"journal": self.journal, "activation": state}).encode()
+        if observation != self.last_observation:
+            phase = self.cluster.exec_guardian(self.guardian, "node-worker-progress", observation)
+            require(phase in (b"pending", b"activated", b"reverted"), "unknown Guardian Worker phase")
+            self.last_observation, self.last_phase = observation, phase.decode()
+        return self.last_phase
 
     def selected_activation(self):
         return front.read("-n", self.cluster.ns, "exec", self.selected["metadata"]["name"], "-c", "edge-front", "--", "cat", STATE)
@@ -802,7 +812,7 @@ class ClaimedHandoff:
         end = time.monotonic() + 125
         expected = {"recipient": self.journal["recipient"], "content_digest": sha(sealed)}
         while time.monotonic() < end:
-            require(handoff.slot_phase(self.journal, self.selected_activation()) == "pending", "activation moved before arm")
+            require(self.phase(self.selected_activation()) == "pending", "activation moved before arm")
             projection = self.cluster.native(self.selected, "--worker-journal", allow_missing=True)
             if projection == expected:
                 return
@@ -913,7 +923,7 @@ def run(config, evidence_path, participation_policy=None):
         echoed["created_at"] = unsigned["created_at"]
     require(matches(DIGEST, journal.get("digest")) and echoed == unsigned,
             "sealed Guardian journal differs from the observed declaration")
-    adapter = ClaimedHandoff(cluster, selected, journal)
+    adapter = ClaimedHandoff(cluster, selected, journal, guardian)
     evidence = {"schema": "fugue.node-worker-handoff-evidence/v1", "declaration_digest": kube.digest(config),
                 "journal": journal, "peers_before": peers}
 
@@ -930,6 +940,7 @@ def run(config, evidence_path, participation_policy=None):
     save()
     failure = None
     try:
+        require(adapter.phase(adapter.selected_activation()) == "pending", "activation moved before claim")
         if "retirement" in config:
             transport = () if journal.get("fixed_transport") else ("overlap",)
             require(cluster.exec_guardian(guardian, "node-worker-retirement-version", b"", *transport).strip() == b"edge-node-worker-retirement/v1",

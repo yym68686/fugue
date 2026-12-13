@@ -76,11 +76,17 @@ func (hold OfflineEdge) TrialAuthorized(at time.Time) bool {
 	return ok && !at.Before(boundary)
 }
 
+func (o OfflineRecoveryObservation) passiveIdentityBound(hold OfflineEdge, at time.Time) bool {
+	p := hold.Recovery
+	return p != nil && !p.PassiveSince.IsZero() && p.Capacity == nil && o.Capacity == nil &&
+		o.EdgeID == hold.EdgeID && o.DeclarationDigest == OfflineRecoveryDigest(hold) &&
+		!o.PassiveIdentitySince.Before(p.PassiveSince) && !o.LastAttempt.Before(o.PassiveIdentitySince) && !o.LastAttempt.After(at) &&
+		o.RouteCode != nil && o.RouteCode.Valid() && (p.WorkerTarget == nil || p.WorkerTarget.Matches(*o.RouteCode)) &&
+		(hold.WorkerEnrollment == nil || hold.WorkerEnrollment.NodeUID == o.RouteCode.NodeUID)
+}
+
 func (observation OfflineRecoveryObservation) trialReady(hold OfflineEdge, at time.Time) bool {
-	if !hold.TrialAuthorized(at) || observation.EdgeID != hold.EdgeID || observation.DeclarationDigest != OfflineRecoveryDigest(hold) || observation.RouteCode == nil || !observation.RouteCode.Valid() || observation.Capacity != nil || observation.PassiveIdentitySince.Before(hold.Recovery.PassiveSince) || observation.LastAttempt.Before(observation.PassiveIdentitySince) || observation.LastAttempt.After(at) {
-		return false
-	}
-	if hold.WorkerEnrollment != nil && hold.WorkerEnrollment.NodeUID != observation.RouteCode.NodeUID || hold.Recovery.WorkerTarget != nil && !hold.Recovery.WorkerTarget.Matches(*observation.RouteCode) {
+	if !hold.TrialAuthorized(at) || !observation.passiveIdentityBound(hold, at) {
 		return false
 	}
 	if observation.PassiveFailure.IsZero() {
@@ -97,13 +103,12 @@ func (observation OfflineRecoveryObservation) ForPublication(hold OfflineEdge, a
 	if hold.Recovery == nil || hold.Recovery.PassiveSince.IsZero() {
 		return observation
 	}
-	observation.Trial = false
-	if !hold.TrialAuthorized(at) {
-		observation.Admitted = false
+	if observation.Admitted {
+		// Only a fresh observation can discard a contradictory or expired quorum.
+		observation.Admitted = hold.TrialAuthorized(at) && observation.Ready(hold, at)
+		observation.Trial = false
 		return observation
 	}
-	if !observation.Admitted && observation.trialReady(hold, at) {
-		observation.Trial = true
-	}
+	observation.Trial = observation.trialReady(hold, at)
 	return observation
 }

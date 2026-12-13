@@ -85,6 +85,7 @@ type storedRelease struct {
 	desiredRV            string
 	statusRV             string
 	previousStatus       *ReleaseStatus
+	failed               *failedCandidate
 	managed              bool
 	lkgMonitorDigest     string
 	desiredRecordMissing bool
@@ -251,52 +252,14 @@ func (store *KubeStore) loadRelease(ctx context.Context, target TargetConfig) (s
 			return storedRelease{}, errors.New("desired release pointer is invalid")
 		}
 		if desired.RecordDigest != stableRecord.RecordDigest {
-			candidateMap, err := configMaps.Get(ctx, releaseRecordName(target.Key, desired.RecordDigest), metav1.GetOptions{})
-			if apierrors.IsNotFound(err) {
+			var candidateErr error
+			selectedRecord, selectedBundle, lkgMonitorDigest, candidateErr = store.loadCandidate(ctx, target, desired)
+			if apierrors.IsNotFound(candidateErr) {
+				// Keep the current monitor authoritative when retention pruned the candidate.
 				desiredRecordMissing = true
-			} else if err != nil {
-				return storedRelease{}, fmt.Errorf("read immutable Guardian release record: %w", err)
-			}
-			if desiredRecordMissing {
-				// Keep selectedRecord/selectedBundle bound to the stable monitor.
-			} else if candidateMap.Immutable == nil || !*candidateMap.Immutable || totalConfigMapBytes(candidateMap.Data) > maxRecordBytes {
-				return storedRelease{}, errors.New("Guardian release record metadata is invalid")
-			} else if err := decodeStrict([]byte(candidateMap.Data["guardian-record.json"]), &selectedRecord); err != nil || selectedRecord.Validate() != nil || selectedRecord.Key() != target.Key || selectedRecord.RecordDigest != desired.RecordDigest {
-				return storedRelease{}, errors.New("Guardian release record envelope is invalid")
-			}
-			if !desiredRecordMissing {
-				lkgMonitorDigest = strings.TrimSpace(candidateMap.Data["lkg-monitor-record-digest"])
-				if !digestPattern.MatchString(lkgMonitorDigest) {
-					return storedRelease{}, errors.New("Guardian release record LKG monitor binding is invalid")
-				}
-				candidateData := make(map[string]string, len(candidateMap.Data))
-				for name, value := range candidateMap.Data {
-					candidateData[name] = value
-				}
-				executionMap, executionErr := configMaps.Get(ctx, executionSnapshotName(target.Key, desired.Generation), metav1.GetOptions{})
-				if executionErr == nil {
-					if executionMap.Immutable == nil || !*executionMap.Immutable || totalConfigMapBytes(executionMap.Data) > maxRecordBytes ||
-						!stringMapEqual(executionMap.Labels, guardianLabels(target.Key)) ||
-						strings.TrimSpace(executionMap.Data["record-digest"]) != desired.RecordDigest ||
-						strings.TrimSpace(executionMap.Data["execution-plan.json"]) == "" || len(executionMap.Data) != 2 {
-						return storedRelease{}, errors.New("Guardian execution snapshot metadata is invalid")
-					}
-					candidateData["execution-plan.json"] = executionMap.Data["execution-plan.json"]
-				} else if !apierrors.IsNotFound(executionErr) {
-					return storedRelease{}, fmt.Errorf("read immutable Guardian execution snapshot: %w", executionErr)
-				}
-				candidateFiles, err := executionFilesFromStrings(candidateData)
-				if err != nil {
-					return storedRelease{}, err
-				}
-				selectedBundle, err = DecodeExecutionBundle(candidateFiles, target.Key)
-				if err != nil {
-					return storedRelease{}, err
-				}
-				want, err := selectedBundle.ReleaseRecord(target.Key, selectedRecord.LKGRecordDigest)
-				if err != nil || want != selectedRecord {
-					return storedRelease{}, errors.New("Guardian release record does not match its canonical execution bundle")
-				}
+				selectedRecord, selectedBundle, lkgMonitorDigest = stableRecord, stableBundle, monitor.RecordDigest
+			} else if candidateErr != nil {
+				return storedRelease{}, candidateErr
 			}
 		}
 	} else if !apierrors.IsNotFound(desiredErr) {
@@ -309,6 +272,7 @@ func (store *KubeStore) loadRelease(ctx context.Context, target TargetConfig) (s
 	currentRecordDigest := currentRecord.RecordDigest
 	statusRV := ""
 	var previousStatus *ReleaseStatus
+	var failed *failedCandidate
 	if status, statusErr := configMaps.Get(ctx, statusName(target.Key), metav1.GetOptions{}); statusErr == nil {
 		statusRV = status.ResourceVersion
 		var decoded ReleaseStatus
@@ -320,6 +284,7 @@ func (store *KubeStore) loadRelease(ctx context.Context, target TargetConfig) (s
 			return storedRelease{}, errors.New("release status digest binding is invalid")
 		}
 		previousStatus = &decoded
+		failed = retainedFailure(status.Data, desired, decoded)
 	} else if !apierrors.IsNotFound(statusErr) {
 		return storedRelease{}, statusErr
 	}
@@ -330,9 +295,58 @@ func (store *KubeStore) loadRelease(ctx context.Context, target TargetConfig) (s
 	return storedRelease{
 		record: selectedRecord, currentRecord: currentRecord, desired: desired, currentRecordDigest: currentRecordDigest,
 		bundle: selectedBundle, currentBundle: currentBundle, currentMonitorData: monitorData,
-		desiredRV: desiredRV, statusRV: statusRV, previousStatus: previousStatus, managed: managed, lkgMonitorDigest: lkgMonitorDigest,
+		desiredRV: desiredRV, statusRV: statusRV, previousStatus: previousStatus, failed: failed, managed: managed, lkgMonitorDigest: lkgMonitorDigest,
 		desiredRecordMissing: desiredRecordMissing,
 	}, nil
+}
+
+func (store *KubeStore) loadCandidate(ctx context.Context, target TargetConfig, desired DesiredRelease) (ReleaseRecord, ExecutionBundle, string, error) {
+	configMaps := store.client.CoreV1().ConfigMaps(target.Namespace)
+	candidateMap, err := configMaps.Get(ctx, releaseRecordName(target.Key, desired.RecordDigest), metav1.GetOptions{})
+	if err != nil {
+		return ReleaseRecord{}, ExecutionBundle{}, "", fmt.Errorf("read immutable Guardian release record: %w", err)
+	}
+	var selectedRecord ReleaseRecord
+	if candidateMap.Immutable == nil || !*candidateMap.Immutable || totalConfigMapBytes(candidateMap.Data) > maxRecordBytes {
+		return ReleaseRecord{}, ExecutionBundle{}, "", errors.New("Guardian release record metadata is invalid")
+	} else if err := decodeStrict([]byte(candidateMap.Data["guardian-record.json"]), &selectedRecord); err != nil || selectedRecord.Validate() != nil || selectedRecord.Key() != target.Key || selectedRecord.RecordDigest != desired.RecordDigest {
+		return ReleaseRecord{}, ExecutionBundle{}, "", errors.New("Guardian release record envelope is invalid")
+	}
+
+	lkgMonitorDigest := strings.TrimSpace(candidateMap.Data["lkg-monitor-record-digest"])
+	if !digestPattern.MatchString(lkgMonitorDigest) {
+		return ReleaseRecord{}, ExecutionBundle{}, "", errors.New("Guardian release record LKG monitor binding is invalid")
+	}
+	candidateData := make(map[string]string, len(candidateMap.Data))
+	for name, value := range candidateMap.Data {
+		candidateData[name] = value
+	}
+	executionMap, executionErr := configMaps.Get(ctx, executionSnapshotName(target.Key, desired.Generation), metav1.GetOptions{})
+	if executionErr == nil {
+		if executionMap.Immutable == nil || !*executionMap.Immutable || totalConfigMapBytes(executionMap.Data) > maxRecordBytes ||
+			!stringMapEqual(executionMap.Labels, guardianLabels(target.Key)) ||
+			strings.TrimSpace(executionMap.Data["record-digest"]) != desired.RecordDigest ||
+			strings.TrimSpace(executionMap.Data["execution-plan.json"]) == "" || len(executionMap.Data) != 2 {
+			return ReleaseRecord{}, ExecutionBundle{}, "", errors.New("Guardian execution snapshot metadata is invalid")
+		}
+		candidateData["execution-plan.json"] = executionMap.Data["execution-plan.json"]
+	} else if !apierrors.IsNotFound(executionErr) {
+		return ReleaseRecord{}, ExecutionBundle{}, "", fmt.Errorf("read immutable Guardian execution snapshot: %w", executionErr)
+	}
+	candidateFiles, err := executionFilesFromStrings(candidateData)
+	if err != nil {
+		return ReleaseRecord{}, ExecutionBundle{}, "", err
+	}
+	selectedBundle, err := DecodeExecutionBundle(candidateFiles, target.Key)
+	if err != nil {
+		return ReleaseRecord{}, ExecutionBundle{}, "", err
+	}
+	want, err := selectedBundle.ReleaseRecord(target.Key, selectedRecord.LKGRecordDigest)
+	if err != nil || want != selectedRecord {
+		return ReleaseRecord{}, ExecutionBundle{}, "", errors.New("Guardian release record does not match its canonical execution bundle")
+	}
+
+	return selectedRecord, selectedBundle, lkgMonitorDigest, nil
 }
 
 func stableMatchesRecord(monitor declarativerelease.MonitorRecord, artifact declarativerelease.ArtifactReceipt, record ReleaseRecord) bool {
@@ -944,17 +958,32 @@ func (store *KubeStore) routeHealth(ctx context.Context, target TargetConfig, re
 }
 
 type failedCandidate struct {
-	Candidate DesiredRelease `json:"candidate"`
-	Restored  string         `json:"restoredRecordDigest"`
-	Reason    string         `json:"reason"`
-	Receipt   string         `json:"rolloutReceiptDigest"`
+	Candidate  DesiredRelease `json:"candidate"`
+	Restored   string         `json:"restoredRecordDigest"`
+	Reason     string         `json:"reason"`
+	Receipt    string         `json:"rolloutReceiptDigest"`
+	Outcome    string         `json:"outcome,omitempty"`
+	PlanDigest string         `json:"executionPlanDigest,omitempty"`
+	ObservedAt string         `json:"observedAt,omitempty"`
 }
 
 func (failure failedCandidate) matches(desired DesiredRelease) bool {
 	return failure.Candidate.Key() == desired.Key() && failure.Candidate.Validate() == nil &&
 		failure.Candidate.Generation+1 == desired.Generation && failure.Restored == desired.RecordDigest &&
 		failure.Candidate.RecordDigest != failure.Restored && digestPattern.MatchString(failure.Receipt) &&
+		(failure.Outcome == "" || failure.Outcome == "failed-no-write" || failure.Outcome == "compensated") &&
+		(failure.PlanDigest == "" || digestPattern.MatchString(failure.PlanDigest)) &&
 		len(failure.Reason) <= 512 && !strings.ContainsAny(failure.Reason, "\r\n\x00")
+}
+
+func retainedFailure(data map[string]string, desired DesiredRelease, status ReleaseStatus) *failedCandidate {
+	var f failedCandidate
+	if desired.Key() != status.Key() || !digestPattern.MatchString(desired.RecordDigest) ||
+		status.CurrentRecordDigest != desired.RecordDigest || status.TargetRecordDigest != desired.RecordDigest ||
+		decodeStrict([]byte(data["failed-candidate.json"]), &f) != nil || !f.matches(desired) || !validFailureTime(f.ObservedAt, status.ObservedAt) {
+		return nil
+	}
+	return &f
 }
 
 func (store *KubeStore) UpdateStatus(ctx context.Context, snapshot Snapshot, status ReleaseStatus) error {
@@ -967,7 +996,8 @@ func (store *KubeStore) UpdateStatus(ctx context.Context, snapshot Snapshot, sta
 	desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(snapshot.Key), Namespace: target.Namespace, Labels: guardianLabels(snapshot.Key)}, Data: map[string]string{"status.json": string(raw)}}
 	if status.State == StateLKGStable && status.RolloutReceiptDigest != "" && status.CurrentRecordDigest == status.TargetRecordDigest &&
 		status.CurrentRecordDigest == snapshot.Record.LKGRecordDigest && snapshot.Record.RecordDigest == snapshot.Desired.RecordDigest && snapshot.Desired.Validate() == nil {
-		failure := failedCandidate{Candidate: snapshot.Desired, Restored: status.CurrentRecordDigest, Reason: status.Reason, Receipt: status.RolloutReceiptDigest}
+		failure := failedCandidate{Candidate: snapshot.Desired, Restored: status.CurrentRecordDigest, Reason: status.Reason, Receipt: status.RolloutReceiptDigest,
+			Outcome: snapshot.failedOutcome, PlanDigest: snapshot.Bundle.Prepared.PlanDigest, ObservedAt: status.ObservedAt}
 		encoded, err := declarativerelease.CanonicalJSON(failure)
 		if err != nil {
 			return err
@@ -988,10 +1018,8 @@ func (store *KubeStore) UpdateStatus(ctx context.Context, snapshot Snapshot, sta
 	if current.ResourceVersion != snapshot.StatusResourceVersion {
 		return errors.New("release status changed before resourceVersion CAS")
 	}
-	var prior failedCandidate
-	if previous := current.Data["failed-candidate.json"]; previous != "" && desired.Data["failed-candidate.json"] == "" &&
-		decodeStrict([]byte(previous), &prior) == nil && prior.matches(snapshot.Desired) && prior.Restored == status.CurrentRecordDigest && prior.Restored == status.TargetRecordDigest {
-		desired.Data["failed-candidate.json"] = previous
+	if desired.Data["failed-candidate.json"] == "" && retainedFailure(current.Data, snapshot.Desired, status) != nil {
+		desired.Data["failed-candidate.json"] = current.Data["failed-candidate.json"]
 	}
 	updated := current.DeepCopy()
 	updated.Labels, updated.Data = desired.Labels, desired.Data

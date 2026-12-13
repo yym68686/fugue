@@ -36,7 +36,7 @@ func main() {
 // This status routes only a failed *prepare* to the read-only observation
 // step. In particular, no executor failure can select a second writer.
 func releaseFailureExitCode(args []string, err error) int {
-	if len(args) == 5 && args[0] == "prepare" && errors.Is(err, errEdgeMixedActivation) {
+	if (len(args) == 5 || len(args) == 6) && args[0] == "prepare" && errors.Is(err, errEdgeMixedActivation) {
 		return 78
 	}
 	return 1
@@ -48,7 +48,7 @@ func run(args []string, output io.Writer) error {
 
 func runContext(ctx context.Context, args []string, output io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: fugue-declarative-release <plan|emit-github-output|emit-delivery|build|receipt|prepare|execute|guardian-submit|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
+		return errors.New("usage: fugue-declarative-release <plan|preflight|emit-github-output|emit-delivery|build|receipt|prepare|execute|guardian-submit|explain|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
 	}
 	switch args[0] {
 	case "plan":
@@ -68,7 +68,11 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 	case "execute", "resume-worker-drain":
 		return runExecuteContext(ctx, args, output)
 	case "guardian-submit":
-		return runGuardianSubmit(args, output)
+		return runGuardianSubmit(ctx, args, output)
+	case "explain":
+		return runExplain(ctx, args, output)
+	case "preflight":
+		return runPreflight(ctx, args, output)
 	case "repair-monitor":
 		return runRepairMonitorContext(ctx, args, output)
 	case "restore-monitor":
@@ -80,7 +84,7 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 	case "adopt-committed-monitor":
 		return runAdoptCommittedMonitorContext(ctx, args, output)
 	default:
-		return errors.New("usage: fugue-declarative-release <plan|emit-github-output|emit-delivery|build|receipt|prepare|execute|guardian-submit|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
+		return errors.New("usage: fugue-declarative-release <plan|preflight|emit-github-output|emit-delivery|build|receipt|prepare|execute|guardian-submit|explain|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ...")
 	}
 }
 
@@ -97,6 +101,9 @@ func runEmitDelivery(args []string, output io.Writer) error {
 		return err
 	}
 	value := "direct\n"
+	if release.WorkerTarget != nil && release.WorkerTarget.IdleSlotDigest != "" {
+		value = "fixed-worker\n"
+	}
 	if release.Delivery != nil {
 		if release.Delivery.Writer != "guardian" {
 			return errors.New("production delivery writer is unsupported")
@@ -107,9 +114,23 @@ func runEmitDelivery(args []string, output io.Writer) error {
 	return err
 }
 
-func runGuardianSubmit(args []string, output io.Writer) error {
-	if len(args) != 2 {
-		return errors.New("usage: fugue-declarative-release guardian-submit PLAN_DIR")
+func newGuardianStore(key releaseguardian.Key, namespace, dependency string) (*releaseguardian.KubeStore, error) {
+	config, err := loadComponentLeaseClientConfig()
+	if err != nil {
+		return nil, err
+	}
+	client, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return nil, fmt.Errorf("create Guardian client: %w", err)
+	}
+	return releaseguardian.NewKubeStore(client, []releaseguardian.TargetConfig{{
+		Key: key, Namespace: namespace, MonitorComponent: key.Component, DependencyService: dependency,
+	}})
+}
+
+func runGuardianSubmit(parent context.Context, args []string, output io.Writer) error {
+	if len(args) != 2 && len(args) != 3 {
+		return errors.New("usage: fugue-declarative-release guardian-submit PLAN_DIR [REPORT_FILE]")
 	}
 	files, err := readPlanDirectory(args[1])
 	if err != nil {
@@ -131,38 +152,53 @@ func runGuardianSubmit(args []string, output io.Writer) error {
 		return errors.New("component is not enrolled in Guardian delivery")
 	}
 	key := releaseguardian.Key{Component: release.ComponentID, Group: release.Delivery.Group}
-	config, err := loadComponentLeaseClientConfig()
+	bundle, err := releaseguardian.DecodeExecutionBundle(files, key)
 	if err != nil {
 		return err
 	}
-	client, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		return fmt.Errorf("create Guardian submission client: %w", err)
-	}
-	store, err := releaseguardian.NewKubeStore(client, []releaseguardian.TargetConfig{{
-		Key: key, Namespace: release.Workload.Namespace, MonitorComponent: release.ComponentID,
-		DependencyService: release.Delivery.DependencyService,
-	}})
+	store, err := newGuardianStore(key, release.Workload.Namespace, release.Delivery.DependencyService)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 	defer cancel()
-	_, desired, err := store.PublishDesired(ctx, key, files)
-	if err != nil {
-		return err
+	_, desired, submitErr := store.PublishDesired(ctx, key, files)
+	var status releaseguardian.ReleaseStatus
+	if submitErr == nil {
+		status, submitErr = store.WaitForTerminal(ctx, key, desired, 3*time.Second)
 	}
-	status, waitErr := store.WaitForTerminal(ctx, key, desired, 3*time.Second)
+	view := releaseguardian.Explanation{Attempt: releaseguardian.DescribeAttempt(bundle, desired, status, submitErr)}
+	var receipt []byte
 	if status.StatusDigest != "" {
-		raw, encodeErr := declarativerelease.CanonicalJSON(status)
-		if encodeErr != nil {
-			return encodeErr
-		}
-		if _, encodeErr = output.Write(append(raw, '\n')); encodeErr != nil {
-			return encodeErr
+		view.Status = &status
+		receipt, err = declarativerelease.CanonicalJSON(status)
+		if err != nil {
+			return errors.Join(submitErr, err)
 		}
 	}
-	return waitErr
+	if submitErr != nil && canCheckCommittedEdge(bundle, desired, status) {
+		var adopted bytes.Buffer
+		if err := recoverVerifiedEdge(parent, store, bundle, desired, args[1], &adopted); err != nil {
+			submitErr = errors.Join(submitErr, err)
+		} else {
+			receipt, submitErr = bytes.TrimSpace(adopted.Bytes()), nil
+			view.Attempt.Outcome, view.Attempt.CommitState, view.Attempt.Next = "monitor_recovered", "committed", ""
+		}
+	}
+	if len(receipt) != 0 {
+		_, err = output.Write(append(receipt, '\n'))
+	}
+	if len(args) == 3 {
+		readCtx, stop := context.WithTimeout(parent, 15*time.Second)
+		defer stop()
+		if monitor, readErr := store.LoadRecord(readCtx, key); readErr == nil {
+			view.Monitor = &monitor
+		} else {
+			view.MonitorError = readErr.Error()
+		}
+		err = errors.Join(err, writeReport(args[2], view))
+	}
+	return errors.Join(submitErr, err)
 }
 
 func runPlan(args []string, output io.Writer) error {
@@ -212,6 +248,9 @@ func runPlan(args []string, output io.Writer) error {
 		parentRaw, parentErr := exec.Command("git", "rev-parse", headSHA+"^").Output()
 		if parentErr != nil || strings.TrimSpace(string(parentRaw)) != baseSHA {
 			return errors.New("runtime production atom must be one direct-child commit")
+		}
+		if err := bindWorkerTargets(registry, plan.Releases); err != nil {
+			return err
 		}
 	}
 	current := make(map[string]declarativerelease.Intent, len(plan.Releases))
@@ -630,13 +669,26 @@ func runEmitGitHubOutput(args []string) error {
 	return closeErr
 }
 
-func runPrepare(args []string, output io.Writer) error {
-	if len(args) != 5 {
-		return errors.New("usage: fugue-declarative-release prepare PLAN COMPONENT ARTIFACT_RECEIPT PLAN_DIR")
+func runPrepare(args []string, output io.Writer) (resultErr error) {
+	if len(args) != 5 && len(args) != 6 {
+		return errors.New("usage: fugue-declarative-release prepare PLAN COMPONENT ARTIFACT_RECEIPT PLAN_DIR [REPORT_FILE]")
 	}
 	plan, err := readPlan(args[1])
 	if err != nil {
 		return err
+	}
+	release, err := selectedRelease(plan, args[2])
+	if err != nil {
+		return err
+	}
+	if len(args) == 6 {
+		defer func() {
+			if resultErr != nil {
+				a := releaseguardian.PreflightAttempt(plan.HeadSHA, release, resultErr)
+				a.Outcome = "prepare_blocked"
+				resultErr = errors.Join(resultErr, writeReport(args[5], releaseguardian.Explanation{Attempt: a}))
+			}
+		}()
 	}
 	if err := verifyReleaseCheckout(plan.HeadSHA); err != nil {
 		return err
@@ -653,38 +705,19 @@ func runPrepare(args []string, output io.Writer) error {
 	if closeReceiptErr != nil {
 		return closeReceiptErr
 	}
-	release, err := selectedRelease(plan, args[2])
-	if err != nil {
-		return err
-	}
-	manifestRaw, err := os.ReadFile(release.ManifestPath)
-	if err != nil {
-		return err
-	}
-	manifestRaw, err = declarativerelease.MaterializeManifestTemplate(manifestRaw, release.ManifestVariables)
+	manifestRaw, err := checkedManifest(release)
 	if err != nil {
 		return err
 	}
 	var exactGuardianLKG []byte
 	var lkgManifest []byte
 	if release.Delivery != nil && release.Delivery.Writer == "guardian" {
-		config, configErr := loadComponentLeaseClientConfig()
-		if configErr != nil {
-			return configErr
-		}
-		client, clientErr := kubernetes.NewForConfig(config)
-		if clientErr != nil {
-			return fmt.Errorf("create Guardian LKG client: %w", clientErr)
-		}
-		store, storeErr := releaseguardian.NewKubeStore(client, []releaseguardian.TargetConfig{{
-			Key:       releaseguardian.Key{Component: release.ComponentID, Group: release.Delivery.Group},
-			Namespace: release.Workload.Namespace, MonitorComponent: release.ComponentID,
-			DependencyService: release.Delivery.DependencyService,
-		}})
+		key := releaseguardian.Key{Component: release.ComponentID, Group: release.Delivery.Group}
+		store, storeErr := newGuardianStore(key, release.Workload.Namespace, release.Delivery.DependencyService)
 		if storeErr != nil {
 			return storeErr
 		}
-		exactGuardianLKG, err = store.LoadStableLKG(context.Background(), releaseguardian.Key{Component: release.ComponentID, Group: release.Delivery.Group}, release)
+		exactGuardianLKG, err = store.LoadStableLKG(context.Background(), key, release)
 		if err != nil {
 			return err
 		}

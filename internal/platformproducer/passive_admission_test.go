@@ -64,6 +64,37 @@ func TestPassiveIdentityChangeAndHardRestriction(t *testing.T) {
 	}
 }
 
+func TestPassiveRecoveryNeverReusesSuccessFromBeforeQuotaReset(t *testing.T) {
+	hold, prior, start := singleRecoveryFixture(t)
+	hold.Reason = "quota_exhausted"
+	reset := start.Add(time.Hour)
+	hold.Recovery = &OfflineEdgeRecoveryPolicy{PassiveSince: start, SuccessThreshold: 1, FailureThreshold: 1, QuotaReset: &QuotaReset{Mode: "scheduled_reset", ResetAt: reset}}
+	code, zero := prior.Capacity.Code, time.Time{}
+	state := (OfflineRecoveryObservation{}).RecordPassive(hold, code, zero, zero, start)
+	old := reset.Add(-time.Second)
+	state = state.RecordPassive(hold, code, zero, old, reset)
+	if state.Admitted || state.Successes != 0 || state.ForPublication(hold, old).Trial {
+		t.Fatalf("credited pre-reset request: %+v", state)
+	}
+	state.FirstSuccess, state.LastSuccess, state.LastAttempt = old, old, old
+	state.Admitted, state.Successes, state.LastResult = true, 1, "passive_forward_verified"
+	if state.Ready(hold, reset) {
+		t.Fatal("legacy quorum bypassed reset")
+	}
+	if stale := state.ForPublication(hold, reset); stale.Trial || stale.Admitted || stale.Ready(hold, reset) {
+		t.Fatal("invalid quorum was converted into trial without a fresh observation")
+	}
+	state = state.RecordPassive(hold, code, zero, old, reset)
+	trial := state.ForPublication(hold, reset)
+	if !trial.Ready(hold, reset) || !trial.Trial || trial.Admitted || !trial.LastSuccess.IsZero() {
+		t.Fatalf("wanted trial only: %+v", trial)
+	}
+	state = state.RecordPassive(hold, code, zero, reset, reset)
+	if !state.Admitted || !state.ForPublication(hold, reset).Ready(hold, reset) {
+		t.Fatalf("new window success rejected: %+v", state)
+	}
+}
+
 func TestPassiveTrialRequiresRuntimeAndAuthorization(t *testing.T) {
 	hold, prior, start := singleRecoveryFixture(t)
 	hold.Reason = "network_unavailable"

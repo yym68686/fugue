@@ -85,6 +85,9 @@ func (plan Plan) ValidateBound() error {
 		if err := release.Transition.validate(Component{ID: release.ComponentID, Workload: release.Workload, ArtifactTargets: release.ArtifactTargets}); err != nil {
 			return fmt.Errorf("bound release %d transition: %w", index, err)
 		}
+		if err := release.ValidateWorkerTarget(); err != nil {
+			return fmt.Errorf("bound release %d Worker target: %w", index, err)
+		}
 		if release.ExpectedPreviousPresent {
 			if !shaPattern.MatchString(release.ExpectedPreviousConfigSHA) ||
 				!shaPattern.MatchString(release.ExpectedPreviousManifestSHA) ||

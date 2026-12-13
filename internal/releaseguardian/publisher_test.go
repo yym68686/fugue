@@ -82,6 +82,27 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 	restoredSnapshot, err := store.Load(context.Background(), key)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(restoredSnapshot.Record != stableGuardian || restoredSnapshot.CurrentRecordDigest != stableGuardian.RecordDigest || restoredSnapshot.LKGMonitorRecordDigest != stableRecord.RecordDigest), "restored snapshot=%+v", restoredSnapshot)
+	// The next healthy observation must not overwrite the reason why this
+	// generation failed, or turn the previous stable revision into a success.
+	snapshot.failedOutcome = "failed-no-write"
+	settled := ReleaseStatus{Component: key.Component, Group: key.Group, State: StateLKGStable,
+		CurrentRecordDigest: restored.RecordDigest, TargetRecordDigest: restored.RecordDigest, LastSuccessfulLKG: restored.RecordDigest,
+		Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), Reason: ErrNodeWorkerGroupMode.Error(),
+		RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}
+	ctx := context.Background()
+	mustNoErr(t, store.UpdateStatus(ctx, snapshot, testkit.Must(settled.Seal())(t)))
+	settled.State, settled.Reason, settled.RolloutReceiptDigest = StateStable, "healthy", ""
+	mustNoErr(t, store.UpdateStatus(ctx, restoredSnapshot, testkit.Must(settled.Seal())(t)))
+	view := testkit.Must(store.Explain(ctx, key))(t)
+	if view.Monitor == nil || *view.Monitor != stableGuardian || view.Status == nil || view.Status.State != StateStable ||
+		view.Attempt.Outcome != "rejected" || view.Attempt.CommitState != "not_committed" || view.Attempt.Generation != desired.Generation ||
+		view.Attempt.Revision != record.ConfigSHA || view.Attempt.Reason != ErrNodeWorkerGroupMode.Error() || !strings.Contains(view.Attempt.Next, "node-scoped") {
+		t.Fatalf("wrong serving or candidate evidence: %+v", view)
+	}
+	observed, waitErr := store.WaitForTerminal(ctx, key, desired, time.Second)
+	if got := DescribeAttempt(snapshot.Bundle, desired, observed, waitErr); waitErr == nil || got != view.Attempt {
+		t.Fatalf("publisher and read-only diagnostic disagree: %+v %v", got, waitErr)
+	}
 	freshCandidate := guardianCandidateWithResourceVersion(t, candidate, "11")
 	retriedRecord, retriedDesired, err := store.PublishDesired(context.Background(), key, freshCandidate)
 	mustNoErr(t, err)
@@ -89,6 +110,9 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 	executionMap, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), executionSnapshotName(key, 4), metav1.GetOptions{})
 	testkit.Requiref(t, !(err != nil || executionMap.Immutable == nil || !*executionMap.Immutable || executionMap.Data["record-digest"] != record.RecordDigest), "fresh execution snapshot=%+v err=%v", executionMap, err)
 	retriedSnapshot := testkit.Must(store.Load(context.Background(), key))(t)
+	if v := testkit.Must(store.Explain(ctx, key))(t); v.Attempt.Generation != retriedDesired.Generation || v.Attempt.Outcome != "unknown" || v.Attempt.Reason == view.Attempt.Reason {
+		t.Fatalf("earlier failure leaked into a new execution: %+v", v.Attempt)
+	}
 	testkit.Requiref(t, !(retriedSnapshot.Bundle.Prepared.Prewrite.ResourceVersion != "11" || retriedSnapshot.Bundle.Prepared.PlanDigest == snapshot.Bundle.Prepared.PlanDigest), "fresh execution snapshot was not selected: %+v", retriedSnapshot.Bundle.Prepared)
 	immutableTarget := testkit.Must(client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), releaseRecordName(key, record.RecordDigest), metav1.GetOptions{}))(t)
 	var embedded declarativerelease.ExecutionPlan
@@ -431,7 +455,8 @@ func TestWaitForTerminalRecognizesSuccessAndExactLKGCompensation(t *testing.T) {
 		wantErr    bool
 		wantReason string
 	}{
-		{name: "stable target", status: ReleaseStatus{Component: key.Component, Group: key.Group, State: StateStable, CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: otherDigest, Health: health, Reason: "forward verified", ObservedAt: now.Format(time.RFC3339Nano)}, desired: candidate},
+		{name: "stable target", status: ReleaseStatus{Component: key.Component, Group: key.Group, State: StateStable, CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: testDigest, Health: health, Reason: "forward verified", ObservedAt: now.Format(time.RFC3339Nano)}, desired: candidate},
+		{name: "stable but predecessor is still LKG", status: ReleaseStatus{Component: key.Component, Group: key.Group, State: StateStable, CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: otherDigest, Health: health, Reason: "forward verified", ObservedAt: now.Format(time.RFC3339Nano)}, desired: candidate, wantErr: true, wantReason: "last known good"},
 		{name: "accepted target with preserved route degradation", status: ReleaseStatus{Component: key.Component, Group: key.Group, State: StateDegraded, CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: testDigest, Health: degradedRouteHealth, Reason: "independent route canary is degraded", ObservedAt: now.Format(time.RFC3339Nano)}, desired: candidate},
 		{
 			name:    "known LKG compensation",

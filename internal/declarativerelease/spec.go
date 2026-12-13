@@ -216,9 +216,55 @@ type PlanRelease struct {
 	ArtifactTargets             []ArtifactTarget        `json:"artifactTargets,omitempty"`
 	Workload                    Workload                `json:"workload"`
 	Transition                  *Transition             `json:"transition,omitempty"`
+	WorkerTarget                *WorkerTarget           `json:"workerTarget,omitempty"`
 	Health                      []HealthProbe           `json:"health"`
 	Concurrency                 string                  `json:"concurrency"`
 	Delivery                    *Delivery               `json:"delivery,omitempty"`
+}
+
+// WorkerTarget is included in the plan digest. Node releases only prepare a
+// candidate. Changing a listener still requires its own exact handoff journal.
+type WorkerTarget struct {
+	Scope          string `json:"scope"`
+	Group          string `json:"group"`
+	Node           string `json:"node,omitempty"`
+	Slot           string `json:"slot,omitempty"`
+	NodeUID        string `json:"nodeUID,omitempty"`
+	IdleSlotDigest string `json:"idleSlotDigest,omitempty"`
+}
+
+func (r PlanRelease) ValidateWorkerTarget() error {
+	t := r.WorkerTarget
+	if t == nil { // Stored plans predate explicit scope. New plans bind it before signing.
+		return nil
+	}
+	if !edgeGroupIDPattern.MatchString(t.Group) {
+		return errors.New("Worker target group is invalid")
+	}
+	if r.Transition != nil && r.Transition.EdgeGroupAB != nil {
+		if *t != (WorkerTarget{Scope: "group", Group: r.Transition.EdgeGroupAB.GroupID}) || r.Delivery == nil || r.Delivery.Writer != "guardian" {
+			return errors.New("group release does not match its Guardian transition")
+		}
+		return nil
+	}
+	if t.Scope != "node" || r.Delivery != nil || r.Transition != nil || r.Workload.Container != "edge" || !manifestVariableValuePattern.MatchString(t.Node) {
+		return errors.New("node Worker preparation requires one explicit node and a direct workload")
+	}
+	if r.Workload.Kind == "Job" {
+		if t.Slot != "" {
+			return errors.New("Worker prewarm cannot change a slot")
+		}
+	} else if t.Slot != "a" && t.Slot != "b" {
+		return errors.New("Worker candidate has no exact slot")
+	}
+	if r.Workload.Kind == "DaemonSet" {
+		if !digestPattern.MatchString(t.IdleSlotDigest) || t.NodeUID == "" {
+			return errors.New("fixed Worker preparation requires an exact idle slot declaration")
+		}
+	} else if t.IdleSlotDigest != "" || t.NodeUID != "" {
+		return errors.New("idle slot replacement requires a fixed Worker")
+	}
+	return nil
 }
 
 // DecodeRegistry accepts exactly one strict JSON document.
@@ -892,6 +938,12 @@ func BindIntents(registry Registry, plan Plan, current, previous map[string]Inte
 		if component.Delivery != nil {
 			copyDelivery := *component.Delivery
 			release.Delivery = &copyDelivery
+		}
+		if release.Transition != nil && release.Transition.EdgeGroupAB != nil && release.Delivery != nil {
+			release.WorkerTarget = &WorkerTarget{Scope: "group", Group: release.Transition.EdgeGroupAB.GroupID}
+		}
+		if err := release.ValidateWorkerTarget(); err != nil {
+			return Plan{}, fmt.Errorf("bind Worker target %q: %w", component.ID, err)
 		}
 	}
 	unsigned, err := CanonicalJSON(plan)

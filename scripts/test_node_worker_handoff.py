@@ -31,6 +31,15 @@ class Fixture:
     def now(self):
         return self.clock
 
+    def phase(self, observed):
+        if observed == self.before:
+            return "pending"
+        if observed == self.activation:
+            return "activated"
+        if self.failure == "reverted":
+            return "reverted"
+        raise ValueError("unexpected activation")
+
     def pause(self, seconds):
         self.clock += datetime.timedelta(seconds=seconds)
 

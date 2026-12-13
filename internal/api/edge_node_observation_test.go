@@ -1,13 +1,59 @@
 package api
 
 import (
+	"fmt"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	"fugue/internal/testkit"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 )
+
+func TestIndexedHoldsPreserveIdentityAndOrder(t *testing.T) {
+	node := model.EdgeNode{ID: "n", EdgeGroupID: "group", PublicIPv4: "192.0.2.1"}
+	holds := []platformproducer.OfflineEdge{{EdgeID: "n", EdgeGroupID: "other", Reason: "quota_exhausted"}, {EdgeID: "peer"}, {EdgeID: "n", EdgeGroupID: node.EdgeGroupID, PublicIPv4: node.PublicIPv4, Reason: "network_unavailable"}}
+	byID := indexOfflineHolds(holds)
+	if !reflect.DeepEqual(byID[node.ID], []platformproducer.OfflineEdge{holds[0], holds[2]}) || byID["absent"] != nil {
+		t.Fatal("lost duplicate or first-match order")
+	}
+	for _, state := range []string{"allowed", "unavailable"} {
+		intent := model.EdgeDNSAdmissionIntent{State: state}
+		got := dnsAdmissionForNode(node, intent, byID[node.ID])
+		if !reflect.DeepEqual(got, dnsAdmissionForNode(node, intent, holds)) || (state == "allowed" && got.State != "identity_conflict") {
+			t.Fatalf("changed admission: %+v", got)
+		}
+	}
+}
+
+func BenchmarkBatchDNSAdmission(b *testing.B) {
+	nodes := make([]model.EdgeNode, 1000)
+	holds := make([]platformproducer.OfflineEdge, len(nodes))
+	for i := range nodes {
+		nodes[i].ID = fmt.Sprintf("node-%04d", i)
+		holds[i].EdgeID = nodes[i].ID
+	}
+	for _, name := range []string{"scan", "index"} {
+		b.Run(name, func(b *testing.B) {
+			for b.Loop() {
+				var byID map[string][]platformproducer.OfflineEdge
+				if name == "index" {
+					byID = indexOfflineHolds(holds)
+				}
+				for _, node := range nodes {
+					batch := holds
+					if byID != nil {
+						batch = byID[node.ID]
+					}
+					if dnsAdmissionForNode(node, model.EdgeDNSAdmissionIntent{State: "allowed"}, batch).State != "suspended" {
+						b.Fatal(node.ID)
+					}
+				}
+			}
+		})
+	}
+}
 
 func TestEdgeInventoryObservationSeparatesAdmissionFromFreshness(t *testing.T) {
 	now := time.Now().UTC()

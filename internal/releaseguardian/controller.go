@@ -37,6 +37,8 @@ type Snapshot struct {
 	// that orphan pointer.
 	DesiredRecordMissing bool
 	Managed              bool
+	// Filled only from an exact executor receipt when sealing a failed attempt.
+	failedOutcome string
 }
 
 func (snapshot Snapshot) Validate(now time.Time) error {
@@ -304,6 +306,9 @@ func (controller *Controller) Reconcile(ctx context.Context, key Key) error {
 				status.State = StateVerifying
 				status.CurrentRecordDigest = snapshot.Record.RecordDigest
 			case "compensated", "failed-no-write":
+				if receipt.RecordDigest == snapshot.Record.RecordDigest {
+					snapshot.failedOutcome = receipt.Status
+				}
 				if receipt.Status == "failed-no-write" && receipt.WorkerDrainPlanDigest != "" &&
 					receipt.WorkerDrainPlanDigest == snapshot.Bundle.Prepared.PlanDigest && receipt.RecordDigest == snapshot.Record.RecordDigest {
 					status.State = StateRolloutPending

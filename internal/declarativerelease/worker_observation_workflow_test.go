@@ -1,7 +1,6 @@
 package declarativerelease
 
 import (
-	"encoding/json"
 	"errors"
 	"fugue/internal/testkit"
 	"gopkg.in/yaml.v3"
@@ -12,121 +11,62 @@ import (
 	"testing"
 )
 
-func TestWorkerWaitShellPreservesReceiptAndUnsuccessfulJob(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml")
-	mustNoErr(t, err)
+func TestGuardianStepRetainsBothResultsWithoutShellRecovery(t *testing.T) {
+	raw := testkit.Must(os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml"))(t)
 	var action struct {
 		Runs struct {
-			Steps []struct{ ID, If, Run, Name string }
+			Steps []struct {
+				ID, If, Run string
+				Continue    bool `yaml:"continue-on-error"`
+				Env, With   map[string]string
+			}
 		}
 	}
 	mustNoErr(t, yaml.Unmarshal(raw, &action))
-	var submit string
+	writers, uploads := 0, 0
 	for _, step := range action.Runs.Steps {
-		if step.ID == "execute_guardian" {
-			submit = step.Run
+		if strings.Contains(step.With["name"], "-terminal-") && step.If == "always()" {
+			testkit.ContainsAll(t, step.With["path"], "-terminal-report.json", "-execution-result.json")
+			uploads++
 		}
-	}
-	testkit.Require(t, submit != "", "missing submission step")
-	a, b := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
-	for _, tc := range []string{"wait", "stale-plan", "empty", "double", "different-component", "committed", "missing-receipt"} {
-		t.Run(tc, func(t *testing.T) {
+		if step.ID != "execute_guardian" {
+			testkit.NotContainsAny(t, step.Run, "adopt-committed-monitor", "guardian-submit")
+			continue
+		}
+		writers++
+		if step.Continue || step.If != "steps.delivery.outputs.writer == 'guardian'" {
+			t.Fatal("Guardian errors must fail the component job")
+		}
+		for _, rc := range []string{"0", "1"} {
 			dir := t.TempDir()
-			write := func(name, body string) string {
-				p := filepath.Join(dir, name)
-				mustNoErr(t, os.WriteFile(p, []byte(body), 0700))
-				return p
-			}
-			write("execution-plan.json", `{"component":"worker","planDigest":"`+a+`"}`)
-			out := write("outputs", "")
-			release := write("release", "#!/bin/sh\ncat \"$CASE_INPUT\"\nexit 1\n")
-			status := map[string]string{"component": "worker", "state": "rollout_pending", "workerDrainPlanDigest": a, "rolloutReceiptDigest": b, "currentRecordDigest": a, "lastSuccessfulLkg": a, "targetRecordDigest": b}
-			switch tc {
-			case "stale-plan":
-				status["workerDrainPlanDigest"] = b
-			case "committed":
-				status["currentRecordDigest"] = b
-			case "different-component":
-				status["component"] = "other"
-			case "missing-receipt":
-				delete(status, "rolloutReceiptDigest")
-			}
-			raw, err := json.Marshal(status)
-			mustNoErr(t, err)
-			payload := string(raw)
-			if tc == "empty" {
-				payload = ""
-			}
-			if tc == "double" {
-				payload += "\n" + payload
-			}
-			in := write("in", payload)
-			result := filepath.Join(dir, "result")
-			cmd := exec.Command("bash", "-c", submit)
-			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "RELEASE_TOOL=" + release, "RESULT=" + result, "EXECUTION=" + dir, "GITHUB_OUTPUT=" + out, "CASE_INPUT=" + in}
-			msg, err := cmd.CombinedOutput()
+			tool := filepath.Join(dir, "submit")
+			mustNoErr(t, os.WriteFile(tool, []byte(`#!/bin/sh
+set -eu
+test "$1" = guardian-submit && test "$2" = plan || exit 13
+printf 'attempt' >"$3"
+printf 'serving'
+exit "$RC"
+`), 0700))
+			cmd := exec.Command("bash", "-c", step.Run)
+			cmd.Dir = dir
+			cmd.Env = []string{"RELEASE_TOOL=" + tool, "EXECUTION=plan", "REPORT=report", "RESULT=result", "RC=" + rc}
+			err := cmd.Run()
 			var exit *exec.ExitError
-			testkit.Requiref(t, !(!errors.As(err, &exit) || exit.ExitCode() != 1), "submit outcome=%v %s", err, msg)
-			flag, err := os.ReadFile(out)
-			testkit.Requiref(t, !(err != nil || (string(flag) == "worker_drain_wait=true\n") != (tc == "wait")), "unexpected classification %q, %v", flag, err)
-			artifact, err := os.ReadFile(result)
-			testkit.Require(t, !(err != nil || string(artifact) != payload), "original receipt was lost")
-		})
-	}
-}
-
-func TestGuardianFailureAdoptionUsesOnlyExactEdgeABPlan(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml")
-	mustNoErr(t, err)
-	var action struct {
-		Runs struct{ Steps []struct{ ID, Run string } }
-	}
-	mustNoErr(t, yaml.Unmarshal(raw, &action))
-	var resolve string
-	for _, step := range action.Runs.Steps {
-		if step.ID == "resolve_guardian_failure" {
-			resolve = step.Run
+			if rc == "0" && err != nil || rc == "1" && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+				t.Fatalf("Guardian returned %s, action returned %v", rc, err)
+			}
+			for file, want := range map[string]string{"report": "attempt", "result": "serving"} {
+				if got := string(testkit.Must(os.ReadFile(filepath.Join(dir, file)))(t)); got != want {
+					t.Fatalf("%s lost or overwritten: %s", file, got)
+				}
+			}
 		}
 	}
-	testkit.Require(t, resolve != "", "missing Guardian failure step")
-	const ordinary = `{"component":"api","delivery":{"writer":"guardian"}}`
-	const edge = `{"component":"edge-client-us","delivery":{"writer":"guardian"},"transition":{"type":"edge-group-ab","edgeGroupAB":{}}}`
-	for _, tc := range []struct {
-		name, component, releases string
-		wantsAdoption             bool
-	}{
-		{"ordinary API", "api", ordinary + "," + edge, false},
-		{"different Edge target", "edge-client-de", edge, false},
-		{"duplicate Edge entries", "edge-client-us", edge + "," + edge, false},
-		{"exact Edge transition", "edge-client-us", ordinary + "," + edge, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			write := func(name, content string) string {
-				t.Helper()
-				path := filepath.Join(dir, name)
-				mustNoErr(t, os.WriteFile(path, []byte(content), 0700))
-				return path
-			}
-			write("release-plan.json", `{"releases":[`+tc.releases+`]}`)
-			result := write("result", "original\n")
-			tool := write("tool", "#!/bin/sh\n[ \"$1\" = adopt-committed-monitor ] || exit 2\nprintf 'adopted\\n'\n")
-			cmd := exec.Command("bash", "-c", resolve)
-			cmd.Env = append(os.Environ(), "COMPONENT="+tc.component, "EXECUTION="+dir, "RESULT="+result, "RELEASE_TOOL="+tool)
-			output, err := cmd.CombinedOutput()
-			testkit.Requiref(t, (err == nil) == tc.wantsAdoption, "resolution = %v, stdout/stderr %s", err, output)
-			want := "original\n"
-			if tc.wantsAdoption {
-				want = "adopted\n"
-			}
-			observed, err := os.ReadFile(result)
-			testkit.Requiref(t, !(err != nil || string(observed) != want), "receipt = %q, error = %v, want %q", observed, err, want)
-		})
+	if writers != 1 || uploads != 1 {
+		t.Fatalf("Guardian steps %d, uploads %d", writers, uploads)
 	}
 }
 
-// Exercise the actual shell in the composite action. No Kubernetes, network,
-// registry, or actual Go build: prepare's exit status is the injected input.
 func TestWorkerObservationCannotTurnFailedPrepareIntoRelease(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml")
 	mustNoErr(t, err)
@@ -152,7 +92,7 @@ func TestWorkerObservationCannotTurnFailedPrepareIntoRelease(t *testing.T) {
 				release := write("release", "#!/bin/sh\nexit \"$RC\"\n")
 				out := write("outputs", "")
 				cmd := exec.Command("bash", "-c", step.Run)
-				cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RELEASE_TOOL=" + release, "PLAN=p", "RECEIPT=a", "COMPONENT=c", "EXECUTION=e", "GITHUB_OUTPUT=" + out, "RC=" + rc}
+				cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RELEASE_TOOL=" + release, "PLAN=p", "RECEIPT=a", "COMPONENT=c", "EXECUTION=e", "REPORT=" + filepath.Join(dir, "outcome", "report.json"), "GITHUB_OUTPUT=" + out, "RC=" + rc}
 				msg, err := cmd.CombinedOutput()
 				var exit *exec.ExitError
 				testkit.Requiref(t, !((rc == "0") != (err == nil) || (rc == "1" || rc == "78") && (!errors.As(err, &exit) || exit.ExitCode() != map[string]int{"1": 1, "78": 78}[rc])), "prepare %s: %v %s", rc, err, msg)

@@ -50,11 +50,13 @@ runs:
         PLAN: ${{ runner.temp }}/fugue-release-plan/fugue-production-release-plan.json
         RECEIPT: ${{ runner.temp }}/fugue-component-artifact/fugue-${{ inputs.component }}-artifact-receipt.json
         EXECUTION: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-${{ github.run_id }}-${{ github.run_attempt }}
+        REPORT: ${{ runner.temp }}/outcome-${{ github.run_id }}-${{ github.run_attempt }}/${{ inputs.component }}/fugue-${{ inputs.component }}-terminal-report.json
         RELEASE_TOOL: ${{ runner.temp }}/fugue-declarative-release
       run: |
         set -euo pipefail
+        mkdir -p "$(dirname "$REPORT")"
         go build -trimpath -o "${RELEASE_TOOL}" ./cmd/fugue-declarative-release
-        if "${RELEASE_TOOL}" prepare "${PLAN}" "${COMPONENT}" "${RECEIPT}" "${EXECUTION}"; then
+        if "${RELEASE_TOOL}" prepare "${PLAN}" "${COMPONENT}" "${RECEIPT}" "${EXECUTION}" "${REPORT}"; then
           exit 0
         else
           rc=$?
@@ -102,12 +104,12 @@ runs:
         set -euo pipefail
         writer="$("${RELEASE_TOOL}" emit-delivery "${PLAN}" "${COMPONENT}")"
         case "${writer}" in
-          direct|guardian) ;;
+          direct|guardian|fixed-worker) ;;
           *) echo "unsupported production writer" >&2; exit 1 ;;
         esac
         printf 'writer=%s\n' "${writer}" >>"${GITHUB_OUTPUT}"
     - name: Verify the optional unselected Front rollout boundary
-      if: steps.delivery.outputs.writer == 'direct'
+      if: steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker'
       id: unselected_front
       shell: bash
       env:
@@ -168,7 +170,7 @@ runs:
           python3 -B -m scripts.check_unselected_dns_roll "$guard" --target "$target" --namespace "$ns"
         fi
     - name: Verify dormant Passive ASN backend wiring
-      if: steps.delivery.outputs.writer == 'direct'
+      if: steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker'
       shell: bash
       env:
         COMPONENT: ${{ inputs.component }}
@@ -227,32 +229,32 @@ runs:
           python3 -B -m scripts.check_passive_asn_backend_stage "$lkg" "$dir/resources.json" "$config" --workload "$target" --namespace "$ns"
         fi
     - name: Execute one direct declarative component atom
-      if: steps.delivery.outputs.writer == 'direct'
+      if: steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker'
       id: execute_direct
       continue-on-error: true
       shell: bash
       env:
+        WRITER: ${{ steps.delivery.outputs.writer }}
         COMPONENT: ${{ inputs.component }}
+        PLAN: ${{ runner.temp }}/fugue-release-plan/fugue-production-release-plan.json
         EXECUTION: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-${{ github.run_id }}-${{ github.run_attempt }}
         FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
         FUGUE_REGISTRY_PASSWORD: ${{ inputs.registry-token }}
-        RESULT: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-result.json
+        RESULT: ${{ runner.temp }}/outcome-${{ github.run_id }}-${{ github.run_attempt }}/${{ inputs.component }}/fugue-${{ inputs.component }}-execution-result.json
         RELEASE_TOOL: ${{ runner.temp }}/fugue-declarative-release
       run: |
         set -euo pipefail
-        workload="$(jq -er --arg id "$COMPONENT" '[.releases[]|select(.component==$id)] | if length == 1 then .[0].workload | [.kind,.container] | join("/") else error("ambiguous component") end' "$EXECUTION/release-plan.json")"
-        guard="deploy/releases/$COMPONENT/idle-slot.json"
-        if [[ "$workload" == 'DaemonSet/edge' || -e "$guard" || -L "$guard" ]]; then
-          echo 'fixed_worker=true' >>"$GITHUB_OUTPUT"
-          test -f "$guard" && test ! -L "$guard" || exit 1
+        if [[ "$WRITER" == 'fixed-worker' ]]; then
+          intent=$(jq -er --arg id "$COMPONENT" '.releases[] | select(.component == $id) | .intentPath' "$PLAN")
+          guard="$(dirname "$intent")/idle-slot.json"
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "deploy/releases/$COMPONENT" deploy/releases/components.json deploy/releases/edge-groups.json .github/actions/deploy-declarative-component/action.yml scripts/replace_idle_worker_slot.py scripts/run_node_worker_handoff.py scripts/retire_front_hostport.py scripts/front_connection_witness.py scripts/observe_front_candidate.py scripts/reconcile_front_probe_transport.py
+          git diff --exit-code HEAD origin/main -- "$(dirname "$intent")" deploy/releases/components.json deploy/releases/edge-groups.json .github/actions/deploy-declarative-component/action.yml scripts/replace_idle_worker_slot.py scripts/run_node_worker_handoff.py scripts/retire_front_hostport.py scripts/front_connection_witness.py scripts/observe_front_candidate.py scripts/reconcile_front_probe_transport.py
           python3 -m scripts.replace_idle_worker_slot "$guard" "${EXECUTION}" "${RELEASE_TOOL}" "${RESULT}" "${RUNNER_TEMP}/fugue-worker-idle-replacement-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
         else
           "${RELEASE_TOOL}" execute "${EXECUTION}" >"${RESULT}"
         fi
     - name: Retain single-node Worker preparation evidence
-      if: always() && steps.execute_direct.outputs.fixed_worker == 'true'
+      if: always() && steps.delivery.outputs.writer == 'fixed-worker' && steps.execute_direct.outcome != 'skipped'
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
         name: fugue-fixed-worker-preparation-${{ inputs.component }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -262,69 +264,29 @@ runs:
     - name: Publish one immutable target to the in-cluster Guardian
       if: steps.delivery.outputs.writer == 'guardian'
       id: execute_guardian
-      continue-on-error: true
       shell: bash
       env:
-        EXECUTION: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-${{ github.run_id }}-${{ github.run_attempt }}
-        RESULT: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-result.json
-        RELEASE_TOOL: ${{ runner.temp }}/fugue-declarative-release
-      run: |
-        set -euo pipefail
-        rc=0
-        "${RELEASE_TOOL}" guardian-submit "${EXECUTION}" >"${RESULT}" || rc=$?
-        if (( rc != 0 )) && jq -es --slurpfile plan "${EXECUTION}/execution-plan.json" '
-          length == 1 and ($plan | length == 1) and (.[0] |
-          .state == "rollout_pending" and .component == $plan[0].component and
-          (.currentRecordDigest | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
-          (.targetRecordDigest | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
-          (.rolloutReceiptDigest | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
-          (.workerDrainPlanDigest | type == "string" and test("^sha256:[0-9a-f]{64}$")) and
-          .workerDrainPlanDigest == $plan[0].planDigest and
-          .currentRecordDigest == .lastSuccessfulLkg and .currentRecordDigest != .targetRecordDigest)
-        ' "${RESULT}" >/dev/null; then
-          echo 'worker_drain_wait=true' >>"${GITHUB_OUTPUT}"
-        fi
-        exit "${rc}"
-    - name: Resolve failed Guardian status without widening adoption
-      if: steps.delivery.outputs.writer == 'guardian' && steps.execute_guardian.outcome == 'failure' && steps.execute_guardian.outputs.worker_drain_wait != 'true'
-      id: resolve_guardian_failure
-      shell: bash
-      env:
-        COMPONENT: ${{ inputs.component }}
         EXECUTION: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-${{ github.run_id }}-${{ github.run_attempt }}
         FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
         FUGUE_REGISTRY_PASSWORD: ${{ inputs.registry-token }}
-        RESULT: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-result.json
+        RESULT: ${{ runner.temp }}/outcome-${{ github.run_id }}-${{ github.run_attempt }}/${{ inputs.component }}/fugue-${{ inputs.component }}-execution-result.json
+        REPORT: ${{ runner.temp }}/outcome-${{ github.run_id }}-${{ github.run_attempt }}/${{ inputs.component }}/fugue-${{ inputs.component }}-terminal-report.json
         RELEASE_TOOL: ${{ runner.temp }}/fugue-declarative-release
       run: |
         set -euo pipefail
-        if ! jq -e --arg component "${COMPONENT}" '
-          [.releases[] | select(.component == $component and .delivery.writer == "guardian")] as $match |
-          ($match | length == 1) and ($match[0].transition.type == "edge-group-ab") and
-          ($match[0].transition.edgeGroupAB | type == "object")
-        ' "${EXECUTION}/release-plan.json" >/dev/null; then
-          echo 'Guardian did not produce a successful terminal result. Inspect the submission error and live status for this exact release.' >&2
-          exit 1
-        fi
-        "${RELEASE_TOOL}" adopt-committed-monitor "${EXECUTION}" >"${RESULT}.adopted"
-        mv "${RESULT}.adopted" "${RESULT}"
-    - name: Report retained Worker release waiting for connections
-      if: steps.execute_guardian.outputs.worker_drain_wait == 'true'
-      shell: bash
-      run: |
-        echo 'Guardian retained the desired Worker release. Live connections are still draining. The rollout has not completed.' >>"${GITHUB_STEP_SUMMARY}"
-        exit 1
+        "${RELEASE_TOOL}" guardian-submit "${EXECUTION}" "${REPORT}" >"${RESULT}"
     - name: Reconcile terminal state read-only after executor failure
-      if: steps.delivery.outputs.writer == 'direct' && steps.execute_direct.outcome == 'failure'
+      if: (steps.delivery.outputs.writer == 'direct' || steps.delivery.outputs.writer == 'fixed-worker') && steps.execute_direct.outcome == 'failure'
       shell: bash
       env:
         EXECUTION: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-${{ github.run_id }}-${{ github.run_attempt }}
         FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
         FUGUE_REGISTRY_PASSWORD: ${{ inputs.registry-token }}
-        RESULT: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-result.json
+        RESULT: ${{ runner.temp }}/outcome-${{ github.run_id }}-${{ github.run_attempt }}/${{ inputs.component }}/fugue-${{ inputs.component }}-execution-result.json
         RELEASE_TOOL: ${{ runner.temp }}/fugue-declarative-release
       run: |
         set -uo pipefail
+        if [[ -s "$RESULT" ]]; then cp "$RESULT" "$RESULT.initial" || exit 1; fi
         set +e
         "${RELEASE_TOOL}" reconcile "${EXECUTION}" "${RESULT}" >"${RESULT}.reconcile"
         rc=$?
@@ -340,7 +302,10 @@ runs:
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
         name: fugue-${{ inputs.component }}-terminal-${{ github.run_id }}-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-result.json
+        path: |
+          ${{ runner.temp }}/outcome-${{ github.run_id }}-${{ github.run_attempt }}/${{ inputs.component }}/fugue-${{ inputs.component }}-execution-result.json
+          ${{ runner.temp }}/outcome-${{ github.run_id }}-${{ github.run_attempt }}/${{ inputs.component }}/fugue-${{ inputs.component }}-execution-result.json.initial
+          ${{ runner.temp }}/outcome-${{ github.run_id }}-${{ github.run_attempt }}/${{ inputs.component }}/fugue-${{ inputs.component }}-terminal-report.json
         if-no-files-found: warn
         include-hidden-files: false
         retention-days: 30

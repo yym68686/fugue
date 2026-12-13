@@ -63,6 +63,11 @@ func TestEdgeWorkloadRefusesDurableFrontRepairFence(t *testing.T) {
 				client.ClearActions()
 				cluster := kubectlCluster{resources: client}
 				release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Namespace: namespace}}
+				release.Transition = &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: group}}
+				_, preflightErr := cluster.preflight(context.Background(), release)
+				if preflightErr == nil || errors.Is(preflightErr, releaseguardian.ErrNodeWorkerGroupMode) != tc.nodeMode {
+					t.Fatalf("preflight did not respect authority: %v", preflightErr)
+				}
 				_, err := cluster.readEdgeReleasePredecessor(context.Background(), release, declarativerelease.EdgeGroupABTransition{GroupID: group})
 				if err == nil || errors.Is(err, releaseguardian.ErrNodeWorkerGroupMode) != tc.nodeMode || len(client.Actions()) == 0 {
 					t.Fatalf("preparation did not respect authority: %v", err)

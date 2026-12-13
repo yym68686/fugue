@@ -14,6 +14,27 @@ from scripts.test_node_worker_handoff import Fixture
 
 
 class IdleSlotPreparationTests(unittest.TestCase):
+    def test_ingress_check_rejects_moved_predecessor_before_any_write(self):
+        c = dict(node='target', nodeUID='original', group='pool', front=dict(podUID='front', source='source', imageDigest='digest'),
+                 active=dict(podUID='worker', generation=4, source='release', imageDigest='digest'), probeIngress={})
+        k, live = unittest.mock.Mock(), unittest.mock.Mock()
+        k.get.return_value = {'immutable': True}
+        live.service_front.return_value = ({'metadata': {'uid':'front'}}, None)
+        live.worker_at.return_value = {'metadata': {'uid':'worker'}}
+        physical = {'metadata': {'uid':'original', 'labels':{'kubernetes.io/hostname':'target'}}}
+        activation = dict(active_slot='b', generation=4, worker_source_commit='release', worker_image_digest='digest')
+        with patch.object(idle.front, 'read', return_value=physical), patch.object(idle.front, 'state', return_value=activation), \
+             patch.object(idle.handoff, 'pin_image'), patch.object(idle.handoff, 'worker_process', return_value='process'):
+            self.assertEqual(idle.check_ingress(c, k, live)[2], 'process')
+            live.require_probe_ingress.assert_called_once()
+            activation['generation'] += 1
+            with self.assertRaisesRegex(ValueError, 'inactive slot'):
+                idle.check_ingress(c, k, live)
+            physical['metadata']['uid'] = 'replaced'
+            with self.assertRaisesRegex(ValueError, 'node changed'):
+                idle.check_ingress(c, k, live)
+            k.write_exclusion.assert_not_called()
+
     def test_preserves_prior_exclusions_and_rejects_unbound_changes(self):
         previous = ["node-b", "node-c"]
         template = {"spec": {"containers": [{"ports": [{"hostPort": port} for port in idle.slot_ports("a")]}],
@@ -428,10 +449,19 @@ class NodeWorkerDriverTests(unittest.TestCase):
         f = Fixture()
         f.journal["fixed_rotation"] = True
         f.activation["reason"] = "advance fixed Worker using journal " + f.journal["digest"]
-        self.assertEqual(driver.handoff.slot_phase(f.journal, f.activation), "activated")
+        cluster = unittest.mock.Mock()
+        cluster.exec_guardian.side_effect = [b"pending", b"activated", b"invalid"]
+        adapter = driver.ClaimedHandoff(cluster, {}, f.journal, "guardian")
+        self.assertEqual(adapter.phase(f.before), "pending")
+        self.assertEqual(adapter.phase(dict(f.before)), "pending")
+        self.assertEqual(adapter.phase(f.activation), "activated")
+        cluster.exec_guardian.assert_called_with("guardian", "node-worker-progress", driver.front.canonical({"journal": f.journal, "activation": f.activation}).encode())
+        self.assertEqual(cluster.exec_guardian.call_count, 2)
+        with self.assertRaisesRegex(ValueError, "unknown Guardian"):
+            adapter.phase(dict(f.activation, reason="unrelated"))
 
     def test_immutable_input_readback_does_not_repeat_a_lost_write(self):
-        adapter = driver.ClaimedHandoff(unittest.mock.Mock(), {}, {"recipient": {"group": "edge-group-fixture"}, "digest": "sha256:" + "b"*64})
+        adapter = driver.ClaimedHandoff(unittest.mock.Mock(), {}, {"recipient": {"group": "edge-group-fixture"}, "digest": "sha256:" + "b"*64}, {})
         adapter.cluster.ns = "system-fixture"
         target = {}
 
@@ -476,6 +506,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
                         return b"{}"
 
                     cluster.exec_guardian.side_effect = execute
+                    adapter_class.return_value.phase.return_value = "pending"
                     if result == "rejected_claim":
                         adapter_class.return_value.require_claim.side_effect = ValueError("missing journal")
                     exercise.return_value = {"outcome": "verified"}

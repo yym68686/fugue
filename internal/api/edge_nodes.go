@@ -112,10 +112,12 @@ func (s *Server) handleListEdgeNodes(w http.ResponseWriter, r *http.Request) {
 		nodes = freshEdgeNodes(nodes, now)
 	}
 	intent, holds := s.observeGlobalDNSAdmission(now)
+	byID := indexOfflineHolds(holds)
 	for index := range nodes {
 		nodes[index].Observation = observeEdgeNodeInventory(nodes[index], now)
-		nodes[index].Observation.DNSAdmissionIntent = dnsAdmissionForNode(nodes[index], intent, holds)
-		s.observeOfflineRecovery(nodes[index], nodes[index].Observation.DNSAdmissionIntent, holds, now)
+		forNode := byID[nodes[index].ID]
+		nodes[index].Observation.DNSAdmissionIntent = dnsAdmissionForNode(nodes[index], intent, forNode)
+		s.observeOfflineRecovery(nodes[index], nodes[index].Observation.DNSAdmissionIntent, forNode, now)
 	}
 	groups = activeEdgeGroupsForInventory(groups, nodes, nil)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{

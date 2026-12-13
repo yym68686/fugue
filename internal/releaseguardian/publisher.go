@@ -464,12 +464,11 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 				if !observedAt.Before(started) {
 					drainWait = ReleaseStatus{}
 					if (status.State == StateDegraded || status.State == StateStable || status.State == StateLKGStable) && store.restoredExpectedLKG(ctx, target, key, expected, status) {
-						var failure failedCandidate
 						restored := expected
 						restored.Generation++
 						restored.RecordDigest = status.CurrentRecordDigest
-						if decodeStrict([]byte(value.Data["failed-candidate.json"]), &failure) == nil && failure.matches(restored) && failure.Candidate.RecordDigest == expected.RecordDigest {
-							return status, fmt.Errorf("Guardian release restored its LKG; candidate %s failed (%s): %s", expected.RecordDigest, failure.Receipt, failure.Reason)
+						if failure := retainedFailure(value.Data, restored, status); failure != nil && failure.Candidate == expected {
+							return status, failure
 						}
 						return status, fmt.Errorf("Guardian release restored its LKG; candidate %s superseded; current health: %s", expected.RecordDigest, status.Reason)
 					}
@@ -479,8 +478,11 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 							drainWait = status
 						}
 					case StateStable:
-						if status.TargetRecordDigest == expected.RecordDigest && status.CurrentRecordDigest == expected.RecordDigest {
+						if stableTargetTerminal(status, expected) {
 							return status, nil
+						}
+						if status.TargetRecordDigest == expected.RecordDigest && status.CurrentRecordDigest == expected.RecordDigest {
+							return status, errStableTargetUnproven
 						}
 					case StateDegraded:
 						if deploymentRecoveryWait.StatusDigest == "" && degradedRouteTargetTerminal(status, expected) {
@@ -559,6 +561,13 @@ func (store *KubeStore) restoredExpectedLKG(ctx context.Context, target TargetCo
 	return err == nil && candidate.Immutable != nil && *candidate.Immutable &&
 		decodeStrict([]byte(candidate.Data["guardian-record.json"]), &record) == nil && record.Validate() == nil && record.Key() == key &&
 		record.RecordDigest == expected.RecordDigest && record.LKGRecordDigest == desired.RecordDigest
+}
+
+var errStableTargetUnproven = errors.New("stable observation does not establish the requested last known good record")
+
+func stableTargetTerminal(status ReleaseStatus, expected DesiredRelease) bool {
+	return status.State == StateStable && status.TargetRecordDigest == expected.RecordDigest &&
+		status.CurrentRecordDigest == expected.RecordDigest && status.LastSuccessfulLKG == expected.RecordDigest
 }
 
 func degradedRouteTargetTerminal(status ReleaseStatus, expected DesiredRelease) bool {

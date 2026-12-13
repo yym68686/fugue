@@ -154,6 +154,12 @@ func (o OfflineRecoveryObservation) RecordPassive(hold OfflineEdge, code Capacit
 		o = OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: digest, RouteCode: &code, PassiveIdentitySince: observed, LastAttempt: observed, PassiveFailure: o.PassiveFailure, Penalty: o.Penalty}
 	}
 	o.Trial = false
+	// An observation persisted by a previous release can predate the reset.
+	// Replay is allowed to keep the failure history, never its success quorum.
+	if p.QuotaReset != nil && o.Successes > 0 && !hold.TrialAuthorized(o.FirstSuccess) {
+		o.FirstSuccess, o.LastSuccess = time.Time{}, time.Time{}
+		o.Successes, o.Admitted, o.LastResult = 0, false, ""
+	}
 	if o.Penalty == nil && !o.PassiveFailure.IsZero() && !o.Admitted {
 		penalty := (edgeadmission.Penalty{}).Observe(o.PassiveFailure, time.Time{}, observed)
 		o.Penalty = &penalty
@@ -174,7 +180,7 @@ func (o OfflineRecoveryObservation) RecordPassive(hold OfflineEdge, code Capacit
 	if !success.After(p.PassiveSince) || !success.After(o.PassiveIdentitySince) || !success.After(o.PassiveFailure) || !success.After(o.LastSuccess) || o.Admitted {
 		return o
 	}
-	if hold.TrialAuthorized(observed) && o.Penalty != nil && o.Penalty.Suspended(success) {
+	if p.QuotaReset != nil && !hold.TrialAuthorized(success) || hold.TrialAuthorized(observed) && o.Penalty != nil && o.Penalty.Suspended(success) {
 		return o
 	}
 	if o.Successes == 0 {
@@ -195,19 +201,15 @@ func (o OfflineRecoveryObservation) Ready(hold OfflineEdge, at time.Time) bool {
 	if o.Trial {
 		return !o.Admitted && o.trialReady(hold, at)
 	}
-	if hold.Recovery != nil && hold.Recovery.QuotaReset != nil && !hold.TrialAuthorized(at) {
-		return false
-	}
 	p := hold.Recovery
 	if p != nil && !p.PassiveSince.IsZero() {
-		return p.Validate() == nil && p.Capacity == nil && o.Capacity == nil &&
-			o.EdgeID == hold.EdgeID && o.DeclarationDigest == OfflineRecoveryDigest(hold) &&
+		return p.Validate() == nil && o.passiveIdentityBound(hold, at) &&
+			(p.QuotaReset == nil || hold.TrialAuthorized(o.FirstSuccess)) &&
 			o.LastResult == "passive_forward_verified" && o.Admitted && o.Failures == 0 &&
-			!o.PassiveIdentitySince.Before(p.PassiveSince) && o.FirstSuccess.After(o.PassiveIdentitySince) &&
+			o.FirstSuccess.After(o.PassiveIdentitySince) &&
 			o.Successes == p.SuccessThreshold && o.FirstSuccess.After(p.PassiveSince) && o.FirstSuccess.After(o.PassiveFailure) &&
 			!o.FirstSuccess.After(o.LastSuccess) && (p.SuccessThreshold == 1 || o.LastSuccess.After(o.FirstSuccess)) &&
-			!o.LastSuccess.After(o.LastAttempt) && !o.LastAttempt.After(at) &&
-			o.RouteCode != nil && o.RouteCode.Valid() && (p.WorkerTarget == nil || p.WorkerTarget.Matches(*o.RouteCode))
+			!o.LastSuccess.After(o.LastAttempt)
 	}
 	if p != nil && p.WorkerTarget != nil {
 		if p.Capacity != nil {

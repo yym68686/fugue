@@ -24,31 +24,6 @@ def socket_target(address, port):
     return f"[{host}]:{port}" if host.version == 6 else f"{host}:{port}"
 
 
-def slot_phase(journal, observed):
-    """Recognize only the exact durable predecessor, candidate, or compensation."""
-    before, candidate = journal["expected"], journal["candidate"]
-    if observed == before:
-        return "pending"
-    if front.timestamp(observed["updated_at"]) < front.timestamp(journal["created_at"]):
-        raise ValueError("activation changed before this claimed journal")
-    state = dict(before)
-    state.pop("rollback_of_generation", None)
-    state["updated_at"] = observed["updated_at"]
-    reason_prefix = "fixed Worker" if journal.get("fixed_rotation") else "node Worker"
-    promoted = dict(state, generation=before["generation"] + 1, previous_slot=before["active_slot"],
-                    active_slot=candidate["Slot"], bundle_generation=candidate["BundleGeneration"],
-                    worker_source_commit=candidate["WorkerSourceCommit"], worker_image_digest=candidate["WorkerImageDigest"],
-                    operation="promote", reason="advance " + reason_prefix + " using journal " + journal["digest"])
-    reverted = dict(state, generation=before["generation"] + 2, previous_slot=candidate["Slot"],
-                    operation="rollback", rollback_of_generation=before["generation"] + 1,
-                    reason="restore " + reason_prefix + " using journal " + journal["digest"])
-    if observed == promoted:
-        return "activated"
-    if observed == reverted:
-        return "reverted"
-    raise ValueError("public Front durable activation changed outside this journal")
-
-
 def require_fact(ref, journal, slot, target):
     if (ref["front_uid"] != journal["recipient"]["pod_uid"] or not ref["id"] or len(ref["id"]) > 128
             or ref["slot"] != slot or ref["target"] != target):
@@ -58,8 +33,7 @@ def require_fact(ref, journal, slot, target):
 
 def require_verified(result, journal, state, witnessed):
     if (result.get("schema") != "edge-node-worker-result/v1" or result.get("journal_digest") != journal["digest"]
-            or result.get("outcome") != "verified" or result.get("activation") != state
-            or slot_phase(journal, state) != "activated"):
+            or result.get("outcome") != "verified" or result.get("activation") != state):
         raise ValueError("Guardian did not record the exact verified node handoff")
     w = result.get("witness") or {}
     if set(w) != set(witnessed) or any(w.get(k) != witnessed[k] for k in ("schema", "journal_digest")):
@@ -200,7 +174,7 @@ def verify_retirement(adapter, journal, result, state, old, check_old, check_new
 def handoff(adapter, profile, selected_front, address, probe, journal, *, probe_port=None,
             now=front.now, pause=time.sleep, open_tls=connection.HeldTLS, drain_record=None, retirement=None):
     """Adapter supplies disk readback and immutable arm/witness/result, not cutover."""
-    if slot_phase(journal, adapter.selected_activation()) != "pending":
+    if adapter.phase(adapter.selected_activation()) != "pending":
         raise ValueError("handoff must begin on the exact retained Worker")
     before, target = journal["expected"]["active_slot"], journal["candidate"]["Slot"]
     retained_port = 38443 if journal.get("overlap_predecessor") else (18443 if before == "a" else 28443)
@@ -260,7 +234,7 @@ def handoff(adapter, profile, selected_front, address, probe, journal, *, probe_
                      "opened_at": wire_time(opened), "deadline": wire_time(deadline)})
         while now() < deadline:
             state = adapter.selected_activation()
-            phase = slot_phase(journal, state)
+            phase = adapter.phase(state)
             if phase == "reverted":
                 raise ValueError("Guardian reverted the node Worker; no handoff verified")
             retained_serves(retained)
@@ -269,6 +243,8 @@ def handoff(adapter, profile, selected_front, address, probe, journal, *, probe_
             if phase == "pending":
                 pause(3)
                 continue
+            if phase != "activated":
+                raise ValueError("unrecognized Guardian activation phase")
             # Connection attempts are allowed to converge while the original
             # socket remains open. Never retry or reconnect the original.
             with ExitStack() as sockets:
