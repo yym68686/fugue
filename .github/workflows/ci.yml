@@ -1288,6 +1288,10 @@ jobs:
         if: steps.fixture_build.outputs.cold == 'true'
         with: {name: cold-fixture, path: '${{ runner.temp }}/cold.test', if-no-files-found: error}
       - run: go test ./cmd/fugue-origin-vip-trust
+      - name: Check retry deadlines and PostgreSQL test selection
+        run: |
+          go test -count=1 ./internal/store ./internal/operationqueue -run '^Test(RequeueWaitUsesDurableTransitionTime|RetryBackoffAndDurableAttemptIdentity)$'
+          python3 -B -m unittest scripts.test_select_postgres_regressions
       - name: Run the repository prepush contract
         env:
           PREPUSH_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
@@ -1437,16 +1441,30 @@ jobs:
           test -f "$declaration" && test ! -L "$declaration"
           test "$(git diff --name-only "$BASE_SHA" HEAD --)" = "$declaration"
           echo 'selected=true' >> "$GITHUB_OUTPUT"
-      - name: Run store-backed regressions on disposable PostgreSQL
-        timeout-minutes: 50
+      - name: Select store-backed PostgreSQL regressions
+        id: pg_tests
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          GH_TOKEN: ${{ github.ref_type == 'tag' && github.token || '' }}
         run: |
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- internal cmd go.mod go.sum scripts/test_postgres_store.sh .github/workflows/ci.yml; then exit 0; fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" != tag ]] && git diff --quiet "$base" HEAD -- internal cmd go.mod go.sum scripts/{test_postgres_store.sh,select_postgres_regressions.py,rehearse_postgres_cold_direct.sh} .github/workflows/ci.yml; then
+            echo 'unaffected=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 -B -m scripts.select_postgres_regressions "$base"
+      - name: ${{ steps.pg_tests.outputs.name || 'Run store-backed regressions on disposable PostgreSQL' }}
+        if: steps.pg_tests.outputs.unaffected != 'true' && !(github.ref_type == 'tag' && steps.pg_tests.outputs.reused == 'true')
+        timeout-minutes: 50
+        env:
+          BASE_SHA: ${{ steps.pg_tests.outputs.base }}
+          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
+        run: |
+          set -euo pipefail
           if ! command -v psql >/dev/null; then
             sudo apt-get update
             sudo apt-get install -y postgresql-client

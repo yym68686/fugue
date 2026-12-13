@@ -187,11 +187,23 @@ func TestRetryBackoffAndDurableAttemptIdentity(t *testing.T) {
 	op.UpdatedAt = now
 	op.OperationWait = model.NewOperationWait(model.WaitImageReplication, op.Status, now)
 	op.ResultMessage = "preparing replica"
-	if policy.RetryReady(op, now.Add(29*time.Second)) {
-		t.Fatal("retried before deadline")
+	if op.RetryAt == nil {
+		t.Fatal("missing retry deadline")
 	}
-	op.UpdatedAt = now.Add(20 * time.Second)
-	if !policy.RetryReady(op, now.Add(30*time.Second)) {
+	deadline := *op.RetryAt
+	op.UpdatedAt = deadline.Add(-time.Nanosecond)
+	repo := &testRepository{ops: []model.Operation{op}}
+	var queue Queue
+	claim := func(now time.Time) bool {
+		t.Helper()
+		_, ok, err := queue.Claim(repo, ForegroundActivate, func() time.Time { return now }, nil)
+		testkit.NoErr(t, err)
+		return ok
+	}
+	if claim(op.UpdatedAt) || len(repo.writes) != 0 {
+		t.Fatal("attempted a write before the deadline", repo.writes)
+	}
+	if !claim(deadline) {
 		t.Fatal("progress moved the retry deadline")
 	}
 	op.OperationWait = model.OperationWait{}

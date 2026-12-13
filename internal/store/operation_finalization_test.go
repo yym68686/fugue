@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
-	"fugue/internal/operationqueue/policy"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -43,12 +42,6 @@ func TestRequeueWaitUsesDurableTransitionTime(t *testing.T) {
 			if !op.UpdatedAt.Equal(stored) || op.RetryAt == nil || !op.RetryAt.Equal(deadline) {
 				t.Errorf("updated=%v retry=%v, want %v and %v", op.UpdatedAt, op.RetryAt, stored, deadline)
 			}
-			if policy.RetryReady(op, deadline.Add(-time.Nanosecond)) {
-				t.Error("retry became eligible before the persisted deadline")
-			}
-			if !policy.RetryReady(op, deadline) {
-				t.Error("retry still blocked 30 seconds after the persisted transition")
-			}
 		})
 	}
 }
@@ -61,14 +54,14 @@ func TestOperationWaitSurvivesMixedControllerVersions(t *testing.T) {
 	if !stored.UpdatedAt.Equal(pending.UpdatedAt) || stored.RetryAt == nil || pending.RetryAt == nil || !stored.RetryAt.Equal(*pending.RetryAt) {
 		t.Fatalf("requeue changed on round trip: updated=%v retry=%v, saved updated=%v retry=%v", pending.UpdatedAt, pending.RetryAt, stored.UpdatedAt, stored.RetryAt)
 	}
-	if !stored.RetryAt.Equal(stored.UpdatedAt.Add(30 * time.Second)) {
-		t.Fatalf("retry deadline %v is not 30 seconds after %v", stored.RetryAt, stored.UpdatedAt)
+	if stored.WaitReason != model.WaitImageReplication || stored.Stage != pending.Stage {
+		t.Fatalf("requeue wait changed on round trip: before=%+v after=%+v", pending.OperationWait, stored.OperationWait)
 	}
 	// A text-only progress update cannot change a stored reason or deadline.
 	_, err := s.db.Exec(`UPDATE fugue_operations SET result_message=$2,updated_at=updated_at+interval '10 seconds' WHERE id=$1`, op.ID, model.OperationResultTrafficConfirmationPending)
 	mustNoErr(t, err)
-	if got := read(); got.WaitReason != model.WaitImageReplication || got.RetryAt == nil || !got.RetryAt.Equal(*pending.RetryAt) {
-		t.Fatalf("presentation edit changed structured state: %+v", got.OperationWait)
+	if got := read(); got.WaitReason != stored.WaitReason || got.Stage != stored.Stage || got.RetryAt == nil || !got.RetryAt.Equal(*stored.RetryAt) {
+		t.Fatalf("presentation edit changed structured state: before=%+v after=%+v", stored.OperationWait, got.OperationWait)
 	}
 	// An older binary knows only the status and presentation columns.
 	_, err = s.db.Exec(`UPDATE fugue_operations SET status='running',started_at=now(),result_message='claimed' WHERE id=$1`, op.ID)
@@ -79,7 +72,8 @@ func TestOperationWaitSurvivesMixedControllerVersions(t *testing.T) {
 	_, err = s.db.Exec(`UPDATE fugue_operations SET status='pending',started_at=NULL,updated_at=now(),result_message=$2 WHERE id=$1`, op.ID, model.OperationResultCanonicalHandoffPending+": draining")
 	mustNoErr(t, err)
 	legacy := read()
-	if legacy.WaitReason != model.WaitCanonicalHandoff || legacy.RetryAt == nil || !legacy.RetryAt.Equal(legacy.UpdatedAt.Add(30*time.Second)) {
+	want := model.NewOperationWait(model.WaitCanonicalHandoff, model.OperationStatusPending, legacy.UpdatedAt)
+	if legacy.WaitReason != want.WaitReason || legacy.Stage != want.Stage || legacy.RetryAt == nil || want.RetryAt == nil || !legacy.RetryAt.Equal(*want.RetryAt) {
 		t.Fatalf("lost legacy requeue: %+v", legacy.OperationWait)
 	}
 	claimed, ok, err := s.TryClaimPendingOperation(op.ID)
