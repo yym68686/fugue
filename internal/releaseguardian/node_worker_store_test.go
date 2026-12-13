@@ -216,7 +216,20 @@ func TestNodeWorkerUnarmedExpiryKeepsLegacyWritesAvailable(t *testing.T) {
 	store, _ := NewAuthorityStore(client, ns)
 	j := nodeWorkerFenceFixture(t)
 	f := testkit.Must(store.ClaimNodeWorker(ctx, j))(t)
+	mustNoErr(t, store.EnsureNodeWorkerProjection(ctx, f))
+	publication := "sha256:" + strings.Repeat("a", 64)
+	until := j.CreatedAt.Add(edgegroupfront.PublicationPreparationLifetime)
+	testkit.WantErr(t, store.PublishWorkerPreparation(ctx, f, "", until), "empty publication accepted")
+	mustNoErr(t, store.PublishWorkerPreparation(ctx, f, publication, until))
+	stale := f
+	stale.UID = "replaced"
+	testkit.WantErr(t, testkit.Err(store.PreparedWorkerPublication(ctx, stale, j.CreatedAt)), "different operation reused the preparation")
+	testkit.Require(t, testkit.Must(store.PreparedWorkerPublication(ctx, f, j.CreatedAt))(t) == publication, "preparation lost before arm")
 	mustNoErr(t, store.RecordNodeWorkerResult(ctx, f, j.Expected, "expired_without_cutover", nil))
 	mustNoErr(t, store.FinalizeNodeWorker(ctx, f))
 	mustNoErr(t, RequireNoFrontRepair(ctx, client, ns, j.Recipient.Group))
+	cm := testkit.Must(client.CoreV1().ConfigMaps(ns).Get(ctx, NodeWorkerProjectionName(j.Recipient.Group, j.Recipient.Node), metav1.GetOptions{}))(t)
+	if cm.Annotations[preparedPublication] != "" || cm.Annotations[preparationExpiry] != "" {
+		t.Fatal("retired journal left a reusable preparation")
+	}
 }

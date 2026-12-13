@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"fugue/internal/edgegroupfront"
 	corev1 "k8s.io/api/core/v1"
@@ -16,6 +17,8 @@ import (
 
 const nodeWorkerJournalKind = "node-worker-journal"
 const nodeWorkerProjectionKind = "node-worker-projection"
+const preparationExpiry = "fugue.pro/worker-prepared-until"
+const preparedPublication = "fugue.pro/worker-prepared-publication"
 
 var ErrNodeWorkerGroupMode = errors.New("group has node-local Worker state; legacy whole-group writes are disabled")
 
@@ -184,9 +187,67 @@ func (store *AuthorityStore) EnsureNodeWorkerProjection(ctx context.Context, fen
 		return errors.New("node Worker projection still has a different unretired journal")
 	}
 	next := current.DeepCopy()
+	delete(next.Annotations, preparedPublication)
+	delete(next.Annotations, preparationExpiry)
 	next.Data = map[string]string{"journal.json": string(raw)}
 	_, err = configs.Update(ctx, next, metav1.UpdateOptions{})
 	return err
+}
+
+func (store *AuthorityStore) projectedNodeWorker(ctx context.Context, fence NodeWorkerFence) (*corev1.ConfigMap, error) {
+	if err := store.requireNodeWorkerFence(ctx, fence); err != nil {
+		return nil, err
+	}
+	j := fence.Journal
+	name := NodeWorkerProjectionName(j.Recipient.Group, j.Recipient.Node)
+	cm, err := store.client.CoreV1().ConfigMaps(store.namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if err := validateNodeWorkerProjection(cm, name, j.Recipient.Group, j.Recipient.Node); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(j)
+	if err != nil || cm.Data["journal.json"] != string(raw) {
+		return nil, errors.New("preparation does not belong to the active Worker journal")
+	}
+	return cm, nil
+}
+
+// This is a rendezvous for the independent observer, never authority to
+// commit. Keep the mounted journal immutable and the original Front expiry.
+func (store *AuthorityStore) PublishWorkerPreparation(ctx context.Context, fence NodeWorkerFence, digest string, expires time.Time) error {
+	if !digestPattern.MatchString(digest) || !expires.After(fence.Journal.CreatedAt) {
+		return errors.New("missing exact Worker publication digest")
+	}
+	cm, err := store.projectedNodeWorker(ctx, fence)
+	until := expires.UTC().Format(time.RFC3339Nano)
+	if err != nil || cm.Annotations[preparedPublication] == digest && cm.Annotations[preparationExpiry] == until {
+		return err
+	}
+	cm.Annotations[preparedPublication] = digest
+	cm.Annotations[preparationExpiry] = until
+	_, err = store.client.CoreV1().ConfigMaps(store.namespace).Update(ctx, cm, metav1.UpdateOptions{})
+	return err
+}
+
+func (store *AuthorityStore) PreparedWorkerPublication(ctx context.Context, fence NodeWorkerFence, now time.Time) (string, error) {
+	cm, err := store.projectedNodeWorker(ctx, fence)
+	if err != nil {
+		return "", err
+	}
+	digest := cm.Annotations[preparedPublication]
+	if digest == "" {
+		return "", nil
+	}
+	expires, err := time.Parse(time.RFC3339Nano, cm.Annotations[preparationExpiry])
+	if err != nil || !digestPattern.MatchString(digest) {
+		return "", errors.New("invalid Worker preparation")
+	}
+	if !now.Before(expires) {
+		return "", nil
+	}
+	return digest, nil
 }
 
 func validateNodeWorkerProjection(cm *corev1.ConfigMap, name, group, node string) error {
@@ -262,6 +323,8 @@ func (store *AuthorityStore) FinalizeNodeWorker(ctx context.Context, fence NodeW
 				return errors.Join(errors.New("refusing to retire a different node Worker projection"), marshalErr)
 			}
 			next := projection.DeepCopy()
+			delete(next.Annotations, preparedPublication)
+			delete(next.Annotations, preparationExpiry)
 			next.Data = nil
 			if _, err := configs.Update(ctx, next, metav1.UpdateOptions{}); err != nil {
 				return err

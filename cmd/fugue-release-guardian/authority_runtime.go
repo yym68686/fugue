@@ -117,6 +117,8 @@ func newAuthorityRuntimeWithActivators(store *releaseguardian.AuthorityStore, cl
 	return runtime, nil
 }
 
+const nodeWorkerReconcileInterval = 30 * time.Second
+
 func (runtime *authorityRuntime) Start(ctx context.Context) {
 	if runtime == nil {
 		return
@@ -125,7 +127,7 @@ func (runtime *authorityRuntime) Start(ctx context.Context) {
 		for _, group := range runtime.groups {
 			group := group
 			go func() {
-				ticker := time.NewTicker(30 * time.Second)
+				ticker := time.NewTicker(nodeWorkerReconcileInterval)
 				defer ticker.Stop()
 				for {
 					select {

@@ -142,16 +142,17 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 	dial func(netip.AddrPort) (*routeprobe.HeldTLS, error),
 ) error {
 	j, addr := fence.Journal, public.Addr()
+	// Leave a full reconciliation interval for the Guardian to see the arm.
+	prepared, err := store.PreparedWorkerPublication(observation, fence, time.Now().Add(nodeWorkerReconcileInterval))
+	if err != nil || prepared == "" {
+		return err
+	}
 	serve := func(socket *routeprobe.HeldTLS) error {
 		return socket.Serving(observation, probe.Path, probe.ExpectedBodyDigest)
 	}
 	proof := func(socket *routeprobe.HeldTLS) (routeprobe.Proof, error) {
 		r, err := socket.ActiveProof(observation, probe.Path, j.Recipient.Node, j.Recipient.Group)
-		r.CheckedAt, r.ValidUntil = time.Time{}, time.Time{}
-		// Dispatch evidence has its own observation time. It isn't the
-		// identity of the signed publication and can advance per socket.
-		r.OriginDispatch = nil
-		return r, err
+		return nodeWorkerPublicationIdentity(r), err
 	}
 	oldAddr := netip.AddrPortFrom(addr, j.PredecessorHTTPSPort()).String()
 	newAddr := netip.AddrPortFrom(addr, j.CandidateHTTPSPort()).String()
@@ -168,9 +169,12 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 	if err != nil {
 		return err
 	}
-	referenceWire, err := json.Marshal(reference)
+	publicationDigest, err := nodeWorkerPublicationDigest(reference)
 	if err != nil {
 		return err
+	}
+	if publicationDigest != prepared {
+		return errors.New("public Worker no longer serves the prepared route publication")
 	}
 	if err := serve(retained); err != nil {
 		return err
@@ -185,6 +189,12 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 	if err != nil || !frontRepairLiveMatches(state.observedFront, j.Expected) || state.Target != oldAddr {
 		return errors.Join(errors.New("independent node Worker predecessor changed while opening the arm"), err)
 	}
+	// Re-read after opening the socket. An immutable arm cannot be
+	// replaced if the preparation changed while checking the Front.
+	current, err := store.PreparedWorkerPublication(observation, fence, time.Now().Add(nodeWorkerReconcileInterval))
+	if err != nil || current != publicationDigest {
+		return errors.Join(errors.New("Worker preparation changed before independent arm"), err)
+	}
 	deadline := opened.Add(150 * time.Second)
 	if deadline.After(cutoff) {
 		deadline = cutoff
@@ -192,7 +202,7 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 	evidence := releaseguardian.NodeWorkerCanaryEvidence{
 		KeyID: probe.KeyID, Group: j.Recipient.Group, FenceUID: string(fence.UID),
 		PlanDigest: fence.PlanDigest, JournalDigest: j.Digest, RouteDigest: reference.Digest,
-		RoutePublicationProofDigest: shaDigest(referenceWire),
+		RoutePublicationProofDigest: publicationDigest,
 	}
 	armEvidence := evidence
 	armEvidence.Arm = &releaseguardian.NodeWorkerArm{Schema: releaseguardian.NodeWorkerArmSchema, JournalDigest: j.Digest, Held: held, OpenedAt: opened, Deadline: deadline}
@@ -302,6 +312,25 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 		}
 	}
 	return errors.New("independent node Worker probe did not witness cutover before the arm expired")
+}
+
+func nodeWorkerPublicationIdentity(p routeprobe.Proof) routeprobe.Proof {
+	// Each socket validates its own lease and dispatch observation. Neither
+	// observation time identifies the signed publication.
+	p.CheckedAt, p.ValidUntil = time.Time{}, time.Time{}
+	p.OriginDispatch = nil
+	return p
+}
+
+func nodeWorkerPublicationDigest(p routeprobe.Proof) (string, error) {
+	if p.Digest == "" || p.Version == "" || p.TrafficRelease == nil {
+		return "", errors.New("node Worker did not prove an active route publication")
+	}
+	wire, err := json.Marshal(nodeWorkerPublicationIdentity(p))
+	if err != nil {
+		return "", err
+	}
+	return shaDigest(wire), nil
 }
 
 func nodeWorkerCanaryOnCandidate(state nodeWorkerFrontHealth, j edgegroupfront.NodeWorkerJournal, target string) bool {

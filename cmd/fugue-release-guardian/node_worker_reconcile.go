@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/routeprobe"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -110,7 +111,8 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 	if err != nil {
 		return true, "", err
 	}
-	if !armed && a.now().Before(j.CreatedAt.Add(5*time.Minute)) {
+	cutoff := j.CreatedAt.Add(5 * time.Minute)
+	if !independent && !armed && a.now().Before(cutoff) {
 		// The original submitter can lose the reply after the fence was
 		// created, or Guardian can stop before projecting it. Resume the
 		// same immutable projection under the lease; this does not arm it.
@@ -129,13 +131,16 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 	now := a.now().UTC()
 	switch j.Progress(state) {
 	case edgegroupfront.NodeWorkerPending:
-		if !armed || !now.Before(arm.Deadline) {
+		if (!armed && !now.Before(cutoff)) || (armed && !now.Before(arm.Deadline)) {
 			return true, "expired_without_cutover", store.RecordNodeWorkerResult(ctx, fence, state, "expired_without_cutover", nil)
 		}
 		if err := store.EnsureNodeWorkerProjection(ctx, fence); err != nil {
 			return true, "", err
 		}
-		return true, "", a.prepareOrActivateNodeWorker(ctx, store, lease, fence, arm, state)
+		if !armed {
+			return true, "", a.prepareOrActivateNodeWorker(ctx, store, lease, fence, state, nil, plan, "")
+		}
+		return true, "", a.prepareOrActivateNodeWorker(ctx, store, lease, fence, state, &arm, plan, signedArm.RoutePublicationProofDigest)
 	case edgegroupfront.NodeWorkerActivated:
 		if !armed {
 			return true, "", errors.New("node Worker activation has no surviving authorization; preserve the mutation fence")
@@ -195,8 +200,16 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 }
 
 func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Context, store *releaseguardian.AuthorityStore, lease *heldAuthorityLease,
-	fence releaseguardian.NodeWorkerFence, arm releaseguardian.NodeWorkerArm, state edgegroupfront.ActivationState) error {
+	fence releaseguardian.NodeWorkerFence, state edgegroupfront.ActivationState, arm *releaseguardian.NodeWorkerArm,
+	plan releaseguardian.NodeWorkerPlan, armedPublication string) error {
 	j := fence.Journal
+	independent := plan.ProbeProtocol == releaseguardian.NodeWorkerProbeIndependent
+	deadline := j.CreatedAt.Add(5 * time.Minute)
+	if arm != nil {
+		deadline = arm.Deadline
+	} else if !independent {
+		return errors.New("legacy Worker preparation requires a retained connection")
+	}
 	runtime, err := a.observeNodeWorkerRuntime(ctx, j, true, true)
 	if err != nil {
 		return err
@@ -207,7 +220,7 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 	if err := a.requireWorkerRetirementPreflight(ctx, j, runtime); err != nil {
 		return err
 	}
-	if arm.Held.Target != runtime.prior.target || !a.nodeWorkerConnectionsLive(ctx, runtime, arm.Held) {
+	if arm != nil && (arm.Held.Target != runtime.prior.target || !a.nodeWorkerConnectionsLive(ctx, runtime, arm.Held)) {
 		return errors.New("release job's original TLS connection is no longer present on the retained listener")
 	}
 	if err := store.VerifyNodeWorkerArtifact(ctx, j, runtime.next.pod); err != nil {
@@ -217,21 +230,26 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 		return err
 	}
 	var prep edgegroupfront.PublicationPreparation
-	if err := a.nativeNodeWorkerWrite(ctx, lease, fence, runtime, "prepare", arm.Deadline, &prep); err != nil {
+	if err := a.nativeNodeWorkerWrite(ctx, lease, fence, runtime, "prepare", deadline, &prep); err != nil {
 		return err
 	}
-	if !prep.Matches(state, j.Candidate.Slot, j.Candidate.WorkerSourceCommit, a.now().UTC()) ||
+	if prep.CreatedAt.Before(j.CreatedAt) || !prep.Matches(state, j.Candidate.Slot, j.Candidate.WorkerSourceCommit, a.now().UTC()) ||
 		prep.WorkerImageDigest != j.Candidate.WorkerImageDigest || prep.BundleGeneration != j.Candidate.BundleGeneration {
 		return errors.New("node Worker preparation receipt did not match the exact signed publication and candidate")
 	}
-	if err := a.verifyLocalWorkerServing(ctx, j, runtime.prior, j.Expected.BundleGeneration); err != nil {
-		return fmt.Errorf("retained Worker cannot serve before cutover: %w", err)
-	}
-	if err := a.verifyLocalWorkerServing(ctx, j, runtime.next, j.Candidate.BundleGeneration); err != nil {
-		return fmt.Errorf("candidate Worker has not proved its signed publication and TLS canary: %w", err)
-	}
-	if !a.nodeWorkerConnectionsLive(ctx, runtime, arm.Held) {
-		return errors.New("original TLS connection disappeared before node Worker cutover")
+	var current string
+	if independent {
+		current, err = a.nodeWorkerPublication(ctx, j, runtime)
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := a.verifyLocalWorkerServing(ctx, j, runtime.prior, j.Expected.BundleGeneration); err != nil {
+			return fmt.Errorf("retained Worker cannot serve before cutover: %w", err)
+		}
+		if err := a.verifyLocalWorkerServing(ctx, j, runtime.next, j.Candidate.BundleGeneration); err != nil {
+			return fmt.Errorf("candidate Worker has not proved its signed publication and TLS canary: %w", err)
+		}
 	}
 	if err := a.requireNodeWorkerPlan(ctx, store, fence, runtime); err != nil {
 		return err
@@ -239,7 +257,81 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 	if err := a.requireSameNodeWorkerRuntime(ctx, j, state, runtime, true); err != nil {
 		return err
 	}
+	if independent {
+		if arm == nil {
+			return store.PublishWorkerPreparation(ctx, fence, current, prep.ExpiresAt)
+		}
+		prepared, err := store.PreparedWorkerPublication(ctx, fence, a.now())
+		if err != nil {
+			return err
+		}
+		if err := verifyArmedPublication(prepared, current, armedPublication); err != nil {
+			return err
+		}
+	}
+	if !a.nodeWorkerConnectionsLive(ctx, runtime, arm.Held) {
+		return errors.New("original TLS connection disappeared before node Worker cutover")
+	}
 	return a.nativeNodeWorkerWrite(ctx, lease, fence, runtime, "commit", arm.Deadline, nil)
+}
+
+func (a *frontAuthorityActivator) nodeWorkerPublication(ctx context.Context, j edgegroupfront.NodeWorkerJournal, runtime nodeWorkerRuntime) (string, error) {
+	prior, err := a.readLocalWorkerActiveProof(ctx, j, runtime.prior, j.Expected.BundleGeneration)
+	if err != nil {
+		return "", fmt.Errorf("retained Worker publication: %w", err)
+	}
+	next, err := a.readLocalWorkerActiveProof(ctx, j, runtime.next, j.Candidate.BundleGeneration)
+	if err != nil {
+		return "", fmt.Errorf("candidate Worker publication: %w", err)
+	}
+	return matchingWorkerPublication(prior, next)
+}
+
+func verifyArmedPublication(prepared, current, armed string) error {
+	if !exactSHA256Digest(armed) || current != armed || prepared != armed {
+		return errors.New("route publication changed or preparation expired after the independent arm")
+	}
+	return nil
+}
+
+func matchingWorkerPublication(prior, next routeprobe.Proof) (string, error) {
+	before, err := nodeWorkerPublicationDigest(prior)
+	if err != nil {
+		return "", err
+	}
+	after, err := nodeWorkerPublicationDigest(next)
+	if err != nil {
+		return "", err
+	}
+	if before != after {
+		return "", errors.New("retained and candidate Workers serve different route publications")
+	}
+	return before, nil
+}
+
+func (a *frontAuthorityActivator) readLocalWorkerActiveProof(ctx context.Context, j edgegroupfront.NodeWorkerJournal, worker nodeWorkerProcess, bundle string) (routeprobe.Proof, error) {
+	if err := a.verifyWorkerHealth(ctx, j, worker, bundle); err != nil {
+		return routeprobe.Proof{}, err
+	}
+	listener, err := nodeWorkerLocalCanaryListener(j, worker)
+	if err != nil {
+		return routeprobe.Proof{}, err
+	}
+	address, err := netip.ParseAddrPort(listener)
+	if err != nil {
+		return routeprobe.Proof{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	socket, err := routeprobe.OpenWorkerTLS(ctx, address, a.config.RouteHost, candidateTLSRootCAs)
+	if err != nil {
+		return routeprobe.Proof{}, err
+	}
+	defer socket.Close()
+	if err := socket.Serving(ctx, a.config.RoutePath, a.config.RouteBodyDigest); err != nil {
+		return routeprobe.Proof{}, err
+	}
+	return socket.ActiveProof(ctx, a.config.RoutePath, j.Recipient.Node, j.Recipient.Group)
 }
 
 func (a *frontAuthorityActivator) checkNodeWorkerProjection(ctx context.Context, j edgegroupfront.NodeWorkerJournal, runtime nodeWorkerRuntime) error {
@@ -295,7 +387,7 @@ func (a *frontAuthorityActivator) requireSameNodeWorkerRuntime(ctx context.Conte
 	return nil
 }
 
-func (a *frontAuthorityActivator) verifyLocalWorkerServing(ctx context.Context, j edgegroupfront.NodeWorkerJournal, worker nodeWorkerProcess, bundle string) error {
+func (a *frontAuthorityActivator) verifyWorkerHealth(ctx context.Context, j edgegroupfront.NodeWorkerJournal, worker nodeWorkerProcess, bundle string) error {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var h authorityWorkerHealth
@@ -303,6 +395,15 @@ func (a *frontAuthorityActivator) verifyLocalWorkerServing(ctx context.Context, 
 		!preparedWorkerPublicationReady(h, releaseguardian.FrontAuthorityTarget{GroupID: j.Recipient.Group, FrontBundleGeneration: bundle}) ||
 		h.CaddyLastError != "" || h.StaleCache == nil || *h.StaleCache || h.MaxStaleExceeded || !a.now().Add(10*time.Second).Before(h.BundleValidUntil) {
 		return errors.Join(errors.New("Caddy did not apply a fresh signed route publication"), err)
+	}
+	return nil
+}
+
+func (a *frontAuthorityActivator) verifyLocalWorkerServing(ctx context.Context, j edgegroupfront.NodeWorkerJournal, worker nodeWorkerProcess, bundle string) error {
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := a.verifyWorkerHealth(probeCtx, j, worker, bundle); err != nil {
+		return err
 	}
 	listener, err := nodeWorkerLocalCanaryListener(j, worker)
 	if err != nil {

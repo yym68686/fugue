@@ -157,8 +157,7 @@ func qualifyNodeWorkerProber(ctx context.Context, client kubernetes.Interface, n
 				return result, err
 			}
 			// Certificate/bundle expiry was evaluated by each observation.
-			p.CheckedAt, p.ValidUntil = time.Time{}, time.Time{}
-			p.OriginDispatch = nil
+			p = nodeWorkerPublicationIdentity(p)
 			if route.Digest == "" {
 				route = p
 			} else if !reflect.DeepEqual(p, route) {

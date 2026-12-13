@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
+	"fugue/internal/proxyproto"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
@@ -64,6 +66,23 @@ func TestNodeWorkerRehearsalSubmitter(t *testing.T) {
 }
 
 type rehearsalIngressKey struct{}
+
+// The private Worker listener expects a PROXY line before the TLS handshake.
+type rehearsalWorkerListener struct{ net.Listener }
+
+func (l rehearsalWorkerListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReader(conn)
+	header, err := reader.ReadString('\n')
+	if err != nil || header != proxyproto.HeaderV1(conn.RemoteAddr(), conn.LocalAddr()) {
+		conn.Close()
+		return nil, errors.New("incorrect Worker PROXY preamble")
+	}
+	return &bufferedConn{Conn: conn, reader: reader}, nil
+}
 
 // Run the production observer and native Front CAS against real, local TLS
 // sockets. Kubernetes, the ingress listeners and the route metadata are
@@ -256,7 +275,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	ingress := func(name, address string) *httptest.Server {
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			entry, ok := r.Context().Value(rehearsalIngressKey{}).(nodeWorkerConnectionEntry)
-			if (!realFront && (!ok || entry.Slot == "")) || r.URL.Path != "/canary" {
+			if (name != "worker" && !realFront && (!ok || entry.Slot == "")) || r.URL.Path != "/canary" {
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
@@ -284,6 +303,11 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 			}
 			_, _ = io.WriteString(w, body)
 		}))
+		if name == "worker" {
+			s.Listener = rehearsalWorkerListener{s.Listener}
+			s.StartTLS()
+			return s
+		}
 		if realFront {
 			_ = s.Listener.Close()
 			l := testkit.Must(net.Listen("tcp4", address))(t)
@@ -393,6 +417,38 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	key, err := releaseguardian.CandidateCanaryPublicKey(probe.SigningMaterial)
 	testkit.NoErr(t, err)
 	verifier := releaseguardian.CandidateCanaryVerifier{KeyID: probe.KeyID, Key: key}
+	testkit.NoErr(t, store.EnsureNodeWorkerProjection(ctx, fence))
+	// A claim alone must not consume the one retained socket.
+	testkit.NoErr(t, witnessNodeWorkerCutover(ctx, store, fence, probe, public, j.CreatedAt.Add(time.Minute), observe, facts, func(netip.AddrPort) (*routeprobe.HeldTLS, error) {
+		t.Fatal("observer opened an ingress before the Worker was prepared")
+		return nil, nil
+	}))
+	raw, err := json.Marshal(j)
+	testkit.NoErr(t, err)
+	write := func(op string) {
+		t.Helper()
+		if _, err := edgegroupfront.ExecuteNodeWorkerWrite(cfg, j.Recipient, raw, edgegroupfront.NodeWorkerWrite{Schema: edgegroupfront.NodeWorkerWriteSchema, Recipient: j.Recipient, JournalDigest: j.Digest, Operation: op, ExpiresAt: time.Now().Add(5 * time.Second).UTC()}); err != nil {
+			t.Fatalf("%s after runner loss: %v", op, err)
+		}
+	}
+	write("prepare")
+	prep, found, err := edgegroupfront.ReadPublicationPreparation(path)
+	testkit.NoErr(t, err)
+	testkit.Require(t, found, "Front did not prepare the candidate")
+	readWorker := func() routeprobe.Proof {
+		t.Helper()
+		server := ingress("worker", "")
+		defer server.Close()
+		addr := netip.MustParseAddrPort(server.Listener.Addr().String())
+		socket := testkit.Must(routeprobe.OpenWorkerTLS(ctx, addr, host, roots))(t)
+		defer socket.Close()
+		testkit.NoErr(t, socket.Serving(ctx, probe.Path, probe.ExpectedBodyDigest))
+		return testkit.Must(socket.ActiveProof(ctx, probe.Path, node, group))(t)
+	}
+	priorProof, candidateProof := readWorker(), readWorker()
+	publication := testkit.Must(matchingWorkerPublication(priorProof, candidateProof))(t)
+	testkit.NoErr(t, store.PublishWorkerPreparation(ctx, fence, publication, prep.ExpiresAt))
+	testkit.Require(t, testkit.Must(store.PreparedWorkerPublication(ctx, fence, prep.ExpiresAt))(t) == "", "expired Front preparation can still arm")
 	finished := make(chan error, 1)
 	go func() {
 		finished <- witnessNodeWorkerCutover(ctx, store, fence, probe, public, j.CreatedAt.Add(time.Minute), observe, facts, dial)
@@ -417,21 +473,12 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		}
 	}
 	arm := waitForEvidence(store, true)
-	testkit.Require(t, arm.RoutePublicationProofDigest != "", "arm did not sign the exact observed route publication")
+	testkit.Require(t, arm.RoutePublicationProofDigest == publication, "arm did not sign the exact observed route publication")
 	testkit.NoErr(t, child.Process.Kill())
 	testkit.Require(t, child.Wait() != nil, "the disposable runner unexpectedly exited normally")
 	reader := openStore()
 	attempt, err := reader.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
 	testkit.Requiref(t, !(err != nil || attempt.JournalDigest != j.Digest || attempt.Phase != "claimed"), "runner loss changed the original operation: %+v %v", attempt, err)
-	raw, err := json.Marshal(j)
-	testkit.NoErr(t, err)
-	write := func(op string) {
-		t.Helper()
-		if _, err := edgegroupfront.ExecuteNodeWorkerWrite(cfg, j.Recipient, raw, edgegroupfront.NodeWorkerWrite{Schema: edgegroupfront.NodeWorkerWriteSchema, Recipient: j.Recipient, JournalDigest: j.Digest, Operation: op, ExpiresAt: time.Now().Add(5 * time.Second).UTC()}); err != nil {
-			t.Fatalf("%s after runner loss: %v", op, err)
-		}
-	}
-	write("prepare")
 	// Close before selection is committed so the observer cannot legitimately
 	// open new ingress sockets while the fixture is deliberately breaking TLS.
 	if outcome == "lost_socket" {
@@ -493,4 +540,20 @@ func rehearseNodeWorkerDrain(t *testing.T, ctx context.Context, cfg edgegroupfro
 	testkit.NoErr(t, store.FinalizeNodeWorker(ctx, fence))
 	got, err := store.ReadNodeWorkerStatus(ctx, fence.Journal.Recipient.Group, fence.Journal.Digest)
 	testkit.Requiref(t, !(err != nil || got.Phase != "archived" || got.FrontDrain == nil || got.FrontDrain.Forced != 0), "archived operation does not contain the natural drain: %+v %v", got, err)
+}
+
+func TestIndependentWorkerPublicationChangesBeforeCommit(t *testing.T) {
+	original := routeprobe.Proof{Digest: "sha256:" + strings.Repeat("1", 64), Version: "v1", TrafficRelease: &model.TrafficReleaseBinding{ReleaseID: "full", FencingToken: 1}}
+	old := original
+	old.Version = "earlier"
+	testkit.WantErr(t, testkit.Err(matchingWorkerPublication(original, old)), "candidate still on an earlier route")
+	armed := testkit.Must(matchingWorkerPublication(original, original))(t)
+	testkit.NoErr(t, verifyArmedPublication(armed, armed, armed))
+	testkit.WantErr(t, verifyArmedPublication("", armed, armed), "expired preparation allowed commit")
+	replacement := original
+	replacement.TrafficRelease = &model.TrafficReleaseBinding{ReleaseID: "new", FencingToken: 2}
+	testkit.WantErr(t, testkit.Err(matchingWorkerPublication(original, replacement)), "same route under a different release was treated as ready")
+	advanced := testkit.Must(matchingWorkerPublication(replacement, replacement))(t)
+	testkit.WantErr(t, verifyArmedPublication(armed, advanced, armed), "both slots advanced beyond the arm")
+	testkit.WantErr(t, verifyArmedPublication(advanced, armed, armed), "preparation replaced during arm")
 }
