@@ -188,6 +188,21 @@ class ParticipationTests(unittest.TestCase):
             probe.assert_not_called()
             legacy.assert_not_called()
 
+    def test_trial_needs_fresh_verified_membership_without_business_success(self):
+        member = Participant()
+        stamp = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+        intent = dict(state='allowed', recovery_state='recovering', evaluated_at=stamp.isoformat())
+        node = dict(observation=dict(heartbeat_fresh=True, admission_allows_dns=True, eligible=True,
+                                     fresh_until=(stamp+dt.timedelta(minutes=1)).isoformat(), dns_admission_intent=intent))
+        check = p.Participant.approved_network_recovery
+        with patch.object(p, 'now', return_value=stamp), patch.object(p, 'read_edge_node', return_value=node):
+            self.assertFalse(check(member, stamp))
+            intent['serving_evidence'] = 'included_in_verified_full'
+            self.assertTrue(check(member, stamp))
+            self.assertFalse(check(member, stamp+dt.timedelta(seconds=1)))
+            node['draining'] = True
+            self.assertFalse(check(member, stamp))
+
     def test_pre_outage_network_sample_does_not_readmit_current_worker(self):
         member = Participant()
         first = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)

@@ -463,6 +463,16 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 				observedAt, _ := time.Parse(time.RFC3339Nano, status.ObservedAt)
 				if !observedAt.Before(started) {
 					drainWait = ReleaseStatus{}
+					if (status.State == StateDegraded || status.State == StateStable || status.State == StateLKGStable) && store.restoredExpectedLKG(ctx, target, key, expected, status) {
+						var failure failedCandidate
+						restored := expected
+						restored.Generation++
+						restored.RecordDigest = status.CurrentRecordDigest
+						if decodeStrict([]byte(value.Data["failed-candidate.json"]), &failure) == nil && failure.matches(restored) && failure.Candidate.RecordDigest == expected.RecordDigest {
+							return status, fmt.Errorf("Guardian release restored its LKG; candidate %s failed (%s): %s", expected.RecordDigest, failure.Receipt, failure.Reason)
+						}
+						return status, fmt.Errorf("Guardian release restored its LKG; candidate %s superseded; current health: %s", expected.RecordDigest, status.Reason)
+					}
 					switch status.State {
 					case StateRolloutPending:
 						if status.TargetRecordDigest == expected.RecordDigest && status.WorkerDrainPlanDigest != "" {
@@ -471,9 +481,6 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 					case StateStable:
 						if status.TargetRecordDigest == expected.RecordDigest && status.CurrentRecordDigest == expected.RecordDigest {
 							return status, nil
-						}
-						if store.restoredExpectedLKG(ctx, target, key, expected, status) {
-							return status, errors.New("Guardian release restored its LKG; the healthy LKG superseded the candidate")
 						}
 					case StateDegraded:
 						if deploymentRecoveryWait.StatusDigest == "" && degradedRouteTargetTerminal(status, expected) {
@@ -494,9 +501,6 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 							return status, fmt.Errorf("Guardian release ended in %s: %s", status.State, status.Reason)
 						}
 					case StateLKGStable:
-						if store.restoredExpectedLKG(ctx, target, key, expected, status) {
-							return status, fmt.Errorf("Guardian release restored its LKG: %s", status.Reason)
-						}
 						if status.RolloutReceiptDigest != "" && status.TargetRecordDigest == status.CurrentRecordDigest && status.TargetRecordDigest != expected.RecordDigest {
 							current, getErr := store.client.CoreV1().ConfigMaps(target.Namespace).Get(ctx, desiredName(key), metav1.GetOptions{})
 							var desired DesiredRelease

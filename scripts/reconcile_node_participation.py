@@ -205,9 +205,14 @@ class Participant(Recovery):
         intent = o.get('dns_admission_intent', {})
         # The existing signed serving policy owns capacity/route admission.
         # This read cannot remove its suspension or change any DNS publication.
-        return (o.get('heartbeat_fresh') is True and o.get('admission_allows_dns') is True and o.get('eligible') is True and
-                intent.get('state') == 'allowed' and timestamp(o['fresh_until']) > now() and
-                intent.get('recovery_last_success_at') is not None and
+        if not (o.get('heartbeat_fresh') is True and o.get('admission_allows_dns') is True and o.get('eligible') is True and
+                intent.get('state') == 'allowed' and timestamp(o['fresh_until']) > now()):
+            return False
+        if intent.get('recovery_state') in ('recovering', 'ready') and intent.get('serving_evidence') == 'included_in_verified_full':
+            evaluated = timestamp(intent['evaluated_at'])
+            return (dt.timedelta(0) <= now()-evaluated <= dt.timedelta(minutes=10) and
+                    (not_before is None or evaluated >= not_before))
+        return (intent.get('recovery_state') != 'recovering' and intent.get('recovery_last_success_at') is not None and
                 dt.timedelta(0) <= now()-timestamp(intent['recovery_last_success_at']) <= dt.timedelta(minutes=10) and
                 (not_before is None or timestamp(intent['recovery_last_success_at']) >= not_before))
 

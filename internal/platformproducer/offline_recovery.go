@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/model/edgeadmission"
 	"fugue/internal/platformconfig"
 )
 
@@ -18,6 +19,7 @@ const OfflineRecoveryMetadata = "producer_offline_recovery"
 const OfflinePredecessorMetadata = "producer_offline_predecessor"
 
 type OfflineEdgeRecoveryPolicy struct {
+	QuotaReset           *QuotaReset             `json:"quota_reset,omitempty"`
 	PassiveSince         time.Time               `json:"passive_since,omitzero"`
 	Hostname             string                  `json:"hostname"`
 	Path                 string                  `json:"path"`
@@ -54,6 +56,9 @@ func (t OfflineWorkerTarget) Matches(c CapacityCodeIdentity) bool {
 }
 
 func (p OfflineEdgeRecoveryPolicy) Validate() error {
+	if p.QuotaReset != nil && (p.PassiveSince.IsZero() || !p.QuotaReset.valid(p.PassiveSince)) {
+		return fmt.Errorf("invalid quota reset authorization")
+	}
 	if !p.PassiveSince.IsZero() {
 		if p.Capacity != nil || p.Hostname != "" || p.Path != "" || p.ProbeIntervalSeconds != 0 || p.ProbeTimeoutSeconds != 0 || p.FreshnessSeconds != 0 {
 			return fmt.Errorf("passive recovery cannot include active probe settings")
@@ -94,6 +99,8 @@ func (p OfflineEdgeRecoveryPolicy) Validate() error {
 // This is a rebuildable observation. Only a signed candidate can pin it for
 // historical membership; this checkpoint is never serving authority.
 type OfflineRecoveryObservation struct {
+	Penalty              *edgeadmission.Penalty      `json:"forwarding_penalty,omitempty"`
+	Trial                bool                        `json:"trial,omitempty"`
 	PassiveIdentitySince time.Time                   `json:"passive_identity_since,omitzero"`
 	PassiveFailure       time.Time                   `json:"passive_failure,omitzero"`
 	CodeDetail           string                      `json:"code_detail,omitempty"`
@@ -141,10 +148,23 @@ func (o OfflineRecoveryObservation) RecordPassive(hold OfflineEdge, code Capacit
 	if o.DeclarationDigest == digest && observed.Before(o.LastAttempt) {
 		return o
 	}
-	if o.DeclarationDigest != digest || o.EdgeID != hold.EdgeID || o.RouteCode == nil || *o.RouteCode != code {
-		return OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: digest, RouteCode: &code, PassiveIdentitySince: observed, LastAttempt: observed}
+	if o.DeclarationDigest != digest || o.EdgeID != hold.EdgeID {
+		o = OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: digest, RouteCode: &code, PassiveIdentitySince: observed, LastAttempt: observed}
+	} else if o.RouteCode == nil || *o.RouteCode != code {
+		o = OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: digest, RouteCode: &code, PassiveIdentitySince: observed, LastAttempt: observed, PassiveFailure: o.PassiveFailure, Penalty: o.Penalty}
 	}
-	if failure.After(p.PassiveSince) && failure.After(o.PassiveFailure) {
+	o.Trial = false
+	if o.Penalty == nil && !o.PassiveFailure.IsZero() && !o.Admitted {
+		penalty := (edgeadmission.Penalty{}).Observe(o.PassiveFailure, time.Time{}, observed)
+		o.Penalty = &penalty
+	}
+	if failure.After(p.PassiveSince) && !failure.Before(o.PassiveIdentitySince) && failure.After(o.PassiveFailure) && !failure.Before(o.LastSuccess) {
+		var penalty edgeadmission.Penalty
+		if o.Penalty != nil {
+			penalty = *o.Penalty
+		}
+		penalty = penalty.Observe(failure, time.Time{}, observed)
+		o.Penalty = &penalty
 		o.PassiveFailure = failure
 		o.LastAttempt = observed
 		o.FirstSuccess, o.LastSuccess = time.Time{}, time.Time{}
@@ -154,6 +174,9 @@ func (o OfflineRecoveryObservation) RecordPassive(hold OfflineEdge, code Capacit
 	if !success.After(p.PassiveSince) || !success.After(o.PassiveIdentitySince) || !success.After(o.PassiveFailure) || !success.After(o.LastSuccess) || o.Admitted {
 		return o
 	}
+	if hold.TrialAuthorized(observed) && o.Penalty != nil && o.Penalty.Suspended(success) {
+		return o
+	}
 	if o.Successes == 0 {
 		o.FirstSuccess = success
 	}
@@ -161,10 +184,20 @@ func (o OfflineRecoveryObservation) RecordPassive(hold OfflineEdge, code Capacit
 	o.Successes++
 	o.Admitted = o.Successes == p.SuccessThreshold
 	o.LastResult = "passive_forward_verified"
+	if o.Admitted {
+		o.Penalty = nil
+		o.PassiveFailure = time.Time{}
+	}
 	return o
 }
 
 func (o OfflineRecoveryObservation) Ready(hold OfflineEdge, at time.Time) bool {
+	if o.Trial {
+		return !o.Admitted && o.trialReady(hold, at)
+	}
+	if hold.Recovery != nil && hold.Recovery.QuotaReset != nil && !hold.TrialAuthorized(at) {
+		return false
+	}
 	p := hold.Recovery
 	if p != nil && !p.PassiveSince.IsZero() {
 		return p.Validate() == nil && p.Capacity == nil && o.Capacity == nil &&

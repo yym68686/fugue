@@ -92,6 +92,9 @@ func ValidateOfflineEdges(holds []OfflineEdge) error {
 			}
 		}
 		if hold.Recovery != nil {
+			if hold.Recovery.QuotaReset != nil && hold.Reason != "quota_exhausted" {
+				return fmt.Errorf("quota reset requires a quota hold")
+			}
 			if err := hold.Recovery.Validate(); err != nil {
 				return err
 			}

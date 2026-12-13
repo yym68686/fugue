@@ -13,6 +13,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/frontnetwork"
 	"fugue/internal/model"
+	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/passiveasn/evidence"
 )
 
@@ -22,6 +23,35 @@ const passiveASNSampleReadByteBudget = 16 << 20
 var errPassiveASNWrite = errors.New("invalid Passive ASN observation write")
 
 type Repository struct{ db *sql.DB }
+
+// CommitForwarding shares the full writer's ownership and checkpoint locks.
+// It never inserts samples or advances the closed-window cursor.
+func (s Repository) CommitForwarding(ctx context.Context, observation checkpoint.Observation) (bool, error) {
+	if observation.At.IsZero() {
+		return false, errPassiveASNWrite
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var admitted bool
+	var previous []byte
+	if err := tx.QueryRowContext(ctx, `SELECT admitted,checkpoint FROM fugue_passive_asn.claim_checkpoint_v1()`).Scan(&admitted, &previous); err != nil || !admitted {
+		return false, err
+	}
+	next, err := observation.ApplyForwarding(previous)
+	if err != nil || next == nil {
+		return false, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT fugue_passive_asn.save_checkpoint_v1($1)`, string(next)).Scan(&admitted); err != nil || !admitted {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
 func NewRepository(db *sql.DB) Repository { return Repository{db: db} }
 

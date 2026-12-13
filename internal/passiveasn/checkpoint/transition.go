@@ -20,6 +20,7 @@ const (
 // Observation contains one pass's inputs. Applying it does not read or write
 // storage; the caller is responsible for choosing and fencing the checkpoint.
 type Observation struct {
+	FailureEvents      map[string]time.Time
 	ForwardSuccess     map[string]time.Time
 	At                 time.Time
 	Windows            evidence.ClosedWindows
@@ -142,7 +143,7 @@ func (o Observation) Apply(raw []byte) ([]byte, TransitionResult, error) {
 			result.DNSVerified++
 		}
 	}
-	if !changed && last.ObservedAt.Equal(o.At) && slices.Equal(last.ForwardingFailures, next.ForwardingFailures) {
+	if !changed && last.ObservedAt.Equal(o.At) && sameForwarding(last, next) {
 		return nil, result, nil
 	}
 	encoded, err := json.Marshal(next)

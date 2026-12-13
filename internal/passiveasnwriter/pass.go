@@ -167,7 +167,7 @@ func runPassWithBackends(ctx context.Context, at time.Time, inputs Inputs, conne
 	identities := make(map[string]edgequality.PassiveEdgeIdentity, len(nodes))
 	var samples []model.EdgeNetworkSample
 	var holds []edgequality.PassiveEndpoint
-	var failures []edgequality.PassiveEndpoint
+	observation := checkpoint.Observation{At: at, Identities: identities}
 	for i, node := range nodes {
 		read := &frontReads[i]
 		id := edgequality.PassiveEdgeIdentity{GroupID: node.EdgeGroupID, IPv4: node.PublicIPv4, IPv6: node.PublicIPv6, Bundle: node.RouteBundleVersion}
@@ -181,13 +181,11 @@ func runPassWithBackends(ctx context.Context, at time.Time, inputs Inputs, conne
 				if address != "" {
 					endpoint := edgequality.PassiveEndpoint{EdgeID: node.ID, GroupID: id.GroupID, Address: address}
 					holds = append(holds, endpoint)
-					if read.Status == "ready" && id.Front != nil && read.Stats.ForwardingFailed() {
-						failures = append(failures, endpoint)
-					}
 				}
 			}
 		}
 		if read.Status == "ready" && id.Front != nil {
+			observation.ObserveFront(node.ID, read.Stats)
 			for _, sample := range read.Samples {
 				if sample.ObservedAt.Before(cutoff) {
 					samples = append(samples, sample)
@@ -213,9 +211,9 @@ func runPassWithBackends(ctx context.Context, at time.Time, inputs Inputs, conne
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			observation := checkpoint.Observation{At: at, Windows: windows,
-				Classification: evidence.ClassifyClosedWindows(windows, identities, attribution, risDigest, at),
-				Identities:     identities, Attribution: attribution, Holds: holds, ForwardingFailures: failures, DNSProofs: proofs}
+			observation.Windows = windows
+			observation.Classification = evidence.ClassifyClosedWindows(windows, identities, attribution, risDigest, at)
+			observation.Attribution, observation.Holds, observation.DNSProofs = attribution, holds, proofs
 			next, _, err := observation.Apply(raw)
 			return next, err
 		})

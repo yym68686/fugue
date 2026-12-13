@@ -7,11 +7,13 @@ import (
 
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
+	"fugue/internal/model/edgeadmission"
 	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/evidence"
 )
 
 type State struct {
+	Penalties          map[string]edgeadmission.Penalty            `json:"forwarding_penalties,omitempty"`
 	ForwardingAt       time.Time                                   `json:"forwarding_at,omitzero"`
 	FailureSince       map[string]time.Time                        `json:"failure_since,omitempty"`
 	CohortExploration  bool                                        `json:"cohort_exploration,omitempty"`

@@ -943,6 +943,20 @@ func (store *KubeStore) routeHealth(ctx context.Context, target TargetConfig, re
 	return LayerHealth{State: result.State, EvidenceDigest: result.EvidenceDigest, ObservedAt: result.ObservedAt}
 }
 
+type failedCandidate struct {
+	Candidate DesiredRelease `json:"candidate"`
+	Restored  string         `json:"restoredRecordDigest"`
+	Reason    string         `json:"reason"`
+	Receipt   string         `json:"rolloutReceiptDigest"`
+}
+
+func (failure failedCandidate) matches(desired DesiredRelease) bool {
+	return failure.Candidate.Key() == desired.Key() && failure.Candidate.Validate() == nil &&
+		failure.Candidate.Generation+1 == desired.Generation && failure.Restored == desired.RecordDigest &&
+		failure.Candidate.RecordDigest != failure.Restored && digestPattern.MatchString(failure.Receipt) &&
+		len(failure.Reason) <= 512 && !strings.ContainsAny(failure.Reason, "\r\n\x00")
+}
+
 func (store *KubeStore) UpdateStatus(ctx context.Context, snapshot Snapshot, status ReleaseStatus) error {
 	target := store.targets[snapshot.Key]
 	configMaps := store.client.CoreV1().ConfigMaps(target.Namespace)
@@ -951,6 +965,15 @@ func (store *KubeStore) UpdateStatus(ctx context.Context, snapshot Snapshot, sta
 		return err
 	}
 	desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(snapshot.Key), Namespace: target.Namespace, Labels: guardianLabels(snapshot.Key)}, Data: map[string]string{"status.json": string(raw)}}
+	if status.State == StateLKGStable && status.RolloutReceiptDigest != "" && status.CurrentRecordDigest == status.TargetRecordDigest &&
+		status.CurrentRecordDigest == snapshot.Record.LKGRecordDigest && snapshot.Record.RecordDigest == snapshot.Desired.RecordDigest && snapshot.Desired.Validate() == nil {
+		failure := failedCandidate{Candidate: snapshot.Desired, Restored: status.CurrentRecordDigest, Reason: status.Reason, Receipt: status.RolloutReceiptDigest}
+		encoded, err := declarativerelease.CanonicalJSON(failure)
+		if err != nil {
+			return err
+		}
+		desired.Data["failed-candidate.json"] = string(encoded)
+	}
 	current, err := configMaps.Get(ctx, desired.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		if snapshot.StatusResourceVersion != "" {
@@ -964,6 +987,11 @@ func (store *KubeStore) UpdateStatus(ctx context.Context, snapshot Snapshot, sta
 	}
 	if current.ResourceVersion != snapshot.StatusResourceVersion {
 		return errors.New("release status changed before resourceVersion CAS")
+	}
+	var prior failedCandidate
+	if previous := current.Data["failed-candidate.json"]; previous != "" && desired.Data["failed-candidate.json"] == "" &&
+		decodeStrict([]byte(previous), &prior) == nil && prior.matches(snapshot.Desired) && prior.Restored == status.CurrentRecordDigest && prior.Restored == status.TargetRecordDigest {
+		desired.Data["failed-candidate.json"] = previous
 	}
 	updated := current.DeepCopy()
 	updated.Labels, updated.Data = desired.Labels, desired.Data

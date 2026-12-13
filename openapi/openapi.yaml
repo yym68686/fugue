@@ -21736,7 +21736,16 @@ components:
         recovery_state:
           type: string
           description: enrollment_retired means the probe passed but the signed global hold remains because a required worker route enrollment was permanently retired.
-          enum: [probing, ready, review_overdue, retention_expired, enrollment_retired, unavailable]
+          enum: [probing, ready, recovering, cooldown, quota_blocked, review_overdue, retention_expired, enrollment_retired, unavailable]
+        recovery_suspended_until:
+          type: string
+          format: date-time
+          description: End of the temporary forwarding penalty. Does not waive a quota, maintenance, identity, or route restriction.
+        recovery_failure_streak:
+          type: integer
+          minimum: 0
+          maximum: 5
+          description: Consecutive failed forwarding rounds, capped at the last backoff step.
         recovery_last_success_at: {type: string, format: date-time}
         recovery_retain_until: {type: string, format: date-time}
         recovery_last_probe_at: {type: string, format: date-time}
@@ -21750,7 +21759,7 @@ components:
             evidence, including failed signature checks, reports evidence_unavailable.
             None of these results admits
             the suspended member or proves a billing quota cause.
-          enum: [route_unavailable, reference_unavailable, capacity_unavailable, capacity_below_policy, code_not_current, code_observation_unavailable, code_identity_conflict, code_transition_in_progress, evidence_unavailable, capacity_verified]
+          enum: [route_unavailable, reference_unavailable, capacity_unavailable, capacity_below_policy, code_not_current, code_observation_unavailable, code_identity_conflict, code_transition_in_progress, evidence_unavailable, capacity_verified, route_code_verified, passive_forward_verified, passive_forward_failed]
         recovery_code_detail:
           type: string
           enum: [cluster_client, node_metadata, authority_metadata, transition_journal, service_inventory, pod_inventory, public_service, public_front, endpoints, front_health, worker_target, code_binding, authority_changed, observation_changed, recovery_history]
@@ -21762,7 +21771,7 @@ components:
         serving_evidence:
           type: string
           description: On a single-node read, excluded_from_verified_full means the signed, verified global full and its DNS plan exclude this suspended endpoint. excluded_across_full_transition means both the signed in-flight gray/full candidate and its pinned verified rollback exclude it. These publication facts are independent of heartbeat freshness; callers must check Node identity, endpoint isolation, and recovery state separately.
-          enum: [not_evaluated, excluded_from_verified_full, excluded_across_full_transition]
+          enum: [not_evaluated, excluded_from_verified_full, excluded_across_full_transition, included_in_verified_full]
         reason: {type: string, enum: [quota_exhausted, maintenance, network_unavailable]}
         expected_recovery_date: {type: string, format: date}
         producer_policy_id: {type: string}

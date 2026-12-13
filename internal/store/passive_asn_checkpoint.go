@@ -22,15 +22,25 @@ func (s *Store) ReadPassiveASNCheckpoint(ctx context.Context) ([]byte, error) {
 // This preflight is an optimization; it does not authorize a write.
 func (s *Store) WithAPIPassiveASNObservation(ctx context.Context, run func() error) (bool, error) {
 	scheduled := false
-	_, err := s.withAdvisoryLock(ctx, passiveASNCheckpointKey, func(ctx context.Context, conn *sql.Conn) error {
-		owned, err := apiOwnsPassiveASN(ctx, conn)
-		if err != nil || !owned {
-			return err
+	err := s.WithPassiveForwardingObservation(ctx, func(owned bool) error {
+		scheduled = owned
+		if !owned {
+			return nil
 		}
-		scheduled = true
 		return run()
 	})
 	return scheduled, err
+}
+
+func (s *Store) WithPassiveForwardingObservation(ctx context.Context, run func(bool) error) error {
+	_, err := s.withAdvisoryLock(ctx, passiveASNCheckpointKey, func(ctx context.Context, conn *sql.Conn) error {
+		owned, err := apiOwnsPassiveASN(ctx, conn)
+		if err != nil {
+			return err
+		}
+		return run(owned)
+	})
+	return err
 }
 
 // UpdateAPIPassiveASNCheckpoint rechecks ownership on the same transaction

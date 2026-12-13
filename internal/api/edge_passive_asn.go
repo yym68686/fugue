@@ -57,8 +57,8 @@ func (s *Server) runPassiveForwarding(ctx context.Context) {
 		case <-ticker.C:
 		}
 		pass, cancel := context.WithTimeout(ctx, 4*time.Second)
-		_, err := s.store.WithAPIPassiveASNObservation(pass, func() error {
-			return s.observePassiveForwarding(pass, time.Now().UTC())
+		err := s.store.WithPassiveForwardingObservation(pass, func(owned bool) error {
+			return s.observePassiveForwarding(pass, time.Now().UTC(), owned)
 		})
 		cancel()
 		if err != nil && ctx.Err() == nil && s.log != nil && time.Since(lastWarning) >= time.Minute {
@@ -68,7 +68,17 @@ func (s *Server) runPassiveForwarding(ctx context.Context) {
 	}
 }
 
-func (s *Server) observePassiveForwarding(ctx context.Context, at time.Time) error {
+func (s *Server) observePassiveForwarding(ctx context.Context, at time.Time, owned bool) error {
+	holds, holdErr := s.signedRecoveryHolds(ctx)
+	recovery := make(map[string]bool)
+	for _, hold := range holds {
+		if hold.Recovery != nil && !hold.Recovery.PassiveSince.IsZero() {
+			recovery[hold.EdgeID] = true
+		}
+	}
+	if !owned && (len(recovery) == 0 || holdErr != nil) {
+		return holdErr
+	}
 	nodes, _, err := s.store.ListActiveEdgeNodes("")
 	if err != nil {
 		return err
@@ -79,7 +89,7 @@ func (s *Server) observePassiveForwarding(ctx context.Context, at time.Time) err
 	eligible := make([]model.EdgeNode, 0, len(nodes))
 	byID := make(map[string]model.EdgeNode, len(nodes))
 	for _, node := range nodes {
-		if !evidence.EligibleFront(node, at) {
+		if !owned && !recovery[node.ID] || !evidence.EligibleFront(node, at) {
 			continue
 		}
 		if _, exists := byID[node.ID]; exists {
@@ -91,30 +101,24 @@ func (s *Server) observePassiveForwarding(ctx context.Context, at time.Time) err
 	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	fronts := s.collectPassiveFronts(readCtx, eligible)
 	cancel()
-	obs := checkpoint.Observation{At: at, ForwardSuccess: make(map[string]time.Time)}
-	obs.Identities = make(map[string]edgequality.PassiveEdgeIdentity)
+	obs := checkpoint.Observation{At: at, Identities: make(map[string]edgequality.PassiveEdgeIdentity)}
 	for _, read := range fronts {
 		node, found := byID[read.node]
 		if !found || read.status != "ready" || read.identity == nil || read.stats == nil {
 			continue
 		}
-		if read.stats.ForwardingFailed() {
-			for _, address := range []string{node.PublicIPv4, node.PublicIPv6} {
-				if address != "" {
-					obs.ForwardingFailures = append(obs.ForwardingFailures, edgequality.PassiveEndpoint{EdgeID: node.ID, GroupID: node.EdgeGroupID, Address: address})
-				}
-			}
-		} else if !read.stats.LastForwardSuccess.IsZero() {
-			obs.Identities[node.ID] = edgequality.PassiveEdgeIdentity{GroupID: node.EdgeGroupID, IPv4: node.PublicIPv4, IPv6: node.PublicIPv6}
-			obs.ForwardSuccess[node.ID] = read.stats.LastForwardSuccess
-		}
+		obs.Identities[node.ID] = edgequality.PassiveEdgeIdentity{GroupID: node.EdgeGroupID, IPv4: node.PublicIPv4, IPv6: node.PublicIPv6, Front: read.identity}
+		obs.ObserveFront(node.ID, read.stats)
 	}
-	if len(obs.ForwardingFailures)+len(obs.ForwardSuccess) > 0 {
+	if owned && len(obs.Identities) > 0 {
 		if _, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, obs.ApplyForwarding); err != nil {
 			return err
 		}
 	}
-	return s.persistPassiveRecovery(ctx, byID, fronts)
+	if holdErr != nil {
+		return holdErr
+	}
+	return s.persistPassiveRecovery(ctx, byID, fronts, holds)
 }
 
 func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveobservation.Window, error) {
@@ -192,11 +196,11 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 		}
 	}
 	cancel()
-	successes := make(map[string]time.Time)
+	observation := checkpoint.Observation{At: now, Identities: identities}
 	for edge, id := range identities {
 		row := fleet[edge]
-		if row.Status == "ready" && id.Front != nil && row.Stats != nil && !row.Stats.ForwardingFailed() {
-			successes[edge] = row.Stats.LastForwardSuccess
+		if row.Status == "ready" && id.Front != nil {
+			observation.ObserveFront(edge, row.Stats)
 		}
 		// Without a selected Front providing feedback, the endpoint may
 		// keep serving but must not receive exploratory traffic.
@@ -215,13 +219,6 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 		}
 		return strings.Compare(a.Address, b.Address)
 	})
-	var failures []edgequality.PassiveEndpoint
-	for _, endpoint := range holds {
-		row := fleet[endpoint.EdgeID]
-		if row.Status == "ready" && identities[endpoint.EdgeID].Front != nil && row.Stats.ForwardingFailed() {
-			failures = append(failures, endpoint)
-		}
-	}
 	sampleReadCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	windows, err := evidence.ReadClosedWindows(sampleReadCtx, now, edgeIDs, s.store.ListPassiveEdgeNetworkSamples)
 	cancel()
@@ -241,11 +238,8 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	// Read failure never fails or renews the measurement history.
 	s.observePassiveASNDNS(ctx, policies, &window)
 	if rules > 0 || mapping == evidence.RISMapping {
-		observation := checkpoint.Observation{
-			ForwardSuccess: successes,
-			At:             now, Windows: windows, Classification: classification, Identities: identities,
-			Attribution: attribution, Holds: holds, ForwardingFailures: failures, DNSProofs: window.dnsProofs,
-		}
+		observation.Windows, observation.Classification = windows, classification
+		observation.Attribution, observation.Holds, observation.DNSProofs = attribution, holds, window.dnsProofs
 		updated, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, func(raw []byte) ([]byte, error) {
 			next, details, err := observation.Apply(raw)
 			result = details

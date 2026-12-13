@@ -110,6 +110,47 @@ func TestWaitForTerminalCommittedTargetRequiresFreshHealthyEvidence(t *testing.T
 	}
 }
 
+func TestFailedCandidateSurvivesServingHealthRefresh(t *testing.T) {
+	now := time.Now().UTC()
+	key := Key{Component: "api", Group: "global"}
+	record, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
+	mustNoErr(t, err)
+	candidate := DesiredRelease{APIVersion: APIVersion, Kind: DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: record.RecordDigest, Generation: 4}
+	restored := candidate
+	restored.Generation++
+	restored.RecordDigest = record.LKGRecordDigest
+	desiredRaw, _ := declarativerelease.CanonicalJSON(restored)
+	recordRaw, _ := declarativerelease.CanonicalJSON(record)
+	immutable := true
+	client := kubernetesfake.NewSimpleClientset(
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "system"}, Data: map[string]string{"desired.json": string(desiredRaw)}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: releaseRecordName(key, record.RecordDigest), Namespace: "system"}, Immutable: &immutable, Data: map[string]string{"guardian-record.json": string(recordRaw)}})
+	store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "system", MonitorComponent: key.Component, DependencyService: "dependency"}})
+	mustNoErr(t, err)
+	store.now = func() time.Time { return now }
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	status := ReleaseStatus{Component: key.Component, Group: key.Group, State: StateLKGStable, CurrentRecordDigest: otherDigest, TargetRecordDigest: otherDigest, LastSuccessfulLKG: otherDigest, Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), Reason: "inactive candidate not ready", RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano)}
+	sealed, err := status.Seal()
+	mustNoErr(t, err)
+	mustNoErr(t, store.UpdateStatus(ctx, Snapshot{Key: key, Desired: candidate, Record: record}, sealed))
+	status.State, status.Reason, status.RolloutReceiptDigest = StateStable, "healthy LKG", ""
+	sealed, err = status.Seal()
+	mustNoErr(t, err)
+	mustNoErr(t, store.UpdateStatus(ctx, Snapshot{Key: key, Desired: restored}, sealed))
+	observed, err := store.WaitForTerminal(ctx, key, candidate, time.Second)
+	if observed.State != StateStable || err == nil || !strings.Contains(err.Error(), "inactive candidate not ready") || !strings.Contains(err.Error(), testDigest) {
+		t.Fatalf("lost failed candidate or damaged serving status: %+v %v", observed, err)
+	}
+	restored.Generation++
+	mustNoErr(t, store.UpdateStatus(ctx, Snapshot{Key: key, Desired: restored}, sealed))
+	snapshot, err := client.CoreV1().ConfigMaps("system").Get(ctx, statusName(key), metav1.GetOptions{})
+	mustNoErr(t, err)
+	if snapshot.Data["failed-candidate.json"] != "" {
+		t.Fatal("stale candidate crossed a generation")
+	}
+}
+
 func TestWaitForTerminalRecognizesLKGAfterRollbackReceiptIsReplaced(t *testing.T) {
 	for _, scenario := range []string{"stable LKG", "rollback LKG", "later generation", "different LKG", "mutable candidate", "missing candidate"} {
 		t.Run(scenario, func(t *testing.T) {

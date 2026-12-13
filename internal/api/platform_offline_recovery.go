@@ -16,11 +16,7 @@ import (
 	"fugue/internal/store"
 )
 
-func (s *Server) persistPassiveRecovery(ctx context.Context, nodes map[string]model.EdgeNode, fronts []passiveFrontRead) error {
-	holds, err := s.signedRecoveryHolds(ctx)
-	if err != nil {
-		return err
-	}
+func (s *Server) persistPassiveRecovery(ctx context.Context, nodes map[string]model.EdgeNode, fronts []passiveFrontRead, holds []platformproducer.OfflineEdge) error {
 	var firstErr error
 	for _, hold := range holds {
 		if hold.Recovery == nil || hold.Recovery.PassiveSince.IsZero() {
@@ -177,6 +173,7 @@ func (s *Server) effectiveOfflineEdgeHolds(ctx context.Context, nodes []model.Ed
 					inventory[node.ID] = node
 				}
 			}
+			o = o.ForPublication(hold, at)
 			if s.offlineRecoveryReady(ctx, hold, o, inventory[hold.EdgeID], at) {
 				enrollments, err := offlineEdgeRouteEnrollments(hold)
 				if err != nil {

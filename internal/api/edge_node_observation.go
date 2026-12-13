@@ -126,7 +126,7 @@ func (s *Server) observeEdgeNode(node model.EdgeNode, now time.Time) *model.Edge
 // or prove the exclusion on both sides of a fenced release transition.
 func (s *Server) observeVerifiedDNSExclusion(node model.EdgeNode, observation *model.EdgeNodeInventoryObservation) {
 	intent := observation.DNSAdmissionIntent
-	if intent == nil || intent.State != "suspended" {
+	if intent == nil || intent.State != "suspended" && !(intent.State == "allowed" && (intent.RecoveryState == "recovering" || intent.RecoveryState == "ready")) {
 		return
 	}
 	nodes, _, err := s.store.ListEdgeNodes("")
@@ -147,7 +147,7 @@ func (s *Server) observeVerifiedDNSExclusion(node model.EdgeNode, observation *m
 	}
 	selected, err := s.store.SelectSafeRolloutServingEdges(nodes)
 	evidence := "excluded_from_verified_full"
-	if errors.Is(err, store.ErrSafeRolloutServingPublicationPending) {
+	if intent.State == "suspended" && errors.Is(err, store.ErrSafeRolloutServingPublicationPending) {
 		selected, err = s.store.SelectContinuouslyExcludedRolloutEdges(nodes)
 		evidence = "excluded_across_full_transition"
 	}
@@ -156,10 +156,15 @@ func (s *Server) observeVerifiedDNSExclusion(node model.EdgeNode, observation *m
 	}
 	for _, retained := range selected {
 		if retained.ID == node.ID {
+			if intent.State == "allowed" && retained.EdgeGroupID == node.EdgeGroupID && retained.PublicIPv4 == node.PublicIPv4 && retained.PublicIPv6 == node.PublicIPv6 {
+				intent.ServingEvidence = "included_in_verified_full"
+			}
 			return
 		}
 	}
-	intent.ServingEvidence = evidence
+	if intent.State == "suspended" {
+		intent.ServingEvidence = evidence
+	}
 }
 
 func (s *Server) observeOfflineRecovery(node model.EdgeNode, intent *model.EdgeDNSAdmissionIntent, holds []platformproducer.OfflineEdge, now time.Time) {
@@ -184,6 +189,17 @@ func (s *Server) observeOfflineRecoveryChecked(node model.EdgeNode, intent *mode
 		}
 		if !o.LastAttempt.IsZero() {
 			intent.RecoveryLastProbeAt = &o.LastAttempt
+		}
+		o = o.ForPublication(hold, now)
+		if o.Penalty != nil {
+			intent.RecoveryFailureStreak = o.Penalty.Streak
+			intent.RecoverySuspendedUntil = &o.Penalty.Until
+			if o.Penalty.Suspended(now) {
+				intent.RecoveryState = "cooldown"
+			}
+		}
+		if hold.Reason == "quota_exhausted" && !hold.Recovery.PassiveSince.IsZero() && !hold.TrialAuthorized(now) && !o.Admitted {
+			intent.RecoveryState = "quota_blocked"
 		}
 		intent.RecoveryLastResult = o.LastResult
 		if !o.LastSuccess.IsZero() {
@@ -224,6 +240,10 @@ func (s *Server) observeOfflineRecoveryChecked(node model.EdgeNode, intent *mode
 				return
 			}
 			intent.State, intent.Reason, intent.RecoveryState = "allowed", "", "ready"
+			if o.Trial {
+				intent.RecoveryState = "recovering"
+				return
+			}
 			if o.ReviewOverdue(hold, now) {
 				intent.RecoveryState = "review_overdue"
 			}

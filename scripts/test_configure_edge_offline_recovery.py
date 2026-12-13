@@ -5,6 +5,32 @@ from scripts import configure_edge_offline as offline
 from scripts import test_configure_edge_offline as fixtures
 
 class OfflineRecoveryConfigurationTests(unittest.TestCase):
+    def test_trial_uses_signed_capture_and_explicit_reset_without_success(self):
+        config, _ = fixtures.OfflineConfigurationTests().fixture()
+        policy = config['projection_policy']
+        hold = policy['offline_edges'][0]
+        start = '2030-01-01T00:00:00Z'
+        reset = '2030-02-01T00:00:00Z'
+        hold.update(reason='quota_exhausted', recovery=dict(passive_since=start, success_threshold=1, failure_threshold=1,
+                                                            quota_reset=dict(mode='scheduled_reset', reset_at=reset)))
+        code = dict(node_uid='node', front_pod_uid='front', worker_pod_uid='worker', service_uid='service',
+                    authority_uid='authority', slot='a', fence=1, bundle='routes', worker_source_sha='a'*40)
+        for field in ('worker_image_digest', 'authority_record_digest', 'front_image_digest', 'proxy_image_digest'):
+            code[field] = 'sha256:'+'a'*64
+        observation = dict(edge_id=hold['edge_id'], declaration_digest=offline.recovery_declaration_digest(hold),
+                           trial=True, admitted=False, route_code=code, passive_identity_since=start, last_attempt=start)
+        before = dict(business_snapshot_revision='before', intent=dict(dns=[dict(hostname='app.example.test')]), policy=dict(minimum_healthy_edges=1), issues=[])
+        fact = dict(captured_at=reset, observations=[observation])
+        after = dict(before, runtime_snapshot=dict(dns_edge_endpoints=[dict(edge_id=hold['edge_id'])], facts=dict(offline_edge_recovery=fact)))
+        self.assertEqual(offline.validate_preview(before, after, policy), [hold['edge_id']])
+        for change in (dict(route_code={}), dict(admitted=True), dict(passive_failure=start), dict(declaration_digest='wrong')):
+            fact['observations'] = [dict(observation, **change)]
+            with self.assertRaises(ValueError):
+                offline.validate_preview(before, after, policy)
+        fact.update(captured_at='2030-01-31T23:59:59Z', observations=[observation])
+        with self.assertRaises(ValueError):
+            offline.validate_preview(before, after, policy)
+
     def test_single_round_policy_and_preview_survive_collector_gap(self):
         config, _ = fixtures.OfflineConfigurationTests().fixture()
         hold = config['projection_policy']['offline_edges'][0]

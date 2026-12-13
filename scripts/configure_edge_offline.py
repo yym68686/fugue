@@ -46,7 +46,7 @@ def worker_target_observed(recovery, observation):
         code = capacity.get('code') if isinstance(capacity, dict) else None
     else:
         expected = 'passive_forward_verified' if 'passive_since' in recovery else 'route_code_verified'
-        if observation.get('last_result') != expected:
+        if observation.get('last_result') != expected and not ('passive_since' in recovery and observation.get('trial') is True):
             return False
         code = observation.get('route_code')
     return isinstance(code, dict) and all(code.get('worker_release_digest' if key == 'release_digest' else key) == target[key]
@@ -75,9 +75,19 @@ def holds(policy):
         if isinstance(hold.get('recovery'), dict) and 'passive_since' in hold['recovery']:
             p = hold['recovery']
             required_policy = {'passive_since', 'success_threshold', 'failure_threshold'}
-            if set(p) - {'worker_target'} != required_policy or not isinstance(p['passive_since'], str):
+            if set(p) - {'worker_target', 'quota_reset'} != required_policy or not isinstance(p['passive_since'], str):
                 raise ValueError('invalid passive recovery declaration')
             since = datetime.datetime.strptime(p['passive_since'], '%Y-%m-%dT%H:%M:%SZ')
+            if 'quota_reset' in p:
+                reset = p['quota_reset']
+                if hold['reason'] != 'quota_exhausted' or not isinstance(reset, dict):
+                    raise ValueError('quota reset requires a quota hold')
+                if reset.get('mode') == 'scheduled_reset' and set(reset) == {'mode', 'reset_at'} and isinstance(reset['reset_at'], str):
+                    instant = datetime.datetime.strptime(reset['reset_at'], '%Y-%m-%dT%H:%M:%SZ')
+                    if instant <= since or instant.isoformat() + 'Z' != reset['reset_at']:
+                        raise ValueError('invalid authorized UTC reset instant')
+                elif reset not in ({'mode': 'manual'}, {'mode': 'provider_reported'}):
+                    raise ValueError('invalid quota reset policy')
             if (since.isoformat() + 'Z' != p['passive_since'] or since == datetime.datetime.min
                     or type(p['success_threshold']) is not int or not 1 <= p['success_threshold'] <= 5
                     or type(p['failure_threshold']) is not int or p['failure_threshold'] != 1
@@ -224,6 +234,9 @@ def recovery_declaration_digest(hold):
     if hold.get('recovery'):
         recovery = hold['recovery']
         value['recovery'] = {}
+        if 'quota_reset' in recovery:
+            reset = recovery['quota_reset']
+            value['recovery']['quota_reset'] = {key: reset[key] for key in ('mode', 'reset_at') if key in reset}
         if 'passive_since' in recovery:
             value['recovery']['passive_since'] = recovery['passive_since']
         for key in ('hostname', 'path', 'probe_interval_seconds', 'probe_timeout_seconds', 'success_threshold', 'failure_threshold', 'freshness_seconds'):
@@ -240,6 +253,44 @@ def recovery_declaration_digest(hold):
     for character, escape in [('<', r'\u003c'), ('>', r'\u003e'), ('&', r'\u0026'), ('\u2028', r'\u2028'), ('\u2029', r'\u2029')]:
         raw = raw.replace(character, escape)
     return 'sha256:' + hashlib.sha256(raw.encode()).hexdigest()
+
+
+def trial_ready(hold, observation, at, attempt):
+    def instant(value):
+        return datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
+
+    policy = hold['recovery']
+    if 'passive_since' not in policy or observation.get('admitted') is not False or 'capacity' in observation:
+        return False
+    reset = policy.get('quota_reset', {})
+    if hold['reason'] == 'quota_exhausted':
+        if reset.get('mode') != 'scheduled_reset' or at < instant(reset['reset_at']):
+            return False
+    elif hold['reason'] != 'network_unavailable':
+        return False
+    code = observation.get('route_code', {})
+    if not isinstance(code, dict) or not all(re.fullmatch(r'[^\s\x00]{1,128}', code.get(field, '')) for field in
+                                            ('node_uid', 'front_pod_uid', 'worker_pod_uid', 'service_uid', 'authority_uid')):
+        return False
+    if (not all(re.fullmatch('sha256:[a-f0-9]{64}', code.get(field, '')) for field in
+                ('authority_record_digest', 'worker_image_digest', 'front_image_digest', 'proxy_image_digest'))
+            or not re.fullmatch('[a-f0-9]{40}', code.get('worker_source_sha', ''))
+            or code.get('slot') not in ('a', 'b') or type(code.get('fence')) is not int or not 0 < code['fence'] < 2**64-1
+            or not re.fullmatch(r'[^\s\x00]{1,512}', code.get('bundle', ''))
+            or 'worker_enrollment' in hold and code['node_uid'] != hold['worker_enrollment']['node_uid']):
+        return False
+    since = instant(policy['passive_since'])
+    if not since <= instant(observation['passive_identity_since']) <= attempt <= at:
+        return False
+    if 'passive_failure' not in observation:
+        return 'forwarding_penalty' not in observation and at >= since + datetime.timedelta(minutes=1)
+    penalty = observation.get('forwarding_penalty', {})
+    streak = penalty.get('streak')
+    if type(streak) is not int or not 1 <= streak <= 5:
+        return False
+    started, failure, until = (instant(penalty[key]) for key in ('started', 'failure', 'until'))
+    return (since < started <= failure <= attempt and failure == instant(observation['passive_failure'])
+            and failure < until <= at and until == started + datetime.timedelta(minutes=(1, 5, 15, 30, 60)[streak-1]))
 
 
 def validate_preview(previous, current, policy):
@@ -268,10 +319,19 @@ def validate_preview(previous, current, policy):
         if not p:
             continue
         for o in recovered:
-            if o.get('edge_id') != hold['edge_id'] or o.get('declaration_digest') != recovery_declaration_digest(hold) or o.get('admitted') is not True or not worker_target_observed(p, o):
+            if o.get('edge_id') != hold['edge_id'] or o.get('declaration_digest') != recovery_declaration_digest(hold) or not worker_target_observed(p, o):
+                continue
+            if o.get('admitted') is not True and o.get('trial') is not True:
                 continue
             at = datetime.datetime.fromisoformat(fact['captured_at'].replace('Z', '+00:00'))
             attempt = datetime.datetime.fromisoformat(o['last_attempt'].replace('Z', '+00:00'))
+            if o.get('trial') is True:
+                if trial_ready(hold, o, at, attempt):
+                    suspended.remove(hold['edge_id'])
+                    break
+                continue
+            if 'quota_reset' in p and (p['quota_reset']['mode'] != 'scheduled_reset' or at < datetime.datetime.fromisoformat(p['quota_reset']['reset_at'].replace('Z', '+00:00'))):
+                continue
             success = datetime.datetime.fromisoformat(o['last_success'].replace('Z', '+00:00'))
             if 'passive_since' in p:
                 since = datetime.datetime.fromisoformat(p['passive_since'].replace('Z', '+00:00'))

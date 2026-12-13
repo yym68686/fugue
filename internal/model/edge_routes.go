@@ -1055,6 +1055,8 @@ type EdgeDNSAdmissionIntent struct {
 	Reason                              string                `json:"reason,omitempty"`
 	ExpectedRecoveryDate                string                `json:"expected_recovery_date,omitempty"`
 	RecoveryState                       string                `json:"recovery_state,omitempty"`
+	RecoverySuspendedUntil              *time.Time            `json:"recovery_suspended_until,omitempty"`
+	RecoveryFailureStreak               int                   `json:"recovery_failure_streak,omitempty"`
 	RecoveryLastSuccessAt               *time.Time            `json:"recovery_last_success_at,omitempty"`
 	RecoveryRetainUntil                 *time.Time            `json:"recovery_retain_until,omitempty"`
 	RecoveryLastProbeAt                 *time.Time            `json:"recovery_last_probe_at,omitempty"`
