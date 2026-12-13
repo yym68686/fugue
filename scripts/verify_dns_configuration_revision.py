@@ -10,6 +10,15 @@ TRANSPORT_FENCE_PATHS = sorted(TRANSPORT_EXECUTORS | {
     TRANSPORT_DECLARATION, 'deploy/environments/production/dns-observation/public.json',
     'scripts/select_dns_configuration.py', 'scripts/verify_dns_configuration_revision.py',
     'scripts/build_dns_observation_verifier.sh', 'cmd/fugue-dns-observe', 'cmd/fugue-dns-observation-verify',
+    'scripts/verify_diagnostic_candidate.py',
+    'scripts/test_verify_diagnostic_candidate.py',
+    'scripts/prepare_passive_asn_comparison_issuer.py',
+    'scripts/verify_observation_rollback_floor.py',
+    'scripts/verify_observation_identity_standby.py',
+    'scripts/verify_observation_writer_handoff.py',
+    'scripts/verify_passive_asn_worker_binding.py',
+    'scripts/deploy_passive_asn_enrollment.py',
+    'deploy/releases/observation-identity',
     'internal/dnsserver', 'go.mod', 'go.sum',
 })
 

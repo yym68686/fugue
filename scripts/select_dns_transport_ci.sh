@@ -6,7 +6,7 @@ base="$BASE_SHA"
 if ! [[ "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" == 0000000000000000000000000000000000000000 ]]; then
   base="$(git rev-parse HEAD^)"
 fi
-python3 -m unittest scripts.test_reconcile_dns_transport scripts.test_recover_dns_transport scripts.test_inspect_dns_predecessor scripts.test_dns_transport_failed_predecessor scripts.test_dns_transport_rollback_authority scripts.test_verify_dns_configuration_revision scripts.test_select_dns_configuration scripts.test_dns_no_endpoint_observation scripts.test_dns_refused_listener
+python3 -m unittest scripts.test_reconcile_dns_transport scripts.test_verify_diagnostic_candidate scripts.test_recover_dns_transport scripts.test_inspect_dns_predecessor scripts.test_dns_transport_failed_predecessor scripts.test_dns_transport_rollback_authority scripts.test_verify_dns_configuration_revision scripts.test_select_dns_configuration scripts.test_dns_no_endpoint_observation scripts.test_dns_refused_listener
 declaration_delta="$(git diff --name-only "$base" HEAD -- "$config")"
 inspection=deploy/environments/production/dns-transport/ledger-inspection.json
 inspection_delta="$(git diff --name-only "$base" HEAD -- "$inspection")"

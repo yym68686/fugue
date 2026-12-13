@@ -485,6 +485,9 @@ def handoff_witness(config, listener, current):
                 candidate = handoff_backend(namespace, listener["selector"], node, listener["targetPort"])
             if old["pod"]["metadata"]["uid"] == candidate["pod"]["metadata"]["uid"]:
                 raise ValueError("DNS handoff selectors do not isolate different instances")
+            if not failed and not (stage and "recovery_fallback" in stage):
+                from scripts.verify_diagnostic_candidate import require_admission
+                require_admission(candidate["pod"], "dns")
             revisions = {}
             if stage:
                 for key, backend in (("previous_revision", old), ("candidate_revision", candidate)):

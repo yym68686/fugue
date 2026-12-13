@@ -10,6 +10,7 @@ import signal
 import time
 
 from scripts import front_connection_witness as connection
+from scripts.verify_diagnostic_candidate import require_admission
 from scripts import front_activation_witness as activation_witness
 from scripts import handoff_front_serving_transport as handoff
 from scripts import observe_front_candidate as front
@@ -250,6 +251,7 @@ def prepare(config):
     profile = config["observation"]
     previous = baseline(config, current(config))
     old, candidate = executors(config)
+    require_admission(candidate, "front")
     endpoint(config, old, previous)
     source = serving_source(config, candidate)
     pinned = config.get("candidateAuthority") == SERVING_READ_ONLY
@@ -384,6 +386,7 @@ def apply(config, evidence):
     validate_evidence(config, evidence)
     previous, profile = evidence["baseline"], config["observation"]
     old, candidate = executors(config)
+    require_admission(candidate, "front")
     if current(config) != previous or old["metadata"]["uid"] != evidence["old_uid"] or candidate["metadata"]["uid"] != evidence["candidate_uid"]:
         raise ValueError("executor or Service changed before replacement")
     observed = evidence["observations"]
