@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -45,7 +46,37 @@ func releaseManifest(r declarativerelease.PlanRelease) ([]byte, error) {
 	return declarativerelease.MaterializeManifestTemplate(raw, r.ManifestVariables)
 }
 
+// The direct writer runs the live unselected Front checks before mutation.
+// Pin their input here so a missing file or skipped image gate cannot turn
+// recovery of an isolated standby into an ordinary direct rollout.
+func checkFrontGuard(r declarativerelease.PlanRelease) error {
+	if r.UnreadyFrontGuardDigest == "" {
+		return nil
+	}
+	path := filepath.Join(filepath.Dir(r.IntentPath), "unselected-front.json")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 16<<10 {
+		return errors.New("unready Front requires a regular isolation guard")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) != r.UnreadyFrontGuardDigest {
+		return errors.New("unready Front isolation guard differs from the release intent")
+	}
+	var guard struct {
+		Unready, VerifyImagesBeforeRoll bool
+		Namespace, DaemonSet            string
+	}
+	if json.Unmarshal(raw, &guard) != nil || !guard.Unready || !guard.VerifyImagesBeforeRoll ||
+		guard.Namespace != r.Workload.Namespace || guard.DaemonSet != r.Workload.Name {
+		return errors.New("unready Front requires the exact target and image verification")
+	}
+	return nil
+}
+
 func checkedManifest(r declarativerelease.PlanRelease) ([]byte, error) {
+	if err := checkFrontGuard(r); err != nil {
+		return nil, err
+	}
 	raw, err := releaseManifest(r)
 	if err != nil {
 		return nil, err

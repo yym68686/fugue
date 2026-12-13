@@ -183,6 +183,7 @@ type Intent struct {
 	ExpectedPreviousOCIRevision string                  `json:"expectedPreviousOciRevision"`
 	ExpectedPreviousImageDigest string                  `json:"expectedPreviousImageDigest"`
 	SupersedesFailedConfigSHA   string                  `json:"supersedesFailedConfigSha,omitempty"`
+	UnreadyFrontGuardDigest     string                  `json:"unreadyFrontGuardDigest,omitempty"`
 	RuntimeResourcesFromForward []RuntimeResourceTarget `json:"runtimeResourcesFromForward,omitempty"`
 	Rollback                    string                  `json:"rollback"`
 }
@@ -208,6 +209,7 @@ type PlanRelease struct {
 	ExpectedPreviousOCIRevision string                  `json:"expectedPreviousOciRevision"`
 	ExpectedPreviousImageDigest string                  `json:"expectedPreviousImageDigest"`
 	SupersedesFailedConfigSHA   string                  `json:"supersedesFailedConfigSha,omitempty"`
+	UnreadyFrontGuardDigest     string                  `json:"unreadyFrontGuardDigest,omitempty"`
 	RuntimeResourcesFromForward []RuntimeResourceTarget `json:"runtimeResourcesFromForward,omitempty"`
 	ManifestPath                string                  `json:"manifestPath"`
 	ManifestVariables           map[string]string       `json:"manifestVariables,omitempty"`
@@ -658,6 +660,23 @@ func (probe HealthProbe) validate() error {
 	return nil
 }
 
+// A disconnected standby is a distinct state from a failed release. Its
+// installed revision is still the rollback target. The direct writer checks
+// the pinned isolation guard and both node-local images before mutation.
+func (r PlanRelease) validateFrontRecovery() error {
+	if r.UnreadyFrontGuardDigest == "" {
+		return nil
+	}
+	if !digestPattern.MatchString(r.UnreadyFrontGuardDigest) || !strings.HasPrefix(r.ComponentID, "edge-client-front-") ||
+		r.Workload.Kind != "DaemonSet" || r.Workload.Container != "edge-front" || r.Workload.NodeParticipation != "" ||
+		r.Delivery != nil || r.Transition != nil || r.WorkerTarget != nil || !r.ExpectedPreviousPresent ||
+		r.SupersedesFailedConfigSHA != "" || r.RetrySameLKG || len(r.RuntimeResourcesFromForward) > 0 ||
+		!releaseHasHealthProbe(r, "pod-http") || !releaseHasHealthProbe(r, "daemonset") {
+		return errors.New("standby recovery requires a direct Front with an exact predecessor and isolation guard")
+	}
+	return nil
+}
+
 func (intent Intent) Validate() error {
 	if intent.APIVersion != IntentAPIVersion || intent.Kind != IntentKind {
 		return fmt.Errorf("unsupported intent identity %q/%q", intent.APIVersion, intent.Kind)
@@ -915,6 +934,7 @@ func BindIntents(registry Registry, plan Plan, current, previous map[string]Inte
 		release.ExpectedPreviousOCIRevision = intent.ExpectedPreviousOCIRevision
 		release.ExpectedPreviousImageDigest = intent.ExpectedPreviousImageDigest
 		release.SupersedesFailedConfigSHA = intent.SupersedesFailedConfigSHA
+		release.UnreadyFrontGuardDigest = intent.UnreadyFrontGuardDigest
 		release.RuntimeResourcesFromForward = append([]RuntimeResourceTarget(nil), intent.RuntimeResourcesFromForward...)
 		release.ManifestPath = component.ManifestPath
 		release.ManifestVariables = make(map[string]string, len(component.ManifestVariables))
@@ -941,6 +961,9 @@ func BindIntents(registry Registry, plan Plan, current, previous map[string]Inte
 		}
 		if release.Transition != nil && release.Transition.EdgeGroupAB != nil && release.Delivery != nil {
 			release.WorkerTarget = &WorkerTarget{Scope: "group", Group: release.Transition.EdgeGroupAB.GroupID}
+		}
+		if err := release.validateFrontRecovery(); err != nil {
+			return Plan{}, err
 		}
 		if err := release.ValidateWorkerTarget(); err != nil {
 			return Plan{}, fmt.Errorf("bind Worker target %q: %w", component.ID, err)

@@ -572,7 +572,11 @@ func prepareDegradedPredecessor(ctx context.Context, cluster Cluster, release Pl
 	if err != nil {
 		return Observation{}, err
 	}
-	first, err := cluster.ObserveCAS(ctx, release, forwardManifest)
+	observe := cluster.ObserveCAS
+	if release.UnreadyFrontGuardDigest != "" {
+		observe = cluster.ObserveDegraded
+	}
+	first, err := observe(ctx, release, forwardManifest)
 	if err != nil {
 		return Observation{}, err
 	}
@@ -580,9 +584,12 @@ func prepareDegradedPredecessor(ctx context.Context, cluster Cluster, release Pl
 		return Observation{}, err
 	}
 	if err := cluster.Converged(ctx, release, witness); err != nil {
+		if release.UnreadyFrontGuardDigest != "" {
+			return Observation{}, fmt.Errorf("unready Front differs from its installed manifest: %w", err)
+		}
 		return prepareOwnedDegradedPredecessor(ctx, cluster, release, forwardManifest, err)
 	}
-	second, err := cluster.ObserveCAS(ctx, release, forwardManifest)
+	second, err := observe(ctx, release, forwardManifest)
 	if err != nil {
 		return Observation{}, err
 	}
@@ -732,14 +739,14 @@ func Execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared Ex
 		}
 		if err == nil && !controlledEdgeRecovery {
 			var witness []byte
-			if prepared.Prewrite.ImageRef == "" {
+			if prepared.Prewrite.ImageRef == "" || release.UnreadyFrontGuardDigest != "" {
 				witness, err = rollbackConvergenceWitness(lkgManifest, release)
 			} else {
 				witness, err = RetryPredecessorConvergenceManifest(forwardManifest, release)
 			}
 			if err == nil {
 				err = cluster.Converged(ctx, release, witness)
-				if err != nil && release.Workload.Kind == "DaemonSet" && release.Workload.Container == "edge-front" {
+				if err != nil && release.UnreadyFrontGuardDigest == "" && release.Workload.Kind == "DaemonSet" && release.Workload.Container == "edge-front" {
 					if retired, ok := cluster.(interface {
 						VerifyRetiredFront(context.Context, PlanRelease, []byte) error
 					}); ok {
@@ -1290,7 +1297,7 @@ func releaseHasHealthProbe(release PlanRelease, probeType string) bool {
 // An unhealthy workload alone does not authorize replacing a failed release.
 func degradedPredecessorAuthorized(release PlanRelease) bool {
 	return release.ExpectedPreviousPresent &&
-		(release.RetrySameLKG || shaPattern.MatchString(release.SupersedesFailedConfigSHA))
+		(release.RetrySameLKG || shaPattern.MatchString(release.SupersedesFailedConfigSHA) || release.UnreadyFrontGuardDigest != "")
 }
 
 func (release PlanRelease) PredecessorIdentity() TargetIdentity {
@@ -1322,6 +1329,9 @@ func (observation Observation) CheckPredecessor(release PlanRelease) error {
 }
 
 func (observation Observation) ValidateDegradedPredecessor(release PlanRelease) error {
+	if release.UnreadyFrontGuardDigest != "" && !observation.MatchesIdentity(release.PredecessorIdentity(), false) {
+		return errors.New("unready Front is not the exact declared predecessor")
+	}
 	if err := observation.validateDegradedIdentity(release); err != nil {
 		return err
 	}

@@ -127,6 +127,35 @@ class PinnedTransportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "immutable binding"):
                 guard.pinned_ingress(c, {"slot": "standby"}, self.old)
 
+    def test_unready_is_a_running_standby_with_no_traffic(self):
+        config = dict(self.config, address="8.8.8.8", unready=True, verifyImagesBeforeRoll=True, probeFollowsServing=True)
+        guard.validate(config)
+        for change in (dict(maxSessions=1), dict(retired=True), dict(verifyImagesBeforeRoll=False),
+                       dict(probeFollowsServing=False), dict(unready=False)):
+            with self.assertRaises(ValueError):
+                guard.validate(dict(config, **change))
+        spec = {"nodeSelector": {"kubernetes.io/hostname": config["node"]}, "containers": []}
+        workload = {"metadata": {"uid": config["daemonSetUID"], "generation": 5},
+                    "status": dict(observedGeneration=5, desiredNumberScheduled=1, currentNumberScheduled=1,
+                                   numberReady=0, numberMisscheduled=0, updatedNumberScheduled=1, numberUnavailable=1),
+                    "spec": {"template": {"spec": spec}, "updateStrategy": {"type": "RollingUpdate",
+                              "rollingUpdate": {"maxSurge": 0}}}}
+        owner = dict(controller=True, name=config["daemonSet"], uid=config["daemonSetUID"], kind="DaemonSet")
+        front = dict(name="edge-front", ready=False, state={"running": {}})
+        helper = dict(name="diagnostic-renewer", ready=True, state={"running": {}})
+        old = {"metadata": {"uid": config["oldUID"], "ownerReferences": [owner]},
+               "spec": {"nodeName": config["node"], "containers": []},
+               "status": {"phase": "Running", "containerStatuses": [front, helper]}}
+        self.assertEqual(guard.check_workload(config, workload, [old]), old)
+        with self.assertRaises(ValueError):
+            guard.check_workload(self.config, workload, [old])
+        for change in (dict(numberReady=1), dict(numberMisscheduled=1), dict(updatedNumberScheduled=0)):
+            with self.assertRaises(ValueError):
+                guard.check_workload(config, dict(workload, status=dict(workload["status"], **change)), [old])
+        for changes in ([front, dict(helper, ready=False)], [dict(front, state={}), helper], [helper]):
+            with self.assertRaises(ValueError):
+                guard.check_workload(config, workload, [dict(old, status=dict(old["status"], containerStatuses=changes))])
+
     def test_v2_declaration_requires_digests_and_explicit_coupling(self):
         reviewed = {**self.config, "address": "8.8.8.8"}
         self.assertEqual(guard.validate(reviewed), reviewed)

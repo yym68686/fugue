@@ -1,15 +1,28 @@
 {
-  "schema": "fugue.unselected-front-roll/v1",
+  "schema": "fugue.unselected-front-roll/v2",
   "namespace": "fugue-system",
   "group": "edge-group-country-us",
   "node": "vps-591f4447",
   "address": "15.204.94.71",
   "daemonSet": "fugue-edge-front-public-b-primary-quality",
   "daemonSetUID": "86c06f7f-a5dc-475d-a209-1161ab3b517d",
-  "daemonSetGeneration": 4,
-  "oldUID": "66315be2-f635-435c-9afe-a853c644fa3f",
-  "frontUID": "18025305-d2ae-40f1-a231-6cb6c84f1a1f",
+  "daemonSetGeneration": 5,
+  "oldUID": "b5c57cff-2abd-41f2-bd84-3baa3c85f8a8",
+  "frontUID": "88445ca7-7576-4bdf-9aab-7e47f5307300",
   "maxSessions": 0,
-  "serving": {"name": "fugue-front-serving-public-b-primary", "uid": "50247fef-fbe9-43db-b5c4-5cf6f09e146f", "generation": 10},
-  "probe": {"name": "fugue-front-probe-public-b-primary", "uid": "ed787ee0-e869-4adb-8c11-b7be1cabbabb", "generation": 6}
+  "serving": {
+    "name": "fugue-front-serving-public-b-primary",
+    "uid": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
+    "generation": 12,
+    "digest": "sha256:f7c654600a83f9ae459fbe7c6983ed146d45a855d7c885d1b243fa8cc1b35750"
+  },
+  "probe": {
+    "name": "fugue-front-probe-public-b-primary",
+    "uid": "ed787ee0-e869-4adb-8c11-b7be1cabbabb",
+    "generation": 8,
+    "digest": "sha256:6dede17bb2dc92917eefbdd7042363ae55f049bfa3b8e6b9035860f93b57db4a"
+  },
+  "unready": true,
+  "verifyImagesBeforeRoll": true,
+  "probeFollowsServing": true
 }

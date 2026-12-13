@@ -61,11 +61,11 @@ def read(directory, name):
 
 def valid_predecessor(config, prepared):
     if not prepared.get('degradedPredecessor'):
-        return not config.get('retired')
-    # The live retired selector and absence of Pods are checked by the
-    # unselected Front guard. Bind that declaration to the prepared LKG.
+        return not config.get('retired') and not config.get('unready')
+    # The guard checks live readiness and isolation. The degraded observation
+    # records no health counters, but must still identify the exact LKG.
     before = prepared['prewrite']
-    return (config.get('retired') is True and prepared['degradedPredecessor'] is True
+    return ((config.get('retired') is True or config.get('unready') is True) and prepared['degradedPredecessor'] is True
             and before.get('present') is True and config.get('maxSessions') == 0
             and before.get('primary') == {'apiVersion': 'apps/v1', 'kind': 'DaemonSet',
                                           'namespace': config['namespace'], 'name': config['daemonSet']}

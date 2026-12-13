@@ -881,3 +881,49 @@ func TestAbsentLKGAllowsOnlyExplicitRetainedPVC(t *testing.T) {
 }
 
 func bytesReader(value []byte) *bytes.Reader { return bytes.NewReader(value) }
+
+func TestDisconnectedFrontRequiresAnExactInstalledPredecessor(t *testing.T) {
+	plan, _, rendered, previous, _ := executionFixture(t)
+	release := plan.Releases[0]
+	release.UnreadyFrontGuardDigest = testDigest
+	testkit.WantErr(t, release.validateFrontRecovery(), "non-Front recovery accepted")
+	release.ComponentID = "edge-client-front-test"
+	release.Workload.Kind, release.Workload.Container = "DaemonSet", "edge-front"
+	release.Workload.Replicas = 0
+	release.Health = []HealthProbe{{Type: "daemonset"}, {Type: "pod-http"}}
+	testkit.NoErr(t, release.validateFrontRecovery(), "isolated direct Front")
+	for _, change := range []func(*PlanRelease){
+		func(r *PlanRelease) { r.UnreadyFrontGuardDigest = "not-a-digest" },
+		func(r *PlanRelease) { r.SupersedesFailedConfigSHA = testSHA2 },
+		func(r *PlanRelease) { r.RetrySameLKG = true },
+		func(r *PlanRelease) { r.Delivery = &Delivery{Writer: "guardian"} },
+		func(r *PlanRelease) { r.Health = r.Health[:1] },
+	} {
+		modified := release
+		change(&modified)
+		testkit.WantErr(t, modified.validateFrontRecovery(), "invalid standby recovery bound")
+	}
+	installed := casOnlyObservation(previous)
+	installed.ImageRef, installed.ConfigSHA = previous.ImageRef, previous.ConfigSHA
+	installed.ManifestSHA, installed.OCIRevision = previous.ManifestSHA, previous.OCIRevision
+	installed.TemplateDigest, installed.FieldManagers = previous.TemplateDigest, previous.FieldManagers
+	prepare := func(fake *fakeCluster) error {
+		_, err := prepareDegradedPredecessor(context.Background(), fake, release, release.PredecessorIdentity(), rendered.Forward, rendered.LKG)
+		return err
+	}
+	fake := &fakeCluster{degraded: []Observation{installed, installed}}
+	testkit.NoErr(t, prepare(fake), "two exact isolated observations with a converged LKG")
+	testkit.Require(t, len(fake.degraded) == 0 && len(fake.converged) == 1 && len(fake.verifiedTargets) == 1, "must bind artifact, both reads and LKG")
+	for _, change := range []func(*Observation){
+		func(o *Observation) { o.ImageRef = "" },
+		func(o *Observation) { o.ManifestSHA = testSHA2 },
+		func(o *Observation) { o.UID = "changed" },
+		func(o *Observation) { o.Generation++ },
+	} {
+		drift := installed
+		change(&drift)
+		testkit.WantErr(t, prepare(&fakeCluster{degraded: []Observation{installed, drift}}), "standby identity drift accepted")
+	}
+	drift := &fakeCluster{degraded: []Observation{installed, installed, installed}, convergedErrors: []error{errors.New("drift")}}
+	testkit.ErrContains(t, prepare(drift), "differs from its installed manifest", "must not fall back to owned or retired-slot recovery")
+}

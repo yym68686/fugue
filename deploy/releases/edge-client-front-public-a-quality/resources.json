@@ -104,11 +104,11 @@
                   },
                   {
                     "name": "FUGUE_EDGE_FRONT_SLOT_B_HTTP_PORT",
-                    "value": "28080"
+                    "value": "38080"
                   },
                   {
                     "name": "FUGUE_EDGE_FRONT_SLOT_B_HTTPS_PORT",
-                    "value": "28443"
+                    "value": "38443"
                   },
                   {
                     "name": "FUGUE_PASSIVE_ASN_DIAGNOSTIC_POD_IP",
@@ -148,6 +148,30 @@
                   {
                     "name": "FUGUE_PASSIVE_ASN_DIAGNOSTIC_CA_FILE",
                     "value": "/var/run/fugue-passive-asn/trust/diagnostic-ca.crt"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_FRONT_POD_UID",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "fieldPath": "metadata.uid"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_FRONT_UID",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "fieldPath": "metadata.uid"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_GRANT_PATH",
+                    "value": "/var/run/fugue-worker-drain/grant.json"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_FRONT_WORKER_TRANSPORT",
+                    "value": "{\"schema\":\"fugue.worker-transport-fixed/v1\",\"group\":\"edge-group-country-de\",\"node\":\"vps-84c8f0a9\",\"retained\":[{\"slot\":\"a\",\"source\":\"83ea93cc699e134db9d9035e86a57e7ee1d795b3\",\"image\":\"sha256:fb20b6363ffb683812fc223766e558570737ccf6da6acd1c484eec24920b2ce1\"},{\"slot\":\"b\",\"source\":\"c72defef73d92f9b16c8bfbe39d5a7ceb8ca043c\",\"image\":\"sha256:fe76c058fcec336a60e64cc7ef8a9ea46bde1bc033b4e1e3e973a972d2cd8303\"}]}"
                   }
                 ],
                 "image": "fugue-artifact://edge-client-front-public-a-quality",
@@ -225,7 +249,16 @@
                 "volumeMounts": [
                   {
                     "mountPath": "/var/lib/fugue-edge-front",
-                    "name": "activation-state",
+                    "name": "activation-state"
+                  },
+                  {
+                    "mountPath": "/var/run/fugue-worker-drain",
+                    "name": "worker-drain-grant",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/fugue-worker-transaction",
+                    "name": "node-worker-journal",
                     "readOnly": true
                   },
                   {
@@ -345,6 +378,32 @@
                   "type": "Directory"
                 },
                 "name": "activation-state"
+              },
+              {
+                "name": "worker-drain-grant",
+                "configMap": {
+                  "name": "fugue-node-worker-drain-6c9c4e7776d4479c75021732dea18fff",
+                  "optional": true,
+                  "items": [
+                    {
+                      "key": "grant.json",
+                      "path": "grant.json"
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "node-worker-journal",
+                "configMap": {
+                  "name": "fugue-node-worker-projection-6c9c4e7776d4479c75021732dea18fff",
+                  "optional": true,
+                  "items": [
+                    {
+                      "key": "journal.json",
+                      "path": "journal.json"
+                    }
+                  ]
+                }
               },
               {
                 "name": "passive-asn-bundle",

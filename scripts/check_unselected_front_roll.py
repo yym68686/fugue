@@ -18,6 +18,11 @@ def validate(config):
     require(type(config) is dict, "exact unselected Front declaration required")
     fields = set("schema namespace group node address daemonSet daemonSetUID daemonSetGeneration oldUID frontUID maxSessions serving probe".split())
     pinned = config.get("schema") == PINNED_TRANSPORT
+    if pinned and "unready" in config:
+        require(config["unready"] is True and "retired" not in config and config.get("probeFollowsServing") is True
+                and config.get("verifyImagesBeforeRoll") is True and config.get("maxSessions") == 0,
+                "unready standby requires both pinned ingress paths, verified images and zero sessions")
+        fields.add("unready")
     if pinned and "retired" in config:
         require(config["retired"] is True and config.get("verifyImagesBeforeRoll") is True
                 and config.get("maxSessions") == 0, "retired Front requires image verification and zero sessions")
@@ -52,10 +57,12 @@ def check_workload(config, workload, pods):
     meta, status, spec = workload["metadata"], workload["status"], workload["spec"]
     template = spec["template"]["spec"]
     retired = config.get("retired") is True
+    unready = config.get("unready") is True
     expected = 0 if retired else 1
     require(meta["uid"] == config["daemonSetUID"] and meta["generation"] == config["daemonSetGeneration"]
             and not meta.get("deletionTimestamp") and status["observedGeneration"] == meta["generation"]
-            and status["desiredNumberScheduled"] == status["numberReady"] == status["currentNumberScheduled"] == expected
+            and status["desiredNumberScheduled"] == status["currentNumberScheduled"] == expected
+            and status["numberReady"] == (0 if unready else expected)
             and spec["updateStrategy"]["type"] == "RollingUpdate"
             and spec["updateStrategy"]["rollingUpdate"]["maxSurge"] == 0
             and (template["nodeSelector"] == {"fugue.io/retired-slot": "true"} if retired
@@ -72,6 +79,13 @@ def check_workload(config, workload, pods):
             and pod["spec"]["nodeName"] == config["node"] and pod["status"]["phase"] == "Running"
             and not pod["spec"].get("hostNetwork") and not transport.has_host_ports(pod["spec"]),
             "old Front Pod identity or transport changed")
+    if unready:
+        states = pod["status"]["containerStatuses"]
+        require(status["numberMisscheduled"] == 0 and status["updatedNumberScheduled"] == 1
+                and status["numberUnavailable"] == 1
+                and [c["name"] for c in states if c["ready"] is not True] == ["edge-front"]
+                and all(c["state"].get("running") is not None for c in states),
+                "only an isolated running Front may have failed readiness")
     return pod
 
 

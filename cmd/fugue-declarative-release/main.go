@@ -301,6 +301,11 @@ func runPlan(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	for _, release := range bound.Releases {
+		if err := checkFrontGuard(release); err != nil {
+			return err
+		}
+	}
 	encoded, err := declarativerelease.CanonicalJSON(bound)
 	if err != nil {
 		return err
@@ -878,6 +883,9 @@ func runExecuteContext(parent context.Context, args []string, output io.Writer) 
 	}
 	release, err := selectedRelease(plan, prepared.Component)
 	if err != nil {
+		return err
+	}
+	if err := checkFrontGuard(release); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(parent, releaseExecutionTimeout(release, cluster.timeout))

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"testing"
 
@@ -75,5 +77,37 @@ func TestNewNodeRequiresOnlyADeclaration(t *testing.T) {
 	}
 	if _, err := nodeWorkerTarget(r, raw); err == nil {
 		t.Fatal("candidate accepted an unrelated slot replacement")
+	}
+}
+
+func TestUnreadyFrontPinsAnExplicitImageAndIsolationCheck(t *testing.T) {
+	t.Chdir(t.TempDir())
+	r := declarativerelease.PlanRelease{IntentPath: "intent.json", Workload: declarativerelease.Workload{Namespace: "system", Name: "front"}}
+	guard := []byte(`{"namespace":"system","daemonSet":"front","unready":true,"verifyImagesBeforeRoll":true}`)
+	r.UnreadyFrontGuardDigest = fmt.Sprintf("sha256:%x", sha256.Sum256(guard))
+	if checkFrontGuard(r) == nil {
+		t.Fatal("accepted missing guard")
+	}
+	if err := os.WriteFile("unselected-front.json", guard, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkFrontGuard(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Workload.Name = "other"
+	if checkFrontGuard(r) == nil {
+		t.Fatal("accepted a different controller")
+	}
+	r.Workload.Name = "front"
+	changed := []byte(`{"namespace":"system","daemonSet":"front","unready":true}`)
+	if err := os.WriteFile("unselected-front.json", changed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if checkFrontGuard(r) == nil {
+		t.Fatal("accepted guard drift")
+	}
+	r.UnreadyFrontGuardDigest = fmt.Sprintf("sha256:%x", sha256.Sum256(changed))
+	if checkFrontGuard(r) == nil {
+		t.Fatal("accepted recovery without node image verification")
 	}
 }

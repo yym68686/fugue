@@ -115,11 +115,11 @@
                   },
                   {
                     "name": "FUGUE_EDGE_FRONT_SLOT_B_HTTP_PORT",
-                    "value": "28080"
+                    "value": "38080"
                   },
                   {
                     "name": "FUGUE_EDGE_FRONT_SLOT_B_HTTPS_PORT",
-                    "value": "28443"
+                    "value": "38443"
                   },
                   {
                     "name": "FUGUE_PASSIVE_ASN_DIAGNOSTIC_POD_IP",
@@ -159,6 +159,22 @@
                   {
                     "name": "FUGUE_PASSIVE_ASN_DIAGNOSTIC_CA_FILE",
                     "value": "/var/run/fugue-passive-asn/trust/diagnostic-ca.crt"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_FRONT_UID",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "fieldPath": "metadata.uid"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FUGUE_EDGE_FRONT_WORKER_DRAIN_GRANT_PATH",
+                    "value": "/var/run/fugue-worker-drain/grant.json"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_FRONT_WORKER_TRANSPORT",
+                    "value": "{\"schema\":\"fugue.worker-transport-fixed/v1\",\"group\":\"edge-group-country-us\",\"node\":\"vps-591f4447\",\"retained\":[{\"slot\":\"a\",\"source\":\"83ea93cc699e134db9d9035e86a57e7ee1d795b3\",\"image\":\"sha256:6ade17ef3a2169a8e87f7c7f5ba5ffab93bb3bc6524ed7fd60fbbdb57a60a15e\"},{\"slot\":\"b\",\"source\":\"46c265262b8a37d3c3ac28092255269d33494c35\",\"image\":\"sha256:23e80b97a20a73617b605a465a35789f9e2f398560f301dc25ef43200d55d2e1\"}]}"
                   }
                 ],
                 "image": "fugue-artifact://edge-client-front-public-b-primary-quality",
@@ -241,6 +257,11 @@
                   {
                     "mountPath": "/var/run/fugue-worker-transaction",
                     "name": "node-worker-journal",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/fugue-worker-drain",
+                    "name": "worker-drain-grant",
                     "readOnly": true
                   },
                   {
@@ -367,6 +388,19 @@
                     {
                       "key": "journal.json",
                       "path": "journal.json"
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "worker-drain-grant",
+                "configMap": {
+                  "name": "fugue-node-worker-drain-629fecae1f494a5a48237abf6811d4eb",
+                  "optional": true,
+                  "items": [
+                    {
+                      "key": "grant.json",
+                      "path": "grant.json"
                     }
                   ]
                 }

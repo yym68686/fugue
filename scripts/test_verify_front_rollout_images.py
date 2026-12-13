@@ -22,6 +22,10 @@ class RolloutImageTest(unittest.TestCase):
         plan = dict(degradedPredecessor=True, prewrite=before, lkg=previous)
         self.assertTrue(verify.valid_predecessor(config, plan))
         self.assertFalse(verify.valid_predecessor(self.config, plan))
+        unready = dict(self.config, unready=True, maxSessions=0)
+        self.assertTrue(verify.valid_predecessor(unready, plan))
+        self.assertFalse(verify.valid_predecessor(unready, dict(plan, degradedPredecessor=False)))
+        self.assertFalse(verify.valid_predecessor(unready, dict(plan, prewrite=dict(before, imageRef=self.candidate))))
         for change in (dict(ready=1), dict(desired=1), dict(imageRef=self.candidate), dict(primary={}), dict(present=False)):
             self.assertFalse(verify.valid_predecessor(config, dict(plan, prewrite=dict(before, **change))))
 
