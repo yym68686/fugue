@@ -248,7 +248,7 @@ runs:
           intent=$(jq -er --arg id "$COMPONENT" '.releases[] | select(.component == $id) | .intentPath' "$PLAN")
           guard="$(dirname "$intent")/idle-slot.json"
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$(dirname "$intent")" deploy/releases/components.json deploy/releases/edge-groups.json .github/actions/deploy-declarative-component/action.yml scripts/replace_idle_worker_slot.py scripts/run_node_worker_handoff.py scripts/retire_front_hostport.py scripts/front_connection_witness.py scripts/observe_front_candidate.py scripts/reconcile_front_probe_transport.py
+          git diff --exit-code HEAD origin/main -- "$(dirname "$intent")" deploy/releases/components.json deploy/releases/edge-groups.json .github/actions/deploy-declarative-component/action.yml scripts/replace_idle_worker_slot.py scripts/retire_edge_workloads.py deploy/environments/production/edge-workload-retire/config.json scripts/run_node_worker_handoff.py scripts/retire_front_hostport.py scripts/front_connection_witness.py scripts/observe_front_candidate.py scripts/reconcile_front_probe_transport.py
           python3 -m scripts.replace_idle_worker_slot "$guard" "${EXECUTION}" "${RELEASE_TOOL}" "${RESULT}" "${RUNNER_TEMP}/fugue-worker-idle-replacement-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
         else
           "${RELEASE_TOOL}" execute "${EXECUTION}" >"${RESULT}"

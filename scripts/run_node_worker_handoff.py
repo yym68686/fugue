@@ -224,6 +224,24 @@ def worker_process(pod):
     return sha(("fugue-node-worker-process/v1\n" + edge["id"] + "\n" + caddy["id"]).encode())
 
 
+def predecessor_port(config, slot):
+    if config.get("overlapPredecessor"):
+        return 38443
+    return 18443 if slot == "a" else 28443
+
+
+def serving_predecessor(config, selected, expected):
+    port = predecessor_port(config, expected["active_slot"])
+    if config.get("overlapPredecessor"):
+        live = peer_serving_identity(config["namespace"], selected, physical=True)
+        require(live == {"active_slot": expected["active_slot"], "activation_generation": expected["generation"],
+                         "bundle_generation": expected["bundle_generation"], "worker_source_commit": expected["worker_source_commit"],
+                         "worker_image_digest": expected["worker_image_digest"], "route_authority": expected["authority"],
+                         "https_target": handoff.socket_target(config["front"]["address"], port)},
+                "selected Front does not serve the declared overlap predecessor")
+    return port
+
+
 def peer_selected_worker(cluster, workers, serving):
     # A peer may already have retired its inactive slot. Require the exact
     # serving listener, and let the full peer snapshot fence all other Pods
@@ -566,14 +584,7 @@ class ActiveCluster:
         if "rearm" in cfg:
             self.rearm_candidate(selected, guardian, expected)
         local = self.pods(node=cfg["node"])
-        if cfg.get("overlapPredecessor"):
-            live = peer_serving_identity(self.ns, selected, physical=True)
-            require(live == {"active_slot": expected["active_slot"], "activation_generation": expected["generation"],
-                             "bundle_generation": expected["bundle_generation"], "worker_source_commit": expected["worker_source_commit"],
-                             "worker_image_digest": expected["worker_image_digest"], "route_authority": expected["authority"],
-                             "https_target": handoff.socket_target(public["address"], 38443)},
-                    "selected Front does not serve the declared overlap predecessor")
-        prior_port = 38443 if cfg.get("overlapPredecessor") else (18443 if expected["active_slot"] == "a" else 28443)
+        prior_port = serving_predecessor(cfg, selected, expected)
         prior = self.worker_at(local, prior_port)
         pin_image(prior, "edge", expected["worker_source_commit"], expected["worker_image_digest"])
         if "retirement" in cfg:
@@ -684,7 +695,7 @@ class ActiveCluster:
         require(result.get("schema") == "edge-node-worker-prober-readonly/v1" and result.get("authorizes_traffic") is False
                 and result.get("group") == cfg["group"] and result.get("samples") == 2, "missing independent canary qualification")
         slot = cfg["expected"]["active_slot"]
-        port = 38443 if cfg.get("overlapPredecessor") else (18443 if slot == "a" else 28443)
+        port = predecessor_port(cfg, slot)
         sockets = [result[key] for key in ("public", "probe")]
         require(all(item["front_uid"] == uid and item["slot"] == slot and item["id"]
                     and item["target"] == handoff.socket_target(expected["address"], port) for item in sockets)

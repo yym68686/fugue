@@ -1,0 +1,52 @@
+{
+  "schema": "fugue.idle-fixed-worker-replacement/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-us",
+  "node": "vps-591f4447",
+  "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+  "old": {
+    "controller": "fugue-edge-worker-us-primary-a-vip",
+    "controllerUID": "8da08481-8889-4fd5-82e4-9f6e8afbe74d",
+    "generation": 2,
+    "templateDigest": "sha256:caae8e0f447ba218717a0e4e2187d0a7b47c89ab79e1e7049b4ca19b3c54f1d0",
+    "podUID": "9ea81dff-9bdb-48a0-994f-beaf6ec8f465"
+  },
+  "peers": {
+    "86eabf26-42a9-4f9d-998a-754115f8b829": "80f8f256-495b-4d56-b03e-ea12153a8a32"
+  },
+  "active": {
+    "podUID": "4091b051-e93c-4e2d-97d8-3502da13b266",
+    "source": "46c265262b8a37d3c3ac28092255269d33494c35",
+    "imageDigest": "sha256:23e80b97a20a73617b605a465a35789f9e2f398560f301dc25ef43200d55d2e1",
+    "generation": 924
+  },
+  "front": {
+    "service": "fugue-front-serving-public-b-primary",
+    "uid": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
+    "generation": 12,
+    "address": "15.204.94.71",
+    "source": "56f10bed4aea32fa2d1dec721900f72429e2af60",
+    "imageDigest": "sha256:b601d4f458c58511dcd4ae563235ac715a41d21fdf4fc7fbbe6fc2c5293143b7",
+    "podUID": "88445ca7-7576-4bdf-9aab-7e47f5307300"
+  },
+  "probeIngress": {
+    "service": "fugue-front-probe-public-b-primary",
+    "uid": "ed787ee0-e869-4adb-8c11-b7be1cabbabb",
+    "generation": 8,
+    "port": 15443
+  },
+  "next": {
+    "component": "edge-worker-us-primary-fixed-a",
+    "controller": "fugue-edge-worker-us-primary-fixed-a"
+  },
+  "host": "api.fugue.pro",
+  "overlapPredecessor": true,
+  "slot": "a",
+  "retirement": {
+    "declarationDigest": "sha256:2858785905f0ff6b33f99ac75072272b92adc22a5c513c62eb36a2eac12210f5",
+    "journalDigest": "sha256:77b090099729e7a6bb745f633c89ff906d0d422c496854683cc84d139c1ee3e1",
+    "archiveUID": "89c14fbe-1de1-4d48-9da7-ad5289293450",
+    "drainUID": "f0a9315b-62bf-433b-a760-c674a13b3f93",
+    "resultUID": "b47e5aeb-eadc-4d4a-a3cf-a71e101af478"
+  }
+}

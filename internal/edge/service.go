@@ -410,6 +410,8 @@ type edgeProxyObservation struct {
 	TTFB                    time.Duration
 	Upstream                time.Duration
 	CacheLookup             time.Duration
+	BeforeOrigin            time.Duration
+	OriginAcquire           time.Duration
 	OriginDNS               time.Duration
 	OriginDNSError          string
 	OriginConnect           time.Duration
@@ -533,9 +535,14 @@ func (o *edgeProxyObservation) originServerTimingSnapshot() edgeProxyObservation
 		defer o.originTraceMu.RUnlock()
 	}
 	return edgeProxyObservation{
-		CacheLookup:   o.CacheLookup,
-		OriginConnect: o.OriginConnect,
-		OriginTTFB:    o.OriginTTFB,
+		CacheLookup:        o.CacheLookup,
+		BeforeOrigin:       o.BeforeOrigin,
+		OriginAcquire:      o.OriginAcquire,
+		OriginDNS:          o.OriginDNS,
+		OriginWroteRequest: o.OriginWroteRequest,
+		OriginRequestWrite: o.OriginRequestWrite,
+		OriginConnect:      o.OriginConnect,
+		OriginTTFB:         o.OriginTTFB,
 	}
 }
 
@@ -1371,10 +1378,10 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		s.observePublicClientNetwork(r, route, bundleVersion, startedAt)
 	}
 	cacheDecision := s.edgeCacheDecisionForSelection(r, selectedRoute, publication.HostedDecision)
-	if len(route.Upstreams) > 0 {
+	if fallbackHit && len(route.Upstreams) > 0 {
 		cacheDecision.Enabled = false
 		cacheDecision.Status = edgeCacheStatusBypass
-		cacheDecision.Reason = "weighted release route"
+		cacheDecision.Reason = "fallback release route"
 	}
 	observed.CacheStatus = cacheDecision.Status
 	observed.CachePolicyID = cacheDecision.PolicyID
@@ -1460,14 +1467,6 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	observeEdgeProxyRequestBody(r, &observed)
 	observedWriter := newEdgeProxyObservationResponseWriter(w, startedAt, &observed)
-	if cacheDecision.Enabled {
-		observedWriter.cacheDecision = &cacheDecision
-		maxBytes := s.Config.AssetCacheMaxBytes
-		if maxBytes <= 0 {
-			maxBytes = 32 * 1024 * 1024
-		}
-		observedWriter.maxBytes = int64(maxBytes)
-	}
 	observed.Proxied = true
 	if cacheDecision.Enabled {
 		cacheLookupStarted := time.Now()
@@ -1485,6 +1484,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		s.captureCacheMiss(observedWriter, &cacheDecision)
 	}
 	bufferedBody := false
 	if handled, status := s.bufferRequestBodyForOrigin(observedWriter, r, &observed); handled {
@@ -1526,9 +1526,9 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	if cacheDecision.Enabled {
 		if s.edgeCacheShouldStore(cacheDecision, observedWriter) {
 			if err := s.edgeCacheStore(cacheDecision, edgeHTTPCacheEntry{
-				Header:     cloneHTTPHeader(observedWriter.headerSnapshot),
+				Header:     observedWriter.headerSnapshot,
 				StatusCode: observedWriter.statusCode(),
-				Body:       append([]byte(nil), observedWriter.body...),
+				Body:       observedWriter.body,
 				BodySize:   observedWriter.bytesWritten,
 			}); err != nil && s.Logger != nil {
 				s.Logger.Printf("edge http cache store failed; host=%s policy=%s key=%s error=%v", host, cacheDecision.PolicyID, cacheDecision.KeyHash, err)
@@ -1615,15 +1615,10 @@ func (s *Service) edgeCacheRevalidate(r *http.Request, target *url.URL, route mo
 		AssetClass:    decision.AssetClass,
 	}
 	writer := newEdgeProxyObservationResponseWriter(newEdgeCacheRevalidationResponseWriter(), time.Now(), &observed)
-	maxBytes := s.Config.AssetCacheMaxBytes
-	if maxBytes <= 0 {
-		maxBytes = 32 * 1024 * 1024
-	}
-	writer.maxBytes = int64(maxBytes)
 	cacheDecision := decision
 	cacheDecision.Status = edgeCacheStatusMiss
 	cacheDecision.Cacheable = true
-	writer.cacheDecision = &cacheDecision
+	s.captureCacheMiss(writer, &cacheDecision)
 	proxy := s.newEdgeReverseProxy(host, target, route, &observed, false, &cacheDecision)
 	proxy.ServeHTTP(writer, req)
 	if observed.UpstreamError != "" {
@@ -1636,9 +1631,9 @@ func (s *Service) edgeCacheRevalidate(r *http.Request, target *url.URL, route mo
 		return fmt.Errorf("origin response is not cacheable: status=%d content_type=%q cache_control=%q vary=%q set_cookie=%t", writer.statusCode(), cacheDecision.OriginContentType, cacheDecision.OriginCacheControl, strings.Join(cacheDecision.OriginVary, ","), cacheDecision.OriginSetCookie)
 	}
 	return s.edgeCacheStore(cacheDecision, edgeHTTPCacheEntry{
-		Header:     cloneHTTPHeader(writer.headerSnapshot),
+		Header:     writer.headerSnapshot,
 		StatusCode: writer.statusCode(),
-		Body:       append([]byte(nil), writer.body...),
+		Body:       writer.body,
 		BodySize:   writer.bytesWritten,
 	})
 }
@@ -1818,7 +1813,7 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 				return nil
 			}
 			resp.Header.Set("X-Fugue-Cache", cacheDecision.Status)
-			if control := strings.TrimSpace(cacheDecision.Policy.EdgeCacheControl); control != "" {
+			if control := strings.TrimSpace(cacheDecision.Policy.EdgeCacheControl); control != "" && !cacheDecision.ReleaseAsset {
 				resp.Header.Set("Cache-Control", control)
 			}
 			if resp.StatusCode == http.StatusNotModified {
@@ -2835,6 +2830,9 @@ func (t *edgeProxyTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	started := time.Now()
 	if t.observation != nil {
+		if !t.observation.ReceivedAt.IsZero() {
+			t.observation.BeforeOrigin = started.Sub(t.observation.ReceivedAt)
+		}
 		var dnsStarted time.Time
 		var connectStarted time.Time
 		trace := &httptrace.ClientTrace{
@@ -2855,6 +2853,7 @@ func (t *edgeProxyTransport) RoundTrip(req *http.Request) (*http.Response, error
 			},
 			GotConn: func(info httptrace.GotConnInfo) {
 				t.observation.withOriginTraceUpdate(func(observed *edgeProxyObservation) {
+					observed.OriginAcquire = time.Since(started)
 					observed.OriginGotConn = true
 					observed.OriginConnectionReused = info.Reused
 					observed.OriginConnectionWasIdle = info.WasIdle
@@ -5303,6 +5302,19 @@ func edgeProxyServerTiming(observed edgeProxyObservation, proxied bool) string {
 		parts = append(parts, edgeServerTimingMetric("fugue_cache_lookup", observed.CacheLookup))
 	}
 	if proxied {
+		for _, metric := range []struct {
+			name     string
+			duration time.Duration
+		}{
+			{"fugue_before_origin", observed.BeforeOrigin},
+			{"fugue_origin_dns", observed.OriginDNS},
+			{"fugue_origin_acquire", observed.OriginAcquire},
+			{"fugue_origin_wait", originResponseHeaderWait(observed)},
+		} {
+			if metric.duration > 0 {
+				parts = append(parts, edgeServerTimingMetric(metric.name, metric.duration))
+			}
+		}
 		if observed.OriginConnect > 0 {
 			parts = append(parts, edgeServerTimingMetric("fugue_origin_connect", observed.OriginConnect))
 		}
@@ -5410,6 +5422,9 @@ func (w *edgeProxyObservationResponseWriter) WriteHeader(statusCode int) {
 	writeStarted := time.Now()
 	w.wroteHeader = true
 	w.status = statusCode
+	if !w.startedAt.IsZero() && w.observation != nil && w.observation.Proxied {
+		addEdgeServerTiming(w.Header(), edgeServerTimingMetric("fugue_worker_headers", writeStarted.Sub(w.startedAt)))
+	}
 	if w.observation != nil {
 		w.observation.withOriginTraceUpdate(func(observed *edgeProxyObservation) {
 			observed.StatusCode = statusCode

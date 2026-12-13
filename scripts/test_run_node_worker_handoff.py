@@ -35,6 +35,121 @@ class IdleSlotPreparationTests(unittest.TestCase):
                 idle.check_ingress(c, k, live)
             k.write_exclusion.assert_not_called()
 
+    def test_overlap_port_requires_exact_live_activation_and_target(self):
+        cfg = dict(namespace='edge', front=dict(address='192.0.2.8'), overlapPredecessor=True)
+        expected = dict(active_slot='b', generation=14, bundle_generation='bundle', worker_source_commit='release',
+                        worker_image_digest='image', authority='edge-control')
+        physical = dict(active_slot='b', activation_generation=14, bundle_generation='bundle', worker_source_commit='release',
+                        worker_image_digest='image', route_authority='edge-control', https_target='192.0.2.8:38443')
+        with patch.object(driver, 'peer_serving_identity', return_value=physical) as read:
+            self.assertEqual(driver.serving_predecessor({}, {}, expected), 28443)
+            read.assert_not_called()
+            self.assertEqual(driver.serving_predecessor(cfg, {}, expected), 38443)
+            read.assert_called_once_with('edge', {}, physical=True)
+            for key, value in [('https_target', '192.0.2.8:28443'), ('https_target', '192.0.2.9:38443'),
+                               ('activation_generation', 13), ('active_slot', 'a'), ('worker_image_digest', 'changed'),
+                               ('bundle_generation', 'expired')]:
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, 'overlap predecessor'):
+                    read.return_value = dict(physical, **{key: value})
+                    driver.serving_predecessor(cfg, {}, expected)
+
+    def test_retired_workload_binds_empty_controller_and_protected_ingresses(self):
+        policy = dict(schema='fugue.edge-workload-retire/v1', namespace='edge', generation=1,
+                      protectedServices=['public', 'probe'], workloads=[dict(kind='DaemonSet', name='old', reason='idle')])
+        labels = {'fugue.io/edge-node': 'west', 'fugue.io/edge-slot': 'a', 'fugue.io/edge-group-id': 'group'}
+        pod = dict(nodeSelector={'fugue.io/retired-slot': 'true'}, affinity=idle.parking.node_affinity('west', 'In'),
+                   containers=[dict(ports=[dict(hostPort=18080), dict(hostPort=18443)])])
+        template = dict(metadata=dict(labels=labels), spec=pod)
+        ds = dict(kind='DaemonSet', metadata=dict(namespace='edge', uid='owner', name='old', generation=4, resourceVersion='5'),
+                  spec=dict(template=template, updateStrategy=dict(type='OnDelete')),
+                  status=dict(observedGeneration=4, desiredNumberScheduled=0, currentNumberScheduled=0, numberReady=0, numberMisscheduled=0))
+        c = dict(group='group', node='west', namespace='edge', front=dict(service='public'), probeIngress=dict(service='probe'),
+                 old=dict(controller='old', controllerUID='owner', generation=4, templateDigest=idle.kube.digest(template)),
+                 retirement=dict(declarationDigest=idle.retirement_policy.digest(policy)))
+        idle.require_parked_workload(c, ds, policy)
+        for field, attr, value in [('status', 'currentNumberScheduled', 1), ('metadata', 'uid', 'other'),
+                                   ('status', 'observedGeneration', 3), ('metadata', 'deletionTimestamp', 'now')]:
+            drift = copy.deepcopy(ds)
+            drift[field][attr] = value
+            expected_error = RuntimeError if attr == 'deletionTimestamp' else ValueError
+            with self.subTest(attr=attr), self.assertRaises(expected_error):
+                idle.require_parked_workload(c, drift, policy)
+        with self.assertRaises(ValueError):
+            idle.require_parked_workload(c, ds, dict(policy, generation=2))
+        with self.assertRaises(ValueError):
+            idle.require_parked_workload(dict(c, front=dict(service='unprotected')), ds, policy)
+        pod['nodeSelector'] = {'kubernetes.io/hostname': 'west'}
+        c['old']['templateDigest'] = idle.kube.digest(template)
+        with self.assertRaises(ValueError):
+            idle.require_parked_workload(c, ds, policy)
+
+    def test_retired_history_needs_the_same_archive_drain_and_verified_successor(self):
+        digest = 'sha256:' + '1' * 64
+        c = dict(node='node', nodeUID='node-id', group='pool', namespace='edge', old=dict(podUID='old'),
+                 active=dict(generation=5, podUID='new', source='source', imageDigest='image'),
+                 front=dict(uid='public'), probeIngress=dict(uid='probe'),
+                 retirement=dict(journalDigest=digest, archiveUID='a', drainUID='d', resultUID='r'))
+        template = dict(metadata=dict(annotations={'fugue.pro/source-commit': 'prior'}),
+                        spec=dict(containers=[dict(name='edge', image='worker@old-image')]))
+        ds = dict(spec=dict(template=template))
+        journal = dict(schema='edge-node-worker-advance/v1', digest=digest, node_uid='node-id', service_uid='public',
+                       probe_service_uid='probe', predecessor_worker_uid='old', candidate_worker_uid='new',
+                       recipient=dict(node='node', group='pool', pod_uid='front'),
+                       expected=dict(active_slot='a', generation=4, worker_source_commit='prior', worker_image_digest='old-image'))
+        drain = dict(schema='edge-node-worker-front-drain/v1', journal_digest=digest, front_uid='front', generation=5)
+        result = dict(schema='edge-node-worker-result/v1', outcome='verified', journal_digest=digest,
+                      activation=dict(generation=5, worker_source_commit='source', worker_image_digest='image'))
+        cluster = unittest.mock.Mock()
+        records = {'archive': ('a', 'archive', 'journal.json', journal),
+                   'front-drained': ('d', 'front-drain', 'drain.json', drain),
+                   'result': ('r', 'result', 'result.json', result)}
+
+        def get(kind, name):
+            self.assertEqual(kind, 'configmap')
+            uid, label, key, value = records[name.removeprefix('fugue-node-worker-').removesuffix('-' + digest[7:39])]
+            labels = {'app.kubernetes.io/managed-by': 'fugue-release-guardian', 'fugue.pro/group': 'pool',
+                      'fugue.pro/authority-kind': 'node-worker-' + label}
+            return dict(metadata=dict(namespace='edge', uid=uid, labels=labels, resourceVersion='5'),
+                        immutable=True, data={key: json.dumps(value)})
+
+        cluster.get.side_effect = get
+        idle.require_retirement_history(c, ds, cluster)
+        for record, key in [(c['retirement'], 'archiveUID'), (journal, 'candidate_worker_uid'), (journal, 'service_uid'),
+                            (journal, 'probe_service_uid'), (drain, 'front_uid'), (drain, 'journal_digest'),
+                            (result, 'outcome'), (result['activation'], 'worker_image_digest')]:
+            with self.subTest(key=key), patch.dict(record, {key: 'other'}), self.assertRaises(ValueError):
+                idle.require_retirement_history(c, ds, cluster)
+
+    def test_fixed_candidate_allows_only_its_own_scoped_ingress(self):
+        cfg = dict(namespace='edge', node='local', group='pool', next=dict(controller='new', component='candidate'))
+        labels = {'app.kubernetes.io/component': 'candidate', 'fugue.io/edge-node': 'local',
+                  'fugue.io/edge-group-id': 'pool', 'fugue.io/edge-slot': 'a'}
+        meta = dict(name='new', namespace='edge')
+        selector = dict(matchLabels=labels)
+        pod = dict(nodeSelector={'kubernetes.io/hostname': 'local'}, affinity=idle.parking.node_affinity('local', 'In'),
+                   containers=[dict(ports=[dict(hostPort=18080), dict(hostPort=18443)])])
+        ds = dict(kind='DaemonSet', metadata=meta, spec=dict(selector=selector, updateStrategy=dict(type='OnDelete'),
+                  template=dict(metadata=dict(labels=labels), spec=pod)))
+        rule = {'from': [dict(podSelector=dict(matchLabels={'app.kubernetes.io/component': 'front'}))],
+                'ports': [dict(protocol='TCP', port=18443)]}
+        policy = dict(apiVersion='networking.k8s.io/v1', kind='NetworkPolicy', metadata=meta,
+                      spec=dict(podSelector=copy.deepcopy(selector), policyTypes=['Ingress'], ingress=[rule]))
+        self.assertEqual(idle.ready_scope(cfg, dict(items=[ds])), labels)
+        self.assertEqual(idle.ready_scope(cfg, dict(items=[policy, ds])), labels)
+        with self.assertRaises(ValueError):
+            idle.ready_scope(cfg, dict(items=[ds, policy, policy]))
+        for key, value in [('fugue.io/edge-slot', 'b'), ('fugue.io/edge-node', 'other'),
+                           ('app.kubernetes.io/component', 'prior')]:
+            drift = copy.deepcopy(policy)
+            drift['spec']['podSelector']['matchLabels'][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                idle.ready_scope(cfg, dict(items=[ds, drift]))
+        for key, value in [('from', [{}]), ('ports', [dict(protocol='TCP', port=38443)]), ('ports', [])]:
+            drift = copy.deepcopy(policy)
+            drift['spec']['ingress'][0][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                idle.ready_scope(cfg, dict(items=[ds, drift]))
+
     def test_preserves_prior_exclusions_and_rejects_unbound_changes(self):
         previous = ["node-b", "node-c"]
         template = {"spec": {"containers": [{"ports": [{"hostPort": port} for port in idle.slot_ports("a")]}],

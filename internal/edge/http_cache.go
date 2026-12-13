@@ -11,7 +11,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,6 +57,7 @@ var nextDocumentVariantRequestHeaders = []string{
 }
 
 type edgeHTTPCacheDecision struct {
+	ReleaseAsset       bool
 	Enabled            bool
 	Policy             model.CachePolicy
 	PolicyID           string
@@ -182,6 +185,13 @@ func (s *Service) edgeCacheDecisionForSelection(r *http.Request, route model.Edg
 		decision.Reason = "authorization present"
 		return decision
 	}
+	if len(route.Upstreams) != 0 {
+		if !cacheableReleaseAsset(r, route) {
+			decision.Reason = "release request is not an anonymous immutable asset"
+			return decision
+		}
+		decision.ReleaseAsset = true
+	}
 	policies := s.edgeCachePoliciesForRoute(route)
 	if len(policies) == 0 {
 		decision.Reason = "route has no cache policy"
@@ -192,6 +202,9 @@ func (s *Service) edgeCacheDecisionForSelection(r *http.Request, route model.Edg
 		return decision
 	}
 	for _, policy := range policies {
+		if decision.ReleaseAsset && policy.Kind != model.CachePolicyKindStaticAssets {
+			continue
+		}
 		if strings.TrimSpace(policy.ID) == "" {
 			continue
 		}
@@ -218,6 +231,10 @@ func (s *Service) edgeCacheDecisionForSelection(r *http.Request, route model.Edg
 			continue
 		}
 		decision.Enabled = true
+		if decision.ReleaseAsset {
+			// A release may have a shorter freshness lifetime than the edge policy.
+			policy.StaleWhileRevalidateSeconds = 0
+		}
 		decision.Policy = policy
 		decision.PolicyID = strings.TrimSpace(policy.ID)
 		decision.Namespace = edgeCacheNamespace(route)
@@ -273,7 +290,39 @@ func (s *Service) edgeCachePoliciesForRoute(route model.EdgeRouteBinding) []mode
 	return policies
 }
 
+var releaseAssetName = regexp.MustCompile("[.-][a-zA-Z0-9_-]{8,}\\.(js|mjs|css|woff2?|ttf|otf|png|jpe?g|webp|svg|ico)$")
+
+func cacheableReleaseAsset(r *http.Request, route model.EdgeRouteBinding) bool {
+	// Streaming is a route capability. The caller excludes individual upgrades,
+	// event streams and uploads, and the response must be a fresh static asset.
+	if len(route.Upstreams) != 1 || r.URL == nil || r.URL.RawPath != "" || r.URL.RawQuery != "" || edgeRequestIsNextDocumentVariant(r) {
+		return false
+	}
+	up := route.Upstreams[0]
+	if up.Role != model.AppReleaseRoleStable || up.Weight != 100 || up.Status != model.EdgeRouteStatusActive || strings.TrimSpace(up.ReleaseID) == "" || up.UpstreamURL == "" || up.UpstreamURL != route.UpstreamURL {
+		return false
+	}
+	if strings.TrimSpace(route.DeploymentGeneration) == "" || (up.DeploymentGeneration != "" && route.DeploymentGeneration != up.DeploymentGeneration) {
+		return false
+	}
+	for _, name := range []string{"Cookie", "Authorization", "X-API-Key", "Proxy-Authorization", "X-Fugue-Release-Stickiness", edgeHealthProbeHeader, "X-Fugue-Route-Probe", "X-Fugue-Route-Probe-Nonce",
+		"Range", "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "Cache-Control", "Pragma"} {
+		if len(r.Header.Values(name)) != 0 {
+			return false
+		}
+	}
+	path := r.URL.Path
+	if !(strings.HasPrefix(path, "/assets/") || strings.HasPrefix(path, "/static/") || strings.HasPrefix(path, "/_next/static/")) || filepath.Clean(path) != path {
+		return false
+	}
+	return releaseAssetName.MatchString(filepath.Base(path))
+}
+
 func edgeCacheNamespace(route model.EdgeRouteBinding) string {
+	if len(route.Upstreams) == 1 {
+		parts := []string{route.TenantID, route.AppID, route.Hostname, route.PathPrefix, route.CacheNamespace, route.DeploymentGeneration, route.Upstreams[0].ReleaseID, route.RuntimeID, route.UpstreamURL}
+		return fmt.Sprintf("release_%x", sha256.Sum256([]byte(strings.Join(parts, "\x00"))))
+	}
 	namespace := strings.TrimSpace(route.CacheNamespace)
 	if namespace != "" {
 		return namespace
@@ -297,7 +346,7 @@ func edgeCacheKey(r *http.Request, namespace, policyID string) string {
 		strings.ToLower(strings.TrimSpace(firstNonEmptyHeader(r, "X-Forwarded-Host", r.Host))),
 		edgeCacheNormalizePath(r.URL.Path),
 		edgeCacheNormalizeQuery(r.URL.Query()),
-		edgeCacheEncodingBucket(strings.TrimSpace(r.Header.Get("Accept-Encoding"))),
+		strings.Join(r.Header.Values("Accept-Encoding"), "\n"),
 	}
 	return strings.Join(parts, "\x00")
 }
@@ -344,20 +393,6 @@ func edgeCacheNormalizeQuery(values url.Values) string {
 		}
 	}
 	return strings.Join(parts, "&")
-}
-
-func edgeCacheEncodingBucket(raw string) string {
-	raw = strings.ToLower(strings.TrimSpace(raw))
-	switch {
-	case raw == "":
-		return "identity"
-	case strings.Contains(raw, "br"):
-		return "br"
-	case strings.Contains(raw, "gzip"):
-		return "gzip"
-	default:
-		return "other"
-	}
 }
 
 func edgeCachePathMatches(patterns []string, path string) bool {
@@ -480,6 +515,14 @@ func (s *Service) edgeCacheLoad(decision edgeHTTPCacheDecision) (edgeHTTPCacheEn
 	return entry, true
 }
 
+func (s *Service) captureCacheMiss(writer *edgeProxyObservationResponseWriter, decision *edgeHTTPCacheDecision) {
+	writer.cacheDecision = decision
+	writer.maxBytes = int64(s.Config.AssetCacheMaxBytes)
+	if writer.maxBytes <= 0 {
+		writer.maxBytes = 32 * 1024 * 1024
+	}
+}
+
 func (s *Service) edgeCacheStore(decision edgeHTTPCacheDecision, entry edgeHTTPCacheEntry) error {
 	path := s.edgeCacheFilePath(decision)
 	if path == "" {
@@ -488,6 +531,9 @@ func (s *Service) edgeCacheStore(decision edgeHTTPCacheDecision, entry edgeHTTPC
 	entry.Header = cloneHTTPHeader(entry.Header)
 	if entry.Header != nil {
 		entry.Header.Del("Server-Timing")
+		for _, name := range []string{edgeRequestIDHeader, edgeTraceIDHeader, edgeRouteDecisionIDHeader, edgeRouteBundleVersionHeader, edgeControlCandidateRecordHeader, edgeControlReleaseRecordHeader, edgeControlCandidateSlotHeader, "X-Request-Id", "Traceparent", "Tracestate"} {
+			entry.Header.Del(name)
+		}
 	}
 	entry.Version = 1
 	entry.StoredAt = time.Now().UTC()
@@ -499,7 +545,7 @@ func (s *Service) edgeCacheStore(decision edgeHTTPCacheDecision, entry edgeHTTPC
 	entry.Key = decision.Key
 	entry.PolicyID = decision.PolicyID
 	entry.AssetClass = decision.AssetClass
-	data, err := json.MarshalIndent(entry, "", "  ")
+	data, err := json.Marshal(entry)
 	if err != nil {
 		return err
 	}
@@ -514,6 +560,57 @@ func (d *edgeHTTPCacheDecision) observeOriginResponse(resp *http.Response) {
 	d.OriginCacheControl = strings.ToLower(strings.Join(resp.Header.Values("Cache-Control"), ","))
 	d.OriginVary = append([]string(nil), resp.Header.Values("Vary")...)
 	d.OriginSetCookie = len(resp.Header.Values("Set-Cookie")) > 0
+	if d.ReleaseAsset {
+		d.TTL = releaseAssetTTL(resp, d.TTL)
+		d.Cacheable = d.TTL > 0
+	}
+}
+
+// An asset-like URL alone cannot establish that the origin permits shared storage.
+func releaseAssetTTL(resp *http.Response, limit time.Duration) time.Duration {
+	media, _, _ := strings.Cut(strings.ToLower(resp.Header.Get("Content-Type")), ";")
+	switch strings.TrimSpace(media) {
+	case "application/javascript", "text/javascript", "text/css", "application/font-woff", "application/octet-stream":
+	default:
+		if !strings.HasPrefix(media, "font/") && !strings.HasPrefix(media, "image/") {
+			return 0
+		}
+	}
+	if len(resp.Header.Values("Content-Range")) > 0 || !edgeCacheVaryAllowed(resp.Header.Values("Vary"), []string{"Accept-Encoding"}) {
+		return 0
+	}
+	fresh := false
+	for _, directive := range strings.Split(strings.ToLower(strings.Join(resp.Header.Values("Cache-Control"), ",")), ",") {
+		key, value, _ := strings.Cut(strings.TrimSpace(directive), "=")
+		switch strings.TrimSpace(key) {
+		case "private", "no-store", "no-cache":
+			return 0
+		case "max-age", "s-maxage":
+			seconds, err := strconv.ParseUint(strings.TrimSpace(value), 10, 32)
+			if err != nil {
+				return 0
+			}
+			limit = min(limit, time.Duration(seconds)*time.Second)
+			fresh = true
+		}
+	}
+	if !fresh {
+		return 0
+	}
+	age, ok := edgeResponseAge(resp.Header)
+	if !ok {
+		return 0
+	}
+	return limit - age
+}
+
+func edgeResponseAge(header http.Header) (time.Duration, bool) {
+	values := header.Values("Age")
+	if len(values) == 0 {
+		return 0, true
+	}
+	seconds, err := strconv.ParseUint(values[0], 10, 32)
+	return time.Duration(seconds) * time.Second, len(values) == 1 && err == nil
 }
 
 func (d *edgeHTTPCacheDecision) originResponseAllowsStore(statusCode int) bool {
@@ -564,13 +661,19 @@ func (s *Service) edgeCacheServeWithStatus(w http.ResponseWriter, decision edgeH
 	}
 	headers.Del("Server-Timing")
 	headers.Set("X-Fugue-Cache", cacheStatus)
-	if control := strings.TrimSpace(decision.Policy.EdgeCacheControl); control != "" {
+	if control := strings.TrimSpace(decision.Policy.EdgeCacheControl); control != "" && !decision.ReleaseAsset {
 		headers.Set("Cache-Control", control)
 	}
 	if decision.TTL > 0 {
-		headers.Set("Age", fmt.Sprintf("%d", int(time.Since(entry.StoredAt).Seconds())))
+		age, _ := edgeResponseAge(headers)
+		headers.Set("Age", strconv.FormatInt(int64((age+time.Since(entry.StoredAt))/time.Second), 10))
 	}
-	copyHeader(w.Header(), headers)
+	// The current request already owns its trace and routing headers.
+	for name, values := range headers {
+		if _, set := w.Header()[name]; !set {
+			w.Header()[name] = values
+		}
+	}
 	if strings.TrimSpace(serverTiming) != "" {
 		w.Header().Add("Server-Timing", serverTiming)
 	}
@@ -669,17 +772,6 @@ func edgeCacheVaryAllowed(varyValues, allowlist []string) bool {
 		}
 	}
 	return true
-}
-
-func copyHeader(dst, src http.Header) {
-	for key := range dst {
-		delete(dst, key)
-	}
-	for key, values := range src {
-		for _, value := range values {
-			dst.Add(key, value)
-		}
-	}
 }
 
 func cloneHTTPHeader(in http.Header) http.Header {

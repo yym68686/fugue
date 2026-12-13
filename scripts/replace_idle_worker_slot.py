@@ -11,8 +11,10 @@ from contextlib import closing
 from pathlib import Path
 
 from scripts import front_connection_witness as connection
+from scripts.node_worker_handoff import socket_target
 from scripts import observe_front_candidate as front
 from scripts import reconcile_front_probe_transport as kube
+from scripts import retire_edge_workloads as retirement_policy
 from scripts import retire_front_hostport as parking
 from scripts import run_node_worker_handoff as handoff
 
@@ -25,7 +27,10 @@ def validate(c):
     retired = isinstance(c, dict) and "retirement" in c
     handoff.fields(c, "schema namespace group node nodeUID old peers active front probeIngress next host"
                    + (" retirement" if retired else "") + (" slot" if isinstance(c, dict) and "slot" in c else "")
-                   + (" priorExclusions" if isinstance(c, dict) and "priorExclusions" in c else ""))
+                   + (" priorExclusions" if isinstance(c, dict) and "priorExclusions" in c else "")
+                   + (" overlapPredecessor" if isinstance(c, dict) and "overlapPredecessor" in c else ""))
+    require("overlapPredecessor" not in c or (c["overlapPredecessor"] is True and retired),
+            "overlap preparation requires an explicitly retired slot")
     handoff.fields(c["old"], "controller controllerUID generation templateDigest podUID")
     handoff.fields(c["active"], "podUID source imageDigest generation")
     handoff.fields(c["front"], "service uid generation address source imageDigest podUID")
@@ -37,7 +42,13 @@ def validate(c):
             handoff.matches(handoff.NAME, c["next"]["component"]) and c["next"]["component"].startswith("edge-worker-") and
             c["next"]["controller"] == "fugue-" + c["next"]["component"] and c["next"]["controller"] != c["old"]["controller"],
             "exact, distinct fixed Worker controllers required")
-    if retired:
+    if retired and "declarationDigest" in c["retirement"]:
+        proof = c["retirement"]
+        handoff.fields(proof, "declarationDigest journalDigest archiveUID drainUID resultUID")
+        require(handoff.matches(handoff.DIGEST, proof["declarationDigest"]) and handoff.matches(handoff.DIGEST, proof["journalDigest"])
+                and all(handoff.matches(handoff.UID, proof[key]) for key in ("archiveUID", "drainUID", "resultUID")),
+                "exact retirement declaration and verified handoff records required")
+    elif retired:
         handoff.fields(c["retirement"], "journalDigest receiptUID" +
                        (" controllerPeers" if "controllerPeers" in c["retirement"] else ""))
         require(handoff.matches(handoff.DIGEST, c["retirement"]["journalDigest"]) and
@@ -47,7 +58,7 @@ def validate(c):
                 all(handoff.matches(handoff.UID, uid) for uid in controller_peers.values()),
                 "shared retired controller must pin every retained peer")
     require(c.get("slot", "a") in ("a", "b") and ("slot" not in c or retired),
-            "an explicit slot requires a Guardian retirement receipt")
+            "an explicit slot requires retirement evidence")
     require(c["probeIngress"]["port"] == 15443 and isinstance(c["peers"], dict)
             and all(handoff.matches(handoff.NAME, node) for node in c["peers"]) and c["node"] not in c["peers"],
             "independent probe and exact peer roster required")
@@ -64,6 +75,65 @@ def validate(c):
 
 def slot_ports(slot):
     return PORTS[0 if slot == "a" else 1]
+
+
+def require_retirement_history(c, ds, cluster):
+    retirement = c["retirement"]
+    digest = retirement["journalDigest"]
+
+    def record(name, kind, field, uid):
+        resource = cluster.get("configmap", "fugue-node-worker-" + name + "-" + digest[7:39])
+        meta = resource["metadata"]
+        labels = meta["labels"]
+        require(meta["namespace"] == c["namespace"] and meta["uid"] == uid and meta.get("resourceVersion") and
+                not meta.get("deletionTimestamp") and resource.get("immutable") is True and not resource.get("binaryData") and
+                labels.get("app.kubernetes.io/managed-by") == "fugue-release-guardian" and
+                labels.get("fugue.pro/authority-kind") == kind and labels.get("fugue.pro/group") == c["group"] and
+                set(resource["data"]) == {field}, "missing or foreign immutable handoff evidence")
+        return json.loads(resource["data"][field])
+
+    journal = record("archive", "node-worker-archive", "journal.json", retirement["archiveUID"])
+    drain = record("front-drained", "node-worker-front-drain", "drain.json", retirement["drainUID"])
+    result = record("result", "node-worker-result", "result.json", retirement["resultUID"])
+    prior, active = journal["expected"], c["active"]
+    template = ds["spec"]["template"]
+    edge = handoff.one([v for v in template["spec"]["containers"] if v["name"] == "edge"], "retired Worker")
+    require(journal["schema"] == "edge-node-worker-advance/v1" and journal["digest"] == digest and
+            journal["recipient"]["node"] == c["node"] and journal["recipient"]["group"] == c["group"] and
+            journal["node_uid"] == c["nodeUID"] and journal["service_uid"] == c["front"]["uid"] and
+            journal["probe_service_uid"] == c["probeIngress"]["uid"] and
+            journal["predecessor_worker_uid"] == c["old"]["podUID"] and journal["candidate_worker_uid"] == active["podUID"] and
+            prior["active_slot"] == c.get("slot", "a") and prior["generation"] + 1 == active["generation"] and
+            prior["worker_source_commit"] == template["metadata"]["annotations"]["fugue.pro/source-commit"] and
+            edge["image"].endswith("@" + prior["worker_image_digest"]), "archive does not bind the retired and serving Workers")
+    activation = result["activation"]
+    require(result["schema"] == "edge-node-worker-result/v1" and result["outcome"] == "verified" and
+            drain["schema"] == "edge-node-worker-front-drain/v1" and drain["journal_digest"] == result["journal_digest"] == digest and
+            drain["front_uid"] == journal["recipient"]["pod_uid"] and drain["generation"] == activation["generation"] == active["generation"] and
+            activation["worker_source_commit"] == active["source"] and activation["worker_image_digest"] == active["imageDigest"],
+            "verified activation and completed drain do not match the serving Worker")
+
+
+def require_parked_workload(c, ds, declaration):
+    old, slot, node = c["old"], c.get("slot", "a"), c["node"]
+    policy = retirement_policy.validate(declaration)
+    require(retirement_policy.digest(policy) == c["retirement"]["declarationDigest"] and
+            policy["namespace"] == c["namespace"] and
+            any(w["kind"] == "DaemonSet" and w["name"] == old["controller"] for w in policy["workloads"]) and
+            {c["front"]["service"], c["probeIngress"]["service"]} <= set(policy["protectedServices"]),
+            "retirement policy does not cover this controller and ingress pair")
+    meta, spec, status = ds["metadata"], ds["spec"], ds["status"]
+    template = spec["template"]
+    labels, pod = template["metadata"]["labels"], template["spec"]
+    require(ds["kind"] == "DaemonSet" and retirement_policy.workload_already_retired(ds) and
+            retirement_policy.identity(ds)["uid"] == old["controllerUID"] and meta["name"] == old["controller"] and
+            meta["namespace"] == c["namespace"] and meta["generation"] == status.get("observedGeneration") == old["generation"] and
+            all(status.get(k) == 0 for k in ("desiredNumberScheduled", "currentNumberScheduled", "numberReady", "numberMisscheduled")) and
+            spec["updateStrategy"] == {"type": "OnDelete"} and kube.digest(template) == old["templateDigest"] and
+            not pod.get("hostNetwork") and hostports(pod) == slot_ports(slot) and
+            labels.get("fugue.io/edge-group-id") == c["group"] and labels.get("fugue.io/edge-slot") == slot and
+            labels.get("fugue.io/edge-node") == node and pod.get("affinity") == parking.node_affinity(node, "In"),
+            "retired workload is not the exact empty node-local controller")
 
 
 def require_retired(c, ds, receipt):
@@ -196,7 +266,25 @@ def verify_idle(c, pod, tool):
 
 
 def ready_scope(c, forward):
-    ds = handoff.one(forward["items"], "single-node release manifest")
+    ds = handoff.one([item for item in forward["items"] if item["kind"] == "DaemonSet"], "single-node release manifest")
+    if len(forward["items"]) != 1:
+        policy = handoff.one([item for item in forward["items"] if item is not ds], "fixed Worker ingress policy")
+        selector = ds["spec"]["selector"]
+        scope = selector["matchLabels"]
+        require(policy.get("apiVersion") == "networking.k8s.io/v1" and policy["kind"] == "NetworkPolicy" and
+                policy["metadata"]["name"] == c["next"]["controller"] and policy["metadata"]["namespace"] == c["namespace"] and
+                set(selector) == {"matchLabels"} and policy["spec"]["podSelector"] == selector and
+                scope.get("app.kubernetes.io/component") == c["next"]["component"] and
+                scope.get("fugue.io/edge-slot") == c.get("slot", "a") and scope.get("fugue.io/edge-group-id") == c["group"] and
+                set(policy["spec"]) == {"podSelector", "policyTypes", "ingress"} and policy["spec"]["policyTypes"] == ["Ingress"],
+                "network policy must isolate only the declared fixed Worker")
+        allowed_ports = {*slot_ports(c.get("slot", "a")), 7832}
+        for rule in policy["spec"]["ingress"]:
+            require(set(rule) == {"ports", "from"} and rule["from"] and rule["ports"] and
+                    all(set(peer) == {"podSelector"} and peer["podSelector"].get("matchLabels", {}).get("app.kubernetes.io/component")
+                        for peer in rule["from"]) and
+                    all(set(port) == {"port", "protocol"} and port["protocol"] == "TCP" and port["port"] in allowed_ports
+                        for port in rule["ports"]), "unexpected source or port in fixed Worker ingress")
     meta, spec = ds["metadata"], ds["spec"]
     template = spec["template"]
     labels = template["metadata"]["labels"]
@@ -230,8 +318,14 @@ def check_ingress(c, k, live):
     require(state["active_slot"] == active_slot and state["generation"] == active["generation"] and
             state["worker_source_commit"] == active["source"] and state["worker_image_digest"] == active["imageDigest"],
             "the replacement slot is not the declared inactive slot")
-    worker = live.worker_at(live.pods(node=c["node"]), slot_ports(active_slot)[1])
+    port = handoff.serving_predecessor(c, selected, state)
+    worker = live.worker_at(live.pods(node=c["node"]), port)
     require(worker["metadata"]["uid"] == active["podUID"], "serving Worker Pod changed")
+    if c.get("overlapPredecessor"):
+        labels = worker["metadata"]["labels"]
+        require(labels.get("fugue.io/edge-slot") == active_slot and labels.get("fugue.io/edge-group-id") == c["group"]
+                and hostports(worker["spec"]) == (38080, 38443) and handoff.process(worker, "caddy")["ready"],
+                "overlap process does not own the active group, slot and listeners")
     handoff.pin_image(worker, "edge", active["source"], active["imageDigest"])
     return selected, state, handoff.worker_process(worker)
 
@@ -249,7 +343,12 @@ def release(c, execution, run, record, tool):
 
     def inventory():
         ds = k.get("daemonset", old["controller"])
-        if retired:
+        if retired and "declarationDigest" in retired:
+            declaration = json.loads(Path("deploy/environments/production/edge-workload-retire/config.json").read_text())
+            require_parked_workload(c, ds, declaration)
+            require_retirement_history(c, ds, k)
+            patch = []
+        elif retired:
             name = "fugue-node-worker-retired-" + retired["journalDigest"][7:39]
             require_retired(c, ds, k.get("configmap", name))
             patch = []
@@ -309,7 +408,8 @@ def release(c, execution, run, record, tool):
         with closing(connection.HeldTLS(address, c["host"])) as held:
             same_authority(held, path)
             fact = connection.fact(live.profile, selected, held)
-            require(fact["slot"] == active_slot and fact["target"] == f"{address}:{slot_ports(active_slot)[1]}",
+            port = handoff.predecessor_port(c, active_slot)
+            require(fact["slot"] == active_slot and fact["target"] == socket_target(address, port),
                     "public connection does not reach the pinned serving Worker")
             front.stable_proof_pair(address, c["probeIngress"]["port"], c["host"], path, c["node"], group)
             _, patch, target, peers = inventory()

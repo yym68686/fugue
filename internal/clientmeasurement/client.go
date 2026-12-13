@@ -40,14 +40,20 @@ func MeasureRound(ctx context.Context, plan model.EdgeClientProbePlan) (model.Ed
 	return report, nil
 }
 
-func measure(ctx context.Context, permit model.EdgeClientProbePermit) model.EdgeClientProbeOutcome {
-	result := model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: time.Now().UTC()}
+func probeTransport(permit model.EdgeClientProbePermit) *http.Transport {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	transport := &http.Transport{Proxy: nil, ForceAttemptHTTP2: false, DisableCompression: true, DisableKeepAlives: true,
+	// Each attempt owns its transport. Negotiate like the public clients and
+	// close only after reading the full payload, including on HTTP/1.1.
+	return &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, DisableCompression: true,
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: permit.Hostname}, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "tcp", net.JoinHostPort(permit.Address, "443"))
 		}}
+}
+
+func measure(ctx context.Context, permit model.EdgeClientProbePermit) model.EdgeClientProbeOutcome {
+	result := model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: time.Now().UTC()}
+	transport := probeTransport(permit)
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 85 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	target := url.URL{Scheme: "https", Host: permit.Hostname, Path: permit.Path}
