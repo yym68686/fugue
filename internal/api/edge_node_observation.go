@@ -145,9 +145,15 @@ func (s *Server) observeVerifiedDNSExclusion(node model.EdgeNode, observation *m
 	if !found {
 		return
 	}
+	if intent.State == "allowed" {
+		if s.store.VerifiedRecoveryMember(nodes, node, *intent) {
+			intent.ServingEvidence = "included_in_verified_full"
+		}
+		return
+	}
 	selected, err := s.store.SelectSafeRolloutServingEdges(nodes)
 	evidence := "excluded_from_verified_full"
-	if intent.State == "suspended" && errors.Is(err, store.ErrSafeRolloutServingPublicationPending) {
+	if errors.Is(err, store.ErrSafeRolloutServingPublicationPending) {
 		selected, err = s.store.SelectContinuouslyExcludedRolloutEdges(nodes)
 		evidence = "excluded_across_full_transition"
 	}
@@ -156,15 +162,10 @@ func (s *Server) observeVerifiedDNSExclusion(node model.EdgeNode, observation *m
 	}
 	for _, retained := range selected {
 		if retained.ID == node.ID {
-			if intent.State == "allowed" && retained.EdgeGroupID == node.EdgeGroupID && retained.PublicIPv4 == node.PublicIPv4 && retained.PublicIPv6 == node.PublicIPv6 {
-				intent.ServingEvidence = "included_in_verified_full"
-			}
 			return
 		}
 	}
-	if intent.State == "suspended" {
-		intent.ServingEvidence = evidence
-	}
+	intent.ServingEvidence = evidence
 }
 
 func (s *Server) observeOfflineRecovery(node model.EdgeNode, intent *model.EdgeDNSAdmissionIntent, holds []platformproducer.OfflineEdge, now time.Time) {

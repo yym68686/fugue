@@ -33,7 +33,35 @@ func (e *SafeRolloutServingMembershipError) Error() string {
 // A draft or merely published producer hold cannot remove a rollout observer.
 // The caller still proves fresh application traffic and zero old-Pod connections.
 func (s *Store) SelectSafeRolloutServingEdges(nodes []model.EdgeNode) ([]model.EdgeNode, error) {
+	return s.selectRolloutServingEdges(nodes, nil, nil)
+}
+
+func (s *Store) VerifiedRecoveryMember(nodes []model.EdgeNode, node model.EdgeNode, intent model.EdgeDNSAdmissionIntent) bool {
+	selected, err := s.selectRolloutServingEdges(nodes, &node, &intent)
+	if err != nil {
+		return false
+	}
+	for _, retained := range selected {
+		if retained.ID == node.ID && retained.EdgeGroupID == node.EdgeGroupID && retained.PublicIPv4 == node.PublicIPv4 && retained.PublicIPv6 == node.PublicIPv6 {
+			return true
+		}
+	}
+	return false
+}
+
+func recoveryPolicyMatches(parent model.PlatformArtifact, intent model.EdgeDNSAdmissionIntent) bool {
+	return intent.InputArtifactID != "" && intent.InputDigest != "" && intent.ProducerReleaseID != "" &&
+		parent.Metadata[platformproducer.DNSPolicyIDMetadata] == intent.InputArtifactID &&
+		parent.Metadata[platformproducer.DNSPolicyDigestMetadata] == intent.InputDigest &&
+		parent.Metadata[platformproducer.PolicyReleaseMetadata] == intent.ProducerReleaseID &&
+		parent.Metadata[platformproducer.OfflineRecoveryMetadata] != ""
+}
+
+func (s *Store) selectRolloutServingEdges(nodes []model.EdgeNode, recovery *model.EdgeNode, intent *model.EdgeDNSAdmissionIntent) ([]model.EdgeNode, error) {
 	parent, release, found, err := s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", model.PlatformArtifactReleaseChannelFull)
+	if recovery != nil && (!found || intent == nil || !recoveryPolicyMatches(parent, *intent)) {
+		return nil, &SafeRolloutServingMembershipError{Check: "recovery_policy_binding"}
+	}
 	if err != nil || !found {
 		return nodes, err
 	}
@@ -49,6 +77,9 @@ func (s *Store) SelectSafeRolloutServingEdges(nodes []model.EdgeNode) ([]model.E
 		return nil, fmt.Errorf("read offline rollout DNS policy: %w", err)
 	}
 	if source.Content["offline_edges"] == nil {
+		if recovery != nil {
+			return nil, &SafeRolloutServingMembershipError{Check: "recovery_declaration_missing"}
+		}
 		return nodes, nil
 	}
 	fail := func(check string) ([]model.EdgeNode, error) {
@@ -90,7 +121,7 @@ func (s *Store) SelectSafeRolloutServingEdges(nodes []model.EdgeNode) ([]model.E
 		}
 		return fail("lkg_integrity/" + strings.Join(checks, ","))
 	}
-	selected, err := s.safeRolloutSignedDNSMembership(nodes, parent, source)
+	selected, err := s.safeRolloutSignedDNSMembership(nodes, parent, source, recovery)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +201,7 @@ func (s *Store) SelectContinuouslyExcludedRolloutEdges(nodes []model.EdgeNode) (
 		if source.Status != model.PlatformArtifactStatusValidated || source.ContentHash != a.Metadata[platformproducer.DNSPolicyDigestMetadata] || s.VerifyPlatformArtifactIntegrity(source) != nil {
 			return nil, pending
 		}
-		return s.safeRolloutSignedDNSMembership(nodes, a, source)
+		return s.safeRolloutSignedDNSMembership(nodes, a, source, nil)
 	}
 	oldMembers, err := readMembers(baseline)
 	if err != nil {
@@ -211,7 +242,7 @@ func (s *Store) SelectContinuouslyExcludedRolloutEdges(nodes []model.EdgeNode) (
 	return out, nil
 }
 
-func (s *Store) safeRolloutSignedDNSMembership(nodes []model.EdgeNode, parent, source model.PlatformArtifact) ([]model.EdgeNode, error) {
+func (s *Store) safeRolloutSignedDNSMembership(nodes []model.EdgeNode, parent, source model.PlatformArtifact, recovery *model.EdgeNode) ([]model.EdgeNode, error) {
 	fail := func(check string) ([]model.EdgeNode, error) {
 		return nil, &SafeRolloutServingMembershipError{Check: check}
 	}
@@ -242,6 +273,18 @@ func (s *Store) safeRolloutSignedDNSMembership(nodes []model.EdgeNode, parent, s
 	if err != nil {
 		return fail("dns_projection_policy_decode")
 	}
+	if recovery != nil {
+		declared := false
+		for _, hold := range policy.OfflineEdges {
+			if hold.EdgeID == recovery.ID && hold.EdgeGroupID == recovery.EdgeGroupID && hold.PublicIPv4 == recovery.PublicIPv4 {
+				declared = true
+				break
+			}
+		}
+		if !declared {
+			return fail("recovery_declaration_missing")
+		}
+	}
 	if len(policy.OfflineEdges) == 0 {
 		return nodes, nil
 	}
@@ -270,7 +313,7 @@ func (s *Store) safeRolloutSignedDNSMembership(nodes []model.EdgeNode, parent, s
 		if err != nil || dns.ArtifactKind != model.PlatformArtifactKindDNSAnswerBundle || dns.ScopeKey != "global" || !trusted(dns) {
 			return fail("dns_bundle_integrity")
 		}
-		if check := safeRolloutDNSOfflineExclusionCheck(dns, policy.OfflineEdges); check != "" {
+		if check := safeRolloutDNSMembershipCheck(dns, policy.OfflineEdges, recovery); check != "" {
 			return fail(check)
 		}
 		dnsFound = true
@@ -282,6 +325,10 @@ func (s *Store) safeRolloutSignedDNSMembership(nodes []model.EdgeNode, parent, s
 }
 
 func safeRolloutDNSOfflineExclusionCheck(artifact model.PlatformArtifact, holds []platformproducer.OfflineEdge) string {
+	return safeRolloutDNSMembershipCheck(artifact, holds, nil)
+}
+
+func safeRolloutDNSMembershipCheck(artifact model.PlatformArtifact, holds []platformproducer.OfflineEdge, recovery *model.EdgeNode) string {
 	var plan *platformconfig.DNSReadinessPlan
 	raw, err := json.Marshal(artifact.Content["readiness_plan"])
 	if err != nil || json.Unmarshal(raw, &plan) != nil || plan == nil || len(plan.Records) == 0 || len(plan.Probes) == 0 {
@@ -289,6 +336,9 @@ func safeRolloutDNSOfflineExclusionCheck(artifact model.PlatformArtifact, holds 
 	}
 	if platformproducer.ValidateOfflineEdges(holds) != nil {
 		return "offline_declaration_invalid"
+	}
+	if recovery != nil && !recoveryTargetPresent(plan, *recovery) {
+		return "recovery_target_missing"
 	}
 	for _, hold := range holds {
 		matches := func(id, address string) bool {
@@ -309,4 +359,31 @@ func safeRolloutDNSOfflineExclusionCheck(artifact model.PlatformArtifact, holds 
 		}
 	}
 	return ""
+}
+
+func recoveryTargetPresent(plan *platformconfig.DNSReadinessPlan, node model.EdgeNode) bool {
+	if node.ID == "" || node.EdgeGroupID == "" || node.PublicIPv4 == "" {
+		return false
+	}
+	matches := func(id, group, address string) bool {
+		return id == node.ID && group == node.EdgeGroupID && address == node.PublicIPv4
+	}
+	probes := make(map[string]bool)
+	for _, probe := range plan.Probes {
+		if probe.StaticEdge == nil && probe.ID != "" && matches(probe.EdgeID, probe.EdgeGroupID, probe.Address) {
+			probes[probe.ID] = true
+		}
+	}
+	for _, record := range plan.Records {
+		for _, target := range record.Targets {
+			if matches(target.EdgeID, target.EdgeGroupID, target.Address) {
+				for _, id := range target.ProbeIDs {
+					if probes[id] {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
