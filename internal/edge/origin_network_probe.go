@@ -77,7 +77,7 @@ func (s *Service) probeOriginNetworkOnce(ctx context.Context, now time.Time, dia
 			key := normalizeRouteHost(route.Hostname) + "\x00" + model.NormalizeAppRoutePathPrefix(route.PathPrefix)
 			sample, single := originNetworkProbeTarget(route, index.bundleVersion, s.Config.EdgeID, s.Config.EdgeGroupID, now)
 			if single {
-				targets[key] = originProbeJob{sample: sample}
+				targets[key] = originProbeJob{sample: sample, route: route}
 			}
 			if !originNetworkProbeRouteAllowed(route, s.Config.EdgeID, s.Config.EdgeGroupID) {
 				continue
@@ -113,6 +113,7 @@ func (s *Service) probeOriginNetworkOnce(ctx context.Context, now time.Time, dia
 	}
 	s.originNetworkProbeLast = now
 	queue := make(chan originProbeJob, batch)
+	scheduled := make(map[string]bool)
 	for offset := 0; offset < batch; offset++ {
 		if ctx.Err() != nil || s.currentRouteIndex() != index {
 			return
@@ -120,6 +121,8 @@ func (s *Service) probeOriginNetworkOnce(ctx context.Context, now time.Time, dia
 		key := keys[(start+offset)%len(keys)]
 		s.originNetworkProbeCursor = key
 		queue <- targets[key]
+		host, _, _ := net.SplitHostPort(targets[key].sample.ServiceTarget)
+		scheduled[host] = true
 	}
 	close(queue)
 	var workers sync.WaitGroup
@@ -139,7 +142,59 @@ func (s *Service) probeOriginNetworkOnce(ctx context.Context, now time.Time, dia
 			}
 		}()
 	}
+	if s.Config.OriginNetworkProbeAllRoutes {
+		names := s.recentOriginDNSNames(targets, scheduled, now, min(8, batch))
+		if len(names) > 0 {
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				s.warmOriginDNS(ctx, index, names)
+			}()
+		}
+	}
 	workers.Wait()
+}
+
+// Warm only local Service names that recently carried traffic and still
+// have the same authorized route. A probe must not keep itself popular.
+func (s *Service) recentOriginDNSNames(targets map[string]originProbeJob, scheduled map[string]bool, now time.Time, budget int) []string {
+	recent := s.originNetworkSamples()
+	var names []string
+	for i := len(recent) - 1; i >= 0 && len(names) < budget; i-- {
+		seen := recent[i]
+		age := now.Sub(seen.ObservedAt)
+		if seen.Source != "service_endpoint_tcp_info_v1" || age < 0 || age > time.Minute {
+			continue
+		}
+		job, ok := targets[seen.Hostname+"\x00"+seen.PathPrefix]
+		if !ok || job.sample.RouteDigest != seen.RouteDigest || job.sample.ServiceTarget != seen.ServiceTarget || s.originDirectApplication(job.route) {
+			continue
+		}
+		host, _, err := net.SplitHostPort(job.sample.ServiceTarget)
+		if err != nil || scheduled[host] || !strings.HasSuffix(host, ".svc.cluster.local") {
+			continue
+		}
+		scheduled[host] = true
+		names = append(names, host+".")
+	}
+	return names
+}
+
+// Ask the configured DNS cache only. No addresses or TTLs are retained
+// by the Worker, and a slow upstream shares one deadline for the whole batch.
+func (s *Service) warmOriginDNS(parent context.Context, index *edgeRouteIndex, names []string) {
+	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
+	defer cancel()
+	resolver := net.Resolver{PreferGo: true}
+	for _, name := range names {
+		if ctx.Err() != nil || s.currentRouteIndex() != index {
+			return
+		}
+		edgeOriginDNSPrefetches.Add(1)
+		if _, err := resolver.LookupHost(ctx, name); err != nil {
+			edgeOriginDNSPrefetchFailures.Add(1)
+		}
+	}
 }
 
 func (s *Service) shouldScheduleReleaseOriginProbe(route model.EdgeRouteBinding, upstream model.EdgeRouteUpstream, single bool) bool {

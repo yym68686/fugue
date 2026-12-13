@@ -27,7 +27,7 @@ import (
 )
 
 func TestEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T) {
-	for _, scenario := range []string{"legacy", "retained partition metadata", "query strategy", "compiled placement", "compiled placement and cache", "compiled domain TLS", "shadow Edge selection", "unassigned member", "serving unavailable"} {
+	for _, scenario := range []string{"legacy", "retained partition metadata", "query strategy", "compiled placement", "compiled placement and cache", "compiled domain TLS", "shadow Edge selection", "unassigned member", "serving unavailable", "expired reader"} {
 		t.Run(scenario, func(t *testing.T) { testEdgePlatformShadowPreservesServingAndChecksBindings(t, scenario) })
 	}
 }
@@ -171,7 +171,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		case "/v1/platform-state/consumers/assignment":
 			testkit.Check(t, r.Header.Get("Authorization") == "Bearer component-token", "assignment credential mismatch")
 			if r.URL.Query().Get("serving_only") == "true" {
-				if scenario == "serving unavailable" {
+				if scenario == "serving unavailable" || scenario == "expired reader" {
 					w.WriteHeader(http.StatusServiceUnavailable)
 				} else {
 					w.WriteHeader(http.StatusNotFound)
@@ -223,11 +223,15 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		return s
 	}
 	s := create()
-	if scenario == "unassigned member" || scenario == "serving unavailable" {
+	if scenario == "unassigned member" || scenario == "serving unavailable" || scenario == "expired reader" {
 		projection := testkit.Must(routeartifact.ProjectRelease(parent, a, assignment, original.Release, keyring))(t)
 		bundle, _ := s.Bundle()
 		bundle.TrafficRelease = projection.TrafficRelease
 		bundle.TrafficRelease.ReleaseChannel = model.PlatformArtifactReleaseChannelFull
+		if scenario == "expired reader" {
+			s.Config.MaxStale = time.Hour
+			bundle.ValidUntil = time.Now().Add(-2 * time.Hour)
+		}
 		s.recordSyncSuccess(bundle, "etag", time.Now(), false)
 		index := s.currentRouteIndex()
 		s.syncPlatformConsumersOnce(context.Background())
@@ -237,6 +241,11 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		}
 		testkit.Requiref(t, reports == want, "consumer enrollment reports=%d want=%d", reports, want)
 		testkit.Require(t, !(scenario == "unassigned member" && s.Status().PlatformCandidate.State != "shadow_verified"), "new member stopped capability enrollment after loading another member's group bundle")
+		if scenario == "expired reader" {
+			status := s.Status()
+			testkit.Require(t, status.PlatformCandidate.State == "shadow_verified", "expired cache prevented independent staging")
+			testkit.Require(t, !status.Healthy && status.MaxStaleExceeded, "staging made the expired serving cache healthy")
+		}
 		testkit.Require(t, s.currentRouteIndex() == index, "capability observation changed serving route index")
 		if got, err := os.ReadFile(cache); err != nil || !bytes.Equal(got, servingBytes) {
 			t.Fatal("capability observation changed positive cache")

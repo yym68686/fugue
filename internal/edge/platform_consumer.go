@@ -126,9 +126,12 @@ func (s *Service) syncPlatformConsumersOnce(ctx context.Context) {
 	}
 	// A group bundle can predate this physical member. Keep capability
 	// observations alive until the API assigns serving to this exact consumer.
-	// All other serving errors retain the serving owner and never fall back
-	// to shadow's independent fence domain.
-	if bundle.TrafficRelease == nil || errors.Is(servingErr, platformconsumer.ErrNoServingAssignment) {
+	// A restarted reader with an unusable cache can also be the only
+	// reader able to stage the next signed candidate. Keep serving ownership
+	// and its cursor untouched. An HTTP failure alone never enables shadow.
+	status := s.Status()
+	expiredReader := servingErr != nil && !status.Healthy && status.MaxStaleExceeded
+	if bundle.TrafficRelease == nil || errors.Is(servingErr, platformconsumer.ErrNoServingAssignment) || expiredReader {
 		if err := s.SyncPlatformShadowOnce(ctx); err != nil && ctx.Err() == nil {
 			s.mu.Lock()
 			s.platformCandidate.State = "failed"

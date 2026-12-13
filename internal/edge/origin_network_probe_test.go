@@ -321,3 +321,49 @@ func TestOriginProbeTargetRejectsExternalWeightedExcludedAndForeignRoutes(t *tes
 		t.Fatal("valid target lost", sample)
 	}
 }
+
+func TestOriginDNSWarmupUsesRecentCurrentTrafficOnly(t *testing.T) {
+	now := time.Now()
+	s := originProbeService(t)
+	sample := model.EdgeNetworkSample{Source: "service_endpoint_tcp_info_v1", Hostname: "app.example.test", PathPrefix: "/", ObservedAt: now, RouteDigest: "proof", ServiceTarget: "service.ns.svc.cluster.local:80"}
+	job := originProbeJob{sample: sample, route: model.EdgeRouteBinding{TenantID: "tenant", AppID: "app"}}
+	keys := map[string]originProbeJob{"app.example.test\x00/": job}
+	s.networkSamples = []model.EdgeNetworkSample{sample, sample}
+	names := s.recentOriginDNSNames(keys, map[string]bool{}, now, 8)
+	if len(names) != 1 || names[0] != "service.ns.svc.cluster.local." {
+		t.Fatalf("expected one rooted local service lookup, got %v", names)
+	}
+	for _, tc := range []string{"scheduled", "budget", "withdrawn", "changed", "expired", "probe", "direct", "external"} {
+		t.Run(tc, func(t *testing.T) {
+			obs := sample
+			current := job
+			scheduled := map[string]bool{}
+			svc := originProbeService(t)
+			budget := 8
+			switch tc {
+			case "scheduled":
+				scheduled["service.ns.svc.cluster.local"] = true
+			case "budget":
+				budget = 0
+			case "withdrawn":
+				obs.Hostname = "withdrawn.example.test"
+			case "changed":
+				current.sample.RouteDigest = "other"
+			case "expired":
+				obs.ObservedAt = now.Add(-2 * time.Minute)
+			case "probe":
+				obs.Source = "service_endpoint_tcp_probe_v1"
+			case "direct":
+				svc.RouteBundleSource.OriginBindingMode = edgeOriginBindingDirect
+				svc.RouteBundleSource.OriginDirectTargets = "tenant/app"
+			case "external":
+				current.sample.ServiceTarget = "outside.example.test:443"
+				obs.ServiceTarget = current.sample.ServiceTarget
+			}
+			svc.networkSamples = []model.EdgeNetworkSample{obs}
+			if names := svc.recentOriginDNSNames(map[string]originProbeJob{"app.example.test\x00/": current}, scheduled, now, budget); len(names) != 0 {
+				t.Fatalf("unexpected prefetch %v", names)
+			}
+		})
+	}
+}

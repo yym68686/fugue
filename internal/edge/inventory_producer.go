@@ -323,8 +323,15 @@ func (s *Service) inventoryHeartbeatAttempt(ctx context.Context, edgeConfig conf
 		}
 		decoder := json.NewDecoder(io.LimitReader(response.Body, maxInventoryProducerResponseBytes+1))
 		decoder.DisallowUnknownFields()
-		if decoder.Decode(&failure) == nil && decoder.Decode(&struct{}{}) == io.EOF && failure.Schema == "edge-control-error/v1" && failure.Error == "sequence_conflict" {
-			return errInventoryProducerCAS
+		if decoder.Decode(&failure) == nil && decoder.Decode(&struct{}{}) == io.EOF && failure.Schema == "edge-control-error/v1" {
+			switch failure.Error {
+			case "sequence_conflict":
+				return errInventoryProducerCAS
+			case "activation_epoch_conflict":
+				return fmt.Errorf("inventory activation conflict at slot %s fence %d", selection.Slot, selection.Fence)
+			case "producer_replay":
+				return errors.New("inventory heartbeat replay rejected")
+			}
 		}
 		return fmt.Errorf("Edge inventory producer heartbeat returned status %d", response.StatusCode)
 	}

@@ -233,7 +233,7 @@ func TestInventoryProducerTransportFailureDoesNotExposeProjectedIdentity(t *test
 }
 
 func TestInventoryProducerRetriesWithFreshCursor(t *testing.T) {
-	for _, failure := range []string{"transport", "sequence_conflict", "persistent_conflict", "unknown_conflict", "wrong_schema", "missing_schema"} {
+	for _, failure := range []string{"transport", "sequence_conflict", "persistent_conflict", "activation_epoch_conflict", "producer_replay", "unknown_conflict", "wrong_schema", "missing_schema"} {
 		t.Run(failure, func(t *testing.T) { testInventoryProducerRetry(t, failure) })
 	}
 }
@@ -257,8 +257,8 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 		var heartbeat edgecontrol.GroupInventoryHeartbeat
 		mustNoErr(t, json.NewDecoder(request.Body).Decode(&heartbeat))
 		attempt := postAttempts.Add(1)
-		if failure == "unknown_conflict" {
-			return inventoryJSONResponse(http.StatusConflict, map[string]string{"schema": "edge-control-error/v1", "error": "other_conflict"}), nil
+		if failure == "unknown_conflict" || failure == "activation_epoch_conflict" || failure == "producer_replay" {
+			return inventoryJSONResponse(http.StatusConflict, map[string]string{"schema": "edge-control-error/v1", "error": failure}), nil
 		}
 		if failure == "wrong_schema" || failure == "missing_schema" {
 			schema := ""
@@ -284,7 +284,7 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 	service.snapshot.Status = "healthy"
 	service.mu.Unlock()
 	err := service.InventoryHeartbeatOnce(context.Background())
-	if failure == "persistent_conflict" || failure == "unknown_conflict" || failure == "wrong_schema" || failure == "missing_schema" {
+	if failure != "transport" && failure != "sequence_conflict" {
 		want := int32(inventoryProducerRequestAttempts)
 		if failure != "persistent_conflict" {
 			want = 1

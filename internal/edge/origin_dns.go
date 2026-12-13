@@ -19,6 +19,11 @@ const (
 )
 
 var edgeOriginDNSTCPAttempts atomic.Uint64
+var edgeOriginDNSPrefetches atomic.Uint64
+var edgeOriginDNSPrefetchFailures atomic.Uint64
+var edgeOriginDNSUDPTimeouts atomic.Uint64
+var edgeOriginDNSLateUDPAnswers atomic.Uint64
+var edgeOriginDNSTCPAnswers atomic.Uint64
 
 type edgeOriginDialFunc func(context.Context, string, string) (net.Conn, error)
 
@@ -103,6 +108,8 @@ func (c *edgeOriginDNSConn) Read(b []byte) (int, error) {
 		}
 		if n, err := c.Conn.Read(b); err == nil || c.ctx.Err() != nil {
 			return n, err
+		} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+			edgeOriginDNSUDPTimeouts.Add(1)
 		}
 		if err := c.Conn.SetReadDeadline(c.deadline); err != nil {
 			return 0, err
@@ -112,18 +119,72 @@ func (c *edgeOriginDNSConn) Read(b []byte) (int, error) {
 	if err := c.ctx.Err(); err != nil {
 		return 0, err
 	}
-	if n, err := c.readTCP(b); err == nil {
-		return n, nil
-	}
 	if c.writeErr != nil {
+		if n, err := c.readTCP(c.ctx, b); err == nil {
+			edgeOriginDNSTCPAnswers.Add(1)
+			return n, nil
+		}
 		return 0, c.writeErr
 	}
-	// A dropped or filtered TCP connection must not suppress a late UDP reply.
-	return c.Conn.Read(b)
+	// Keep a delayed UDP answer eligible while TCP is in flight. The UDP
+	// reader always finishes before net.Resolver can reuse its input buffer.
+	ctx, cancel := context.WithCancel(c.ctx)
+	defer cancel()
+	type result struct {
+		n   int
+		err error
+	}
+	udp := make(chan result, 1)
+	go func(out chan<- result) { n, err := c.Conn.Read(b); out <- result{n, err} }(udp)
+	tcp := make(chan result, 1)
+	buf := make([]byte, len(b))
+	go func(out chan<- result) { n, err := c.readTCP(ctx, buf); out <- result{n, err} }(tcp)
+	var udpErr error
+	for udp != nil || tcp != nil {
+		select {
+		case r := <-udp:
+			udp = nil
+			if r.err == nil {
+				cancel()
+				if tcp != nil {
+					<-tcp
+				}
+				edgeOriginDNSLateUDPAnswers.Add(1)
+				return r.n, nil
+			}
+			udpErr = r.err
+		case r := <-tcp:
+			tcp = nil
+			if r.err != nil {
+				continue
+			}
+			if udp != nil {
+				_ = c.Conn.SetReadDeadline(time.Now())
+				<-udp
+				_ = c.Conn.SetReadDeadline(c.deadline)
+			}
+			edgeOriginDNSTCPAnswers.Add(1)
+			return copy(b, buf[:r.n]), nil
+		case <-ctx.Done():
+			if udp != nil {
+				_ = c.Conn.Close()
+				<-udp
+			}
+			if tcp != nil {
+				<-tcp
+			}
+			return 0, ctx.Err()
+		}
+	}
+	return 0, udpErr
 }
 
-func (c *edgeOriginDNSConn) readTCP(b []byte) (int, error) {
-	ctx, cancel := context.WithTimeout(c.ctx, edgeOriginDNSTCPWait)
+func (c *edgeOriginDNSConn) readTCP(parent context.Context, b []byte) (int, error) {
+	deadline := time.Now().Add(edgeOriginDNSTCPWait)
+	if !c.deadline.IsZero() && c.deadline.Before(deadline) {
+		deadline = c.deadline
+	}
+	ctx, cancel := context.WithDeadline(parent, deadline)
 	defer cancel()
 	edgeOriginDNSTCPAttempts.Add(1)
 	conn, err := c.dial(ctx, "tcp", c.server)
@@ -133,7 +194,7 @@ func (c *edgeOriginDNSConn) readTCP(b []byte) (int, error) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	deadline, _ := ctx.Deadline()
+	deadline, _ = ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return 0, err
 	}
