@@ -74,13 +74,18 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.cluster.writes, [])
         self.assertEqual(self.api.release_bodies[0]["release_channel"], "shadow")
 
-    def test_lost_response_reuses_exact_artifact_and_transaction_guard(self):
+    def test_lost_response_confirms_the_exact_transaction_without_republishing(self):
         self.api.lost_response = True
         with self.assertRaisesRegex(RuntimeError, "response lost"):
             self.publish()
         self.publish()
-        self.assertEqual(len(self.api.release_bodies), 2)
-        self.assertEqual(*self.api.release_bodies)
+        self.assertEqual(len(self.api.release_bodies), 1)
+        current = self.api.authorities["policy_snapshot", "platform-config-producer:cell-a", "shadow"]
+        with patch.dict(current["release"], idempotency_key="unrelated"), self.assertRaisesRegex(ValueError, "exact current"):
+            self.publish()
+        with patch.dict(self.target["spec"], replicas=1), self.assertRaisesRegex(ValueError, "unverified"):
+            self.publish()
+        self.assertEqual(len(self.api.release_bodies), 1)
         self.assertEqual(sum(path == "/v1/admin/artifacts" for path, _ in self.api.writes), 1)
 
     def test_mutated_authority_and_non_mode_changes_block_before_writes(self):
@@ -162,3 +167,27 @@ class LifecycleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source changed"):
             self.publish()
         self.assertEqual(len(self.api.release_bodies), 1)
+
+    def test_replay_after_resume_reports_traffic_progress_without_releasing_again(self):
+        source = copy.deepcopy(self.api.authorities["policy_snapshot", life.AGENT_SCOPE, "full"])
+        source["artifact"].update(scope_key="platform-config-producer")
+        source["release"].update(scope_key="platform-config-producer", release_channel="shadow")
+        self.api.authorities["policy_snapshot", "platform-config-producer", "shadow"] = source
+        prev = self.api.authorities["policy_snapshot", "platform-config-producer:cell-a", "shadow"]
+        for policy in (prev["artifact"]["content"], self.config["policy"]):
+            policy["dns_source"]["producer_policy"] = life.authority_identity(source)
+        prev["artifact"]["content_hash"] = life.digest(prev["artifact"]["content"])
+        self.config["precondition"]["previous_policy"] = life.authority_identity(prev)
+        self.publish()
+        paused = self.api.authorities["policy_snapshot", "platform-config-producer:cell-a", "shadow"]
+        del self.config["retired_workloads"]
+        self.config["precondition"].update(operation="resume_cell", previous_policy=life.authority_identity(paused))
+        self.config["policy"].update(mode="serving", generation="resume")
+        self.api.lost_response = True
+        with self.assertRaisesRegex(RuntimeError, "response lost"):
+            self.publish()
+        self.gray["release"].update(id="new-gray", fencing_token=4, verification_state="serving_unverified")
+        result = self.publish()
+        self.assertTrue(result["serving_publication_changed"])
+        self.assertEqual(result["traffic_after"]["gray"]["verification_state"], "serving_unverified")
+        self.assertEqual(len(self.api.release_bodies), 2)

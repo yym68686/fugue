@@ -181,25 +181,47 @@ def publish(config, api, save, *, kube=retirement.run_kubectl):
     if dict(old["content"], generation=policy["generation"], mode=after) != policy:
         raise ValueError("only generation and mode may change")
     current = selected(api, scope, "shadow")
-    if authority_identity(current) != ref and not exact(current.get("artifact", {}), "policy_snapshot", scope, policy):
-        raise ValueError("Cell predecessor changed")
-    observed = evidence(config, api, kube)
-    artifact = ensure_input(api, "policy_snapshot", scope, policy)
-    key = "producer-reconfiguration/" + digest({"artifact_id": artifact["id"], "content_hash": artifact["content_hash"], "precondition": pre})
     result = {"schema": "fugue.cell-producer-reconfiguration-result/v1", "declaration_digest": digest(config),
-              "artifact_id": artifact["id"], "operation": pre["operation"], "public_transport_changed": False, **observed}
-    save(result)
-    if evidence(config, api, kube) != observed:
-        raise ValueError("Cell dependencies changed before release")
-    api("POST", "/v1/admin/artifacts/" + artifact["id"] + "/release",
-        {"release_channel": "shadow", "producer_reconfiguration": pre, "idempotency_key": key,
-         "reason": "Cell producer " + pre["operation"] + " " + digest(config)})
+              "operation": pre["operation"], "public_transport_changed": False}
+    if authority_identity(current) == ref:
+        observed = evidence(config, api, kube)
+        artifact = ensure_input(api, "policy_snapshot", scope, policy)
+        result.update(artifact_id=artifact["id"], **observed)
+        save(result.copy())
+        if evidence(config, api, kube) != observed:
+            raise ValueError("Cell dependencies changed before release")
+        api("POST", "/v1/admin/artifacts/" + artifact["id"] + "/release",
+            {"release_channel": "shadow", "producer_reconfiguration": pre,
+             "idempotency_key": release_key(artifact, pre),
+             "reason": "Cell producer " + pre["operation"] + " " + digest(config)})
+    elif not exact(current.get("artifact", {}), "policy_snapshot", scope, policy):
+        raise ValueError("Cell predecessor changed")
+    else:
+        # An earlier request may have committed before losing its response.
+        # Recheck the exact transaction and live state without issuing a second release.
+        observed = None
+
     current = selected(api, scope, "shadow")
-    if not exact(current.get("artifact", {}), "policy_snapshot", scope, policy) or current["release"].get("idempotency_key") != key:
+    artifact = current.get("artifact", {})
+    if not exact(artifact, "policy_snapshot", scope, policy) or current["release"].get("idempotency_key") != release_key(artifact, pre):
         raise ValueError("successor is not the exact current policy")
-    if evidence(config, api, kube) != observed:
-        raise ValueError("Cell dependencies changed after release")
-    result.update(authority=authority_identity(current), mode=after, completed_at=now().isoformat(),
-                  serving_publication_changed=False, serving_publication_authorized=after == "serving")
+    if after == "paused":
+        confirmed = evidence(config, api, kube)
+        if observed is not None and confirmed != observed:
+            raise ValueError("Cell dependencies changed after release")
+        result.update(confirmed, serving_publication_changed=False)
+    else:
+        # A resumed producer may already have started its next cycle. Its
+        # traffic progress is separate from confirmation of the policy CAS.
+        traffic = {lane: traffic_pin(selected(api, policy["target_scope"], lane, "release_set"))
+                   for lane in ("full", "gray")}
+        result.update(traffic_after=traffic, serving_publication_changed=digest(traffic) != pre["verification_evidence_hash"])
+    result.update(artifact_id=artifact["id"], authority=authority_identity(current), mode=after,
+                  completed_at=now().isoformat(), serving_publication_authorized=after == "serving")
     save(result)
     return result
+
+
+def release_key(artifact, pre):
+    return "producer-reconfiguration/" + digest({"artifact_id": artifact["id"], "content_hash": artifact["content_hash"],
+                                                   "precondition": pre})
