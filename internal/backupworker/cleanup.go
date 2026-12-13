@@ -95,6 +95,29 @@ func (c Cleanup) SweepDeletedArtifacts(parent context.Context) {
 	}
 }
 
+// List only namespaces that an upload for this target could own. A moved
+// app can have older keys under a different project, and a control-plane
+// dump can cross a UTC hour boundary. Never infer either from today's policy.
+func failedRunNamespace(run model.BackupRun) string {
+	target := model.NormalizeBackupTarget(run.Target)
+	switch target.Type {
+	case model.BackupTargetControlPlaneDatabase:
+		return "control-plane/"
+	case model.BackupTargetRegistry:
+		return "platform/registry/"
+	case model.BackupTargetAppDatabase, model.BackupTargetPersistentStorage, model.BackupTargetDataWorkspace:
+		tenant := firstNonEmptyString(run.TenantID, target.TenantID)
+		if !backupObjectPathSegmentAllowed(tenant) || (target.TenantID != "" && tenant != target.TenantID) {
+			return ""
+		}
+		if target.Type == model.BackupTargetDataWorkspace {
+			return "data-workspaces/" + tenant + "/"
+		}
+		return "apps/" + tenant + "/"
+	}
+	return ""
+}
+
 // SweepFailedRunObjects is the durable backstop for uploads that were
 // completed (or may have been completed) before a backup run failed. A run is
 // eligible only after its terminal grace period and only when no artifact row
@@ -117,18 +140,20 @@ func (c Cleanup) SweepFailedRunObjects(parent context.Context) {
 		if len(runs) == 0 {
 			return nil
 		}
-		byBackend := map[string][]model.BackupRun{}
+		type scope struct{ backend, prefix string }
+		groups := make(map[scope][]model.BackupRun)
 		for _, run := range runs {
-			byBackend[run.BackendID] = append(byBackend[run.BackendID], run)
+			key := scope{run.BackendID, failedRunNamespace(run)}
+			groups[key] = append(groups[key], run)
 		}
 		cleanedRuns := 0
 		cleanedObjects := 0
 		var cleanedBytes int64
-		for backendID, backendRuns := range byBackend {
+		for key, backendRuns := range groups {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if strings.TrimSpace(backendID) == "" {
+			if strings.TrimSpace(key.backend) == "" {
 				for _, run := range backendRuns {
 					if !FailedRunProvesNoObjectUpload(run) {
 						_ = c.Store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "backup run has no backend")
@@ -144,9 +169,18 @@ func (c Cleanup) SweepFailedRunObjects(parent context.Context) {
 				}
 				continue
 			}
+			if key.prefix == "" {
+				for _, run := range backendRuns {
+					_ = c.Store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "unresolved backup object namespace")
+				}
+				continue
+			}
 			eligible := backendRuns[:0]
 			var backend model.BackupBackend
 			for _, run := range backendRuns {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				resolved, err := c.Store.BackendForRunCleanup(ctx, run)
 				if err != nil {
 					_ = c.Store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "resolve backup backend failed")
@@ -166,7 +200,7 @@ func (c Cleanup) SweepFailedRunObjects(parent context.Context) {
 				}
 				continue
 			}
-			objects, err := objectBackend.ListObjects(ctx, "")
+			objects, err := objectBackend.ListObjects(ctx, key.prefix)
 			if err != nil {
 				for _, run := range backendRuns {
 					_ = c.Store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "list backup objects failed")

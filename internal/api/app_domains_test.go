@@ -537,7 +537,11 @@ func setupAppDomainTestServer(t *testing.T) (*store.Store, *Server, string, stri
 
 func setupAppDomainTestServerWithDomains(t *testing.T, appBaseDomain string) (*store.Store, *Server, string, string, model.App, *fakeAppDomainResolver) {
 	t.Helper()
-	s := newStoreTestDatabase(t, "")
+	return setupAppDomainTestServerWithDatabase(t, appBaseDomain, newStoreTestDatabase(t, ""))
+}
+
+func setupAppDomainTestServerWithDatabase(t *testing.T, appBaseDomain string, s *store.Store) (*store.Store, *Server, string, string, model.App, *fakeAppDomainResolver) {
+	t.Helper()
 	tenant := mustCreateTenant(t, s, "App Domain Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})

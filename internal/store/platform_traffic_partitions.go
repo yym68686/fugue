@@ -45,6 +45,14 @@ func validateRetainedTrafficBaseline(state *storeProjection, parent model.Platfo
 		if err != nil {
 			return ErrConflict
 		}
+		// An automatic handoff can retain the exact earlier stable path
+		// while the desired policy already names a different release. Never
+		// move serving to a signed candidate that the executor cannot read.
+		if len(parts) != 0 {
+			if _, err := platformconfig.ProjectRouteArtifact(child); err != nil {
+				return fmt.Errorf("%w: retained route cannot be projected by the serving reader", ErrConflict)
+			}
+		}
 		for _, part := range parts {
 			pin := part.Source
 			if pin.ArtifactID != lkg.ArtifactID || pin.ContentHash != lkg.ContentHash || pin.ReleaseID != baseline.ID || pin.FencingToken != baseline.FencingToken || !part.ExpiresAt.After(now) || part.ExpiresAt.After(lkg.ExpiresAt) {

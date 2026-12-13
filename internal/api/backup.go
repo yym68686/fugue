@@ -18,7 +18,6 @@ import (
 	"fugue/internal/backupworker"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
-	"fugue/internal/objectstorage"
 	"fugue/internal/observability"
 	"fugue/internal/store"
 )
@@ -30,9 +29,7 @@ const (
 	backupArtifactGCGrace        = time.Hour
 	backupArtifactGCLimit        = 20
 	backupArtifactGCTimeout      = 45 * time.Second
-	backupFailedRunGCGrace       = time.Hour
-	backupFailedRunGCLimit       = 100
-	backupFailedRunGCTimeout     = 45 * time.Second
+	backupFailedRunGCGrace       = backupworker.FailedRunCleanupGrace
 	backupLonghornErrorGCGrace   = 24 * time.Hour
 	backupLonghornErrorGCLimit   = 50
 	backupLonghornErrorGCTimeout = 45 * time.Second
@@ -141,157 +138,29 @@ func (s *Server) sweepDeletedBackupArtifacts(parent context.Context) {
 	}
 }
 
-// sweepFailedBackupRunObjects is the durable backstop for uploads that were
-// completed (or may have been completed) before a backup run failed. A run is
-// eligible only after its terminal grace period and only when no artifact row
-// exists for it. The latter predicate is repeated by the store's completion
-// CAS, so an ambiguous artifact commit cannot be followed by object deletion.
+// The embedded executor uses the same bounded sweep and object ownership
+// checks as the worker. The store still fences it by the active API owner.
+type embeddedBackupCleanup struct{ *store.Store }
+
+func (db embeddedBackupCleanup) BackendForRunCleanup(_ context.Context, run model.BackupRun) (model.BackupBackend, error) {
+	return db.GetBackupBackendForUse(run.BackendID, "", true)
+}
+
+func (db embeddedBackupCleanup) BackendForArtifactCleanup(_ context.Context, a model.BackupArtifact) (model.BackupBackend, error) {
+	return db.GetBackupBackendForUse(a.BackendID, a.TenantID, a.TenantID == "")
+}
+
 func (s *Server) sweepFailedBackupRunObjects(parent context.Context) {
 	if s == nil || s.store == nil {
 		return
 	}
-	if parent == nil {
-		parent = context.Background()
+	cleanup := backupworker.Cleanup{
+		Store: embeddedBackupCleanup{s.store}, Log: s.log,
+		WithLock: func(ctx context.Context, lock string, fn func(context.Context) error) (bool, error) {
+			return s.store.WithAPIBackupCleanup(ctx, lock, func() error { return fn(ctx) })
+		},
 	}
-	ctx, cancel := context.WithTimeout(parent, backupFailedRunGCTimeout)
-	defer cancel()
-	_, err := s.store.WithAPIBackupCleanup(ctx, store.BackupFailedRunObjectGCLock, func() error {
-		runs, err := s.store.ListFailedBackupRunObjectCleanupCandidates(store.BackupRunObjectCleanupFilter{
-			Before: time.Now().UTC().Add(-backupFailedRunGCGrace),
-			Limit:  backupFailedRunGCLimit,
-		})
-		if err != nil {
-			return err
-		}
-		if len(runs) == 0 {
-			return nil
-		}
-		byBackend := map[string][]model.BackupRun{}
-		for _, run := range runs {
-			byBackend[run.BackendID] = append(byBackend[run.BackendID], run)
-		}
-		cleanedRuns := 0
-		cleanedObjects := 0
-		var cleanedBytes int64
-		for backendID, backendRuns := range byBackend {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if strings.TrimSpace(backendID) == "" {
-				for _, run := range backendRuns {
-					if !backupFailedRunProvesNoObjectUpload(run) {
-						_ = s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "backup run has no backend")
-						continue
-					}
-					if err := s.store.MarkBackupRunObjectsCleaned(run.ID, time.Now().UTC()); err != nil {
-						if s.log != nil && !errors.Is(err, store.ErrConflict) {
-							s.log.Printf("failed backup run %s cleanup completion marker failed: %v", run.ID, err)
-						}
-						continue
-					}
-					cleanedRuns++
-				}
-				continue
-			}
-			backend, err := s.store.GetBackupBackendForUse(backendID, "", true)
-			if err != nil {
-				for _, run := range backendRuns {
-					_ = s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "resolve backup backend failed")
-				}
-				continue
-			}
-			objectBackend, err := newDataObjectBackend(model.BackupBackendAsDataBackend(backend))
-			if err != nil {
-				for _, run := range backendRuns {
-					_ = s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "open backup backend failed")
-				}
-				continue
-			}
-			objects, err := objectBackend.ListObjects(ctx, "")
-			if err != nil {
-				for _, run := range backendRuns {
-					_ = s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "list backup objects failed")
-				}
-				continue
-			}
-			for _, run := range backendRuns {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				keys, bytes, matchErr := backupFailedRunObjectKeys(run, objectBackend.Configuration().Prefix, objects)
-				if matchErr != nil {
-					if recordErr := s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), matchErr.Error()); recordErr != nil && s.log != nil && !errors.Is(recordErr, store.ErrConflict) {
-						s.log.Printf("failed backup run %s cleanup marker failed: %v", run.ID, recordErr)
-					}
-					continue
-				}
-				exists, existsErr := s.store.BackupArtifactExistsForRun(run.ID)
-				if existsErr != nil {
-					_ = s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "check backup artifact reference failed")
-					continue
-				}
-				if exists {
-					continue
-				}
-				if len(keys) > 0 {
-					if err := objectBackend.DeleteLogicalObjects(ctx, keys); err != nil {
-						if recordErr := s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), err.Error()); recordErr != nil && s.log != nil && !errors.Is(recordErr, store.ErrConflict) {
-							s.log.Printf("failed backup run %s cleanup marker failed: %v", run.ID, recordErr)
-						}
-						continue
-					}
-				}
-				if err := s.store.MarkBackupRunObjectsCleaned(run.ID, time.Now().UTC()); err != nil {
-					if s.log != nil && !errors.Is(err, store.ErrConflict) {
-						s.log.Printf("failed backup run %s cleanup completion marker failed: %v", run.ID, err)
-					}
-					continue
-				}
-				cleanedRuns++
-				cleanedObjects += len(keys)
-				cleanedBytes += bytes
-			}
-		}
-		if cleanedRuns > 0 && s.log != nil {
-			s.log.Printf("failed backup run object cleanup completed runs=%d objects=%d bytes=%d", cleanedRuns, cleanedObjects, cleanedBytes)
-		}
-		return nil
-	})
-	if err != nil && s.log != nil && !errors.Is(err, context.Canceled) {
-		s.log.Printf("failed backup run object cleanup sweep failed: %v", err)
-	}
-}
-
-func backupFailedRunObjectKeys(run model.BackupRun, prefix string, objects []dataObjectInfo) ([]string, int64, error) {
-	keys := make([]string, 0, 2)
-	var bytes int64
-	for _, object := range objects {
-		logicalKey, ok := objectstorage.LogicalKey(prefix, object.Key)
-		if !ok || !pathHasSegment(logicalKey, run.ID) {
-			continue
-		}
-		if !backupworker.ObjectKeyAllowed(run, logicalKey) {
-			return nil, 0, fmt.Errorf("backup run has an object with an unexpected key shape")
-		}
-		keys = append(keys, logicalKey)
-		bytes += object.Size
-	}
-	return keys, bytes, nil
-}
-
-// backupFailedRunProvesNoObjectUpload identifies the one backend-less state
-// that is safe to complete without listing an object store. BackendID is
-// immutable after run creation, and every upload runner rejects an empty
-// backend before it opens an object client or attempts a PUT. Keep the error
-// code and zero-accounting checks so any inconsistent legacy row remains
-// fail-closed for operator review.
-func backupFailedRunProvesNoObjectUpload(run model.BackupRun) bool {
-	status := strings.TrimSpace(strings.ToLower(run.Status))
-	return (status == model.BackupRunStatusFailed || status == model.BackupRunStatusCanceled) &&
-		strings.TrimSpace(run.BackendID) == "" &&
-		strings.TrimSpace(run.ErrorCode) == "backup_backend_missing" &&
-		run.BytesWritten == 0 &&
-		run.ArtifactCount == 0
+	cleanup.SweepFailedRunObjects(parent)
 }
 
 func newBackupObjectUploadTransaction(server *Server, run model.BackupRun, backend *dataObjectBackend) *backupworker.Upload {
@@ -358,15 +227,6 @@ func (s *Server) deleteBackupArtifactObjects(ctx context.Context, artifact model
 		return fmt.Errorf("delete backup objects: %w", err)
 	}
 	return nil
-}
-
-func pathHasSegment(key, segment string) bool {
-	for _, part := range strings.Split(key, "/") {
-		if part == segment {
-			return true
-		}
-	}
-	return false
 }
 
 func backupRunIsStale(run model.BackupRun, now time.Time) bool {

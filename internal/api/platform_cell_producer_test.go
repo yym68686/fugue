@@ -79,15 +79,22 @@ func cellProducerRoleFixture(t *testing.T, s *Server, cell, role string) platfor
 }
 
 func TestCellRouteProducerPublishesAndPreparesOnlyItsRouteTLSAuthority(t *testing.T) {
-	testCellRouteProducer(t, false)
+	testCellRouteProducer(t, "manual")
 }
 
 func TestCellRouteProducerSingleVerifiedPublication(t *testing.T) {
-	testCellRouteProducer(t, true)
+	testCellRouteProducer(t, "single")
 }
 
-func testCellRouteProducer(t *testing.T, single bool) {
-	st, s, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
+func TestCellRouteProducerReplacesTimedOutGrayAfterShadowProof(t *testing.T) {
+	testCellRouteProducer(t, "recovery")
+}
+
+func testCellRouteProducer(t *testing.T, scenario string) {
+	recovery := scenario == "recovery"
+	single := scenario == "single"
+	fixture := t.TempDir()
+	st, s, _, _, app, _ := setupAppDomainTestServerWithDatabase(t, "example.test", newStoreTestDatabase(t, fixture))
 	verified := time.Now().UTC().Add(-time.Minute)
 	_, err := st.PutAppDomain(model.AppDomain{Hostname: "private.example.net", AppID: app.ID, TenantID: app.TenantID, Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady, VerifiedAt: &verified, TLSReadyAt: &verified})
 	mustNoErr(t, err)
@@ -106,7 +113,31 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "reader"}, nil
 	}
 	scope, _ := platformproducer.PolicyScopeForTarget(p.TargetScope)
-	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(context.Background(), scope, nil)))
+	ctx := context.Background()
+	if recovery {
+		// A VIP reader is required even for exact recovery. Inject a real
+		// compiler observation, not a modified publication or credential.
+		capture := func(ctx context.Context, principal model.Principal) (platformIntentProjectionResponse, error) {
+			x, err := s.capturePlatformIntentForProducer(ctx, principal, p)
+			if err != nil {
+				return x, err
+			}
+			const upstream = "http://revision.team.svc.cluster.local:8080"
+			now := *x.RuntimeSnapshot.CapturedAt
+			x.Intent.Routes = append(x.Intent.Routes, platformconfig.RouteIntent{Hostname: "service.example.test", AppID: "app-a", TenantID: "tenant-a", RuntimeID: "runtime-a", UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, UpstreamURL: upstream, ServicePort: 8080, Enabled: true})
+			x.Policy.TrafficConstraints = append(x.Policy.TrafficConstraints, platformconfig.TrafficPolicyConstraint{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: model.AppTrafficModeSingle, StableReleaseID: "release-a", StableWeight: 100})
+			binding := &model.EdgeOriginServiceBinding{ClusterID: "cluster-a", TenantID: "tenant-a", AppID: "app-a", ReleaseID: "release-a", RuntimeID: "runtime-a", ServiceUID: "service-a", ClusterIP: "10.43.0.10", Port: 8080, IssuedAt: now, ValidUntil: now.Add(15 * time.Minute)}
+			x.RuntimeSnapshot.Releases = append(x.RuntimeSnapshot.Releases, platformconfig.ReleaseObservation{ID: "release-a", AppID: "app-a", TenantID: "tenant-a", RuntimeID: "runtime-a", UpstreamURL: upstream, Status: model.EdgeRouteStatusActive, ObservedAt: now, OriginBinding: binding})
+			x.Intent.Generation = testkit.Must(platformconfig.PlatformIntentGeneration(x.Intent))(t)
+			x.Policy.Generation = testkit.Must(platformconfig.PolicySnapshotGeneration(x.Policy))(t)
+			x.RuntimeSnapshot.IntentGeneration = x.Intent.Generation
+			x.RuntimeSnapshot.PolicyGeneration = x.Policy.Generation
+			return x, nil
+		}
+		testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(ctx, scope, capture)))
+	} else {
+		testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(ctx, scope, nil)))
+	}
 	parent, shadow, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found), "cell output absent", err)
 	sets, err := st.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: parent.ID, ArtifactReleaseID: shadow.ID})
@@ -155,12 +186,19 @@ func testCellRouteProducer(t *testing.T, single bool) {
 				h.ActualGeneration, h.LKGGeneration, h.ApplyStatus, h.ProbeStatus = child.Generation, child.Generation, "applied", "passed"
 			}
 			h.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h))(t)
+			if recovery && !serving && release.ReleaseChannel == "shadow" {
+				testkit.NoErr(t, testkit.Err(st.AcceptPlatformShadowConsumerHeartbeat(claims, h, now, s.bundleKeyring())))
+				continue
+			}
 			testkit.NoErr(t, testkit.Err(st.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 		}
 	}
 	report(shadow, []string{platformcontrol.TrafficReleaseCapabilityV1}, false)
 	testkit.WantErr(t, testkit.Err4(st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())), "legacy traffic capability admitted route-only role")
 	caps := []string{platformcontrol.TrafficReleaseCapabilityV1, platformcontrol.CellRoutesCapabilityV1}
+	if recovery {
+		caps = append(caps, platformcontrol.OriginServiceBindingCapabilityV1)
+	}
 	report(shadow, caps, false)
 	_, gray, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())
 	mustNoErr(t, err)
@@ -187,7 +225,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	}
 	baseline, err := st.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
 	testkit.Require(t, !(err != nil || baseline == nil), "full LKG absent", err)
-	if single {
+	if single || recovery {
 		// Read through the real signed selection, not a diagnostic rendering.
 		// Before accepting a host it must be present with that exact route
 		// plan; the rest of the Cell cannot become eligible with it.
@@ -218,7 +256,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		other.Scope = platformconfig.GlobalScopeKey
 		testkit.Require(t, st.ValidateHostedDispatchSelections(context.Background(), []store.HostedDispatchSelection{pin, other}) != nil, "one valid scope covered a second invalid source")
 		p.Generation, p.Mode = "producer-serving-once", "serving"
-		p.Serving = &platformproducer.ServingPolicy{SinglePublication: true, CanaryRuleRef: "cohort=complete", GrayMinSeconds: 1, FullMinSeconds: 1, RolloutTimeoutSeconds: 60}
+		p.Serving = &platformproducer.ServingPolicy{SinglePublication: single, CanaryRuleRef: "cohort=complete", GrayMinSeconds: 1, FullMinSeconds: 1, RolloutTimeoutSeconds: 60}
 		raw, _ := json.Marshal(p)
 		var content map[string]any
 		json.Unmarshal(raw, &content)
@@ -235,6 +273,34 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		reconcile()
 		parent, gray, found, err = st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "gray")
 		testkit.Require(t, !(err != nil || !found || parent.ID == baseline.ArtifactID), "new gray absent", err)
+		if recovery {
+			// Simulate a restart after an outage. The previous serving facts
+			// are stale. Even a fresh shadow cannot vouch for another parent.
+			db := openStoreTestSQL(t, fixture)
+			testkit.NoErr(t, testkit.Err(db.Exec("UPDATE fugue_platform_artifact_releases SET released_at=released_at-interval '10 minutes' WHERE scope_key=$1", p.TargetScope)))
+			testkit.NoErr(t, testkit.Err(db.Exec("UPDATE fugue_platform_consumer_instances SET last_heartbeat_at=last_heartbeat_at-interval '10 minutes' WHERE scope_key=$1", p.TargetScope)))
+			_, err = st.CreateAppWithRoute(app.TenantID, app.ProjectID, "changed", "", model.AppSpec{Image: "registry.example.test/app:next", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{Hostname: "changed.example.test", ServicePort: 8080})
+			mustNoErr(t, err)
+			_, err = s.reconcilePlatformConfigurationScope(ctx, scope, nil)
+			testkit.Require(t, store.PlatformReleaseFailureStage(err) == store.PlatformReleaseStageTrafficCapabilityPending, "stale consumer must wait for new capability", err)
+			old := gray
+			parent, shadow, found, err = st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
+			testkit.Require(t, err == nil && found && parent.ID != old.ArtifactID, "unchanged expired candidate blocked recapture", err)
+			reconcile()
+			before, err := s.producedTrafficState(p.TargetScope)
+			mustNoErr(t, err)
+			testkit.Require(t, before.gray.ID == old.ID && before.full.ID == full.ID && before.lkg.ID == baseline.ID, "unobserved candidate changed serving or LKG")
+			_, held, _, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
+			testkit.Require(t, err == nil && held.ID == shadow.ID, "waiting moved shadow fence", err)
+			report(shadow, caps, false)
+			reconcile()
+			after, err := s.producedTrafficState(p.TargetScope)
+			mustNoErr(t, err)
+			gray = after.gray
+			testkit.Require(t, gray.ArtifactID == parent.ID && gray.FencingToken > old.FencingToken && after.full.ID == full.ID && after.lkg.ID == baseline.ID, "fresh shadow failed to advance only gray")
+			projection, found, err := s.edgeRouteIntentSnapshotFromTrafficRelease("cell-a")
+			testkit.Require(t, err == nil && found && projection.TrafficRelease.ReleaseID == gray.ID, "new gray cannot be projected", err)
+		}
 		// Exercise actual minimum windows, without changing production clocks.
 		time.Sleep(1100 * time.Millisecond)
 		reconcile()
@@ -252,6 +318,9 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		reconcile()
 		lkg, err = st.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
 		testkit.Require(t, !(err != nil || lkg.ArtifactID != parent.ID), "full was not verified", err)
+		if recovery {
+			return
+		}
 		if done, err := st.HasVerifiedProducerPublication(p.TargetScope, authority.ID); err != nil || !done {
 			t.Fatal("verified publication was not recorded", err)
 		}

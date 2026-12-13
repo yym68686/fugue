@@ -169,7 +169,7 @@ func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *te
 func TestBackupFailedRunProvesNoObjectUploadFailsClosed(t *testing.T) {
 	t.Parallel()
 	base := model.BackupRun{Status: model.BackupRunStatusFailed, ErrorCode: "backup_backend_missing"}
-	testkit.Require(t, backupFailedRunProvesNoObjectUpload(base), "expected exact backend-missing terminal run to prove no upload")
+	testkit.Require(t, backupworker.FailedRunProvesNoObjectUpload(base), "expected exact backend-missing terminal run to prove no upload")
 	tests := []struct {
 		name string
 		run  model.BackupRun
@@ -182,7 +182,7 @@ func TestBackupFailedRunProvesNoObjectUploadFailsClosed(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			testkit.Requiref(t, !backupFailedRunProvesNoObjectUpload(test.run), "inconsistent run was accepted: %+v", test.run)
+			testkit.Requiref(t, !backupworker.FailedRunProvesNoObjectUpload(test.run), "inconsistent run was accepted: %+v", test.run)
 		})
 	}
 }
@@ -190,7 +190,7 @@ func TestBackupFailedRunProvesNoObjectUploadFailsClosed(t *testing.T) {
 func TestBackupFailedRunObjectKeysFailsClosedOnUnexpectedSameRunKey(t *testing.T) {
 	run := model.BackupRun{ID: "backup_run_shape", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	objects := []dataObjectInfo{{Key: "backup-root/control-plane/2026/07/29/20/backup_run_shape/control-plane.dump", Size: 10}, {Key: "backup-root/control-plane/2026/07/29/20/backup_run_shape/unknown.bin", Size: 20}}
-	keys, bytes, err := backupFailedRunObjectKeys(run, "backup-root", objects)
+	keys, bytes, err := backupworker.FailedRunObjectKeys(run, "backup-root", objects)
 	testkit.Require(t, err != nil, "expected unexpected same-run key to fail closed")
 	testkit.Requiref(t, !(len(keys) != 0 || bytes != 0), "failed-closed matcher returned deletable objects: keys=%v bytes=%d", keys, bytes)
 }
@@ -228,6 +228,10 @@ func newFailedUploadS3(t *testing.T) *failedUploadS3 {
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2":
 			prefix := r.URL.Query().Get("prefix")
+			if prefix == "" || prefix == "backup-root" || prefix == "backup-root/" {
+				http.Error(w, "bucket-wide inventory unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			fake.mu.Lock()
 			contents := make([]failedUploadS3Object, 0, len(fake.objects))
 			for objectKey, body := range fake.objects {

@@ -414,6 +414,17 @@ func (s *Store) pgProducerReleaseGuard(ctx context.Context, tx *sql.Tx, parent m
 		}
 	}
 	trace.advance(producerGuardReadSources)
+	if guard.Phase == model.PlatformArtifactReleaseChannelGray && policy.PublicationRole == platformconfig.PublicationRoleCellRoutes {
+		gray, ok := producerActivePublication(state, parent.ScopeKey, model.PlatformArtifactReleaseChannelGray)
+		full, haveFull := producerActivePublication(state, parent.ScopeKey, model.PlatformArtifactReleaseChannelFull)
+		if ok && haveFull && gray.ArtifactID != parent.ID && gray.ReleasedAt.After(full.ReleasedAt) && gray.VerificationState == model.PlatformArtifactVerificationStateServingUnverified {
+			old, err := pgGetPlatformArtifactForUpdate(ctx, tx, gray.ArtifactID, true)
+			if err != nil {
+				return err
+			}
+			state.PlatformArtifacts = append(state.PlatformArtifacts, old)
+		}
+	}
 	if policy.StaticIntentArtifactID != "" {
 		base, err := pgGetPlatformArtifactForUpdate(ctx, tx, policy.StaticIntentArtifactID, true)
 		if err != nil {

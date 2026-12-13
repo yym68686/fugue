@@ -143,7 +143,16 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		return recoverBaseline("application version evidence is about to expire", false)
 	}
 	if time.Since(current.ReleasedAt) >= time.Duration(settings.RolloutTimeoutSeconds)*time.Second {
-		return recoverBaseline(trafficPublicationTimeoutReason, false)
+		handled, err := recoverBaseline(trafficPublicationTimeoutReason, false)
+		// A disconnected reader may need a new, executable shadow to report
+		// capability. A rollback requires evidence for its own parent, so never
+		// transfer the shadow observation to the LKG. Capture current input
+		// instead, keeping the active lanes untouched until fresh admission.
+		if store.PlatformReleaseFailureStage(err) == store.PlatformReleaseStageTrafficCapabilityPending &&
+			store.CanReplaceTimedOutGray(policy, authority.ID, state.full, current, parent, state.lkg, time.Now().UTC()) {
+			return false, nil
+		}
+		return handled, err
 	}
 	var withdrawals map[string]trafficWithdrawalApp
 	if current.ReleaseChannel == model.PlatformArtifactReleaseChannelGray {
@@ -252,7 +261,7 @@ func (s *Server) resumeProducedShadow(ctx context.Context, policy platformproduc
 			}
 			return true, nil
 		}
-		if (keepDNSShadowForRetryableAdmission(policy, shadow, stage, time.Now()) ||
+		if (keepCellShadowForRetryableAdmission(policy, shadow, stage, time.Now()) ||
 			keepAppVersionShadowForRetryableAdmission(policy, parent, shadow, stage, time.Now())) && ctx.Err() == nil {
 			// The next reconcile checks the same signed candidate. Do not
 			// repeatedly move the fence while the consumers are still probing.
@@ -274,9 +283,14 @@ func (s *Server) resumeProducedShadow(ctx context.Context, policy platformproduc
 	return true, nil
 }
 
-func keepDNSShadowForRetryableAdmission(policy platformproducer.Policy, shadow model.PlatformArtifactRelease, failureStage string, now time.Time) bool {
-	return policy.PublicationRole == platformconfig.PublicationRoleCellDNS && policy.Serving != nil &&
-		(failureStage == store.PlatformReleaseStageTrafficCapabilityPending || failureStage == store.PlatformReleaseStageDNSRoutingSourceBusy) &&
+func keepCellShadowForRetryableAdmission(policy platformproducer.Policy, shadow model.PlatformArtifactRelease, failureStage string, now time.Time) bool {
+	dns := policy.PublicationRole == platformconfig.PublicationRoleCellDNS
+	routes := policy.PublicationRole == platformconfig.PublicationRoleCellRoutes
+	retry := (dns || routes) && failureStage == store.PlatformReleaseStageTrafficCapabilityPending
+	if dns && failureStage == store.PlatformReleaseStageDNSRoutingSourceBusy {
+		retry = true
+	}
+	return retry && policy.Serving != nil &&
 		!shadow.ReleasedAt.IsZero() && !shadow.ReleasedAt.After(now) &&
 		now.Before(shadow.ReleasedAt.Add(time.Duration(policy.Serving.RolloutTimeoutSeconds)*time.Second))
 }

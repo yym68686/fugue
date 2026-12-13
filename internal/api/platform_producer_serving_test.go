@@ -133,7 +133,7 @@ func TestServingProducerResumesShadowAfterDelayedReaderEvidenceWithoutRecapture(
 	testServingProducerProgressesRecovers(t, false, false, false, servingProducerTestOptions{delayedShadow: true})
 }
 
-func TestDNSProducerKeepsShadowOnlyForRetryableAdmission(t *testing.T) {
+func TestCellProducerKeepsShadowOnlyForRetryableAdmission(t *testing.T) {
 	now := time.Now().UTC()
 	p := platformproducer.Policy{PublicationRole: platformconfig.PublicationRoleCellDNS, Serving: &platformproducer.ServingPolicy{RolloutTimeoutSeconds: 120}}
 	for _, tc := range []struct {
@@ -142,6 +142,9 @@ func TestDNSProducerKeepsShadowOnlyForRetryableAdmission(t *testing.T) {
 		want              bool
 	}{
 		{"missing capability", p.PublicationRole, store.PlatformReleaseStageTrafficCapabilityPending, time.Minute, true},
+		{"route capability", platformconfig.PublicationRoleCellRoutes, store.PlatformReleaseStageTrafficCapabilityPending, time.Minute, true},
+		{"route expired", platformconfig.PublicationRoleCellRoutes, store.PlatformReleaseStageTrafficCapabilityPending, 2 * time.Minute, false},
+		{"unrelated lock", platformconfig.PublicationRoleCellRoutes, store.PlatformReleaseStageDNSRoutingSourceBusy, time.Minute, false},
 		{"upstream lock held", p.PublicationRole, store.PlatformReleaseStageDNSRoutingSourceBusy, time.Minute, true},
 		{"upstream lock held after timeout", p.PublicationRole, store.PlatformReleaseStageDNSRoutingSourceBusy, 2 * time.Minute, false},
 		{"expired shadow", p.PublicationRole, store.PlatformReleaseStageTrafficCapabilityPending, 2 * time.Minute, false},
@@ -154,7 +157,7 @@ func TestDNSProducerKeepsShadowOnlyForRetryableAdmission(t *testing.T) {
 			policy := p
 			policy.PublicationRole = tc.role
 			release := model.PlatformArtifactRelease{ReleasedAt: now.Add(-tc.age)}
-			testkit.Requiref(t, keepDNSShadowForRetryableAdmission(policy, release, tc.stage, now) == tc.want, "incorrect shadow capture decision for %s", tc.name)
+			testkit.Requiref(t, keepCellShadowForRetryableAdmission(policy, release, tc.stage, now) == tc.want, "incorrect shadow capture decision for %s", tc.name)
 		})
 	}
 }
