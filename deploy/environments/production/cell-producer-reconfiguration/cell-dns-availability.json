@@ -1,6 +1,6 @@
 {
   "authority_cell_id": "cell-dns-availability",
-  "generation": 12,
+  "generation": 13,
   "origin": "https://api.fugue.pro",
   "policy": {
     "authority_cell_id": "cell-dns-availability",
@@ -104,10 +104,10 @@
         "release_id": "artifactrel_1795109799_0992dccc677c"
       }
     },
-    "generation": "cell-dns-availability-global-source-20261120-1",
+    "generation": "cell-dns-availability-pause-13",
     "input_source": "verified-global-dns",
     "interval_seconds": 60,
-    "mode": "serving",
+    "mode": "paused",
     "publication_role": "cell-dns",
     "refresh_seconds": 600,
     "schema_version": "fugue.platform.producer/v1",
@@ -120,20 +120,34 @@
     "target_scope": "authority-cell:cell-dns-availability"
   },
   "precondition": {
-    "operation": "dns_source",
+    "operation": "pause_cell",
     "previous_policy": {
-      "artifact_id": "artifact_1795094834_1cb5f3b85449",
-      "content_hash": "sha256:c3ba5e94440b33b5b4e64a3e3ed12fd83acf5e04ef388a1d3df7ef5ed91cf5eb",
-      "fencing_token": 6,
-      "release_id": "artifactrel_1795095526_3dc56f271266"
+      "artifact_id": "artifact_1795158463_6662d41c817e",
+      "content_hash": "sha256:79a6537a7901984658a8faab0b48d3d13e9ff0154f3470afb1c7c4a9267a4227",
+      "fencing_token": 7,
+      "release_id": "artifactrel_1795158521_ebccdd829562"
     },
     "serving_full": {
-      "artifact_id": "artifact_1795106600_f982ece3ef91",
-      "content_hash": "sha256:5b64a79aece3383eec5c9dfa821bd361598d4d64c97a02c1cfee521cec906624",
-      "fencing_token": 508,
-      "release_id": "artifactrel_1795108832_9729293b3608"
+      "artifact_id": "artifact_1795593552_7fae9770bf34",
+      "content_hash": "sha256:37a065a86aadc4ca1107ada63eaab4e593a159ce7dd314e63ea813f1d66e5244",
+      "fencing_token": 622,
+      "release_id": "artifactrel_1795630602_6fc396485d52"
     },
-    "verification_evidence_hash": "sha256:4e1c2d14432841252405257392686eadd659347e152eecc156b36d82da2d60f6"
+    "verification_evidence_hash": "sha256:6d36f21c5936f8d8a7ca9c73c0300f0e326cb78eebf659a62860e9c2feb49545"
   },
-  "schema": "fugue.producer-dependency-refresh/v1"
+  "retired_workloads": [
+    {
+      "generation": 60,
+      "kind": "Deployment",
+      "name": "fugue-dns-independent-a",
+      "uid": "d837aa00-916d-4378-a2fb-26c5808ea5ed"
+    },
+    {
+      "generation": 38,
+      "kind": "Deployment",
+      "name": "fugue-dns-independent-b",
+      "uid": "bc2b941b-22fb-4f66-b07f-41747eadb376"
+    }
+  ],
+  "schema": "fugue.cell-producer-reconfiguration/v1"
 }
