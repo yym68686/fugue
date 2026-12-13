@@ -16,6 +16,8 @@ import (
 )
 
 type Job struct {
+	// ProbeDue belongs to this scheduling pass, never to a route or a proof.
+	ProbeDue          bool `json:"-"`
 	NodeID            string
 	Route             platformconfig.PhysicalQualityRoute
 	Key               string
@@ -116,6 +118,29 @@ func (state *State) UsableSelection(key, contextDigest string, contextErr error,
 }
 
 func (state *State) Schedule(jobs []Job, budget int) []Job {
+	return state.ScheduleWithProbes(jobs, budget, nil, time.Time{})
+}
+
+// networkSustained scores completed UTC buckets. The first capture after a
+// boundary matters even when the last round arrived just before it.
+func probeDue(job Job, recent map[string]time.Time, attempted, now time.Time) bool {
+	p := job.Route.Policy
+	if len(recent) == 0 || !model.IsContinuityPhysicalNetworkPolicy(p.Version) || p.BucketSeconds <= 0 {
+		return false
+	}
+	at := recent[job.EvidenceHostname]
+	for _, service := range job.EvidenceServices {
+		if ts := recent[service.Hostname]; ts.After(at) {
+			at = ts
+		}
+	}
+	if at.IsZero() || at.After(now) || now.Sub(at) > time.Duration(p.EvidenceMaxAgeSeconds)*time.Second {
+		return false
+	}
+	return attempted.Before(at) || attempted.Unix()/int64(p.BucketSeconds) < now.Unix()/int64(p.BucketSeconds)
+}
+
+func (state *State) ScheduleWithProbes(jobs []Job, budget int, recent map[string]time.Time, now time.Time) []Job {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	active := make(map[string]bool, len(jobs))
@@ -150,13 +175,28 @@ func (state *State) Schedule(jobs []Job, budget int) []Job {
 		}
 		return oldest[hostnames[left]].Before(oldest[hostnames[right]])
 	})
+	// Move whole DNS consumer groups together. Reserve at least half the
+	// budget for ordinary rotation and start the oldest group first, even
+	// when the capture deadline repeatedly cuts the batch short.
 	ordered := make([]Job, 0, len(jobs))
-	for _, hostname := range hostnames {
+	priority := make([]Job, 0)
+	for index, hostname := range hostnames {
 		group := groups[hostname]
 		sort.SliceStable(group, func(left, right int) bool {
 			return state.entries[group[left].Key].Attempted.Before(state.entries[group[right].Key].Attempted)
 		})
+		due := probeDue(group[0], recent, oldest[hostname], now)
+		for i := range group {
+			group[i].ProbeDue = due
+		}
+		if due && index > 0 && len(priority)+len(group) <= budget/2 {
+			priority = append(priority, group...)
+			continue
+		}
 		ordered = append(ordered, group...)
+	}
+	if len(priority) > 0 {
+		ordered = slices.Insert(ordered, len(groups[hostnames[0]]), priority...)
 	}
 	if len(ordered) > budget {
 		ordered = ordered[:budget]

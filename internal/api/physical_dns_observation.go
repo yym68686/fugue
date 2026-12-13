@@ -16,6 +16,19 @@ import (
 
 const physicalDNSBatchChunkSize = 12
 
+// Jobs arrive in hostname order, with all executors for one hostname
+// adjacent. End the batch at one journal read per node, retaining this order.
+func dnsCaptureBatchSize(work []dynamicQualityJob) int {
+	counts := map[string]int{}
+	for i, job := range work {
+		if counts[job.NodeID] == physicalDNSBatchChunkSize {
+			return i
+		}
+		counts[job.NodeID]++
+	}
+	return len(work)
+}
+
 type physicalDNSExchangeResult struct {
 	key      string
 	nodeID   string
@@ -193,107 +206,97 @@ func prefetchPhysicalDNSAnswersWithIO(
 			continue
 		}
 		nodeWG.Add(1)
-		go func(nodeID string, jobs []dynamicQualityJob) {
+		go func(nodeID string, chunk []dynamicQualityJob) {
 			defer nodeWG.Done()
-			for start := 0; start < len(jobs); start += physicalDNSBatchChunkSize {
+			if ctx.Err() != nil {
+				return
+			}
+			address, addrErr := physicalDNSObservationAddress(consumers, nodeID, time.Now().UTC())
+			if addrErr != nil {
+				prefetch.mu.Lock()
+				for _, job := range chunk {
+					prefetch.entries[job.Key] = physicalDNSPrefetchEntry{err: addrErr}
+				}
+				prefetch.mu.Unlock()
+				return
+			}
+			results := make([]physicalDNSExchangeResult, len(chunk))
+			sem := make(chan struct{}, concurrency)
+			var exWG sync.WaitGroup
+			for i, job := range chunk {
 				if ctx.Err() != nil {
-					return
+					break
 				}
-				end := start + physicalDNSBatchChunkSize
-				if end > len(jobs) {
-					end = len(jobs)
-				}
-				chunk := jobs[start:end]
-				address, addrErr := physicalDNSObservationAddress(consumers, nodeID, time.Now().UTC())
-				if addrErr != nil {
-					prefetch.mu.Lock()
-					for _, job := range chunk {
-						prefetch.entries[job.Key] = physicalDNSPrefetchEntry{err: addrErr}
+				exWG.Add(1)
+				go func(i int, job dynamicQualityJob) {
+					defer exWG.Done()
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-ctx.Done():
+						return
 					}
+					qCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+					results[i] = exchangePhysicalDNSQuery(qCtx, job.Key, job.NodeID, job.Route.Hostname, address, exchange)
+					cancel()
+				}(i, job)
+			}
+			exWG.Wait()
+			if ctx.Err() != nil {
+				return
+			}
+			pending := make(map[int]physicalDNSExchangeResult, len(chunk))
+			for i, res := range results {
+				if res.key == "" {
+					continue
+				}
+				if res.err != nil {
+					prefetch.mu.Lock()
+					prefetch.entries[res.key] = physicalDNSPrefetchEntry{err: res.err}
 					prefetch.mu.Unlock()
 					continue
 				}
-				results := make([]physicalDNSExchangeResult, len(chunk))
-				sem := make(chan struct{}, concurrency)
-				var exWG sync.WaitGroup
-				for i, job := range chunk {
-					if ctx.Err() != nil {
-						break
-					}
-					exWG.Add(1)
-					go func(i int, job dynamicQualityJob) {
-						defer exWG.Done()
-						select {
-						case sem <- struct{}{}:
-							defer func() { <-sem }()
-						case <-ctx.Done():
-							return
-						}
-						qCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-						results[i] = exchangePhysicalDNSQuery(qCtx, job.Key, job.NodeID, job.Route.Hostname, address, exchange)
-						cancel()
-					}(i, job)
+				pending[i] = res
+			}
+			for attempt := 0; attempt < 2 && len(pending) > 0; attempt++ {
+				// Brief pause on the first attempt so the DNS server's async
+				// decision journal finishes persisting the chunk's responses
+				// before we issue the single batch read.
+				delay := 40 * time.Millisecond
+				if attempt > 0 {
+					delay = 120 * time.Millisecond
 				}
-				exWG.Wait()
-				if ctx.Err() != nil {
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
 					return
+				case <-timer.C:
 				}
-				pending := make(map[int]physicalDNSExchangeResult, len(chunk))
-				for i, res := range results {
-					if res.key == "" {
-						continue
-					}
-					if res.err != nil {
-						prefetch.mu.Lock()
-						prefetch.entries[res.key] = physicalDNSPrefetchEntry{err: res.err}
-						prefetch.mu.Unlock()
-						continue
-					}
-					pending[i] = res
+				readCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+				observed, err := readNode(readCtx, nodeID)
+				cancel()
+				if err != nil {
+					break
 				}
-				if len(pending) == 0 {
-					continue
-				}
-				for attempt := 0; attempt < 2 && len(pending) > 0; attempt++ {
-					// Brief pause on the first attempt so the DNS server's async
-					// decision journal finishes persisting the chunk's responses
-					// before we issue the single batch read.
-					delay := 40 * time.Millisecond
-					if attempt > 0 {
-						delay = 120 * time.Millisecond
-					}
-					timer := time.NewTimer(delay)
-					select {
-					case <-ctx.Done():
-						timer.Stop()
-						return
-					case <-timer.C:
-					}
-					readCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-					observed, err := readNode(readCtx, nodeID)
-					cancel()
-					if err != nil {
-						break
-					}
-					for idx, ex := range pending {
-						for _, receipt := range observed.Snapshot.Receipts {
-							if physicalDNSObservationMatches(receipt, ex.nodeID, ex.hostname, ex.queryID, ex.rcode, ex.answers, ex.started, ex.finished) {
-								if _, replayErr := dnsserver.ReplayDNSDecision(receipt); replayErr == nil {
-									prefetch.mu.Lock()
-									prefetch.entries[ex.key] = physicalDNSPrefetchEntry{receipt: receipt}
-									prefetch.mu.Unlock()
-								} else {
-									prefetch.mu.Lock()
-									prefetch.entries[ex.key] = physicalDNSPrefetchEntry{err: errors.New("physical DNS actual answer does not replay")}
-									prefetch.mu.Unlock()
-								}
-								delete(pending, idx)
-								break
+				for idx, ex := range pending {
+					for _, receipt := range observed.Snapshot.Receipts {
+						if physicalDNSObservationMatches(receipt, ex.nodeID, ex.hostname, ex.queryID, ex.rcode, ex.answers, ex.started, ex.finished) {
+							if _, replayErr := dnsserver.ReplayDNSDecision(receipt); replayErr == nil {
+								prefetch.mu.Lock()
+								prefetch.entries[ex.key] = physicalDNSPrefetchEntry{receipt: receipt}
+								prefetch.mu.Unlock()
+							} else {
+								prefetch.mu.Lock()
+								prefetch.entries[ex.key] = physicalDNSPrefetchEntry{err: errors.New("physical DNS actual answer does not replay")}
+								prefetch.mu.Unlock()
 							}
+							delete(pending, idx)
+							break
 						}
 					}
-
 				}
+
 			}
 		}(nodeID, jobs)
 	}

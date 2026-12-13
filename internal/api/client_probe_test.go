@@ -8,6 +8,7 @@ import (
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"fugue/internal/routeprobe"
 	"fugue/internal/testkit"
 	"net/http"
@@ -65,6 +66,30 @@ func TestClientProbeReportAuthenticatesCompleteRoundAndKeepsLegacyCollectionSepa
 	}
 	reports, err := state.ListEdgeClientProbeReports(context.Background(), "app.example.test", time.Now().Add(-time.Hour), 256)
 	testkit.Require(t, !(err != nil || len(reports) != 1 || reports[0].Outcomes[0].BodySeconds != 2), reports, err)
+	now := time.Now().UTC()
+	times, err := state.LatestClientProbeTimes(context.Background(), now.Add(-time.Minute), now)
+	host := report.Plan.Permits[0].Hostname
+	if err != nil || len(times) != 1 || !times[host].Equal(report.Plan.Permits[0].IssuedAt.Truncate(time.Microsecond)) {
+		t.Fatal("retained round must keep its original measurement time", times, err)
+	}
+	policy := model.PhysicalEdgeQualityPolicy{Version: model.PhysicalLastValidPolicyVersion, BucketSeconds: 300, EvidenceMaxAgeSeconds: 600}
+	var jobs []dynamicQualityJob
+	for _, name := range []string{"a.test", "b.test", "c.test", "d.test", "z.test"} {
+		job := dynamicQualityJob{Key: name, EvidenceHostname: name, Route: platformconfig.PhysicalQualityRoute{Hostname: name, Policy: policy}}
+		if name == "z.test" {
+			job.EvidenceHostname = host
+		}
+		jobs = append(jobs, job)
+	}
+	// A new producer replica has no in-memory record of the observer's POST.
+	producer := &Server{store: state}
+	work := producer.scheduleDynamicQuality(context.Background(), jobs, platformconfig.DynamicQualityPolicy{Policy: policy, RefreshQueriesPerCycle: 4})
+	if len(work) != 4 || work[1].Key != "z.test" {
+		t.Fatalf("producer missed the retained client observation: %v", work)
+	}
+	if empty, err := state.LatestClientProbeTimes(context.Background(), now.Add(-time.Second), now); err != nil || len(empty) != 0 {
+		t.Fatal("expired round still scheduled", empty, err)
+	}
 	samples, err := state.ListEdgeNetworkSamples(context.Background(), "app.example.test", time.Now().Add(-time.Hour), 256)
 	testkit.Require(t, !(err != nil || len(samples) != 0), "new report polluted older socket sample collection", samples, err)
 }

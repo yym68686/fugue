@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,8 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/testkit"
 	"github.com/miekg/dns"
+	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -218,5 +221,42 @@ func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *tes
 	for _, job := range jobs {
 		receipt, err, ok := prefetch.lookup(job.Key)
 		testkit.Requiref(t, !(!ok || err != nil || receipt.Hostname != job.Route.Hostname), "expected prefetched receipt for %s, got ok=%v err=%v receipt=%+v", job.Key, ok, err, receipt)
+	}
+}
+
+func TestCaptureProcessesEarlyDNSPairsBeforePrefetchingLaterQueries(t *testing.T) {
+	var jobs []dynamicQualityJob
+	for range 64 {
+		for _, node := range []string{"dns-a", "dns-b"} {
+			jobs = append(jobs, dynamicQualityJob{NodeID: node})
+		}
+	}
+	for i, want := range []int{24, 24, 24, 24, 24, 8} {
+		got := dnsCaptureBatchSize(jobs)
+		if got != want {
+			t.Fatalf("batch %d size = %d, want %d", i, got, want)
+		}
+		jobs = jobs[got:]
+	}
+	single := make([]dynamicQualityJob, 128)
+	if got := dnsCaptureBatchSize(single); got != physicalDNSBatchChunkSize {
+		t.Fatalf("single node read covers %d queries", got)
+	}
+}
+
+func TestPhysicalDNSCaptureCountsOnlyCompiledEvidence(t *testing.T) {
+	var logs bytes.Buffer
+	server := &Server{store: newStoreTestDatabase(t, ""), log: log.New(&logs, "", 0)}
+	jobs := []dynamicQualityJob{{Key: "a", NodeID: "a", ProbeDue: true}, {Key: "b", NodeID: "b", ProbeDue: true}, {Key: "c", NodeID: "c"}}
+	policy := platformconfig.DynamicQualityPolicy{RefreshConcurrency: 2}
+	// A context failure and a missing DNS consumer both preclude a proof.
+	attempted, exhausted := server.refreshDynamicQualityBatch(context.Background(), jobs, policy, nil, func(job dynamicQualityJob) (string, error) {
+		if job.Key == "a" {
+			return "", errors.New("context unavailable")
+		}
+		return "context", nil
+	})
+	if attempted != 3 || exhausted || !strings.Contains(logs.String(), "scheduled=3 attempted=3 compiled=0 probe_due=2 probe_attempted=2 probe_compiled=0 budget_exhausted=false") {
+		t.Fatalf("capture without evidence counted as success: %d, %v, %s", attempted, exhausted, logs.String())
 	}
 }

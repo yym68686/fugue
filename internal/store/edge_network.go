@@ -46,3 +46,7 @@ func (s *Store) RecordEdgeClientProbeReport(ctx context.Context, report model.Ed
 func (s *Store) ListEdgeClientProbeReports(ctx context.Context, hostname string, since time.Time, limit int) ([]model.EdgeClientProbeReport, error) {
 	return s.edgeNetwork().ListEdgeClientProbeReports(ctx, hostname, since, limit)
 }
+
+func (s *Store) LatestClientProbeTimes(ctx context.Context, since, now time.Time) (map[string]time.Time, error) {
+	return s.edgeNetwork().LatestClientProbeTimes(ctx, since, now)
+}

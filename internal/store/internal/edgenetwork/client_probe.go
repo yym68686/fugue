@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"time"
 
 	"fugue/internal/clientmeasurement"
@@ -53,4 +54,32 @@ func (s Repository) ListEdgeClientProbeReports(ctx context.Context, hostname str
 		reports = append(reports, report)
 	}
 	return reports, rows.Err()
+}
+
+// LatestClientProbeTimes reads only scheduling hints. No report body or route
+// decision is trusted here. Capture still verifies the complete signed rounds.
+func (s Repository) LatestClientProbeTimes(ctx context.Context, since, now time.Time) (map[string]time.Time, error) {
+	if since.IsZero() || !now.After(since) || now.Sub(since) > 24*time.Hour {
+		return nil, s.invalidInput
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT hostname, max(observed_at)
+ FROM fugue_edge_network_samples
+ WHERE edge_id = 'client-probe-report' AND observed_at >= $1 AND observed_at <= $2
+ GROUP BY hostname ORDER BY max(observed_at) DESC, hostname LIMIT 20000`, since, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	times := map[string]time.Time{}
+	for rows.Next() {
+		var key string
+		var at time.Time
+		if err := rows.Scan(&key, &at); err != nil {
+			return nil, err
+		}
+		if host, ok := strings.CutPrefix(key, "client-probe:"); ok && host != "" {
+			times[host] = at.UTC()
+		}
+	}
+	return times, rows.Err()
 }

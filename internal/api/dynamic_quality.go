@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fugue/internal/api/internal/dynamicquality"
@@ -117,6 +118,27 @@ func (s *Server) captureDynamicQualityEvidence(ctx context.Context, job dynamicQ
 	return edgequality.Capture(snapshot)
 }
 
+// The observer and the publishing producer can run on different replicas.
+// Read one bounded index of report times instead of keeping per-process hints.
+func (s *Server) scheduleDynamicQuality(ctx context.Context, jobs []dynamicQualityJob, quality platformconfig.DynamicQualityPolicy) []dynamicQualityJob {
+	budget := quality.RefreshQueriesPerCycle
+	policy := quality.Policy
+	if len(jobs) <= budget || !model.IsContinuityPhysicalNetworkPolicy(policy.Version) {
+		return s.dynamicQuality.Schedule(jobs, budget)
+	}
+	now := time.Now().UTC()
+	readCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	recent, err := s.store.LatestClientProbeTimes(readCtx, now.Add(-time.Duration(policy.EvidenceMaxAgeSeconds)*time.Second), now)
+	if err != nil {
+		if s.log != nil {
+			s.log.Printf("dynamic quality probe times unavailable; retaining ordinary rotation: %v", err)
+		}
+		return s.dynamicQuality.Schedule(jobs, budget)
+	}
+	return s.dynamicQuality.ScheduleWithProbes(jobs, budget, recent, now)
+}
+
 func (s *Server) captureDynamicQuality(ctx context.Context, projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy) error {
 	if policy.DynamicQuality == nil {
 		return nil
@@ -137,7 +159,7 @@ func (s *Server) captureDynamicQuality(ctx context.Context, projection *platform
 	if err := s.preservePublishedDynamicOrderWithFleet(ctx, projection, jobs, policy.DynamicQuality, states); err != nil {
 		return err
 	}
-	work := s.dynamicQuality.Schedule(jobs, policy.DynamicQuality.RefreshQueriesPerCycle)
+	work := s.scheduleDynamicQuality(ctx, jobs, *policy.DynamicQuality)
 	contextFor := newDynamicQualityContextReader(*projection, work)
 	completed, exhausted := s.refreshDynamicQualityBatch(ctx, work, *policy.DynamicQuality, projection.RuntimeSnapshot.DNSConsumers, contextFor)
 	if ctx.Err() != nil {
@@ -272,44 +294,77 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 		}
 		captureBudget = s.withPhysicalQualityBatchSnapshot(captureBudget, needContinuity)
 	}
-	prefetchedAnswers := s.prefetchPhysicalDNSAnswersByNode(captureBudget, work, consumers, policy.RefreshConcurrency)
-	completed := dynamicquality.CaptureJobs(captureBudget, work, policy.RefreshConcurrency, func(captureContext context.Context, job dynamicQualityJob) {
-		entry := dynamicQualityEntry{Attempted: time.Now().UTC()}
-		s.dynamicQuality.Started(job.Key, entry.Attempted)
-		contextDigest, contextErr := contextFor(job)
-		if contextErr != nil {
-			if s.log != nil {
-				s.log.Printf("dynamic quality context unavailable; hostname=%s dns_node=%s error=%v", job.Route.Hostname, job.NodeID, contextErr)
+	// Do not spend the entire capture budget prefetching later answers
+	// before the first verified pair gets a chance to compile.
+	scheduled, due := len(work), 0
+	for _, job := range work {
+		if job.ProbeDue {
+			due++
+		}
+	}
+	var compiled, attemptedDue, compiledDue atomic.Int32
+	completed := 0
+	for len(work) > 0 && captureBudget.Err() == nil {
+		n := dnsCaptureBatchSize(work)
+		batch := work[:n]
+		work = work[n:]
+		prefetched := s.prefetchPhysicalDNSAnswersByNode(captureBudget, batch, consumers, policy.RefreshConcurrency)
+		completed += dynamicquality.CaptureJobs(captureBudget, batch, policy.RefreshConcurrency, func(ctx context.Context, job dynamicQualityJob) {
+			ok := s.captureDynamicQualityJob(ctx, job, consumers, contextFor, prefetched)
+			if ok {
+				compiled.Add(1)
 			}
-			return
+			if job.ProbeDue {
+				attemptedDue.Add(1)
+				if ok {
+					compiledDue.Add(1)
+				}
+			}
+		})
+	}
+	exhausted := captureBudget.Err() != nil
+	if s.log != nil && scheduled > 0 {
+		s.log.Printf("dynamic quality capture scheduled=%d attempted=%d compiled=%d probe_due=%d probe_attempted=%d probe_compiled=%d budget_exhausted=%t", scheduled, completed, compiled.Load(), due, attemptedDue.Load(), compiledDue.Load(), exhausted)
+	}
+	return completed, exhausted
+}
+
+func (s *Server) captureDynamicQualityJob(captureContext context.Context, job dynamicQualityJob, consumers []platformconfig.DNSConsumerObservation, contextFor func(dynamicQualityJob) (string, error), prefetchedAnswers *physicalDNSBatchPrefetch) bool {
+	entry := dynamicQualityEntry{Attempted: time.Now().UTC()}
+	s.dynamicQuality.Started(job.Key, entry.Attempted)
+	contextDigest, contextErr := contextFor(job)
+	if contextErr != nil {
+		if s.log != nil {
+			s.log.Printf("dynamic quality context unavailable; hostname=%s dns_node=%s error=%v", job.Route.Hostname, job.NodeID, contextErr)
 		}
-		entry.ContextDigest = contextDigest
-		answer, captureErr, prefetched := prefetchedAnswers.lookup(job.Key)
-		if !prefetched {
-			answer, captureErr = s.observePhysicalDNSAnswer(captureContext, consumers, job.NodeID, job.Route.Hostname)
-		}
+		return false
+	}
+	entry.ContextDigest = contextDigest
+	answer, captureErr, prefetched := prefetchedAnswers.lookup(job.Key)
+	if !prefetched {
+		answer, captureErr = s.observePhysicalDNSAnswer(captureContext, consumers, job.NodeID, job.Route.Hostname)
+	}
+	if captureErr == nil {
+		receipt, readErr := s.captureDynamicQualityEvidence(captureContext, job, answer)
+		captureErr = readErr
 		if captureErr == nil {
-			receipt, readErr := s.captureDynamicQualityEvidence(captureContext, job, answer)
-			captureErr = readErr
+			compiledAt := time.Now().UTC()
+			entry.Compiled.Selection, entry.Compiled.ProofFreshUntil, captureErr = compileBoundPhysicalQualitySelectionWithDeadline(receipt, compiledAt)
 			if captureErr == nil {
-				compiledAt := time.Now().UTC()
-				entry.Compiled.Selection, entry.Compiled.ProofFreshUntil, captureErr = compileBoundPhysicalQualitySelectionWithDeadline(receipt, compiledAt)
+				entry.Compiled.Evidence, captureErr = marshalCanonicalPhysicalEvidence(receipt)
 				if captureErr == nil {
-					entry.Compiled.Evidence, captureErr = marshalCanonicalPhysicalEvidence(receipt)
-					if captureErr == nil {
-						prewarmVerifiedPhysicalSelection(entry.Compiled.Evidence, receipt, entry.Compiled.Selection, entry.Compiled.ProofFreshUntil, compiledAt)
-						prewarmReplayablePhysicalHistoryMeta(entry.Compiled.Evidence, job.Route.Hostname, receipt, entry.Compiled.Selection)
-					}
+					prewarmVerifiedPhysicalSelection(entry.Compiled.Evidence, receipt, entry.Compiled.Selection, entry.Compiled.ProofFreshUntil, compiledAt)
+					prewarmReplayablePhysicalHistoryMeta(entry.Compiled.Evidence, job.Route.Hostname, receipt, entry.Compiled.Selection)
 				}
 			}
 		}
-		if captureErr != nil {
-			entry.Failure = captureErr.Error()
-			entry.Compiled = compiledPhysicalDNSSelection{}
-		}
-		s.dynamicQuality.Finished(job.Key, entry, job.Route.Policy, time.Now().UTC())
-	})
-	return completed, captureBudget.Err() != nil
+	}
+	if captureErr != nil {
+		entry.Failure = captureErr.Error()
+		entry.Compiled = compiledPhysicalDNSSelection{}
+	}
+	s.dynamicQuality.Finished(job.Key, entry, job.Route.Policy, time.Now().UTC())
+	return captureErr == nil && entry.Compiled.Selection != nil
 }
 
 func (s *Server) preservePublishedDynamicOrder(projection *platformIntentProjectionResponse, jobs []dynamicQualityJob) error {
