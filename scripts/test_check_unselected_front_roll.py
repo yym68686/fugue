@@ -106,6 +106,20 @@ class PinnedTransportTests(unittest.TestCase):
         self.active = {"metadata": {"uid": self.config["frontUID"]}}
         self.old = {"metadata": {"labels": {"slot": "standby"}}, "status": {"podIP": "192.0.2.2"}}
 
+    def test_replacement_requires_the_node_on_the_pod_without_changing_the_owner_selector(self):
+        labels = {"slot": "standby"}
+        template = {"metadata": {"labels": labels},
+                    "spec": {"nodeSelector": {"kubernetes.io/hostname": self.config["node"]}}}
+        manifest = {"items": [{"kind": "DaemonSet", "metadata": {"name": "standby"},
+                               "spec": {"selector": {"matchLabels": dict(labels)}, "template": template}}]}
+        with self.assertRaisesRegex(ValueError, "serving node"):
+            guard.replacement_labels(self.config, manifest)
+        labels["fugue.io/edge-node"] = self.config["node"]
+        self.assertEqual(guard.replacement_labels(self.config, manifest), labels)
+        labels["fugue.io/edge-node"] = "another"
+        with self.assertRaisesRegex(ValueError, "serving node"):
+            guard.replacement_labels(self.config, manifest)
+
     def test_pins_legacy_probe_without_relaxing_selector_or_endpoint_rules(self):
         c = guard.transport.Cluster(self.config)
         c.get = Mock(side_effect=lambda _, name: self.services[name])
@@ -115,6 +129,8 @@ class PinnedTransportTests(unittest.TestCase):
             self.assertEqual(endpoints.call_count, 2)
             with self.assertRaisesRegex(ValueError, "selector could admit"):
                 guard.pinned_ingress(c, {"slot": "active"}, self.old)
+            with self.assertRaisesRegex(ValueError, "selector could admit"):
+                guard.pinned_ingress(c, {"slot": "standby"}, self.old, {"slot": "active"})
             with self.assertRaisesRegex(ValueError, "immutable binding"):
                 c.ingress({"slot": "standby"}, self.old)
             probe = self.services["probe"]["metadata"]["annotations"]
@@ -170,3 +186,61 @@ class PinnedTransportTests(unittest.TestCase):
             guard.validate(without_digest)
         with self.assertRaisesRegex(ValueError, "exact unselected"):
             guard.validate({**reviewed, "probeFollowsServing": "false"})
+
+
+class WorkerIngressTests(unittest.TestCase):
+    def setUp(self):
+        import json
+        self.config = {"node": "node", "group": "group", "daemonSet": "front", "namespace": "system"}
+        common = {"app.kubernetes.io/name": "test", "app.kubernetes.io/instance": "fixture",
+                  "fugue.io/edge-node": "node", "fugue.io/edge-group-id": "group"}
+        self.front = {**common, "app.kubernetes.io/component": "edge-client-front-test"}
+        self.pods, self.policies, pins, env = [], [], [], []
+        for slot, start in (("a", 18080), ("b", 38080)):
+            ports = [start, start + 363]
+            pin = {"slot": slot, "source": slot * 40, "image": "sha256:" + slot * 64}
+            pins.append(pin)
+            for kind, port in zip(("HTTP", "HTTPS"), ports):
+                env.append({"name": "FUGUE_EDGE_FRONT_SLOT_" + slot.upper() + "_" + kind + "_PORT", "value": str(port)})
+            target = {**common, "app.kubernetes.io/component": "edge-worker-" + slot, "fugue.io/edge-slot": slot}
+            self.policies.append({"metadata": {"name": "worker-" + slot},
+                                  "spec": {"podSelector": {"matchLabels": target}, "policyTypes": ["Ingress"]}})
+            image = "test@" + pin["image"]
+            caddy = {"name": "caddy", "image": image, "ports": [
+                {"hostPort": p, "containerPort": p, "protocol": "TCP"} for p in ports]}
+            self.pods.append({"metadata": {"labels": target, "annotations": {"fugue.pro/source-commit": pin["source"]}},
+                              "spec": {"nodeName": "node", "containers": [caddy]},
+                              "status": {"phase": "Running", "containerStatuses": [{"name": "caddy", "ready": True, "imageID": image}]}})
+        binding = {"schema": "fugue.worker-transport-fixed/v1", "node": "node", "group": "group", "retained": pins}
+        env.append({"name": "FUGUE_EDGE_FRONT_WORKER_TRANSPORT", "value": json.dumps(binding)})
+        template = {"metadata": {"labels": self.front}, "spec": {"nodeSelector": {"kubernetes.io/hostname": "node"},
+                    "containers": [{"name": "edge-front", "env": env}]}}
+        self.manifest = {"items": [{"kind": "DaemonSet", "metadata": {"name": "front"}, "spec": {"template": template}}]}
+        self.cluster = Mock()
+        self.cluster.list.side_effect = lambda kind, *_: self.pods if kind == "pods" else self.policies
+
+    def test_both_exact_worker_paths_are_required_before_rollout(self):
+        check = guard.check_worker_ingress
+        with self.assertRaisesRegex(ValueError, "both pinned"):
+            check(self.config, self.manifest, self.cluster)
+        self.manifest["items"].extend(guard.worker_ingress(self.config, self.manifest, self.pods, self.policies))
+        check(self.config, self.manifest, self.cluster)
+        for policy in self.manifest["items"][1:]:
+            rule, = policy["spec"]["ingress"]
+            self.assertEqual(rule["from"], [{"podSelector": {"matchLabels": self.front}}])
+            self.assertNotIn(7832, [p["port"] for p in rule["ports"]])
+        invalid = deepcopy(self.manifest)
+        invalid["items"][1]["spec"]["ingress"][0]["from"] = [{}]
+        with self.assertRaisesRegex(ValueError, "both pinned"):
+            check(self.config, invalid, self.cluster)
+        self.policies.pop()
+        with self.assertRaisesRegex(ValueError, "ingress boundary"):
+            check(self.config, self.manifest, self.cluster)
+
+    def test_never_infer_access_from_a_recycled_port(self):
+        self.pods[0]["spec"]["containers"][0]["ports"][0]["hostPort"] = 12345
+        with self.assertRaisesRegex(ValueError, "listener identity"):
+            guard.check_worker_ingress(self.config, self.manifest, self.cluster)
+        self.pods[0]["metadata"]["annotations"]["fugue.pro/source-commit"] = "c" * 40
+        with self.assertRaisesRegex(ValueError, "pin does not select"):
+            guard.check_worker_ingress(self.config, self.manifest, self.cluster)

@@ -32,7 +32,8 @@
               "app.kubernetes.io/instance": "fugue",
               "app.kubernetes.io/name": "fugue",
               "fugue.io/authority-cell-id": "cell-public-a",
-              "fugue.io/edge-group-id": "edge-group-country-de"
+              "fugue.io/edge-group-id": "edge-group-country-de",
+              "fugue.io/edge-node": "vps-84c8f0a9"
             },
             "annotations": {
               "fugue.pro/edge-front-transport": "independent/v1"
@@ -509,6 +510,108 @@
               {
                 "protocol": "TCP",
                 "port": 9443
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "namespace": "fugue-system",
+        "name": "fugue-edge-front-public-a-quality-worker-a"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app.kubernetes.io/component": "edge-worker-de-fixed-a",
+            "app.kubernetes.io/instance": "fugue",
+            "app.kubernetes.io/name": "fugue",
+            "fugue.io/edge-node": "vps-84c8f0a9",
+            "fugue.io/edge-group-id": "edge-group-country-de",
+            "fugue.io/edge-slot": "a"
+          }
+        },
+        "policyTypes": [
+          "Ingress"
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "edge-client-front-public-a-quality",
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "fugue.io/authority-cell-id": "cell-public-a",
+                    "fugue.io/edge-group-id": "edge-group-country-de",
+                    "fugue.io/edge-node": "vps-84c8f0a9"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 18080
+              },
+              {
+                "protocol": "TCP",
+                "port": 18443
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "namespace": "fugue-system",
+        "name": "fugue-edge-front-public-a-quality-worker-b"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app.kubernetes.io/component": "edge-worker-de-independent",
+            "app.kubernetes.io/instance": "fugue",
+            "app.kubernetes.io/name": "fugue",
+            "fugue.io/edge-node": "vps-84c8f0a9",
+            "fugue.io/edge-group-id": "edge-group-country-de",
+            "fugue.io/edge-slot": "b"
+          }
+        },
+        "policyTypes": [
+          "Ingress"
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "edge-client-front-public-a-quality",
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "fugue.io/authority-cell-id": "cell-public-a",
+                    "fugue.io/edge-group-id": "edge-group-country-de",
+                    "fugue.io/edge-node": "vps-84c8f0a9"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 38080
+              },
+              {
+                "protocol": "TCP",
+                "port": 38443
               }
             ]
           }

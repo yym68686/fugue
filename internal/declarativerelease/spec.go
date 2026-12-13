@@ -670,9 +670,23 @@ func (r PlanRelease) validateFrontRecovery() error {
 	if !digestPattern.MatchString(r.UnreadyFrontGuardDigest) || !strings.HasPrefix(r.ComponentID, "edge-client-front-") ||
 		r.Workload.Kind != "DaemonSet" || r.Workload.Container != "edge-front" || r.Workload.NodeParticipation != "" ||
 		r.Delivery != nil || r.Transition != nil || r.WorkerTarget != nil || !r.ExpectedPreviousPresent ||
-		r.SupersedesFailedConfigSHA != "" || r.RetrySameLKG || len(r.RuntimeResourcesFromForward) > 0 ||
+		r.RetrySameLKG || len(r.RuntimeResourcesFromForward) > 0 ||
 		!releaseHasHealthProbe(r, "pod-http") || !releaseHasHealthProbe(r, "daemonset") {
 		return errors.New("standby recovery requires a direct Front with an exact predecessor and isolation guard")
+	}
+	return nil
+}
+
+// A failed standby attempt can leave the exact original resources installed
+// but with new controller and Pod identities. It cannot authorize a different
+// predecessor or reuse the failed attempt's isolation observation.
+func validateStandbySuccessor(intent, prior Intent, priorSHA string) error {
+	if intent.UnreadyFrontGuardDigest == "" || intent.SupersedesFailedConfigSHA == "" {
+		return nil
+	}
+	if intent.SupersedesFailedConfigSHA != priorSHA || !sameIntentPredecessor(intent, prior) ||
+		!digestPattern.MatchString(prior.UnreadyFrontGuardDigest) || prior.UnreadyFrontGuardDigest == intent.UnreadyFrontGuardDigest {
+		return errors.New("standby successor requires the preceding isolated attempt, same installed revision and fresh guard")
 	}
 	return nil
 }
@@ -858,6 +872,9 @@ func BindIntents(registry Registry, plan Plan, current, previous map[string]Inte
 		}
 		prior, hasPrior := previous[component.ID]
 		retrySameLKG := false
+		if err := validateStandbySuccessor(intent, prior, previousConfigSHA[component.ID]); err != nil {
+			return Plan{}, err
+		}
 		if hasPrior {
 			if err := prior.Validate(); err != nil {
 				return Plan{}, fmt.Errorf("component %q previous intent: %w", component.ID, err)

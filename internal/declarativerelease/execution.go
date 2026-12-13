@@ -1321,7 +1321,7 @@ func (observation Observation) CheckPredecessor(release PlanRelease) error {
 	if previous.Present && observation.MatchesIdentity(previous, false) {
 		return nil
 	}
-	if degradedPredecessorAuthorized(release) && (observation.MatchesSupersededFailedAtom(release) ||
+	if release.UnreadyFrontGuardDigest == "" && degradedPredecessorAuthorized(release) && (observation.MatchesSupersededFailedAtom(release) ||
 		release.RetrySameLKG && strings.HasPrefix(observation.ImageRef, release.Artifact.Repository+"@")) {
 		return observation.validateDegradedIdentity(release)
 	}

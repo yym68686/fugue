@@ -6,8 +6,8 @@
   "address": "15.204.94.71",
   "daemonSet": "fugue-edge-front-public-b-primary-quality",
   "daemonSetUID": "86c06f7f-a5dc-475d-a209-1161ab3b517d",
-  "daemonSetGeneration": 5,
-  "oldUID": "b5c57cff-2abd-41f2-bd84-3baa3c85f8a8",
+  "daemonSetGeneration": 8,
+  "oldUID": "4ce98726-1136-4e5b-a8c5-d002e148c201",
   "frontUID": "88445ca7-7576-4bdf-9aab-7e47f5307300",
   "maxSessions": 0,
   "serving": {

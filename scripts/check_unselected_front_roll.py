@@ -101,7 +101,90 @@ def check_sessions(raw, maximum):
     return sessions
 
 
-def pinned_ingress(cluster, isolated_labels, old):
+def replacement_labels(config, manifest):
+    """The Service selects Pod labels, not the immutable controller selector."""
+    items = [item for item in manifest["items"] if item["kind"] == "DaemonSet"]
+    transport.require(len(items) == 1 and items[0]["metadata"]["name"] == config["daemonSet"],
+                      "expected a single declared standby Front")
+    template = items[0]["spec"]["template"]
+    labels = template["metadata"]["labels"]
+    transport.require(labels.get("fugue.io/edge-node") == config["node"]
+                      and template["spec"]["nodeSelector"] == {"kubernetes.io/hostname": config["node"]},
+                      "standby Front must carry its exact serving node label and placement")
+    return labels
+
+
+def worker_ingress(config, manifest, pods, policies):
+    """Derive each hop from the pinned Worker, its actual listeners and existing isolation.
+
+    Authorize only this standby as an additional source. Never replace a Worker
+    policy, isolate a previously unisolated target, or infer access from a port.
+    """
+    require = transport.require
+    labels = replacement_labels(config, manifest)
+    component = "app.kubernetes.io/component"
+    group, node, slot = "fugue.io/edge-group-id", "fugue.io/edge-node", "fugue.io/edge-slot"
+    template = next(i for i in manifest["items"] if i["kind"] == "DaemonSet")["spec"]["template"]
+    server, = [c for c in template["spec"]["containers"] if c["name"] == "edge-front"]
+    env = {e["name"]: e.get("value") for e in server["env"]}
+    binding = json.loads(env["FUGUE_EDGE_FRONT_WORKER_TRANSPORT"])
+    require(binding["schema"] == "fugue.worker-transport-fixed/v1"
+            and binding["node"] == labels[node] == config["node"]
+            and binding["group"] == labels[group] == config["group"]
+            and labels[component].startswith("edge-client-front-")
+            and [pin["slot"] for pin in binding["retained"]] == ["a", "b"],
+            "standby must bind both local Worker slots")
+    result = []
+    for pin in binding["retained"]:
+        prefix = "FUGUE_EDGE_FRONT_SLOT_" + pin["slot"].upper()
+        declared = [int(env[prefix + suffix]) for suffix in ("_HTTP_PORT", "_HTTPS_PORT")]
+        require(not any(env.get(prefix + s) for s in ("_HTTP_ADDR", "_HTTPS_ADDR")),
+                "fixed standby cannot override the physical Worker addresses")
+        matches = []
+        for pod in pods:
+            meta, spec = pod["metadata"], pod["spec"]
+            target = meta.get("labels", {})
+            if (spec.get("nodeName") != config["node"] or target.get(slot) != pin["slot"]
+                    or meta.get("annotations", {}).get("fugue.pro/source-commit") != pin["source"]):
+                continue
+            caddy = [c for c in spec["containers"] if c["name"] == "caddy" and c["image"].endswith("@" + pin["image"])]
+            if len(caddy) == 1:
+                matches.append((pod, caddy[0]))
+        require(len(matches) == 1, "fixed Worker pin does not select one running listener")
+        pod, caddy = matches[0]
+        meta = pod["metadata"]
+        listeners = sorted(p["hostPort"] for p in caddy["ports"] if p.get("protocol") == "TCP"
+                           and p.get("hostPort") == p["containerPort"])
+        require(not meta.get("deletionTimestamp") and pod["status"]["phase"] == "Running"
+                and any(c["name"] == "caddy" and c["ready"] and c["imageID"] == caddy["image"]
+                        for c in pod["status"]["containerStatuses"])
+                and listeners == sorted(declared), "fixed Worker listener identity or ports changed")
+        owner = meta["labels"][component]
+        target = {component: owner, "app.kubernetes.io/instance": labels["app.kubernetes.io/instance"],
+                  "app.kubernetes.io/name": labels["app.kubernetes.io/name"],
+                  node: config["node"], group: config["group"], slot: pin["slot"]}
+        selector = {"matchLabels": target}
+        require(owner.startswith("edge-worker-") and target.items() <= meta["labels"].items()
+                and any(p["spec"].get("podSelector") == selector and "Ingress" in p["spec"].get("policyTypes", [])
+                        and not p["metadata"].get("deletionTimestamp") and not p["metadata"]["name"].startswith(config["daemonSet"] + "-worker-")
+                        for p in policies), "fixed Worker lacks its own exact ingress boundary")
+        result.append({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+                       "metadata": {"namespace": config["namespace"], "name": config["daemonSet"] + "-worker-" + pin["slot"]},
+                       "spec": {"podSelector": selector, "policyTypes": ["Ingress"], "ingress": [
+                           {"from": [{"podSelector": {"matchLabels": labels}}],
+                            "ports": [{"protocol": "TCP", "port": port} for port in declared]}]}})
+    return result
+
+
+def check_worker_ingress(config, manifest, cluster):
+    selected = cluster.list("pods", "-l", "fugue.io/edge-node=" + config["node"] + ",fugue.io/edge-slot")
+    expected = worker_ingress(config, manifest, selected, cluster.list("networkpolicies"))
+    actual = [item for item in manifest["items"] if item["kind"] == "NetworkPolicy"
+              and item["metadata"]["name"] != config["daemonSet"] + "-asn-observation"]
+    transport.require(actual == expected, "standby ingress must match both pinned Worker paths exactly")
+
+
+def pinned_ingress(cluster, isolated_labels, old, replacement=None):
     """Check the exact older transport shape without changing host-port retirement."""
     c = cluster.c
     svc, probe = (cluster.get("service", c[k]["name"]) for k in ("serving", "probe"))
@@ -138,7 +221,8 @@ def pinned_ingress(cluster, isolated_labels, old):
             require(not any(p.get("protocol") == "TCP" and p["port"] in (80, 443, 15443) for p in spec.get("ports", [])),
                     "another Service overlaps a current public listener")
         if meta["namespace"] == cluster.ns and selector:
-            require(not all(isolated_labels.get(k) == v for k, v in selector.items()),
+            require(not any(all(labels.get(k) == v for k, v in selector.items())
+                            for labels in (isolated_labels, replacement) if labels is not None),
                     "a Service selector could admit the isolated Front")
             require(old is None or not all(old["metadata"]["labels"].get(k) == v for k, v in selector.items()),
                         "a Service selector still targets the old Front")
@@ -149,7 +233,7 @@ def pinned_ingress(cluster, isolated_labels, old):
     return selected
 
 
-def snapshot(config, cluster):
+def snapshot(config, cluster, replacement=None):
     workload = cluster.get("daemonset", config["daemonSet"])
     labels = workload["spec"]["selector"]["matchLabels"]
     transport.require(labels and not workload["spec"]["selector"].get("matchExpressions"), "ambiguous standby selector")
@@ -161,7 +245,7 @@ def snapshot(config, cluster):
     cluster.no_worker_transaction()
     labels = workload["spec"]["template"]["metadata"]["labels"]
     if config["schema"] == PINNED_TRANSPORT:
-        current = pinned_ingress(cluster, labels, old)
+        current = pinned_ingress(cluster, labels, old, replacement)
     else:
         current, _ = cluster.ingress(labels, old)
     return old, current
@@ -171,7 +255,7 @@ def identity(pod):
     return (pod["metadata"]["uid"], pod["status"]["podIP"], transport.front.process_identity(pod))
 
 
-def observe(config, cluster):
+def observe(config, cluster, replacement=None):
     # Verify the old Front after probing the current public and probe inventory,
     # as close to the write as possible. The direct writer also checks the
     # prepared resource identity and immutable predecessor. Alternate the exec
@@ -179,9 +263,9 @@ def observe(config, cluster):
     initial = None
     failures = []
     for websockets in ("false", None, "false"):
-        old, current = snapshot(config, cluster)
+        old, current = snapshot(config, cluster, replacement)
         if old is None:
-            standby, serving = snapshot(config, cluster)
+            standby, serving = snapshot(config, cluster, replacement)
             transport.require(standby is None and identity(current) == identity(serving), "retired Front inventory changed")
             return {"retired": True, "servingUID": current["metadata"]["uid"]}
         observed = (identity(old), identity(current))
@@ -206,7 +290,7 @@ def observe(config, cluster):
         raw = result.stdout
         transport.require(len(raw) < 2 << 20, "old Front kernel TCP inventory is not bounded")
         sessions = check_sessions(raw, config["maxSessions"])
-        transport.require(tuple(map(identity, snapshot(config, cluster))) == initial,
+        transport.require(tuple(map(identity, snapshot(config, cluster, replacement))) == initial,
                           "Front process or route changed after reading the old TCP inventory")
         return {"oldUID": config["oldUID"], "servingUID": current["metadata"]["uid"], "sessions": sessions}
     raise ValueError("old Front kernel TCP inventory unavailable after bounded exec attempts: " + ", ".join(failures))
@@ -222,7 +306,14 @@ def main():
     transport.require((args.target, args.namespace) == (config["daemonSet"], config["namespace"]),
                       "unselected Front declaration differs from the release target")
     try:
-        print(json.dumps(observe(config, transport.Cluster(config)), sort_keys=True))
+        cluster = transport.Cluster(config)
+        replacement = None
+        if config["schema"] == PINNED_TRANSPORT:
+            manifest = json.loads(args.declaration.with_name("resources.json").read_text())
+            replacement = replacement_labels(config, manifest)
+            if config.get("unready"):
+                check_worker_ingress(config, manifest, cluster)
+        print(json.dumps(observe(config, cluster, replacement), sort_keys=True))
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"unselected Front rollout refused: {exc}\n")
 

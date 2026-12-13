@@ -894,7 +894,6 @@ func TestDisconnectedFrontRequiresAnExactInstalledPredecessor(t *testing.T) {
 	testkit.NoErr(t, release.validateFrontRecovery(), "isolated direct Front")
 	for _, change := range []func(*PlanRelease){
 		func(r *PlanRelease) { r.UnreadyFrontGuardDigest = "not-a-digest" },
-		func(r *PlanRelease) { r.SupersedesFailedConfigSHA = testSHA2 },
 		func(r *PlanRelease) { r.RetrySameLKG = true },
 		func(r *PlanRelease) { r.Delivery = &Delivery{Writer: "guardian"} },
 		func(r *PlanRelease) { r.Health = r.Health[:1] },
@@ -926,4 +925,32 @@ func TestDisconnectedFrontRequiresAnExactInstalledPredecessor(t *testing.T) {
 	}
 	drift := &fakeCluster{degraded: []Observation{installed, installed, installed}, convergedErrors: []error{errors.New("drift")}}
 	testkit.ErrContains(t, prepare(drift), "differs from its installed manifest", "must not fall back to owned or retired-slot recovery")
+}
+
+func TestStandbyRecoveryAfterRollbackStillRequiresInstalledArtifact(t *testing.T) {
+	prior := Intent{ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, UnreadyFrontGuardDigest: testDigest}
+	current := prior
+	current.UnreadyFrontGuardDigest = "sha256:" + string(bytes.Repeat([]byte{'e'}, 64))
+	current.SupersedesFailedConfigSHA = testSHA2
+	testkit.NoErr(t, validateStandbySuccessor(current, prior, testSHA2))
+	for _, change := range []func(*Intent){
+		func(i *Intent) { i.UnreadyFrontGuardDigest = prior.UnreadyFrontGuardDigest },
+		func(i *Intent) { i.SupersedesFailedConfigSHA = testSHA1 },
+		func(i *Intent) { i.ExpectedPreviousImageDigest = testDigest },
+	} {
+		other := current
+		change(&other)
+		testkit.WantErr(t, validateStandbySuccessor(other, prior, testSHA2), "stale guard or predecessor mismatch")
+	}
+	plan, _, _, previous, _ := executionFixture(t)
+	release := plan.Releases[0]
+	release.UnreadyFrontGuardDigest = current.UnreadyFrontGuardDigest
+	testkit.NoErr(t, previous.CheckPredecessor(release))
+	release.SupersedesFailedConfigSHA = previous.ConfigSHA
+	release.ExpectedPreviousConfigSHA = testSHA2
+	if release.ExpectedPreviousConfigSHA == previous.ConfigSHA {
+		release.ExpectedPreviousConfigSHA = testSHA1
+	}
+	testkit.WantErr(t, previous.CheckPredecessor(release), "failed attempt cannot satisfy an isolated standby predecessor")
+	testkit.WantErr(t, previous.ValidateDegradedPredecessor(release), "non-installed recovery cannot execute")
 }
