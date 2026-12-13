@@ -96,6 +96,99 @@ func TestPassiveASNForwardingFailoverAndRecovery(t *testing.T) {
 	}
 }
 
+func TestSignedWithdrawalNeedsNewerActiveDecision(t *testing.T) {
+	state, runtime, now := passiveASNTestRuntime(t, "active", true)
+	binding := state.passiveASNBinding()
+	assignment := state.record.Candidate.Assignment
+	assignment.ArtifactID, assignment.ContentHash = binding.artifact, binding.digest
+	keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
+	publication := runtime.view.Publication
+	verified := func() *passiveasn.View {
+		t.Helper()
+		signed := testkit.Must(passiveasn.Sign(publication, keys))(t)
+		return testkit.Must(passiveasn.Verify(signed, assignment, runtime.node, keys, now))(t)
+	}
+	publication.ExplorationHolds = []edgequality.PassiveEndpoint{publication.Pairs[0].Left}
+	publication.ForwardingFailures = publication.ExplorationHolds
+	previous := verified()
+	publication.ForwardingFailures, publication.ExplorationHolds = nil, nil
+	if binding.acceptsUpdate(previous, verified()) {
+		t.Fatal("same-time decision lifted a denial")
+	}
+	publication.ObservedAt = now
+	publication.Mode = "shadow"
+	if binding.acceptsUpdate(previous, verified()) {
+		t.Fatal("shadow observation lifted an active denial")
+	}
+	publication.Mode = "active"
+	recovery := verified()
+	if !binding.acceptsUpdate(previous, recovery) || binding.acceptsUpdate(recovery, previous) {
+		t.Fatal("newer active recovery must supersede a withdrawal and reject its replay")
+	}
+}
+
+func TestForwardingWithdrawalPrecedesQualityAndSurvivesExpiry(t *testing.T) {
+	for _, scenario := range []struct {
+		name, mode                   string
+		fixed, expired, rebound, all bool
+		want                         string
+	}{
+		{name: "last fraction", mode: "active", want: "9.9.9.9"},
+		{name: "fixed", mode: "active", fixed: true, want: "9.9.9.9"},
+		{name: "expired", mode: "active", expired: true, want: "9.9.9.9"},
+		{name: "expired without alternative", mode: "active", expired: true, all: true},
+		{name: "shadow", mode: "shadow", want: "8.8.8.8"},
+		{name: "other assignment", mode: "active", rebound: true, want: "8.8.8.8"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			state, runtime, now := passiveASNTestRuntime(t, scenario.mode, true)
+			publication := runtime.view.Publication
+			publication.ObservedAt = now.Add(-2 * time.Second)
+			publication.ExpiresAt = now.Add(500 * time.Millisecond)
+			if scenario.expired {
+				publication.ExpiresAt = now.Add(-time.Second)
+			}
+			publication.ForwardingFailures = []edgequality.PassiveEndpoint{publication.Pairs[0].Left}
+			if scenario.all {
+				publication.ForwardingFailures = append(publication.ForwardingFailures, publication.Pairs[0].Right)
+			}
+			publication.ExplorationHolds = publication.ForwardingFailures
+			keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
+			assignment := state.record.Candidate.Assignment
+			assignment.ArtifactID, assignment.ContentHash = publication.DNSArtifactID, publication.DNSDigest
+			signed := testkit.Must(passiveasn.Sign(publication, keys))(t)
+			runtime.view = testkit.Must(passiveasn.Verify(signed, assignment, runtime.node, keys, publication.ObservedAt))(t)
+			if scenario.fixed {
+				state.passiveFixed = map[string]bool{"target.example.test\x00A": true}
+			}
+			if scenario.rebound {
+				state.record.Candidate.Assignment.FencingToken++
+			}
+			request := passiveASNTestQuery("", 0)
+			capture := &dnsDecisionCapture{input: dnsDecisionReplay{Version: DNSDecisionSchema}}
+			answer := state.answerObserved(request, "198.51.100.2:53", now, capture, runtime)
+			if scenario.want == "" {
+				if answer.Rcode != dns.RcodeServerFailure || len(answer.Answer) != 0 {
+					t.Fatalf("expected withdrawal: %v", answer)
+				}
+			} else if len(answer.Answer) != 1 || answer.Answer[0].(*dns.A).A.String() != scenario.want {
+				t.Fatalf("want %s, got %v", scenario.want, answer)
+			}
+			journal := decisionTestJournal(t)
+			journal.enqueue(request, answer, capture, decisionPublicationState(state, nil), "udp", now, true)
+			select {
+			case pending := <-journal.queue:
+				journal.append(pending)
+			default:
+				t.Fatal("withdrawal receipt dropped")
+			}
+			if replay, err := ReplayDNSDecision((*journal.records.Load())[0]); err != nil || !replay.Matched {
+				t.Fatal("withdrawal did not replay", err)
+			}
+		})
+	}
+}
+
 func TestPassiveASNWireSelectionAndReceipt(t *testing.T) {
 	for _, test := range []struct {
 		mode, subnet, remote, answer, reason string

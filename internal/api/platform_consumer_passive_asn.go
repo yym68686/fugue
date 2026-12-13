@@ -177,10 +177,10 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 		cp.ObservedAt.After(now) || now.Sub(cp.ObservedAt) >= passiveasn.PublicationTTL {
 		return p, false
 	}
-	p.ObservedAt, p.ExpiresAt = cp.ObservedAt, cp.ObservedAt.Add(passiveasn.PublicationTTL)
-	p.ExplorationHolds = cp.ExplorationHolds
-	p.ForwardingFailures = cp.ForwardingFailures
-	p.CohortExploration = cp.CohortExploration
+	if cp.ForwardingAt.After(now) {
+		return p, false
+	}
+	bindPassiveCheckpoint(&p, cp)
 	p.Resolvers, p.ResolverSourceAt = resolvers.Prefixes, resolvers.PublishedAt
 	p.ExpiresAt = minPassiveASNTime(p.ExpiresAt, resolvers.PublishedAt.Add(8*24*time.Hour))
 	policies, err := s.passiveASNSignedMappings(ctx)
@@ -248,6 +248,17 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 	}
 	slices.SortFunc(p.Bindings, func(a, b passiveasn.Binding) int { return a.Prefix.Addr().Compare(b.Prefix.Addr()) })
 	return p, p.ExpiresAt.After(now)
+}
+
+func bindPassiveCheckpoint(publication *passiveasn.Publication, state passiveASNCheckpoint) {
+	publication.ObservedAt = state.ObservedAt
+	if state.ForwardingAt.After(state.ObservedAt) {
+		publication.ObservedAt = state.ForwardingAt
+	}
+	publication.ExpiresAt = state.ObservedAt.Add(passiveasn.PublicationTTL)
+	publication.ExplorationHolds = state.ExplorationHolds
+	publication.ForwardingFailures = state.ForwardingFailures
+	publication.CohortExploration = state.CohortExploration
 }
 
 func minPassiveASNTime(a, b time.Time) time.Time {

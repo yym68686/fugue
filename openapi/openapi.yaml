@@ -38944,8 +38944,20 @@ components:
             consumer_set_id: {type: string}
             fencing_token: {type: integer, format: int64, minimum: 1}
             node_id: {type: string}
-            observed_at: {type: string, format: date-time}
-            expires_at: {type: string, format: date-time}
+            observed_at: {type: string, format: date-time, description: Latest signed checkpoint or forwarding transition. A forwarding update does not extend the quality evidence deadline.}
+            expires_at: {type: string, format: date-time, description: Quality evidence deadline. Expiry alone does not re-admit a withdrawn endpoint on the same assignment.}
+            exploration_holds:
+              type: array
+              maxItems: 64
+              uniqueItems: true
+              items: {$ref: '#/components/schemas/PassiveASNEndpoint'}
+            forwarding_failures:
+              type: array
+              description: Endpoints excluded before ranking in active mode. A subset of exploration_holds. Only a new signed admission decision can release an exclusion.
+              maxItems: 64
+              uniqueItems: true
+              items: {$ref: '#/components/schemas/PassiveASNEndpoint'}
+            cohort_exploration: {type: boolean}
             bindings:
               type: array
               maxItems: 4096

@@ -35,10 +35,11 @@ type dnsPassiveASNDecision struct {
 }
 
 type dnsPassiveASNSelection struct {
-	Decision dnsPassiveASNDecision        `json:"decision"`
-	Chosen   *edgequality.PassiveEndpoint `json:"chosen,omitempty"`
-	Scope    uint8                        `json:"scope,omitempty"`
-	TTL      uint32                       `json:"ttl,omitempty"`
+	Decision dnsPassiveASNDecision         `json:"decision"`
+	Excluded []edgequality.PassiveEndpoint `json:"excluded,omitempty"`
+	Chosen   *edgequality.PassiveEndpoint  `json:"chosen,omitempty"`
+	Scope    uint8                         `json:"scope,omitempty"`
+	TTL      uint32                        `json:"ttl,omitempty"`
 }
 
 type dnsPassiveRuntime struct {
@@ -118,9 +119,13 @@ func (st *dnsServingState) passiveASNBinding() passiveASNBinding {
 	return passiveASNBinding{c.Artifact.ID, c.Artifact.ContentHash, c.Assignment.ReleaseSetID, c.Assignment.ExpectedConsumerSetID, c.Assignment.FencingToken}
 }
 
-func (b passiveASNBinding) matchesView(view *passiveasn.View, now time.Time) bool {
+func (b passiveASNBinding) matchesAssignment(view *passiveasn.View) bool {
 	return view != nil && view.DNSArtifactID == b.artifact && view.DNSDigest == b.digest && view.ReleaseSetID == b.release &&
-		view.ConsumerSetID == b.consumers && view.FencingToken == b.fence && view.ExpiresAt.After(now)
+		view.ConsumerSetID == b.consumers && view.FencingToken == b.fence
+}
+
+func (b passiveASNBinding) matchesView(view *passiveasn.View, now time.Time) bool {
+	return b.matchesAssignment(view) && view.ExpiresAt.After(now)
 }
 
 func (b passiveASNBinding) refreshDue(prior passiveASNBinding, attempted, now time.Time, view *passiveasn.View) bool {
@@ -158,7 +163,7 @@ func (s *Service) refreshPassiveASNDNS(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if previous := s.passiveASNView.Load(); previous != nil && previous.DNSDigest == view.DNSDigest && view.ObservedAt.Before(previous.ObservedAt) {
+	if !st.passiveASNBinding().acceptsUpdate(s.passiveASNView.Load(), view) {
 		return nil
 	}
 	if state := s.currentDNSServingState(); state != nil && passiveAssignmentMatches(state, a) {
@@ -169,6 +174,28 @@ func (s *Service) refreshPassiveASNDNS(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (binding passiveASNBinding) acceptsUpdate(previous, next *passiveasn.View) bool {
+	if !binding.matchesAssignment(previous) || previous.NodeID != next.NodeID {
+		return true
+	}
+	if next.ObservedAt.Before(previous.ObservedAt) {
+		return false
+	}
+	if previous.Mode == "active" && len(previous.ForwardingFailures) > 0 {
+		if next.Mode != "active" {
+			return false
+		}
+		if next.ObservedAt.Equal(previous.ObservedAt) {
+			for _, endpoint := range previous.ForwardingFailures {
+				if !next.ForwardingFailed(endpoint) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func passiveAssignmentMatches(st *dnsServingState, a model.PlatformConsumerAssignment) bool {
@@ -246,6 +273,34 @@ func passiveAvailabilityPrimary(policy model.DNSAnswerPolicy, selectionResult st
 	return false
 }
 
+func (st *dnsServingState) forwardingExclusions(rt *dnsPassiveRuntime, record model.EdgeDNSRecord) []edgequality.PassiveEndpoint {
+	if rt == nil || !st.passiveASNDynamic() || !st.passiveASNBinding().matchesAssignment(rt.view) || rt.view.NodeID != rt.node ||
+		rt.view.Mode != "active" || len(rt.view.ForwardingFailures) == 0 || (record.Type != "A" && record.Type != "AAAA") {
+		return nil
+	}
+	var excluded []edgequality.PassiveEndpoint
+	for _, candidate := range record.Candidates {
+		if endpoint := passiveEndpoint(candidate); rt.view.ForwardingFailed(endpoint) {
+			excluded = append(excluded, endpoint)
+		}
+	}
+	return excluded
+}
+
+func excludeForwardingFailures(record *model.EdgeDNSRecord, excluded []edgequality.PassiveEndpoint) {
+	remove := func(candidate model.EdgeDNSAnswerCandidate) bool {
+		return slices.Contains(excluded, passiveEndpoint(candidate))
+	}
+	record.Candidates = slices.DeleteFunc(slices.Clone(record.Candidates), remove)
+	record.ScopedCandidates = slices.Clone(record.ScopedCandidates)
+	for index, scope := range record.ScopedCandidates {
+		record.ScopedCandidates[index].Candidates = slices.DeleteFunc(slices.Clone(scope.Candidates), remove)
+	}
+	if len(record.Candidates) == 0 {
+		record.Values = nil
+	}
+}
+
 func (st *dnsServingState) passiveASNSelection(rt *dnsPassiveRuntime, req *dns.Msg, remote string, record model.EdgeDNSRecord, audit edgeDNSAnswerAudit, now time.Time, hasReadiness bool) *dnsPassiveASNSelection {
 	if !st.passiveASNDynamic() || rt == nil {
 		return nil
@@ -285,7 +340,7 @@ func (st *dnsServingState) passiveASNSelection(rt *dnsPassiveRuntime, req *dns.M
 	mode := view.Mode
 	result.Decision.Mode = mode
 	incumbent := passiveEndpoint(audit.Answered[0])
-	if view.ForwardingFailed(incumbent) {
+	if mode == "shadow" && view.ForwardingFailed(incumbent) {
 		result.Decision.Incumbent = incumbent.EdgeID
 		result.Decision.Reason = "forwarding_failure_no_alternative"
 		ordered, _ := edgeDNSOrderedCandidatesWithDecision(record, dnsGeoHint{}, now, false)
@@ -296,10 +351,6 @@ func (st *dnsServingState) passiveASNSelection(rt *dnsPassiveRuntime, req *dns.M
 			}
 			result.Decision.Reason = "passive_forwarding_failover"
 			result.Decision.ComparedChoice = endpoint.EdgeID
-			if remaining := view.ExpiresAt.Sub(now) / time.Second; mode == "active" && remaining >= 1 {
-				result.Chosen = &endpoint
-				result.TTL = min(30, uint32(remaining))
-			}
 			break
 		}
 		return result

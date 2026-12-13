@@ -5,6 +5,7 @@ import (
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
+	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
@@ -13,6 +14,21 @@ import (
 	"testing"
 	"time"
 )
+
+func TestPassiveForwardingTransitionOrdersSignaturesWithoutRenewingEvidence(t *testing.T) {
+	observed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	failed := []edgequality.PassiveEndpoint{{EdgeID: "edge-a", GroupID: "group-a", Address: "192.0.2.1"}}
+	state := passiveASNCheckpoint{ObservedAt: observed, ForwardingAt: observed.Add(time.Second), ForwardingFailures: failed, ExplorationHolds: failed}
+	var suspension, recovery passiveasn.Publication
+	bindPassiveCheckpoint(&suspension, state)
+	state.ForwardingAt = state.ForwardingAt.Add(time.Minute)
+	state.ForwardingFailures, state.ExplorationHolds = nil, nil
+	bindPassiveCheckpoint(&recovery, state)
+	if !recovery.ObservedAt.After(suspension.ObservedAt) || !recovery.ExpiresAt.Equal(observed.Add(passiveasn.PublicationTTL)) ||
+		!suspension.ExpiresAt.Equal(recovery.ExpiresAt) || len(suspension.ForwardingFailures) != 1 || len(recovery.ForwardingFailures) != 0 {
+		t.Fatal("forwarding transitions must advance signed time without renewing ASN or DNS proofs")
+	}
+}
 
 func TestPassiveASNServingRequiresEveryCurrentAuthority(t *testing.T) {
 	a := model.PlatformConsumerAssignment{ArtifactID: "dns-1", ContentHash: "digest-1", ReleaseSetID: "release-1", FencingToken: 3}

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"github.com/miekg/dns"
@@ -240,13 +241,35 @@ func (st *dnsServingState) answerObserved(req *dns.Msg, remote string, now time.
 				resp.Answer = nil
 				return
 			}
-			selectionAt, selectionHint := capture.selection(stage, hint)
-			rrs, audit, _ := rrForEdgeDNSRecordWithGeoAuditAt(records[0], name, q.Qtype, selectionHint, nil, nil, selectionAt)
+			selectionAt, selectionHint := capture.selection(stage, hint, now)
+			hasReadiness := len(entry.plan.Records) > 0 && len(entry.plan.Records[0].Targets) > 0
 			var passive *dnsPassiveASNSelection
+			var excluded []edgequality.PassiveEndpoint
 			if capture != nil && capture.replaying && stage != nil && capture.selectionCursor > 0 && capture.selectionCursor <= len(stage.Selections) {
 				passive = stage.Selections[capture.selectionCursor-1].PassiveASN
-			} else if len(runtime) == 1 && entry.hosted == nil {
-				passive = st.passiveASNSelection(runtime[0], req, remote, records[0], audit, selectionAt, len(entry.plan.Records) > 0 && len(entry.plan.Records[0].Targets) > 0)
+				if passive != nil {
+					excluded = passive.Excluded
+				}
+			} else if len(runtime) == 1 && entry.hosted == nil && hasReadiness {
+				excluded = st.forwardingExclusions(runtime[0], records[0])
+			}
+			if len(excluded) > 0 {
+				excludeForwardingFailures(&records[0], excluded)
+			}
+			rrs, audit, _ := rrForEdgeDNSRecordWithGeoAuditAt(records[0], name, q.Qtype, selectionHint, nil, nil, selectionAt)
+			if len(runtime) == 1 && entry.hosted == nil && (capture == nil || !capture.replaying) {
+				passive = st.passiveASNSelection(runtime[0], req, remote, records[0], audit, selectionAt, hasReadiness)
+				if len(excluded) > 0 {
+					passive.Excluded = excluded
+					passive.Decision.ObservationDigest = runtime[0].view.Digest
+					passive.Decision.Mode = "active"
+					if len(rrs) == 0 {
+						passive.Decision.Reason = "forwarding_failure_no_alternative"
+					} else if passive.Chosen == nil {
+						passive.Decision.Reason = "passive_forwarding_failover"
+						passive.TTL = uint32(max(1, min(30, runtime[0].view.ExpiresAt.Sub(selectionAt)/time.Second)))
+					}
+				}
 				if stage != nil && len(stage.Selections) > 0 {
 					stage.Selections[len(stage.Selections)-1].PassiveASN = passive
 				}

@@ -235,6 +235,13 @@ func (cluster *kubectlCluster) applyEdgeGroupAB(ctx context.Context, release dec
 	return executeEdgeGroupAB(ctx, runtime, release, transition, target)
 }
 
+func (cluster *kubectlCluster) readEdgeReleasePredecessor(ctx context.Context, release declarativerelease.PlanRelease, transition declarativerelease.EdgeGroupABTransition) (edgeGroupState, error) {
+	if err := requireEdgeWorkloadNoFrontRepair(ctx, cluster.resources, release.Workload.Namespace, transition.GroupID); err != nil {
+		return edgeGroupState{}, fmt.Errorf("prepare Worker group %s: %w", transition.GroupID, err)
+	}
+	return cluster.readEdgeGroupState(ctx, release, transition)
+}
+
 func requireEdgeWorkloadNoFrontRepair(ctx context.Context, client dynamic.Interface, namespace, group string) error {
 	resource := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).Namespace(namespace)
 	object, err := resource.Get(ctx, releaseguardian.FrontRepairFenceName(group), metav1.GetOptions{})

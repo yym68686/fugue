@@ -59,6 +59,20 @@ func TestEdgeWorkloadRefusesDurableFrontRepairFence(t *testing.T) {
 			if err := requireEdgeWorkloadNoFrontRepair(context.Background(), client, namespace, group); (err != nil) != tc.wantError {
 				t.Fatalf("unexpected release gate decision: %v", err)
 			}
+			if tc.wantError {
+				client.ClearActions()
+				cluster := kubectlCluster{resources: client}
+				release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Namespace: namespace}}
+				_, err := cluster.readEdgeReleasePredecessor(context.Background(), release, declarativerelease.EdgeGroupABTransition{GroupID: group})
+				if err == nil || errors.Is(err, releaseguardian.ErrNodeWorkerGroupMode) != tc.nodeMode || len(client.Actions()) == 0 {
+					t.Fatalf("preparation did not respect authority: %v", err)
+				}
+				for _, action := range client.Actions() {
+					if !action.Matches("get", "configmaps") {
+						t.Fatalf("unexpected operation before authority check: %v", action)
+					}
+				}
+			}
 		})
 	}
 }

@@ -283,8 +283,7 @@ func (capture *dnsDecisionCapture) begin(state *dnsServingState, request *dns.Ms
 	return stage, hint
 }
 
-func (capture *dnsDecisionCapture) selection(stage *dnsDecisionStage, hint dnsGeoHint) (time.Time, dnsGeoHint) {
-	now := time.Now().UTC()
+func (capture *dnsDecisionCapture) selection(stage *dnsDecisionStage, hint dnsGeoHint, now time.Time) (time.Time, dnsGeoHint) {
 	if capture == nil || stage == nil {
 		return now, hint
 	}

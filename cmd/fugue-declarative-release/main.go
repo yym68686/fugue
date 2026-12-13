@@ -722,8 +722,14 @@ func runPrepare(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	prepareTimeout := 3 * time.Minute
+	if release.Transition != nil && release.Transition.EdgeGroupAB != nil {
+		prepareTimeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), prepareTimeout)
+	defer cancel()
 	if release.Transition != nil && release.Transition.EdgeGroupAB != nil && release.Delivery != nil && release.Delivery.Writer == "guardian" {
-		state, stateErr := cluster.readEdgeGroupState(context.Background(), release, *release.Transition.EdgeGroupAB)
+		state, stateErr := cluster.readEdgeReleasePredecessor(ctx, release, *release.Transition.EdgeGroupAB)
 		if stateErr != nil {
 			return fmt.Errorf("read edge candidate active slot: %w", stateErr)
 		}
@@ -732,12 +738,6 @@ func runPrepare(args []string, output io.Writer) error {
 			return err
 		}
 	}
-	prepareTimeout := 3 * time.Minute
-	if release.Transition != nil && release.Transition.EdgeGroupAB != nil {
-		prepareTimeout = 5 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), prepareTimeout)
-	defer cancel()
 	prepared, err := declarativerelease.PrepareExecution(ctx, cluster, plan, args[2], receipt, rendered, time.Now())
 	if err != nil {
 		return err
