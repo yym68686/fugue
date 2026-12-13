@@ -760,6 +760,24 @@ def verify_public_dns_targets(base, proxy, check):
         time.sleep(5)
 
 
+def without_managed_rules(config, *, loaded=False):
+    # The projected config uses two spaces, Prometheus normalizes lists to column zero.
+    paths = {p.lstrip() if loaded else p for p in (LIFECYCLE_RULE_PATH, TRAFFIC_RULE_PATH, BACKUP_RULE_PATH)}
+    seen = set()
+    result = []
+    in_rules = False
+    for line in config.splitlines(keepends=True):
+        if line.strip() and not line.startswith((" ", "-", "#")):
+            in_rules = line.rstrip() == "rule_files:"
+        if line in paths:
+            if not in_rules or line in seen:
+                raise ValueError("misplaced or duplicate managed rule path")
+            seen.add(line)
+            continue
+        result.append(line)
+    return "".join(result)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("policy")
@@ -800,18 +818,24 @@ def main():
     newly_selected = cadvisor_nodes.keys() - previous_cadvisor_selection(old)
     previous_kubelet_dedup = previous_kubelet_dedup_selection(old)
     newly_kubelet = (kubelet_drop_nodes.keys() | kubelet_dedup_nodes.keys()) - (previous_kubelet_selection(old) | previous_kubelet_dedup)
-    rollback_needed = bool(newly_selected or newly_kubelet)
+    rules_only = changed and without_managed_rules(old) == without_managed_rules(new)
+    rollback_needed = rules_only or bool(newly_selected or newly_kubelet)
+    loaded_before = {}
     previous_targets = {}
     previous_kubelet_targets = {}
     for pod in pods:
         name = pod["metadata"]["name"]
         proxy = prometheus_pod_proxy(policy["namespace"], name)
-        check_config = read_loaded_config(proxy) if policy.get("etcdDirectCutover") is True else old
-        verify_etcd_direct_cutover(proxy, base, policy, check_config)
-        previous_targets[name] = verify_cadvisor_direct_cutover(
-            proxy, base, cadvisor_nodes, require_comparator=newly_selected)
-        previous_kubelet_targets[name] = verify_kubelet_direct_cutover(
-            proxy, base, kubelet_drop_nodes, kubelet_dedup_nodes, require_comparator=newly_kubelet, already_deduped=previous_kubelet_dedup)
+        if rules_only:
+            wait_for_prometheus_projection(base, policy, name, old)
+            loaded_before[name] = read_loaded_config(proxy)
+        else:
+            check_config = read_loaded_config(proxy) if policy.get("etcdDirectCutover") is True else old
+            verify_etcd_direct_cutover(proxy, base, policy, check_config)
+            previous_targets[name] = verify_cadvisor_direct_cutover(
+                proxy, base, cadvisor_nodes, require_comparator=newly_selected)
+            previous_kubelet_targets[name] = verify_kubelet_direct_cutover(
+                proxy, base, kubelet_drop_nodes, kubelet_dedup_nodes, require_comparator=newly_kubelet, already_deduped=previous_kubelet_dedup)
         for body, _ in files.values():
             if body is not None:
                 run(base + ["exec", "-i", pod["metadata"]["name"], "-c", policy["container"], "--", "/bin/promtool", "check", "rules", "/dev/stdin"], body)
@@ -831,7 +855,7 @@ def main():
                 del applied_data[filename]
         run(base + ["patch", "configmap", policy["configMap"], "--type=json", "--patch-file=/dev/stdin"], json.dumps(patch))
     try:
-        verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes, kubelet_drop_nodes, kubelet_dedup_nodes)
+        verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes, kubelet_drop_nodes, kubelet_dedup_nodes, loaded_before)
     except Exception:
         if changed and rollback_needed:
             restore_failed_cutover(base, policy, cm, applied_data, pods, previous_targets, previous_kubelet_targets)
@@ -839,7 +863,7 @@ def main():
     print("Prometheus scrape policy loaded without replacing Pods or TSDB")
 
 
-def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes, kubelet_drop_nodes=None, kubelet_dedup_nodes=None):
+def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes, kubelet_drop_nodes=None, kubelet_dedup_nodes=None, loaded_before=None):
     for pod in pods:
         name = pod["metadata"]["name"]
         deadline = time.monotonic() + 180
@@ -868,26 +892,31 @@ def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes,
             if time.monotonic() >= deadline:
                 raise RuntimeError("Prometheus did not load the new scrape policy")
             time.sleep(2)
-        if policy.get("etcdDirectCutover") is True:
-            # Check member identity again after loading. Count-only PromQL
-            # predicates cannot detect an inventory change during projection.
-            verify_etcd_direct_cutover(proxy, base, policy, yaml)
-        if cadvisor_nodes:
-            deadline = time.monotonic() + 20
-            while cadvisor_active_proxy_nodes(proxy) & cadvisor_nodes.keys():
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("selected cAdvisor proxy targets have not converged")
-                time.sleep(2)
-        verify_cadvisor_direct_cutover(proxy, base, cadvisor_nodes, loaded=True)
-        if kubelet_drop_nodes:
-            deadline = time.monotonic() + 20
-            while kubelet_active_proxy_nodes(proxy) & kubelet_drop_nodes.keys():
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("selected kubelet proxy targets have not converged")
-                time.sleep(2)
-        if kubelet_drop_nodes or kubelet_dedup_nodes:
-            verify_kubelet_direct_cutover(proxy, base, kubelet_drop_nodes or {}, kubelet_dedup_nodes or {}, loaded=True)
-        verify_queries(proxy, policy.get("verificationQueries", []))
+        if loaded_before:
+            before = loaded_before[pod["metadata"]["name"]]
+            if without_managed_rules(yaml, loaded=True) != without_managed_rules(before, loaded=True):
+                raise RuntimeError("Prometheus scrape configuration changed during a rules-only reload")
+        else:
+            if policy.get("etcdDirectCutover") is True:
+                # Check member identity again after loading. Count-only PromQL
+                # predicates cannot detect an inventory change during projection.
+                verify_etcd_direct_cutover(proxy, base, policy, yaml)
+            if cadvisor_nodes:
+                deadline = time.monotonic() + 20
+                while cadvisor_active_proxy_nodes(proxy) & cadvisor_nodes.keys():
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("selected cAdvisor proxy targets have not converged")
+                    time.sleep(2)
+            verify_cadvisor_direct_cutover(proxy, base, cadvisor_nodes, loaded=True)
+            if kubelet_drop_nodes:
+                deadline = time.monotonic() + 20
+                while kubelet_active_proxy_nodes(proxy) & kubelet_drop_nodes.keys():
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("selected kubelet proxy targets have not converged")
+                    time.sleep(2)
+            if kubelet_drop_nodes or kubelet_dedup_nodes:
+                verify_kubelet_direct_cutover(proxy, base, kubelet_drop_nodes or {}, kubelet_dedup_nodes or {}, loaded=True)
+            verify_queries(proxy, policy.get("verificationQueries", []))
         if any(body is not None for body, _ in files.values()):
             loaded_rules = json.loads(run(['kubectl', 'get', '--raw', proxy + '/api/v1/rules']))
             groups = loaded_rules.get('data', {}).get('groups', [])
@@ -904,7 +933,7 @@ def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes,
                     {r.get('name') for r in g.get('rules', [])} == {'FugueBackupScheduleBlocked', 'FugueBackupSuccessOverdue'}
                     for g in groups):
                 raise RuntimeError('Prometheus did not load backup freshness alerts')
-        if policy.get("publicDNSTargets"):
+        if not loaded_before and policy.get("publicDNSTargets"):
             verify_public_dns_targets(base, proxy, policy["publicDNSTargets"])
 
 

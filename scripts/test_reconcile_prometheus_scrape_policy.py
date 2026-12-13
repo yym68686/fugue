@@ -142,6 +142,52 @@ class ScrapePolicyTest(unittest.TestCase):
         self.assertIn("storage_available", HEARTBEAT_SCRAPE)
         self.assertIn("timestamp(", HEARTBEAT_SCRAPE)
 
+    def test_only_managed_rule_paths_can_change_without_a_scrape_cutover(self):
+        from scripts.reconcile_prometheus_scrape_policy import BACKUP_RULE_PATH, without_managed_rules
+        for loaded in (True, False):
+            with self.subTest(loaded=loaded):
+                path = BACKUP_RULE_PATH.lstrip() if loaded else BACKUP_RULE_PATH
+                before = "rule_files:\n- /unmanaged.yml\nscrape_configs:\n- job_name: existing\n"
+                added = before.replace("rule_files:\n", "rule_files:\n" + path)
+                self.assertEqual(without_managed_rules(added, loaded=loaded), before)
+                for change in ("existing", "unmanaged"):
+                    self.assertNotEqual(without_managed_rules(added.replace(change, "other"), loaded=loaded), before)
+                with self.assertRaises(ValueError):
+                    without_managed_rules(before + path, loaded=loaded)
+                with self.assertRaises(ValueError):
+                    without_managed_rules(added.replace(path, path + path), loaded=loaded)
+
+    def test_rules_reload_verifies_live_scrapes_and_rules_without_repeating_cutover(self):
+        from scripts import reconcile_prometheus_scrape_policy as policy
+        before = "rule_files:\n- /external.yml\nscrape_configs:\n- job_name: existing\n"
+        added = before.replace("rule_files:\n", "rule_files:\n" + policy.BACKUP_RULE_PATH.lstrip())
+        config = dict(namespace="system", container="prometheus", configPath="/etc/prometheus/prometheus.yml",
+                      componentPorts=["existing"], publicDNSTargets={"required": True})
+        files = {policy.TRAFFIC_RULE_FILE: (None, ""), policy.BACKUP_RULE_FILE: ("rules", "")}
+        groups = [dict(name="fugue-backup-freshness", rules=[dict(name="FugueBackupScheduleBlocked"),
+                                                         dict(name="FugueBackupSuccessOverdue")])]
+
+        def run(args):
+            if args[-1].endswith("/api/v1/rules"):
+                return json.dumps({"data": {"groups": groups}})
+            return "rules"
+
+        def verify():
+            policy.verify_applied_policy([], config, [{"metadata": {"name": "pod"}}], added, files,
+                                         None, {"node": "uid"}, loaded_before={"pod": before})
+
+        with patch.object(policy, "wait_for_prometheus_projection"), patch.object(policy, "run", run), \
+             patch.object(policy, "reload_prometheus"), patch.object(policy, "read_loaded_config", return_value=added) as loaded, \
+             patch.object(policy, "verify_cadvisor_direct_cutover") as cutover:
+            verify()
+            cutover.assert_not_called()
+            groups.clear()
+            with self.assertRaisesRegex(RuntimeError, "freshness alerts"):
+                verify()
+            loaded.return_value = added + "- job_name: unexpected\n"
+            with self.assertRaisesRegex(RuntimeError, "scrape configuration changed"):
+                verify()
+
     def test_backup_freshness_rules_share_chart_source_and_are_reversible(self):
         from scripts.reconcile_prometheus_scrape_policy import backup_rules, BACKUP_RULE_PATH
         policy = json.loads(Path("deploy/environments/production/observability/scrape-policy.json").read_text())
