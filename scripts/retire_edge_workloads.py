@@ -165,10 +165,8 @@ def workload_dependencies(obj, members, services, references, kube):
 
 def inventory(kube, config):
     def listed(kind):
-        prefix = () if kind == 'nodes' else ('-n', config['namespace'])
-        if kind == 'endpointslices':
-            prefix = ('-A',)
-        items = json.loads(kube(*prefix, 'get', kind, '-o', 'json'))['items']
+        scope = {'nodes': (), 'endpointslices': ('-A',)}.get(kind, ('-n', config['namespace']))
+        items = json.loads(kube('get', kind, '-o', 'json', *scope))['items']
         if not isinstance(items, list):
             raise RuntimeError('invalid ' + kind + ' inventory')
         return items

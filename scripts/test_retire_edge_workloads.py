@@ -40,12 +40,12 @@ class Cluster:
               'ownerReferences': refs}, 'spec': {'nodeName': 'node-a'}, 'status': {'podIP': '192.0.2.5'}})
 
     def kube(self, *args):
-        if args[0] == '-A':
-            args = args[1:]
         if args[:2] == ('-n', 'system'):
             args = args[2:]
         action, kind, name = args[:3]
         if kind in self.resources:
+            scope = {'nodes': (), 'endpointslices': ('-A',)}.get(kind, ('-n', 'system'))
+            assert args == ('get', kind, '-o', 'json', *scope)
             return json.dumps({'items': self.resources[kind]})
         obj = self.workloads[name]
         if action == 'get':
