@@ -159,6 +159,42 @@ class IdleSlotPreparationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 idle.require_empty_tcp(tables, "a" if slot == "b" else "b")
 
+    def test_never_activated_installation_is_not_a_drained_process(self):
+        header = "sl local_address rem_address st\n"
+        empty = header + "1: 00000000:1E98 00000000:0000 0A\n" + header
+        idle.require_empty_tcp(empty, "a", unprepared=True)
+        with self.assertRaises(ValueError):
+            idle.require_empty_tcp(empty, "a")
+        for row in ("1: 00000000:46A0 00000000:0000 0A", "2: 00000000:480B 00000000:0000 06",
+                    "3: 00000000:480B 00000000:0000 01"):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                idle.require_empty_tcp(empty + row, "a", unprepared=True)
+        with self.assertRaises(ValueError):
+            idle.require_empty_tcp(header, "a", unprepared=True)
+
+        install = dict(source="a"*40, imageDigest="sha256:"+"b"*64)
+        cfg = dict(active=dict(generation=12, podUID="other"), front=dict(podUID="front"), group="region", slot="a", unpreparedInstallation=install)
+        pod = dict(metadata=dict(uid="idle", creationTimestamp="2026-01-02T00:00:00Z"),
+                   spec=dict(containers=[dict(name="edge", env=[dict(name="FUGUE_EDGE_REQUIRE_LISTENER_PREPARATION", value="true")])]))
+        active = dict(worker_source_commit="s", worker_image_digest="i", bundle_generation="v")
+        state = dict(generation=12, active_slot="b", updated_at="2026-01-01T12:00:00Z", **active)
+        prep = dict(schema="edge-worker-publication-preparation/v1", previous=dict(generation=11, edge_group_id="region"),
+                    target_slot="b", expires_at="2026-01-01T12:01:00Z", **active)
+        journal = dict(candidate_worker_uid="other", predecessor_worker_uid="earlier",
+                       expected=prep["previous"], recipient=dict(pod_uid="front"))
+        bindings = dict(schema="fugue.worker-fixed-bindings/v1", journals=[journal])
+        with patch.object(idle.handoff, "pin_image") as pin:
+            idle.require_unprepared(cfg, pod, state, prep, bindings)
+            self.assertEqual([call.args[1] for call in pin.call_args_list], ["edge", "caddy"])
+            for obj, drift in [(prep, dict(target_slot="a")), (prep, dict(previous=dict(generation=12))),
+                               (prep, dict(expires_at="2026-01-02T00:01:00Z")),
+                               (journal, dict(candidate_worker_uid="idle")), (journal, dict(predecessor_worker_uid="idle")),
+                               (state, dict(active_slot="a")), (state, dict(generation=13)),
+                               (state, dict(updated_at="2026-01-02T00:00:01Z")),
+                               (pod["spec"]["containers"][0], dict(env=[]))]:
+                with self.subTest(drift=drift), patch.dict(obj, drift), self.assertRaises(ValueError):
+                    idle.require_unprepared(cfg, pod, state, prep, bindings)
+
     def test_explicit_slot_requires_bound_history_before_parking(self):
         uid = "10000000-0000-4000-8000-000000000001"
         proof = dict(journalDigest="sha256:" + "a" * 64, archiveUID=uid, drainUID=uid, resultUID=uid)
