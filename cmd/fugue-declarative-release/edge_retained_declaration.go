@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"time"
 
@@ -23,8 +24,12 @@ func (cluster *kubectlCluster) bindServingEdgeDeclaration(plan declarativereleas
 	transition := *release.Transition.EdgeGroupAB
 	name := edgeWorkerName(transition, state.ActiveSlot)
 	declared, err := declaredEdgeDaemonSetTarget(bound.Forward, release, name, transition.WorkerContainer)
-	if err != nil || edgePodsMatchTarget(edgeWorkerPods(state, state.ActiveSlot), declared) {
+	if err != nil {
 		return bound, err
+	}
+	if edgePodsMatchTarget(edgeWorkerPods(state, state.ActiveSlot), declared) {
+		identity := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: release.Workload.Namespace, Name: name}
+		return cluster.retainAppliedIdentityArgs(identity, rendered.Forward, bound)
 	}
 	if release.SupersedesFailedConfigSHA == "" {
 		return bound, errors.New("retained active Worker differs from the verified LKG declaration")
@@ -123,6 +128,71 @@ func (cluster *kubectlCluster) bindServingEdgeDeclaration(plan declarativereleas
 	bound.Forward, err = declarativerelease.CanonicalJSON(forward)
 	bound.ForwardDigest = digestBytesLocal(bound.Forward)
 	return bound, err
+}
+
+func workerIdentityInit(item map[string]any) map[string]any {
+	template := mapField(mapField(item, "spec"), "template")
+	containers, _ := mapField(template, "spec")["initContainers"].([]any)
+	for _, entry := range containers {
+		container, _ := entry.(map[string]any)
+		if container["name"] == "edge-workload-identity" {
+			return container
+		}
+	}
+	return nil
+}
+
+// Preserve only a reviewed identity script already installed on the serving slot.
+func (cluster *kubectlCluster) retainAppliedIdentityArgs(id declarativerelease.ResourceIdentity, candidate []byte, bound declarativerelease.RenderedManifests) (declarativerelease.RenderedManifests, error) {
+	next, err := declarativerelease.ResourceSetItem(candidate, id)
+	if err != nil {
+		return bound, err
+	}
+	previous, err := declarativerelease.ResourceSetItem(bound.LKG, id)
+	if err != nil {
+		return bound, err
+	}
+	args, _ := workerIdentityInit(next)["args"].([]any)
+	old := workerIdentityInit(previous)
+	if len(args) == 0 || old == nil || reflect.DeepEqual(args, old["args"]) {
+		return bound, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	raw, err := cluster.getResource(ctx, id)
+	if err != nil {
+		return bound, err
+	}
+	live, err := decodeJSONObject(raw)
+	if err != nil {
+		return bound, err
+	}
+	if !reflect.DeepEqual(workerIdentityInit(live)["args"], args) {
+		return bound, nil
+	}
+	for _, manifest := range []*[]byte{&bound.Forward, &bound.LKG} {
+		set, err := declarativerelease.DecodeResourceSet(bytes.NewReader(*manifest))
+		if err != nil {
+			return bound, err
+		}
+		for _, item := range set.Items {
+			metadata := mapField(item, "metadata")
+			if item["kind"] == id.Kind && metadata["name"] == id.Name && metadata["namespace"] == id.Namespace {
+				init := workerIdentityInit(item)
+				if init == nil || !reflect.DeepEqual(init["args"], old["args"]) {
+					return bound, errors.New("serving identity initializer differs from predecessor")
+				}
+				init["args"] = args
+			}
+		}
+		*manifest, err = declarativerelease.CanonicalJSON(set)
+		if err != nil {
+			return bound, err
+		}
+	}
+	bound.ForwardDigest = digestBytesLocal(bound.Forward)
+	bound.LKGDigest = digestBytesLocal(bound.LKG)
+	return bound, nil
 }
 
 func retainedWorkerDeclarationMatches(candidate, target declarativerelease.TargetIdentity, declared, live map[string]any) bool {
