@@ -39,7 +39,23 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	want = append(want, "edge-client-dns-de-f", "edge-client-dns-us-f")
 	want = append(want, "edge-client-dns-de-g", "edge-client-dns-de-h")
 	want = append(want, "edge-client-dns-independent-a", "edge-client-dns-independent-b")
-	want = append(want, "edge-worker-us-bwg-b-hosted", "edge-worker-us-primary-a", "edge-worker-us-primary-a-hosted", "edge-worker-us-primary-a-vip", "edge-worker-us-primary-b-hosted", "edge-worker-us-primary-prewarm")
+	want = append(want, "edge-worker-us-primary-prewarm")
+	guards, err := filepath.Glob(filepath.Join(filepath.Dir(filename), "*", "idle-slot.json"))
+	mustNoErr(t, err)
+	for _, guard := range guards {
+		var declaration struct {
+			Next struct {
+				Component  string
+				Controller string
+			}
+		}
+		body, err := os.ReadFile(guard)
+		mustNoErr(t, err)
+		mustNoErr(t, json.Unmarshal(body, &declaration))
+		identifier := filepath.Base(filepath.Dir(guard))
+		testkit.Require(t, declaration.Next.Component == identifier && declaration.Next.Controller == "fugue-"+identifier, "idle slot guard must bind its exact component and controller", guard)
+		want = append(want, identifier)
+	}
 	want = append(want, "edge-worker-de-independent", "edge-worker-de-overlap-prewarm", "edge-worker-us-primary-independent")
 	for _, group := range edgeRegistry.Groups {
 		want = append(want, group.Client.ID, group.Control.ID, group.Worker.ID)
