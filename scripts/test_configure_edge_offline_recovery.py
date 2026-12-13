@@ -5,6 +5,29 @@ from scripts import configure_edge_offline as offline
 from scripts import test_configure_edge_offline as fixtures
 
 class OfflineRecoveryConfigurationTests(unittest.TestCase):
+    def test_provider_report_preserves_pinned_checkpoint(self):
+        config, _ = fixtures.OfflineConfigurationTests().fixture()
+        policy = config['projection_policy']
+        hold = policy['offline_edges'][0]
+        reset = dict(mode='provider_reported', provider_public_key='ab' * 32)
+        hold.update(reason='quota_exhausted', recovery=dict(passive_since='2030-01-01T00:00:00Z',
+                    success_threshold=1, failure_threshold=1, quota_reset=reset))
+        before = copy.deepcopy(policy)
+        instant = datetime.datetime.fromisoformat('2030-01-02T00:00:00+00:00')
+        self.assertFalse(offline.quota_authorized(hold['recovery'], instant))
+        checkpoint = offline.recovery_declaration_digest(hold)
+        policy['generation'] = 'next'
+        reset.update(reset_at='2030-01-02T00:00:00Z', provider_signature='ab' * 64)
+        self.assertEqual(offline.check_delta(before, policy), hold['edge_id'])
+        self.assertEqual(offline.recovery_declaration_digest(hold), checkpoint)
+        self.assertFalse(offline.quota_authorized(hold['recovery'], instant - datetime.timedelta(seconds=1)))
+        for change in [dict(provider_public_key='cd' * 32), dict(reset_at='2029-12-31T00:00:00Z'),
+                       dict(provider_signature='invalid'), dict(mode='manual')]:
+            changed = copy.deepcopy(policy)
+            changed['offline_edges'][0]['recovery']['quota_reset'].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                offline.check_delta(before, changed)
+
     def test_calendar_reset_uses_latest_exhaustion(self):
         config, _ = fixtures.OfflineConfigurationTests().fixture()
         hold = config['projection_policy']['offline_edges'][0]

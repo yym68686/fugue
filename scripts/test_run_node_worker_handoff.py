@@ -146,6 +146,35 @@ def pinned():
 
 
 class NodeWorkerDriverTests(unittest.TestCase):
+    def test_independent_qualification_before_claim(self):
+        config = independent_declaration()
+        config['guardian']['proberDeployment'] = 'independent-prober'
+        cluster = driver.ActiveCluster(driver.validate(config))
+        selected = {'metadata': {'name': 'front', 'uid': config['nodeUID']}}
+        entry = dict(group=config['group'], node=config['node'], node_uid=config['nodeUID'],
+                     service_uid=config['front']['uid'], probe_service_uid=config['probeIngress']['uid'], address=config['front']['address'])
+        def actor(role):
+            env = [{'name': 'FUGUE_RELEASE_GUARDIAN_' + key, 'value': value} for key, value in {
+                'ROLE': role, 'NODE_WORKER_INDEPENDENT': 'true', 'NODE_WORKER_INGRESSES': json.dumps([entry]),
+                'CANDIDATE_CANARY': ','.join([config['group'], 'other-a', 'other-b', *[config['probe'][key] for key in ('host', 'path', 'bodyDigest')]])}.items()]
+            return {'spec': {'containers': [{'name': 'release-guardian', 'env': env}]}}
+        guardian = actor('guardian')
+        slot = config['expected']['active_slot']
+        socket = dict(front_uid=config['nodeUID'], slot=slot, target=entry['address'] + (':18443' if slot == 'a' else ':28443'))
+        result = dict(schema='edge-node-worker-prober-readonly/v1', authorizes_traffic=False, group=config['group'], samples=2,
+                      public=dict(socket, id='first'), probe=dict(socket, id='second'))
+        with patch.object(cluster, 'deployment_actor', return_value=actor('canary-prober')), patch.object(cluster, 'exec_guardian') as invoke:
+            invoke.return_value = json.dumps(result).encode()
+            self.assertEqual(cluster.qualify_ingress(selected, guardian), result)
+            invoke.return_value = json.dumps(dict(result, probe=result['public'])).encode()
+            with self.assertRaisesRegex(ValueError, 'distinct sockets'):
+                cluster.qualify_ingress(selected, guardian)
+            invoke.reset_mock()
+            entry['probe_service_uid'] = 'replaced'
+            with self.assertRaisesRegex(ValueError, 'both Services'):
+                cluster.qualify_ingress(selected, actor('guardian'))
+            invoke.assert_not_called()
+
     def test_overlap_predecessor_requires_independent_fixed_handoff(self):
         config = dict(independent_declaration(), overlapPredecessor=True)
         self.assertEqual(driver.validate(config), config)

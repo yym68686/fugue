@@ -98,6 +98,9 @@ func ValidateOfflineEdges(holds []OfflineEdge) error {
 			if err := hold.Recovery.Validate(); err != nil {
 				return err
 			}
+			if reset := hold.Recovery.QuotaReset; reset != nil && reset.ProviderSignature != "" && !hold.providerReportValid() {
+				return fmt.Errorf("invalid provider quota reset signature for suspended endpoint")
+			}
 			if p := hold.Recovery.Capacity; p != nil && slices.Contains(p.ReferenceEdgeIDs, hold.EdgeID) {
 				return fmt.Errorf("capacity reference must be another physical Edge")
 			}
@@ -259,6 +262,9 @@ func validateOfflinePolicyDelta(previous, next ProjectionPolicyInput) error {
 	changes := 0
 	for _, hold := range next.OfflineEdges {
 		if old, exists := before[hold.EdgeID]; !exists || !reflect.DeepEqual(old, hold) {
+			if hold.Recovery != nil && hold.Recovery.QuotaReset != nil && hold.Recovery.QuotaReset.ProviderSignature != "" && !reflect.DeepEqual(old, hold.pendingProviderHold()) {
+				return fmt.Errorf("quota report requires the exact predecessor hold with a pinned provider key")
+			}
 			changes++
 		}
 		delete(before, hold.EdgeID)

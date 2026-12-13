@@ -123,6 +123,9 @@ func OfflineRecoveryKey(hold OfflineEdge) string {
 	return "edge-offline-recovery/" + OfflineRecoveryDigest(hold)
 }
 func OfflineRecoveryDigest(hold OfflineEdge) string {
+	if hold.Recovery != nil && hold.Recovery.QuotaReset != nil && hold.Recovery.QuotaReset.ProviderSignature != "" {
+		hold = hold.pendingProviderHold()
+	}
 	// A separate hosted Worker registration is not new DNS recovery evidence
 	// and must not reset or advance the existing DNS recovery window.
 	hold.KeepHostedRouteTLS = false

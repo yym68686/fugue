@@ -284,7 +284,36 @@ retained throughout; do not edit expected-consumer rows or bypass freshness.
 
 ## Automatic recovery of a suspended public endpoint
 
-An `offline_edges` entry may include a `recovery` policy. It declares a static
+For dynamic Edge use `recovery.passive_since` with `failure_threshold` 1 and
+`success_threshold` 1–5. The global producer rechecks the selected Worker,
+Front, route, enrollment and active restrictions. At the end of a forwarding
+cooldown (1, 5, 15, 30, then 60 minutes) it can sign trial eligibility with
+zero requests. Only distinct successful business requests confirm recovery.
+Read the active DNS consumers and selected endpoints separately. An idle
+Worker can be ready with no business success. Guardian release checks and
+connection drain witnesses never grant quota or qualify as business traffic.
+
+For `quota_exhausted`, set `passive_since` to the latest exhaustion. Omit
+`quota_reset` or select `manual` to retain the restriction until an explicit
+change. `scheduled_reset` takes either a UTC `reset_at` or `monthly_day` and
+`time_zone`. The first local midnight after exhaustion on that day applies,
+clamped to the last day of a short month. Ambiguous or missing boundaries
+keep the restriction. Estimated dates never authorize a reset.
+
+For `provider_reported`, first pin the trusted provider's Ed25519 public key
+as lowercase hex in `provider_public_key` using the signed offline policy.
+The provider must attest to the exact pending hold. The UTF-8 message is
+`fugue.edge-quota-reset/v1`, the pending `OfflineRecoveryDigest` (including
+`sha256:`), and the observed UTC `reset_at` formatted `YYYY-MM-DDTHH:MM:SSZ`,
+separated by LF without a trailing newline. Submit the timestamp and lowercase
+hex `provider_signature` together through `edge_offline_configuration`.
+The API verifies the signature and checks the pinned predecessor before
+activation. The report preserves the existing cooldown. A new exhaustion
+requires a new pending declaration. No provider integration is assumed.
+
+### Legacy probe declarations
+
+An existing probe-based `recovery` policy declares a static
 platform hostname/path to probe, an interval of 300–3600 seconds, a timeout of
 1–5 seconds, 2–5 consecutive successes, a failure threshold of 1–3, and bounded
 evidence freshness. The freshness bound must cover at least two intervals plus

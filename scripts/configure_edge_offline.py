@@ -84,13 +84,19 @@ def holds(policy):
                 reset = p['quota_reset']
                 if hold['reason'] != 'quota_exhausted' or not isinstance(reset, dict):
                     raise ValueError('quota reset requires a quota hold')
-                if reset.get('mode') == 'scheduled_reset' and set(reset) == {'mode', 'reset_at'} and isinstance(reset['reset_at'], str):
+                provider = reset.get('mode') == 'provider_reported'
+                if provider and 'provider_public_key' in reset and (not isinstance(reset['provider_public_key'], str) or not re.fullmatch('[a-f0-9]{64}', reset['provider_public_key'])):
+                    raise ValueError('canonical provider public key required')
+                report = provider and set(reset) == {'mode', 'provider_public_key', 'reset_at', 'provider_signature'}
+                if report and (not isinstance(reset['provider_signature'], str) or not re.fullmatch('[a-f0-9]{128}', reset['provider_signature'])):
+                    raise ValueError('canonical provider signature required')
+                if (report or reset.get('mode') == 'scheduled_reset' and set(reset) == {'mode', 'reset_at'}) and isinstance(reset['reset_at'], str):
                     instant = datetime.datetime.strptime(reset['reset_at'], '%Y-%m-%dT%H:%M:%SZ')
                     if instant <= since or instant.isoformat() + 'Z' != reset['reset_at']:
                         raise ValueError('invalid authorized UTC reset instant')
                 elif reset.get('mode') == 'scheduled_reset' and set(reset) == {'mode', 'monthly_day', 'time_zone'}:
                     monthly_boundary(p)
-                elif reset not in ({'mode': 'manual'}, {'mode': 'provider_reported'}):
+                elif reset != {'mode': 'manual'} and not (provider and set(reset) <= {'mode', 'provider_public_key'}):
                     raise ValueError('invalid quota reset policy')
             if (since.isoformat() + 'Z' != p['passive_since'] or since == datetime.datetime.min
                     or type(p['success_threshold']) is not int or not 1 <= p['success_threshold'] <= 5
@@ -224,6 +230,12 @@ def check_delta(previous, successor):
     new.pop('offline_edges', None)
     if len(changed) != 1 or old != new:
         raise ValueError('only one offline hold may change; all other constraints must remain identical')
+    pending = copy.deepcopy(after.get(changed[0], {}))
+    reset = pending.get('recovery', {}).get('quota_reset', {})
+    if reset.pop('provider_signature', None):
+        reset.pop('reset_at')
+        if pending != before.get(changed[0]):
+            raise ValueError('provider key must already be pinned to this exact quota hold')
     return changed[0]
 
 
@@ -240,7 +252,8 @@ def recovery_declaration_digest(hold):
         value['recovery'] = {}
         if 'quota_reset' in recovery:
             reset = recovery['quota_reset']
-            value['recovery']['quota_reset'] = {key: reset[key] for key in ('mode', 'reset_at', 'monthly_day', 'time_zone') if key in reset}
+            fields = ('mode', 'provider_public_key') if reset['mode'] == 'provider_reported' else ('mode', 'reset_at', 'monthly_day', 'time_zone')
+            value['recovery']['quota_reset'] = {key: reset[key] for key in fields if key in reset}
         if 'passive_since' in recovery:
             value['recovery']['passive_since'] = recovery['passive_since']
         for key in ('hostname', 'path', 'probe_interval_seconds', 'probe_timeout_seconds', 'success_threshold', 'failure_threshold', 'freshness_seconds'):
@@ -283,6 +296,9 @@ def monthly_boundary(policy):
 
 def quota_authorized(policy, at):
     reset = policy.get('quota_reset', {})
+    if reset.get('mode') == 'provider_reported':
+        return bool(reset.get('provider_signature') and reset.get('provider_public_key') and reset.get('reset_at') and
+                    at >= datetime.datetime.fromisoformat(reset['reset_at'].replace('Z', '+00:00')))
     if reset.get('mode') != 'scheduled_reset':
         return False
     if 'reset_at' in reset:
@@ -364,13 +380,13 @@ def validate_preview(previous, current, policy):
                     suspended.remove(hold['edge_id'])
                     break
                 continue
-            if 'quota_reset' in p and not quota_authorized(p, at):
-                continue
             success = datetime.datetime.fromisoformat(o['last_success'].replace('Z', '+00:00'))
             if 'passive_since' in p:
                 since = datetime.datetime.fromisoformat(p['passive_since'].replace('Z', '+00:00'))
                 identity = datetime.datetime.fromisoformat(o['passive_identity_since'].replace('Z', '+00:00'))
                 first = datetime.datetime.fromisoformat(o['first_success'].replace('Z', '+00:00'))
+                if hold['reason'] != 'network_unavailable' and not (hold['reason'] == 'quota_exhausted' and quota_authorized(p, first)):
+                    continue
                 failure = datetime.datetime.fromisoformat(o.get('passive_failure', p['passive_since']).replace('Z', '+00:00'))
                 if (since <= identity < first <= success <= attempt <= at and failure < first
                         and (p['success_threshold'] == 1 or first < success)

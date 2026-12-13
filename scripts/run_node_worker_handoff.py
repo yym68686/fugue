@@ -95,7 +95,10 @@ def validate(config):
         fields(diagnostic, "renewerImage trustConfigMap")
         require(matches(PINNED_IMAGE, diagnostic["renewerImage"]) and matches(DNS_NAME, diagnostic["trustConfigMap"]),
                 "diagnostic Front must pin the exact renewal image and trust ConfigMap")
-    fields(guardian, "deployment source imageDigest")
+    fields(guardian, "deployment source imageDigest" + (" proberDeployment" if "proberDeployment" in guardian else ""))
+    if "proberDeployment" in guardian:
+        require(config.get("evidenceProtocol") == "independent_canary_v1" and matches(NAME, guardian["proberDeployment"])
+                and guardian["proberDeployment"] != guardian["deployment"], "independent canary Deployment required")
     fixed = isinstance(candidate, dict) and "daemonSet" in candidate
     fields(candidate, ("daemonSet" if fixed else "deployment") + " component source imageDigest slot bundleGeneration releaseDigest")
     require(not fixed or "probeIngress" in config, "fixed Worker handoff requires the independent probe transport")
@@ -658,8 +661,38 @@ class ActiveCluster:
                                "serving_identity": serving, "serving_worker_uid": selected_worker, "runtimes": snapshot}
         return snapshots
 
+    def qualify_ingress(self, selected, guardian):
+        cfg = self.config
+        actor = cfg["guardian"]
+        require(actor.get("proberDeployment"), "new independent claims require a pinned prober Deployment")
+        prober = self.deployment_actor(dict(actor, deployment=actor["proberDeployment"]), "release-guardian")
+        expected = dict(group=cfg["group"], node=cfg["node"], node_uid=cfg["nodeUID"], address=cfg["front"]["address"],
+                        service_uid=cfg["front"]["uid"], probe_service_uid=cfg["probeIngress"]["uid"])
+        for pod, role in ((guardian, "guardian"), (prober, "canary-prober")):
+            container = one([item for item in pod["spec"]["containers"] if item["name"] == "release-guardian"], role)
+            env = {item["name"]: item.get("value") for item in container["env"]}
+            require(env.get("FUGUE_RELEASE_GUARDIAN_ROLE") == role and (role != "guardian" or
+                    env.get("FUGUE_RELEASE_GUARDIAN_NODE_WORKER_INDEPENDENT") == "true"), "independent handoff is not enrolled on " + role)
+            entries = json.loads(env.get("FUGUE_RELEASE_GUARDIAN_NODE_WORKER_INGRESSES", "[]"))
+            require([entry for entry in entries if (entry["group"], entry["node"]) == (cfg["group"], cfg["node"])] == [expected],
+                    role + " does not pin this exact node and both Services")
+        profile = one([row.split(",") for row in env["FUGUE_RELEASE_GUARDIAN_CANDIDATE_CANARY"].split(";")
+                       if row.split(",")[0] == cfg["group"]], "group canary profile")
+        require(profile[3:6] == [cfg["probe"][key] for key in ("host", "path", "bodyDigest")], "installed canary route differs")
+        uid = obj_uid(selected)
+        result = json.loads(self.exec_guardian(prober, "node-worker-probe-readonly", b"", cfg["group"], selected["metadata"]["name"], uid))
+        require(result.get("schema") == "edge-node-worker-prober-readonly/v1" and result.get("authorizes_traffic") is False
+                and result.get("group") == cfg["group"] and result.get("samples") == 2, "missing independent canary qualification")
+        slot = cfg["expected"]["active_slot"]
+        port = 38443 if cfg.get("overlapPredecessor") else (18443 if slot == "a" else 28443)
+        sockets = [result[key] for key in ("public", "probe")]
+        require(all(item["front_uid"] == uid and item["slot"] == slot and item["id"]
+                    and item["target"] == handoff.socket_target(expected["address"], port) for item in sockets)
+                and sockets[0]["id"] != sockets[1]["id"], "canary qualification does not select the exact predecessor on distinct sockets")
+        return result
+
     def exec_guardian(self, pod, command, raw, *args):
-        require(command in ("node-worker-seal", "node-worker-progress", "node-worker-claim", "node-worker-status", "node-worker-retirement-version"),
+        require(command in ("node-worker-seal", "node-worker-progress", "node-worker-claim", "node-worker-status", "node-worker-retirement-version", "node-worker-probe-readonly"),
                 "unexpected Guardian command")
         name = pod["metadata"]["name"]
         current = self.get("pod", name)
@@ -669,7 +702,7 @@ class ActiveCluster:
                                  GUARDIAN, command, *args], input=raw, capture_output=True, timeout=49)
         if result.returncode != 0 or not 0 < len(result.stdout) <= 32 << 10:
             detail = result.stderr.decode("utf-8", "replace").strip()
-            raise ValueError(f"Guardian {command} did not succeed: {detail[:500]}")
+            raise ValueError(f"Guardian {command} did not succeed: {detail[-500:]}")
         return result.stdout
 
     def get_config(self, name):
@@ -861,8 +894,9 @@ def run_independent(config, evidence_path):
             if status["phase"] == "reserved":
                 unsigned = {k: v for k, v in status["journal"].items() if k != "digest"}
             else:
-                _, observed_guardian, unsigned = cluster.exact_actors()
+                selected, observed_guardian, unsigned = cluster.exact_actors()
                 require(obj_uid(observed_guardian) == obj_uid(guardian), "Guardian changed before submission")
+                record(qualification=cluster.qualify_ingress(selected, guardian))
                 unsigned["created_at"] = handoff.wire_time(front.now())
             sealed = cluster.exec_guardian(guardian, "node-worker-seal", front.canonical(unsigned).encode())
             journal = json.loads(sealed)

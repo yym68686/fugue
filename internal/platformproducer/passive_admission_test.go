@@ -1,9 +1,63 @@
 package platformproducer
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
 	"testing"
 	"time"
 )
+
+func TestProviderResetNeedsPinnedKeyAndExactExhaustion(t *testing.T) {
+	hold, prior, start := singleRecoveryFixture(t)
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := &QuotaReset{Mode: "provider_reported", ProviderPublicKey: hex.EncodeToString(public)}
+	hold.Recovery = &OfflineEdgeRecoveryPolicy{PassiveSince: start, SuccessThreshold: 1, FailureThreshold: 1, QuotaReset: reset}
+	pending := hold.pendingProviderHold()
+	before := ProjectionPolicyInput{OfflineEdges: []OfflineEdge{pending}}
+	after := ProjectionPolicyInput{OfflineEdges: []OfflineEdge{hold}}
+	code := prior.Capacity.Code
+	state := (OfflineRecoveryObservation{}).RecordPassive(pending, code, time.Time{}, time.Time{}, start)
+	when := start.Add(time.Hour)
+	failed := when.Add(-time.Second)
+	state = state.RecordPassive(pending, code, failed, time.Time{}, failed)
+	if pending.TrialAuthorized(when) || ValidateOfflineEdges(before.OfflineEdges) != nil {
+		t.Fatal("pinned key without report must remain pending")
+	}
+	reset.ResetAt = when
+	message := "fugue.edge-quota-reset/v1\n" + OfflineRecoveryDigest(pending) + "\n" + when.Format(time.RFC3339)
+	reset.ProviderSignature = hex.EncodeToString(ed25519.Sign(private, []byte(message)))
+	if err := validateOfflinePolicyDelta(before, after); err != nil {
+		t.Fatal(err)
+	}
+	if validateOfflinePolicyDelta(ProjectionPolicyInput{}, after) == nil || hold.TrialAuthorized(failed) || !hold.TrialAuthorized(when) {
+		t.Fatal("grant must follow the pinned hold and reset time")
+	}
+	if OfflineRecoveryKey(hold) != OfflineRecoveryKey(pending) || state.ForPublication(hold, when).Ready(hold, when) {
+		t.Fatal("report bypassed the existing suspension")
+	}
+	trialAt := failed.Add(time.Minute)
+	trial := state.ForPublication(hold, trialAt)
+	if !trial.Trial || trial.Admitted || !trial.Ready(hold, trialAt) || trial.Ready(pending, trialAt) {
+		t.Fatal("zero-traffic recovery requires the verified report")
+	}
+	for _, change := range []func(*OfflineEdge){
+		func(other *OfflineEdge) { other.EdgeID = "edge-c" },
+		func(other *OfflineEdge) { other.Recovery.PassiveSince = start.Add(time.Second) },
+		func(other *OfflineEdge) { other.Recovery.QuotaReset.ResetAt = when.Add(-time.Second) },
+		func(other *OfflineEdge) { other.Recovery.QuotaReset.Mode = "scheduled_reset" },
+		func(other *OfflineEdge) { other.Recovery.QuotaReset.ProviderSignature = "00" },
+	} {
+		other := hold.pendingProviderHold()
+		*other.Recovery.QuotaReset = *reset
+		change(&other)
+		if ValidateOfflineEdges([]OfflineEdge{other}) == nil || other.TrialAuthorized(trialAt) {
+			t.Fatal("invalid or replayed provider evidence accepted")
+		}
+	}
+}
 
 func TestMonthlyResetFollowsLastExhaustionAndCivilTime(t *testing.T) {
 	hold, _, start := singleRecoveryFixture(t)

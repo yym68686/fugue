@@ -21719,7 +21719,65 @@ components:
           type: string
           enum: [observations_missing, observation_from_future, heartbeat_stale, draining, admission_rejected, node_unhealthy, route_state_missing, tls_state_missing, inventory_checks_passed]
         route_proof_status: {type: string, enum: [not_evaluated]}
+    EdgeQuotaReset:
+      description: Applies only to quota_exhausted. The latest exhaustion is passive_since. An estimated date, a heartbeat or a successful request cannot release a quota hold. A missing provider report keeps the hold in force.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [mode]
+          properties:
+            mode: {type: string, enum: [manual]}
+        - type: object
+          additionalProperties: false
+          required: [mode, reset_at]
+          properties:
+            mode: {type: string, enum: [scheduled_reset]}
+            reset_at: {type: string, format: date-time, description: UTC whole second after the latest exhaustion.}
+        - type: object
+          additionalProperties: false
+          required: [mode, monthly_day, time_zone]
+          properties:
+            mode: {type: string, enum: [scheduled_reset]}
+            monthly_day: {type: integer, minimum: 1, maximum: 31, description: Local midnight clamped to the final day of a shorter month.}
+            time_zone: {type: string, minLength: 1, maxLength: 128, description: Explicit IANA time zone. Ambiguous or nonexistent boundaries fail closed.}
+        - type: object
+          additionalProperties: false
+          required: [mode]
+          oneOf:
+            - not:
+                anyOf:
+                  - required: [reset_at]
+                  - required: [provider_signature]
+            - required: [provider_public_key, provider_signature, reset_at]
+          properties:
+            mode: {type: string, enum: [provider_reported]}
+            provider_public_key: {type: string, pattern: '^[0-9a-f]{64}$', description: Ed25519 public key pinned in signed intent before submitting the report.}
+            reset_at: {type: string, format: date-time, description: Provider-confirmed UTC whole second after this exhaustion.}
+            provider_signature: {type: string, pattern: '^[0-9a-f]{128}$', description: Ed25519 signature binding the fugue.edge-quota-reset/v1 domain and the exact pending declaration digest to reset_at.}
+    EdgeOfflineWorkerTarget:
+      type: object
+      additionalProperties: false
+      required: [node_uid, service_uid, release_digest, worker_source_sha, worker_image_digest]
+      properties:
+        node_uid: {type: string, format: uuid}
+        service_uid: {type: string, format: uuid}
+        release_digest: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
+        worker_source_sha: {type: string, pattern: '^[a-f0-9]{40}$'}
+        worker_image_digest: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
     EdgeOfflineRecoveryPolicy:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [passive_since, success_threshold, failure_threshold]
+          description: The producer grants trial eligibility after cooldown and hard checks, even without traffic. Distinct real successes confirm the selected Worker. Synthetic requests never count.
+          properties:
+            passive_since: {type: string, format: date-time}
+            success_threshold: {type: integer, minimum: 1, maximum: 5}
+            failure_threshold: {type: integer, enum: [1]}
+            quota_reset: {$ref: '#/components/schemas/EdgeQuotaReset'}
+            worker_target: {$ref: '#/components/schemas/EdgeOfflineWorkerTarget'}
+        - $ref: '#/components/schemas/EdgeLegacyRecoveryPolicy'
+    EdgeLegacyRecoveryPolicy:
       type: object
       additionalProperties: false
       required: [hostname, path, probe_interval_seconds, probe_timeout_seconds, success_threshold, failure_threshold, freshness_seconds]
@@ -21741,6 +21799,7 @@ components:
       properties:
         capacity:
           $ref: '#/components/schemas/EdgeCapacityRecoveryPolicy'
+        worker_target: {$ref: '#/components/schemas/EdgeOfflineWorkerTarget'}
         hostname: {type: string, minLength: 1, maxLength: 253}
         path: {type: string, minLength: 1, maxLength: 1024, pattern: '^/'}
         probe_interval_seconds: {type: integer, minimum: 300, maximum: 3600}
@@ -40221,7 +40280,7 @@ components:
         offline_edges:
           type: array
           maxItems: 64
-          description: Pinned global producer input only. Suspends exact endpoint identities. An optional recovery policy authorizes bounded low-frequency probes and automatic reevaluation on consecutive success, independent of estimated dates. Current serving artifacts remain unchanged until normal signed rollout and fresh per-route proofs succeed. Runtime observations never mutate the signed input. Historical membership uses the parent's signed recovery evidence. Holds without recovery require explicit configuration removal.
+          description: Pinned global producer input only. Suspends exact endpoint identities. Passive recovery uses runtime identity, authorized quota and cooldown at signed capture. Runtime observations never mutate the signed input. Historical membership uses the parent's signed recovery evidence. Holds without recovery require explicit configuration removal.
           items:
             type: object
             additionalProperties: false

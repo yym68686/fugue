@@ -1,6 +1,9 @@
 package platformproducer
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
+	"strings"
 	"time"
 	_ "time/tzdata"
 
@@ -8,24 +11,63 @@ import (
 )
 
 type QuotaReset struct {
-	Mode       string    `json:"mode"`
-	ResetAt    time.Time `json:"reset_at,omitzero"`
-	MonthlyDay int       `json:"monthly_day,omitempty"`
-	TimeZone   string    `json:"time_zone,omitempty"`
+	Mode              string    `json:"mode"`
+	ResetAt           time.Time `json:"reset_at,omitzero"`
+	MonthlyDay        int       `json:"monthly_day,omitempty"`
+	TimeZone          string    `json:"time_zone,omitempty"`
+	ProviderPublicKey string    `json:"provider_public_key,omitempty"`
+	ProviderSignature string    `json:"provider_signature,omitempty"`
 }
 
 func (reset QuotaReset) valid(since time.Time) bool {
+	if reset.Mode != "provider_reported" && (reset.ProviderPublicKey != "" || reset.ProviderSignature != "") {
+		return false
+	}
 	if reset.MonthlyDay != 0 || reset.TimeZone != "" {
 		_, ok := reset.monthlyBoundary(since)
 		return ok
 	}
 	switch reset.Mode {
-	case "manual", "provider_reported":
+	case "manual":
 		return reset.ResetAt.IsZero()
+	case "provider_reported":
+		if reset.ProviderPublicKey != "" && !canonicalHex(reset.ProviderPublicKey, ed25519.PublicKeySize) {
+			return false
+		}
+		if reset.ProviderSignature == "" {
+			return reset.ResetAt.IsZero()
+		}
+		if reset.ProviderPublicKey == "" || !canonicalHex(reset.ProviderSignature, ed25519.SignatureSize) {
+			return false
+		}
+		fallthrough
 	case "scheduled_reset":
 		return reset.ResetAt.After(since) && reset.ResetAt.Location() == time.UTC && reset.ResetAt.Nanosecond() == 0
 	}
 	return false
+}
+
+func canonicalHex(value string, size int) bool {
+	return len(value) == 2*size && strings.Trim(value, "0123456789abcdef") == ""
+}
+
+func (hold OfflineEdge) pendingProviderHold() OfflineEdge {
+	policy := *hold.Recovery
+	reset := *policy.QuotaReset
+	reset.ResetAt, reset.ProviderSignature = time.Time{}, ""
+	policy.QuotaReset, hold.Recovery = &reset, &policy
+	return hold
+}
+
+func (hold OfflineEdge) providerReportValid() bool {
+	reset := hold.Recovery.QuotaReset
+	key, err := hex.DecodeString(reset.ProviderPublicKey)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return false
+	}
+	signature, err := hex.DecodeString(reset.ProviderSignature)
+	message := "fugue.edge-quota-reset/v1\n" + OfflineRecoveryDigest(hold.pendingProviderHold()) + "\n" + reset.ResetAt.UTC().Format(time.RFC3339)
+	return err == nil && ed25519.Verify(key, []byte(message), signature)
 }
 
 func (reset QuotaReset) monthlyBoundary(since time.Time) (time.Time, bool) {
@@ -66,7 +108,13 @@ func (hold OfflineEdge) TrialAuthorized(at time.Time) bool {
 		return policy.QuotaReset == nil
 	}
 	reset := policy.QuotaReset
-	if hold.Reason != "quota_exhausted" || reset == nil || reset.Mode != "scheduled_reset" {
+	if hold.Reason != "quota_exhausted" || reset == nil {
+		return false
+	}
+	if reset.Mode == "provider_reported" {
+		return reset.ProviderSignature != "" && !at.Before(reset.ResetAt) && hold.providerReportValid()
+	}
+	if reset.Mode != "scheduled_reset" {
 		return false
 	}
 	if !reset.ResetAt.IsZero() {
