@@ -167,6 +167,10 @@ func TestCandidateRouteUsesFrontCompatibleProxyPreambleBeforeTLS(t *testing.T) {
 			serverErr <- err
 			return
 		}
+		if request.Header.Get("X-Fugue-Health-Probe") != "1" || request.Header.Get("X-Fugue-Health-Probe-Source") != "release-guardian" {
+			serverErr <- fmt.Errorf("unmarked candidate canary could count as business success")
+			return
+		}
 		if request.Host != "example.com" || request.URL.Path != "/route-canary" {
 			serverErr <- fmt.Errorf("unexpected candidate request %s %s", request.Host, request.URL.Path)
 			return

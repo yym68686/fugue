@@ -93,6 +93,8 @@ func (s *HeldTLS) request(ctx context.Context, method, path, nonce string, read 
 		req.Header.Set(routeproof.NonceHeader, nonce)
 	} else {
 		req.Header.Set("Accept-Encoding", "identity")
+		req.Header.Set("X-Fugue-Health-Probe", "1")
+		req.Header.Set("X-Fugue-Health-Probe-Source", "release-guardian")
 	}
 	res, err := s.transport.RoundTrip(req) // do not follow redirects
 	if err != nil {

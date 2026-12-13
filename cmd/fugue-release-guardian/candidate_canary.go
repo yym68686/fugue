@@ -369,6 +369,8 @@ func requestCandidateRoute(ctx context.Context, address, host, path string) (int
 		return 0, nil, nil, err
 	}
 	request.Host = host
+	request.Header.Set("X-Fugue-Health-Probe", "1")
+	request.Header.Set("X-Fugue-Health-Probe-Source", "release-guardian")
 	request.Header.Set("Connection", "close")
 	if err := request.Write(tlsConnection); err != nil {
 		return 0, nil, nil, err

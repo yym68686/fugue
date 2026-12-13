@@ -20,6 +20,9 @@ func TestHeldTLSNeverReconnects(t *testing.T) {
 	var forceClose atomic.Bool
 	body := "exact canary"
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Fugue-Health-Probe") != "1" || r.Header.Get("X-Fugue-Health-Probe-Source") != "release-guardian" {
+			t.Error("held canary GET could be counted as a business request")
+		}
 		if forceClose.Load() {
 			w.Header().Set("Connection", "close")
 		}
