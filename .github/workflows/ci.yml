@@ -5744,13 +5744,14 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.before }}
           RELEASES: ${{ needs.prepush.outputs.release_components }}
+          GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci_steps.sh deploy_backup_execution_rollout
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: steps.backup_execution_rollout.outputs.selected == 'true'
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.backup_execution_rollout.outputs.predecessor_run }}
-          name: fugue-backup-execution-worker-artifact-${{ steps.backup_execution_rollout.outputs.previous }}
+          name: ${{ steps.backup_execution_rollout.outputs.predecessor_artifact }}
           path: ${{ runner.temp }}/backup-execution-predecessor-artifact
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: steps.backup_execution_rollout.outputs.selected == 'true'
@@ -5770,7 +5771,7 @@ jobs:
         run: |
           set -euo pipefail
           directory=deploy/releases/backup-execution-worker
-          prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/fugue-backup-execution-worker-artifact-receipt.json"
+          prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/artifact-receipt.json"
           api="$RUNNER_TEMP/backup-execution-api-artifact/fugue-api-artifact-receipt.json"
           maintenance=()
           if [[ "$MAINTENANCE_STANDBY" == true ]]; then maintenance+=(--maintenance-standby); fi
@@ -5791,7 +5792,7 @@ jobs:
         run: |
           set -euo pipefail
           directory=deploy/releases/backup-execution-worker
-          prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/fugue-backup-execution-worker-artifact-receipt.json"
+          prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/artifact-receipt.json"
           api="$RUNNER_TEMP/backup-execution-api-artifact/fugue-api-artifact-receipt.json"
           current="$RUNNER_TEMP/fugue-component-artifact/fugue-backup-execution-worker-artifact-receipt.json"
           maintenance=()

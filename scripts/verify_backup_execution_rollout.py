@@ -34,6 +34,19 @@ def artifact(receipt, component, revision):
             "image": image, "runtimeDigests": digests}
 
 
+def predecessor(receipt, execution, revision):
+    target = artifact(receipt, COMPONENT, revision)
+    forward = execution["forward"]
+    if (execution["component"] != COMPONENT or execution["configSha"] != revision
+            or forward["present"] is not True or forward["configSha"] != revision
+            or forward["ociRevision"] != revision or forward["imageRef"] != target["image"]
+            or any(not matches(receipt[key], DIGEST) or receipt[key] != execution[plan_key]
+                   for key, plan_key in (("receiptDigest", "artifactDigest"), ("planDigest", "releasePlanDigest"),
+                                         ("intentDigest", "intentDigest")))):
+        raise ProvisionError("worker receipt differs from the predecessor execution plan")
+    return target
+
+
 def executor(provision, component, target, verify_template):
     def verify_running(template, expected):
         verify_template(template, expected)
@@ -233,7 +246,7 @@ def main():
 
         intent = load(args.intent)
         revision = intent["expectedPreviousOciRevision"]
-        previous = artifact(load(args.predecessor_receipt), COMPONENT, revision)
+        previous = predecessor(load(args.predecessor_receipt), load(args.predecessor_receipt.with_name("execution-plan.json")), revision)
         if (intent["apiVersion"] != "release.fugue.dev/v2" or intent["kind"] != "ProductionComponentIntent"
                 or intent["component"] != COMPONENT or intent["expectedPreviousPresent"] is not True
                 or intent["expectedPreviousConfigSha"] != revision or intent["expectedPreviousManifestSha"] != revision

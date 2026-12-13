@@ -14,6 +14,8 @@ import (
 const (
 	backupPendingScanLimit = 8
 	backupRunMaxRetries    = 3
+	backupAdmissionLimit   = 25
+	backupQueuePageLimit   = 500 // policies_v1 and retries_to_publish_v1
 	// A remote cleanup can hold the Longhorn backup store's deletion lock.
 	// Retry for about a day so the schedule can recover after cleanup finishes.
 	backupRunLonghornLockMaxRetries = 24
@@ -46,10 +48,56 @@ type Scheduler struct {
 	OwnsExecution func(context.Context) (bool, error)
 	RebindTarget  func(model.BackupRun) (model.BackupRun, error)
 	Execute       func(context.Context, string)
+	// Only the serial Scan loop owns this cache. A restart can recheck early,
+	// but cannot create a run without the durable policy and ownership checks.
+	blocked map[string]rebindBlock
+}
+
+type rebindBlock struct {
+	updated time.Time
+	until   time.Time
+	delay   time.Duration
+	reason  string
+}
+
+func (s *Scheduler) bindDue(key string, updated time.Time, run model.BackupRun, now time.Time) (model.BackupRun, bool) {
+	block := s.blocked[key]
+	if !block.updated.Equal(updated) {
+		block = rebindBlock{}
+	}
+	if now.Before(block.until) {
+		return run, false
+	}
+	bound, err := s.RebindTarget(run)
+	if err == nil {
+		delete(s.blocked, key)
+		return bound, true
+	}
+	reason := "target_lookup_failed"
+	switch {
+	case errors.Is(err, storecontract.ErrNotFound):
+		reason = "target_not_found"
+	case errors.Is(err, ErrTargetNotAuthorized):
+		reason = "target_ownership_mismatch"
+	}
+	if reason != block.reason {
+		block.delay = 0
+	}
+	delay := min(30*time.Minute, max(2*time.Minute, 2*block.delay))
+	if s.blocked == nil {
+		s.blocked = make(map[string]rebindBlock)
+	}
+	if _, exists := s.blocked[key]; exists || len(s.blocked) < 2*backupQueuePageLimit {
+		s.blocked[key] = rebindBlock{updated: updated, until: now.Add(delay), delay: delay, reason: reason}
+	}
+	if s.Log != nil && block.reason != reason {
+		s.Log.Printf("backup scheduler blocked policy=%s trigger=%s reason=%s retry_in=%s", run.PolicyID, run.Trigger, reason, delay)
+	}
+	return run, false
 }
 
 // Scan reports whether the owner successfully read all of its durable queues.
-func (s Scheduler) Scan(ctx context.Context) bool {
+func (s *Scheduler) Scan(ctx context.Context) bool {
 	ownerCheck, cancel := context.WithTimeout(ctx, 2*time.Second)
 	owns, err := s.OwnsExecution(ownerCheck)
 	cancel()
@@ -67,14 +115,25 @@ func (s Scheduler) Scan(ctx context.Context) bool {
 		s.EnqueueRecoverableLonghornLockRetries()
 	}
 	queueErr := errors.Join(s.enqueueDueBackupRetries(ctx), s.EnqueuePendingCoordinatedRuns(ctx), s.EnqueuePendingOrdinaryRuns(ctx))
-	policies, err := s.Store.ListDueBackupPolicies(time.Now().UTC(), 25)
+	now := time.Now().UTC()
+	// Read past deferred entries without increasing the per-scan admission budget.
+	policies, err := s.Store.ListDueBackupPolicies(now, min(backupQueuePageLimit, backupAdmissionLimit+len(s.blocked)))
 	if err != nil {
 		if s.Log != nil {
 			s.Log.Printf("backup scheduler list due policies failed: %v", err)
 		}
 		return false
 	}
+	for id, block := range s.blocked {
+		if now.Sub(block.until) > time.Hour {
+			delete(s.blocked, id)
+		}
+	}
+	admitted := 0
 	for _, policy := range policies {
+		if admitted >= backupAdmissionLimit || ctx.Err() != nil {
+			break
+		}
 		candidate := model.BackupRun{
 			PolicyID:        policy.ID,
 			TenantID:        policy.TenantID,
@@ -88,13 +147,11 @@ func (s Scheduler) Scan(ctx context.Context) bool {
 			RequestedByType: "system",
 			RequestedByID:   "backup-scheduler",
 		}
-		candidate, err = s.RebindTarget(candidate)
-		if err != nil {
-			if s.Log != nil {
-				s.Log.Printf("backup scheduler rebind policy=%s failed: %v", policy.ID, err)
-			}
+		candidate, ok := s.bindDue(policy.ID, policy.UpdatedAt, candidate, now)
+		if !ok {
 			continue
 		}
+		admitted++
 		run, err := s.Store.CreateScheduledBackupRun(candidate)
 		if errors.Is(err, storecontract.ErrConflict) {
 			continue
@@ -112,8 +169,8 @@ func (s Scheduler) Scan(ctx context.Context) bool {
 
 // A process can exit after recording failure and before enqueuing its retry.
 // The worker examines the last failed automatic run recorded by each policy.
-func (s Scheduler) enqueueUnpublishedRetries(ctx context.Context, backlog unpublishedRetryStore) error {
-	runs, err := backlog.ListUnpublishedBackupRetries(ctx, 500)
+func (s *Scheduler) enqueueUnpublishedRetries(ctx context.Context, backlog unpublishedRetryStore) error {
+	runs, err := backlog.ListUnpublishedBackupRetries(ctx, backupQueuePageLimit)
 	if err != nil {
 		if s.Log != nil && ctx.Err() == nil {
 			s.Log.Printf("backup scheduler list unpublished retries failed: %v", err)
@@ -124,7 +181,7 @@ func (s Scheduler) enqueueUnpublishedRetries(ctx context.Context, backlog unpubl
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		s.ScheduleRetry(run)
+		s.scheduleRetry(run, true)
 	}
 	return nil
 }
@@ -235,6 +292,10 @@ func (s Scheduler) EnqueuePendingCoordinatedRuns(ctx context.Context) error {
 }
 
 func (s Scheduler) ScheduleRetry(run model.BackupRun) {
+	s.scheduleRetry(run, false)
+}
+
+func (s *Scheduler) scheduleRetry(run model.BackupRun, fromScan bool) {
 	// NextRetryAt is the durable wake-up contract. The scheduler's bounded
 	// due-run scan is the sole executor after this record is created; do not
 	// create one timer goroutine per failed run.
@@ -262,12 +323,21 @@ func (s Scheduler) ScheduleRetry(run model.BackupRun) {
 		RequestedByID:   "backup-retry",
 		NextRetryAt:     &nextRetryAt,
 	}
-	candidate, err := s.RebindTarget(candidate)
-	if err != nil {
-		if s.Log != nil {
-			s.Log.Printf("backup retry rebind for run %s failed: %v", run.ID, err)
+	if fromScan {
+		var ok bool
+		candidate, ok = s.bindDue("retry/"+run.ID, run.UpdatedAt, candidate, time.Now().UTC())
+		if !ok {
+			return
 		}
-		return
+	} else {
+		var err error
+		candidate, err = s.RebindTarget(candidate)
+		if err != nil {
+			if s.Log != nil {
+				s.Log.Printf("backup retry blocked run=%s reason=target_lookup_failed", run.ID)
+			}
+			return
+		}
 	}
 	if _, err := s.Store.CreateBackupRetryRun(candidate, run.ID); err != nil && s.Log != nil && !errors.Is(err, storecontract.ErrConflict) {
 		s.Log.Printf("backup retry enqueue for run %s failed: %v", run.ID, err)

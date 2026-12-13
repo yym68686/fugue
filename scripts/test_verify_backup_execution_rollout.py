@@ -8,6 +8,24 @@ from scripts.provision_observation_worker_database import ProvisionError
 
 
 class BackupExecutionRolloutTest(unittest.TestCase):
+    def test_retained_build_receipt_must_belong_to_the_successful_execution(self):
+        revision = "b" * 40
+        digest = "sha256:" + "1" * 64
+        image = "ghcr.io/yym68686/fugue-backup-execution-worker@" + digest
+        receipt = dict(apiVersion="release.fugue.dev/v2", kind="ImmutableComponentArtifactReceipt",
+                       component=rollout.COMPONENT, sourceSha=revision, configSha=revision, ociRevision=revision,
+                       immutableRef=image, topDigest=digest, platformManifestDigest=digest, configDigest=digest,
+                       receiptDigest=digest, planDigest=digest, intentDigest=digest)
+        forward = dict(present=True, configSha=revision, ociRevision=revision, imageRef=image)
+        execution = dict(component=rollout.COMPONENT, configSha=revision, forward=forward, artifactDigest=digest,
+                         releasePlanDigest=digest, intentDigest=digest)
+        self.assertEqual(rollout.predecessor(receipt, execution, revision)["image"], image)
+        for field in ("artifactDigest", "releasePlanDigest", "intentDigest", "component", "configSha"):
+            with self.subTest(field=field), self.assertRaises(ProvisionError):
+                rollout.predecessor(receipt, {**execution, field: "different"}, revision)
+        with self.assertRaises(ProvisionError):
+            rollout.predecessor(receipt, {**execution, "forward": {**forward, "present": False}}, revision)
+
     def setUp(self):
         self.primary = ("database-0", "00000000-0000-0000-0000-000000000000")
         self.old_pod = "11111111-1111-1111-1111-111111111111"

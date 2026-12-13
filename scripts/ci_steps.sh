@@ -302,6 +302,11 @@ deploy_backup_execution_rollout() {
     "maintenance_active=\(.maintenanceActive // false)", "selected=true"' \
     "$declaration" >> "$GITHUB_OUTPUT"
   previous=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$directory/intent.json")
+  # The execution bundle retains the original build receipt after the build artifact expires.
+  provenance=$(python3 -B -m scripts.select_app_mail_receipt backup-execution-worker "$previous")
+  read -r run attempt <<< "$provenance"
+  test "$run" = "$(jq -er '.predecessorRun' "$declaration")"
+  echo "predecessor_artifact=fugue-backup-execution-worker-execution-$run-$attempt" >> "$GITHUB_OUTPUT"
   echo "previous=$previous" >> "$GITHUB_OUTPUT"
 }
 

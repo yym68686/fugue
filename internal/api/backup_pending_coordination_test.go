@@ -93,8 +93,9 @@ func TestPendingLonghornBackupResumesSameRunAfterCoordinationContention(t *testi
 			configureTestControlPlaneBackupCoordination(second, backend)
 			second.backupRunner = runner
 			backend.setBlocked(false)
-			first.backupScheduler().Scan(context.Background())
-			second.backupScheduler().Scan(context.Background())
+			firstScheduler, secondScheduler := first.backupScheduler(), second.backupScheduler()
+			firstScheduler.Scan(context.Background())
+			secondScheduler.Scan(context.Background())
 			finished := waitPendingBackupStatus(t, stateStore, run.ID, model.BackupRunStatusSucceeded)
 			testkit.Requiref(t, !(calls.Load() != 1 || finished.Attempt != run.Attempt || finished.RetryCount != 0), "duplicate execution or invented retry: calls=%d run=%+v", calls.Load(), finished)
 			runs, err := stateStore.ListBackupRuns(store.BackupRunFilter{PolicyID: run.PolicyID, PlatformAdmin: true})
