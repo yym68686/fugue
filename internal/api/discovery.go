@@ -39,19 +39,20 @@ func (s *Server) handleDiscoveryBundle(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deriveDiscoveryBundle(r *http.Request, principal model.Principal) (model.DiscoveryBundle, error) {
 	defer s.observeOperation("discovery-bundle")()
+	dns, err := s.loadDNSInventory(r.Context(), "")
+	if err != nil {
+		return model.DiscoveryBundle{}, err
+	}
+	return s.discoveryWithDNS(r, principal, dns)
+}
+
+func (s *Server) discoveryWithDNS(r *http.Request, principal model.Principal, dns dnsInventorySnapshot) (model.DiscoveryBundle, error) {
 	now := time.Now().UTC()
 	edgeNodes, edgeGroups, err := s.store.ListActiveEdgeNodes("")
 	if err != nil {
 		return model.DiscoveryBundle{}, err
 	}
-	dnsNodes, err := s.store.ListDNSNodes("")
-	if err != nil {
-		return model.DiscoveryBundle{}, err
-	}
-	dnsNodes, err = s.dnsInventoryServingFacts(r.Context(), dnsNodes)
-	if err != nil {
-		return model.DiscoveryBundle{}, err
-	}
+	dnsNodes := dns.project("", now)
 	nodePolicies, err := s.loadClusterNodePolicyStatuses(r.Context(), principal)
 	if err != nil {
 		if s.log != nil {

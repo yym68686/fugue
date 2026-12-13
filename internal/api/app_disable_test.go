@@ -113,7 +113,7 @@ func TestContinuityDoesNotRequireReadyEndpointForStoppedApp(t *testing.T) {
 		entry.Evidence.ServicePresent, entry.Evidence.EndpointPresent = &yes, &yes
 		entry.Evidence.EndpointReady = &no
 		server.managedAppStatusCache.SetList(managedAppStatusListData{Items: map[string]runtime.ManagedAppObject{app.ID: entry.Managed}, Evidence: map[string]managedAppRuntimeEvidence{app.ID: entry.Evidence}, OK: true, ClusterID: "cluster-test", RefreshedAt: now, ExpiresAt: now.Add(time.Minute)})
-		statuses := testkit.Must(server.buildRuntimeContinuityStatuses())(t)
+		statuses := testkit.Must(server.buildRuntimeContinuityStatuses(t.Context()))(t)
 		testkit.Requiref(t, len(statuses) == 1, "expected one status, got %d", len(statuses))
 		hasEndpointBlocker := strings.Contains(strings.Join(statuses[0].Blockers, ";"), "endpoint not ready")
 		if hasEndpointBlocker != (desired > 0) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -259,23 +260,34 @@ func (s *Server) dnsDelegationPreflightOptionsFromRequest(r *http.Request) dnsDe
 	}
 }
 
-func (s *Server) buildDNSDelegationPreflight(ctx context.Context, principal model.Principal, opts dnsDelegationPreflightOptions) (response model.DNSDelegationPreflightResponse) {
+func (s *Server) buildDNSDelegationPreflight(ctx context.Context, principal model.Principal, opts dnsDelegationPreflightOptions) model.DNSDelegationPreflightResponse {
+	response, _ := s.dnsPreflight(ctx, principal, opts, nil)
+	return response
+}
+
+type trafficInspection struct {
+	diagnostic trafficArtifactDiagnostic
+	err        error
+}
+
+func (s *Server) dnsPreflight(ctx context.Context, principal model.Principal, opts dnsDelegationPreflightOptions, inventory *dnsInventorySnapshot) (response model.DNSDelegationPreflightResponse, traffic trafficInspection) {
 	var reads map[string]dnsInventoryFactRead
-	var trafficFailureSequence uint64
 	defer func() {
 		if !response.GeneratedAt.IsZero() {
-			s.retainDNSPreflightObservation(response, reads, trafficFailureSequence)
+			s.retainDNSPreflightObservation(response, reads, traffic.diagnostic.failureSequence)
 		}
 	}()
 	hint, configErr := s.verifiedDNSDelegationHints(opts.Zone)
 	if configErr != nil {
 		return model.DNSDelegationPreflightResponse{Zone: opts.Zone, ProbeName: opts.ProbeName, MinHealthyNodes: opts.MinHealthyNodes, GeneratedAt: time.Now().UTC(),
 			Checks:         []model.DNSDelegationPreflightCheck{{Name: "dns_delegation_configuration", Pass: false, Message: configErr.Error()}},
-			DelegationPlan: model.DNSDelegationPlan{CurrentParentNS: []string{}, PlannedARecords: []model.DNSDelegationRecord{}, PlannedNSRecords: []model.DNSDelegationRecord{}, RollbackDeleteRecords: []model.DNSDelegationRecord{}}}
+			DelegationPlan: model.DNSDelegationPlan{CurrentParentNS: []string{}, PlannedARecords: []model.DNSDelegationRecord{}, PlannedNSRecords: []model.DNSDelegationRecord{}, RollbackDeleteRecords: []model.DNSDelegationRecord{}}}, trafficInspection{err: configErr}
 	}
-	nodes, err := s.store.ListDNSNodes(opts.EdgeGroupID)
-	if err == nil {
-		nodes, reads, err = s.dnsInventoryServingFactsWithReads(ctx, nodes)
+	var err error
+	if inventory == nil {
+		var snapshot dnsInventorySnapshot
+		snapshot, err = s.loadDNSInventory(ctx, opts.EdgeGroupID)
+		inventory = &snapshot
 	}
 	checks := []model.DNSDelegationPreflightCheck{{Name: "dns_delegation_configuration", Pass: true, Message: "delegation declared by verified traffic intent and policy"}}
 	if err != nil {
@@ -290,8 +302,10 @@ func (s *Server) buildDNSDelegationPreflight(ctx context.Context, principal mode
 				Pass:    false,
 				Message: fmt.Sprintf("cannot load DNS node inventory: %v", err),
 			}},
-		}
+		}, trafficInspection{err: err}
 	}
+	reads = inventory.reads
+	nodes := inventory.project(opts.EdgeGroupID, time.Now().UTC())
 	nodes = dnsNodesForVerifiedDelegation(freshDNSNodes(nodes, time.Now().UTC()), opts.Zone, hint.ConsumerGroups)
 
 	nodePolicies, policyErr := s.loadClusterNodePolicyStatuses(ctx, principal)
@@ -323,8 +337,17 @@ func (s *Server) buildDNSDelegationPreflight(ctx context.Context, principal mode
 
 	healthyNodeCount := countPassingDNSNodeChecks(nodeChecks)
 	bundleVersion, bundleStable := stableDNSBundleVersion(nodeChecks)
-	routeCheck, failureSequence := s.buildRouteDNSInvariantPreflightCheck(ctx, opts)
-	trafficFailureSequence = failureSequence
+	// Verify again after external probes. A changed delegation must not
+	// combine the original node checks with another set of owners.
+	current, err := s.verifiedDNSDelegationHints(opts.Zone)
+	if err != nil {
+		traffic.err = err
+	} else if !reflect.DeepEqual(current, hint) {
+		traffic.err = errors.New("verified DNS delegation changed during preflight")
+	} else {
+		traffic.diagnostic, traffic.err = s.inspectPublishedTrafficArtifacts(ctx, opts.Zone, hint.ConsumerGroups)
+	}
+	routeCheck := traffic.invariant()
 	checks = append(checks,
 		model.DNSDelegationPreflightCheck{
 			Name:    "dns_node_count",
@@ -378,19 +401,15 @@ func (s *Server) buildDNSDelegationPreflight(ctx context.Context, principal mode
 		Checks:           checks,
 		Nodes:            nodeChecks,
 		DelegationPlan:   buildDNSDelegationPlan(opts.Zone, nodeChecks, currentParentNS, hint),
-	}
+	}, traffic
 }
 
-func (s *Server) buildRouteDNSInvariantPreflightCheck(ctx context.Context, opts dnsDelegationPreflightOptions) (model.DNSDelegationPreflightCheck, uint64) {
-	hint, err := s.verifiedDNSDelegationHints(opts.Zone)
-	if err != nil {
-		return model.DNSDelegationPreflightCheck{Name: "route_dns_invariant", Message: err.Error()}, 0
+func (traffic trafficInspection) invariant() model.DNSDelegationPreflightCheck {
+	if traffic.err != nil {
+		return model.DNSDelegationPreflightCheck{Name: "route_dns_invariant", Message: traffic.err.Error()}
 	}
-	diagnostic, err := s.inspectPublishedTrafficArtifacts(ctx, opts.Zone, hint.ConsumerGroups)
-	if err != nil {
-		return model.DNSDelegationPreflightCheck{Name: "route_dns_invariant", Message: err.Error()}, diagnostic.failureSequence
-	}
-	return model.DNSDelegationPreflightCheck{Name: "route_dns_invariant", Pass: true, Message: fmt.Sprintf("published traffic release=%s routes=%d DNS consumer records=%d required consumers=%d", strings.Join(diagnostic.Releases, ","), diagnostic.Routes, diagnostic.DNSRecords, diagnostic.RequiredConsumers)}, 0
+	d := traffic.diagnostic
+	return model.DNSDelegationPreflightCheck{Name: "route_dns_invariant", Pass: true, Message: fmt.Sprintf("published traffic release=%s routes=%d DNS consumer records=%d required consumers=%d", strings.Join(d.Releases, ","), d.Routes, d.DNSRecords, d.RequiredConsumers)}
 }
 
 func (s *Server) buildEdgeTLSReadinessPreflightCheck(ctx context.Context, principal model.Principal) model.DNSDelegationPreflightCheck {

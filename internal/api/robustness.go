@@ -171,26 +171,26 @@ func (s *Server) appendRobustnessRepairAudit(principal model.Principal, incident
 func (s *Server) buildRobustnessStatus(r *http.Request, principal model.Principal, subject string) (model.RobustnessStatus, error) {
 	generatedAt := time.Now().UTC()
 	subject = normalizeRobustnessSubject(subject)
-	autonomy, err := s.platformAutonomyStatus(r)
+	inventory, err := s.loadDNSInventory(r.Context(), "")
 	if err != nil {
 		return model.RobustnessStatus{}, err
 	}
-	dnsOpts := s.dnsDelegationPreflightOptionsFromRequest(r)
-	if dnsOpts.Zone == "" {
-		dnsOpts.Zone = normalizeExternalAppDomain(s.appBaseDomain)
+	autonomy, err := s.autonomyWithDNS(r, inventory)
+	if err != nil {
+		return model.RobustnessStatus{}, err
 	}
-	dns := s.buildDNSDelegationPreflight(r.Context(), principal, dnsOpts)
+	if err := r.Context().Err(); err != nil {
+		return model.RobustnessStatus{}, err
+	}
+	dnsOpts := s.dnsDelegationPreflightOptionsFromRequest(r)
+	dns, traffic := s.dnsPreflight(r.Context(), principal, dnsOpts, &inventory)
 	checks := []model.RobustnessCheck{}
 	checks = append(checks, robustnessChecksFromStore("control-plane-store", autonomy.ControlPlaneStore.Invariants)...)
 	checks = append(checks, robustnessChecksFromStore("platform-autonomy", autonomy.Checks)...)
 	checks = append(checks, robustnessChecksFromDNSPreflight(dns)...)
 	checks = append(checks, robustnessChecksFromDNSNodes(dns.Nodes)...)
-	artifactChecks, err := s.robustnessGeneratedArtifactChecks(r, dnsOpts)
-	if err != nil {
-		return model.RobustnessStatus{}, err
-	}
-	checks = append(checks, artifactChecks...)
-	nodeChecks, err := s.robustnessNodeStateChecks(r, principal)
+	checks = append(checks, traffic.artifactChecks()...)
+	nodeChecks, err := s.robustnessNodeStateChecks(r, principal, inventory)
 	if err != nil {
 		return model.RobustnessStatus{}, err
 	}
@@ -237,16 +237,16 @@ func (s *Server) buildRobustnessStatus(r *http.Request, principal model.Principa
 		return model.RobustnessStatus{}, err
 	}
 	checks = append(checks, operationChecks...)
-	consumerChecks, err := s.robustnessPlatformConsumerChecks()
+	artifacts, err := s.store.ListPlatformArtifactMetadata(model.PlatformArtifactFilter{Limit: 500})
 	if err != nil {
 		return model.RobustnessStatus{}, err
 	}
-	checks = append(checks, consumerChecks...)
-	platformConsumers, err := s.robustnessPlatformConsumers()
+	platformConsumers, err := s.robustnessPlatformConsumers(r.Context(), artifacts)
 	if err != nil {
 		return model.RobustnessStatus{}, err
 	}
-	runtimeContinuity, err := s.buildRuntimeContinuityStatuses()
+	checks = append(checks, robustnessPlatformConsumerChecks(platformConsumers)...)
+	runtimeContinuity, err := s.buildRuntimeContinuityStatuses(r.Context())
 	if err != nil {
 		return model.RobustnessStatus{}, err
 	}
@@ -317,7 +317,7 @@ func (s *Server) buildRobustnessStatus(r *http.Request, principal model.Principa
 		Checks:            checks,
 		Incidents:         incidents,
 		Invariants:        resilienceInvariantRegistry(),
-		Inventory:         s.buildResilienceInventory(subject),
+		Inventory:         s.buildResilienceInventory(subject, artifacts),
 		Gaps:              resilienceGapReport(),
 		Dashboards:        resilienceDashboards(),
 		AlertRules:        resilienceAlertRules(),
@@ -357,12 +357,8 @@ func (s *Server) buildRobustnessStatus(r *http.Request, principal model.Principa
 	}, nil
 }
 
-func (s *Server) robustnessGeneratedArtifactChecks(r *http.Request, dnsOpts dnsDelegationPreflightOptions) ([]model.RobustnessCheck, error) {
-	hint, err := s.verifiedDNSDelegationHints(dnsOpts.Zone)
-	var diagnostic trafficArtifactDiagnostic
-	if err == nil {
-		diagnostic, err = s.inspectPublishedTrafficArtifacts(r.Context(), dnsOpts.Zone, hint.ConsumerGroups)
-	}
+func (traffic trafficInspection) artifactChecks() []model.RobustnessCheck {
+	diagnostic, err := traffic.diagnostic, traffic.err
 	checks := []model.RobustnessCheck{}
 	for _, member := range []struct {
 		name, kind string
@@ -380,10 +376,10 @@ func (s *Server) robustnessGeneratedArtifactChecks(r *http.Request, dnsOpts dnsD
 		}
 		checks = append(checks, check)
 	}
-	return checks, nil
+	return checks
 }
 
-func (s *Server) robustnessNodeStateChecks(r *http.Request, principal model.Principal) ([]model.RobustnessCheck, error) {
+func (s *Server) robustnessNodeStateChecks(r *http.Request, principal model.Principal, inventory dnsInventorySnapshot) ([]model.RobustnessCheck, error) {
 	now := time.Now().UTC()
 	checks := []model.RobustnessCheck{}
 
@@ -391,7 +387,8 @@ func (s *Server) robustnessNodeStateChecks(r *http.Request, principal model.Prin
 	if err != nil {
 		return nil, err
 	}
-	if nodePolicies, policyErr := s.loadClusterNodePolicyStatuses(r.Context(), principal); policyErr == nil {
+	nodePolicies, policyErr := s.loadClusterNodePolicyStatuses(r.Context(), principal)
+	if policyErr == nil {
 		edgeNodes = activeEdgeNodesForPolicy(edgeNodes, nodePolicies)
 	}
 	edgeNodes = freshEdgeNodes(edgeNodes, now)
@@ -465,16 +462,10 @@ func (s *Server) robustnessNodeStateChecks(r *http.Request, principal model.Prin
 		}
 	}
 
-	dnsNodes, err := s.store.ListDNSNodes("")
-	if err != nil {
-		return nil, err
-	}
-	if nodePolicies, policyErr := s.loadClusterNodePolicyStatuses(r.Context(), principal); policyErr == nil {
+	now = time.Now().UTC()
+	dnsNodes := inventory.project("", now)
+	if policyErr == nil {
 		dnsNodes = activeDNSNodesForPolicy(dnsNodes, nodePolicies)
-	}
-	dnsNodes, err = s.dnsInventoryServingFacts(r.Context(), dnsNodes)
-	if err != nil {
-		return nil, err
 	}
 	dnsNodes = freshDNSNodes(dnsNodes, now)
 	expectedDNSGenerationByScope := mostCommonNonEmptyDNSGenerationByScope(dnsNodes)

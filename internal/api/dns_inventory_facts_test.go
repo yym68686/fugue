@@ -82,3 +82,33 @@ func TestDNSPreflightSelectedObservationMessagesDoNotInventCacheErrors(t *testin
 		})
 	}
 }
+
+func TestDNSInventorySnapshotRechecksFactsAndIsolatesViews(t *testing.T) {
+	now := time.Now().UTC()
+	nodes := []model.DNSNode{
+		{ID: "alias", PhysicalNodeID: "node-a", EdgeGroupID: "group-a"},
+		{ID: "node-b", EdgeGroupID: "group-b", Healthy: true, ServingGeneration: "obsolete"},
+		{ID: "external", EdgeGroupID: "group-b", Healthy: true, ServingGeneration: "legacy"},
+	}
+	d := dnsInventorySnapshot{nodes: nodes, enrolled: map[string]bool{"node-a": true, "node-b": true}, reads: map[string]dnsInventoryFactRead{
+		"node-a": {facts: platformDNSRuntimeFactsResponse{Ready: true, heartbeatValidUntil: now.Add(time.Minute), Snapshot: dnsfacts.Snapshot{
+			NodeID: "node-a", EdgeGroupID: "group-a", CheckpointValidUntil: now.Add(time.Second), Assignment: model.PlatformConsumerAssignment{ExpectedGeneration: "fresh"},
+		}}},
+	}}
+	selected := d.project(" GROUP-A ", now)
+	if len(selected) != 1 || !selected[0].Healthy || selected[0].ServingGeneration != "fresh" {
+		t.Fatalf("wrong scoped projection: %+v", selected)
+	}
+	selected[0].ServingObservation = nil
+	selected[0].ID = "mutated"
+	all := d.project("", now.Add(time.Second))
+	if len(all) != 3 || all[0].ID != "alias" || all[0].Healthy || all[0].ServingObservation.State != "not_ready" {
+		t.Fatal("discovery mutation or expired checkpoint leaked into admin evidence")
+	}
+	if all[1].Healthy || all[1].ServingGeneration != "" || all[1].ServingObservation.State != "unknown" {
+		t.Fatal("missing receipt revived obsolete inventory health")
+	}
+	if !reflect.DeepEqual(all[2], nodes[2]) {
+		t.Fatal("unenrolled node changed")
+	}
+}

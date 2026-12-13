@@ -103,7 +103,7 @@ func platformStateConsumerContracts() []model.PlatformConsumerContractDefinition
 	return platformcontrol.ConsumerContracts()
 }
 
-func (s *Server) buildResilienceInventory(rSubject string) []model.ResilienceInventoryItem {
+func (s *Server) buildResilienceInventory(rSubject string, artifacts []model.PlatformArtifact) []model.ResilienceInventoryItem {
 	now := time.Now().UTC()
 	out := []model.ResilienceInventoryItem{
 		{Category: "documentation", Subject: "docs/self-healing-robustness-plan.md", Status: "audited", Summary: "baseline robustness document is now superseded by self-organization inventory and checklist", UpdatedAt: now},
@@ -162,17 +162,15 @@ func (s *Server) buildResilienceInventory(rSubject string) []model.ResilienceInv
 			UpdatedAt: now,
 		})
 	}
-	if artifacts, err := s.store.ListPlatformArtifactMetadata(model.PlatformArtifactFilter{Limit: 500}); err == nil {
-		kinds := platformArtifactKinds(artifacts)
-		out = append(out, model.ResilienceInventoryItem{
-			Category:  "release_pipeline",
-			Subject:   "platform_artifacts",
-			Status:    "visible",
-			Summary:   fmt.Sprintf("artifacts=%d kinds=%s", len(artifacts), strings.Join(kinds, ",")),
-			Evidence:  map[string]string{"source": "store.ListPlatformArtifacts"},
-			UpdatedAt: now,
-		})
-	}
+	kinds := platformArtifactKinds(artifacts)
+	out = append(out, model.ResilienceInventoryItem{
+		Category:  "release_pipeline",
+		Subject:   "platform_artifacts",
+		Status:    "visible",
+		Summary:   fmt.Sprintf("artifacts=%d kinds=%s", len(artifacts), strings.Join(kinds, ",")),
+		Evidence:  map[string]string{"source": "store.ListPlatformArtifacts"},
+		UpdatedAt: now,
+	})
 	if strings.TrimSpace(rSubject) != "" {
 		out = append(out, model.ResilienceInventoryItem{
 			Category:  "service_route",
@@ -193,12 +191,15 @@ func resilienceGapReport() []model.ResilienceGap {
 	}
 }
 
-func (s *Server) buildRuntimeContinuityStatuses() ([]model.RuntimeContinuityStatus, error) {
+func (s *Server) buildRuntimeContinuityStatuses(ctx context.Context) ([]model.RuntimeContinuityStatus, error) {
 	apps, err := s.store.ListApps("", true)
 	if err != nil {
 		return nil, err
 	}
-	apps = s.overlayManagedAppStatuses(context.Background(), apps)
+	apps = s.overlayManagedAppStatuses(ctx, apps)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	updaters, err := s.store.ListNodeUpdaters("", true)
 	if err != nil {
 		return nil, err
@@ -637,54 +638,37 @@ func isHardObservedInvariantBlocker(blocker string) bool {
 	return false
 }
 
-func (s *Server) robustnessPlatformConsumerChecks() ([]model.RobustnessCheck, error) {
-	artifacts, err := s.store.ListPlatformArtifactMetadata(model.PlatformArtifactFilter{Limit: 500})
-	if err != nil {
-		return nil, err
-	}
+func robustnessPlatformConsumerChecks(consumers []model.PlatformConsumerInstance) []model.RobustnessCheck {
 	checks := []model.RobustnessCheck{}
-	seenScope := map[string]bool{}
-	drift := 0
-	lkgExpired := 0
-	for _, artifact := range artifacts {
-		scopeKey := artifact.ArtifactKind + "\x00" + artifact.ScopeKey
-		if seenScope[scopeKey] {
-			continue
+	drift, lkgExpired := 0, 0
+	for _, consumer := range consumers {
+		if consumer.DesiredGeneration != "" && consumer.ActualGeneration != "" && consumer.DesiredGeneration != consumer.ActualGeneration {
+			drift++
+			checks = append(checks, model.RobustnessCheck{
+				Name:       "platform_consumer_generation_drift",
+				Pass:       false,
+				Severity:   model.RobustnessSeverityBlockPublish,
+				Subject:    "consumer:" + consumer.ConsumerID,
+				Expected:   "actual_generation equals desired_generation",
+				Observed:   fmt.Sprintf("kind=%s scope=%s desired=%s actual=%s lkg=%s", consumer.ArtifactKind, consumer.ScopeKey, consumer.DesiredGeneration, consumer.ActualGeneration, consumer.LKGGeneration),
+				Message:    consumer.LastError,
+				Evidence:   map[string]string{"component": consumer.Component, "node_id": consumer.NodeID, "apply_status": consumer.ApplyStatus, "probe_status": consumer.ProbeStatus},
+				RepairHint: "consumer must periodic-pull the active generation, apply atomically, probe locally, and report convergence before release expansion",
+			})
 		}
-		seenScope[scopeKey] = true
-		consumers, err := s.store.ListPlatformConsumers(artifact.ArtifactKind, artifact.ScopeKey)
-		if err != nil {
-			return nil, err
-		}
-		for _, consumer := range consumers {
-			if consumer.DesiredGeneration != "" && consumer.ActualGeneration != "" && consumer.DesiredGeneration != consumer.ActualGeneration {
-				drift++
-				checks = append(checks, model.RobustnessCheck{
-					Name:       "platform_consumer_generation_drift",
-					Pass:       false,
-					Severity:   model.RobustnessSeverityBlockPublish,
-					Subject:    "consumer:" + consumer.ConsumerID,
-					Expected:   "actual_generation equals desired_generation",
-					Observed:   fmt.Sprintf("kind=%s scope=%s desired=%s actual=%s lkg=%s", consumer.ArtifactKind, consumer.ScopeKey, consumer.DesiredGeneration, consumer.ActualGeneration, consumer.LKGGeneration),
-					Message:    consumer.LastError,
-					Evidence:   map[string]string{"component": consumer.Component, "node_id": consumer.NodeID, "apply_status": consumer.ApplyStatus, "probe_status": consumer.ProbeStatus},
-					RepairHint: "consumer must periodic-pull the active generation, apply atomically, probe locally, and report convergence before release expansion",
-				})
-			}
-			if consumer.LKGExpired {
-				lkgExpired++
-				checks = append(checks, model.RobustnessCheck{
-					Name:       "platform_consumer_lkg_expired",
-					Pass:       false,
-					Severity:   model.RobustnessSeverityBlockPublish,
-					Subject:    "consumer:" + consumer.ConsumerID,
-					Expected:   "LKG is fresh and hash-verified before serving",
-					Observed:   fmt.Sprintf("kind=%s scope=%s lkg=%s serving_lkg=%t", consumer.ArtifactKind, consumer.ScopeKey, consumer.LKGGeneration, consumer.ServingLKG),
-					Message:    consumer.LastError,
-					Evidence:   map[string]string{"component": consumer.Component, "node_id": consumer.NodeID},
-					RepairHint: "fail closed or re-pull a validated artifact; do not silently serve expired LKG",
-				})
-			}
+		if consumer.LKGExpired {
+			lkgExpired++
+			checks = append(checks, model.RobustnessCheck{
+				Name:       "platform_consumer_lkg_expired",
+				Pass:       false,
+				Severity:   model.RobustnessSeverityBlockPublish,
+				Subject:    "consumer:" + consumer.ConsumerID,
+				Expected:   "LKG is fresh and hash-verified before serving",
+				Observed:   fmt.Sprintf("kind=%s scope=%s lkg=%s serving_lkg=%t", consumer.ArtifactKind, consumer.ScopeKey, consumer.LKGGeneration, consumer.ServingLKG),
+				Message:    consumer.LastError,
+				Evidence:   map[string]string{"component": consumer.Component, "node_id": consumer.NodeID},
+				RepairHint: "fail closed or re-pull a validated artifact; do not silently serve expired LKG",
+			})
 		}
 	}
 	checks = append(checks, model.RobustnessCheck{
@@ -697,14 +681,10 @@ func (s *Server) robustnessPlatformConsumerChecks() ([]model.RobustnessCheck, er
 		Evidence:   map[string]string{"guardian": "platform-state-release"},
 		RepairHint: "inspect fugue admin artifact consumers and force consumers to periodic-pull before rollout expansion",
 	})
-	return checks, nil
+	return checks
 }
 
-func (s *Server) robustnessPlatformConsumers() ([]model.PlatformConsumerInstance, error) {
-	artifacts, err := s.store.ListPlatformArtifactMetadata(model.PlatformArtifactFilter{Limit: 500})
-	if err != nil {
-		return nil, err
-	}
+func (s *Server) robustnessPlatformConsumers(ctx context.Context, artifacts []model.PlatformArtifact) ([]model.PlatformConsumerInstance, error) {
 	seenScope := map[string]bool{}
 	seenConsumer := map[string]bool{}
 	consumers := []model.PlatformConsumerInstance{}
@@ -714,6 +694,9 @@ func (s *Server) robustnessPlatformConsumers() ([]model.PlatformConsumerInstance
 			continue
 		}
 		seenScope[scopeKey] = true
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		scopeConsumers, err := s.store.ListPlatformConsumers(artifact.ArtifactKind, artifact.ScopeKey)
 		if err != nil {
 			return nil, err

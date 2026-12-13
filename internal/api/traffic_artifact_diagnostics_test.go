@@ -4,7 +4,6 @@ import (
 	"context"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
-	"net/http/httptest"
 	"testing"
 )
 
@@ -13,11 +12,14 @@ func TestPublishedTrafficDiagnosticsRejectLegacySourcesAndMissingConsumers(t *te
 	s.platformRoutes = []model.PlatformRoute{{Hostname: "ambient.example.test", UpstreamURL: "http://ambient:8080"}}
 	s.dnsStaticRecords = []model.EdgeDNSRecord{{Name: "ambient.example.test", Type: "A", Values: []string{"8.8.8.8"}, TTL: 60}}
 	opts := dnsDelegationPreflightOptions{Zone: "example.test"}
-	if c, _ := s.buildRouteDNSInvariantPreflightCheck(context.Background(), opts); c.Pass {
+	response, traffic := s.dnsPreflight(context.Background(), discoveryBundlePrincipal(), opts, nil)
+	if response.Pass || traffic.invariant().Pass {
 		t.Fatal("legacy configuration supplied passing invariant")
 	}
-	checks, err := s.robustnessGeneratedArtifactChecks(httptest.NewRequest("GET", "/", nil), opts)
-	testkit.Require(t, !(err != nil || len(checks) != 2), checks, err)
+	checks := traffic.artifactChecks()
+	if len(checks) != 2 {
+		t.Fatal("both artifact checks are required")
+	}
 	for _, c := range checks {
 		testkit.Require(t, !(c.Pass || c.Severity != model.RobustnessSeverityBlockPublish), "missing source became passing diagnostics", c)
 	}

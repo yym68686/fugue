@@ -13,8 +13,30 @@ import (
 // bound artifact-consumer identity, the selected backend owns serving health.
 // A failing read must not downgrade authority to the old inventory writer.
 func (s *Server) dnsInventoryServingFacts(ctx context.Context, nodes []model.DNSNode) ([]model.DNSNode, error) {
-	projected, _, err := s.dnsInventoryServingFactsWithReads(ctx, nodes)
-	return projected, err
+	facts, err := s.captureDNSInventory(ctx, nodes)
+	if err != nil {
+		return nil, err
+	}
+	return facts.project("", time.Now().UTC()), nil
+}
+
+// A diagnostic request can evaluate the same physical receipts at different
+// times. Keep enrollment separate so a missing read cannot revive legacy health.
+type dnsInventorySnapshot struct {
+	nodes    []model.DNSNode
+	enrolled map[string]bool
+	reads    map[string]dnsInventoryFactRead
+}
+
+func (s *Server) loadDNSInventory(ctx context.Context, group string) (dnsInventorySnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return dnsInventorySnapshot{}, err
+	}
+	nodes, err := s.store.ListDNSNodes(group)
+	if err != nil {
+		return dnsInventorySnapshot{}, err
+	}
+	return s.captureDNSInventory(ctx, nodes)
 }
 
 type dnsInventoryFactRead struct {
@@ -22,16 +44,14 @@ type dnsInventoryFactRead struct {
 	err   error
 }
 
-// The optional caller evidence is the same read used to project serving
-// health. Do not re-read the backend to explain a preflight verdict.
-func (s *Server) dnsInventoryServingFactsWithReads(ctx context.Context, nodes []model.DNSNode) ([]model.DNSNode, map[string]dnsInventoryFactRead, error) {
+func (s *Server) captureDNSInventory(ctx context.Context, nodes []model.DNSNode) (dnsInventorySnapshot, error) {
 	defer s.observeOperation("dns-serving-facts")()
 	if len(nodes) == 0 {
-		return nodes, nil, nil
+		return dnsInventorySnapshot{nodes: nodes}, nil
 	}
-	consumers, err := s.store.ListPlatformAuthorityConsumers(model.PlatformArtifactKindDNSAnswerBundle, "")
+	consumers, err := s.store.ListPlatformAuthorityConsumersContext(ctx, model.PlatformArtifactKindDNSAnswerBundle, "")
 	if err != nil {
-		return nil, nil, err
+		return dnsInventorySnapshot{}, err
 	}
 	enrolled := map[string]bool{}
 	for _, consumer := range consumers {
@@ -39,7 +59,7 @@ func (s *Server) dnsInventoryServingFactsWithReads(ctx context.Context, nodes []
 			enrolled[consumer.NodeID] = true
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	results := map[string]dnsInventoryFactRead{}
 	var mu sync.Mutex
@@ -50,7 +70,7 @@ func (s *Server) dnsInventoryServingFactsWithReads(ctx context.Context, nodes []
 		go func() {
 			defer workers.Done()
 			for node := range queue {
-				facts, err := s.readPlatformDNSRuntimeFacts(ctx, node)
+				facts, err := s.readPlatformDNSRuntimeFacts(readCtx, node)
 				mu.Lock()
 				results[node] = dnsInventoryFactRead{facts, err}
 				mu.Unlock()
@@ -58,6 +78,7 @@ func (s *Server) dnsInventoryServingFactsWithReads(ctx context.Context, nodes []
 		}()
 	}
 	seen := map[string]bool{}
+dispatch:
 	for _, node := range nodes {
 		id := firstNonEmpty(node.PhysicalNodeID, node.ID)
 		if !enrolled[id] || seen[id] {
@@ -66,21 +87,36 @@ func (s *Server) dnsInventoryServingFactsWithReads(ctx context.Context, nodes []
 		seen[id] = true
 		select {
 		case queue <- id:
-		case <-ctx.Done():
+		case <-readCtx.Done():
+			break dispatch
 		}
 	}
 	close(queue)
 	workers.Wait()
-	out := append([]model.DNSNode(nil), nodes...)
-	for i := range out {
-		id := firstNonEmpty(out[i].PhysicalNodeID, out[i].ID)
-		if !enrolled[id] {
+	if err := ctx.Err(); err != nil {
+		return dnsInventorySnapshot{}, err
+	}
+	return dnsInventorySnapshot{nodes: nodes, enrolled: enrolled, reads: results}, nil
+}
+
+func (d dnsInventorySnapshot) project(group string, now time.Time) []model.DNSNode {
+	group = strings.ToLower(strings.TrimSpace(group))
+	if len(d.nodes) == 0 {
+		return d.nodes
+	}
+	out := make([]model.DNSNode, 0, len(d.nodes))
+	for _, node := range d.nodes {
+		if group != "" && node.EdgeGroupID != group {
 			continue
 		}
-		result, found := results[id]
-		out[i] = projectDNSInventoryServingFact(out[i], result.facts, !found || result.err != nil, time.Now().UTC())
+		id := firstNonEmpty(node.PhysicalNodeID, node.ID)
+		if d.enrolled[id] {
+			result, found := d.reads[id]
+			node = projectDNSInventoryServingFact(node, result.facts, !found || result.err != nil, now)
+		}
+		out = append(out, node)
 	}
-	return out, results, nil
+	return out
 }
 
 func projectDNSInventoryServingFact(node model.DNSNode, facts platformDNSRuntimeFactsResponse, unavailable bool, now time.Time) model.DNSNode {

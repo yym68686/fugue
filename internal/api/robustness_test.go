@@ -252,3 +252,38 @@ func robustnessPlanHasCommand(plan model.RobustnessRepairPlan, command string) b
 	}
 	return false
 }
+
+func TestRobustnessReadsOneDNSBatchPerRequest(t *testing.T) {
+	state, s, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
+	configureRobustnessTestPreflight(t, s)
+	now := time.Now().UTC()
+	_, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "192.0.2.10", Healthy: true, Status: model.EdgeHealthHealthy, LastSeenAt: &now})
+	mustNoErr(t, err)
+	seedVerifiedDNSDelegationFixture(t, s, "example.test")
+	for _, path := range []string{"/v1/admin/robustness/status", "/v1/admin/robustness/status?subject=app.example.test"} {
+		before := assignmentReadStageCounts(t, s)["dns-serving-facts"]
+		recorder := mustJSONRequest(t, s, http.MethodGet, path, admin, nil, http.StatusOK)
+		var response model.RobustnessStatusResponse
+		mustDecodeJSON(t, recorder, &response)
+		if count := assignmentReadStageCounts(t, s)["dns-serving-facts"] - before; count != 1 {
+			t.Fatalf("%s fetched %d DNS batches, want one independent batch", path, count)
+		}
+		if len(response.Status.DNS.Nodes) != 1 {
+			t.Fatalf("expected one declared DNS node, got %+v", response.Status.DNS.Checks)
+		}
+		var invariant *model.DNSDelegationPreflightCheck
+		for i := range response.Status.DNS.Checks {
+			if response.Status.DNS.Checks[i].Name == "route_dns_invariant" {
+				invariant = &response.Status.DNS.Checks[i]
+			}
+		}
+		if invariant == nil {
+			t.Fatal("missing signed traffic invariant")
+		}
+		for _, check := range response.Status.Checks {
+			if strings.HasPrefix(check.Name, "generated_artifact_edge_") && (check.Pass != invariant.Pass || !check.Pass && check.Message != invariant.Message) {
+				t.Fatalf("preflight and generated artifact verdicts disagree: %+v %+v", invariant, check)
+			}
+		}
+	}
+}
