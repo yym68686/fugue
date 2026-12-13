@@ -18,6 +18,17 @@ def validate(config):
     require(type(config) is dict, "exact unselected Front declaration required")
     fields = set("schema namespace group node address daemonSet daemonSetUID daemonSetGeneration oldUID frontUID maxSessions serving probe".split())
     pinned = config.get("schema") == PINNED_TRANSPORT
+    if pinned and "workerListeners" in config:
+        listeners = config["workerListeners"]
+        require(type(listeners) is dict and set(listeners) == {"a", "b"} and config.get("verifyImagesBeforeRoll") is True
+                and config.get("probeFollowsServing") is True and config.get("maxSessions") == 0,
+                "fixed rotation requires both exact Worker listeners and a verified isolated standby")
+        for pin in listeners.values():
+            require(type(pin) is dict and set(pin) == {"caddyImage", "isolated"}
+                    and type(pin["isolated"]) is bool and isinstance(pin["caddyImage"], str)
+                    and re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", pin["caddyImage"]),
+                    "invalid fixed Worker listener declaration")
+        fields.add("workerListeners")
     if pinned and "unready" in config:
         require(config["unready"] is True and "retired" not in config and config.get("probeFollowsServing") is True
                 and config.get("verifyImagesBeforeRoll") is True and config.get("maxSessions") == 0,
@@ -128,7 +139,9 @@ def worker_ingress(config, manifest, pods, policies):
     server, = [c for c in template["spec"]["containers"] if c["name"] == "edge-front"]
     env = {e["name"]: e.get("value") for e in server["env"]}
     binding = json.loads(env["FUGUE_EDGE_FRONT_WORKER_TRANSPORT"])
-    require(binding["schema"] == "fugue.worker-transport-fixed/v1"
+    listeners = config.get("workerListeners")
+    schema = "fugue.worker-transport-fixed/v2" if listeners else "fugue.worker-transport-fixed/v1"
+    require(binding["schema"] == schema
             and binding["node"] == labels[node] == config["node"]
             and binding["group"] == labels[group] == config["group"]
             and labels[component].startswith("edge-client-front-")
@@ -140,6 +153,10 @@ def worker_ingress(config, manifest, pods, policies):
         declared = [int(env[prefix + suffix]) for suffix in ("_HTTP_PORT", "_HTTPS_PORT")]
         require(not any(env.get(prefix + s) for s in ("_HTTP_ADDR", "_HTTPS_ADDR")),
                 "fixed standby cannot override the physical Worker addresses")
+        listener = listeners[pin["slot"]] if listeners else None
+        if listener:
+            ports = [18080, 18443] if pin["slot"] == "a" else [28080, 28443]
+            require(declared == ports, "fixed rotation listener ports differ from the physical slot")
         matches = []
         for pod in pods:
             meta, spec = pod["metadata"], pod["spec"]
@@ -147,25 +164,48 @@ def worker_ingress(config, manifest, pods, policies):
             if (spec.get("nodeName") != config["node"] or target.get(slot) != pin["slot"]
                     or meta.get("annotations", {}).get("fugue.pro/source-commit") != pin["source"]):
                 continue
-            caddy = [c for c in spec["containers"] if c["name"] == "caddy" and c["image"].endswith("@" + pin["image"])]
-            if len(caddy) == 1:
-                matches.append((pod, caddy[0]))
+            caddy = [c for c in spec["containers"] if c["name"] == "caddy"]
+            if len(caddy) != 1:
+                continue
+            if listener:
+                edge = [c for c in spec["containers"] if c["name"] == "edge" and c["image"].endswith("@" + pin["image"])]
+                if len(edge) != 1 or caddy[0]["image"] != listener["caddyImage"]:
+                    continue
+                require(any(c["name"] == "edge" and c["ready"] and c["imageID"] == edge[0]["image"]
+                            for c in pod["status"]["containerStatuses"]), "fixed Worker process differs from the pinned image")
+            elif not caddy[0]["image"].endswith("@" + pin["image"]):
+                continue
+            matches.append((pod, caddy[0]))
         require(len(matches) == 1, "fixed Worker pin does not select one running listener")
         pod, caddy = matches[0]
         meta = pod["metadata"]
-        listeners = sorted(p["hostPort"] for p in caddy["ports"] if p.get("protocol") == "TCP"
-                           and p.get("hostPort") == p["containerPort"])
+        actual_ports = sorted(p["hostPort"] for p in caddy["ports"] if p.get("protocol") == "TCP"
+                              and p.get("hostPort") == p["containerPort"])
         require(not meta.get("deletionTimestamp") and pod["status"]["phase"] == "Running"
                 and any(c["name"] == "caddy" and c["ready"] and c["imageID"] == caddy["image"]
                         for c in pod["status"]["containerStatuses"])
-                and listeners == sorted(declared), "fixed Worker listener identity or ports changed")
+                and actual_ports == sorted(declared), "fixed Worker listener identity or ports changed")
         owner = meta["labels"][component]
         target = {component: owner, "app.kubernetes.io/instance": labels["app.kubernetes.io/instance"],
                   "app.kubernetes.io/name": labels["app.kubernetes.io/name"],
                   node: config["node"], group: config["group"], slot: pin["slot"]}
         selector = {"matchLabels": target}
-        require(owner.startswith("edge-worker-") and target.items() <= meta["labels"].items()
-                and any(p["spec"].get("podSelector") == selector and "Ingress" in p["spec"].get("policyTypes", [])
+        require(owner.startswith("edge-worker-") and target.items() <= meta["labels"].items(),
+                "fixed Worker target labels differ from the listener")
+        if listener:
+            selected = [p for p in pods if target.items() <= p["metadata"]["labels"].items()]
+            require(len(selected) == 1, "fixed Worker ingress selects more than one Pod")
+        if listener and not listener["isolated"]:
+            # Adding the first Ingress policy here would cut off every existing source.
+            # Treat unknown expression matches as possible isolation, never as proof of absence.
+            for policy in policies:
+                spec = policy["spec"]
+                if "Ingress" in spec.get("policyTypes", ["Ingress"]):
+                    labels_required = spec["podSelector"].get("matchLabels", {})
+                    require(not labels_required.items() <= meta["labels"].items(),
+                            "declared unisolated Worker may be selected by an ingress policy")
+            continue
+        require(any(p["spec"].get("podSelector") == selector and "Ingress" in p["spec"].get("policyTypes", [])
                         and not p["metadata"].get("deletionTimestamp") and not p["metadata"]["name"].startswith(config["daemonSet"] + "-worker-")
                         for p in policies), "fixed Worker lacks its own exact ingress boundary")
         result.append({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
@@ -176,11 +216,15 @@ def worker_ingress(config, manifest, pods, policies):
     return result
 
 
+def worker_policies(config, manifest):
+    return [item for item in manifest["items"] if item["kind"] == "NetworkPolicy"
+            and item["metadata"]["name"] != config["daemonSet"] + "-asn-observation"]
+
+
 def check_worker_ingress(config, manifest, cluster):
     selected = cluster.list("pods", "-l", "fugue.io/edge-node=" + config["node"] + ",fugue.io/edge-slot")
     expected = worker_ingress(config, manifest, selected, cluster.list("networkpolicies"))
-    actual = [item for item in manifest["items"] if item["kind"] == "NetworkPolicy"
-              and item["metadata"]["name"] != config["daemonSet"] + "-asn-observation"]
+    actual = worker_policies(config, manifest)
     transport.require(actual == expected, "standby ingress must match both pinned Worker paths exactly")
 
 
@@ -311,7 +355,7 @@ def main():
         if config["schema"] == PINNED_TRANSPORT:
             manifest = json.loads(args.declaration.with_name("resources.json").read_text())
             replacement = replacement_labels(config, manifest)
-            if config.get("unready"):
+            if config.get("unready") or "workerListeners" in config or worker_policies(config, manifest):
                 check_worker_ingress(config, manifest, cluster)
         print(json.dumps(observe(config, cluster, replacement), sort_keys=True))
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:

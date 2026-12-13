@@ -244,3 +244,57 @@ class WorkerIngressTests(unittest.TestCase):
         self.pods[0]["metadata"]["annotations"]["fugue.pro/source-commit"] = "c" * 40
         with self.assertRaisesRegex(ValueError, "pin does not select"):
             guard.check_worker_ingress(self.config, self.manifest, self.cluster)
+
+    def configure_fixed_rotation(self):
+        import json
+
+        env = self.manifest["items"][0]["spec"]["template"]["spec"]["containers"][0]["env"]
+        binding = json.loads(env[-1]["value"])
+        binding["schema"] = "fugue.worker-transport-fixed/v2"
+        env[-1]["value"] = json.dumps(binding)
+        self.config["workerListeners"] = {}
+        for pin, pod in zip(binding["retained"], self.pods):
+            slot = pin["slot"]
+            image = "proxy@sha256:" + "f" * 64
+            self.config["workerListeners"][slot] = {"caddyImage": image, "isolated": slot == "b"}
+            caddy = pod["spec"]["containers"][0]
+            worker_image = caddy["image"]
+            pod["spec"]["containers"].append({"name": "edge", "image": worker_image})
+            statuses = pod["status"]["containerStatuses"]
+            statuses.append({"name": "edge", "ready": True, "imageID": worker_image})
+            caddy["image"] = statuses[0]["imageID"] = image
+            if slot == "b":
+                for item, port in zip(env[2:4], (28080, 28443)):
+                    item["value"] = str(port)
+                for item, port in zip(caddy["ports"], (28080, 28443)):
+                    item.update(hostPort=port, containerPort=port)
+        self.policies.pop(0)
+        self.manifest["items"].extend(guard.worker_ingress(self.config, self.manifest, self.pods, self.policies))
+
+    def test_rotation_adds_only_missing_source_to_existing_boundary(self):
+        self.configure_fixed_rotation()
+        guard.check_worker_ingress(self.config, self.manifest, self.cluster)
+        _, policy = self.manifest["items"]
+        self.assertEqual(policy["spec"]["podSelector"], self.policies[0]["spec"]["podSelector"])
+        rule, = policy["spec"]["ingress"]
+        self.assertEqual(rule["from"], [{"podSelector": {"matchLabels": self.front}}])
+        self.assertEqual(rule["ports"], [{"protocol": "TCP", "port": 28080}, {"protocol": "TCP", "port": 28443}])
+        self.policies.append({"spec": {"podSelector": {}, "policyTypes": ["Egress"]}})
+        guard.check_worker_ingress(self.config, self.manifest, self.cluster)
+        self.policies.append({"spec": {"podSelector": {}, "policyTypes": ["Ingress"]}})
+        with self.assertRaisesRegex(ValueError, "unisolated"):
+            guard.check_worker_ingress(self.config, self.manifest, self.cluster)
+
+    def test_rotation_requires_separate_listener_and_worker_identities(self):
+        self.configure_fixed_rotation()
+        for index in (0, 1):
+            with self.subTest(container=index):
+                status = self.pods[1]["status"]["containerStatuses"][index]
+                old = status["imageID"]
+                status["imageID"] = "other@sha256:" + "e" * 64
+                with self.assertRaisesRegex(ValueError, "identity|process"):
+                    guard.check_worker_ingress(self.config, self.manifest, self.cluster)
+                status["imageID"] = old
+        self.policies.clear()
+        with self.assertRaisesRegex(ValueError, "ingress boundary"):
+            guard.check_worker_ingress(self.config, self.manifest, self.cluster)
