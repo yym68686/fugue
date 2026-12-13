@@ -44,6 +44,23 @@ class BackupExecutionRolloutTest(unittest.TestCase):
         self.provision.find_primary.return_value = self.primary
         self.provision.enabled_state.return_value = "worker"
 
+    def test_rollback_drain_waits_only_for_the_pinned_revision(self):
+        target = {**self.previous, "deployment": "worker", "container": "executor", "replicas": 1}
+        template = {"metadata": {"annotations": {"fugue.pro/oci-revision": target["revision"]}},
+                    "spec": {"containers": [{"name": "executor", "image": target["image"]}]}}
+        status = dict(observedGeneration=3, replicas=1, updatedReplicas=1, readyReplicas=1, availableReplicas=1)
+        live = {"metadata": {"generation": 3}, "spec": {"template": template, "replicas": 1},
+                "status": {**status, "replicas": 2}}
+        self.provision.get.side_effect = [live, {**live, "status": {**status, "terminatingReplicas": 1}}, {**live, "status": status}]
+        with patch.object(rollout.time, "sleep") as sleep:
+            rollout.wait_for_worker_drain(self.provision, target)
+        self.assertEqual(sleep.call_count, 2)
+        self.provision.get.side_effect = [live, live]
+        with self.assertRaisesRegex(ProvisionError, "still draining"):
+            rollout.wait_for_worker_drain(self.provision, target, seconds=0)
+        with self.assertRaisesRegex(ProvisionError, "changed"):
+            rollout.wait_for_worker_drain(self.provision, {**target, "image": "other"})
+
     def test_baseline_and_rollout_wait_for_the_active_worker(self):
         with patch.object(rollout, "executor", side_effect=[self.live_api, self.old_worker] * 2), \
                 patch.object(rollout, "observe", return_value=self.old_state):

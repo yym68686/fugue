@@ -11,7 +11,7 @@ from scripts.prepare_backup_inventory_credentials import verify_api_key
 from scripts.provision_backup_execution import ExecutionProvision
 from scripts.provision_observation_worker_database import NAME, UID, ProvisionError
 from scripts.verify_observation_rollback_floor import DIGEST, checked_rollback
-from scripts.verify_observation_writer_handoff import COMMIT, matches, verify_workload
+from scripts.verify_observation_writer_handoff import COMMIT, declares_artifact, matches, verify_workload
 
 
 TARGETS = {
@@ -45,6 +45,27 @@ def predecessor(receipt, execution, revision):
                                          ("intentDigest", "intentDigest")))):
         raise ProvisionError("worker receipt differs from the predecessor execution plan")
     return target
+
+
+def wait_for_worker_drain(provision, target, seconds=480):
+    # Kubernetes may report one replica before the old Pod finishes its
+    # termination grace period. Never wait through a change of predecessor.
+    deadline = time.monotonic() + seconds
+    while True:
+        deployment = provision.get("deployment", target["deployment"])
+        if deployment["metadata"].get("deletionTimestamp") or not declares_artifact(deployment["spec"]["template"], target):
+            raise ProvisionError("backup execution predecessor changed while draining")
+        if deployment["spec"]["replicas"] != target["replicas"]:
+            raise ProvisionError("backup execution predecessor replica target changed")
+        status = deployment["status"]
+        if (status.get("observedGeneration") == deployment["metadata"]["generation"]
+                and not status.get("terminatingReplicas")
+                and all(status.get(key) == target["replicas"] for key in
+                        ("replicas", "updatedReplicas", "readyReplicas", "availableReplicas"))):
+            return
+        if time.monotonic() >= deadline:
+            raise ProvisionError("backup execution predecessor is still draining")
+        time.sleep(10)
 
 
 def executor(provision, component, target, verify_template):
@@ -252,7 +273,10 @@ def main():
                 or intent["expectedPreviousConfigSha"] != revision or intent["expectedPreviousManifestSha"] != revision
                 or intent["expectedPreviousImageDigest"] != previous["runtimeDigests"][0]):
             raise ProvisionError("rollout does not pin the predecessor configuration and image")
-        result = verify(ExecutionProvision(load(args.database)), artifact(load(args.api_receipt), "api", args.api_revision),
+        provision = ExecutionProvision(load(args.database))
+        if not args.before:
+            wait_for_worker_drain(provision, previous)
+        result = verify(provision, artifact(load(args.api_receipt), "api", args.api_revision),
                         artifact(load(args.worker_receipt), COMPONENT, args.worker_revision), previous,
                         load(args.before) if args.before else None, maintenance_standby=args.maintenance_standby,
                         maintenance_rollback=args.maintenance_rollback, maintenance_active=args.maintenance_active)

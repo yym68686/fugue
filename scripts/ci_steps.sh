@@ -252,7 +252,7 @@ deploy_backup_execution_predecessor() {
   roots=$(jq -er '.sourceRoots[]' <<< "$bound")
   mapfile -t source_roots <<< "$roots"
   git diff --exit-code HEAD origin/main -- "$directory" .github/workflows/ci.yml \
-    scripts/{verify_backup_execution_rollout,apply_backup_execution_handoff,verify_observation_rollback_floor,verify_observation_writer_handoff}.py \
+    scripts/ci_steps.sh scripts/{provision_backup_execution_source,provision_backup_execution,provision_observation_worker_database,verify_backup_execution_rollout,apply_backup_execution_handoff,verify_observation_rollback_floor,verify_observation_writer_handoff}.py \
     deploy/environments/production/cnpg-controller/release.json internal/appmanageddb "${source_roots[@]}"
   previous=$(jq -er '.expectedPreviousPresent | select(type=="boolean") | tostring' "$directory/intent.json")
   mode=$(jq -er '[.items[] | select(.kind=="Deployment") | .spec.template.spec.containers[].env[] | select(.name=="FUGUE_BACKUP_EXECUTION_MODE") | .value] | select(length==1) | .[0]' "$directory/resources.json")
@@ -272,6 +272,18 @@ deploy_backup_execution_predecessor() {
     else
       test "$live_mode" = enabled
       python3 -B -m scripts.provision_backup_execution "$directory/database.json" --verify-enabled
+      # New schemas and new object owners are not covered by older per-schema
+      # default grants. Reconcile the bound login before restarting any Pod.
+      kubectl -n fugue-system get deployment fugue-backup-execution-worker -o json |
+        jq -e --slurpfile intent "$directory/intent.json" '
+          $intent[0] as $i | .spec.template as $t |
+          .metadata.deletionTimestamp == null and .spec.replicas == 1 and
+          .metadata.annotations["fugue.pro/production-config-sha"] == $i.expectedPreviousConfigSha and
+          $t.metadata.annotations["fugue.pro/source-commit"] == $i.expectedPreviousManifestSha and
+          $t.metadata.annotations["fugue.pro/oci-revision"] == $i.expectedPreviousOciRevision and
+          [$t.spec.containers[] | select(.name == "backup-execution-worker").image] ==
+            ["ghcr.io/yym68686/fugue-backup-execution-worker@" + $i.expectedPreviousImageDigest]' >/dev/null
+      python3 -B -m scripts.provision_backup_execution_source "$directory/database.json" --existing
     fi
     if [[ "$maintenance" == true ]]; then
       test "$live_mode" = enabled

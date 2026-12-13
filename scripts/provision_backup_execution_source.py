@@ -32,10 +32,25 @@ class SourceProvision(Provision):
             raise ProvisionError("invalid control-plane backup source declaration")
         return config
 
+    def reconcile_existing(self):
+        primary = self.find_primary()
+        uid, _ = self.credential(self.get("secret", SECRET))
+        self.sql(primary[0], self.role_sql(uid, None))
+        if self.find_primary() != primary or self.credential(self.get("secret", SECRET))[0] != uid:
+            raise ProvisionError("backup export source binding changed during reconciliation")
+
     def role_sql(self, uid, verifier):
-        if not re.fullmatch(UID, uid) or not re.fullmatch(r"SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+", verifier):
+        if not re.fullmatch(UID, uid):
             raise ProvisionError("invalid control-plane backup source login binding")
         marker = f"{SCHEMA}:{uid}"
+        bootstrap = ""
+        if verifier is not None:
+            if not re.fullmatch(r"SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+", verifier):
+                raise ProvisionError("invalid control-plane backup source verifier")
+            bootstrap = f"""    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='{ROLE}') THEN
+        CREATE ROLE {ROLE} LOGIN NOINHERIT CONNECTION LIMIT 4 PASSWORD '{verifier}';
+        COMMENT ON ROLE {ROLE} IS '{marker}';
+    END IF;"""
         return f"""BEGIN;
 SET LOCAL statement_timeout='8s';
 SET LOCAL lock_timeout='250ms';
@@ -48,10 +63,7 @@ DO $source$
 DECLARE namespace_name text;
 DECLARE owner_name text;
 BEGIN
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='{ROLE}') THEN
-        CREATE ROLE {ROLE} LOGIN NOINHERIT CONNECTION LIMIT 4 PASSWORD '{verifier}';
-        COMMENT ON ROLE {ROLE} IS '{marker}';
-    END IF;
+{bootstrap}
     IF NOT EXISTS (SELECT FROM pg_roles r WHERE r.rolname='{ROLE}' AND r.rolcanlogin
           AND shobj_description(r.oid,'pg_authid')='{marker}'
           AND NOT (r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls OR r.rolreplication)
@@ -99,9 +111,14 @@ COMMIT;
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("execution_database", type=Path)
+    parser.add_argument("--existing", action="store_true")
     args = parser.parse_args()
     try:
-        SourceProvision(source_config(json.loads(args.execution_database.read_text()))).run()
+        source = SourceProvision(source_config(json.loads(args.execution_database.read_text())))
+        if args.existing:
+            source.reconcile_existing()
+        else:
+            source.run()
     except ProvisionError as err:
         parser.exit(1, f"control-plane backup source provisioning refused: {err}\n")
     except (KeyError, TypeError, ValueError, OSError):
