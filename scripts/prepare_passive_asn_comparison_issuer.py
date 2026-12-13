@@ -194,6 +194,25 @@ def verify_rotation_release(rotation, binding, workload, pods, identity):
                 raise ProvisionError("image rotation does not match the verified release")
 
 
+def observe_serving_backends(provision, standby, backends, renewer_image, fleet, *, additions=()):
+    """Every selected workload and every new admission must prove a live identity."""
+    selected = {(role, pod.workload_uid) for role, pods in fleet.items() for pod in pods}
+    required = selected | {(binding["role"], binding["uid"]) for binding, _ in additions}
+    active = [(binding, selector) for binding, selector in backends
+              if (binding["role"], binding["uid"]) in required]
+    by_identity = {(binding["role"], binding["uid"]): binding["name"] for binding, _ in active}
+    if (by_identity.keys() != required or len(active) != len(required)
+            or any(entry not in active for entry in additions)):
+        raise ProvisionError("Passive ASN serving workload admissions are missing or ambiguous")
+    observations = observe_backends(provision, standby, active, renewer_image)
+    for role, pods in fleet.items():
+        for pod in pods:
+            observed = observations.get(by_identity[role, pod.workload_uid], {})
+            if observed.get("daemonSetUID") != pod.workload_uid or pod.pod_uid not in observed.get("podUIDs", ()):
+                raise ProvisionError("Passive ASN diagnostic identities changed for a serving Pod")
+    return observations
+
+
 def observe_backends(provision, standby, backends, renewer_image, *, rotation=None):
     """Read only the reviewed namespace; reject an unstable fleet before delivery."""
     namespace = provision.config["namespace"]

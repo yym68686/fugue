@@ -9,6 +9,7 @@ import time
 
 from scripts import deploy_passive_asn_enrollment as issuer
 from scripts import observe_passive_asn_enrollment_prerequisites as gate
+from scripts import passive_asn_serving_evidence as serving
 from scripts import prepare_passive_asn_comparison_issuer as comparison
 from scripts import verify_passive_asn_comparison as stage
 from scripts.prepare_observation_worker_diagnostic_wiring import DNS_NAME
@@ -185,7 +186,8 @@ def release_manifest(previous, predecessor, original, network, admission, declar
     rotation = backend_declaration.get("rotation")
     forward = comparison.add_backends(previous, network, binding_name=name, backends=complete, retained=backends,
                                       rotation=rotation)
-    targets = [comparison.validate_rotation(rotation, backends, complete)] if rotation else complete
+    targets = ([comparison.validate_rotation(rotation, backends, complete)] if rotation else
+               [entry for entry in complete if entry not in backends])
     return name, forward, targets, renewer
 
 
@@ -273,8 +275,13 @@ def main():
         def backend_snapshot():
             if not extended:
                 return None
-            return comparison.observe_backends(provision, original, extended, server_helper,
-                                               rotation=backend_declaration.get("rotation"))
+            rotation = backend_declaration.get("rotation")
+            if rotation:
+                return comparison.observe_backends(provision, original, extended, server_helper, rotation=rotation)
+            _, _, complete = comparison.load_declaration(backend_declaration)
+            _, fleet = serving.ready_fleet(provision, complete, approved_dns_nodes=dns_nodes)
+            return comparison.observe_serving_backends(provision, original, complete, server_helper, fleet,
+                                                       additions=extended)
 
         backends = backend_snapshot()
         if args.mode == "preflight":

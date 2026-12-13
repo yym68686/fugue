@@ -68,30 +68,10 @@ class TrialPreflight:
         return live
 
     def ready_fleet(self):
-        db = self.provision
-        primary = db.find_primary()
-        reference = serving.current_reference(db, primary[0], int(self.clock()))
-        fleet = serving.discover(db, primary[0], reference, self.backends, approved_dns_nodes=self.dns_nodes)
-        if db.find_primary() != primary or serving.current_reference(db, primary[0], int(self.clock())) != reference:
-            raise ProvisionError("Passive ASN primary or reference changed during fleet preflight")
-        return reference, fleet
+        return serving.ready_fleet(self.provision, self.backends, approved_dns_nodes=self.dns_nodes, clock=self.clock)
 
     def observe_serving_backends(self, fleet):
-        # Discovery checks every authoritative Service against the entire registry.
-        # Only its selected workloads must also be running during the trial.
-        required = {(role, pod.workload_uid) for role, pods in fleet.items() for pod in pods}
-        active = [(binding, selector) for binding, selector in self.backends
-                  if (binding["role"], binding["uid"]) in required]
-        by_identity = {(binding["role"], binding["uid"]): binding["name"] for binding, _ in active}
-        if by_identity.keys() != required or len(active) != len(required):
-            raise ProvisionError("Passive ASN serving workload admissions are missing or ambiguous")
-        observations = server_binding.observe_backends(self.provision, self.original, active, self.backend_helper)
-        for role, pods in fleet.items():
-            for pod in pods:
-                observed = observations.get(by_identity[role, pod.workload_uid], {})
-                if observed.get("daemonSetUID") != pod.workload_uid or pod.pod_uid not in observed.get("podUIDs", ()):
-                    raise ProvisionError("Passive ASN diagnostic identities changed for a serving Pod")
-        return observations
+        return server_binding.observe_serving_backends(self.provision, self.original, self.backends, self.backend_helper, fleet)
 
     def observe_worker_denied(self, grants, standby):
         # Read a fresh point-in-time credential metric after the fleet checks.

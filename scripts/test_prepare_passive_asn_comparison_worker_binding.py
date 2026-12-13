@@ -66,6 +66,29 @@ class ComparisonWorkerBindingTest(TestCase):
     def backend_declaration(self, name, backends):
         return {"schema": "fugue.passive-asn-backend-admission/v1", "bindingName": name, "renewerImage": self.helper, "backends": [{"binding": binding, "selector": selector} for binding, selector in backends]}
 
+    def test_extension_checks_serving_and_new_workloads_with_dormant_registrations(self):
+        serving, dns = self.backends
+        extra = fixtures.backend("staged-front", "front", "6", "7")
+        dormant = fixtures.backend("parked-dns", "dns", "8", "9")
+        complete = [serving, dormant, dns, extra]
+        running = [serving, dns, extra]
+        fleet = {b["role"]: [Mock(workload_uid=b["uid"], pod_uid=b["name"])] for b, _ in self.backends}
+        evidence = {b["name"]: {"daemonSetUID": b["uid"], "podUIDs": [b["name"]]} for b, _ in running}
+        with patch.object(backend_admission, "observe_backends", return_value=evidence) as observe:
+            actual = backend_admission.observe_serving_backends(
+                "cluster", "standby", complete, self.helper, fleet, additions=[extra])
+            self.assertEqual(actual, evidence)
+            observe.assert_called_once_with("cluster", "standby", running, self.helper)
+            for entries in (complete[:-1], complete[1:], complete + [extra]):
+                with self.assertRaisesRegex(ProvisionError, "missing or ambiguous"):
+                    backend_admission.observe_serving_backends(
+                        "cluster", "standby", entries, self.helper, fleet, additions=[extra])
+            observe.assert_called_once()
+            evidence[serving[0]["name"]]["podUIDs"] = ["replacement"]
+            with self.assertRaisesRegex(ProvisionError, "changed for a serving Pod"):
+                backend_admission.observe_serving_backends(
+                    "cluster", "standby", complete, self.helper, fleet, additions=[extra])
+
     def test_backend_extension_preserves_exact_worker_and_all_rollback_bindings(self):
         installed = self.render()
         extra = fixtures.backend("additional-front", "front", "6", "7")
@@ -75,7 +98,7 @@ class ComparisonWorkerBindingTest(TestCase):
         args = installed, {"revision": "e" * 40}, self.setup.standby, self.setup.network, self.setup.admission
         with patch.object(backend_admission, "read_predecessor", return_value=(self.backends, self.helper)):
             actual, forward, admitted, helper = worker_admission.release_manifest(*args, self.declaration, **options)
-            self.assertEqual((actual, admitted, helper), (name, all_backends, self.helper))
+            self.assertEqual((actual, admitted, helper), (name, [extra], self.helper))
             before, after = map(backend_admission.resource_index, (installed, forward))
             self.assertEqual(backend_admission.mounted_binding(forward), name)
             self.assertEqual({key: after[key] for key in before if key[0] == "ConfigMap"}, {key: before[key] for key in before if key[0] == "ConfigMap"})

@@ -69,13 +69,18 @@ COMMIT;
     return reference
 
 
-def verify_ready_fleet(provision, backends, *, approved_dns_nodes, clock=time.time):
-    """Check the actual admitted serving fleet before granting comparison access."""
+def ready_fleet(provision, backends, *, approved_dns_nodes, clock=time.time):
+    """Resolve the selected Pods against one stable committed reference."""
     primary = provision.find_primary()
     reference = current_reference(provision, primary[0], int(clock()))
     fleet = discover(provision, primary[0], reference, backends, approved_dns_nodes=approved_dns_nodes)
     if provision.find_primary() != primary or current_reference(provision, primary[0], int(clock())) != reference:
         raise ProvisionError("Passive ASN primary or reference changed during fleet preflight")
+    return reference, fleet
+
+
+def verify_ready_fleet(provision, backends, *, approved_dns_nodes, clock=time.time):
+    reference, fleet = ready_fleet(provision, backends, approved_dns_nodes=approved_dns_nodes, clock=clock)
     return {"referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"])}
 
 
