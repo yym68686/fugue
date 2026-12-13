@@ -21,20 +21,21 @@
   "guardian": {
     "deployment": "fugue-release-guardian",
     "proberDeployment": "fugue-release-canary-prober",
-    "source": "e328fe94d3b5afd29bd0956a57f59523e14af03b",
-    "imageDigest": "sha256:1de048046ff5726481b7022fede4a3a75d6fb0d8ff011db3ce7bfe85dcb660a5"
+    "source": "78acea73576b78abcca17b45436ff7c57fbec0d1",
+    "imageDigest": "sha256:d2ef3e893f062dfe88ba06d44acf8c87dd534579cb77fb071984d4f6036ef0b4"
   },
   "expected": {
     "active_slot": "b",
     "authority": "edge-control",
     "bundle_generation": "edgegroupbundle_8682fceb651a8718c9f21c6dd9a82df7999e206d61262d0a192eb3ac6129733f.p66625.r185",
     "edge_group_id": "edge-group-country-us",
-    "generation": 912,
-    "operation": "promote",
+    "generation": 914,
+    "operation": "rollback",
     "previous_slot": "a",
-    "reason": "Recover cold member to committed authority",
+    "reason": "restore fixed Worker using journal sha256:06757511f7dfd59b456ac16c20deb9eef288ea8551a235ee73da2d5a18ccdc8d",
+    "rollback_of_generation": 913,
     "schema": "edge-front-group-activation/v1",
-    "updated_at": "2026-12-11T15:23:46.713893Z",
+    "updated_at": "2026-12-13T21:01:33.493345004Z",
     "worker_image_digest": "sha256:194360677aaed0db67a3b72e812e9d590b511bdac1e2f636fa078b467be88ea1",
     "worker_source_commit": "664f552db3470a8cf37016d2424e6b4dce3b1b8c"
   },
