@@ -14,6 +14,7 @@ import (
 )
 
 var errHeldEdgeCoverageUnproven = errors.New("held Edge health does not cover every required member")
+var errHeldEdgePodNotReady = errors.New("required Edge Pod is not ready")
 
 // A held node still belongs to its DaemonSet and retains its running process.
 // Aggregate DaemonSet counters therefore cannot describe the explicitly smaller
@@ -82,8 +83,11 @@ func (store *KubeStore) heldEdgeWorkloadHealth(ctx context.Context, release decl
 		if revision := p.Annotations["fugue.pro/oci-revision"]; revision != "" && revision != target.OCIRevision {
 			return evidence, true, errors.New("required Edge Pod release identity differs from the stable record")
 		}
-		if !podReady(p) || p.Annotations["fugue.pro/oci-revision"] == "" {
+		if p.Annotations["fugue.pro/oci-revision"] == "" {
 			return evidence, true, errors.New("required Edge Pod identity or readiness differs")
+		}
+		if !podReady(p) {
+			return evidence, true, errHeldEdgePodNotReady
 		}
 		seen[p.Spec.NodeName] = true
 		requiredUIDs[p.Spec.NodeName] = known[p.Spec.NodeName]

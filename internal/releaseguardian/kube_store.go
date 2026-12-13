@@ -544,6 +544,7 @@ func (store *KubeStore) edgeGroupComponentWorkloadHealth(ctx context.Context, re
 	previous := declarativerelease.TargetIdentity{Present: true, ConfigSHA: current.PreviousWorkerSourceSHA,
 		ManifestSHA: current.PreviousWorkerSourceSHA, OCIRevision: current.PreviousWorkerSourceSHA,
 		ImageRef: target.ImageRef[:separator+1] + current.PreviousWorkerImageDigest}
+	var inactivePending error
 	seen := map[string]bool{}
 	result := make([]workloadHealthEvidence, 0, len(release.Health))
 	for _, probe := range release.Health {
@@ -569,10 +570,19 @@ func (store *KubeStore) edgeGroupComponentWorkloadHealth(ctx context.Context, re
 			return nil, fmt.Errorf("Edge health DaemonSet/%s is not authority-bound", probe.Name)
 		}
 		evidence, err := store.oneWorkloadHealth(ctx, release, desiredTarget, probe.Type, probe.Name)
+		// Verify the serving pair even when the inactive slot appears first.
+		if errors.Is(err, errHeldEdgePodNotReady) && ((probe.Name == transition.WorkerAName && current.PreviousWorkerSlot == AuthoritySlotA) ||
+			(probe.Name == transition.WorkerBName && current.PreviousWorkerSlot == AuthoritySlotB)) {
+			inactivePending = fmt.Errorf("health daemonset/%s rollout is incomplete because %w", probe.Name, err)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
 		result = append(result, evidence)
+	}
+	if inactivePending != nil && len(result) == 2 {
+		return nil, inactivePending
 	}
 	if len(result) != 3 {
 		return nil, errors.New("Edge health contract does not cover Front and both Worker slots")
