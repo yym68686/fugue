@@ -34,13 +34,6 @@ runs:
       with:
         github-token: ${{ inputs.token }}
         run-id: ${{ steps.select.outputs.stageRun }}
-        name: fugue-observation-worker-artifact-${{ steps.select.outputs.workerRevision }}
-        path: ${{ runner.temp }}/passive-asn-trial-${{ github.run_id }}-${{ github.run_attempt }}/worker
-    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-      if: steps.select.outputs.issuerRun != ''
-      with:
-        github-token: ${{ inputs.token }}
-        run-id: ${{ steps.select.outputs.stageRun }}
         name: fugue-passive-asn-stage-${{ steps.select.outputs.stageRun }}-${{ steps.select.outputs.stageAttempt }}
         path: ${{ runner.temp }}/passive-asn-trial-${{ github.run_id }}-${{ github.run_attempt }}/stage
     - name: Verify exact standby or compare once and revoke both temporary reads
@@ -63,7 +56,6 @@ runs:
         fi
         python3 -B -m scripts.prepare_passive_asn_trial --issuer-revision "$ISSUER_REVISION" \
           --issuer-receipt "$work/issuer/fugue-observation-identity-artifact-receipt.json" \
-          --worker-receipt "$work/worker/fugue-observation-worker-artifact-receipt.json" \
           --worker-stage "$work/stage/result.json" --trial-revision "$GITHUB_SHA" \
           "${options[@]}" >"$work/$MODE.json"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

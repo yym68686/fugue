@@ -36,7 +36,7 @@ class TrialInputTest(TestCase):
         db_fixture = {"schema": "fugue.observation-worker-database/v1", "namespace": trial.gate.NAMESPACE, "cluster": "test-db", "clusterUID": "00000000-0000-0000-0000-000000000012", "systemID": "1234567890123456789", "database": "test_db", "role": "fugue_observation_test", "secret": "test-secret"}
         self.release_files, w = trial.issuer.BASE, trial.WORKER
         self.current = {self.release_files / k: v for k, v in {"enrollment-observation.json": release, "enrollment-network.json": server.network, "worker-binding-v2.json": admission, "backend-admission.json": {"fixture": self.backends}, "resources.json": manifest, "intent.json": intent, trial.worker_binding.DECLARATION: self.compare}.items()}
-        self.current.update({w / k: v for k, v in {"resources.json": options["comparison_manifest"], "intent.json": {}, "database.json": db_fixture, "enrollment-only.json": {"issuerImage": self.helper}, "comparison-stage.json": {"dnsNodes": ["test-dns"]}}.items()})
+        self.current.update({w / k: v for k, v in {"resources.json": options["comparison_manifest"], "intent.json": {}, "database.json": db_fixture, "enrollment-only.json": {"issuerImage": self.helper}, "comparison-stage.json": {"attempt": 1, "dnsNodes": ["test-dns"]}}.items()})
         self.versions = {(worker_revision if p.parent == w else self.issuer_revision, p): v for p, v in self.current.items()}
         self.versions[self.prev_revision, self.release_files / "resources.json"] = previous
         self.versions[release["worker"]["revision"], w / "resources.json"] = options["standby_manifest"]
@@ -60,8 +60,20 @@ class TrialInputTest(TestCase):
         return deepcopy(self.versions[revision, path])
 
     def prepare(self, **changes):
-        inputs = {"issuer_revision": self.issuer_revision, "issuer_receipt": self.issuer_receipt, "worker_receipt": self.worker_receipt, "worker_stage": self.worker_stage, "read": self.read_exact, "git_json": self.git_json}
-        return trial.prepare(**(inputs | changes))
+        inputs = {"issuer_revision": self.issuer_revision, "issuer_receipt": self.issuer_receipt, "worker_stage": self.worker_stage, "read": self.read_exact, "git_json": self.git_json}
+        with patch.object(trial, "verified_artifact", return_value=self.worker_receipt) as receipt:
+            result = trial.prepare(**(inputs | changes))
+        receipt.assert_called_once_with(result.provision, "observation-worker", self.worker_receipt["configSha"], self.worker_receipt["immutableRef"])
+        return result
+
+    def test_trial_rejects_unavailable_or_changed_installed_worker(self):
+        with patch.object(trial, "verified_artifact", side_effect=ProvisionError("unsettled monitor")):
+            with self.assertRaisesRegex(ProvisionError, "unsettled monitor"):
+                trial.prepare(issuer_revision=self.issuer_revision, issuer_receipt=self.issuer_receipt,
+                              worker_stage=self.worker_stage, read=self.read_exact, git_json=self.git_json)
+        self.worker_receipt = {**self.worker_receipt, "immutableRef": "registry.example/test@sha256:" + "9" * 64}
+        with self.assertRaises(ProvisionError):
+            self.prepare()
 
     def test_matches_git_contract_and_refuses_drift_before_a_cluster_read(self):
         assembled = self.prepare()
@@ -79,6 +91,14 @@ class TrialInputTest(TestCase):
                 self.prepare(read=read)
         with self.assertRaisesRegex(ProvisionError, "no-grant"):
             self.prepare(worker_stage={**self.worker_stage, "comparisonRead": True})
+
+    def test_only_attempt_metadata_may_advance_for_an_installed_worker(self):
+        path = trial.WORKER / "comparison-stage.json"
+        self.current[path] = {**self.current[path], "attempt": 2}
+        self.prepare()
+        self.current[path]["dnsNodes"] = ["other-node"]
+        with self.assertRaisesRegex(ProvisionError, "inputs changed"):
+            self.prepare()
 
     def test_rejects_exact_but_superseded_receipt_with_no_comparison_binding(self):
         assembled = self.prepare()

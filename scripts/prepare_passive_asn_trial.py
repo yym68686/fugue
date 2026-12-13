@@ -17,7 +17,7 @@ from scripts import prepare_passive_asn_comparison_issuer as server_binding
 from scripts import prepare_passive_asn_comparison_worker_binding as worker_binding
 from scripts import verify_passive_asn_comparison as verify
 from scripts.provision_observation_worker_database import ProvisionError
-from scripts.verify_observation_rollback_floor import checked_rollback
+from scripts.verify_observation_rollback_floor import checked_rollback, verified_artifact
 
 
 WORKER = Path("deploy/releases/observation-worker")
@@ -188,7 +188,7 @@ class TrialPreflight:
                                           journal=journal, clock=self.clock).run()
 
 
-def prepare(*, issuer_revision, issuer_receipt, worker_receipt, worker_stage,
+def prepare(*, issuer_revision, issuer_receipt, worker_stage,
             git_json=server_binding.git_json, read=lambda path: json.loads(path.read_text()),
             provision_factory=issuer.EnrollmentProvision):
     base = issuer.BASE
@@ -207,16 +207,21 @@ def prepare(*, issuer_revision, issuer_receipt, worker_receipt, worker_stage,
         raise ProvisionError("trial does not match the explicit continuous-renewal skip")
     compare = worker_binding.load_declaration(read(base / worker_binding.DECLARATION))
     worker_revision = compare["workerRevision"]
-    for name in ("resources.json", "intent.json", "database.json", "enrollment-only.json", "comparison-stage.json"):
-        path = WORKER / name
-        if read(path) != git_json(worker_revision, path):
-            raise ProvisionError("Passive ASN trial Worker inputs differ from the staged Git revision")
+    worker_binding.verify_stage_inputs(worker_revision, WORKER, read, installed=compare["workerImage"], git_json=git_json)
+    db_path = WORKER / "database.json"
+    database = read(db_path)
+    if database != git_json(worker_revision, db_path):
+        raise ProvisionError("Passive ASN trial Worker inputs differ from the staged Git revision")
     helper = read(WORKER / "enrollment-only.json")["issuerImage"]
     release, incumbent, rollback_template, template = verify.staging_inputs(
         git_json(original["worker"]["revision"], WORKER / "resources.json"),
         git_json(admission["workerRevision"], WORKER / "resources.json"),
         read(WORKER / "resources.json"), original, admission, helper,
     )
+    # Read the original immutable receipt from the installed release. Stage
+    # evidence remains independently pinned to its exact Actions run.
+    provision = provision_factory(database)
+    worker_receipt = verified_artifact(provision, "observation-worker", worker_revision, compare["workerImage"])
     worker = worker_binding.staged_target(compare, worker_receipt, worker_stage, incumbent)
     manifest = read(base / "resources.json")
     predecessor = issuer.standby_predecessor(read(base / "intent.json"))
@@ -231,7 +236,6 @@ def prepare(*, issuer_revision, issuer_receipt, worker_receipt, worker_stage,
         configmap = binding_set.get(("ConfigMap", name))
         if configmap is None or json.loads(configmap["data"]["bindings.json"])["bindings"][0] != expected:
             raise ProvisionError("Passive ASN trial issuer does not admit the exact Worker and enrollment-only rollback")
-    provision = provision_factory(read(WORKER / "database.json"))
     dns_nodes = read(WORKER / "comparison-stage.json")["dnsNodes"]
     return TrialPreflight(provision, issuer_target=issuer_target, issuer_predecessor=predecessor,
                           issuer_manifest=manifest, issuer_rollback=previous, network=network, admission=admission,
@@ -244,7 +248,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--issuer-revision", required=True)
     parser.add_argument("--issuer-receipt", required=True, type=Path)
-    parser.add_argument("--worker-receipt", required=True, type=Path)
     parser.add_argument("--worker-stage", required=True, type=Path)
     parser.add_argument("--trial-revision", required=True)
     parser.add_argument("--execute-comparison", action="store_true", help="temporarily enable only fenced comparison reads")
@@ -253,7 +256,7 @@ def main():
     args = parser.parse_args()
     try:
         preflight = prepare(issuer_revision=args.issuer_revision, issuer_receipt=json.loads(args.issuer_receipt.read_text()),
-                            worker_receipt=json.loads(args.worker_receipt.read_text()), worker_stage=json.loads(args.worker_stage.read_text()))
+                            worker_stage=json.loads(args.worker_stage.read_text()))
         grants = inventory.InventoryRelease(preflight.provision, preflight.release, preflight.dns_nodes, args.trial_revision)
         if args.execute_comparison:
             if args.blocked_standby_evidence is not None or os.environ.get("GITHUB_RUN_ATTEMPT") != "1":

@@ -189,14 +189,14 @@ def release_manifest(previous, predecessor, original, network, admission, declar
     return name, forward, targets, renewer
 
 
-def verify_stage_inputs(revision, directory, read, *, installed):
+def verify_stage_inputs(revision, directory, read, *, installed, git_json=None):
     # The release monitor proves which Worker is installed. A later request
     # may advance attempt metadata without replacing that verified workload.
     for filename in ("resources.json", "enrollment-only.json", "comparison-stage.json", "intent.json"):
         path = directory / filename
-        expected, current = comparison.git_json(revision, path), read(path)
+        expected, current = (git_json or comparison.git_json)(revision, path), read(path)
         if installed and filename == "comparison-stage.json":
-            if type(current.get("attempt")) is not int or current["attempt"] < expected["attempt"]:
+            if type(current.get("attempt")) is not int or type(expected.get("attempt")) is not int or current["attempt"] < expected["attempt"]:
                 raise ProvisionError("staged Worker attempt regressed")
             current = {**current, "attempt": expected["attempt"]}
         if installed and filename == "intent.json" and current != expected:
