@@ -297,7 +297,12 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	if yamlMappingValue(t, preflight, "needs").Value != "release_plan" || yamlMappingValue(t, yamlMappingValue(t, jobs, "release_plan"), "runs-on").Value != "ubuntu-latest" {
 		t.Fatal("static plan must precede the trusted preflight")
 	}
-	testkit.ContainsAll(t, yamlMappingValue(t, preflight, "if").Value, "github.event_name == 'push'", "github.ref == 'refs/heads/main'", "needs.release_plan.outputs.release_count != '0'")
+	if yamlMappingValue(t, preflight, "if").Value != "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}" {
+		t.Fatal("configuration-only handoffs require a successful preflight ancestor on main")
+	}
+	preflightSteps, err := yaml.Marshal(yamlMappingValue(t, preflight, "steps"))
+	mustNoErr(t, err)
+	testkit.ContainsAll(t, string(preflightSteps), "needs.release_plan.outputs.release_count", ".headSha == $sha", "length | tostring", `if [[ "$RELEASE_COUNT" == 0 ]]; then exit 0; fi`, `preflight "$plan" "$GITHUB_SHA"`, "always() && needs.release_plan.outputs.release_count != '0'")
 	testkit.ContainsAll(t, yamlMappingValue(t, prepush, "if").Value, "needs.release_plan.result == 'success'", "needs.release_preflight.result == 'success'")
 	if yamlMappingValue(t, yamlMappingValue(t, jobs, "component-build"), "needs").Value != "prepush" {
 		t.Fatal("build must wait for all release checks")

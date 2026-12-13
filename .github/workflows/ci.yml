@@ -1164,7 +1164,7 @@ jobs:
 
   release_preflight:
     needs: release_plan
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release_plan.outputs.release_count != '0' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     timeout-minutes: 15
@@ -1182,12 +1182,17 @@ jobs:
           name: fugue-production-release-plan-${{ github.sha }}
           path: ${{ runner.temp }}/fugue-preflight-plan
       - name: Check management mode and predecessor without mutation
+        env:
+          RELEASE_COUNT: ${{ needs.release_plan.outputs.release_count }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          go run ./cmd/fugue-declarative-release preflight "$RUNNER_TEMP/fugue-preflight-plan/fugue-production-release-plan.json" "$GITHUB_SHA" "$RUNNER_TEMP/fugue-preflight-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          plan="$RUNNER_TEMP/fugue-preflight-plan/fugue-production-release-plan.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg count "$RELEASE_COUNT" '.headSha == $sha and ((.releases // []) | length | tostring) == $count' "$plan" >/dev/null
+          if [[ "$RELEASE_COUNT" == 0 ]]; then exit 0; fi
+          go run ./cmd/fugue-declarative-release preflight "$plan" "$GITHUB_SHA" "$RUNNER_TEMP/fugue-preflight-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: always() && needs.release_plan.outputs.release_count != '0'
         with:
           name: fugue-preflight-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-preflight-${{ github.run_id }}-${{ github.run_attempt }}/
@@ -1196,7 +1201,7 @@ jobs:
 
   prepush:
     needs: [release_plan, release_preflight]
-    if: ${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main' || needs.release_plan.outputs.release_count == '0'))) }}
+    if: ${{ !cancelled() && needs.release_plan.result == 'success' && (needs.release_preflight.result == 'success' || (needs.release_preflight.result == 'skipped' && (github.event_name != 'push' || github.ref != 'refs/heads/main'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
