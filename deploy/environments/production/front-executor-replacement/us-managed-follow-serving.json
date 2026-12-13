@@ -6,7 +6,7 @@
   "expectedGeneration": 4,
   "generation": 5,
   "rollbackGeneration": 6,
-  "verificationSeconds": 60,
+  "verificationSeconds": 90,
   "candidateAuthority": "serving-read-only-v1",
   "activationEvidence": "node-local-witness-v3",
   "candidateImageDigest": "sha256:a158a418725675b0c6e9211c6faea380b3a4a19b74ef63ea7caf73eef5323987",
