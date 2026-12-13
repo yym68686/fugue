@@ -11,19 +11,15 @@ import base64
 import contextlib
 import datetime as dt
 import hashlib
-import http.client
 import json
 import os
 from pathlib import Path
 import re
 import secrets
 import shlex
-import socket
-import ssl
 import subprocess
 import time
 
-from scripts.observe_front_candidate import parse_proof
 from scripts.observe_worker_standby import socket_counts
 
 STANDBY_ONLY = 'fugue.edge-member-standby-preparation/v1'
@@ -289,11 +285,9 @@ class Recovery:
     def health(self, pod, port=7832, path='healthz'):
         return json.loads(self.kube('get', '--raw', '/api/v1/namespaces/' + self.config['namespace'] + '/pods/' + pod + ':' + str(port) + '/proxy/' + path))
 
-    def route_reference(self, owner, reference):
+    def require_reference_front(self, owner, reference):
         c = self.config
         node = reference['spec']['nodeName']
-        if not c.get('retainedPrevious'):
-            return reference['status']['podIP'], c['workerPort'], node, True
         # The retained Worker pins the executable, not a live route publisher.
         # The committed reference Front reaches its currently serving sibling.
         front = self.get('pod', c['referenceFront'])
@@ -302,7 +296,18 @@ class Recovery:
         current, _ = self.activation(c['referenceFront'])
         retained_source(json.loads(owner['data']['authority.json']), current)
         require_front_activation(self.health(c['referenceFront'], 7831, 'readyz'), current)
-        return front['status']['podIP'], 443, node, False
+        slot = current['active_slot']
+        selector = f"fugue.io/edge-group-id={c['group']},fugue.io/edge-slot={slot}"
+        inventory = json.loads(self.kube('-n', c['namespace'], 'get', 'pods', '-l', selector,
+                                         '--field-selector', 'spec.nodeName=' + node, '-o', 'json'))
+        workers = [pod for pod in inventory['items'] if any(container['name'] == 'edge' for container in pod['spec']['containers'])]
+        if inventory['metadata'].get('continue') or len(workers) != 1:
+            raise ValueError('Serving reference Worker is ambiguous or absent')
+        meta = workers[0]['metadata']
+        serving = dict(c, referenceWorker=meta['name'], referenceWorkerUID=meta['uid'],
+                       workerPort={'a': 18443, 'b': 28443}[slot])
+        validate_worker(workers[0], serving, current, reference=True)
+        return meta['name']
 
     def require_inactive_idle(self, worker, previous, slot):
         c = self.config
@@ -483,40 +488,51 @@ class Recovery:
             '--worker-image-digest', target['worker_image_digest'], '--operation', 'promote', '--reason', 'Recover returned member to committed authority', '--prepare-publication'))
 
 
-def proof(ip, port, probe, send_proxy=True):
-    context = ssl.create_default_context()
-    raw = socket.create_connection((ip, port), timeout=4)
-    conn = http.client.HTTPSConnection(probe['host'], context=context, timeout=4)
-    try:
-        src, dst = raw.getsockname(), raw.getpeername()
-        if send_proxy:
-            raw.sendall(('PROXY TCP4 %s %s %d %d\r\n' % (src[0], dst[0], src[1], dst[1])).encode())
-        conn.sock = context.wrap_socket(raw, server_hostname=probe['host'])
-        expiry = dt.datetime.fromtimestamp(ssl.cert_time_to_seconds(conn.sock.getpeercert()['notAfter']), dt.timezone.utc)
-        nonce = secrets.token_hex(16)
-        conn.request('HEAD', probe['path'], headers={'Host': probe['host'], 'X-Fugue-Route-Probe': '1', 'X-Fugue-Route-Probe-Nonce': nonce})
-        return parse_proof(conn.getresponse(), nonce, expiry)
-    finally:
-        conn.close()
-        raw.close()
+def applied_routes(recovery, pod, health):
+    bundle = recovery.health(pod, path='edge/bundle')
+    # Worker verifies the signature with its local keyring before loading.
+    # Bind this observation to that Worker's applied edge-control publication.
+    if bundle.get('issuer') != 'fugue-edge-control' or bundle.get('edge_group_id') != recovery.config['group']:
+        raise ValueError('Loaded route bundle has a different issuer or group')
+    signatures = bundle.get('signatures') or []
+    if not bundle.get('signature') and not any(isinstance(item, dict) and item.get('signature') for item in signatures):
+        raise ValueError('Loaded route bundle lacks signature evidence')
+    if bundle.get('version') != health['bundle_version'] or not bundle.get('valid_until') or timestamp(bundle['valid_until']) != timestamp(health['bundle_valid_until']):
+        raise ValueError('Loaded bundle differs from applied Worker status')
+    routes = bundle.get('routes')
+    binding = bundle.get('traffic_release')
+    if not routes or not isinstance(routes, list) or not isinstance(binding, dict) or not binding.get('route_artifact_digest'):
+        raise ValueError('Missing routes or traffic release binding')
+    return digest(canonical([routes, binding]))
 
 
-def verify_pair(config, worker, reference, worker_health):
-    address, port, node, send_proxy = reference
-    evidence = []
-    for p in config['probes']:
-        a = proof(address, port, p, send_proxy)
-        b = proof(worker['status']['podIP'], config['workerPort'], p)
-        again = proof(address, port, p, send_proxy)
-        if a != again or a['edge'] != node or b['edge'] != config['node'] or a['group'] != config['group'] or b['group'] != config['group'] or b['version'] != worker_health['caddy_applied_version']:
-            raise ValueError('Fresh worker proof identity/publication is unstable')
-        # Across slots version labels differ; route digest, exact signed
-        # traffic publication and application proof must all still match.
-        differences_allowed = {'edge', 'version'} if config.get('retainedPrevious') else {'edge'}
-        if {k: v for k, v in a.items() if k not in differences_allowed} != {k: v for k, v in b.items() if k not in differences_allowed}:
-            raise ValueError('Returned worker does not prove the same serving routes')
-        evidence.append({'host': p['host'], 'proof': b})
-    return evidence
+def verify_pair(recovery, worker_health, serving_worker=None):
+    config = recovery.config
+    if not verified_worker_health(worker_health, config) or not worker_health.get('bundle_version'):
+        raise ValueError('Worker publication is missing or stale')
+    fields = ('bundle_version', 'publication_sequence', 'recovery_epoch')
+    sequence = worker_health.get('publication_sequence')
+    if type(sequence) is not int or sequence <= 0:
+        raise ValueError('Worker publication sequence is missing or invalid')
+    publication = {key: worker_health.get(key) for key in fields}
+    routes = applied_routes(recovery, config['worker'], worker_health)
+    if config.get('retainedPrevious') and not serving_worker:
+        raise ValueError('Missing serving reference Worker')
+    reference_name = serving_worker or config['referenceWorker']
+    reference = recovery.health(reference_name)
+    if not verified_worker_health(reference, config):
+        raise ValueError('Reference Worker is unhealthy')
+    if not config.get('retainedPrevious') and any(reference.get(k) != publication[k] for k in fields):
+        raise ValueError('Reference and prepared Worker publications differ')
+    if applied_routes(recovery, reference_name, reference) != routes:
+        raise ValueError('Reference and prepared Worker routes or traffic bindings differ')
+    current = recovery.health(config['worker'])
+    if not verified_worker_health(current, config) or any(current.get(k) != publication[k] for k in fields):
+        raise ValueError('Worker publication changed during preparation')
+    if applied_routes(recovery, config['worker'], current) != routes:
+        raise ValueError('Worker routes changed during preparation')
+    publication['routes_digest'] = routes
+    return publication
 
 
 def prepare_only_standby(recovery, apply, save):
@@ -575,11 +591,11 @@ def prepare_only_standby(recovery, apply, save):
         while time.monotonic() < deadline:
             health = recovery.health(c['worker'])
             if verified_worker_health(health, c):
-                proofs = verify_pair(c, worker, (reference['status']['podIP'], c['workerPort'], reference['spec']['nodeName'], True), health)
+                publication = verify_pair(recovery, health)
                 if observe()[0] != before or now() >= until or time.monotonic() >= deadline:
                     raise ValueError('Standby changed or preparation expired during proof')
                 recovery.renew_leases(held)
-                result.update(prepared=True, expires_at=p['expires_at'], proofs=proofs)
+                result.update(prepared=True, expires_at=p['expires_at'], publication=publication)
                 save(result)
                 return result
             time.sleep(1)
@@ -599,7 +615,8 @@ def reconcile(config, apply=False, write_evidence=lambda value: None):
         health = recovery.health(config['worker'])
         if not verified_worker_health(health, config):
             raise ValueError('Already recovered worker has not retained healthy authority')
-        evidence['proofs'] = verify_pair(config, worker, recovery.route_reference(owner, reference), health)
+        serving = recovery.require_reference_front(owner, reference) if config.get('retainedPrevious') else None
+        evidence['publication'] = verify_pair(recovery, health, serving)
         evidence.update(activated=True, verified=True, already_applied=True)
         save()
     if apply and without_time(previous) != without_time(target):
@@ -620,7 +637,8 @@ def reconcile(config, apply=False, write_evidence=lambda value: None):
                 health = recovery.health(config['worker'])
                 if verified_worker_health(health, config):
                     try:
-                        evidence['proofs'] = verify_pair(config, worker, recovery.route_reference(owner, reference), health)
+                        serving = recovery.require_reference_front(owner, reference) if config.get('retainedPrevious') else None
+                        evidence['publication'] = verify_pair(recovery, health, serving)
                         break
                     except ValueError:
                         if time.monotonic() >= deadline:
@@ -655,10 +673,12 @@ def reconcile(config, apply=False, write_evidence=lambda value: None):
             front = recovery.get('pod', config['front'])
             if front['metadata']['uid'] != config['frontUID']:
                 raise ValueError('Front process changed during recovery')
-            for item in config['probes']:
-                observed = proof(front['status']['podIP'], 443, item, False)
-                if observed['edge'] != config['node'] or observed['group'] != config['group']:
-                    raise ValueError('Recovered Front routes to another physical worker')
+            require_front_activation(recovery.health(config['front'], 7831, 'readyz'), target)
+            active_worker = recovery.get('pod', config['worker'])
+            validate_worker(active_worker, config, target)
+            active_health = recovery.health(config['worker'])
+            if not verified_worker_health(active_health, config):
+                raise ValueError('Activated Worker has not applied a fresh signed route publication')
             evidence['verified'] = True
             save()
     return evidence

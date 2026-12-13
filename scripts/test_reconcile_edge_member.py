@@ -178,28 +178,40 @@ class MemberRecoveryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'writable host activation'):
                 require_activation_writer(dict(spec=dict(pod['spec'], containers=[dict(name='edge-front', volumeMounts=[dict(mount, **{field: value})])])), c['activationPath'])
 
-    def test_retained_worker_is_compared_to_current_front_not_inactive_listener(self):
+    def test_publication_requires_stable_applied_version(self):
         c, _, _, _ = fixture()
+        recovery = Recovery(c)
+        health = dict(healthy=True, status='ok', bundle_version='v', caddy_applied_version='v',
+                      edge_group_id=c['group'], publication_sequence=3,
+                      bundle_valid_until=(now()+dt.timedelta(seconds=120)).isoformat())
+        bundle = dict(version='v', valid_until=health['bundle_valid_until'], routes=[{'hostname': 'example.org'}],
+                      issuer='fugue-edge-control', edge_group_id=c['group'], signature='test-signature',
+                      traffic_release={'route_artifact_digest': 'sha256:' + 'a'*64})
+        with patch.object(recovery, 'health', side_effect=[bundle, health, bundle, health, bundle]):
+            self.assertEqual(verify_pair(recovery, health)['bundle_version'], 'v')
+        for other in (dict(bundle, traffic_release=None), dict(bundle, routes=[]), dict(bundle, version='old'),
+                      dict(bundle, issuer='other'), dict(bundle, edge_group_id='other'),
+                      dict(bundle, signature='', signatures=[{}]),
+                      dict(bundle, traffic_release={'route_artifact_digest': 'sha256:' + 'b'*64})):
+            with patch.object(recovery, 'health', side_effect=[bundle, health, other]), self.assertRaises(ValueError):
+                verify_pair(recovery, health)
+        for sequence in (None, 0, -1, True, '3'):
+            invalid = dict(health, publication_sequence=sequence)
+            with patch.object(recovery, 'health', return_value=invalid), self.assertRaisesRegex(ValueError, 'sequence'):
+                verify_pair(recovery, invalid)
+        for changed in (dict(health, stale_cache=True), dict(health, publication_sequence=4),
+                        dict(health, caddy_applied_version='old'), dict(health, edge_group_id='other')):
+            with patch.object(recovery, 'health', side_effect=[bundle, changed]), self.assertRaises(ValueError):
+                verify_pair(recovery, health)
         c['retainedPrevious'] = True
-        baseline = dict(digest='digest', traffic={'release_id': 'signed-full'}, app_traffic='app-proof', version='active-version', edge='node-reference', group=c['group'])
-        subject = dict(baseline, version='prepared-version', edge=c['node'])
-        health = {'caddy_applied_version': 'prepared-version'}
-        worker = {'status': {'podIP': '10.0.0.1'}}
-        reference = ('10.0.0.2', 443, 'node-reference', False)
-        with patch('scripts.reconcile_edge_member.proof', side_effect=[baseline, subject, baseline] * 2) as probe:
-            self.assertEqual(len(verify_pair(c, worker, reference, health)), 2)
-            self.assertEqual(probe.call_args_list[0].args, ('10.0.0.2', 443, c['probes'][0], False))
-        for changed in [dict(subject, digest='wrong'), dict(subject, traffic={}), dict(subject, app_traffic='wrong'), dict(subject, edge='foreign'), dict(subject, group='foreign'), dict(subject, version='not-applied')]:
-            with patch('scripts.reconcile_edge_member.proof', side_effect=[baseline, changed, baseline]):
-                with self.assertRaises(ValueError):
-                    verify_pair(c, worker, reference, health)
-        with patch('scripts.reconcile_edge_member.proof', side_effect=[baseline, subject, dict(baseline, version='moved')]):
-            with self.assertRaises(ValueError):
-                verify_pair(c, worker, reference, health)
-        del c['retainedPrevious']
-        with patch('scripts.reconcile_edge_member.proof', side_effect=[baseline, subject, baseline]):
-            with self.assertRaises(ValueError):
-                verify_pair(c, worker, ('10.0.0.2', 28443, 'node-reference', True), health)
+        with patch.object(recovery, 'health', return_value=bundle), self.assertRaisesRegex(ValueError, 'Missing serving'):
+            verify_pair(recovery, health)
+        with patch.object(recovery, 'health', side_effect=[bundle, health, bundle, health, bundle]) as read:
+            verify_pair(recovery, health, 'serving-worker')
+            read.assert_any_call('serving-worker', path='edge/bundle')
+        changed = dict(bundle, routes=[{'hostname': 'other.example.org'}])
+        with patch.object(recovery, 'health', side_effect=[bundle, health, changed]), self.assertRaisesRegex(ValueError, 'routes or traffic'):
+            verify_pair(recovery, health, 'serving-worker')
 
     def test_check_requires_full_idle_front_inventory(self):
         require_idle_front({'count': 1, 'active': [{'slot': 'b'}]}, 'a')
