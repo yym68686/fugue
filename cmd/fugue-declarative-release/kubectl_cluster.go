@@ -1182,11 +1182,23 @@ func (cluster *kubectlCluster) applyResourceWithOwnershipConvergence(ctx context
 		if retiredFrontTransfer(release, identity, desired, live, applyErr) {
 			// Apply the complete candidate atomically. Changing only the selector
 			// would schedule the retired image before the new template arrives.
+			podSpec := mapField(mapField(mapField(desired, "spec"), "template"), "spec")
+			selector := mapField(podSpec, "nodeSelector")
+			selector["fugue.io/retired-slot"] = nil
 			bound, err := declarativerelease.CanonicalJSON(desired)
+			delete(selector, "fugue.io/retired-slot")
 			if err != nil {
 				return err
 			}
-			_, err = cluster.kubectlRun(ctx, bound, append(applyArguments(release, dryRun), "--force-conflicts")...)
+			version := stringValue(mapField(live, "metadata")["resourceVersion"])
+			if version == "" || stringValue(mapField(desired, "metadata")["resourceVersion"]) != version {
+				return errors.Join(applyErr, errors.New("retired Front resource version changed before transfer"))
+			}
+			args := []string{"patch", "daemonset", identity.Name, "--namespace", identity.Namespace, "--type=strategic", "--field-manager", release.Workload.FieldManager, "--patch-file=/dev/stdin"}
+			if dryRun {
+				args = append(args, "--dry-run=server")
+			}
+			_, err = cluster.kubectlRun(ctx, bound, args...)
 			return err
 		}
 		if evidenceErr := validateEmergencyOwnershipConflictEvidence(desired, live, allowed, release.Workload.FieldManager, applyErr); evidenceErr != nil {
