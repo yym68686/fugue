@@ -26,6 +26,17 @@ func TestHostedPhysicalRosterSurvivesRepeatedCaptureButCannotGrantAdmission(t *t
 	selected := full
 	selected.Values = []string{"1.1.1.1"}
 	holds := []HostedAddressHold{{"second", group, "8.8.8.8"}}
+	t.Run("partial recovery retains the remaining reservation", func(t *testing.T) {
+		roster, record := all, full
+		roster.Targets = append(append([]DNSReadinessTarget{}, all.Targets...), member("third", "9.9.9.9"))
+		record.Values = []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"}
+		both := []HostedAddressHold{holds[0], {"third", group, "9.9.9.9"}}
+		base := testkit.Must(CaptureHostedAddressReservation(pin("old", 9), record, roster, nil, nil, selected, active, both))(t)
+		handoff := testkit.Must(CaptureHostedAddressReservation(pin("new", 10), base.Record, active, both, &base, selected, active, both))(t)
+		trial := testkit.Must(CaptureHostedAddressReservation(pin("trial", 11), handoff.Record, active, both, &handoff, full, all, both[1:]))(t)
+		testkit.Require(t, reflect.DeepEqual(trial.Physical, base.Physical) && reflect.DeepEqual(trial.Record, base.Record), "trial must not rewrite the hosted address roster")
+		testkit.WantErr(t, testkit.Err(CaptureHostedAddressReservation(pin("trial", 11), handoff.Record, active, both, &handoff, full, all, both[:1])), "wrong member restored")
+	})
 	first, err := CaptureHostedAddressReservation(pin("one", 10), full, all, nil, nil, selected, active, holds)
 	mustNoErr(t, err)
 	snap := RuntimeSnapshot{HostedAddressReservations: []HostedAddressReservation{first}}

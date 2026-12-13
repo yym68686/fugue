@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	"fugue/internal/model"
@@ -111,10 +112,6 @@ func (s *Server) offlineRecoveryReady(ctx context.Context, hold platformproducer
 	return err == nil && code == *expected
 }
 
-func (s *Server) projectDNSReadinessWithRecovery(ctx context.Context, result *platformIntentProjectionResponse, nodes []model.EdgeNode, at time.Time, input *platformproducer.ProjectionPolicyInput) error {
-	return s.projectDNSReadinessWithRecoveryChecked(ctx, result, nodes, at, input, s.store.RetiredPlatformConsumerTargets)
-}
-
 func offlineEdgeRouteEnrollments(hold platformproducer.OfflineEdge) ([2]store.PlatformConsumerRetirementTarget, error) {
 	enrollment := ""
 	if hold.WorkerEnrollment != nil {
@@ -132,11 +129,11 @@ func offlineEdgeRouteEnrollments(hold platformproducer.OfflineEdge) ([2]store.Pl
 	}, nil
 }
 
-func (s *Server) projectDNSReadinessWithRecoveryChecked(ctx context.Context, result *platformIntentProjectionResponse, nodes []model.EdgeNode, at time.Time, input *platformproducer.ProjectionPolicyInput, lookup func(context.Context, []store.PlatformConsumerRetirementTarget) (map[store.PlatformConsumerRetirementTarget]bool, error)) error {
+func (s *Server) projectDNSReadinessWithRecoveryChecked(ctx context.Context, result *platformIntentProjectionResponse, nodes []model.EdgeNode, at time.Time, input *platformproducer.ProjectionPolicyInput, deferred []platformproducer.OfflineEdge, lookup func(context.Context, []store.PlatformConsumerRetirementTarget) (map[store.PlatformConsumerRetirementTarget]bool, error)) error {
 	if input == nil || len(input.OfflineEdges) == 0 {
 		return projectDNSReadinessWithPolicy(result, nodes, at, input)
 	}
-	effective, observations, err := s.effectiveOfflineEdgeHolds(ctx, nodes, at, input.OfflineEdges, lookup)
+	effective, observations, err := s.effectiveOfflineEdgeHolds(ctx, nodes, at, input.OfflineEdges, deferred, lookup)
 	if err != nil {
 		return err
 	}
@@ -149,7 +146,7 @@ func (s *Server) projectDNSReadinessWithRecoveryChecked(ctx context.Context, res
 	return setOfflineRecoveryFact(&result.RuntimeSnapshot, observations, at)
 }
 
-func (s *Server) effectiveOfflineEdgeHolds(ctx context.Context, nodes []model.EdgeNode, at time.Time, holds []platformproducer.OfflineEdge, lookup func(context.Context, []store.PlatformConsumerRetirementTarget) (map[store.PlatformConsumerRetirementTarget]bool, error)) ([]platformproducer.OfflineEdge, []platformproducer.OfflineRecoveryObservation, error) {
+func (s *Server) effectiveOfflineEdgeHolds(ctx context.Context, nodes []model.EdgeNode, at time.Time, holds, deferred []platformproducer.OfflineEdge, lookup func(context.Context, []store.PlatformConsumerRetirementTarget) (map[store.PlatformConsumerRetirementTarget]bool, error)) ([]platformproducer.OfflineEdge, []platformproducer.OfflineRecoveryObservation, error) {
 	if err := platformproducer.ValidateOfflineEdges(holds); err != nil {
 		return nil, nil, err
 	}
@@ -157,6 +154,9 @@ func (s *Server) effectiveOfflineEdgeHolds(ctx context.Context, nodes []model.Ed
 	var targets []store.PlatformConsumerRetirementTarget
 	var inventory map[string]model.EdgeNode
 	for _, hold := range holds {
+		if slices.ContainsFunc(deferred, func(h platformproducer.OfflineEdge) bool { return h.EdgeID == hold.EdgeID }) {
+			continue
+		}
 		if hold.Recovery != nil {
 			o, err := s.readOfflineRecovery(ctx, hold)
 			if err != nil {

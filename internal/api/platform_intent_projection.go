@@ -350,7 +350,14 @@ func (s *Server) projectPlatformIntentWithInputs(ctx context.Context, principal 
 			}
 			edges = activeEdgeNodesForPolicy(edges, nodePolicies)
 		}
-		if err := s.projectDNSReadinessWithRecovery(ctx, &projection, edges, time.Now().UTC(), dnsPolicy); err != nil {
+		var deferred []platformproducer.OfflineEdge
+		if len(producerPolicies) != 0 {
+			deferred, err = s.deferredHostedRecoveries(producerPolicies[0], static, dnsPolicy)
+			if err != nil {
+				return platformIntentProjectionResponse{}, fmt.Errorf("hosted recovery handoff: %w", err)
+			}
+		}
+		if err := s.projectDNSReadinessWithRecoveryChecked(ctx, &projection, edges, time.Now().UTC(), dnsPolicy, deferred, s.store.RetiredPlatformConsumerTargets); err != nil {
 			return platformIntentProjectionResponse{}, fmt.Errorf("DNS readiness topology invalid: %w", err)
 		}
 	}

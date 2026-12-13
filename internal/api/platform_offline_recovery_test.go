@@ -295,7 +295,7 @@ func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T)
 				return matches, err
 			}
 			projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
-			mustNoErr(t, s.projectDNSReadinessWithRecoveryChecked(t.Context(), &projection, nodes, at, &input, batchLookup))
+			mustNoErr(t, s.projectDNSReadinessWithRecoveryChecked(t.Context(), &projection, nodes, at, &input, nil, batchLookup))
 			testkit.Require(t, !(calls != 1 || len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 2), "retired enrollment blocked independent recovery or serving membership", calls, projection.RuntimeSnapshot.DNSEdgeEndpoints)
 			for _, e := range projection.RuntimeSnapshot.DNSEdgeEndpoints {
 				testkit.Require(t, e.EdgeID != retiredHold.EdgeID, "retired enrollment returned to DNS candidates")
@@ -308,7 +308,7 @@ func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T)
 	}
 	unavailable := errors.New("retirement lookup unavailable")
 	projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
-	err := s.projectDNSReadinessWithRecoveryChecked(t.Context(), &projection, nodes, at, &input, func(context.Context, []store.PlatformConsumerRetirementTarget) (map[store.PlatformConsumerRetirementTarget]bool, error) {
+	err := s.projectDNSReadinessWithRecoveryChecked(t.Context(), &projection, nodes, at, &input, nil, func(context.Context, []store.PlatformConsumerRetirementTarget) (map[store.PlatformConsumerRetirementTarget]bool, error) {
 		return nil, unavailable
 	})
 	testkit.Require(t, !(!errors.Is(err, unavailable) || len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 0 || len(projection.RuntimeSnapshot.Facts) != 0), "unavailable ledger did not stop candidate publication", err)
@@ -363,4 +363,45 @@ func TestOfflineRecoveryDoesNotProbeExplicitlyDisabledStaticRoute(t *testing.T) 
 		return routeprobe.Proof{}, nil
 	}
 	testkit.Require(t, s.reconcileOfflineEdgeRecovery(context.Background(), policy) != nil, "disabled route authorized recovery")
+}
+
+func (s *Server) projectDNSReadinessWithRecovery(ctx context.Context, result *platformIntentProjectionResponse, nodes []model.EdgeNode, at time.Time, input *platformproducer.ProjectionPolicyInput) error {
+	return s.projectDNSReadinessWithRecoveryChecked(ctx, result, nodes, at, input, nil, s.store.RetiredPlatformConsumerTargets)
+}
+func TestHostedPolicyHandoffDefersPassiveTrialWithoutChangingCheckpoint(t *testing.T) {
+	s, _, old, input := offlineRecoveryFixture(t)
+	at := time.Now().UTC().Truncate(time.Second)
+	old.Recovery = &platformproducer.OfflineEdgeRecoveryPolicy{PassiveSince: at.Add(-time.Hour), SuccessThreshold: 1, FailureThreshold: 1}
+	next := old
+	policy := *old.Recovery
+	policy.QuotaReset = &platformproducer.QuotaReset{Mode: "scheduled_reset", ResetAt: at.Add(-time.Minute)}
+	next.Recovery = &policy
+	other := platformproducer.OfflineEdge{EdgeID: "edge-c", EdgeGroupID: old.EdgeGroupID, PublicIPv4: "8.8.4.4", Reason: "maintenance"}
+	input.OfflineEdges = []platformproducer.OfflineEdge{next, other}
+	_, required, err := platformproducer.OfflineHandoffHolds(model.PlatformArtifact{}, []platformproducer.OfflineEdge{old, other}, input.OfflineEdges)
+	mustNoErr(t, err)
+	node, _ := testkit.Must2(s.store.GetEdgeNode(old.EdgeID))(t)
+	nodes := []model.EdgeNode{node, {ID: "edge-b", EdgeGroupID: old.EdgeGroupID, PublicIPv4: "9.9.9.9"}, {ID: other.EdgeID, EdgeGroupID: other.EdgeGroupID, PublicIPv4: other.PublicIPv4}}
+	live := testCapacityCode()
+	s.offlineCapacityCode = func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) { return live, nil }
+	o := (platformproducer.OfflineRecoveryObservation{}).RecordPassive(next, live, time.Time{}, time.Time{}, at.Add(-time.Second))
+	testkit.NoErr(t, testkit.Err(s.store.UpdateObservationCheckpoint(t.Context(), platformproducer.OfflineRecoveryKey(next), func([]byte) ([]byte, error) { return json.Marshal(o) })))
+	capture := func(held []platformproducer.OfflineEdge, want int) string {
+		t.Helper()
+		p := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
+		mustNoErr(t, s.projectDNSReadinessWithRecoveryChecked(t.Context(), &p, nodes, at, &input, held, s.store.RetiredPlatformConsumerTargets))
+		testkit.Require(t, len(p.RuntimeSnapshot.DNSEdgeEndpoints) == want, "wrong DNS trial membership", p.RuntimeSnapshot.DNSEdgeEndpoints)
+		parent := model.PlatformArtifact{Metadata: map[string]string{}, Provenance: model.PlatformArtifactProvenance{SignedAt: at}}
+		mustNoErr(t, materialization.PinOfflineRecoveryEvidence(&parent, p.RuntimeSnapshot))
+		frozen := testkit.Must(platformproducer.PublicationOfflineHolds(parent, input.OfflineEdges))(t)
+		testkit.Require(t, len(frozen) == len(nodes)-want && frozen[len(frozen)-1].EdgeID == other.EdgeID, "signed evidence and captured membership disagree", frozen)
+		return testkit.Must(platformProducerSourceDigest(p, "authority"))(t)
+	}
+	handoff := capture(required, 1)
+	saved := testkit.Must(s.readOfflineRecovery(t.Context(), next))(t)
+	testkit.Require(t, saved.ForPublication(next, at).Ready(next, at), "handoff consumed trial checkpoint")
+	ordinary := capture(nil, 2)
+	testkit.Require(t, handoff != ordinary, "separate recovery must be actionable after handoff")
+	live.WorkerPodUID = "replacement"
+	capture(nil, 1)
 }

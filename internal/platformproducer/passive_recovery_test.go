@@ -46,6 +46,9 @@ func TestPassiveAdmissionWithoutExternalObservations(t *testing.T) {
 	if !state.Ready(hold, idle) {
 		t.Fatal("healthy admission expired without external observations")
 	}
+	if state.ReviewOverdue(hold, idle) {
+		t.Fatal("passive recovery has no scheduled capacity review")
+	}
 	failure := idle.Add(time.Second)
 	state = state.RecordPassive(hold, code, failure, success, failure)
 	if state.Ready(hold, failure) {

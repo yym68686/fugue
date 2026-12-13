@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -154,6 +155,43 @@ func (s *Server) readHostedAddressSourceWith(ctx context.Context, policy platfor
 	return s.readHostedAddressSourceFor(ctx, policy, authority, effective, observe, false)
 }
 
+func (s *Server) hostedPriorPolicy(parent model.PlatformArtifact, policy platformproducer.Policy, static platformproducer.StaticIntentInput) (model.PlatformArtifact, platformproducer.ProjectionPolicyInput, error) {
+	input, err := s.store.GetPlatformArtifact(parent.Metadata[platformproducer.DNSPolicyIDMetadata])
+	if err != nil || input.ArtifactKind != model.PlatformArtifactKindPolicySnapshot || input.ScopeKey != policy.TargetScope ||
+		input.ContentHash != parent.Metadata[platformproducer.DNSPolicyDigestMetadata] || input.Status != model.PlatformArtifactStatusValidated ||
+		s.store.VerifyPlatformArtifactIntegrity(input) != nil {
+		return model.PlatformArtifact{}, platformproducer.ProjectionPolicyInput{}, errors.New("hosted address predecessor DNS policy is not trusted")
+	}
+	previous, err := platformproducer.DecodeProjectionPolicy(input, static.Consumers, policy.HostedZoneTemplates)
+	return input, previous, err
+}
+
+// A new policy must first inherit the existing reservations with the same
+// exclusions. Only suppress observations for this capture. Once full selects
+// its DNS input, ordinary admission evaluates the original checkpoints again.
+func (s *Server) deferredHostedRecoveries(policy platformproducer.Policy, static platformproducer.StaticIntentInput, input *platformproducer.ProjectionPolicyInput) ([]platformproducer.OfflineEdge, error) {
+	if input == nil || len(input.OfflineEdges) == 0 || policy.TargetScope != platformconfig.GlobalScopeKey || policy.Mode != "serving" || policy.PublicationRole != "" {
+		return nil, nil
+	}
+	parent, _, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, policy.TargetScope, model.PlatformArtifactReleaseChannelFull)
+	if err != nil || !found || parent.Metadata[platformproducer.DNSPolicyIDMetadata] == policy.DNSPolicyArtifactID {
+		return nil, err
+	}
+	ref, _, err := platformconfig.HostedAddressAuthority(parent)
+	if err != nil || ref == nil {
+		return nil, err
+	}
+	if err := s.store.VerifyPlatformArtifactIntegrity(parent); err != nil {
+		return nil, err
+	}
+	_, previous, err := s.hostedPriorPolicy(parent, policy, static)
+	if err != nil || reflect.DeepEqual(previous.OfflineEdges, input.OfflineEdges) {
+		return nil, err
+	}
+	_, required, err := platformproducer.OfflineHandoffHolds(parent, previous.OfflineEdges, input.OfflineEdges)
+	return required, err
+}
+
 func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platformproducer.Policy, authority model.PlatformArtifactRelease, effective []platformconfig.HostedAddressHold, observe trafficSourceObservation, handoff bool) (platformconfig.HostedAddressSource, error) {
 	var out platformconfig.HostedAddressSource
 	bad := errors.New("hosted DNS reservation requires current verified global producer, full and physical input")
@@ -199,13 +237,7 @@ func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platform
 	if handoff {
 		// Recovery evidence is bound to the hold's declaration digest. Replay
 		// the predecessor against its own signed input, not the successor.
-		priorInput, err = s.store.GetPlatformArtifact(old.parent.Metadata[platformproducer.DNSPolicyIDMetadata])
-		if err != nil || priorInput.ArtifactKind != model.PlatformArtifactKindPolicySnapshot || priorInput.ScopeKey != policy.TargetScope ||
-			priorInput.ContentHash != old.parent.Metadata[platformproducer.DNSPolicyDigestMetadata] || priorInput.Status != model.PlatformArtifactStatusValidated ||
-			s.store.VerifyPlatformArtifactIntegrity(priorInput) != nil {
-			return out, bad
-		}
-		priorPolicy, err = platformproducer.DecodeProjectionPolicy(priorInput, static.Consumers, policy.HostedZoneTemplates)
+		priorInput, priorPolicy, err = s.hostedPriorPolicy(old.parent, policy, static)
 		if err != nil {
 			return out, err
 		}

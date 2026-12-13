@@ -96,3 +96,45 @@ func handoffRecoveredHold(h OfflineEdge, at time.Time) OfflineRecoveryObservatio
 	}
 	return o
 }
+
+func TestPassiveQuotaHandoffSeparatesResetFromTrial(t *testing.T) {
+	old, proof, start := singleRecoveryFixture(t)
+	old.Recovery = &OfflineEdgeRecoveryPolicy{PassiveSince: start, SuccessThreshold: 1, FailureThreshold: 1}
+	other := OfflineEdge{EdgeID: "edge-z", EdgeGroupID: old.EdgeGroupID, PublicIPv4: "9.9.9.9", Reason: "maintenance"}
+	reset := start.Add(time.Hour).UTC().Truncate(time.Second)
+	next := old
+	p := *old.Recovery
+	p.QuotaReset = &QuotaReset{Mode: "scheduled_reset", ResetAt: reset}
+	next.Recovery = &p
+	before, after := []OfflineEdge{old, other}, []OfflineEdge{next, other}
+	parent := model.PlatformArtifact{Provenance: model.PlatformArtifactProvenance{SignedAt: start}}
+	held, err := validateOfflineCapacityHandoffMembership(parent, &model.PlatformArtifact{}, before, after)
+	testkit.NoErr(t, err)
+	testkit.Require(t, len(held) == 2, "handoff must retain both exclusions")
+	o := (OfflineRecoveryObservation{}).RecordPassive(next, proof.Capacity.Code, time.Time{}, time.Time{}, reset.Add(-time.Minute))
+	trial := o.ForPublication(next, reset)
+	testkit.Require(t, !o.ForPublication(next, reset.Add(-time.Second)).Ready(next, reset.Add(-time.Second)) && trial.Ready(next, reset), "trial must respect reset boundary")
+	raw := testkit.Must(json.Marshal(map[string]any{"captured_at": reset, "observations": []OfflineRecoveryObservation{trial}}))(t)
+	candidate := model.PlatformArtifact{Provenance: model.PlatformArtifactProvenance{SignedAt: reset}, Metadata: map[string]string{OfflineRecoveryMetadata: string(raw)}}
+	testkit.WantErr(t, testkit.Err(validateOfflineCapacityHandoffMembership(parent, &candidate, before, after)), "trial cannot ride along with policy change")
+	later := testkit.Must(PublicationOfflineHolds(candidate, after))(t)
+	testkit.Require(t, len(later) == 1 && later[0].EdgeID == other.EdgeID, "independent publication should release only authorized member")
+	for _, tc := range []struct {
+		name   string
+		change func(*OfflineEdge)
+	}{
+		{"threshold", func(h *OfflineEdge) { h.Recovery.SuccessThreshold++ }},
+		{"passive epoch", func(h *OfflineEdge) { h.Recovery.PassiveSince = start.Add(time.Second) }},
+		{"endpoint", func(h *OfflineEdge) { h.PublicIPv4 = "8.8.4.4" }},
+		{"maintenance", func(h *OfflineEdge) { h.Reason = "maintenance" }},
+		{"hosted routes", func(h *OfflineEdge) { h.KeepHostedRouteTLS = true }},
+		{"invalid reset", func(h *OfflineEdge) { h.Recovery.QuotaReset = &QuotaReset{Mode: "scheduled_reset", ResetAt: start} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, policy := next, p
+			h.Recovery = &policy
+			tc.change(&h)
+			testkit.WantErr(t, testkit.Err(offlineCapacityOnlyChangedEdge(before, []OfflineEdge{h, other})), "unrelated change accepted")
+		})
+	}
+}

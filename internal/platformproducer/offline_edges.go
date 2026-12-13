@@ -196,18 +196,27 @@ func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge) (string, error)
 			old.Recovery == nil || next.Recovery == nil {
 			return "", bad
 		}
-		if next.Recovery.Capacity == nil {
-			if !old.Recovery.PassiveSince.IsZero() || old.Recovery.Validate() != nil ||
-				next.Recovery.PassiveSince.IsZero() || next.Recovery.Validate() != nil {
+		recovery := *next.Recovery
+		switch {
+		case !old.Recovery.PassiveSince.IsZero():
+			// An existing passive contract may change its reset authorization
+			// only. Never reset the failure epoch, thresholds or Worker binding.
+			if old.Recovery.Validate() != nil || recovery.Validate() != nil {
 				return "", bad
 			}
-			next.Recovery = old.Recovery
-		} else if old.Recovery.Capacity == nil || reflect.DeepEqual(old.Recovery.Capacity, next.Recovery.Capacity) {
-			return "", bad
+			recovery.QuotaReset = old.Recovery.QuotaReset
+		case !recovery.PassiveSince.IsZero():
+			if old.Recovery.Validate() != nil || recovery.Validate() != nil {
+				return "", bad
+			}
+			recovery = *old.Recovery
+		default:
+			if old.Recovery.Capacity == nil || recovery.Capacity == nil || reflect.DeepEqual(old.Recovery.Capacity, recovery.Capacity) {
+				return "", bad
+			}
+			recovery.Capacity = old.Recovery.Capacity
+			recovery.SuccessThreshold, recovery.FailureThreshold = old.Recovery.SuccessThreshold, old.Recovery.FailureThreshold
 		}
-		recovery := *next.Recovery
-		recovery.Capacity = old.Recovery.Capacity
-		recovery.SuccessThreshold, recovery.FailureThreshold = old.Recovery.SuccessThreshold, old.Recovery.FailureThreshold
 		next.Recovery = &recovery
 		if !reflect.DeepEqual(old, next) {
 			return "", bad
@@ -220,32 +229,37 @@ func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge) (string, error)
 	return changed, nil
 }
 
-func validateOfflineCapacityHandoffMembership(prior model.PlatformArtifact, candidate *model.PlatformArtifact, before, after []OfflineEdge) ([]OfflineEdge, error) {
+// OfflineHandoffHolds is shared by capture and signed publication replay.
+// A change of recovery contract cannot simultaneously admit the changed
+// endpoint or admit another previously excluded member.
+func OfflineHandoffHolds(prior model.PlatformArtifact, before, after []OfflineEdge) (previous, required []OfflineEdge, err error) {
 	changed, err := offlineCapacityOnlyChangedEdge(before, after)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	old, err := PublicationOfflineHolds(prior, before)
+	previous, err = PublicationOfflineHolds(prior, before)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if candidate == nil {
-		return old, nil
+	for _, hold := range after {
+		if hold.EdgeID == changed || slices.ContainsFunc(previous, func(old OfflineEdge) bool { return old.EdgeID == hold.EdgeID }) {
+			required = append(required, hold)
+		}
+	}
+	return previous, required, nil
+}
+
+func validateOfflineCapacityHandoffMembership(prior model.PlatformArtifact, candidate *model.PlatformArtifact, before, after []OfflineEdge) ([]OfflineEdge, error) {
+	old, expected, err := OfflineHandoffHolds(prior, before, after)
+	if err != nil || candidate == nil {
+		return old, err
 	}
 	effective, err := PublicationOfflineHolds(*candidate, after)
 	if err != nil {
 		return nil, err
 	}
-	match := func(left, right OfflineEdge) bool {
-		return left.EdgeID == right.EdgeID && left.EdgeGroupID == right.EdgeGroupID && left.PublicIPv4 == right.PublicIPv4
-	}
-	expected := make([]OfflineEdge, 0, len(after))
-	for _, hold := range after {
-		if hold.EdgeID == changed || slices.ContainsFunc(old, func(previous OfflineEdge) bool { return match(previous, hold) }) {
-			expected = append(expected, hold)
-		}
-	}
-	if !slices.EqualFunc(expected, effective, match) {
+	// Both lists are subsets of the exact same signed successor declaration.
+	if !reflect.DeepEqual(expected, effective) {
 		return nil, fmt.Errorf("capacity-policy handoff must exclude the changed edge and preserve unrelated membership")
 	}
 	return effective, nil

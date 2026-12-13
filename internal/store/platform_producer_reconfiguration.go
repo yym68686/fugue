@@ -192,11 +192,6 @@ func validateProducerReconfiguration(state *storeProjection, a model.PlatformArt
 			return err
 		}
 	}
-	if r.Operation == "edge_offline" {
-		if err := validateProducerDNSInputChange(state, previous, p, keys, platformproducer.ValidateOfflineEdgeUpdate); err != nil {
-			return err
-		}
-	}
 	if r.Operation == "physical_dns" {
 		if err := validateProducerPhysicalDNSInputs(state, previous, p, keys); err != nil {
 			return err
@@ -275,6 +270,25 @@ func validateProducerReconfiguration(state *storeProjection, a model.PlatformArt
 		target, err := platformproducer.Decode(a)
 		if err != nil {
 			return ErrConflict
+		}
+		if r.Operation == "edge_offline" {
+			// Reject a change that the selected full cannot hand off before
+			// advancing the producer fence. Publication still rechecks both
+			// signed DNS children and the exact predecessor in its own transaction.
+			ref, _, err := platformconfig.HostedAddressAuthority(full)
+			if err != nil {
+				return ErrConflict
+			}
+			validate := platformproducer.ValidateOfflineEdgeUpdate
+			if ref != nil {
+				validate = func(previous, next platformproducer.Policy, static, oldDNS, newDNS model.PlatformArtifact) error {
+					_, err := platformproducer.ValidateOfflineCapacityHandoff(previous, next, static, oldDNS, newDNS, full, nil)
+					return err
+				}
+			}
+			if err := validateProducerDNSInputChange(state, oldSources, target, keys, validate); err != nil {
+				return err
+			}
 		}
 		if _, err := platformconfig.ResolveTrafficCanary(full, target.Serving.CanaryRuleRef); err != nil {
 			return ErrConflict

@@ -591,7 +591,7 @@ func (s *Server) prepareOfflineContraction(ctx context.Context, policy platformp
 	now := time.Now().UTC()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	effective, observations, err := s.effectiveOfflineEdgeHolds(ctx, nodes, now, declaration.OfflineEdges, s.store.RetiredPlatformConsumerTargets)
+	effective, observations, err := s.effectiveOfflineEdgeHolds(ctx, nodes, now, declaration.OfflineEdges, nil, s.store.RetiredPlatformConsumerTargets)
 	if err != nil {
 		return nil, provenance, err
 	}

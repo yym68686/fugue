@@ -18,6 +18,9 @@ func (o OfflineRecoveryObservation) continuityReady(h OfflineEdge, at time.Time)
 }
 
 func (o OfflineRecoveryObservation) ReviewOverdue(h OfflineEdge, at time.Time) bool {
+	if h.Recovery == nil || h.Recovery.Capacity == nil {
+		return false
+	}
 	return o.Ready(h, at) && (at.Sub(o.LastSuccess) > time.Duration(h.Recovery.FreshnessSeconds)*time.Second || o.LastResult != "capacity_verified")
 }
 
