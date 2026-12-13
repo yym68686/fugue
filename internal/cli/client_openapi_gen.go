@@ -155,6 +155,9 @@ var (
 	opEvaluateActionSafety                       = openAPIEndpoint{Method: "POST", Path: "/v1/admin/action-safety/evaluate", Field: "decision"}
 	opPreviewAgentEdgeCandidates                 = openAPIEndpoint{Method: "GET", Path: "/v1/admin/agent-edge/preview", Field: ""}
 	opGetAgentEdgePublicTrust                    = openAPIEndpoint{Method: "GET", Path: "/v1/admin/agent-edge/trust", Field: ""}
+	opReconcileAdminDatabaseBackupProject        = openAPIEndpoint{Method: "POST", Path: "/v1/admin/apps/{id}/database/backup-project", Field: "policy"}
+	opGetAdminDatabaseIsolation                  = openAPIEndpoint{Method: "GET", Path: "/v1/admin/apps/{id}/database/isolation", Field: ""}
+	opRestoreAdminDatabaseIsolation              = openAPIEndpoint{Method: "POST", Path: "/v1/admin/apps/{id}/database/isolation", Field: ""}
 	opVerifyPlatformArtifactReleaseLKG           = openAPIEndpoint{Method: "POST", Path: "/v1/admin/artifact-releases/{release_id}/verify-lkg", Field: ""}
 	opListPlatformArtifacts                      = openAPIEndpoint{Method: "GET", Path: "/v1/admin/artifacts", Field: ""}
 	opCreatePlatformArtifact                     = openAPIEndpoint{Method: "POST", Path: "/v1/admin/artifacts", Field: "artifact"}

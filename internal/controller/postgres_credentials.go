@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 )
@@ -52,7 +54,7 @@ func (s *Service) reconcileManagedPostgresCredentials(ctx context.Context, clien
 			if err != nil {
 				return app, err
 			}
-			if err := s.reconcilePostgresIngress(ctx, client, namespace, clusterName, service, tenant.Status == "active"); err != nil {
+			if err := s.reconcilePostgresIngress(ctx, client, metav1.ObjectMeta{Namespace: namespace, Name: clusterName}, service, tenant.Status == "active"); err != nil {
 				return app, fmt.Errorf("reconcile managed database ingress: %w", err)
 			}
 		}

@@ -1168,6 +1168,11 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
 			return err
 		}
+		if previous.ProjectID != app.ProjectID {
+			if _, err := tx.ExecContext(ctx, moveDatabaseBackupProjectSQL, app.TenantID, app.ID, previous.ProjectID, app.ProjectID); err != nil {
+				return mapDBErr(err)
+			}
+		}
 	}
 
 	beforeServices := mapBackingServicesByID(before.BackingServices)

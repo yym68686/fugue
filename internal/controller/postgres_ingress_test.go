@@ -9,6 +9,7 @@ import (
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"net/http"
 	"net/http/httptest"
@@ -88,11 +89,11 @@ func TestLivePostgresIngressIncludesRetainedGenerations(t *testing.T) {
 	testkit.Requiref(t, !(len(importPolicies) != 2 || !importPolicies[names[0]] || importPolicies["retained"]), "unexpected import worker grants: %v", importPolicies)
 	testkit.Requiref(t, !(len(backupPolicies) != 2 || !backupPolicies[names[0]] || backupPolicies["retained"]), "unexpected backup worker grants: %v", backupPolicies)
 	db.Spec.Postgres.Suspended = true
-	mustNoErr(t, s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, ns, names[0], db, true))
+	mustNoErr(t, s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, metav1.ObjectMeta{Namespace: ns, Name: names[0]}, db, true))
 	testkit.Require(t, !(importPolicies[names[0]]), "suspended database admitted the import worker")
 	testkit.Require(t, !(backupPolicies[names[0]]), "suspended database admitted the backup worker")
 	db.Spec.Postgres.Suspended = false
-	mustNoErr(t, s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, ns, names[0], db, false))
+	mustNoErr(t, s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, metav1.ObjectMeta{Namespace: ns, Name: names[0]}, db, false))
 	testkit.Require(t, !(importPolicies[names[0]]), "held tenant admitted the import worker")
 	testkit.Require(t, !(backupPolicies[names[0]]), "held tenant admitted the backup worker")
 }

@@ -7,11 +7,12 @@ import (
 
 	"fugue/internal/controller/internal/billingpause"
 	"fugue/internal/model"
+	"fugue/internal/pgisolation"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 )
 
-const billingPausePostgresAnnotation = "fugue.pro/billing-pause-previous-hibernation"
+const billingPausePostgresAnnotation = pgisolation.BillingHold
 
 func (s *Service) reconcileBillingPausePolicy(ctx context.Context) error {
 	client, err := s.kubeClient()

@@ -11383,6 +11383,86 @@ paths:
                 $ref: "#/components/schemas/AppSSHDiagnosisResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/apps/{id}/database/backup-project:
+    post:
+      operationId: reconcileAdminDatabaseBackupProject
+      summary: Align one moved application's existing database backup policy with its current project as platform admin
+      tags: [Admin]
+      x-fugue-handler: handleAdminDatabaseBackupProject
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [policy_id, previous_project_id, current_project_id]
+              properties:
+                policy_id: {type: string, minLength: 1}
+                previous_project_id: {type: string, minLength: 1}
+                current_project_id: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Existing policy moved without changing schedule, retention or backend
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupPolicyResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/admin/apps/{id}/database/isolation:
+    get:
+      operationId: getAdminDatabaseIsolation
+      summary: Inspect the active managed PostgreSQL ingress and missing grants as platform admin
+      tags: [Admin]
+      x-fugue-handler: handleAdminDatabaseIsolation
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      responses:
+        '200':
+          description: Live policy snapshot and eligible handoff confirmation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDatabaseIsolation"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    post:
+      operationId: restoreAdminDatabaseIsolation
+      summary: Authorize replacement of one exact standalone ingress policy as platform admin
+      tags: [Admin]
+      x-fugue-handler: handleAdminDatabaseIsolation
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminDatabaseIsolationRestore"
+      responses:
+        '202':
+          description: Handoff authorized for ten minutes. Poll GET until managed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminDatabaseIsolation"
+        '409':
+          description: Policy changed or the target is ineligible for handoff
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/apps/{id}/database/query:
     post:
       operationId: queryAppDatabase
@@ -35592,6 +35672,33 @@ components:
           type: array
           items:
             type: string
+    AdminDatabaseIsolationRestore:
+      type: object
+      additionalProperties: false
+      required: [policy, confirm]
+      properties:
+        policy: {type: string, minLength: 1}
+        confirm: {type: string, pattern: '^[a-f0-9]{64}$', description: Exact preview digest returned by GET}
+    AdminDatabaseIsolation:
+      type: object
+      required: [app_id, service_id, cluster, cluster_uid, state, managed_policy, external_policies, missing_grants, restore_scope]
+      properties:
+        app_id: {type: string}
+        service_id: {type: string}
+        cluster: {type: string}
+        cluster_uid: {type: string}
+        state: {type: string, enum: [managed, external, pending, conflict, missing, drifted]}
+        managed_policy: {type: string}
+        external_policies:
+          type: array
+          items: {type: string}
+        missing_grants:
+          description: Platform functions lacking a verifiable TCP 5432 grant in the observed cluster policies. This does not probe connections.
+          type: array
+          items: {type: string}
+        restore_scope: {type: string}
+        reason: {type: string}
+        confirmation: {type: string, pattern: '^[a-f0-9]{64}$'}
     AppDatabaseQueryRequest:
       type: object
       additionalProperties: false

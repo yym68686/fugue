@@ -10,13 +10,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"fugue/internal/model"
+	"fugue/internal/pgisolation"
 	"fugue/internal/pgretire"
 	"fugue/internal/runtime"
 )
 
 // Record the pre-hold hibernation intent on the exact Cluster, including for
 // standalone services which have no ManagedApp to restore them after release.
-const postgresTenantHold = "fugue.pro/tenant-hold-previous-hibernation"
+const postgresTenantHold = pgisolation.TenantHold
 
 func (s *Service) reconcilePostgresTenantHold(ctx context.Context, c *kubeClient, meta metav1.ObjectMeta, phase string, db model.BackingService) error {
 	tenant, err := s.Store.GetTenant(db.TenantID)

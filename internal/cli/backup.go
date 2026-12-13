@@ -116,6 +116,7 @@ func (c *CLI) newAdminBackupCommand() *cobra.Command {
 	return newGroupCmd("backup",
 		"Manage platform backup posture", nil, c.newBackupBackendCommand(),
 		c.newAdminBackupStatusCommand(),
+		c.newAdminBackupProjectCommand(),
 		c.newAdminBackupEnableCommand(),
 		c.newAdminBackupRunCommand(),
 		c.newAdminBackupListCommand(),

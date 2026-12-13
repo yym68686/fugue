@@ -181,6 +181,7 @@ type Server struct {
 	appPublicRequestHTTPClient             *http.Client
 	openAppDatabase                        func(driverName, dsn string) (*sql.DB, error)
 	backupRunner                           func(context.Context, model.BackupRun) ([]model.BackupArtifact, error)
+	newIsolationClient                     func(string) (*kubeLogsClient, error)
 	newBackupLonghornClient                func(string) (*kubeLogsClient, error)
 	newBackupCoordinationLease             controlPlaneBackupCoordinationLeaseFactory
 	dialAppDatabaseTunnel                  func(context.Context, string, string) (net.Conn, error)
@@ -327,6 +328,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		appRequestHTTPClient:    newAppDiagnosticHTTPClient(),
 		openAppDatabase:         openAppDiagnosticDatabase,
 		backupRunner:            nil,
+		newIsolationClient:      newKubeLogsClient,
 		newBackupLonghornClient: newKubeLogsClient,
 		dnsResolver:             net.DefaultResolver,
 		dnsDelegationProbe:      defaultDNSDelegationProbe,
