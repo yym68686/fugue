@@ -8,6 +8,8 @@ runs:
   steps:
     - name: Validate and preview edge workload retirement
       id: plan
+      env:
+        BASE_SHA: ${{ github.event.before }}
       shell: bash
       run: |
         set -euo pipefail
@@ -18,6 +20,12 @@ runs:
           python3 -m scripts.retire_edge_workloads "$config" --evidence "$RUNNER_TEMP/edge-workload-retire-plan.json"
           echo "config=$config" >> "$GITHUB_OUTPUT"
           echo "changed=true" >> "$GITHUB_OUTPUT"
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
+          if ! git diff --quiet "$BASE_SHA" HEAD -- "$config"; then
+            git show "$BASE_SHA:$config" > "$RUNNER_TEMP/edge-workload-retire-previous.json"
+            jq -e --slurpfile old "$RUNNER_TEMP/edge-workload-retire-previous.json" '.generation == ($old[0].generation + 1)' "$config"
+            echo "apply=true" >> "$GITHUB_OUTPUT"
+          fi
         fi
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: steps.plan.outputs.changed == 'true'
@@ -27,13 +35,17 @@ runs:
         if-no-files-found: error
         retention-days: 90
     - name: Retire declared unselected edge workloads
-      if: steps.plan.outputs.changed == 'true'
+      if: steps.plan.outputs.apply == 'true'
       shell: bash
       env:
         CONFIG: ${{ steps.plan.outputs.config }}
-      run: python3 -m scripts.retire_edge_workloads "$CONFIG" --apply --evidence "$RUNNER_TEMP/edge-workload-retire-result.json"
+      run: |
+        set -euo pipefail
+        git fetch origin main
+        git diff --exit-code HEAD origin/main -- "$CONFIG" scripts/retire_edge_workloads.py .github/actions/run-edge-workload-retire/action.yml .github/workflows/ci.yml
+        python3 -m scripts.retire_edge_workloads "$CONFIG" --apply --plan "$RUNNER_TEMP/edge-workload-retire-plan.json" --evidence "$RUNNER_TEMP/edge-workload-retire-result.json"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      if: always() && steps.plan.outputs.changed == 'true'
+      if: always() && steps.plan.outputs.apply == 'true'
       with:
         name: fugue-edge-workload-retire-result-${{ inputs.run-id }}-${{ inputs.run-attempt }}
         path: ${{ runner.temp }}/edge-workload-retire-result.json
