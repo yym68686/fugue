@@ -3,7 +3,9 @@ package api
 import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"strings"
@@ -72,6 +74,10 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 	mustDecodeJSON(t, recorder, &createServiceResponse)
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/bindings", apiKey, map[string]any{"service_id": createServiceResponse.BackingService.ID})
 	mustStatus(t, recorder, http.StatusAccepted)
+	pending := testkit.Must(s.ListActiveOperations())(t)
+	if len(pending) != 1 || pending[0].Type != model.OperationTypeDeploy || pending[0].AppID != app.ID {
+		t.Fatal("binding must queue exactly one deployment before cascade deletion")
+	}
 	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/projects/"+project.ID+"?cascade=true", apiKey, nil, http.StatusAccepted)
 	var deleteResponse struct {
 		DeleteRequested bool              `json:"delete_requested"`
@@ -90,8 +96,12 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 	if got := strings.TrimSpace(strings.ToLower(app.Status.Phase)); !strings.Contains(got, "deleting") {
 		t.Fatalf("expected deleting phase after cascade delete request, got %q", app.Status.Phase)
 	}
-	completeNextManagedOperation(t, s)
-	completeNextManagedOperation(t, s)
+	deletion := queuetest.MustStart(t, s.OperationQueue(), deleteResponse.Operations[0])
+	superseded := testkit.Must(s.GetOperation(pending[0].ID))(t)
+	if superseded.Status != model.OperationStatusCanceled {
+		t.Fatalf("superseded binding deployment is %s, expected cancellation", superseded.Status)
+	}
+	testkit.NoErr(t, testkit.Err(storetest.Complete(s, deletion.ID, "", "app deleted")))
 	testkit.ErrIs(t, testkit.Err(s.GetProject(project.ID)), store.ErrNotFound, "expected project to be deleted after delete operation completed")
 	testkit.ErrIs(t, testkit.Err(s.GetBackingService(createServiceResponse.BackingService.ID)), store.ErrNotFound, "expected backing service to be deleted with project cleanup")
 	events := testkit.Must(s.ListAuditEvents(tenant.ID, false, 0))(t)

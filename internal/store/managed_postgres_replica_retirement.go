@@ -37,12 +37,12 @@ func preparePostgresReplicaRetirement(app model.App, op *model.Operation) error 
 	return nil
 }
 
-func validateManagedPostgresPlacementCompletion(op model.Operation, mutation ManagedPostgresPlacementMutation, retirement *model.Operation) error {
-	if retirement == nil {
-		return validateManagedPostgresSwitchoverPlacementOperation(op, mutation)
-	}
-	if err := validateOperationFinalization(op, model.App{}, &operationFinalizationGuard{Operation: *retirement}); err != nil {
+func validateManagedPostgresPlacementCompletion(op model.Operation, mutation ManagedPostgresPlacementMutation, expected model.Operation) error {
+	if err := validateOperationFinalization(op, model.App{}, &operationFinalizationGuard{Operation: expected}); err != nil {
 		return err
+	}
+	if op.Type == model.OperationTypeDatabaseSwitchover {
+		return validateManagedPostgresSwitchoverPlacementOperation(op, mutation)
 	}
 	witness := mutation.Witness
 	if op.Type != model.OperationTypeDatabaseReplicaRetire || op.AppID != witness.AppID ||

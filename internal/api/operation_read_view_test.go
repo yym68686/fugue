@@ -2,6 +2,7 @@ package api
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"net/http"
@@ -21,15 +22,15 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			st, server, key, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &app.Spec})
 			mustNoErr(t, err)
-			first, claimed, err := st.TryClaimPendingOperation(op.ID)
+			first, claimed, err := queuetest.Start(st.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed || first.StartedAt == nil), "first claim", claimed, err)
 			persistedFirst, err := st.GetOperation(op.ID)
 			testkit.Require(t, !(err != nil || persistedFirst.StartedAt == nil), "first claim was not persisted", err)
 			attempt, err := st.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID, TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto, RootOperationID: op.ID})
 			mustNoErr(t, err)
 			testkit.NoErr(t, testkit.Err(st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID, OperationID: op.ID, Type: model.ReleaseStepTypeDeployApply, Status: model.ReleaseStepStatusRunning, StartedAt: *first.StartedAt})))
-			testkit.NoErr(t, testkit.Err(st.DeferManagedOperation(first, tc.reason, tc.wait)))
-			latest, claimed, err := st.TryClaimPendingOperation(op.ID)
+			pending := testkit.Must(st.DeferManagedOperation(first, tc.reason, tc.wait))(t)
+			latest, claimed, err := queuetest.Start(st.OperationQueue(), pending)
 			testkit.Require(t, !(err != nil || !claimed || latest.StartedAt == nil || !latest.StartedAt.After(*first.StartedAt)), "second claim did not advance the fence", latest, err)
 			testkit.ErrIs(t, testkit.Err(st.DeferManagedOperation(first, tc.reason, tc.wait)), store.ErrConflict, "stale claim could change operation")
 			testkit.NoErr(t, testkit.Err(st.DeferManagedOperation(latest, tc.reason, tc.wait)))

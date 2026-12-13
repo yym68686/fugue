@@ -3,6 +3,7 @@ package store
 import (
 	"fugue/internal/model"
 	"fugue/internal/operationcancel"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"testing"
 )
@@ -34,7 +35,7 @@ func TestCancelOperationOnlyCancelsPendingOperationsOrRunningDeploys(t *testing.
 	testkit.Requiref(t, !(canceled.Status != model.OperationStatusCanceled || canceled.CompletedAt == nil), "unexpected canceled operation: %+v", canceled)
 	testkit.ErrIs(t, testkit.Err(cancelOperationForTest(s, op, "retry")), ErrConflict, "expected terminal cancel retry conflict")
 	running := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, TargetRuntimeID: runtimeObj.ID, DesiredSpec: &app.Spec}))(t)
-	testkit.NoErr(t, testkit.Err2(s.TryClaimPendingOperation(running.ID)), "claim second operation")
+	testkit.NoErr(t, testkit.Err2(queuetest.Start(s.OperationQueue(), running)), "claim second operation")
 	if canceledRunning, err := cancelOperationForTest(s, running, "deploy superseded"); err != nil || canceledRunning.Status != model.OperationStatusCanceled {
 		t.Fatalf("expected running deploy cancellation, got op=%+v err=%v", canceledRunning, err)
 	}

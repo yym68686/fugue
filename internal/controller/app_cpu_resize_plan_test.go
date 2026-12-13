@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"net/http"
@@ -26,7 +27,7 @@ func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(
 	desired.Resources.CPUMilliCores = 75
 	op, err := st.CreateAppRequestResizeOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppCPUResize, DesiredSpec: &desired}, app.Spec)
 	mustNoErr(t, err)
-	op, _, err = st.TryClaimPendingOperation(op.ID)
+	op, _, err = queuetest.Start(st.OperationQueue(), op)
 	mustNoErr(t, err)
 	testkit.NoErr(t, testkit.Err(st.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil)))
 	app, _ = st.GetApp(app.ID)

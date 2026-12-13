@@ -50,3 +50,23 @@ func NormalizeStatus(status string) string {
 		return model.AppReleaseStatusReady
 	}
 }
+
+// Promoted is a single database observation. A split policy has no sole
+// serving release and cannot authorize a canonical handoff.
+type Promoted struct {
+	Policy  model.AppTrafficPolicy
+	Release model.AppRelease
+}
+
+func (p Promoted) Single() bool {
+	policy := p.Policy
+	return policy.Mode == model.AppTrafficModeSingle && policy.StableReleaseID != "" &&
+		policy.StableWeight == 100 && policy.CandidateWeight == 0 && policy.CandidateReleaseID == ""
+}
+
+func (p Promoted) Serving() bool {
+	r := p.Release
+	return p.Single() && p.Policy.StableReleaseID == r.ID && p.Policy.TenantID == r.TenantID &&
+		p.Policy.AppID == r.AppID && r.Role == model.AppReleaseRoleStable &&
+		r.Status == model.AppReleaseStatusServing && r.RetiredAt == nil
+}

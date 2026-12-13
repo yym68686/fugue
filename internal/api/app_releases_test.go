@@ -4,6 +4,7 @@ import (
 	"context"
 	"fugue/internal/model"
 	"fugue/internal/observability"
+	"fugue/internal/operationqueue/queuetest"
 	releasevalues "fugue/internal/releaseflow/contract"
 	"fugue/internal/testkit"
 	"net/http"
@@ -20,7 +21,7 @@ func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
 	ctx := context.Background()
 	op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
 	mustNoErr(t, err)
-	op, ok, err := st.TryClaimPendingOperation(op.ID)
+	op, ok, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Requiref(t, !(err != nil || !ok), "claim release operation: %v", err)
 	r, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: model.DefaultManagedRuntimeID, DeploymentName: "candidate", ServiceName: "candidate", ResolvedImageRef: app.Spec.Image})
 	mustNoErr(t, err)

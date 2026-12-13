@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -710,7 +712,7 @@ func newSafeRolloutIntegrationService(stateStore *store.Store, upstreamURL strin
 	}
 }
 
-func newSafeRolloutTestState(t *testing.T) (*store.Store, model.App, model.App, model.Operation) {
+func newSafeRolloutTestApps(t *testing.T) (*store.Store, model.App, model.App) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Safe Rollout Tenant")
@@ -720,22 +722,33 @@ func newSafeRolloutTestState(t *testing.T) (*store.Store, model.App, model.App, 
 	previous.Status.CurrentReplicas = 1
 	candidate := previous
 	candidate.Spec.Image = "ghcr.io/example/api:v2"
-	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: previous.ID, DesiredSpec: &candidate.Spec, ExecutionMode: model.ExecutionModeManaged}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CreateReleaseAttempt(model.ReleaseAttempt{ID: "attempt_safe", TenantID: tenant.ID, ProjectID: project.ID, AppID: previous.ID, TriggerType: model.ReleaseAttemptTriggerManualDeploy, TriggerActorType: model.ReleaseAttemptActorSystem, SourceOperationID: op.ID, RootOperationID: op.ID, Status: model.ReleaseAttemptStatusRollingOut, Confidence: model.OperationEvidenceConfidenceEvidenceBacked})), "create release attempt")
-	return stateStore, previous, candidate, op
+	return stateStore, previous, candidate
+}
+
+func newSafeRolloutTestState(t *testing.T) (*store.Store, model.App, model.App, model.Operation) {
+	t.Helper()
+	stateStore, previous, candidate := newSafeRolloutTestApps(t)
+	return stateStore, previous, candidate, queueSafeRolloutTestAttempt(t, stateStore, previous, candidate)
+}
+
+func queueSafeRolloutTestAttempt(t *testing.T, stateStore *store.Store, previous, candidate model.App) model.Operation {
+	t.Helper()
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: previous.TenantID, Type: model.OperationTypeDeploy, AppID: previous.ID, DesiredSpec: &candidate.Spec, ExecutionMode: model.ExecutionModeManaged}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CreateReleaseAttempt(model.ReleaseAttempt{ID: "attempt_safe", TenantID: previous.TenantID, ProjectID: previous.ProjectID, AppID: previous.ID, TriggerType: model.ReleaseAttemptTriggerManualDeploy, TriggerActorType: model.ReleaseAttemptActorSystem, SourceOperationID: op.ID, RootOperationID: op.ID, Status: model.ReleaseAttemptStatusRollingOut, Confidence: model.OperationEvidenceConfidenceEvidenceBacked})), "create release attempt")
+	return op
 }
 
 func TestRetryDrainingAppReleaseRetirementUsesPersistedBinding(t *testing.T) {
 	t.Parallel()
 	st, app, _, op := newSafeRolloutTestState(t)
 	now := time.Now().UTC()
-	claimed, ok, err := st.TryClaimPendingOperation(op.ID)
+	claimed, ok, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Requiref(t, !(err != nil || !ok), "claim operation: %v", err)
 	previous := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "previous-bound", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: "runtime-v1", ResolvedImageRef: app.Spec.Image, DeploymentName: "old-deployment", ServiceName: "old-service", SpecSnapshot: &app.Spec}))(t)
 	bound := testkit.Must(st.BindAppReleaseWorkload(context.Background(), previous, model.AppReleaseWorkload{OperationID: claimed.ID, Namespace: runtime.NamespaceForTenant(app.TenantID), DeploymentName: "old-deployment", DeploymentUID: "old-deployment-uid", DeploymentGeneration: 1, ServiceName: "old-service", ServiceUID: "old-service-uid", ReleaseKey: "old-release-key", RuntimeID: "runtime-v1", ImageRef: app.Spec.Image}))(t)
 	bound.Role, bound.Status, bound.PromotedAt = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining, &now
 	previous = testkit.Must(st.UpdateAppRelease(bound))(t)
-	testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(op.ID, "", "completed")))
+	testkit.NoErr(t, testkit.Err(storetest.Complete(st, op.ID, "", "completed")))
 	stable := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "current-stable", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, RuntimeID: "runtime-v2", ResolvedImageRef: "ghcr.io/example/api:v2", DeploymentName: "current-deployment", ServiceName: "current-service", PromotedAt: &now}))(t)
 	testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100, CandidateWeight: 0})))
 	svc := newSafeRolloutIntegrationService(st, "http://current-service", safeRolloutDrainMetrics{Ready: true, FinalCount: 1, Summary: map[string]any{"active_connections": 0}})
@@ -748,7 +761,7 @@ func TestRetryRetiredAppReleaseCleanupUsesUIDPreconditions(t *testing.T) {
 	t.Parallel()
 	st, app, _, op := newSafeRolloutTestState(t)
 	now := time.Now().UTC()
-	claimed, ok, err := st.TryClaimPendingOperation(op.ID)
+	claimed, ok, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Requiref(t, !(err != nil || !ok), "claim operation: %v", err)
 	retired := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "retired-bound", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: "runtime-v1", ResolvedImageRef: app.Spec.Image, DeploymentName: "old-deployment", ServiceName: "old-service"}))(t)
 	retired = testkit.Must(st.BindAppReleaseWorkload(context.Background(), retired, model.AppReleaseWorkload{OperationID: claimed.ID, Namespace: runtime.NamespaceForTenant(app.TenantID), DeploymentName: "old-deployment", DeploymentUID: "old-uid", DeploymentGeneration: 1, ServiceName: "old-service", ServiceUID: "old-service-uid", ReleaseKey: "old-key", RuntimeID: "runtime-v1", ImageRef: app.Spec.Image}))(t)

@@ -4,6 +4,10 @@ import unittest
 from scripts import configure_edge_offline as offline
 from scripts import test_configure_edge_offline as fixtures
 
+def preview_digest(hold):
+    return offline.preview_recovery([hold])[0]['declaration_digest']
+
+
 class OfflineRecoveryConfigurationTests(unittest.TestCase):
     def test_provider_report_preserves_pinned_checkpoint(self):
         config, _ = fixtures.OfflineConfigurationTests().fixture()
@@ -14,13 +18,12 @@ class OfflineRecoveryConfigurationTests(unittest.TestCase):
                     success_threshold=1, failure_threshold=1, quota_reset=reset))
         before = copy.deepcopy(policy)
         instant = datetime.datetime.fromisoformat('2030-01-02T00:00:00+00:00')
-        self.assertFalse(offline.quota_authorized(hold['recovery'], instant))
-        checkpoint = offline.recovery_declaration_digest(hold)
+        self.assertFalse(offline.preview_recovery([hold], captured_at=instant.isoformat())[0]['trial_authorized'])
         policy['generation'] = 'next'
         reset.update(reset_at='2030-01-02T00:00:00Z', provider_signature='ab' * 64)
-        self.assertEqual(offline.check_delta(before, policy), hold['edge_id'])
-        self.assertEqual(offline.recovery_declaration_digest(hold), checkpoint)
-        self.assertFalse(offline.quota_authorized(hold['recovery'], instant - datetime.timedelta(seconds=1)))
+        # Correct length is not proof of a provider signature.
+        with self.assertRaisesRegex(ValueError, 'invalid provider quota reset signature'):
+            offline.check_delta(before, policy)
         for change in [dict(provider_public_key='cd' * 32), dict(reset_at='2029-12-31T00:00:00Z'),
                        dict(provider_signature='invalid'), dict(mode='manual')]:
             changed = copy.deepcopy(policy)
@@ -36,11 +39,11 @@ class OfflineRecoveryConfigurationTests(unittest.TestCase):
         hold.update(reason='quota_exhausted', recovery=policy)
         offline.validate(config)
         boundary = datetime.datetime.fromisoformat('2028-02-28T16:00:00+00:00')
-        self.assertFalse(offline.quota_authorized(policy, boundary - datetime.timedelta(seconds=1)))
-        self.assertTrue(offline.quota_authorized(policy, boundary))
+        self.assertFalse(offline.preview_recovery([hold], captured_at=(boundary - datetime.timedelta(seconds=1)).isoformat())[0]['trial_authorized'])
+        self.assertTrue(offline.preview_recovery([hold], captured_at=boundary.isoformat())[0]['trial_authorized'])
         policy['passive_since'] = '2028-02-28T16:00:00Z'
-        self.assertFalse(offline.quota_authorized(policy, boundary))
-        self.assertEqual(offline.monthly_boundary(policy), datetime.datetime.fromisoformat('2028-03-30T16:00:00+00:00'))
+        self.assertFalse(offline.preview_recovery([hold], captured_at=boundary.isoformat())[0]['trial_authorized'])
+        self.assertEqual(datetime.datetime.fromisoformat(offline.preview_recovery([hold])[0]['monthly_boundary'].replace('Z', '+00:00')), datetime.datetime.fromisoformat('2028-03-30T16:00:00+00:00'))
         for change in [dict(time_zone='Local'), dict(monthly_day=32), dict(monthly_day=True), dict(reset_at='2028-03-01T00:00:00Z')]:
             policy['quota_reset'] = dict(reset, **change)
             with self.assertRaises(ValueError):
@@ -58,7 +61,7 @@ class OfflineRecoveryConfigurationTests(unittest.TestCase):
                     authority_uid='authority', slot='a', fence=1, bundle='routes', worker_source_sha='a'*40)
         for field in ('worker_image_digest', 'authority_record_digest', 'front_image_digest', 'proxy_image_digest'):
             code[field] = 'sha256:'+'a'*64
-        observation = dict(edge_id=hold['edge_id'], declaration_digest=offline.recovery_declaration_digest(hold),
+        observation = dict(edge_id=hold['edge_id'], declaration_digest=preview_digest(hold),
                            trial=True, admitted=False, route_code=code, passive_identity_since=start, last_attempt=start)
         before = dict(business_snapshot_revision='before', intent=dict(dns=[dict(hostname='app.example.test')]), policy=dict(minimum_healthy_edges=1), issues=[])
         fact = dict(captured_at=reset, observations=[observation])
@@ -90,7 +93,7 @@ class OfflineRecoveryConfigurationTests(unittest.TestCase):
         code.update({k:'sha256:'+'a'*64 for k in ['authority_record_digest','worker_image_digest','front_image_digest','proxy_image_digest']})
         code.update(worker_source_sha='b'*40,slot='a',fence=1,bundle='bundle-a')
         evidence = {'checked_at':success.isoformat(),'report_digest':'sha256:'+'c'*64,'route_digest':'sha256:'+'d'*64,'reference_edge_id':'edge-b','bytes':1<<20,'elapsed_milliseconds':2000,'bytes_per_second':524288,'code':code}
-        observation = {'edge_id':hold['edge_id'],'declaration_digest':offline.recovery_declaration_digest(hold),'first_success':success.isoformat(),'last_success':success.isoformat(),'last_attempt':'2031-01-01T00:00:00Z','proof_valid_until':'2030-01-01T00:01:00Z','last_result':'reference_unavailable','successes':1,'failures':0,'admitted':True,'capacity':evidence}
+        observation = {'edge_id':hold['edge_id'],'declaration_digest':preview_digest(hold),'first_success':success.isoformat(),'last_success':success.isoformat(),'last_attempt':'2031-01-01T00:00:00Z','proof_valid_until':'2030-01-01T00:01:00Z','last_result':'reference_unavailable','successes':1,'failures':0,'admitted':True,'capacity':evidence}
         before = {'business_snapshot_revision':'before','intent':{'dns':[{'hostname':'app.example.test'}]},'policy':{'minimum_healthy_edges':1},'issues':[]}
         after = copy.deepcopy(before)
         after['runtime_snapshot'] = {'dns_edge_endpoints':[{'edge_id':hold['edge_id']},{'edge_id':'edge-b'}],'facts':{'offline_edge_recovery':{'captured_at':'2031-01-01T00:00:01Z','observations':[observation]}}}
@@ -117,7 +120,7 @@ class OfflineRecoveryConfigurationTests(unittest.TestCase):
         hold.update(reason='quota_exhausted', expected_recovery_date='2030-01-01')
         hold['recovery'] = {'hostname':'api.example.test','path':'/a&b','probe_interval_seconds':300,'probe_timeout_seconds':5,'success_threshold':3,'failure_threshold':1,'freshness_seconds':1800}
         wire_digest = 'sha256:5f2a440655b056227813ab50cd3fe4ff772704af0fdc5b4f07c1c0e13ddb0dc0'
-        self.assertEqual(offline.recovery_declaration_digest(hold), wire_digest)
+        self.assertEqual(preview_digest(hold), wire_digest)
         self.assertNotEqual(offline.digest(hold), wire_digest)
         before = {'business_snapshot_revision':'before','intent':{'dns':[{'hostname':'app.example.test'}]},'policy':{'minimum_healthy_edges':1},'issues':[]}
         after = copy.deepcopy(before)
@@ -149,11 +152,11 @@ class OfflineRecoveryConfigurationTests(unittest.TestCase):
         capacity = {'version':'edge-capacity-recovery-v1','traffic_class':'streaming','reference_edge_ids':['edge-b'],'minimum_bytes_per_second':262144,'max_elapsed_milliseconds':5000,'minimum_stable_seconds':600}
         hold['recovery']['capacity'] = capacity
         offline.validate(config)
-        digest = offline.recovery_declaration_digest(hold)
+        digest = preview_digest(hold)
         wire_hold=copy.deepcopy(hold);wire_hold['reason']='quota_exhausted';wire_hold.pop('expected_recovery_date',None)
-        self.assertEqual(offline.recovery_declaration_digest(wire_hold),'sha256:cb5b318de682263959e35fd8548180d01ac29408af3777883036cc081b41ab03')
+        self.assertEqual(preview_digest(wire_hold),'sha256:cb5b318de682263959e35fd8548180d01ac29408af3777883036cc081b41ab03')
         legacy = copy.deepcopy(hold); legacy['recovery'].pop('capacity')
-        self.assertNotEqual(digest, offline.recovery_declaration_digest(legacy))
+        self.assertNotEqual(digest, preview_digest(legacy))
         for key, value in [('reference_edge_ids',['edge-a']),('reference_edge_ids',['edge-b','edge-b']),('reference_edge_ids',['EDGE']),('minimum_stable_seconds',1801),('minimum_bytes_per_second',True),('max_elapsed_milliseconds',15001),('traffic_class','dynamic_api')]:
             changed = copy.deepcopy(config); changed['projection_policy']['offline_edges'][0]['recovery']['capacity'][key] = value
             with self.assertRaises(ValueError): offline.validate(changed)
@@ -163,13 +166,19 @@ class OfflineRecoveryConfigurationTests(unittest.TestCase):
         code.update(worker_source_sha='b'*40,slot='a',fence=1,bundle='bundle-a')
         e = {'checked_at':success.isoformat(),'report_digest':'sha256:'+'c'*64,'route_digest':'sha256:'+'d'*64,'reference_edge_id':'edge-b','bytes':1<<20,'elapsed_milliseconds':2000,'bytes_per_second':524288,'code':code}
         observation = {'first_success':'2030-01-01T00:00:00Z','last_result':'capacity_verified','successes':3,'failures':0,'capacity':e}
-        self.assertTrue(offline.capacity_observation_ready(hold, observation, success))
+        observation.update(edge_id='edge-a', declaration_digest=digest, admitted=True, last_attempt=success.isoformat(),
+                           last_success=success.isoformat(), proof_valid_until='2030-01-01T01:00:00Z')
+        def ready(value):
+            return offline.preview_recovery([hold], [value], success.isoformat())[0]['ready']
+        self.assertTrue(ready(observation))
         for key,value in [('capacity',None),('last_result','code_not_current'),('first_success',success.isoformat()),('successes',0),('failures',1)]:
             changed=copy.deepcopy(observation);changed[key]=value
-            self.assertFalse(offline.capacity_observation_ready(hold,changed,success))
-        for key,value in [('elapsed_milliseconds',6000),('bytes_per_second',float('nan')),('bytes',1),('reference_edge_id','edge-a'),('checked_at','2030-01-01T00:00:00Z'),('code',{})]:
+            self.assertFalse(ready(changed))
+        for key,value in [('elapsed_milliseconds',6000),('bytes_per_second',1),('bytes',1),('reference_edge_id','edge-a'),('checked_at','2030-01-01T00:00:00Z'),('code',{})]:
             changed=copy.deepcopy(observation);changed['capacity'][key]=value
-            self.assertFalse(offline.capacity_observation_ready(hold,changed,success))
+            self.assertFalse(ready(changed))
+        with self.assertRaises(ValueError):
+            ready(dict(observation, capacity=dict(e, bytes_per_second=float('nan'))))
         before={'business_snapshot_revision':'before','intent':{'dns':[{'hostname':'app.example.test'}]},'policy':{'minimum_healthy_edges':1},'issues':[]}
         after=copy.deepcopy(before)
         observation.update(edge_id='edge-a',declaration_digest=digest,admitted=True,last_attempt=success.isoformat(),last_success=success.isoformat(),proof_valid_until='2030-01-01T01:00:00Z')

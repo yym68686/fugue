@@ -3,6 +3,8 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -30,7 +32,7 @@ func TestMigrationOperationCreatesNinetyDayLedgerAndFailsClosed(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !found), "latest migration ledger: found=%v err=%v", found, err)
 	testkit.Requiref(t, !(initial.CutoverStatus != model.AppMigrationCutoverPending || !initial.OldArtifactsProtected || initial.OldRuntimeID != app.Spec.RuntimeID || initial.NewRuntimeID != target.ID), "unexpected initial ledger: %+v", initial)
 	testkit.Requiref(t, !initial.RetainUntil.Before(initial.CreatedAt.Add(90*24*time.Hour)), "ledger retention is shorter than 90 days: %+v", initial)
-	claimed, found, err := s.ClaimNextPendingOperation()
+	claimed, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate)
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim migration: found=%v op=%+v err=%v", found, claimed, err)
 	if _, err := s.CompleteAgentOperation(op.ID, target.ID, "", "migrated"); !errors.Is(err, errMigrationCutoverEvidenceMissing) {
 		t.Fatalf("completion without verified evidence = %v, want fail-closed", err)
@@ -39,7 +41,7 @@ func TestMigrationOperationCreatesNinetyDayLedgerAndFailsClosed(t *testing.T) {
 
 func TestVerifiedMigrationLedgerAllowsCompletion(t *testing.T) {
 	s, app, op, target := migrationLedgerFixture(t)
-	claimed, found, err := s.ClaimNextPendingOperation()
+	claimed, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate)
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim migration: found=%v op=%+v err=%v", found, claimed, err)
 	ready := true
 	physical := 1
@@ -74,7 +76,7 @@ func TestMigrationArtifactsStayProtectedUntilVerifiedCutover(t *testing.T) {
 	ready := true
 	physical := 1
 	testkit.NoErr(t, testkit.Err(s.RecordAppMigrationLedger(model.AppMigrationLedger{TenantID: op.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: op.ID, OldRuntimeID: op.SourceRuntimeID, NewRuntimeID: target.ID, OldClusterID: "old", NewClusterID: "new", ImageReplicationStatus: model.AppMigrationEvidenceVerified, RuntimeObjectStatus: model.AppMigrationEvidenceVerified, EndpointRequired: true, EndpointStatus: model.AppMigrationEvidenceReady, EndpointReady: &ready, PhysicalReplicas: &physical, DesiredReplicas: 1, Generation: 1, ObservedGeneration: 1, CutoverStatus: model.AppMigrationCutoverVerified, OldArtifactsProtected: true})), "record verified cutover")
-	claimed, found, err := s.ClaimNextPendingOperation()
+	claimed, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate)
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim migration for cutover completion: found=%v op=%+v err=%v", found, claimed, err)
 	if completed, completeErr := s.CompleteAgentOperation(op.ID, target.ID, "", "migrated"); completeErr != nil || completed.Status != model.OperationStatusCompleted {
 		t.Fatalf("complete migration before releasing artifacts: op=%+v err=%v", completed, completeErr)
@@ -93,7 +95,7 @@ func TestMigrationArtifactRetirementGatesMatchPerAppDecision(t *testing.T) {
 	ready := true
 	physical := 1
 	testkit.NoErr(t, testkit.Err(s.RecordAppMigrationLedger(model.AppMigrationLedger{TenantID: op.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: op.ID, OldRuntimeID: op.SourceRuntimeID, NewRuntimeID: target.ID, OldClusterID: "old", NewClusterID: "new", ImageReplicationStatus: model.AppMigrationEvidenceVerified, RuntimeObjectStatus: model.AppMigrationEvidenceVerified, EndpointRequired: true, EndpointStatus: model.AppMigrationEvidenceReady, EndpointReady: &ready, PhysicalReplicas: &physical, DesiredReplicas: 1, Generation: 1, ObservedGeneration: 1, CutoverStatus: model.AppMigrationCutoverVerified, OldArtifactsProtected: true})), "record verified migration ledger")
-	if claimed, found, err := s.ClaimNextPendingOperation(); err != nil || !found || claimed.ID != op.ID {
+	if claimed, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil || !found || claimed.ID != op.ID {
 		t.Fatalf("claim migration: found=%v operation=%+v err=%v", found, claimed, err)
 	}
 	testkit.NoErr(t, testkit.Err(s.CompleteAgentOperation(op.ID, target.ID, "", "migrated")), "complete verified migration")
@@ -118,7 +120,7 @@ func TestCompletedMigrationRetirementGateAcceptsHistoricalVerifiedEvidence(t *te
 		OldArtifactsProtected: true, ObservedAt: time.Now().UTC(),
 	})
 	mustNoErr(t, err)
-	if claimed, found, claimErr := s.ClaimNextPendingOperation(); claimErr != nil || !found || claimed.ID != op.ID {
+	if claimed, found, claimErr := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); claimErr != nil || !found || claimed.ID != op.ID {
 		t.Fatalf("claim migration: found=%v op=%+v err=%v", found, claimed, claimErr)
 	}
 	testkit.NoErr(t, testkit.Err(s.CompleteAgentOperation(op.ID, target.ID, "", "migrated")), "complete migration")

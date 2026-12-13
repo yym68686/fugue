@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
 	"os"
@@ -35,7 +36,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 		t.Run("atomic_stopped_"+scenario, func(t *testing.T) {
 			op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
 			mustNoErr(t, err)
-			if _, ok, err := s.TryClaimPendingOperation(op.ID); err != nil || !ok {
+			if _, ok, err := queuetest.Start(s.OperationQueue(), op); err != nil || !ok {
 				t.Fatal(err)
 			}
 			r, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, RuntimeID: "runtime", ResolvedImageRef: app.Spec.Image, SpecSnapshot: &app.Spec})
@@ -47,7 +48,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 			if scenario != "missing_source" {
 				mustNoErr(t, s.AppendAuditEvent(model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: "app.release.promote", TargetType: "app_release", TargetID: r.ID, Metadata: map[string]string{"app_id": app.ID, "app_release_id": r.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}))
 			}
-			testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "", "done")))
+			testkit.NoErr(t, testkit.Err(s.completeFixture(op.ID, "", "done")))
 			op, err = s.GetOperation(op.ID)
 			mustNoErr(t, err)
 			stable, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing})
@@ -127,7 +128,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 		t.Run(scenario, func(t *testing.T) {
 			op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
 			mustNoErr(t, err)
-			if _, claimed, err := s.TryClaimPendingOperation(op.ID); err != nil || !claimed {
+			if _, claimed, err := queuetest.Start(s.OperationQueue(), op); err != nil || !claimed {
 				t.Fatal("claim", err)
 			}
 			role, status := model.AppReleaseRolePrevious, model.AppReleaseStatusDraining
@@ -164,9 +165,14 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 			} else if scenario == "final_spec_changed" {
 				final := app.Spec
 				final.Env = map[string]string{"REVISION": "later"}
-				_, err = s.CompleteManagedOperationWithResult(op.ID, "", "done", &final, nil)
-			} else if scenario != "running_operation" {
-				_, err = s.CompleteManagedOperation(op.ID, "", "done")
+				_, err = s.completeFixtureWithResult(op.ID, "", "done", &final, nil)
+			} else if scenario == "running_operation" {
+				t.Cleanup(func() {
+					_, err := cancelOperationForTest(s, op, "end of isolated running-operation scenario")
+					mustNoErr(t, err)
+				})
+			} else {
+				_, err = s.completeFixture(op.ID, "", "done")
 			}
 			mustNoErr(t, err)
 			op, err = s.GetOperation(op.ID)

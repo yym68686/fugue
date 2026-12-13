@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/model"
 	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"net/http"
@@ -52,7 +53,7 @@ func TestCanonicalAlignmentRetryKeepsPublicationTimestamp(t *testing.T) {
 
 func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.T) {
 	st, previous, candidate, op := newSafeRolloutTestState(t)
-	op, claimed, err := st.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer upstream.Close()
@@ -87,7 +88,7 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 
 func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
 	st, previous, candidate, op := newSafeRolloutTestState(t)
-	op, claimed, err := st.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer upstream.Close()
@@ -135,7 +136,7 @@ func claimRolloutRetry(t *testing.T, st *store.Store, id string, reason model.Op
 
 func TestSafeRolloutPendingDoesNotOverrideCancellation(t *testing.T) {
 	st, _, _, op := newSafeRolloutTestState(t)
-	op, _, _ = st.TryClaimPendingOperation(op.ID)
+	op, _, _ = queuetest.Start(st.OperationQueue(), op)
 	testkit.NoErr(t, testkit.Err(cancelFixtureOperation(st, op, "operator canceled")))
 	s := &Service{Store: st}
 	mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, safeRolloutPendingResult(errSafeRolloutCanonicalPending)))
@@ -156,7 +157,7 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			st, previous, candidate, op := newSafeRolloutTestState(t)
 			candidate.Spec.Continuity.ZeroDowntime.Canary = &model.AppRolloutCanarySpec{Enabled: true, InitialWeight: 50, MaxWeight: 100, StepWeights: []int{50, 100}}
 			candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 10, Max5xxRate: 0.1}
-			op, claimed, err := st.TryClaimPendingOperation(op.ID)
+			op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 			defer upstream.Close()

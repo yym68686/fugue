@@ -10,6 +10,7 @@ import (
 	"fugue/internal/imagebilling"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -517,7 +518,7 @@ func TestHandleRedeployAppImageRejectsUnsafePlans(t *testing.T) {
 	mustNoErr(t, err)
 	stopped := cloneAppSpec(app.Spec)
 	stopped.Replicas = 0
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(scale.ID, "", "stopped", &stopped, nil)))
+	testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(s, scale.ID, "", "stopped", &stopped, nil)))
 	recorder := performJSONRequest(t, server, http.MethodPost, target, apiKey, map[string]any{"image_ref": oldImageRef, "expected_digest": digest})
 	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "app is stopped")), "stopped app returned %d: %s", recorder.Code, recorder.Body)
 	current, err := s.GetApp(app.ID)
@@ -617,14 +618,14 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 	oldSpec := model.AppSpec{Image: oldRuntimeImageRef, Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
 	oldDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "tester", AppID: app.ID, DesiredSpec: &oldSpec, DesiredSource: &oldSource}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
+	testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(s, oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
 	newSource := oldSource
 	newSource.CommitSHA = newCommit
 	newSource.CommitCommittedAt = "2026-03-02T08:00:00Z"
 	newSpec := oldSpec
 	newSpec.Image = newRuntimeImageRef
 	newDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "tester", AppID: app.ID, DesiredSpec: &newSpec, DesiredSource: &newSource}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(newDeployOp.ID, "/tmp/new.yaml", "new deployed", &newSpec, &newSource)), "complete new deploy operation")
+	testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(s, newDeployOp.ID, "/tmp/new.yaml", "new deployed", &newSpec, &newSource)), "complete new deploy operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ControlPlaneNamespace: "fugue-system", ControlPlaneReleaseInstance: "fugue", RegistryGCLeaseName: "fugue-fugue-registry-gc", RegistryPushBase: pushBase, RegistryPullBase: pullBase})
 	// Image and release tests have no Kubernetes DNS; keep synthetic services on the default hostname.

@@ -337,6 +337,27 @@ class CanonicalReceiptTest(unittest.TestCase):
         self.assertEqual(len(full_runs), 1, "compile-only warming cannot replace actual API tests")
         self.assertEqual(receipt["checks"]["affected-tests"]["status"], "pass")
 
+    def test_offline_preview_changes_run_both_python_consumers_in_go_slots(self):
+        worker = threading.local()
+
+        class GoSlot:
+            def __enter__(self):
+                worker.compiling = True
+
+            def __exit__(self, *_):
+                worker.compiling = False
+
+        def fake_run(command, _timeout):
+            if "scripts.test_configure_edge_offline" in command or "scripts.test_dns_availability_recovery" in command:
+                self.assertTrue(getattr(worker, "compiling", False), "preview builds must hold a Go slot")
+            return 0, ""
+
+        with mock.patch.object(prepush.threading, "BoundedSemaphore", return_value=GoSlot()):
+            result, receipt = self.run_main_with_fake(fake_run, paths=["cmd/fugue-offline-preview/main.go"])
+        self.assertEqual(result, 0)
+        self.assertEqual(receipt["checks"]["edge-offline-configuration-tests"]["status"], "pass")
+        self.assertEqual(receipt["checks"]["dynamic-quality-configuration-tests"]["status"], "pass")
+
     def test_other_go_tasks_start_only_after_compile_success(self) -> None:
         compile_finished = threading.Event()
         dependent_observations = []

@@ -7,6 +7,9 @@ type ServicePersistentStorageOverride struct {
 }
 
 type OperationDiagnosis struct {
+	QueueDecision          string                      `json:"queue_decision,omitempty"`
+	RetryAt                *time.Time                  `json:"retry_at,omitempty"`
+	InterruptionPolicy     string                      `json:"interruption_policy,omitempty"`
 	Category               string                      `json:"category"`
 	Summary                string                      `json:"summary"`
 	Hint                   string                      `json:"hint,omitempty"`

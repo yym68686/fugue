@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"reflect"
 	"testing"
@@ -33,7 +34,7 @@ func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 	before, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	testkit.Require(t, reflect.DeepEqual(before.Status, app.Status), "policy enqueue changed runtime status")
-	op, claimed, err := s.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(s.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	before, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
@@ -59,7 +60,7 @@ func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 	second.Continuity.ZeroDowntime.RetireGraceSeconds = 900
 	op2, err := s.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &second})
 	mustNoErr(t, err)
-	op2, claimed, err = s.TryClaimPendingOperation(op2.ID)
+	op2, claimed, err = queuetest.Start(s.OperationQueue(), op2)
 	testkit.Require(t, !(err != nil || !claimed), err)
 	stale := after
 	stale.Spec.Image = "registry.example/service:stale"

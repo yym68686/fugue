@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fugue/internal/operationqueue/queuetest"
 	"net/http"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ func TestOperationDiagnosisAndClaimIsolateSystemRestore(t *testing.T) {
 	spec.Resources = model.CloneResourceSpec(spec.Resources)
 	spec.Resources.CPUMilliCores = 75
 	resize := testkit.Must(db.CreateAppRequestResizeOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppCPUResize, DesiredSpec: &spec}, app.Spec))(t)
-	resize, claimed, err := db.TryClaimPendingOperation(resize.ID)
+	resize, claimed, err := queuetest.Start(db.OperationQueue(), resize)
 	mustNoErr(t, err)
 	if !claimed {
 		t.Fatal("initial resize was not claimed")
@@ -122,7 +123,7 @@ func TestLaneDiagnosisDoesNotExposeAnotherProjectInSameTenant(t *testing.T) {
 		return testkit.Must(db.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}))(t)
 	}
 	otherOp := create(other)
-	_, claimed, err := db.TryClaimPendingOperation(otherOp.ID)
+	_, claimed, err := queuetest.Start(db.OperationQueue(), otherOp)
 	mustNoErr(t, err)
 	if !claimed {
 		t.Fatal("other project's worker should be active")
@@ -133,10 +134,33 @@ func TestLaneDiagnosisDoesNotExposeAnotherProjectInSameTenant(t *testing.T) {
 		t.Fatalf("tenant view did not see the active worker: %+v", tenantLane.Active)
 	}
 	principal := model.Principal{TenantID: visible.TenantID, ProjectID: visible.ProjectID, ActorType: model.ActorTypeWorkload, AppID: visible.ID}
-	active := testkit.Must(db.ListTenantActiveOperations(t.Context(), visible.TenantID))(t)
-	var diagnosis model.OperationDiagnosis
-	mustNoErr(t, server.attachOperationControllerLaneDiagnosis(principal, op, active, &diagnosis))
+	diagnosis := testkit.Must(server.diagnoseOperation(t.Context(), principal, op))(t)
 	if lane := diagnosis.ControllerLane; lane == nil || len(lane.Active) != 0 || lane.QueuePosition != 1 {
 		t.Fatalf("project view included another project's work: %+v", lane)
+	}
+}
+
+func TestReadyPositionSkipsBlockedDependencyConsumer(t *testing.T) {
+	t.Parallel()
+	db, server, key, app := setupSearchTestServer(t)
+	create := func(name string, dependencies ...string) model.Operation {
+		t.Helper()
+		spec := model.AppSpec{Image: "test.invalid/service", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}
+		source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: spec.Image, ComposeService: name, ComposeDependsOn: dependencies}
+		target := testkit.Must(db.CreateImportedAppWithoutRoute(app.TenantID, app.ProjectID, name, "", spec, source))(t)
+		return testkit.Must(db.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: target.ID, Type: model.OperationTypeDeploy, DesiredSpec: &spec, DesiredSource: &source}))(t)
+	}
+	consumer := create("consumer", "provider")
+	provider := create("provider")
+	blocked := readControllerLane(t, server, key, consumer.ID)
+	if blocked.QueuePosition != 0 || blocked.EstimatedSecondsRemaining != nil {
+		t.Fatalf("blocked operation has a rank or ETA: %+v", blocked)
+	}
+	if lane := readControllerLane(t, server, key, provider.ID); lane.QueuePosition != 1 {
+		t.Fatalf("provider must be first, got %+v", lane)
+	}
+	op, ok, err := queuetest.Claim(db.OperationQueue(), operationqueue.ForegroundActivate)
+	if err != nil || !ok || op.ID != provider.ID {
+		t.Fatalf("worker disagrees with diagnosis: %q %t %v", op.ID, ok, err)
 	}
 }

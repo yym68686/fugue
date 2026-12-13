@@ -89,12 +89,7 @@ func (s *Service) waitForManagedAppRolloutResultWithScheduling(
 	}
 	err := retryRolloutPersistenceObservation(ctx, func() error { return s.waitForManagedAppRolloutErrorWithScheduling(ctx, app, operationID, scheduling) })
 	if err != nil {
-		result.Err = err
-		result.Message = err.Error()
-		result.Phase = rolloutReadinessFailurePhase(err)
-		result.SchedulingReason = rolloutReadinessSchedulingReason(err)
-		result.PodFailureReason = rolloutReadinessPodFailureReason(err)
-		return result
+		return rolloutFailureResult(result, err)
 	}
 	result.Ready = true
 	result.Phase = "ready"
@@ -127,15 +122,7 @@ func (s *Service) waitForManagedAppRevisionRolloutResultWithScheduling(
 		return s.waitForManagedAppRevisionRolloutErrorWithScheduling(ctx, app, operationID, scheduling, revision, expectedDeployment)
 	})
 	if err != nil {
-		result.Err = err
-		result.Message = err.Error()
-		result.Phase = rolloutReadinessFailurePhase(err)
-		if result.Phase == "rollout_wait" {
-			result.Phase = "candidate_rollout_wait"
-		}
-		result.SchedulingReason = rolloutReadinessSchedulingReason(err)
-		result.PodFailureReason = rolloutReadinessPodFailureReason(err)
-		return result
+		return rolloutFailureResult(result, err)
 	}
 	result.Ready = true
 	result.Phase = "candidate_ready"
@@ -224,7 +211,7 @@ func (s *Service) waitForManagedAppRevisionRolloutErrorWithScheduling(
 					if strings.TrimSpace(primaryEvidenceID) != "" {
 						failureMessage = fmt.Sprintf("%s (primary_evidence_id=%s)", failureMessage, primaryEvidenceID)
 					}
-					return fmt.Errorf("candidate revision %s/%s rollout failed: %s", namespace, expectedName, failureMessage)
+					return &rolloutFailure{phase: "pod_failure", cause: fmt.Errorf("candidate revision %s/%s rollout failed: %s", namespace, expectedName, failureMessage)}
 				}
 				if blockingMessage = deploymentTemplatePodSchedulingBlockMessage(pods, deployment); blockingMessage != "" {
 					message = blockingMessage
@@ -233,13 +220,13 @@ func (s *Service) waitForManagedAppRevisionRolloutErrorWithScheduling(
 		}
 		if err := volumeBlock.observe(s.rolloutObservationTime(), volumePod, volumeMessage); err != nil {
 			s.captureKubernetesEventsEvidence(waitCtx, client, app, operationID, namespace, "Pod", volumeBlock.podName)
-			return err
+			return &rolloutFailure{phase: "pod_failure", cause: err}
 		}
 		if volumeMessage != "" {
 			message = volumeMessage
 		}
 		if err := schedulingBlock.observe(s.rolloutObservationTime(), blockingMessage); err != nil {
-			return fmt.Errorf("candidate revision %s/%s rollout failed: %w", namespace, expectedName, err)
+			return &rolloutFailure{phase: "scheduling_blocked", cause: fmt.Errorf("candidate revision %s/%s rollout failed: %w", namespace, expectedName, err)}
 		}
 		if ready {
 			return nil
@@ -282,7 +269,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 	managedAppName := runtime.ManagedAppResourceName(app)
 	backingServices, err := s.managedBackingServiceRolloutTargets(waitCtx, app)
 	if err != nil {
-		return fmt.Errorf("resolve backing service rollout targets for %s/%s: %w", namespace, name, err)
+		return &rolloutFailure{phase: "backing_service_wait", cause: fmt.Errorf("resolve backing service rollout targets for %s/%s: %w", namespace, name, err)}
 	}
 	lastMessage := ""
 	schedulingBlock := rolloutSchedulingBlockTracker{}
@@ -353,7 +340,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 					if strings.TrimSpace(primaryEvidenceID) != "" {
 						failureMessage = fmt.Sprintf("%s (primary_evidence_id=%s)", failureMessage, primaryEvidenceID)
 					}
-					return fmt.Errorf("managed app %s/%s rollout failed: %s", namespace, managedAppName, failureMessage)
+					return &rolloutFailure{phase: "pod_failure", cause: fmt.Errorf("managed app %s/%s rollout failed: %s", namespace, managedAppName, failureMessage)}
 				}
 				if blockingMessage = deploymentTemplatePodSchedulingBlockMessage(pods, deployment); blockingMessage != "" {
 					message = blockingMessage
@@ -366,18 +353,18 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 		}
 		if err := volumeBlock.observe(s.rolloutObservationTime(), volumePod, volumeMessage); err != nil {
 			s.captureKubernetesEventsEvidence(waitCtx, client, app, operationID, namespace, "Pod", volumeBlock.podName)
-			return err
+			return &rolloutFailure{phase: "pod_failure", cause: err}
 		}
 		if volumeMessage != "" {
 			message = volumeMessage
 		}
 		if err := schedulingBlock.observe(s.rolloutObservationTime(), blockingMessage); err != nil {
-			return fmt.Errorf("managed app %s/%s rollout failed: %w", namespace, managedAppName, err)
+			return &rolloutFailure{phase: "scheduling_blocked", cause: fmt.Errorf("managed app %s/%s rollout failed: %w", namespace, managedAppName, err)}
 		}
 		if app.Spec.Replicas > 0 && len(backingServices) > 0 {
 			backingServicesReady, backingServiceMessage, backingServiceWatchTargets, err := s.managedBackingServicesRolloutReady(waitCtx, client, namespace, app, backingServices)
 			if err != nil {
-				return err
+				return &rolloutFailure{phase: "backing_service_wait", cause: err}
 			}
 			if !backingServicesReady {
 				if strings.TrimSpace(backingServiceMessage) != "" {
@@ -385,7 +372,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 				}
 				watchTargets = append(watchTargets, backingServiceWatchTargets...)
 				if err := waitForNextSignal(watchTargets); err != nil {
-					return err
+					return &rolloutFailure{phase: "backing_service_wait", cause: err}
 				}
 				continue
 			}
@@ -460,33 +447,30 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 	}
 }
 
-func rolloutReadinessFailurePhase(err error) string {
-	message := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(message, "pod") || strings.Contains(message, "container") || strings.Contains(message, "image"):
-		return "pod_failure"
-	case strings.Contains(message, "scheduling") || strings.Contains(message, "node"):
-		return "scheduling_blocked"
-	case strings.Contains(message, "backing service"):
-		return "backing_service_wait"
-	default:
-		return "rollout_wait"
-	}
+// Tag failures at the observation that established their origin. An
+// unclassified timeout keeps the caller's wait phase and original error.
+type rolloutFailure struct {
+	phase string
+	cause error
 }
 
-func rolloutReadinessSchedulingReason(err error) string {
-	if strings.Contains(strings.ToLower(err.Error()), "scheduling") {
-		return err.Error()
+func (e *rolloutFailure) Error() string { return e.cause.Error() }
+func (e *rolloutFailure) Unwrap() error { return e.cause }
+func rolloutFailureResult(result releaseflow.RolloutReadinessResult, err error) releaseflow.RolloutReadinessResult {
+	result.Err = err
+	result.Message = err.Error()
+	var failure *rolloutFailure
+	if !errors.As(err, &failure) {
+		return result
 	}
-	return ""
-}
-
-func rolloutReadinessPodFailureReason(err error) string {
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "pod") || strings.Contains(message, "container") || strings.Contains(message, "image") {
-		return err.Error()
+	result.Phase = failure.phase
+	switch failure.phase {
+	case "pod_failure":
+		result.PodFailureReason = result.Message
+	case "scheduling_blocked":
+		result.SchedulingReason = result.Message
 	}
-	return ""
+	return result
 }
 
 func (s *Service) managedBackingServiceRolloutTargets(ctx context.Context, app model.App) ([]runtime.ManagedBackingServiceDeployment, error) {
@@ -1087,9 +1071,6 @@ func managedAppRolloutFailure(managed runtime.ManagedAppObject, found bool, expe
 	}
 
 	message := strings.TrimSpace(managed.Status.Message)
-	if isBenignManagedAppRolloutFailureMessage(message) {
-		return ""
-	}
 	if message != "" {
 		return message
 	}
@@ -1109,14 +1090,6 @@ func managedAppRolloutFailureMatchesExpectedSpec(managed runtime.ManagedAppObjec
 		return false
 	}
 	return true
-}
-
-func isBenignManagedAppRolloutFailureMessage(message string) bool {
-	message = strings.ToLower(strings.TrimSpace(message))
-	if strings.Contains(message, "exit_code=143") || strings.Contains(message, "exit code 143") {
-		return true
-	}
-	return false
 }
 
 func (s *Service) refreshManagedAppStatus(ctx context.Context, client *kubeClient, app model.App) error {

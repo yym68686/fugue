@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"io"
@@ -102,7 +104,7 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 	desiredSource.CommitSHA = "newcommit"
 	desiredSource.ResolvedImageRef = "registry.push.example/fugue-apps/demo:git-newcommit"
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec, DesiredSource: &desiredSource}))(t)
-	claimed, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected deploy operation to be claimable")
 	svc := &Service{
 		Store:            stateStore,
@@ -137,13 +139,14 @@ func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
 	mustNoErr(t, err)
 	failedRebuild, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByImageRebuild, DesiredSpec: &app.Spec, DesiredSource: model.AppBuildSource(app)})
 	mustNoErr(t, err)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundImport); err != nil || !found {
 		t.Fatalf("claim rebuild: found=%t err=%v", found, err)
 	}
 	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(failedRebuild.ID, "builder failed")), "fail rebuild")
 	deploy, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
 	mustNoErr(t, err)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
+	deploy, found, err := queuetest.Start(stateStore.OperationQueue(), deploy)
+	if err != nil || !found {
 		t.Fatalf("claim deploy: found=%t err=%v", found, err)
 	}
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), now: time.Now}
@@ -210,7 +213,7 @@ func TestHandleClaimedOperationFailsDeployWhenRuntimeImageIsMissingFromRegistry(
 	desiredSource.CommitSHA = "newcommit"
 	desiredSource.ResolvedImageRef = "registry.push.example/fugue-apps/demo:git-newcommit"
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec, DesiredSource: &desiredSource}))(t)
-	claimed, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected deploy operation to be claimable")
 	svc := &Service{
 		Store:            stateStore,
@@ -246,7 +249,7 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 	desiredSpec.RuntimeID = targetRuntime.ID
 	desiredSource := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: targetRuntime.ID, DesiredSpec: &desiredSpec, DesiredSource: &desiredSource}))(t)
-	claimed, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected migrate operation to be claimable")
 	svc := &Service{
 		Store:            stateStore,

@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -51,7 +52,7 @@ func TestResumeBackingServiceQueuesOperationAndProjectsResumingState(t *testing.
 	t.Parallel()
 	stateStore, server, apiKey, app, service := managedPostgresLifecycleFixture(t, 0)
 	suspend := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDatabaseSuspend, AppID: app.ID, ServiceID: service.ID}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(suspend.ID, "", "suspended for resume test")), "complete setup suspend operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, suspend.ID, "", "suspended for resume test")), "complete setup suspend operation")
 	service = testkit.Must(stateStore.GetBackingService(service.ID))(t)
 	response := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resume", apiKey, nil, http.StatusAccepted)
 	var payload struct {
@@ -226,7 +227,7 @@ func TestBackingServiceLifecycleEnforcesProjectScopedPrincipal(t *testing.T) {
 		app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Postgres: &model.AppPostgresSpec{Database: name, User: name, Password: name + "-secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512}}}))(t)
 		zero := 0
 		scale := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
-		if _, err := stateStore.CompleteManagedOperation(scale.ID, "", "disabled"); err != nil {
+		if _, err := storetest.Complete(stateStore, scale.ID, "", "disabled"); err != nil {
 			t.Fatalf("complete disable for %s: %v", name, err)
 		}
 		app = testkit.Must(stateStore.GetApp(app.ID))(t)
@@ -257,7 +258,7 @@ func TestBackingServiceLifecycleEnforcesProjectScopedPrincipal(t *testing.T) {
 func completeManagedPostgresLifecycleForTest(t *testing.T, stateStore *store.Store, app model.App, service model.BackingService, operationType string) {
 	t.Helper()
 	operation := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: operationType, AppID: app.ID, ServiceID: service.ID}))(t)
-	if _, err := stateStore.CompleteManagedOperation(operation.ID, "", "terminal lifecycle test setup"); err != nil {
+	if _, err := storetest.Complete(stateStore, operation.ID, "", "terminal lifecycle test setup"); err != nil {
 		t.Fatalf("complete %s setup operation: %v", operationType, err)
 	}
 }
@@ -273,7 +274,7 @@ func managedPostgresLifecycleFixture(t *testing.T, replicas int) (*store.Store, 
 	if replicas == 0 {
 		zero := 0
 		op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
-		testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(op.ID, "", "disabled for database lifecycle test")), "complete app disable")
+		testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, op.ID, "", "disabled for database lifecycle test")), "complete app disable")
 		app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	}
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "database-operator", []string{"app.write"})
@@ -505,11 +506,12 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 		}
 	}
 	storageMode = "ready"
-	orphanMessage := managed.Status.Message
-	managed.Status.Message = "managed app disabled without orphan evidence"
+	proof := managed.Status.Conditions
+	managed.Status.Conditions = nil
 	mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/adopt", bootstrapKey, nil, http.StatusConflict)
 	testkit.ErrIs(t, testkit.Err(stateStore.GetApp(managed.Spec.AppID)), store.ErrNotFound, "non-orphan snapshot must not create an app")
-	managed.Status.Message = orphanMessage
+	managed.Status.Conditions = proof
+	managed.Status.Message = "已停用，保留存储"
 	adopt := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/adopt", bootstrapKey, nil, http.StatusCreated)
 	assertResponseOmitsSecrets(t, adopt.Body.String(), databasePassword, databaseURL, repositoryToken)
 	var adoptPayload struct {
@@ -576,6 +578,10 @@ func TestManagedPostgresOrphanCandidateRequiresCanonicalResourceIdentity(t *test
 			managed.Metadata.DeletionTimestamp = time.Now().UTC().Format(time.RFC3339)
 		}},
 		{name: "stale orphan generation", mutate: func(managed *runtime.ManagedAppObject) { managed.Metadata.Generation++ }},
+		{name: "live replicas", mutate: func(m *runtime.ManagedAppObject) { m.Status.ReadyReplicas = 1 }},
+		{name: "ambiguous marker", mutate: func(m *runtime.ManagedAppObject) {
+			m.Status.Conditions = append(m.Status.Conditions, runtime.ManagedAppCondition{Type: runtime.OrphanWorkloadZero, Status: "False", Reason: "ShuttingDown"})
+		}},
 		{name: "workload zero unverified", mutate: func(managed *runtime.ManagedAppObject) { managed.Status.Conditions[0].Status = "False" }},
 	}
 	for _, test := range tests {
@@ -597,7 +603,7 @@ func TestManagedPostgresOrphanListCandidatePreservesReconciliationTransitions(t 
 		t.Fatalf("stale observed generation must remain listed but non-actionable: listed=%t exact=%t summary=%+v", listed, exact, summary)
 	}
 	managed.Status.Phase = runtime.ManagedAppPhaseProgressing
-	managed.Status.Message = "orphaned managed app shutdown in progress; store app is missing"
+	managed.Status.Message = "正在关停"
 	managed.Status.Conditions[0].Status = "False"
 	managed.Status.Conditions[0].Reason = "ShuttingDown"
 	if summary, _, exact, listed := managedPostgresOrphanListCandidate(managed); !listed || exact || summary.AppID != managed.Spec.AppID {

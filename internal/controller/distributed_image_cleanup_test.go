@@ -4,6 +4,9 @@ import (
 	"context"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -119,10 +122,10 @@ func TestDistributedImageRetentionSweepReplaysDeletedAppCleanup(t *testing.T) {
 	image := testkit.Must(stateStore.UpsertImage(model.Image{ID: "img_deleted_replay", TenantID: tenant.ID, AppID: app.ID, ImageRef: app.Spec.Image, CanonicalDigest: "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", LifecycleState: model.ImageLifecycleLost, RequiredReplicaCount: 1, MinAvailableReplicaCount: 1}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: tenant.ID, AppID: app.ID, Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1})), "upsert current pin")
 	deleteOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate); err != nil || !found {
 		t.Fatalf("claim delete operation: found=%v err=%v", found, err)
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(deleteOp.ID, "/tmp/deleted-app.yaml", "deleted")), "complete delete operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, deleteOp.ID, "/tmp/deleted-app.yaml", "deleted")), "complete delete operation")
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 	mustNoErr(t, svc.sweepDistributedImageRetention(context.Background()))
 	got := testkit.Must(stateStore.GetImage(image.ID, tenant.ID, false))(t)

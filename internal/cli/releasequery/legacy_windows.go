@@ -8,3 +8,8 @@ func (ActionsRepo) explainLegacy(_ context.Context, _ actionsRun, _, _, _ string
 	view.Attempt.Next = "use macOS or Linux to verify this legacy Guardian bundle"
 	return view
 }
+
+func (v *Explanation) verifyGuardian(_ map[string][]byte) bool {
+	v.MonitorError = "use macOS or Linux to verify the Guardian monitor and execution bundle"
+	return false
+}

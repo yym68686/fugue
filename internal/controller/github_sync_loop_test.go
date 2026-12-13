@@ -6,6 +6,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -142,18 +143,23 @@ func TestStaleDeployGuardFindsMatchingCandidateBeyondFirstPage(t *testing.T) {
 	st, app := newSourceSyncFixture(t)
 	stale, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
 	mustNoErr(t, err)
+	// Keep the original request as the history cursor, without leaving
+	// an earlier pending operation in front of the deployments under test.
+	if _, err := st.FailOperation(stale.ID, "historical request"); err != nil {
+		t.Fatal(err)
+	}
 	live := app.Spec
 	live.Image = "registry.example.test/fixture:live"
 	matched, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &live})
 	mustNoErr(t, err)
-	testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(matched.ID, "", "done")))
+	testkit.NoErr(t, testkit.Err(storetest.Complete(st, matched.ID, "", "done")))
 	current, err := st.GetApp(app.ID)
 	mustNoErr(t, err)
 	for i := 0; i < store.CompletedDeployCandidatePageSize+2; i++ {
 		other := live
 		other.Image = "registry.example.test/fixture:other"
 		op := testkit.Must(st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &other}))(t)
-		testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(op.ID, "", "done")))
+		testkit.NoErr(t, testkit.Err(storetest.Complete(st, op.ID, "", "done")))
 	}
 	svc := &Service{Store: st}
 	got, found, err := svc.completedDeployAfterOperationMatchingCurrentApp(context.Background(), stale, current)

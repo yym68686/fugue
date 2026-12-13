@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -24,7 +26,7 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 	desired.RuntimeID = runtimeObj.ID
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: runtimeObj.ID, DesiredSpec: &desired})
 	mustNoErr(t, err)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil || !found {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil || !found {
 		t.Fatalf("claim operation: found=%v err=%v", found, err)
 	}
 	attempt, err := s.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, TriggerType: model.ReleaseAttemptTriggerManualDeploy, TriggerActorType: model.ReleaseAttemptActorUser, SourceOperationID: op.ID, RootOperationID: op.ID, Status: model.ReleaseAttemptStatusDeploying})

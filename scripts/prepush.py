@@ -707,7 +707,12 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["edge-member-recovery-tests"] = ["python3", "-m", "unittest", "scripts.test_reconcile_edge_member"]
     if any(name in {"scripts/expand_postgres_volume.py", "scripts/test_expand_postgres_volume.py", ".github/workflows/ci.yml"} or name.startswith("deploy/environments/production/postgres-volume-expansion/") for name in paths):
         non_go_tasks["postgres-volume-expansion-tests"] = ["python3", "-m", "unittest", "scripts.test_expand_postgres_volume"]
-    if any(name in {"scripts/configure_edge_offline.py", "scripts/test_configure_edge_offline.py", "scripts/test_configure_edge_offline_recovery.py", ".github/workflows/ci.yml"} or name.startswith("deploy/environments/production/edge-offline/") for name in paths):
+    preview_changed = any(
+        name == "scripts/configure_edge_offline.py"
+        or name.startswith(("cmd/fugue-offline-preview/", "internal/platformproducer/"))
+        for name in paths
+    )
+    if preview_changed or any(name in {"scripts/test_configure_edge_offline.py", "scripts/test_configure_edge_offline_recovery.py", ".github/workflows/ci.yml"} or name.startswith("deploy/environments/production/edge-offline/") for name in paths):
         non_go_tasks["edge-offline-configuration-tests"] = ["python3", "-m", "unittest", "scripts.test_configure_edge_offline", "scripts.test_configure_edge_offline_recovery"]
     for script in ("reconcile_managed_ssh_keys", "reconcile_managed_ssh_runtime", "verify_managed_ssh_image", "verify_ssh_front_image", "stage_managed_ssh_fronts", "reconcile_fixed_node_retention", "observe_managed_ssh_front", "select_managed_ssh_transport", "run_ssh_identity_maintenance"):
         if any(name in {f"scripts/{script}.py", f"scripts/test_{script}.py"} for name in paths):
@@ -716,7 +721,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["worker-standby-observation-tests"] = ["python3", "-m", "unittest", "scripts.test_observe_worker_standby"]
     if any(name in {"scripts/reconcile_cell_trust.py", "scripts/test_reconcile_cell_trust.py"} or name.startswith("deploy/environments/production/cell-trust/") for name in paths):
         non_go_tasks["cell-trust-tests"] = ["python3", "-m", "unittest", "scripts.test_reconcile_cell_trust"]
-    if any(name in {"scripts/configure_dynamic_quality.py", "scripts/test_configure_dynamic_quality.py", "scripts/dns_availability_recovery.py", "scripts/test_dns_availability_recovery.py", "scripts/configure_business_exploration.py", "scripts/test_configure_business_exploration.py", ".github/workflows/ci.yml"} or name.startswith("deploy/environments/production/routing-dynamic-quality/") for name in paths):
+    if preview_changed or any(name in {"scripts/configure_dynamic_quality.py", "scripts/test_configure_dynamic_quality.py", "scripts/dns_availability_recovery.py", "scripts/test_dns_availability_recovery.py", "scripts/configure_business_exploration.py", "scripts/test_configure_business_exploration.py", ".github/workflows/ci.yml"} or name.startswith("deploy/environments/production/routing-dynamic-quality/") for name in paths):
         non_go_tasks["dynamic-quality-configuration-tests"] = ["python3", "-m", "unittest", "scripts.test_configure_dynamic_quality", "scripts.test_configure_business_exploration", "scripts.test_dns_availability_recovery"]
     if any(name in {"scripts/replace_front_executor.py", "scripts/test_replace_front_executor.py",
                     "scripts/front_activation_witness.py", "scripts/test_front_activation_witness.py",
@@ -885,7 +890,8 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         elif command is None:
             status, output = 124, f"pre-push task {name} has no command"
         else:
-            if command and command[0] == "go":
+            # Both Python suites compile and start the same Go preview binary.
+            if command[0] == "go" or name in {"edge-offline-configuration-tests", "dynamic-quality-configuration-tests"}:
                 with go_slots:
                     remaining = time_remaining(deadline, time.monotonic())
                     if remaining == 0:

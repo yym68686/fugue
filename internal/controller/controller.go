@@ -319,8 +319,8 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 		s.Config.GitHubSyncActivateWorkers,
 		"0=unbounded",
 	)
-	if err := s.recoverCompletedManagedDeploys(ctx); err != nil {
-		return fmt.Errorf("recover ready interrupted deployments: %w", err)
+	if err := s.recoverManagedAttempts(ctx); err != nil {
+		return fmt.Errorf("recover interrupted managed operations: %w", err)
 	}
 	requeued, err := s.Store.RequeueInFlightManagedOperations("operation requeued after controller restart")
 	if err != nil {
@@ -341,7 +341,7 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 		return fmt.Errorf("backfill distributed image metadata before managed app reconciliation: %w", err)
 	}
 
-	stopOperationRecovery := s.startPeriodicReconcile(ctx, time.Minute, "operation finalization recovery", s.recoverCompletedManagedDeploys)
+	stopOperationRecovery := s.startPeriodicReconcile(ctx, time.Minute, "operation finalization recovery", s.recoverManagedAttempts)
 	defer stopOperationRecovery()
 	stopRetirement := s.startAppReleaseRetirementWorker(ctx)
 	defer stopRetirement()
@@ -754,9 +754,7 @@ func (s *Service) handleClaimedOperation(ctx context.Context, op model.Operation
 	defer s.operationQueue.FinishAttempt(op)
 	switch op.ExecutionMode {
 	case model.ExecutionModeManaged:
-		if err := s.executeManagedOperation(ctx, op); err != nil {
-			return s.handleManagedOperationError(ctx, op, err)
-		}
+		return s.finishManagedAttempt(ctx, op, s.executeManagedOperation(ctx, op))
 	case model.ExecutionModeAgent:
 		s.Logger.Printf("operation %s dispatched to runtime %s", op.ID, op.AssignedRuntimeID)
 	default:
@@ -765,61 +763,45 @@ func (s *Service) handleClaimedOperation(ctx context.Context, op model.Operation
 	return nil
 }
 
-func (s *Service) handleManagedOperationError(ctx context.Context, op model.Operation, err error) error {
-	if errors.Is(err, errStorageUnmountUnsettled) {
-		s.Logger.Printf("operation %s retained active pending storage unmount verification: %v", op.ID, err)
+func (s *Service) finishManagedAttempt(ctx context.Context, op model.Operation, err error) error {
+	action := managedAttemptOutcome(op, err)
+	if action == operationexecution.Complete {
 		return nil
 	}
-	if wait := safeRolloutPendingResult(err); wait.Reason != "" {
-		return s.deferSafeRolloutPending(ctx, op, wait)
+	if action != operationexecution.Blocked {
+		if wait := safeRolloutPendingResult(err); wait.Reason != "" {
+			return s.deferSafeRolloutPending(ctx, op, wait)
+		}
 	}
-	if errors.Is(err, errAppRequestResizeUnsettled) {
-		s.Logger.Printf("operation %s retained active pending app resource request resize verification: %v", op.ID, err)
-		return nil
-	}
-	if errors.Is(err, context.Canceled) {
-		if op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == model.OperationTypeDatabaseReplicaRetire || op.Type == pgimage.OperationType || op.Type == model.OperationTypeAppStorageUnmount {
-			// Keep a possibly accepted image mutation running and
-			// non-cancellable. The recovery observer resumes its journal.
+	switch action {
+	case operationexecution.Blocked, operationexecution.Observe, operationexecution.Resume:
+		if s.Logger != nil {
+			s.Logger.Printf("operation %s recovery=%s: %v", op.ID, action, err)
+		}
+		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		if _, requeueErr := s.Store.RequeueManagedOperationGuarded(op, "operation requeued after controller interruption"); requeueErr != nil && !errors.Is(requeueErr, store.ErrConflict) {
-			s.Logger.Printf("operation %s requeue after interruption failed: %v", op.ID, requeueErr)
+		return nil
+	case operationexecution.Requeue:
+		message := "operation requeued after controller interruption"
+		switch {
+		case errors.Is(err, errRegistryGCRunning):
+			message = "operation requeued while registry garbage collection is running"
+		case errors.Is(err, errManagedPostgresLifecycleOwnershipUnknown):
+			message = "operation requeued because managed postgres lifecycle ownership could not be verified"
 		}
-		return err
-	}
-	if errors.Is(err, errManagedPostgresLifecycleOwnershipUnknown) {
-		if _, requeueErr := s.Store.RequeueManagedOperationGuarded(op, "operation requeued because managed postgres lifecycle ownership could not be verified"); requeueErr != nil && !errors.Is(requeueErr, store.ErrConflict) && !errors.Is(requeueErr, store.ErrNotFound) {
-			// Keep the operation running when the Store is unavailable. Startup
-			// recovery will requeue managed operations once persistence returns.
-			s.Logger.Printf("operation %s requeue after lifecycle ownership check failed: %v", op.ID, requeueErr)
+		if _, writeErr := s.Store.RequeueManagedOperationGuarded(op, message); writeErr != nil && !errors.Is(writeErr, store.ErrConflict) && !errors.Is(writeErr, store.ErrNotFound) {
+			return fmt.Errorf("requeue managed operation %s: %w", op.ID, writeErr)
 		}
-		return nil
-	}
-	if errors.Is(err, errOperationNoLongerActive) {
-		s.Logger.Printf("operation %s stopped before completion: %v", op.ID, err)
-		return nil
-	}
-	if errors.Is(err, errPostgresSourceRetirementUnsettled) || errors.Is(err, errPostgresReplicaRetirementUnsettled) || errors.Is(err, errPostgresImageMigrationUnsettled) {
-		s.Logger.Printf("operation %s retained active pending database verification: %v", op.ID, err)
-		return nil
-	}
-	if errors.Is(err, errManagedPostgresResizeUnsettled) {
-		// A Pod /resize request may already be committed even when its
-		// response or later verification failed. Keep the operation Running
-		// so database mutation interlocks remain held. Recovery or explicit
-		// cancellation must prove the terminal state; never fall back to a
-		// Pod restart or mark the mutation failed automatically.
-		s.Logger.Printf("operation %s retained active after unsettled managed postgres resize: %v", op.ID, err)
-		return nil
-	}
-	if errors.Is(err, errRegistryGCRunning) {
-		if _, requeueErr := s.Store.RequeueManagedOperationGuarded(op, "operation requeued while registry garbage collection is running"); requeueErr != nil && !errors.Is(requeueErr, store.ErrConflict) {
-			s.Logger.Printf("operation %s requeue during registry GC failed: %v", op.ID, requeueErr)
+		if errors.Is(err, context.Canceled) {
+			return err
 		}
 		return nil
+	case operationexecution.Fail:
+		// The executor reported a terminal result, still fenced by this attempt.
+	default:
+		return fmt.Errorf("unsupported error decision %q", action)
 	}
-
 	s.Logger.Printf("operation %s failed: %v", op.ID, err)
 	failed, failErr := s.finalizeManagedOperation(ctx, op, model.OperationStatusFailed, func() (model.Operation, error) {
 		return s.Store.FailManagedOperationGuarded(op, err.Error())
@@ -832,6 +814,23 @@ func (s *Service) handleManagedOperationError(ctx context.Context, op model.Oper
 	s.logOperationAppEvent("failed", "error", failed, s.appForOperationEvent(failed), err.Error(), map[string]any{
 		"elapsed_ms": operationElapsedMilliseconds(failed, time.Now().UTC()),
 	})
+	return nil
+}
+
+func (s *Service) authorizeOperationStart(ctx context.Context, op model.Operation, app model.App) error {
+	if app.TenantID != op.TenantID || op.AppID != app.ID {
+		return store.ErrConflict
+	}
+	if billingpause.OperationStartsWorkload(app, op) {
+		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, app.ID); err != nil {
+			return err
+		}
+	}
+	if op.Type != model.OperationTypeDatabaseSuspend && op.ServiceID != "" {
+		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, op.ServiceID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -854,29 +853,21 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 
 	app, err := s.Store.GetApp(op.AppID)
 	if err != nil {
-		if op.Type == model.OperationTypeAppStorageUnmount {
-			return fmt.Errorf("%w: cannot observe app %s: %v", errStorageUnmountUnsettled, op.AppID, err)
+		if operationexecution.OnInterruption(op) == operationexecution.Resume {
+			return fmt.Errorf("%w: cannot observe app %s: %v", errOperationObservationUnavailable, op.AppID, err)
 		}
 		return fmt.Errorf("load app %s: %w", op.AppID, err)
 	}
-	if billingpause.OperationStartsWorkload(app, op) {
-		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, app.ID); err != nil {
-			return err
-		}
-	}
-	if op.Type != model.OperationTypeDatabaseSuspend && op.ServiceID != "" {
-		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, op.ServiceID); err != nil {
-			return err
-		}
+	if err := s.authorizeOperationStart(ctx, op, app); err != nil {
+		return err
 	}
 	timer.Mark("load_app")
 	s.markReleaseAttemptOperationRunning(op, app)
 
+	if operationexecution.OnInterruption(op) == operationexecution.Resume {
+		return s.executeJournaledMutation(ctx, op, app)
+	}
 	switch op.Type {
-	case model.OperationTypeAppStorageUnmount:
-		return s.executeAppStorageUnmount(ctx, op, app)
-	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:
-		return s.executeAppRequestResize(ctx, op, app)
 	case model.OperationTypeImport:
 		return s.executeManagedImportOperation(ctx, op, app)
 	case model.OperationTypeFailover:
@@ -889,14 +880,6 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		return s.executeManagedDatabaseLocalizeOperation(ctx, op, app)
 	case model.OperationTypeDatabaseSuspend, model.OperationTypeDatabaseResume:
 		return s.executeManagedDatabaseLifecycleOperation(ctx, op, app)
-	case model.OperationTypeDatabaseResize:
-		return s.executeManagedDatabaseResizeOperation(ctx, op, app)
-	case pgimage.OperationType:
-		return s.executePostgresImageMigration(ctx, op, app)
-	case model.OperationTypeDatabaseSourceRetire:
-		return s.executePostgresSourceRetirement(ctx, op, app)
-	case model.OperationTypeDatabaseReplicaRetire:
-		return s.executePostgresReplicaRetirement(ctx, op, app)
 	case model.OperationTypeDeploy:
 		if op.DesiredSpec == nil {
 			return fmt.Errorf("deploy operation %s missing desired spec", op.ID)

@@ -84,6 +84,67 @@ func (repo ActionsRepo) ExplainRun(parent context.Context, key, id string) (Expl
 	defer os.RemoveAll(dir)
 	prefix := "fugue-" + key
 	suffix := fmt.Sprintf("-%s-%d", id, run.Attempt)
+	view, err = repo.readAttempt(ctx, key, id, run, dir, prefix, suffix)
+	if err != nil {
+		return Explanation{}, err
+	}
+	// Never accept computed stages supplied by an artifact.
+	receipt := ""
+	if view.Attempt.Outcome != "preflight_blocked" {
+		execution := filepath.Join(dir, "execution")
+		if _, statErr := os.Stat(execution); os.IsNotExist(statErr) {
+			if downloadErr := repo.command(ctx, "download", id, "--name", prefix+"-execution"+suffix, "--dir", execution).Run(); downloadErr != nil {
+				if ctx.Err() != nil {
+					return Explanation{}, ctx.Err()
+				}
+				view.describeStages("")
+				return view, nil
+			}
+		}
+		receipt = view.recordedBuildReceipt(execution)
+	}
+	view.describeStages(receipt)
+	return view, nil
+}
+
+func (v *Explanation) recordedBuildReceipt(dir string) string {
+	a := v.Attempt
+	files := map[string][]byte{}
+	for _, name := range []string{"release-plan.json", "artifact-receipt.json", "execution-plan.json", "forward.json", "lkg.json"} {
+		file, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			return ""
+		}
+		data, err := io.ReadAll(io.LimitReader(file, 4<<20+1))
+		file.Close()
+		if err != nil || len(data) > 4<<20 {
+			return ""
+		}
+		files[name] = bytes.TrimSpace(data)
+	}
+	plan, err := declarativerelease.DecodePlan(bytes.NewReader(files["release-plan.json"]))
+	if err != nil || plan.HeadSHA != a.Revision {
+		return ""
+	}
+	prepared, err := declarativerelease.DecodeRecordedExecutionPlan(bytes.NewReader(files["execution-plan.json"]), plan, files["forward.json"], files["lkg.json"])
+	if err != nil || prepared.Component != a.Component || prepared.ConfigSHA != a.Revision || (a.PlanDigest != "" && prepared.PlanDigest != a.PlanDigest) {
+		return ""
+	}
+	artifact, err := declarativerelease.DecodeArtifactReceipt(bytes.NewReader(files["artifact-receipt.json"]))
+	if err != nil || artifact.Component != a.Component || artifact.ConfigSHA != a.Revision ||
+		artifact.ReceiptDigest != prepared.ArtifactDigest || artifact.ImmutableRef != prepared.Forward.ImageRef ||
+		artifact.IntentDigest != prepared.IntentDigest || artifact.PlanDigest != plan.PlanDigest {
+		return ""
+	}
+	if a.RecordDigest != "" && a.CommitState == "committed" {
+		v.guardianConfirmed = v.verifyGuardian(files)
+	}
+	return artifact.ReceiptDigest
+}
+
+func (repo ActionsRepo) readAttempt(ctx context.Context, key, id string, run actionsRun, dir, prefix, suffix string) (Explanation, error) {
+	var view Explanation
+	var err error
 	for _, phase := range []string{"terminal", "preflight"} {
 		name := prefix + "-terminal" + suffix
 		if phase == "preflight" {

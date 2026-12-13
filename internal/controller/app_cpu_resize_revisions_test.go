@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"net/http"
@@ -43,7 +44,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 			}
 			op, err := st.CreateAppRequestResizeOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: opType, DesiredSpec: &desired}, app.Spec)
 			mustNoErr(t, err)
-			op, claimed, err := st.TryClaimPendingOperation(op.ID)
+			op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), err)
 			serving := runtime.RuntimeAppResourceName(app)
 			revision := serving + "-revision"

@@ -375,8 +375,9 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 	if marker == "" && desiredKey == liveKey {
 		return objects, nil
 	}
-	policy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-	if errors.Is(err, store.ErrNotFound) && marker == "" {
+	promoted, err := s.Store.ReadPromotedRelease(ctx, app.TenantID, app.ID)
+	policy, release := promoted.Policy, promoted.Release
+	if errors.Is(err, store.ErrNotFound) && policy.AppID == "" && marker == "" {
 		return objects, nil
 	}
 	if err != nil {
@@ -384,18 +385,14 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 	}
 	// Before promotion the operation already keeps the canonical template.
 	// A persisted handoff may never be silently bypassed by reconciliation.
-	if policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0 || policy.CandidateReleaseID != "" {
+	if !promoted.Single() {
 		if marker != "" {
 			return nil, fmt.Errorf("canonical handoff retained: stable traffic policy changed")
 		}
 		return objects, nil
 	}
-	release, err := s.Store.GetAppRelease(app.TenantID, true, policy.StableReleaseID)
-	if err != nil {
-		return nil, err
-	}
 	binding := release.RevisionWorkload
-	if binding == nil || release.DeploymentName == name || release.Role != model.AppReleaseRoleStable || release.Status != model.AppReleaseStatusServing {
+	if binding == nil || release.DeploymentName == name || !promoted.Serving() {
 		if marker != "" {
 			return nil, fmt.Errorf("canonical handoff retained: independent promoted release missing")
 		}
@@ -744,12 +741,11 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 			return nil, err
 		}
 	}
-	currentPolicy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-	if err != nil || !reflect.DeepEqual(policy, currentPolicy) {
+	current, err := s.Store.ReadPromotedRelease(ctx, app.TenantID, app.ID)
+	if err != nil || !reflect.DeepEqual(policy, current.Policy) {
 		return nil, fmt.Errorf("stable policy changed during canonical handoff")
 	}
-	currentRelease, err := s.Store.GetAppRelease(app.TenantID, true, release.ID)
-	if err != nil || !sameReleaseDrainTarget(release, currentRelease) {
+	if !current.Serving() || !sameReleaseDrainTarget(release, current.Release) {
 		return nil, fmt.Errorf("promoted release changed during canonical handoff")
 	}
 	for _, spec := range []model.AppSpec{source.Spec, app.Spec} {

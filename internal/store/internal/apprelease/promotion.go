@@ -38,9 +38,7 @@ func (s Repository) Promote(ctx context.Context, req releasevalues.Promotion) (m
 	}
 	// A stale Controller canary step must preserve the previously promoted
 	// release and its original rollback ancestry.
-	if policy.StableReleaseID == release.ID && release.Role == model.AppReleaseRoleStable &&
-		release.Status == model.AppReleaseStatusServing && policy.Mode == model.AppTrafficModeSingle &&
-		policy.StableWeight == 100 && policy.CandidateWeight == 0 && policy.CandidateReleaseID == "" {
+	if (releasevalues.Promoted{Policy: policy, Release: release}).Serving() {
 		return policy, nil
 	}
 	if req.Weight < 100 {
@@ -173,4 +171,31 @@ func (s Repository) commitTrafficChange(ctx context.Context, tx *sql.Tx, policy 
 		return model.AppTrafficPolicy{}, err
 	}
 	return updated, nil
+}
+
+// ReadPromoted cannot mix a policy from before a traffic change with release
+// metadata from after it. No locks are held across external observations.
+func (s Repository) ReadPromoted(ctx context.Context, tenantID, appID string) (releasevalues.Promoted, error) {
+	var out releasevalues.Promoted
+	if tenantID == "" || appID == "" {
+		return out, s.invalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	out.Policy, err = s.trafficForApp(ctx, tx, appID, tenantID)
+	if err != nil {
+		return out, err
+	}
+	if out.Single() {
+		out.Release, err = s.releaseForApp(ctx, tx, appID, tenantID, out.Policy.StableReleaseID)
+		if err != nil {
+			return out, err
+		}
+	}
+	return out, tx.Commit()
 }

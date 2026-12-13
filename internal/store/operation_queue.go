@@ -31,7 +31,7 @@ func (r operationQueueRepository) ListAppsMetadataByProjectIDs(ids []string) ([]
 }
 
 func (r operationQueueRepository) TryClaimPendingOperation(expected model.Operation) (model.Operation, bool, error) {
-	return r.store.pgTryClaimPendingOperation(expected.ID, &expected)
+	return r.store.pgTryClaimPendingOperation(expected)
 }
 
 func (r operationQueueRepository) FailBeforeClaim(expected model.Operation, reason string) (model.Operation, bool, error) {

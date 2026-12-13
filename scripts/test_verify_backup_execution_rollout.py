@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,28 @@ from scripts.provision_observation_worker_database import ProvisionError
 
 
 class BackupExecutionRolloutTest(unittest.TestCase):
+    def test_phase_keeps_the_same_predecessor_and_requires_a_new_worker_receipt(self):
+        selection = dict(selected="true", maintenance_standby="true", maintenance_active="false",
+                         maintenance_rollback="true", previous="a" * 40, api_revision="b" * 40)
+        env = dict(ROLLOUT_SELECTION=json.dumps(selection), RUNNER_TEMP="/artifacts", GITHUB_SHA="c" * 40)
+        before = rollout.rollout_inputs("before", env)
+        after = rollout.rollout_inputs("after", env)
+        self.assertEqual(before.worker_receipt, before.predecessor_receipt)
+        self.assertEqual(before.worker_revision, selection["previous"])
+        self.assertIsNone(before.before)
+        self.assertEqual(after.predecessor_receipt, before.predecessor_receipt)
+        self.assertEqual(after.api_receipt, before.api_receipt)
+        self.assertNotEqual(after.worker_receipt, before.worker_receipt)
+        self.assertEqual(after.worker_revision, env["GITHUB_SHA"])
+        self.assertEqual(after.before.name, "fugue-backup-execution-before-rollout.json")
+        for args in (before, after):
+            self.assertTrue(args.maintenance_standby)
+            self.assertTrue(args.maintenance_rollback)
+            self.assertFalse(args.maintenance_active)
+        env["ROLLOUT_SELECTION"] = json.dumps(dict(selection, maintenance_active="unknown"))
+        with self.assertRaises(ProvisionError):
+            rollout.rollout_inputs("after", env)
+
     def test_retained_build_receipt_must_belong_to_the_successful_execution(self):
         revision = "b" * 40
         digest = "sha256:" + "1" * 64

@@ -7,6 +7,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -86,7 +87,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 			}
 			resize, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: model.OperationTypeDatabaseResize, RequestedByType: model.ActorTypeSystem, RequestedByID: managedPostgresAutoCPUActor + "/cluster-uid/system-id", DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: &target}}})
 			mustNoErr(t, err)
-			testkit.NoErr(t, testkit.Err(state.CompleteManagedOperation(resize.ID, "", "verified")))
+			testkit.NoErr(t, testkit.Err(storetest.Complete(state, resize.ID, "", "verified")))
 			app, err = state.GetApp(app.ID)
 			mustNoErr(t, err)
 			targetKube, err := managedPostgresKubeResources(target)
@@ -168,7 +169,7 @@ func TestPostgresRuntimeRestoreLostResponseRequiresExactIntent(t *testing.T) {
 			target.Requests["cpu"] = "25m"
 			o.DesiredResources = cloneKubeResourceRequirements(target)
 			o.Generation++
-			ev := model.OperationEvidence{Payload: map[string]any{"system_id": "system-id", "resources": target}}
+			point := resizeResumePoint{Baseline: base, Stage: target}
 			switch change {
 			case "different system":
 				f.snapshot.Cluster.Status.SystemID = "other"
@@ -179,8 +180,14 @@ func TestPostgresRuntimeRestoreLostResponseRequiresExactIntent(t *testing.T) {
 			case "different target":
 				o.DesiredResources.Requests["cpu"] = "30m"
 			}
-			err = validatePostgresResizeAcceptedIntent(&base, ev, f.snapshot, target)
-			testkit.Requiref(t, (err == nil) == (change == "none"), "unexpected lost-response recovery: %v", err)
+			err = point.observeApplying(f.snapshot)
+			if change == "none" {
+				if err != nil || !point.Accepted {
+					t.Fatalf("the exact recorded stage was not recognized: %v", err)
+				}
+			} else if err == nil || point.Accepted {
+				t.Fatalf("accepted ambiguous mutation after %s", change)
+			}
 		})
 	}
 }

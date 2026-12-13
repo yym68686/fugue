@@ -3,7 +3,9 @@ package controller
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -31,7 +33,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 	newSpec := oldSpec
 	newSpec.Image = pullBase + "/fugue-apps/demo:git-new"
 	newDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &newSpec, DesiredSource: &newSource, DesiredOriginSource: &newSource}))(t)
-	if _, found, err := stateStore.TryClaimPendingOperation(newDeploy.ID); err != nil {
+	if _, found, err := queuetest.Start(stateStore.OperationQueue(), newDeploy); err != nil {
 		t.Fatalf("claim newer deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected newer deploy operation to be claimable")
@@ -39,8 +41,8 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 	staleSource := oldSource
 	staleSpec := oldSpec
 	staleDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin", AppID: app.ID, DesiredSpec: &staleSpec, DesiredSource: &staleSource, DesiredOriginSource: &staleSource}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(newDeploy.ID, "/tmp/new.yaml", "new deployed")), "complete newer deploy operation")
-	claimedStale, found := testkit.Must2(stateStore.TryClaimPendingOperation(staleDeploy.ID))(t)
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, newDeploy.ID, "/tmp/new.yaml", "new deployed")), "complete newer deploy operation")
+	claimedStale, found := testkit.Must2(queuetest.Start(stateStore.OperationQueue(), staleDeploy))(t)
 	testkit.Require(t, found, "expected stale deploy operation to be claimable")
 	svc := &Service{
 		Store:            stateStore,
@@ -76,7 +78,7 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 	spec := model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-current", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", spec, source))(t)
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "test-noop", AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source, DesiredOriginSource: &source}))(t)
-	claimed, found := testkit.Must2(stateStore.TryClaimPendingOperation(op.ID))(t)
+	claimed, found := testkit.Must2(queuetest.Start(stateStore.OperationQueue(), op))(t)
 	testkit.Require(t, found, "expected no-op deploy operation to be claimable")
 	renderFile := filepath.Join(t.TempDir(), "render-base-file")
 	mustNoErr(t, os.WriteFile(renderFile, []byte("not a directory"), 0o644))

@@ -4,6 +4,9 @@ import (
 	"context"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"strings"
 	"testing"
@@ -29,9 +32,9 @@ func TestHistoricalImageAttributionRequiresCompletedImmutableReference(t *testin
 			mustNoErr(t, err)
 			op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: tc.ref}, DesiredSpec: &model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Image: tc.ref, Replicas: 1}})
 			mustNoErr(t, err)
-			testkit.NoErr(t, testkit.Err2(s.ClaimNextPendingOperation()))
+			testkit.NoErr(t, testkit.Err2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate)))
 			if tc.status == model.OperationStatusCompleted {
-				_, err = s.CompleteManagedOperation(op.ID, "manifest", "complete")
+				_, err = storetest.Complete(s, op.ID, "manifest", "complete")
 			} else {
 				_, err = s.FailOperation(op.ID, "failed")
 			}

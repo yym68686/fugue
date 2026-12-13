@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"reflect"
 	"testing"
@@ -24,7 +25,7 @@ func TestAppMemoryResizeFencesMutationsAndPreservesVerifiedTarget(t *testing.T) 
 	if _, err := s.SyncObservedManagedAppBaseline(app.ID, app.Spec, nil); !errors.Is(err, ErrConflict) {
 		t.Fatal("observation overwrote active resize", err)
 	}
-	op, _, err = s.TryClaimPendingOperation(op.ID)
+	op, _, err = queuetest.Start(s.OperationQueue(), op)
 	mustNoErr(t, err)
 	if _, err := s.RequeueManagedOperationGuarded(op, "restart"); !errors.Is(err, ErrConflict) {
 		t.Fatal("accepted resize became cancellable", err)

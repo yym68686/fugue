@@ -6,6 +6,7 @@ import (
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -1116,7 +1117,7 @@ func TestEdgeDNSBundlePublishesCustomDomainTargetForDisabledEdgeEnabledApp(t *te
 			disabledSpec := app.Spec
 			disabledSpec.Replicas = 0
 			disableOp := testkit.Must(storeState.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredSpec: &disabledSpec, ExecutionMode: model.ExecutionModeManaged}))(t)
-			testkit.NoErr(t, testkit.Err(storeState.CompleteManagedOperationWithResult(disableOp.ID, "", "disabled", &disabledSpec, nil)), "complete disable operation")
+			testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(storeState, disableOp.ID, "", "disabled", &disabledSpec, nil)), "complete disable operation")
 			reloaded := testkit.Must(storeState.GetApp(app.ID))(t)
 			app = reloaded
 			target := server.primaryCustomDomainTarget(app)

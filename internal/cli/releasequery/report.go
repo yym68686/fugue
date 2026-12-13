@@ -22,12 +22,16 @@ type Attempt struct {
 }
 
 type Explanation struct {
-	Attempt          Attempt        `json:"attempt"`
-	InitialAttempt   *Attempt       `json:"initialAttempt,omitempty"`
-	ObservedRevision string         `json:"observedRevision,omitempty"`
-	Monitor          map[string]any `json:"currentMonitor,omitempty"`
-	MonitorError     string         `json:"monitorError,omitempty"`
-	Status           map[string]any `json:"guardianStatus,omitempty"`
+	guardianConfirmed bool
+	Stages            []Stage        `json:"stages"`
+	FirstUnmet        string         `json:"firstUnmet,omitempty"`
+	BuildReceipt      string         `json:"buildReceiptDigest,omitempty"`
+	Attempt           Attempt        `json:"attempt"`
+	InitialAttempt    *Attempt       `json:"initialAttempt,omitempty"`
+	ObservedRevision  string         `json:"observedRevision,omitempty"`
+	Monitor           map[string]any `json:"currentMonitor,omitempty"`
+	MonitorError      string         `json:"monitorError,omitempty"`
+	Status            map[string]any `json:"guardianStatus,omitempty"`
 }
 
 func direct(r declarativerelease.ExecutionResult) Explanation {
@@ -46,4 +50,54 @@ func direct(r declarativerelease.ExecutionResult) Explanation {
 		a.Next = "compare the bound execution receipt and the current workload before retrying"
 	}
 	return Explanation{Attempt: a, ObservedRevision: r.Final.ConfigSHA}
+}
+
+// Stage describes evidence retained at release time. No downstream stage
+// follows from a successful predecessor alone.
+type Stage struct {
+	Name     string `json:"name"`
+	State    string `json:"state"`
+	Evidence string `json:"evidence"`
+}
+
+func (v *Explanation) describeStages(buildReceipt string) {
+	a := v.Attempt
+	v.BuildReceipt = buildReceipt
+	v.FirstUnmet = ""
+	intent := Stage{"intent", "unverified", "need a revision-bound release plan or preflight report"}
+	build := Stage{"build", "unverified", "need the selected attempt's immutable image receipt and execution plan"}
+	rollout := Stage{"rollout", "unverified", "need a terminal receipt for this revision and plan"}
+	selection := Stage{"consumer_selection", "unverified", "check which revision the intended consumers selected"}
+	dispatch := Stage{"traffic", "unverified", "check actual dispatch or withdrawal for that revision"}
+	drain := Stage{"connection_drain", "unverified", "check retained connections for the previous revision"}
+	if a.IntentGeneration > 0 || buildReceipt != "" {
+		intent = Stage{"intent", "confirmed", "selected revision in the release plan"}
+	}
+	if buildReceipt != "" {
+		build = Stage{"build", "confirmed", "immutable image bound to the execution plan"}
+	}
+	switch a.Outcome {
+	case "preflight_blocked":
+		intent = Stage{"intent", "blocked", "preflight rejected the requested change"}
+	case "draining":
+		rollout = Stage{"rollout", "waiting", "Guardian has not committed the candidate"}
+		drain = Stage{"connection_drain", "waiting", "retained connections still pending at observation time"}
+	case "failed-no-write", "rejected", "restored", "compensated", "recovery-required":
+		rollout = Stage{"rollout", "blocked", "candidate did not reach a verified terminal result"}
+	case "stable", "degraded":
+		if v.guardianConfirmed {
+			rollout = Stage{"rollout", "confirmed", "Guardian record, monitor and terminal status match the selected plan"}
+		}
+	case "verified":
+		if a.CommitState == "committed" && a.Receipt != "" && a.PlanDigest != "" && v.ObservedRevision == a.Revision {
+			rollout = Stage{"rollout", "confirmed", "terminal receipt at release time"}
+		}
+	}
+	v.Stages = []Stage{intent, build, rollout, selection, dispatch, drain}
+	for _, stage := range v.Stages {
+		if stage.State != "confirmed" {
+			v.FirstUnmet = stage.Name
+			break
+		}
+	}
 }

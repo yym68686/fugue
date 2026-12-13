@@ -8,7 +8,9 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/drainprotocol"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -49,7 +51,7 @@ func newDrainWorkloadFixtureWithSnapshot(t *testing.T, failed, snapshot bool, hi
 func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, canceled bool, historical ...bool) (*Service, model.App, model.AppRelease, *drainWorkloadFixture) {
 	t.Helper()
 	st, app, _, op := newSafeRolloutTestState(t)
-	if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
+	if _, ok, err := queuetest.Start(st.OperationQueue(), op); err != nil || !ok {
 		t.Fatal("claim", err)
 	}
 	var specSnapshot *model.AppSpec
@@ -90,7 +92,7 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 	} else if failed {
 		_, err = st.FailOperation(op.ID, old.StatusReason)
 	} else {
-		_, err = st.CompleteManagedOperation(op.ID, "", "done")
+		_, err = storetest.Complete(st, op.ID, "", "done")
 	}
 	mustNoErr(t, err)
 	old = testkit.Must(st.GetAppRelease(app.TenantID, false, old.ID))(t)

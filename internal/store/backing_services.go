@@ -193,40 +193,44 @@ func (s *Store) UpdateBackingServiceSpec(id string, spec model.BackingServiceSpe
 		if err != nil {
 			return model.BackingService{}, mapDBErr(err)
 		}
-		if isDeletedBackingService(service) {
-			return model.BackingService{}, ErrNotFound
-		}
-		activeDatabaseMutation, err := s.pgHasInFlightManagedPostgresExclusiveMutationTx(ctx, tx, "", service.ID)
-		if err != nil {
-			return model.BackingService{}, err
-		}
-		if activeDatabaseMutation {
-			return model.BackingService{}, ErrConflict
-		}
-		if err := validateManagedPostgresSuspensionTransition(spec.Postgres, service.Spec.Postgres); err != nil {
-			return model.BackingService{}, err
-		}
-		if err := reconcileManagedPostgresRuntimeResources(spec.Postgres, service.Spec.Postgres); err != nil {
-			return model.BackingService{}, err
-		}
-		beforeRuntimeID := backingServiceSpecRuntimeID(service)
-		service.Spec = cloneBackingServiceSpec(spec)
-		service.UpdatedAt = time.Now().UTC()
-		if err := normalizeBackingServiceForPersist(&service, nil); err != nil {
-			return model.BackingService{}, err
-		}
-		if err := pgValidateBackingServiceSpecRuntimeReservationsTx(ctx, tx, service.ProjectID, service.Spec); err != nil {
-			return model.BackingService{}, err
-		}
-		if backingServiceSpecRuntimeID(service) != beforeRuntimeID {
-			service.CurrentRuntimeStartedAt = nil
-			service.CurrentRuntimeReadyAt = nil
-		}
-		if err := s.pgUpdateBackingServiceTx(ctx, tx, service); err != nil {
-			return model.BackingService{}, err
-		}
-		return service, nil
+		return s.updateBackingServiceSpecTx(ctx, tx, service, spec)
 	})
+}
+
+func (s *Store) updateBackingServiceSpecTx(ctx context.Context, tx *sql.Tx, service model.BackingService, spec model.BackingServiceSpec) (model.BackingService, error) {
+	if isDeletedBackingService(service) {
+		return model.BackingService{}, ErrNotFound
+	}
+	activeDatabaseMutation, err := s.pgHasInFlightManagedPostgresExclusiveMutationTx(ctx, tx, "", service.ID)
+	if err != nil {
+		return model.BackingService{}, err
+	}
+	if activeDatabaseMutation {
+		return model.BackingService{}, ErrConflict
+	}
+	if err := validateManagedPostgresSuspensionTransition(spec.Postgres, service.Spec.Postgres); err != nil {
+		return model.BackingService{}, err
+	}
+	if err := reconcileManagedPostgresRuntimeResources(spec.Postgres, service.Spec.Postgres); err != nil {
+		return model.BackingService{}, err
+	}
+	beforeRuntimeID := backingServiceSpecRuntimeID(service)
+	service.Spec = cloneBackingServiceSpec(spec)
+	service.UpdatedAt = time.Now().UTC()
+	if err := normalizeBackingServiceForPersist(&service, nil); err != nil {
+		return model.BackingService{}, err
+	}
+	if err := pgValidateBackingServiceSpecRuntimeReservationsTx(ctx, tx, service.ProjectID, service.Spec); err != nil {
+		return model.BackingService{}, err
+	}
+	if backingServiceSpecRuntimeID(service) != beforeRuntimeID {
+		service.CurrentRuntimeStartedAt = nil
+		service.CurrentRuntimeReadyAt = nil
+	}
+	if err := s.pgUpdateBackingServiceTx(ctx, tx, service); err != nil {
+		return model.BackingService{}, err
+	}
+	return service, nil
 }
 
 func (s *Store) BindBackingService(tenantID, appID, serviceID, alias string, env map[string]string) (model.ServiceBinding, error) {

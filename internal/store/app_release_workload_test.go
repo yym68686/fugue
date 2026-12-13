@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
 	"os"
@@ -31,7 +32,7 @@ func testAppReleaseWorkloadBinding(t *testing.T, s *Store, app model.App) {
 	t.Helper()
 	op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
 	mustNoErr(t, err)
-	op, claimed, err := s.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(s.OperationQueue(), op)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim: %v %t", err, claimed)
 	release, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: "runtime", ResolvedImageRef: app.Spec.Image, DeploymentName: "revision", ServiceName: "revision", SpecSnapshot: &app.Spec})
 	mustNoErr(t, err)

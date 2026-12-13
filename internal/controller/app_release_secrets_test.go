@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"net/http"
@@ -148,7 +149,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 	for _, scenario := range []string{"missing", "ready", "chunked", "existing", "retired_existing", "create_conflict", "wrong_uid", "wrong_generation", "wrong_key", "wrong_template_key", "wrong_owner", "deleting", "stopped", "draining", "failed", "retired", "unbound", "wrong_layout", "wrong_reference", "retired_before_write", "replaced_before_write"} {
 		t.Run(scenario, func(t *testing.T) {
 			st, app, _, op := newSafeRolloutTestState(t)
-			op, claimed, err := st.TryClaimPendingOperation(op.ID)
+			op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			app.Spec.RuntimeID = "runtime"
 			app.Spec.Files = []model.AppFile{{Path: "/etc/example.conf", Content: "immutable revision content"}}

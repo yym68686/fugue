@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
+	"fugue/internal/releaseflow"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"io"
@@ -87,7 +89,7 @@ func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *t
 	mustNoErr(t, err)
 	op, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
 	mustNoErr(t, err)
-	op, claimed, err := stateStore.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(stateStore.OperationQueue(), op)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim operation: claimed=%v err=%v", claimed, err)
 	app = runtime.Renderer{}.PrepareApp(app)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
@@ -207,14 +209,19 @@ func TestManagedAppRolloutFailureReportsNonSIGTERMExit(t *testing.T) {
 	}
 }
 
-func TestManagedAppRolloutFailureIgnoresSIGTERMDuringRollingUpdate(t *testing.T) {
+func TestManagedAppRolloutFailureCannotBeClearedByMessage(t *testing.T) {
 	t.Parallel()
 	managed := runtime.ManagedAppObject{}
 	managed.Metadata.Generation = 3
 	managed.Status.Phase = runtime.ManagedAppPhaseError
 	managed.Status.ObservedGeneration = 3
 	managed.Status.Message = "pod demo-abc123 container demo failed: Error: exit_code=143"
-	testkit.Equal(t, managedAppRolloutFailure(managed, true, ""), "", "expected SIGTERM rollout message to be ignored, got")
+	if managedAppRolloutFailure(managed, true, "") == "" {
+		t.Fatal("a message cannot clear an observed error phase")
+	}
+	if isFailingManagedAppTermination(kubeStateDetail{ExitCode: 143}) {
+		t.Fatal("observed SIGTERM should not publish a pod failure")
+	}
 }
 
 func TestWaitForManagedAppRolloutFailsWhenAppliedTemplatePodCrashes(t *testing.T) {
@@ -1659,5 +1666,25 @@ func TestManagedPostgresFailureSeparatesJobCompletionFromServiceExit(t *testing.
 			after, err := json.Marshal(pods)
 			testkit.Require(t, !(err != nil || string(before) != string(after)), "failure projection mutated pod facts")
 		})
+	}
+}
+
+func TestRolloutFailureUsesObservationNotWords(t *testing.T) {
+	for _, message := range []string{"pod container image scheduling node backing service", "未就绪"} {
+		base := releaseflow.RolloutReadinessResult{Phase: "candidate_rollout_wait"}
+		cause := fmt.Errorf("%s: %w", message, context.DeadlineExceeded)
+		unknown := rolloutFailureResult(base, cause)
+		if unknown.Phase != base.Phase || unknown.PodFailureReason != "" || unknown.SchedulingReason != "" {
+			t.Fatal("unclassified error changed phase", unknown)
+		}
+		for _, phase := range []string{"pod_failure", "scheduling_blocked", "backing_service_wait"} {
+			result := rolloutFailureResult(base, fmt.Errorf("watch: %w", &rolloutFailure{phase, cause}))
+			if result.Phase != phase || !errors.Is(result.Error(), context.DeadlineExceeded) {
+				t.Fatalf("lost phase or cause: %+v", result)
+			}
+			if (result.PodFailureReason != "") != (phase == "pod_failure") || (result.SchedulingReason != "") != (phase == "scheduling_blocked") {
+				t.Fatalf("wrong failure detail: %+v", result)
+			}
+		}
 	}
 }

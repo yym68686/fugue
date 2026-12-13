@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/pgimage"
 	"fugue/internal/runtime"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -77,7 +79,7 @@ VALUES ($1, $2, $3, $4, $5, 'system', 'test-recovery', $6, now(), now(), now())`
 		t.Fatalf("expected app read failure before recovery, got %v", err)
 	}
 	s := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true}, Logger: log.New(io.Discard, "", 0)}
-	testkit.NoErr(t, s.recoverCompletedManagedDeploys(context.Background()))
+	testkit.NoErr(t, s.recoverManagedAttempts(context.Background()))
 	current, err := state.GetOperation(operationID)
 	testkit.Requiref(t, !(err != nil || current.Status != model.OperationStatusRunning), "app read failure released an unknown mutation: status=%s err=%v", current.Status, err)
 }
@@ -147,14 +149,14 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				desired.Postgres = model.CloneAppPostgresSpec(&current)
 				recovery, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: storagerecovery.OperationType, TargetRuntimeID: current.RuntimeID, DesiredSpec: &desired})
 				mustNoErr(t, err)
-				claimedRecovery, claimed, err := state.TryClaimPendingOperation(recovery.ID)
+				claimedRecovery, claimed, err := queuetest.Start(state.OperationQueue(), recovery)
 				testkit.Requiref(t, !(err != nil || !claimed), "claim cold recovery: %v", err)
 				next := current
 				next.RuntimeID = claimedRecovery.TargetRuntimeID
 				next.ServiceName = "restored-cluster"
 				next.EndpointServiceName = model.PostgresEndpointName(current)
-				testkit.NoErr(t, testkit.Err(state.CommitColdPostgresTarget(recovery.ID, store.PostgresSpecFingerprint(current), next)))
-				testkit.NoErr(t, testkit.Err(state.CompleteManagedOperationWithResult(recovery.ID, "", "verified synthetic recovery", &app.Spec, nil)))
+				testkit.NoErr(t, testkit.Err(state.CommitColdPostgresTarget(claimedRecovery, store.PostgresSpecFingerprint(current), next)))
+				testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(state, recovery.ID, "", "verified synthetic recovery", &app.Spec, nil)))
 				app = testkit.Must(state.GetApp(app.ID))(t)
 				service = app.BackingServices[0]
 			}
@@ -177,7 +179,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				}
 				resize, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: model.OperationTypeDatabaseResize, RequestedByType: model.ActorTypeSystem, RequestedByID: actor, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: &target}}})
 				mustNoErr(t, err)
-				if _, err = state.CompleteManagedOperation(resize.ID, "", "verified synthetic resize"); err != nil {
+				if _, err = storetest.Complete(state, resize.ID, "", "verified synthetic resize"); err != nil {
 					t.Fatal(err)
 				}
 				app = testkit.Must(state.GetApp(app.ID))(t)
@@ -194,7 +196,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 			}
 			op, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: pgimage.OperationType, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{Image: catalog.DefaultImage, ImageMigrationConfigHash: store.PostgresImageMigrationPlanHash(app, service, catalog.DefaultImage, budget), ImageMigrationDrainBudgetSeconds: budget}}})
 			mustNoErr(t, err)
-			op, found, err := state.TryClaimPendingOperation(op.ID)
+			op, found, err := queuetest.Start(state.OperationQueue(), op)
 			testkit.Requiref(t, !(err != nil || !found), "claim: %v", err)
 			before, _ := state.GetApp(app.ID)
 			ns, name := runtime.NamespaceForTenant(app.TenantID), postgres.ServiceName

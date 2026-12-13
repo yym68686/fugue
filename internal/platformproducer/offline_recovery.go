@@ -312,12 +312,9 @@ func EffectiveOfflineHolds(nodes []model.EdgeNode, holds []OfflineEdge, observat
 		}
 		byID[n.ID] = n
 	}
-	ready := map[string]OfflineRecoveryObservation{}
-	for _, o := range observations {
-		if _, ok := ready[o.EdgeID]; ok {
-			return nil, fmt.Errorf("duplicate recovery observation")
-		}
-		ready[o.EdgeID] = o
+	ready, err := offlineObservationsByEdge(observations)
+	if err != nil {
+		return nil, err
 	}
 	out := []OfflineEdge{}
 	for _, h := range holds {

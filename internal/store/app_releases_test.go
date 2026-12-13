@@ -55,7 +55,7 @@ func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 	nextSpec.Image = "registry.example/app:new"
 	nextSpec.Env = map[string]string{"CORS_ALLOWED_ORIGINS": "https://example.test"}
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &nextSpec, ExecutionMode: model.ExecutionModeManaged}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil)), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixtureWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil)), "complete deploy operation")
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	policy := testkit.Must(s.GetAppTrafficPolicy(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0 || policy.CandidateReleaseID != ""), "expected single stable traffic after sync, got %+v", policy)
@@ -88,7 +88,7 @@ func TestCompletedDeployDoesNotOverrideActiveCanaryTraffic(t *testing.T) {
 	nextSpec := app.Spec
 	nextSpec.Image = "registry.example/app:new"
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &nextSpec, ExecutionMode: model.ExecutionModeManaged}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil)), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixtureWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil)), "complete deploy operation")
 	policy := testkit.Must(s.GetAppTrafficPolicy(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeCanary || policy.StableReleaseID != stable.ID || policy.CandidateReleaseID != candidate.ID || policy.StableWeight != 90 || policy.CandidateWeight != 10), "expected active canary policy to remain unchanged, got %+v", policy)
 }
@@ -102,7 +102,7 @@ func TestCompletedDeployDoesNotAutoSyncStableReleaseForSafeZeroDowntimeApp(t *te
 	nextSpec.Image = "registry.example/app:new"
 	nextSpec.Continuity = &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate}}
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &nextSpec, ExecutionMode: model.ExecutionModeManaged}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil)), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixtureWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil)), "complete deploy operation")
 	policy := testkit.Must(s.GetAppTrafficPolicy(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(policy.StableReleaseID != oldStable.ID || policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected safe mode to preserve existing stable traffic policy, got %+v", policy)
 	releases := testkit.Must(s.ListAppReleases(model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, IncludeRetired: true}))(t)

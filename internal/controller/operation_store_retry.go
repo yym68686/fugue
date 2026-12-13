@@ -14,7 +14,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/operationexecution"
-	"fugue/internal/operationqueue"
+
 	"fugue/internal/store"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -66,7 +66,7 @@ func (s *Service) finalizeManagedOperation(ctx context.Context, expected model.O
 			if readErr != nil {
 				return readErr
 			}
-			if current.Status == status && operationqueue.ExecutionKey(current) == operationqueue.ExecutionKey(expected) {
+			if current.Status == status && operationexecution.SameAttempt(expected, current) {
 				result = current
 				return nil
 			}

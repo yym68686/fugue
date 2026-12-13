@@ -36,7 +36,7 @@ func (s *Service) reconcileOrphanPostgresBootstrap(ctx context.Context, c *kubeC
 		condition, found := cloudNativePGHibernationCondition(cluster)
 		if annotations[runtime.CloudNativePGHibernationAnno] != runtime.CloudNativePGHibernationOn ||
 			!found || condition.Status != "False" || condition.Reason != "WaitingForHealthy" ||
-			managed.Status.ObservedGeneration != managed.Metadata.Generation || !managedAppOrphanWorkloadZeroVerified(managed.Status) {
+			managed.Status.ObservedGeneration != managed.Metadata.Generation || !managed.Status.OrphanZeroVerified() {
 			return false, nil
 		}
 	}

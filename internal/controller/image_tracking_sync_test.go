@@ -6,7 +6,10 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/imagetracking"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -28,7 +31,7 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 		now:                      func() time.Time { return time.Now().UTC() },
 	}
 	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
-	queued, found := testkit.Must2(s.ClaimNextPendingGitHubSyncImportOperation())(t)
+	queued, found := testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.GitHubSyncImport))(t)
 	testkit.Require(t, found, "expected image tracking import to be queued")
 	testkit.Requiref(t, queued.RequestedByID == model.OperationRequestedByImageTracking, "expected image tracking requested_by_id, got %q", queued.RequestedByID)
 	if queued.DesiredSource == nil || queued.DesiredSource.ImageRef != tracking.ImageRef {
@@ -66,7 +69,7 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 		now:                      func() time.Time { return time.Now().UTC() },
 	}
 	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
-	if queued, found, err := s.ClaimNextPendingGitHubSyncImportOperation(); err != nil {
+	if queued, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.GitHubSyncImport); err != nil {
 		t.Fatalf("claim background import: %v", err)
 	} else if found {
 		t.Fatalf("expected no image tracking import, got %s", queued.ID)
@@ -109,12 +112,12 @@ func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
 	scaledSpec := app.Spec
 	scaledSpec.Replicas = 0
 	scaleOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &scaledSpec}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim scale operation: %v", err)
 	} else if !found {
 		t.Fatal("expected scale operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(scaleOp.ID, "/tmp/api.yaml", "scaled to zero")), "complete scale operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(s, scaleOp.ID, "/tmp/api.yaml", "scaled to zero")), "complete scale operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Spec.Replicas == 0, "expected replicas=0 after scale, got %d", app.Spec.Replicas)
 	testkit.NoErr(t, testkit.Err(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true})), "upsert tracking")

@@ -308,9 +308,57 @@ func firstNonEmptyOperationEvidenceString(values ...string) string {
 }
 
 func (s *Store) RecordOperationEvidence(evidence model.OperationEvidence) (model.OperationEvidence, error) {
+	switch strings.TrimSpace(evidence.Type) {
+	case model.OperationEvidenceTypePostgresResizeApplying, model.OperationEvidenceTypePostgresResizeAccepted:
+		return model.OperationEvidence{}, ErrInvalidInput
+	}
 	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.OperationEvidence, error) {
 		return recordOperationEvidenceTx(ctx, tx, evidence)
 	})
+}
+
+// RecordResizeCheckpoint makes the intent durable before the Pod mutation.
+// A late worker cannot issue a checkpoint for a later execution or another app.
+func (s *Store) RecordResizeCheckpoint(expected model.Operation, e model.OperationEvidence) error {
+	if e.Source != model.OperationEvidenceSourceKubernetesAPI || e.SubjectUID == "" || expected.Type != model.OperationTypeDatabaseResize || expected.TenantID != e.TenantID || expected.ID != e.OperationID || expected.AppID != e.AppID {
+		return ErrInvalidInput
+	}
+	switch e.Type {
+	case model.OperationEvidenceTypePostgresResizeApplying, model.OperationEvidenceTypePostgresResizeAccepted, model.OperationEvidenceTypePostgresResizeVerified:
+	default:
+		return ErrInvalidInput
+	}
+	_, err := withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.OperationEvidence, error) {
+		current, err := s.pgGetOperationTx(ctx, tx, expected.ID, true)
+		if err != nil {
+			return model.OperationEvidence{}, mapDBErr(err)
+		}
+		if err := validateOperationFinalization(current, model.App{}, &operationFinalizationGuard{Operation: expected}); err != nil {
+			return model.OperationEvidence{}, err
+		}
+		e.StartedAt = current.StartedAt
+		e.CollectedAt = time.Now().UTC()
+		return recordOperationEvidenceTx(ctx, tx, e)
+	})
+	return err
+}
+
+// LatestResizeCheckpoint loads the last stage of this attempt in one read.
+// An earlier accepted stage must never hide a newer in-flight intent.
+func (s *Store) LatestResizeCheckpoint(op model.Operation) (model.OperationEvidence, error) {
+	if op.Type != model.OperationTypeDatabaseResize || op.ID == "" || op.AppID == "" || op.TenantID == "" || op.StartedAt == nil {
+		return model.OperationEvidence{}, ErrInvalidInput
+	}
+	items, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: op.TenantID, AppID: op.AppID, OperationID: op.ID, Types: []string{model.OperationEvidenceTypePostgresResizeApplying, model.OperationEvidenceTypePostgresResizeAccepted}, Limit: 1})
+	if err != nil || len(items) == 0 {
+		return model.OperationEvidence{}, err
+	}
+	e := items[0]
+	if e.Source != model.OperationEvidenceSourceKubernetesAPI || e.CollectedAt.Before(*op.StartedAt) ||
+		(e.StartedAt != nil && !sameOperationTimestamp(e.StartedAt, op.StartedAt)) {
+		return model.OperationEvidence{}, ErrConflict
+	}
+	return items[0], nil
 }
 
 func recordOperationEvidenceTx(ctx context.Context, tx *sql.Tx, evidence model.OperationEvidence) (model.OperationEvidence, error) {
@@ -1226,6 +1274,8 @@ WHERE %s = $1
 DELETE FROM fugue_operation_evidence
 WHERE %s = $1
   AND evidence_type NOT IN ($4, $5, $6, 'postgres_image_migration_baseline', 'postgres_image_migration_intent', 'postgres_image_migration_verified', 'postgres_image_migration_drain_abort', 'postgres_source_retirement_intent', 'postgres_source_retirement_verified')
+  AND NOT (evidence_type IN ('postgres_resize_applying','postgres_resize_accepted') AND EXISTS (
+ SELECT 1 FROM fugue_operations o WHERE o.id=fugue_operation_evidence.operation_id AND o.status='running'))
   AND (
 	collected_at < $2
 	OR id NOT IN (

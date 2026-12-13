@@ -26,7 +26,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 	changed.Replicas = 2
 	configOp, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &changed})
 	mustNoErr(t, err)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(configOp.ID, "", "configuration recovered")))
+	testkit.NoErr(t, testkit.Err(s.completeFixture(configOp.ID, "", "configuration recovered")))
 	built := *cloneAppSpec(parent.DesiredSpec)
 	built.Image = "registry.example/site@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	built.RestartToken = "restart_new"
@@ -50,7 +50,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 	if deploy.DesiredSpec.Image != built.Image || deploy.DesiredSpec.RestartToken != "restart_new" {
 		t.Fatal("merge lost the new image or restart token")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deploy.ID, "", "built artifact activated")))
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deploy.ID, "", "built artifact activated")))
 	current, err := s.GetApp(app.ID)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(current.Spec.Env, wantEnv)), "wrong persisted configuration: %+v %v", current.Spec.Env, err)
 	storedParent, err := s.GetOperation(parent.ID)
@@ -127,7 +127,7 @@ func testQueuedBuildRebase(t *testing.T, s *Store) {
 	replicas := 2
 	scale, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &replicas})
 	mustNoErr(t, err)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(scale.ID, "", "scaled")))
+	testkit.NoErr(t, testkit.Err(s.completeFixture(scale.ID, "", "scaled")))
 	live, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	edited := cloneAppSpec(&live.Spec)
@@ -135,13 +135,13 @@ func testQueuedBuildRebase(t *testing.T, s *Store) {
 	delete(edited.Env, "REMOVE")
 	edit, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: edited})
 	mustNoErr(t, err)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(edit.ID, "", "edited")))
+	testkit.NoErr(t, testkit.Err(s.completeFixture(edit.ID, "", "edited")))
 	merged, err := s.RebaseDeployOperationForExecution(deploy.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(merged.DesiredSpec.Replicas != 2 || merged.DesiredSpec.Env["EDIT"] != "new" || merged.DesiredSpec.Env["REMOVE"] != "" || merged.DesiredSpec.Image != built.Image), "queued artifact reverted config: %+v", merged.DesiredSpec)
 	again, err := s.RebaseDeployOperationForExecution(deploy.ID)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(again.DesiredSpec, merged.DesiredSpec)), "rebase is not idempotent", err)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deploy.ID, "", "activated")))
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deploy.ID, "", "activated")))
 	final, err := s.GetApp(app.ID)
 	testkit.Require(t, !(err != nil || final.Spec.Replicas != 2 || final.Spec.Env["EDIT"] != "new" || final.Spec.Image != built.Image), "completion lost merged intent", err)
 	if _, err = s.RebaseDeployOperationForExecution(deploy.ID); err != ErrConflict {

@@ -8,6 +8,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/observability"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
@@ -157,7 +158,7 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 	app := testkit.Must(fixture.store.GetApp(fixture.app.ID))(t)
 	app.Spec.Replicas = 0
 	disableOperation := testkit.Must(fixture.server.store.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "automation-shadow-loop-test", AppID: app.ID, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged}))(t)
-	testkit.NoErr(t, testkit.Err(fixture.server.store.CompleteManagedOperationWithResult(disableOperation.ID, "", "disabled", &app.Spec, nil)))
+	testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(fixture.server.store, disableOperation.ID, "", "disabled", &app.Spec, nil)))
 	queryCount := 0
 	fixture.server.automationRequestOutcomeQuery = func(
 		context.Context,

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
 	"fugue/internal/store/operationread"
 	"strings"
 	"time"
@@ -23,7 +24,7 @@ type operationFinalizationGuard struct {
 
 func samePendingSnapshot(op, expected model.Operation) bool {
 	return op.Status == model.OperationStatusPending && expected.Status == model.OperationStatusPending &&
-		op.ID == expected.ID && op.TenantID == expected.TenantID && op.AppID == expected.AppID && op.Type == expected.Type &&
+		op.ID == expected.ID && op.TenantID == expected.TenantID && op.AppID == expected.AppID && op.Type == expected.Type && op.ServiceID == expected.ServiceID &&
 		op.UpdatedAt.Truncate(time.Microsecond).Equal(expected.UpdatedAt.Truncate(time.Microsecond)) &&
 		op.WaitReason == expected.WaitReason && sameOperationTimestamp(op.RetryAt, expected.RetryAt)
 }
@@ -39,9 +40,7 @@ func validateOperationFinalization(op model.Operation, app model.App, guard *ope
 		}
 		return nil
 	}
-	if op.ID != expected.ID || op.AppID != expected.AppID || op.TenantID != expected.TenantID || op.Type != expected.Type ||
-		op.ExecutionMode != model.ExecutionModeManaged || op.Status != model.OperationStatusRunning ||
-		!sameOperationTimestamp(op.StartedAt, expected.StartedAt) {
+	if !operationexecution.OwnsAttempt(expected, op) {
 		return ErrConflict
 	}
 	if !guard.AttemptOnly && (!finalizationIntentEqual(op.DesiredSpec, expected.DesiredSpec) ||
@@ -100,7 +99,7 @@ func (s *Store) FailManagedOperationGuarded(expected model.Operation, message st
 // RequeueManagedOperationGuarded prevents a worker that lost leadership from
 // requeueing a newer execution attempt after the next leader has claimed it.
 func (s *Store) RequeueManagedOperationGuarded(expected model.Operation, message string) (model.Operation, error) {
-	return s.pgRequeueManagedOperationGuarded(expected.ID, message, "", &operationFinalizationGuard{Operation: expected, AttemptOnly: true})
+	return s.pgRequeueManagedOperationGuarded(expected, message, "")
 }
 
 // DeferManagedOperation keeps the original attempt fence and all the standard
@@ -109,7 +108,7 @@ func (s *Store) DeferManagedOperation(expected model.Operation, reason model.Ope
 	if reason == "" {
 		return model.Operation{}, ErrInvalidInput
 	}
-	return s.pgRequeueManagedOperationGuarded(expected.ID, message, reason, &operationFinalizationGuard{Operation: expected, AttemptOnly: true})
+	return s.pgRequeueManagedOperationGuarded(expected, message, reason)
 }
 
 // RecordManagedOperationStage updates just the operation summary. It is not

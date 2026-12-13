@@ -99,14 +99,10 @@ func (s *Server) operationDebugBundle(r *http.Request, principal model.Principal
 	if err != nil {
 		return model.OperationDebugBundle{}, err
 	}
-	var active []model.Operation
-	if op.Status == model.OperationStatusPending {
-		active, err = s.store.ListTenantActiveOperations(r.Context(), op.TenantID)
-		if err != nil {
-			return model.OperationDebugBundle{}, err
-		}
+	diagnosis, err := s.diagnoseOperation(r.Context(), principal, op)
+	if err != nil {
+		return model.OperationDebugBundle{}, err
 	}
-	diagnosis, _ := s.diagnoseOperation(r.Context(), op, active)
 	_ = s.attachOperationEvidenceDiagnosis(r.Context(), op, &diagnosis)
 	var diagnosisPtr *model.OperationDiagnosis
 	if strings.TrimSpace(diagnosis.Category) != "" {

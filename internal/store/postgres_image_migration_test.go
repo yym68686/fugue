@@ -77,7 +77,7 @@ func testPostgresImageMigrationCompletion(t *testing.T, independent, resized boo
 	}
 	testkit.ErrIs(t, testkit.Err(f.store.UnbindBackingService(before.Bindings[0].ID)), ErrConflict, "unbind escaped lease")
 	testkit.ErrIs(t, testkit.Err(f.store.UpdateBackingServiceSpec(f.service.ID, serviceBefore.Spec)), ErrConflict, "service update escaped lease")
-	if _, err = f.store.CompleteManagedOperation(op.ID, "", "not verified"); !errors.Is(err, ErrConflict) {
+	if _, err = f.store.completeFixture(op.ID, "", "not verified"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("completion without runtime proof accepted: %v", err)
 	}
 	for _, kind := range []string{pgimage.BaselineEvidence, pgimage.IntentEvidence, pgimage.VerifiedEvidence} {
@@ -93,7 +93,7 @@ func testPostgresImageMigrationCompletion(t *testing.T, independent, resized boo
 		}
 		testkit.NoErr(t, testkit.Err(f.store.RecordOperationEvidence(model.OperationEvidence{TenantID: op.TenantID, OperationID: op.ID, Type: kind, Payload: payload})))
 	}
-	testkit.NoErr(t, testkit.Err(f.store.CompleteManagedOperation(op.ID, "", "verified")))
+	testkit.NoErr(t, testkit.Err(f.store.completeFixture(op.ID, "", "verified")))
 	current, _ = f.store.GetBackingService(f.service.ID)
 	want := serviceBefore.Spec
 	want.Postgres = model.CloneAppPostgresSpec(want.Postgres)

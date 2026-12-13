@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
 	"reflect"
@@ -26,7 +27,7 @@ func importBuildFixture(t *testing.T, s *Store) (model.App, model.Operation) {
 	source.CommitSHA = "next"
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &app.Spec, DesiredSource: &source})
 	mustNoErr(t, err)
-	op, claimed, err := s.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(s.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), err)
 	return app, op
 }

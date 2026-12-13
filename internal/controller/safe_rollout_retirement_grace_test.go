@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"net/http"
@@ -32,7 +33,7 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 			mustNoErr(t, err)
 			op, err := s.Store.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
 			mustNoErr(t, err)
-			op, claimed, err := s.Store.TryClaimPendingOperation(op.ID)
+			op, claimed, err := queuetest.Start(s.Store.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			current.RevisionWorkload = &model.AppReleaseWorkload{OperationID: op.ID}
 			rollback := model.AppRelease{ID: "rollback", CreatedAt: old.CreatedAt.Add(time.Minute)}

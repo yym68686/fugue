@@ -438,6 +438,16 @@ func NewRuntimeCapacity(runtime model.Runtime) RuntimeCapacityView {
 }
 
 func NewOperationDiagnosisEvidence(diagnosis model.OperationDiagnosis) DiagnosisEvidenceView {
+	evidence := trimStringSlice(diagnosis.Evidence)
+	if diagnosis.QueueDecision != "" {
+		evidence = append(evidence, "Queue decision = "+diagnosis.QueueDecision)
+	}
+	if diagnosis.RetryAt != nil {
+		evidence = append(evidence, "Retry at "+diagnosis.RetryAt.UTC().Format(time.RFC3339Nano))
+	}
+	if diagnosis.InterruptionPolicy != "" {
+		evidence = append(evidence, "Interruption policy = "+diagnosis.InterruptionPolicy)
+	}
 	return DiagnosisEvidenceView{
 		State:    ReadyState(),
 		Category: strings.TrimSpace(diagnosis.Category),
@@ -445,7 +455,7 @@ func NewOperationDiagnosisEvidence(diagnosis model.OperationDiagnosis) Diagnosis
 		Hint:     strings.TrimSpace(diagnosis.Hint),
 		Scope:    firstNonEmpty(strings.TrimSpace(diagnosis.Service), strings.TrimSpace(diagnosis.AppName)),
 		Tone:     ToneForDiagnosisCategory(diagnosis.Category),
-		Evidence: trimStringSlice(diagnosis.Evidence),
+		Evidence: evidence,
 	}
 }
 

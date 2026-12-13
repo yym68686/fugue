@@ -56,6 +56,11 @@ func (c *CLI) writeReleaseExplanation(runID string, view releasequery.Explanatio
 	return writeOut(c.stdout, func(w *errWriter) {
 		a := view.Attempt
 		w.KVs("component", a.Component, "run", runID, "revision", a.Revision, "outcome", releaseLine(a.Outcome), "commitState", releaseLine(a.CommitState))
+		w.KVNonEmpty("firstUnmet", view.FirstUnmet)
+		for _, stage := range view.Stages {
+			w.KV(stage.Name, stage.State+" ("+stage.Evidence+")")
+		}
+		w.KVNonEmpty("buildReceiptDigest", view.BuildReceipt)
 		w.KVNonEmpty("reason", releaseLine(a.Reason))
 		w.KVNonEmpty("next", releaseLine(a.Next))
 		w.KVIf(a.IntentGeneration > 0, "intentGeneration", strconv.Itoa(a.IntentGeneration))

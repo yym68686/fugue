@@ -431,7 +431,7 @@ func (s *Service) executeManagedFailoverOperation(ctx context.Context, op model.
 	}
 
 	message := fmt.Sprintf("managed app failed over from runtime %s to %s", sourceRuntimeID, targetRuntimeID)
-	if _, err := s.Store.CompleteManagedOperationWithResult(op.ID, bundle.ManifestPath, message, failedOverSpec, nil); err != nil {
+	if _, err := s.Store.CompleteManagedOperationGuarded(op, nil, bundle.ManifestPath, message, failedOverSpec, nil, nil); err != nil {
 		return fmt.Errorf("complete failover operation %s: %w", op.ID, err)
 	}
 	s.Logger.Printf("operation %s completed failover from %s to %s", op.ID, sourceRuntimeID, targetRuntimeID)

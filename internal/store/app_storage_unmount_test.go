@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testkit"
 	"reflect"
@@ -40,7 +41,7 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 	req := model.AppStorageUnmountRequest{Path: "/catalog.conf", AuthorizeOverlap: true, Probe: model.AppStorageUnmountProbe{Path: "/v1/catalog", BearerEnv: "CATALOG_KEY", ExpectedBodyContains: "catalog_version"}}
 	op, err := s.CreateOperationForAppSpec(model.Operation{AppID: app.ID, TenantID: tenant, Type: model.OperationTypeAppStorageUnmount, DesiredSpec: &next, StorageUnmount: &req}, model.AppSpecSHA256(app.Spec))
 	mustNoErr(t, err)
-	claimed, ok, err := s.TryClaimPendingOperation(op.ID)
+	claimed, ok, err := queuetest.Start(s.OperationQueue(), op)
 	testkit.Requiref(t, !(err != nil || !ok), "claim: %t %v", ok, err)
 	stored, err := s.GetOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || stored.StorageUnmount == nil || *stored.StorageUnmount != req || stored.ConfigBaseSpec == nil), "operation lost its immutable request or baseline: %v", err)

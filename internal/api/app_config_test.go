@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -646,7 +649,7 @@ func TestForceDeleteFailsActiveDeployAndQueuesDelete(t *testing.T) {
 	nextSpec := app.Spec
 	nextSpec.Image = "ghcr.io/example/demo:next"
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &nextSpec}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected deploy operation to be claimable")
@@ -664,7 +667,7 @@ func TestForceDeleteFailsActiveDeployAndQueuesDelete(t *testing.T) {
 	testkit.Requiref(t, failedDeploy.Status == model.OperationStatusFailed, "expected failed deploy status, got %q", failedDeploy.Status)
 	storedApp := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Equal(t, storedApp.Status.Phase, "deleting")
-	testkit.ErrIs(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/deploy.yaml", "done")), store.ErrConflict, "expected complete failed deploy to conflict")
+	testkit.ErrIs(t, testkit.Err(storetest.Complete(s, deployOp.ID, "/tmp/deploy.yaml", "done")), store.ErrConflict, "expected complete failed deploy to conflict")
 }
 
 func TestForceDeleteBlocksActiveManagedPostgresResizeWithoutMutation(t *testing.T) {
@@ -686,7 +689,7 @@ func TestForceDeleteBlocksActiveManagedPostgresResizeWithoutMutation(t *testing.
 		targetResources = model.CloneResourceSpec(service.Spec.Postgres.Resources)
 	}
 	resizeOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDatabaseResize, AppID: app.ID, ServiceID: service.ID, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: targetResources}}}))(t)
-	if claimed, found, err := s.TryClaimPendingOperation(resizeOp.ID); err != nil || !found || claimed.Status != model.OperationStatusRunning {
+	if claimed, found, err := queuetest.Start(s.OperationQueue(), resizeOp); err != nil || !found || claimed.Status != model.OperationStatusRunning {
 		t.Fatalf("claim resize operation: claimed=%+v found=%t err=%v", claimed, found, err)
 	}
 	recorder := performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"?force=true", apiKey, nil)
@@ -724,7 +727,7 @@ func setupFailedImportedAppRecoveryServer(t *testing.T) (*store.Store, *Server, 
 	importSpec := app.Spec
 	importSource := *app.Source
 	importOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &importSpec, DesiredSource: &importSource}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundImport); err != nil {
 		t.Fatalf("claim import operation: %v", err)
 	} else if !found {
 		t.Fatal("expected import operation")
@@ -734,10 +737,10 @@ func setupFailedImportedAppRecoveryServer(t *testing.T) (*store.Store, *Server, 
 	recoveredSpec.Env = map[string]string{"BASE": "1", "BROKEN": "1"}
 	recoveredSource := *app.Source
 	recoveredSource.ResolvedImageRef = "registry.push.example/fugue-apps/demo:image-abc123"
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(importOp.ID, "/tmp/import.yaml", "imported", &recoveredSpec, &recoveredSource)), "complete import operation")
+	testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(s, importOp.ID, "/tmp/import.yaml", "imported", &recoveredSpec, &recoveredSource)), "complete import operation")
 	failedDeploySpec := recoveredSpec
 	failedDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &failedDeploySpec, DesiredSource: &recoveredSource}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim failed deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected failed deploy operation")
@@ -813,9 +816,9 @@ func equalJSONProjection(t *testing.T, expected, actual any) bool {
 
 func completeNextManagedOperation(t *testing.T, s *store.Store) {
 	t.Helper()
-	op, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
+	op, found := testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected pending operation")
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/app.yaml", "done")), "complete managed operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(s, op.ID, "/tmp/app.yaml", "done")), "complete managed operation")
 }
 
 func TestPatchAppPersistentStorageWriterPolicyPreservesExistingClaim(t *testing.T) {

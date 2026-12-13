@@ -127,9 +127,18 @@ func TestClaimRefreshesAfterConcurrentTransitionAndIsolatesLanes(t *testing.T) {
 	var q Queue
 	var events []Event
 	claimed, found, err := q.Claim(r, ForegroundActivate, nil, func(e Event) { events = append(events, e) })
-	testkit.Requiref(t, !(err != nil || !found || claimed.ID != "ready"), "claim = %q, %v, %v", claimed.ID, found, err)
-	testkit.Requiref(t, !(!slices.Equal(r.writes, []string{"claim:gone", "claim:ready"}) || len(events) != 1 || events[0].Kind != Claimed), "writes=%v, events=%v", r.writes, events)
-	testkit.Require(t, !(!q.IsExecuting(claimed.ID) || q.ReserveAttempt(claimed)), "claimed attempt not registered")
+	if err != nil || !found || claimed.ID != "ready" {
+		t.Fatalf("claim = %q, %v, %v", claimed.ID, found, err)
+	}
+	if !slices.Equal(r.writes, []string{"claim:gone", "claim:ready"}) || len(events) != 1 || events[0].Kind != Claimed {
+		t.Fatalf("writes=%v, events=%v", r.writes, events)
+	}
+	if !q.IsExecuting(claimed.ID) {
+		t.Fatal("claimed operation must be registered as executing")
+	}
+	if q.ReserveAttempt(claimed) {
+		t.Fatal("a running attempt must not be reserved twice")
+	}
 	if _, ok := q.ReserveRecovery(claimed.ID); ok {
 		t.Fatal("recovery acquired a live attempt")
 	}
@@ -149,8 +158,12 @@ func TestClaimCombinesDependencyAndDeletionRulesWithQueueWrites(t *testing.T) {
 	var q Queue
 	var kinds []EventKind
 	claimed, found, err := q.Claim(r, ForegroundActivate, nil, func(e Event) { kinds = append(kinds, e.Kind) })
-	testkit.Requiref(t, !(err != nil || !found || claimed.ID != "delete"), "claim = %q, %v, %v", claimed.ID, found, err)
-	testkit.Requiref(t, !(!slices.Equal(r.writes, []string{"cancel:obsolete", "fail:blocked", "claim:delete"}) || !slices.Equal(kinds, []EventKind{Blocking, Failed, Claimed})), "writes=%v, events=%v", r.writes, kinds)
+	if err != nil || !found || claimed.ID != "delete" {
+		t.Fatalf("claim = %q, %v, %v", claimed.ID, found, err)
+	}
+	if !slices.Equal(r.writes, []string{"cancel:obsolete", "fail:blocked", "claim:delete"}) || !slices.Equal(kinds, []EventKind{Blocking, Failed, Claimed}) {
+		t.Fatalf("writes=%v, events=%v", r.writes, kinds)
+	}
 }
 
 func TestComposeHealthyDependencyRequiresCompletedReadinessDeployment(t *testing.T) {
@@ -221,4 +234,25 @@ func TestAppCPUResizeRestoresUseDedicatedWorkerLane(t *testing.T) {
 	}
 	op.RequestedByType = model.ActorTypeAPIKey
 	testkit.Require(t, policy.LaneFor(op) == ForegroundActivate, "user resize routed as background restore")
+}
+
+type heldRepository struct{ *testRepository }
+
+func (r heldRepository) TryClaimPendingOperation(op model.Operation) (model.Operation, bool, error) {
+	if op.ID == "held" {
+		if len(r.writes) > 0 {
+			return model.Operation{}, false, errors.New("retried an unchanged held row")
+		}
+		r.writes = append(r.writes, op.ID)
+		return model.Operation{}, false, nil
+	}
+	return r.testRepository.TryClaimPendingOperation(op)
+}
+func TestSkippedLockDoesNotSpinOrStarveAnotherApp(t *testing.T) {
+	r := heldRepository{&testRepository{ops: []model.Operation{pending("held", "a", model.OperationTypeDeploy), pending("ready", "b", model.OperationTypeDeploy)}}}
+	var q Queue
+	op, ok, err := q.Claim(r, ForegroundActivate, nil, nil)
+	if err != nil || !ok || op.ID != "ready" {
+		t.Fatalf("claim unrelated app after lock contention: got %q, %t, %v", op.ID, ok, err)
+	}
 }

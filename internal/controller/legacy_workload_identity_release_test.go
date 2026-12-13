@@ -4,7 +4,9 @@ import (
 	"context"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -163,7 +165,7 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 		{name: "non_legacy_unchanged", legacy: false, wantCandidate: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, app, _, op := newSafeRolloutTestState(t)
+			st, app, candidate := newSafeRolloutTestApps(t)
 			svc := &Service{
 				Store:    st,
 				Renderer: runtime.Renderer{},
@@ -193,7 +195,7 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 			if tc.promoted {
 				now := time.Now().UTC()
 				priorOp := testkit.Must(st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: cloneControllerAppSpec(&app.Spec), ExecutionMode: model.ExecutionModeManaged}))(t)
-				claimed, ok, err := st.TryClaimPendingOperation(priorOp.ID)
+				claimed, ok, err := queuetest.Start(st.OperationQueue(), priorOp)
 				testkit.Requiref(t, err == nil && ok, "claim prior operation: %v", err)
 				depName := runtime.RuntimeAppResourceName(app) + "-rev-ind"
 				svcName := runtime.RuntimeAppServiceName(app) + "-rev-ind"
@@ -225,9 +227,10 @@ func TestPrepareSafeZeroDowntimeRolloutCreatesCandidateForLegacyBaseline(t *test
 				bound.Status = model.AppReleaseStatusServing
 				bound.PromotedAt = &now
 				rel = testkit.Must(st.UpdateAppRelease(bound))(t)
-				testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(claimed.ID, "", "fixture complete")))
+				testkit.NoErr(t, testkit.Err(storetest.Complete(st, claimed.ID, "", "fixture complete")))
 				testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: rel.ID, StableWeight: 100})))
 			}
+			op := queueSafeRolloutTestAttempt(t, st, app, candidate)
 			state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, app, app)
 			mustNoErr(t, err)
 			if tc.wantCandidate {

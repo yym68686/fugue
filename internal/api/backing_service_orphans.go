@@ -474,31 +474,11 @@ func managedPostgresExplicitlyOrphaned(managed runtime.ManagedAppObject) bool {
 }
 
 func managedPostgresOrphanMarkerPresent(managed runtime.ManagedAppObject) bool {
-	message := strings.ToLower(strings.TrimSpace(managed.Status.Message))
-	return strings.EqualFold(strings.TrimSpace(managed.Status.Phase), runtime.ManagedAppPhaseDisabled) &&
-		strings.Contains(message, "orphaned managed app: app not found in store") &&
-		strings.Contains(message, "retained storage") &&
-		managed.Metadata.Generation > 0 &&
-		managedPostgresOrphanWorkloadZeroVerified(managed.Status.Conditions)
+	return managed.Metadata.Generation > 0 && managed.Status.OrphanDisabled()
 }
 
 func managedPostgresOrphanShutdownInProgress(managed runtime.ManagedAppObject) bool {
-	message := strings.ToLower(strings.TrimSpace(managed.Status.Message))
-	return strings.EqualFold(strings.TrimSpace(managed.Status.Phase), runtime.ManagedAppPhaseProgressing) &&
-		strings.Contains(message, "orphaned managed app shutdown in progress") &&
-		strings.Contains(message, "store app is missing") &&
-		managed.Metadata.Generation > 0
-}
-
-func managedPostgresOrphanWorkloadZeroVerified(conditions []runtime.ManagedAppCondition) bool {
-	for _, condition := range conditions {
-		if strings.EqualFold(strings.TrimSpace(condition.Type), "OrphanWorkloadZero") &&
-			strings.EqualFold(strings.TrimSpace(condition.Status), "True") &&
-			strings.EqualFold(strings.TrimSpace(condition.Reason), "Verified") {
-			return true
-		}
-	}
-	return false
+	return managed.Metadata.Generation > 0 && managed.Status.OrphanShuttingDown()
 }
 
 func managedPostgresAdoptionSnapshot(managed runtime.ManagedAppObject) (managedPostgresOrphanSummary, model.App, bool) {

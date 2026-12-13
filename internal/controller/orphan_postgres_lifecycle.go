@@ -83,16 +83,12 @@ func (s *Service) reconcileOrphanManagedPostgresLifecycle(ctx context.Context, c
 }
 
 func orphanPostgresHibernateGraceElapsed(managed runtime.ManagedAppObject, now time.Time) bool {
-	if managed.Status.ObservedGeneration != managed.Metadata.Generation || !managedAppOrphanWorkloadZeroVerified(managed.Status) {
+	if managed.Status.ObservedGeneration != managed.Metadata.Generation || !managed.Status.OrphanZeroVerified() {
 		return false
 	}
-	for _, condition := range managed.Status.Conditions {
-		if condition.Type == managedAppOrphanWorkloadZeroConditionType {
-			observed, err := time.Parse(time.RFC3339Nano, condition.LastTransitionTime)
-			return err == nil && now.Sub(observed) >= orphanPostgresHibernateGracePeriod
-		}
-	}
-	return false
+	condition, _ := managed.Status.OrphanCondition()
+	observed, err := time.Parse(time.RFC3339Nano, condition.LastTransitionTime)
+	return err == nil && now.Sub(observed) >= orphanPostgresHibernateGracePeriod
 }
 
 func (s *Service) verifyOrphanPostgresHasNoStoreConsumers(app model.App, deployments []runtime.ManagedBackingServiceDeployment) error {

@@ -2,6 +2,8 @@ package store
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -13,12 +15,12 @@ func TestAppImageTrackingQueuesAsBackgroundImport(t *testing.T) {
 	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{AppID: app.ID, ImageRef: "ghcr.io/acme/web:latest", Enabled: true}))(t)
 	op := testkit.Must(s.ImageTracking().QueueAppImageTrackingImport(app, tracking, model.ActorTypeBootstrap, model.OperationRequestedByImageTracking))(t)
 	testkit.Requiref(t, op.RequestedByID == model.OperationRequestedByImageTracking, "expected image tracking requested_by_id, got %q", op.RequestedByID)
-	if _, found, err := s.ClaimNextPendingForegroundOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundImport); err != nil {
 		t.Fatalf("claim foreground operation: %v", err)
 	} else if found {
 		t.Fatal("image tracking import must not be claimed by foreground workers")
 	}
-	claimed, found := testkit.Must2(s.ClaimNextPendingGitHubSyncImportOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.GitHubSyncImport))(t)
 	testkit.Require(t, found, "expected background import operation")
 	testkit.Requiref(t, !(claimed.ID != op.ID || claimed.TenantID != tenant.ID), "unexpected claimed operation: %+v", claimed)
 }
@@ -75,12 +77,12 @@ func assertImageTrackingRecordsDeployDigest(t *testing.T, s *Store, tenant model
 	spec.Image = "registry.fugue.local/acme/web@sha256:abc123"
 	source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: tracking.ImageRef, ResolvedImageRef: "registry.fugue.local/acme/web@sha256:abc123"}
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByImageTracking, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	if claimed, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if claimed, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.GitHubSyncActivate); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found || claimed.ID != deployOp.ID {
 		t.Fatalf("expected deploy operation %s, got %+v", deployOp.ID, claimed)
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/web.yaml", "deployed")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deployOp.ID, "/tmp/web.yaml", "deployed")), "complete deploy operation")
 	updated := testkit.Must(s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, updated.LastDeployedDigest == "sha256:abc123", "expected deployed digest to be recorded, got %q", updated.LastDeployedDigest)
 	testkit.Requiref(t, updated.LastOperationID == deployOp.ID, "expected last operation %s, got %s", deployOp.ID, updated.LastOperationID)
@@ -94,22 +96,22 @@ func TestAppImageTrackingClearsDeployDigestWhenDifferentSourceDeploys(t *testing
 	trackedSpec.Image = "registry.fugue.local/acme/web@sha256:abc123"
 	trackedSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: tracking.ImageRef, ResolvedImageRef: "registry.fugue.local/acme/web@sha256:abc123"}
 	trackedDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByImageTracking, AppID: app.ID, DesiredSpec: &trackedSpec, DesiredSource: &trackedSource}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.GitHubSyncActivate); err != nil {
 		t.Fatalf("claim tracked deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected tracked deploy operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(trackedDeployOp.ID, "/tmp/web.yaml", "deployed")), "complete tracked deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(trackedDeployOp.ID, "/tmp/web.yaml", "deployed")), "complete tracked deploy operation")
 	uploadSpec := trackedSpec
 	uploadSpec.Image = "registry.fugue.local/acme/web:upload-abc123"
 	uploadSource := model.AppSource{Type: model.AppSourceTypeUpload, UploadID: "upload_123", UploadFilename: "web.tgz", ArchiveSHA256: "abc123", ArchiveSizeBytes: 128, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", BuildContextDir: ".", ImageNameSuffix: "web", ComposeService: "web"}
 	uploadDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByID: "manual-upload", AppID: app.ID, DesiredSpec: &uploadSpec, DesiredSource: &uploadSource}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim upload deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected upload deploy operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(uploadDeployOp.ID, "/tmp/web-upload.yaml", "deployed")), "complete upload deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(uploadDeployOp.ID, "/tmp/web-upload.yaml", "deployed")), "complete upload deploy operation")
 	updated := testkit.Must(s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, updated.LastDeployedDigest == "", "expected deployed digest to be cleared after upload deploy, got %q", updated.LastDeployedDigest)
 	testkit.Requiref(t, updated.LastOperationID == uploadDeployOp.ID, "expected last operation %s, got %s", uploadDeployOp.ID, updated.LastOperationID)

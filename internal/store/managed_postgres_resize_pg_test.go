@@ -155,7 +155,7 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	malicious := model.AppSpec{Image: "ghcr.io/attacker/completion:latest", Replicas: 99, RuntimeID: "runtime_attacker", Postgres: &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999, CPULimitMilliCores: 9999, MemoryLimitMebibytes: 9999}}}
-	completed := testkit.Must(s.CompleteManagedOperationWithResult(opID, "", "database runtime resources persisted", &malicious, &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/completion"}))(t)
+	completed := testkit.Must(s.completeFixtureWithResult(opID, "", "database runtime resources persisted", &malicious, &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/completion"}))(t)
 	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil || completed.DesiredSpec.Postgres == nil || completed.DesiredSpec.Postgres.RuntimeResources == nil || *completed.DesiredSpec.Postgres.RuntimeResources != target), "resize completion replaced the stored target: %+v", completed)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

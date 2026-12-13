@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"strings"
@@ -23,7 +24,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	testkit.Requiref(t, len(appB.BackingServices) == 1, "expected app B managed postgres, got %+v", appB.BackingServices)
 	zero := 0
 	scaleB := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: appB.ID, DesiredReplicas: &zero}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(scaleB.ID, "", "disabled for lifecycle operation access test")), "complete app B disable")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(s, scaleB.ID, "", "disabled for lifecycle operation access test")), "complete app B disable")
 	appB = testkit.Must(s.GetApp(appB.ID))(t)
 	serviceB := testkit.Must(s.GetBackingService(appB.BackingServices[0].ID))(t)
 	testkit.Requiref(t, serviceB.Spec.Postgres != nil, "app B managed postgres service is missing postgres spec: %+v", serviceB)

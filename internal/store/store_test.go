@@ -3,6 +3,8 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"strings"
@@ -61,7 +63,7 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 	desired.RuntimeID = externalRuntime.ID
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: externalRuntime.ID, DesiredSpec: &desired})
 	mustNoErr(t, err)
-	claimed, found, err := s.ClaimNextPendingOperation()
+	claimed, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate)
 	testkit.Requiref(t, !(err != nil || !found), "claim operation: found=%v err=%v", found, err)
 	testkit.Requiref(t, claimed.Status == model.OperationStatusWaitingAgent, "expected waiting-agent operation, got %+v", claimed)
 	attempt, err := s.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, TriggerType: model.ReleaseAttemptTriggerManualDeploy, TriggerActorType: model.ReleaseAttemptActorUser, SourceOperationID: op.ID, RootOperationID: op.ID, Status: model.ReleaseAttemptStatusDeploying})
@@ -100,7 +102,7 @@ func TestFailAssignedAgentOperationHasSingleCASWinner(t *testing.T) {
 	desired := app.Spec
 	desired.RuntimeID = externalRuntime.ID
 	op, _ := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: externalRuntime.ID, DesiredSpec: &desired})
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil || !found {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil || !found {
 		t.Fatalf("claim operation: found=%v err=%v", found, err)
 	}
 	const contenders = 8
@@ -141,10 +143,10 @@ func TestManagedAndExternalOperationFlow(t *testing.T) {
 	deploySpec := app.Spec
 	deploySpec.Replicas = 2
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected pending operation")
 	testkit.Requiref(t, !(claimed.ID != deployOp.ID || claimed.Status != model.OperationStatusRunning), "unexpected claimed deploy operation: %+v", claimed)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/nginx.yaml", "done")), "complete managed operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deployOp.ID, "/tmp/nginx.yaml", "done")), "complete managed operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(app.Status.CurrentReplicas != 2 || app.Spec.Replicas != 2), "expected replicas=2 after deploy, got status=%d spec=%d", app.Status.CurrentReplicas, app.Spec.Replicas)
 	token, secret := testkit.Must2(s.CreateEnrollmentToken(tenant.ID, "worker", time.Hour))(t)
@@ -152,7 +154,7 @@ func TestManagedAndExternalOperationFlow(t *testing.T) {
 	externalRuntime, runtimeKey := testkit.Must2(s.ConsumeEnrollmentToken(secret, "tenant-vps-1", "https://vps.example.com", nil, "", ""))(t)
 	testkit.Require(t, runtimeKey != "", "expected runtime key")
 	migrateOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: externalRuntime.ID}))(t)
-	claimed, found = testkit.Must2(s.ClaimNextPendingOperation())(t)
+	claimed, found = testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected migrate operation")
 	testkit.Requiref(t, !(claimed.ID != migrateOp.ID || claimed.Status != model.OperationStatusWaitingAgent || claimed.AssignedRuntimeID != externalRuntime.ID), "unexpected claimed migrate operation: %+v", claimed)
 	ops := testkit.Must(s.ListAssignedOperations(externalRuntime.ID))(t)
@@ -192,7 +194,7 @@ func TestCreateAutoscalingDeployOperationRejectsAlreadyCurrentState(t *testing.T
 	desired.Resources = &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 768}
 	first, outcome := testkit.Must2(s.CreateAutoscalingDeployOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByRightSizing, AppID: app.ID, DesiredSpec: &desired}))(t)
 	testkit.Requiref(t, outcome.Decision == AutoscalingDeployDecisionQueued, "expected queued first operation, outcome=%+v", outcome)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(first.ID, "/tmp/demo.yaml", "autoscaling applied")), "complete first autoscaling deploy")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(first.ID, "/tmp/demo.yaml", "autoscaling applied")), "complete first autoscaling deploy")
 	noop, outcome := testkit.Must2(s.CreateAutoscalingDeployOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByRightSizing, AppID: app.ID, DesiredSpec: &desired}))(t)
 	testkit.Requiref(t, outcome.Decision == AutoscalingDeployDecisionAlreadyCurrent, "expected already-current skip, op=%+v outcome=%+v", noop, outcome)
 	testkit.Requiref(t, noop.ID == "", "expected no noop operation to be created, got %+v", noop)
@@ -228,12 +230,12 @@ func TestDeployCompletionPreservesIndependentlyUpdatedRightSizingPolicy(t *testi
 	if got := updated.Spec.RightSizing; got == nil || got.Mode != model.AppRightSizingModeRecommend {
 		t.Fatalf("unexpected independently updated policy: %+v", got)
 	}
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected pending deploy operation")
 	}
-	completed := testkit.Must(s.CompleteManagedOperation(deploy.ID, "/tmp/demo.yaml", "deployed"))(t)
+	completed := testkit.Must(s.completeFixture(deploy.ID, "/tmp/demo.yaml", "deployed"))(t)
 	if completed.DesiredSpec == nil || completed.DesiredSpec.RightSizing == nil || completed.DesiredSpec.RightSizing.Mode != model.AppRightSizingModeRecommend {
 		t.Fatalf("completed deploy snapshot rolled back right-sizing policy: %+v", completed.DesiredSpec)
 	}
@@ -455,7 +457,7 @@ func TestMigrateOperationAppliesDesiredSpecAndSource(t *testing.T) {
 	desiredSpec.RuntimeID = externalRuntime.ID
 	desiredSource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", CommitSHA: "newcommit", ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-new", ComposeDependsOn: []string{"redis"}}
 	migrateOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: externalRuntime.ID, DesiredSpec: &desiredSpec, DesiredSource: &desiredSource}))(t)
-	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected migrate operation")
 	testkit.Requiref(t, !(claimed.ID != migrateOp.ID || claimed.Status != model.OperationStatusWaitingAgent || claimed.AssignedRuntimeID != externalRuntime.ID), "unexpected claimed migrate operation: %+v", claimed)
 	recordTestMigrationCutover(t, s, migrateOp, app, externalRuntime.ID)
@@ -541,13 +543,13 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 	testkit.Equal(t, currentDatabase.RuntimeID, databaseSource.ID)
 	deploySpec := app.Spec
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
 	switchoverOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseSwitchover, AppID: app.ID, TargetRuntimeID: databaseTarget.ID}))(t)
 	testkit.Equal(t, switchoverOp.SourceRuntimeID, databaseSource.ID)
 	testkit.Equal(t, switchoverOp.TargetRuntimeID, databaseTarget.ID)
 	finalSpec := deploySpec
 	finalSpec.Postgres = &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseTarget.ID, FailoverTargetRuntimeID: databaseSource.ID, Instances: 2, SynchronousReplicas: 1}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(switchoverOp.ID, "/tmp/demo-db.yaml", "managed postgres switched over", &finalSpec, nil)), "complete database switchover operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixtureWithResult(switchoverOp.ID, "/tmp/demo-db.yaml", "managed postgres switched over", &finalSpec, nil)), "complete database switchover operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.Phase == "deployed", "expected app phase to remain deployed, got %q", app.Status.Phase)
 	testkit.Requiref(t, app.Status.LastOperationID == deployOp.ID, "expected last operation to stay %q, got %q", deployOp.ID, app.Status.LastOperationID)
@@ -581,7 +583,7 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 	testkit.Require(t, failoverSpec.Postgres != nil, "expected failover desired postgres spec")
 	testkit.Equal(t, failoverSpec.Postgres.RuntimeID, sourceRuntime.ID)
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil)), "complete failover operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixtureWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil)), "complete failover operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Equal(t, app.Spec.RuntimeID, targetRuntime.ID)
 	if app.Spec.Failover != nil {
@@ -620,7 +622,7 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 	testkit.Equal(t, failoverSpec.Postgres.SynchronousReplicas, 0)
 	testkit.Requiref(t, !failoverSpec.Postgres.PrimaryPlacementPendingRebalance, "expected failover desired postgres pending rebalance to clear, got %+v", failoverSpec.Postgres)
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil)), "complete failover operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixtureWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil)), "complete failover operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	if app.Spec.Failover != nil {
 		t.Fatalf("expected app failover config to be consumed after failover, got %+v", app.Spec.Failover)
@@ -862,12 +864,12 @@ func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *test
 	desiredSpec := app.Spec
 	desiredSpec.Postgres = &model.AppPostgresSpec{Image: "postgres:17.6-alpine", Database: "demo", User: "root", Password: "secret"}
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected deploy operation")
 	}
-	completed := testkit.Must(s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "deployed"))(t)
+	completed := testkit.Must(s.completeFixture(op.ID, "/tmp/demo.yaml", "deployed"))(t)
 	testkit.Require(t, completed.DesiredSpec != nil, "expected desired spec on completed operation")
 	testkit.Require(t, completed.DesiredSpec.Postgres == nil, "expected completed operation desired spec without inline postgres")
 	persisted := testkit.Must(s.GetApp(app.ID))(t)
@@ -899,12 +901,12 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 		t.Fatal("expected deploy operation to persist a generated managed postgres password")
 	}
 	generatedPassword := op.DesiredSpec.Postgres.Password
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected deploy operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(op.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
 	persisted := testkit.Must(s.GetApp(app.ID))(t)
 	redeploySpec := persisted.Spec
 	redeploySpec.Postgres = &model.AppPostgresSpec{Database: "demo", User: "root"}
@@ -913,12 +915,12 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 		t.Fatalf("expected desired postgres spec on redeploy operation, got %+v", redeployOp.DesiredSpec)
 	}
 	testkit.Equal(t, redeployOp.DesiredSpec.Postgres.Password, generatedPassword)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim redeploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected redeploy operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(redeployOp.ID, "/tmp/demo.yaml", "redeployed")), "complete redeploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(redeployOp.ID, "/tmp/demo.yaml", "redeployed")), "complete redeploy operation")
 	persisted = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(len(persisted.BackingServices) != 1 || persisted.BackingServices[0].Spec.Postgres == nil), "expected one postgres backing service after redeploy, got %+v", persisted.BackingServices)
 	testkit.Equal(t, persisted.BackingServices[0].Spec.Postgres.Password, generatedPassword)
@@ -1403,12 +1405,12 @@ func TestDeployOperationUpdatesImportedAppSource(t *testing.T) {
 	spec.Image = "127.0.0.1:30500/fugue-apps/demo:git-new"
 	source := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", SourceDir: "dist", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "newcommit"}
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim operation: %v", err)
 	} else if !found {
 		t.Fatal("expected pending operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "rebuilt")), "complete managed operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(op.ID, "/tmp/demo.yaml", "rebuilt")), "complete managed operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Spec.Image == spec.Image, "expected image %s, got %s", spec.Image, app.Spec.Image)
 	testkit.Require(t, app.Source != nil, "expected source to be preserved")
@@ -1428,7 +1430,7 @@ func TestImportOperationClaimsAsManagedEvenForExternalRuntime(t *testing.T) {
 	spec := app.Spec
 	source := *app.Source
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundImport))(t)
 	testkit.Require(t, found, "expected claimed import operation")
 	testkit.Requiref(t, claimed.ID == op.ID, "expected claimed id %s, got %s", op.ID, claimed.ID)
 	testkit.Requiref(t, !(claimed.ExecutionMode != model.ExecutionModeManaged || claimed.Status != model.OperationStatusRunning), "expected managed running import, got mode=%s status=%s", claimed.ExecutionMode, claimed.Status)
@@ -1445,12 +1447,12 @@ func TestDeployOperationUpdatesRouteServicePort(t *testing.T) {
 	spec.Image = "registry.example.com/demo:new"
 	spec.Ports = []int{3000}
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected deploy operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(op.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Require(t, app.Route != nil, "expected route to remain present")
 	testkit.Requiref(t, app.Route.ServicePort == 3000, "expected route service port 3000, got %d", app.Route.ServicePort)
@@ -1467,12 +1469,12 @@ func TestDeployOperationClearsRouteForBackgroundApps(t *testing.T) {
 	spec.NetworkMode = model.AppNetworkModeBackground
 	spec.Ports = nil
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected deploy operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(op.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	if app.Route != nil {
 		t.Fatalf("expected background deploy to clear route, got %+v", app.Route)
@@ -1488,7 +1490,7 @@ func TestFailedOperationMarksAppFailed(t *testing.T) {
 	spec := app.Spec
 	source := *app.Source
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundImport); err != nil {
 		t.Fatalf("claim operation: %v", err)
 	} else if !found {
 		t.Fatal("expected operation to be claimed")
@@ -1509,7 +1511,7 @@ func TestUpdateOperationProgressRefreshesRunningOperationAndApp(t *testing.T) {
 	spec := app.Spec
 	source := *app.Source
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundImport))(t)
 	testkit.Require(t, found, "expected operation to be claimed")
 	progressMessage := "import still running (2m); waiting for source build or image push"
 	progress := testkit.Must(s.UpdateOperationProgress(op.ID, progressMessage))(t)
@@ -1518,7 +1520,7 @@ func TestUpdateOperationProgressRefreshesRunningOperationAndApp(t *testing.T) {
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.LastMessage == progressMessage, "expected app last message to track progress, got %q", app.Status.LastMessage)
 	testkit.Requiref(t, app.Status.Phase == "importing", "expected app phase importing, got %q", app.Status.Phase)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "", "done")), "complete operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(op.ID, "", "done")), "complete operation")
 	testkit.ErrIs(t, testkit.Err(s.UpdateOperationProgress(op.ID, "late progress")), ErrConflict, "expected ErrConflict after completion")
 }
 
@@ -1531,16 +1533,16 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 	deploySpec := app.Spec
 	deploySource := *app.Source
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec, DesiredSource: &deploySource}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected deploy operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
 	rebuildSpec := app.Spec
 	rebuildSource := *app.Source
 	rebuildOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &rebuildSpec, DesiredSource: &rebuildSource}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundImport); err != nil {
 		t.Fatalf("claim rebuild import operation: %v", err)
 	} else if !found {
 		t.Fatal("expected rebuild import operation")
@@ -1604,7 +1606,7 @@ func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 	importSpec := app.Spec
 	importSource := *app.Source
 	failedOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &importSpec, DesiredSource: &importSource}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundImport); err != nil {
 		t.Fatalf("claim failed import operation: %v", err)
 	} else if !found {
 		t.Fatal("expected failed import operation")
@@ -1627,7 +1629,7 @@ func TestFailedOperationIsExposedAsHistoryWithoutServingAsRuntimeEvidence(t *tes
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example/demo:old", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
 	desired := app.Spec
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desired}))(t)
-	testkit.NoErr(t, testkit.Err2(s.ClaimNextPendingOperation()), "claim operation")
+	testkit.NoErr(t, testkit.Err2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate)), "claim operation")
 	beforeFailure := testkit.Must(s.GetApp(app.ID))(t)
 	failed := testkit.Must(s.FailOperation(op.ID, "image missing"))(t)
 	testkit.Requiref(t, !(failed.Status != model.OperationStatusFailed || failed.ResultMessage != "image missing" || failed.CompletedAt == nil), "failure must replace in-progress message and set terminal state: %+v", failed)
@@ -1659,12 +1661,12 @@ func TestClaimAndRequeueManagedOperationRefreshAppStatus(t *testing.T) {
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &replicas}))(t)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(app.Status.Phase != "scaling" || app.Status.LastMessage != "scale queued"), "expected scaling/scale queued after create, got phase=%q message=%q", app.Status.Phase, app.Status.LastMessage)
-	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected claimed scale operation")
 	testkit.Requiref(t, claimed.ID == op.ID, "expected claimed id %s, got %s", op.ID, claimed.ID)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(app.Status.Phase != "scaling" || app.Status.LastMessage != "scale in progress"), "expected scaling/scale in progress after claim, got phase=%q message=%q", app.Status.Phase, app.Status.LastMessage)
-	requeued := testkit.Must(s.RequeueManagedOperation(op.ID, "operation requeued after controller restart"))(t)
+	requeued := testkit.Must(s.RequeueManagedOperationGuarded(claimed, "operation requeued after controller restart"))(t)
 	testkit.Requiref(t, requeued.Status == model.OperationStatusPending, "expected requeued status pending, got %q", requeued.Status)
 	if requeued.StartedAt != nil || requeued.CompletedAt != nil {
 		t.Fatalf("expected cleared timestamps after requeue, got started=%v completed=%v", requeued.StartedAt, requeued.CompletedAt)
@@ -1683,12 +1685,12 @@ func TestScaleOperationAllowsZeroAndDisablesApp(t *testing.T) {
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	replicas := 0
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &replicas}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim operation: %v", err)
 	} else if !found {
 		t.Fatal("expected pending operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/demo-disabled.yaml", "disabled")), "complete operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(op.ID, "/tmp/demo-disabled.yaml", "disabled")), "complete operation")
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(app.Spec.Replicas != 0 || app.Status.CurrentReplicas != 0), "expected replicas=0 after disable, got spec=%d status=%d", app.Spec.Replicas, app.Status.CurrentReplicas)
 	testkit.Requiref(t, app.Status.Phase == "disabled", "expected phase disabled, got %s", app.Status.Phase)
@@ -1704,12 +1706,12 @@ func TestDeleteOperationTombstonesAppAndFreesNameAndHostname(t *testing.T) {
 	route := model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route))(t)
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
 		t.Fatal("expected pending delete operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/demo-delete.yaml", "deleted")), "complete delete operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(op.ID, "/tmp/demo-delete.yaml", "deleted")), "complete delete operation")
 	testkit.ErrIs(t, testkit.Err(s.GetApp(app.ID)), ErrNotFound, "expected deleted app to be hidden")
 	testkit.ErrIs(t, testkit.Err(s.GetAppByHostname(route.Hostname)), ErrNotFound, "expected deleted app hostname to be released")
 	apps := testkit.Must(s.ListApps(tenant.ID, false))(t)
@@ -1758,12 +1760,12 @@ func TestDeleteProjectConflictsUntilAppDeleted(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.CompleteIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, recreateKey, app.ID, "operation-import")))
 	testkit.ErrIs(t, testkit.Err(s.DeleteProject(project.ID)), ErrConflict, "expected ErrConflict while app exists")
 	deleteOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
 		t.Fatal("expected pending delete operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deleteOp.ID, "/tmp/demo-delete.yaml", "deleted")), "complete delete operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deleteOp.ID, "/tmp/demo-delete.yaml", "deleted")), "complete delete operation")
 	deletedProject := testkit.Must(s.DeleteProject(project.ID))(t)
 	testkit.Requiref(t, deletedProject.ID == project.ID, "expected deleted project id %s, got %s", project.ID, deletedProject.ID)
 	projects := testkit.Must(s.ListProjects(tenant.ID))(t)
@@ -1791,12 +1793,12 @@ func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 	testkit.ErrIs(t, testkit.Err(s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "ghcr.io/example/worker:latest", Ports: []int{8081}, Replicas: 1, Resources: &appResources, RuntimeID: "runtime_managed_shared"})), ErrConflict, "expected ErrConflict when creating app in deleting project")
 	testkit.ErrIs(t, testkit.Err(s.CreateBackingService(tenant.ID, project.ID, "cache", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "cache", Password: "secret", User: "cache"}})), ErrConflict, "expected ErrConflict when creating backing service in deleting project")
 	deleteOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
 		t.Fatal("expected pending delete operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deleteOp.ID, "/tmp/api-delete.yaml", "deleted")), "complete delete operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deleteOp.ID, "/tmp/api-delete.yaml", "deleted")), "complete delete operation")
 	testkit.ErrIs(t, testkit.Err(s.GetProject(project.ID)), ErrNotFound, "expected project to be deleted after last app delete")
 	testkit.ErrIs(t, testkit.Err(s.GetBackingService(service.ID)), ErrNotFound, "expected backing service to be deleted after project cleanup")
 	events := testkit.Must(s.ListAuditEvents(tenant.ID, false, 0))(t)
@@ -1826,18 +1828,18 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 	route := model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route))(t)
 	deleteOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
 		t.Fatal("expected pending delete operation")
 	}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deleteOp.ID, "/tmp/demo-delete.yaml", "deleted")), "complete delete operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deleteOp.ID, "/tmp/demo-delete.yaml", "deleted")), "complete delete operation")
 	deploySpec := spec
 	deploySpec.Image = "registry.example.com/demo:git-next"
 	deploySource := source
 	deploySource.CommitSHA = "newcommit"
 	failedDeploy := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec, DesiredSource: &deploySource}))(t)
-	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim failed deploy: %v", err)
 	} else if !found {
 		t.Fatal("expected failed deploy on tombstone")
@@ -2066,7 +2068,7 @@ func TestBillingRejectsLoweringCapBelowCurrentCommitted(t *testing.T) {
 	deploySpec := app.Spec
 	deploySpec.Replicas = 2
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "done")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deployOp.ID, "/tmp/demo.yaml", "done")), "complete deploy operation")
 	testkit.ErrIs(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpecFromResourceSpec(model.DefaultManagedAppResources()))), ErrBillingCapExceeded, "expected ErrBillingCapExceeded when lowering cap below committed resources")
 }
 
@@ -2089,7 +2091,7 @@ func TestBindBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpecFromResourceSpec(appResources))), "set billing cap")
 	deploySpec := app.Spec
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "done")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deployOp.ID, "/tmp/demo.yaml", "done")), "complete deploy operation")
 	service := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "shared-db", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}}))(t)
 	testkit.ErrIs(t, testkit.Err(s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil)), ErrBillingCapExceeded, "expected ErrBillingCapExceeded")
 }

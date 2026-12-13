@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"reflect"
 	"strings"
@@ -130,7 +133,7 @@ func TestAutoRightSizingAlreadyCurrentReturnsBenignSkipWithoutOperation(t *testi
 	app, _ = stateStore.GetApp(app.ID)
 	_, first, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(alreadyCurrent || first == nil), "expected first recommendation to queue operation, already_current=%v op=%+v", alreadyCurrent, first)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(first.ID, "/tmp/demo.yaml", "autoscaling applied")), "complete first autoscaling operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, first.ID, "/tmp/demo.yaml", "autoscaling applied")), "complete first autoscaling operation")
 	_, duplicate, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(!alreadyCurrent || duplicate != nil), "expected already-current benign skip, already_current=%v op=%+v", alreadyCurrent, duplicate)
 	operations := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
@@ -147,7 +150,7 @@ func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *
 	mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, _ = stateStore.GetApp(app.ID)
 	oomOp := testkit.Must(stateStore.EnqueueOOMRightSizingDeploy(app, model.OperationRequestedByOOMRightSizing+"/0123456789abcdef01234567", app.Spec, nil))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(oomOp.ID, "", "oom right-sizing complete")), "complete oom operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, oomOp.ID, "", "oom right-sizing complete")), "complete oom operation")
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 80, memoryMiB: 256}, {cpuMilli: 90, memoryMiB: 320}, {cpuMilli: 100, memoryMiB: 384}})
 	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
@@ -260,7 +263,7 @@ func TestAutoRightSizingFailureBackoffMatchesTargetResources(t *testing.T) {
 	desired.Resources = &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 256}
 	op, _, err := stateStore.CreateAutoscalingDeployOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByRightSizing, DesiredSpec: &desired})
 	mustNoErr(t, err)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate); err != nil || !found {
 		t.Fatalf("claim operation: found=%t err=%v", found, err)
 	}
 	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(op.ID, "insufficient capacity")), "fail operation")

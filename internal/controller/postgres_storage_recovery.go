@@ -64,9 +64,6 @@ func (s *Service) executeManagedDatabaseRecoveryOperation(ctx context.Context, o
 	if strings.TrimSpace(pg.StorageClassName) == "" {
 		pg.StorageClassName = cluster.Spec.Storage.StorageClass
 	}
-	desired := app.Spec
-	desired.Postgres = pg
-	op.DesiredSpec = &desired
 
 	targetRuntime, err := s.Store.GetRuntime(pg.RuntimeID)
 	if err != nil {
@@ -93,7 +90,9 @@ func (s *Service) executeManagedDatabaseRecoveryOperation(ctx context.Context, o
 		// mutate the source node before the target database exists.
 		return s.executeManagedDatabaseColdMigration(ctx, op, app, cluster, *pg, targetRuntime)
 	}
-	return s.executeManagedDatabaseLocalizeOperation(ctx, op, app)
+	// Keep the claimed intent immutable. The observed storage floor and
+	// resolved target node belong to this execution, not its durable guard.
+	return s.localizeManagedDatabase(ctx, op, app, pg)
 }
 
 func maximumRecoveryStorageSize(values ...string) (string, error) {

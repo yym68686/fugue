@@ -5,6 +5,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"strings"
@@ -69,7 +70,7 @@ func setupDisableAppTestServer(t *testing.T) (*Server, string, model.App) {
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
 	zero := 0
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeScale, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "disable-test", AppID: app.ID, DesiredReplicas: &zero}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(op.ID, "", "disabled for test")), "complete setup scale operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, op.ID, "", "disabled for test")), "complete setup scale operation")
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	_, apiKey := mustCreateAPIKey(t, stateStore, app.TenantID, "disabler", []string{"app.scale"})
 	return server, apiKey, app
@@ -103,7 +104,7 @@ func TestContinuityDoesNotRequireReadyEndpointForStoppedApp(t *testing.T) {
 		server, _, app := setupDisableAppTestServer(t)
 		if desired > 0 {
 			op := testkit.Must(server.store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &desired}))(t)
-			testkit.NoErr(t, testkit.Err(server.store.CompleteManagedOperation(op.ID, "", "test scale intent")))
+			testkit.NoErr(t, testkit.Err(storetest.Complete(server.store, op.ID, "", "test scale intent")))
 			app = testkit.Must(server.store.GetApp(app.ID))(t)
 		}
 		now := time.Now().UTC()

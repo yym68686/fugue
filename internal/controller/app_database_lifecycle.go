@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/operationexecution"
 	"reflect"
 	"strings"
 	"time"
@@ -105,10 +106,10 @@ func (s *Service) executeManagedDatabaseLifecycleOperation(
 	}
 
 	message := managedPostgresLifecycleCompletionMessage(targetLabel, suspended)
-	completed, err := s.Store.CompleteManagedOperationWithResult(
-		op.ID,
+	completed, err := s.Store.CompleteManagedOperationGuarded(op, nil,
 		bundle.ManifestPath,
 		message,
+		nil,
 		nil,
 		nil,
 	)
@@ -559,20 +560,10 @@ func (s *Service) ensureManagedPostgresLifecycleOperationOwned(expected model.Op
 			operation.ExecutionMode,
 		)
 	}
-	if !managedPostgresLifecycleClaimMatches(expected, operation) {
+	if !operationexecution.OwnsAttempt(expected, operation) {
 		return fmt.Errorf("%w: managed postgres lifecycle operation %s claim changed", errOperationNoLongerActive, expected.ID)
 	}
 	return nil
-}
-
-func managedPostgresLifecycleClaimMatches(expected, current model.Operation) bool {
-	return expected.ID != "" &&
-		expected.ID == current.ID &&
-		current.Status == model.OperationStatusRunning &&
-		current.ExecutionMode == model.ExecutionModeManaged &&
-		expected.StartedAt != nil &&
-		current.StartedAt != nil &&
-		current.StartedAt.UnixMicro() == expected.StartedAt.UnixMicro()
 }
 
 func managedPostgresLifecycleApplyContext(ctx context.Context) context.Context {

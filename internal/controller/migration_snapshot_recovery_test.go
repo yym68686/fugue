@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"testing"
@@ -26,7 +27,7 @@ func TestMigrationSnapshotRecoveryIncludesRunningRollbackAndFailedRetry(t *testi
 			next.Spec.RuntimeID = target.ID
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: target.ID, DesiredSpec: &next.Spec})
 			mustNoErr(t, err)
-			op, claimed, err := st.TryClaimPendingOperation(op.ID)
+			op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), err, claimed)
 			started := op.CreatedAt
 			if op.StartedAt != nil {
@@ -48,7 +49,7 @@ func TestMigrationSnapshotRecoveryIncludesRunningRollbackAndFailedRetry(t *testi
 					t.Fatal("background adopted retained migration", ok, err)
 				}
 				retry := testkit.Must(st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: target.ID, DesiredSpec: &next.Spec}))(t)
-				if _, ok, err := st.TryClaimPendingOperation(retry.ID); err != nil || !ok {
+				if _, ok, err := queuetest.Start(st.OperationQueue(), retry); err != nil || !ok {
 					t.Fatal(err, ok)
 				}
 				ctx = withManagedAppApplySource(ctx, managedAppApplySourceOperation, retry.ID)

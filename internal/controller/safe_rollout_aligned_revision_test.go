@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	retirement "fugue/internal/releaseretirement/contract"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"reflect"
@@ -19,14 +21,14 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 	s, app, old, f := newDrainWorkloadFixture(t)
 	app = testkit.Must(s.Store.GetApp(app.ID))(t)
 	op := testkit.Must(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}))(t)
-	if _, ok, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !ok {
+	if _, ok, err := queuetest.Start(s.Store.OperationQueue(), op); err != nil || !ok {
 		t.Fatal("claim aligned source operation", err)
 	}
 	r := testkit.Must(s.Store.CreateAppRelease(model.AppRelease{ID: "aligned-release", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, DeploymentName: old.RevisionWorkload.DeploymentName, ServiceName: old.RevisionWorkload.ServiceName}))(t)
 	b := *old.RevisionWorkload
 	b.BoundAt, b.RuntimeID, b.ImageRef, b.OperationID = time.Time{}, app.Spec.RuntimeID, app.Spec.Image, op.ID
 	r = testkit.Must(s.Store.BindAppReleaseWorkload(context.Background(), r, b))(t)
-	testkit.NoErr(t, testkit.Err(s.Store.CompleteManagedOperation(op.ID, "", "source release completed")))
+	testkit.NoErr(t, testkit.Err(storetest.Complete(s.Store, op.ID, "", "source release completed")))
 	app, _ = s.Store.GetApp(app.ID)
 	r, _ = s.Store.GetAppRelease(app.TenantID, true, r.ID)
 	r.Role, r.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing

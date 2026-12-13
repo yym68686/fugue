@@ -322,18 +322,24 @@ func completeManagedPostgresSwitchoverOperationModel(
 // snapshot, and SQL-ready placement witness in the same transaction as both
 // the desired-state write and the Completed transition.
 func (s *Store) CompleteManagedPostgresSwitchoverWithPlacement(
-	id, manifestPath, message string,
+	op model.Operation, manifestPath, message string,
 	mutation ManagedPostgresPlacementMutation,
 ) (model.Operation, error) {
-	return s.completeManagedPostgresPlacement(id, manifestPath, message, mutation, nil)
+	if op.Type != model.OperationTypeDatabaseSwitchover {
+		return model.Operation{}, ErrInvalidInput
+	}
+	return s.completeManagedPostgresPlacement(op, manifestPath, message, mutation)
 }
 
 func (s *Store) CompleteManagedPostgresReplicaRetirement(op model.Operation, message string, mutation ManagedPostgresPlacementMutation) (model.Operation, error) {
-	return s.completeManagedPostgresPlacement(op.ID, "", message, mutation, &op)
+	if op.Type != model.OperationTypeDatabaseReplicaRetire {
+		return model.Operation{}, ErrInvalidInput
+	}
+	return s.completeManagedPostgresPlacement(op, "", message, mutation)
 }
 
-func (s *Store) completeManagedPostgresPlacement(id, manifestPath, message string, mutation ManagedPostgresPlacementMutation, retirement *model.Operation) (model.Operation, error) {
-	id = strings.TrimSpace(id)
+func (s *Store) completeManagedPostgresPlacement(expected model.Operation, manifestPath, message string, mutation ManagedPostgresPlacementMutation) (model.Operation, error) {
+	id := strings.TrimSpace(expected.ID)
 	if id == "" {
 		return model.Operation{}, ErrInvalidInput
 	}
@@ -353,7 +359,7 @@ func (s *Store) completeManagedPostgresPlacement(id, manifestPath, message strin
 		if err != nil {
 			return model.Operation{}, mapDBErr(err)
 		}
-		if err := validateManagedPostgresPlacementCompletion(op, mutation, retirement); err != nil {
+		if err := validateManagedPostgresPlacementCompletion(op, mutation, expected); err != nil {
 			return model.Operation{}, err
 		}
 		app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)

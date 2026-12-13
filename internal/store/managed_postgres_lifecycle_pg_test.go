@@ -15,73 +15,27 @@ import (
 
 func TestPGLifecycleClaimsAlwaysUseManagedController(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name          string
-		operationType string
-		firstQuery    string
-		firstArgs     []driver.Value
-		fullUpdate    bool
-		claim         func(*Store, string) (model.Operation, bool, error)
-	}{
-		{
-			name:          "try claim suspend",
-			operationType: model.OperationTypeDatabaseSuspend,
-			firstQuery: `(?s)SELECT id, tenant_id, type, status, execution_mode.*
-FROM fugue_operations
-WHERE id = \$1
-  AND status = \$2
-  AND NOT EXISTS .*access-held.*
-FOR UPDATE SKIP LOCKED`,
-			firstArgs:  []driver.Value{"op_lifecycle", model.OperationStatusPending},
-			fullUpdate: true,
-			claim: func(s *Store, operationID string) (model.Operation, bool, error) {
-				return s.TryClaimPendingOperation(operationID)
-			},
-		},
-		{
-			name:          "claim next resume",
-			operationType: model.OperationTypeDatabaseResume,
-			firstQuery:    `(?s)WITH next_op AS \(.*JOIN next_op n ON n.id = o.id`,
-			firstArgs:     []driver.Value{model.OperationStatusPending},
-			claim:         func(s *Store, _ string) (model.Operation, bool, error) { return s.ClaimNextPendingOperation() },
-		},
-		{
-			name:          "try claim resize",
-			operationType: model.OperationTypeDatabaseResize,
-			firstQuery: `(?s)SELECT id, tenant_id, type, status, execution_mode.*
-FROM fugue_operations
-WHERE id = \$1
-  AND status = \$2
-  AND NOT EXISTS .*access-held.*
-FOR UPDATE SKIP LOCKED`,
-			firstArgs:  []driver.Value{"op_lifecycle", model.OperationStatusPending},
-			fullUpdate: true,
-			claim: func(s *Store, operationID string) (model.Operation, bool, error) {
-				return s.TryClaimPendingOperation(operationID)
-			},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+	for _, kind := range []string{model.OperationTypeDatabaseSuspend, model.OperationTypeDatabaseResume, model.OperationTypeDatabaseResize} {
+		t.Run(kind, func(t *testing.T) {
 			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			now := time.Date(2026, time.July, 15, 2, 3, 4, 0, time.UTC)
 			mock.ExpectBegin()
-			mock.ExpectQuery(test.firstQuery).WithArgs(test.firstArgs...).
+			mock.ExpectQuery(`(?s)SELECT id, tenant_id, type, status, execution_mode.*
+FROM fugue_operations
+WHERE id = \$1
+  AND status = \$2
+  AND NOT EXISTS .*access-held.*
+FOR UPDATE SKIP LOCKED`).WithArgs("op_lifecycle", model.OperationStatusPending).
 				WillReturnRows(pgOperationRows().AddRow(
-					"op_lifecycle", "tenant_demo", test.operationType, model.OperationStatusPending, "", "", "", "app_demo", "service_demo", "runtime_external", "runtime_external", nil, nil, nil, "", "", "", "", now, now, nil, nil, nil,
+					"op_lifecycle", "tenant_demo", kind, model.OperationStatusPending, "", "", "", "app_demo", "service_demo", "runtime_external", "runtime_external", nil, nil, nil, "", "", "", "", now, now, nil, nil, nil,
 				))
-			if test.fullUpdate {
-				mock.ExpectExec(`(?s)UPDATE fugue_operations\s+SET tenant_id = \$2`).WillReturnResult(sqlmock.NewResult(0, 1))
-			}
+			mock.ExpectExec(`(?s)UPDATE fugue_operations\s+SET tenant_id = \$2`).WillReturnResult(sqlmock.NewResult(0, 1))
 			expectPGClaimLifecycleApp(t, mock, now)
-			if !test.fullUpdate {
-				mock.ExpectExec(`(?s)UPDATE fugue_operations\s+SET status = \$2`).WillReturnResult(sqlmock.NewResult(0, 1))
-			}
 			mock.ExpectExec(`(?s)UPDATE fugue_apps\s+SET tenant_id = \$2`).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
-			claimed, found := testkit.Must2(test.claim(s, "op_lifecycle"))(t)
+			claimed, found := testkit.Must2(s.OperationQueue().TryClaimPendingOperation(model.Operation{ID: "op_lifecycle", TenantID: "tenant_demo", AppID: "app_demo", ServiceID: "service_demo", Type: kind, Status: model.OperationStatusPending, UpdatedAt: now}))(t)
 			testkit.Require(t, found, "expected lifecycle operation to be claimed")
 			testkit.Requiref(t, !(claimed.Status != model.OperationStatusRunning || claimed.ExecutionMode != model.ExecutionModeManaged || claimed.AssignedRuntimeID != ""), "postgres lifecycle operation escaped managed controller: %+v", claimed)
 			mustNoErr(t, mock.ExpectationsWereMet())
@@ -366,7 +320,7 @@ func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T)
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	malicious := model.AppSpec{Image: "ghcr.io/attacker/replaced:latest", Replicas: 99, RuntimeID: "runtime_attacker", Env: map[string]string{"MUTATED": "true"}, Postgres: &model.AppPostgresSpec{Suspended: false, RuntimeID: "runtime_attacker"}}
-	completed := testkit.Must(s.CompleteManagedOperationWithResult(opID, "/tmp/managed-app.yaml", "database suspended", &malicious, &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/image"}))(t)
+	completed := testkit.Must(s.completeFixtureWithResult(opID, "/tmp/managed-app.yaml", "database suspended", &malicious, &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/image"}))(t)
 	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.ServiceID != targetService), "unexpected completed operation: %+v", completed)
 	if completed.DesiredSpec == nil || completed.DesiredSpec.Image != "ghcr.io/example/original:1" || completed.DesiredSpec.Postgres != nil {
 		t.Fatalf("completion accepted caller-controlled app spec or lost normalized service intent: %+v", completed.DesiredSpec)

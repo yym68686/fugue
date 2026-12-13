@@ -3,8 +3,11 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"io"
@@ -12,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func recoveryFixture(t *testing.T) (*Service, model.App, model.Operation) {
@@ -26,7 +30,7 @@ func recoveryFixture(t *testing.T) (*Service, model.App, model.Operation) {
 	source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: desired.Image}
 	op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &desired, DesiredSource: &source, DesiredOriginSource: &source, RequestedByID: model.OperationRequestedByGitHubSyncController})
 	mustNoErr(t, err)
-	op, ok, err := state.TryClaimPendingOperation(op.ID)
+	op, ok, err := queuetest.Start(state.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !ok), err)
 	app = testkit.Must(state.GetApp(app.ID))(t)
 	svc := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true}, Logger: log.New(io.Discard, "", 0)}
@@ -98,17 +102,44 @@ func TestRecoverReadyDeployWithoutWorkloadWritesOrReplay(t *testing.T) {
 			s.newKubeClient = func(namespace string) (*kubeClient, error) {
 				return &kubeClient{client: server.Client(), baseURL: server.URL, namespace: namespace}, nil
 			}
-			testkit.NoErr(t, s.recoverCompletedManagedDeploys(context.Background()))
+			testkit.NoErr(t, s.recoverManagedAttempts(context.Background()))
 			current := testkit.Must(s.Store.GetOperation(op.ID))(t)
 			actual := testkit.Must(s.Store.GetApp(app.ID))(t)
 			if scenario == "ready" {
 				testkit.Requiref(t, !(current.Status != model.OperationStatusCompleted || actual.Spec.Image != expected.Spec.Image || model.AppOriginSource(actual).ImageRef != expected.Spec.Image), "not recovered: status=%s image=%s", current.Status, actual.Spec.Image)
 				testkit.Require(t, actual.Spec.Env["FUGUE_APP_ID"] == "", "runtime-only injected env persisted as configuration")
-				testkit.NoErr(t, s.recoverCompletedManagedDeploys(context.Background()))
+				testkit.NoErr(t, s.recoverManagedAttempts(context.Background()))
 			} else if current.Status != model.OperationStatusRunning || actual.Spec.Image != app.Spec.Image {
 				t.Fatalf("unproven recovery accepted: %s %s", current.Status, actual.Spec.Image)
 			}
 			testkit.Require(t, !(scenario == "live-worker" && reads != 0), "active worker also reconciled", reads)
+		})
+	}
+}
+
+func TestManagedAttemptOutcomes(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name, kind string
+		err        error
+		want       operationexecution.Recovery
+	}{
+		{"known complete", model.OperationTypeDatabaseResize, nil, operationexecution.Complete},
+		{"confirmed rejection", model.OperationTypeDatabaseResize, errors.New("rejected"), operationexecution.Fail},
+		{"same wording without typed evidence", model.OperationTypeDatabaseResize, errors.New(errManagedPostgresResizeUnsettled.Error()), operationexecution.Fail},
+		{"lost resize response", model.OperationTypeDatabaseResize, errManagedPostgresResizeUnsettled, operationexecution.Observe},
+		{"timed out after intent", model.OperationTypeAppStorageUnmount, context.DeadlineExceeded, operationexecution.Observe},
+		{"unreadable application", model.OperationTypeDatabaseSourceRetire, errOperationObservationUnavailable, operationexecution.Observe},
+		{"ownership lost", model.OperationTypeDeploy, errOperationNoLongerActive, operationexecution.Blocked},
+		{"interrupted resize", model.OperationTypeAppCPUResize, context.Canceled, operationexecution.Resume},
+		{"interrupted import", model.OperationTypeImport, context.Canceled, operationexecution.Requeue},
+		{"unclassified mutation", "new-operation", context.Canceled, operationexecution.Blocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			op := model.Operation{ID: "operation", Type: tc.kind, AppID: "app", TenantID: "tenant", Status: model.OperationStatusRunning, ExecutionMode: model.ExecutionModeManaged, StartedAt: &now}
+			if got := managedAttemptOutcome(op, tc.err); got != tc.want {
+				t.Fatalf("decision = %s, expected %s", got, tc.want)
+			}
 		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"fugue/internal/operationexecution"
 	"sort"
 	"strings"
 	"time"
@@ -3269,7 +3270,8 @@ WHERE operation_id = $1
 	return cloneOperationControllerTimingSegments(segments), nil
 }
 
-func (s *Store) pgTryClaimPendingOperation(id string, expected *model.Operation) (model.Operation, bool, error) {
+func (s *Store) pgTryClaimPendingOperation(expected model.Operation) (model.Operation, bool, error) {
+	id := expected.ID
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -3295,7 +3297,7 @@ FOR UPDATE SKIP LOCKED
 	}
 	// Another worker can claim and defer the same ID between a queue scan
 	// and this row lock. Only the snapshot that passed scheduling may run.
-	if expected != nil && !samePendingSnapshot(op, *expected) {
+	if !samePendingSnapshot(op, expected) {
 		return model.Operation{}, false, nil
 	}
 
@@ -3333,6 +3335,9 @@ FOR UPDATE SKIP LOCKED
 	if err != nil {
 		return model.Operation{}, false, mapDBErr(err)
 	}
+	if app.TenantID != op.TenantID {
+		return model.Operation{}, false, ErrConflict
+	}
 	if err := applyInFlightOperationToAppModel(&app, &op); err != nil {
 		return model.Operation{}, false, err
 	}
@@ -3342,114 +3347,6 @@ FOR UPDATE SKIP LOCKED
 
 	if err := tx.Commit(); err != nil {
 		return model.Operation{}, false, fmt.Errorf("commit try-claim operation %s: %w", id, err)
-	}
-	return op, true, nil
-}
-
-func (s *Store) pgClaimNextPendingOperation() (model.Operation, bool, error) {
-	return s.pgClaimNextPendingOperationWithFilter("")
-}
-
-func (s *Store) pgClaimNextPendingForegroundOperation() (model.Operation, bool, error) {
-	return s.pgClaimNextPendingOperationWithFilter(`
-  AND NOT (type = $2 AND requested_by_id IN ($3, $4))
-`, model.OperationTypeImport, model.OperationRequestedByGitHubSyncController, model.OperationRequestedByImageTracking)
-}
-
-func (s *Store) pgClaimNextPendingGitHubSyncImportOperation() (model.Operation, bool, error) {
-	return s.pgClaimNextPendingOperationWithFilter(`
-  AND type = $2
-  AND requested_by_id IN ($3, $4)
-`, model.OperationTypeImport, model.OperationRequestedByGitHubSyncController, model.OperationRequestedByImageTracking)
-}
-
-func (s *Store) pgClaimNextPendingOperationWithFilter(extraWhere string, args ...any) (model.Operation, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Operation{}, false, fmt.Errorf("begin claim operation transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	queryArgs := append([]any{model.OperationStatusPending}, args...)
-	query := `
-WITH next_op AS (
-	SELECT id
-	FROM fugue_operations
-	WHERE status = $1
-	  AND NOT EXISTS (SELECT 1 FROM fugue_tenants t WHERE t.id=fugue_operations.tenant_id AND t.status='access-held')
-` + extraWhere + `
-	ORDER BY created_at ASC
-	FOR UPDATE SKIP LOCKED
-	LIMIT 1
-)
-SELECT ` + operationread.AliasedColumns(true) + `
-FROM fugue_operations o
-JOIN next_op n ON n.id = o.id
-`
-	op, err := scanOperation(tx.QueryRowContext(ctx, query, queryArgs...))
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return model.Operation{}, false, nil
-		}
-		return model.Operation{}, false, fmt.Errorf("claim next pending operation: %w", err)
-	}
-
-	now := time.Now().UTC()
-	op.OperationWait = model.OperationWait{}
-	if operationRequiresManagedController(op.Type) {
-		op.Status = model.OperationStatusRunning
-		op.ExecutionMode = model.ExecutionModeManaged
-		op.StartedAt = &now
-		op.ResultMessage = defaultInFlightOperationMessage(op)
-	} else {
-		runtimeType, err := s.pgRuntimeTypeTx(ctx, tx, op.TargetRuntimeID)
-		if err != nil {
-			return model.Operation{}, false, err
-		}
-		if runtimeType == model.RuntimeTypeExternalOwned {
-			op.Status = model.OperationStatusWaitingAgent
-			op.ExecutionMode = model.ExecutionModeAgent
-			op.AssignedRuntimeID = op.TargetRuntimeID
-			op.ResultMessage = "task dispatched to external runtime agent"
-		} else {
-			op.Status = model.OperationStatusRunning
-			op.ExecutionMode = model.ExecutionModeManaged
-			op.StartedAt = &now
-			op.ResultMessage = defaultInFlightOperationMessage(op)
-		}
-	}
-	op.UpdatedAt = now
-
-	app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
-	if err != nil {
-		return model.Operation{}, false, mapDBErr(err)
-	}
-	if err := applyInFlightOperationToAppModel(&app, &op); err != nil {
-		return model.Operation{}, false, err
-	}
-
-	if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_operations
-SET status = $2,
-	execution_mode = $3,
-	assigned_runtime_id = $4,
- controller_wait = jsonb_build_object('status', $2::text),
-	result_message = $5,
-	started_at = $6,
-	updated_at = $7
-WHERE id = $1
-`, op.ID, op.Status, op.ExecutionMode, op.AssignedRuntimeID, op.ResultMessage, op.StartedAt, op.UpdatedAt); err != nil {
-		return model.Operation{}, false, fmt.Errorf("update claimed operation %s: %w", op.ID, err)
-	}
-	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
-		return model.Operation{}, false, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return model.Operation{}, false, fmt.Errorf("commit claim operation transaction: %w", err)
 	}
 	return op, true, nil
 }
@@ -3524,7 +3421,7 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 			return model.Operation{}, err
 		}
 	}
-	if runtimeID != "" && op.AssignedRuntimeID != runtimeID {
+	if runtimeID != "" && (op.AssignedRuntimeID != runtimeID || op.ExecutionMode != model.ExecutionModeAgent || op.Status != model.OperationStatusWaitingAgent) {
 		return model.Operation{}, ErrNotFound
 	}
 	if !operationCanTransitionToCompleted(op) || op.Type == model.OperationTypeDatabaseReplicaRetire {
@@ -4005,7 +3902,7 @@ ORDER BY created_at ASC
 	return ops, nil
 }
 
-func (s *Store) pgRequeueManagedOperationGuarded(id, message string, reason model.OperationWaitReason, guard *operationFinalizationGuard) (model.Operation, error) {
+func (s *Store) pgRequeueManagedOperationGuarded(expected model.Operation, message string, reason model.OperationWaitReason) (model.Operation, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -4015,43 +3912,49 @@ func (s *Store) pgRequeueManagedOperationGuarded(id, message string, reason mode
 	}
 	defer tx.Rollback()
 
-	op, err := s.pgGetOperationTx(ctx, tx, id, true)
+	op, err := s.pgGetOperationTx(ctx, tx, expected.ID, true)
 	if err != nil {
 		return model.Operation{}, mapDBErr(err)
 	}
-	if !isRequeueableManagedOperation(op) {
+	if !operationexecution.CanRequeue(op) {
 		return model.Operation{}, ErrConflict
 	}
 
-	app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
-	if err != nil {
-		return model.Operation{}, mapDBErr(err)
+	if !operationexecution.OwnsAttempt(expected, op) {
+		return model.Operation{}, ErrConflict
 	}
-
-	if err := validateOperationFinalization(op, app, guard); err != nil {
-		return model.Operation{}, err
-	}
-
-	requeueManagedOperationState(&op, message, reason, time.Now())
-	if reason != "" && op.WaitReason == "" {
-		return model.Operation{}, ErrInvalidInput
-	}
-	if err := applyInFlightOperationToAppModel(&app, &op); err != nil {
-		return model.Operation{}, err
-	}
-	if err := s.pgUpdateOperationTx(ctx, tx, op); err != nil {
-		return model.Operation{}, err
-	}
-	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
-		return model.Operation{}, err
-	}
-	if err := s.notifyOperationTx(ctx, tx, op.ID); err != nil {
+	if err := s.requeueManagedTx(ctx, tx, &op, message, reason); err != nil {
 		return model.Operation{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return model.Operation{}, fmt.Errorf("commit requeue operation transaction: %w", err)
 	}
 	return op, nil
+}
+
+// The caller owns the running row lock and has checked recovery eligibility.
+func (s *Store) requeueManagedTx(ctx context.Context, tx *sql.Tx, op *model.Operation, message string, reason model.OperationWaitReason) error {
+	app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
+	if err != nil {
+		return mapDBErr(err)
+	}
+	requeueManagedOperationState(op, message, reason, time.Now())
+	if reason != "" && op.WaitReason == "" {
+		return ErrInvalidInput
+	}
+	if err := applyInFlightOperationToAppModel(&app, op); err != nil {
+		return err
+	}
+	if err := s.pgUpdateOperationTx(ctx, tx, *op); err != nil {
+		return err
+	}
+	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
+		return err
+	}
+	if err := s.notifyOperationTx(ctx, tx, op.ID); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *Store) pgRequeueInFlightManagedOperations(message string) (int, error) {
@@ -4096,24 +3999,10 @@ FOR UPDATE
 		if err != nil {
 			return 0, mapDBErr(err)
 		}
-		if !isRequeueableManagedOperation(op) {
+		if !operationexecution.CanRequeue(op) {
 			continue
 		}
-		app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
-		if err != nil {
-			return 0, mapDBErr(err)
-		}
-		requeueManagedOperationState(&op, message, "", time.Now())
-		if err := applyInFlightOperationToAppModel(&app, &op); err != nil {
-			return 0, err
-		}
-		if err := s.pgUpdateOperationTx(ctx, tx, op); err != nil {
-			return 0, err
-		}
-		if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
-			return 0, err
-		}
-		if err := s.notifyOperationTx(ctx, tx, op.ID); err != nil {
+		if err := s.requeueManagedTx(ctx, tx, &op, message, ""); err != nil {
 			return 0, err
 		}
 		requeued++

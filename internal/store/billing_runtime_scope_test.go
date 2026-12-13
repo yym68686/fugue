@@ -11,7 +11,7 @@ func deployBillingTestApp(t *testing.T, s *Store, tenantID, projectID, name stri
 	app := testkit.Must(s.CreateApp(tenantID, projectID, name, "", spec))(t)
 	deploySpec := app.Spec
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/"+name+".yaml", "done")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(op.ID, "/tmp/"+name+".yaml", "done")), "complete deploy operation")
 	deployed := testkit.Must(s.GetApp(app.ID))(t)
 	return deployed
 }

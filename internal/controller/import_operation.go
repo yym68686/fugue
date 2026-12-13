@@ -415,7 +415,7 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	s.updateOperationProgress(op.ID, fmt.Sprintf("import build completed; queued deploy operation %s", deployOp.ID))
 
 	message := fmt.Sprintf("import build completed; queued deploy operation %s", deployOp.ID)
-	completed, err := s.Store.CompleteManagedOperationWithResult(op.ID, "", message, &finalSpec, &finalSource)
+	completed, err := s.Store.CompleteManagedOperationGuarded(op, nil, "", message, &finalSpec, &finalSource, nil)
 	if err != nil {
 		return fmt.Errorf("complete import operation %s: %w", op.ID, err)
 	}

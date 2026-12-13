@@ -103,6 +103,9 @@ func ExecutionKey(op model.Operation) string {
 func (q *Queue) Claim(repo Repository, lane Lane, clock func() time.Time, observe func(Event)) (model.Operation, bool, error) {
 	q.claimMu.Lock()
 	defer q.claimMu.Unlock()
+	// A skipped lock or access hold can leave the pending row unchanged.
+	// Refresh after contention, but never retry the same ID in this turn.
+	missed := map[string]bool{}
 	for {
 		now := time.Now().UTC()
 		if clock != nil {
@@ -112,7 +115,8 @@ func (q *Queue) Claim(repo Repository, lane Lane, clock func() time.Time, observ
 		if err != nil {
 			return model.Operation{}, false, fmt.Errorf("list active operations: %w", err)
 		}
-		if changed, err := cancelDeploysSupersededByDeletion(repo, activeOps); err != nil {
+		snapshot := policy.NewSnapshot(activeOps, nil)
+		if changed, err := cancelDeploysSupersededByDeletion(repo, activeOps, snapshot); err != nil {
 			return model.Operation{}, false, err
 		} else if changed {
 			continue
@@ -121,31 +125,27 @@ func (q *Queue) Claim(repo Repository, lane Lane, clock func() time.Time, observ
 		if err != nil {
 			return model.Operation{}, false, fmt.Errorf("list apps: %w", err)
 		}
-		snapshot := policy.NewSnapshot(activeOps, apps)
+		snapshot.SetApps(apps)
 
 		restartScan := false
 		for _, op := range activeOps {
-			if op.Status != model.OperationStatusPending {
+			if op.Status != model.OperationStatusPending || missed[op.ID] {
 				continue
 			}
 			if policy.LaneFor(op) != lane {
 				continue
 			}
-			if !policy.RetryReady(op, now) || len(policy.ClaimTurnBlockers(op, snapshot.ActiveByApp[op.AppID])) > 0 {
-				continue
-			}
-			app, ok := snapshot.AppsByID[op.AppID]
-			var decision policy.Decision
-			if ok && op.Type == model.OperationTypeDeploy {
-				decision = snapshot.EvaluateDependencies(op, app, now)
-			}
+			decision := snapshot.Evaluate(op, now)
+			app := snapshot.AppsByID[op.AppID]
 			if terminalReason := decision.Failure; terminalReason != "" {
 				notify(observe, Event{Kind: Blocking, Lane: lane, Operation: op, App: app, Message: terminalReason})
 				failed, written, failErr := repo.FailBeforeClaim(op, terminalReason)
 				if failErr != nil {
 					return model.Operation{}, false, fmt.Errorf("fail blocked pending operation %s: %w", op.ID, failErr)
 				}
-				if written {
+				if !written {
+					missed[op.ID] = true
+				} else {
 					notify(observe, Event{Kind: Failed, Lane: lane, Operation: failed, App: app, Message: terminalReason})
 				}
 				restartScan = true
@@ -159,6 +159,7 @@ func (q *Queue) Claim(repo Repository, lane Lane, clock func() time.Time, observ
 				return model.Operation{}, false, fmt.Errorf("try claim operation %s: %w", op.ID, claimErr)
 			}
 			if !claimedOK {
+				missed[op.ID] = true
 				restartScan = true
 				break
 			}
@@ -176,17 +177,10 @@ func (q *Queue) Claim(repo Repository, lane Lane, clock func() time.Time, observ
 // A deletion must not wait for the readiness of the workload being removed.
 // The queue's write port restricts supersession to deploy operations;
 // database transitions and migrations retain their existing safety gates.
-func cancelDeploysSupersededByDeletion(repo Repository, operations []model.Operation) (bool, error) {
-	deletes := map[string]model.Operation{}
-	for _, op := range operations {
-		if op.Type == model.OperationTypeDelete {
-			deletes[op.AppID] = op
-		}
-	}
+func cancelDeploysSupersededByDeletion(repo Repository, operations []model.Operation, snapshot policy.Snapshot) (bool, error) {
 	changed := false
 	for _, op := range operations {
-		deletion, ok := deletes[op.AppID]
-		if !ok || op.Type != model.OperationTypeDeploy || (op.Status != model.OperationStatusPending && op.Status != model.OperationStatusRunning) || deletion.CreatedAt.Before(op.CreatedAt) {
+		if !snapshot.SupersededByDeletion(op) {
 			continue
 		}
 		canceled, err := repo.CancelSupersededDeploy(op.ID, "deployment superseded by app deletion")

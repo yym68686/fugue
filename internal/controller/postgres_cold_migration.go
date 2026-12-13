@@ -32,11 +32,14 @@ func (s *Service) executeManagedDatabaseColdMigration(ctx context.Context, op mo
 	if _, err := s.coldRecoveryPlacements(ctx, c, app, preflight, pg.PrimaryNodeName); err != nil {
 		return err
 	}
+	if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
+		return err
+	}
 	st, rv, err := s.prepareColdState(ctx, c, op, app, source, pg, targetRuntime)
 	if err != nil {
 		return err
 	}
-	if err := s.ensureOperationStillActive(op.ID); err != nil {
+	if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 		return err
 	}
 	if err := s.verifyColdSourceIdentity(ctx, c, ns, st); err != nil {
@@ -222,7 +225,7 @@ func (s *Service) executeManagedDatabaseColdMigration(ctx context.Context, op mo
 	if err != nil || !found || pod.Spec.NodeName != st.TargetNode {
 		return fmt.Errorf("recovered primary is not on the requested destination node")
 	}
-	if err := s.ensureOperationStillActive(op.ID); err != nil {
+	if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 		return err
 	}
 	if err := s.restoreColdTargetHA(ctx, c, ns, st, app, &pg, scheduling, op.ID); err != nil {
@@ -250,7 +253,7 @@ func (s *Service) executeManagedDatabaseColdMigration(ctx context.Context, op mo
 	}
 	// Commit the chosen cluster before its Service is reconciled. Subsequent
 	// releases/configuration render the same stable hostname and target selector.
-	if _, err := s.Store.CommitColdPostgresTarget(op.ID, st.SourceSpecHash, pg); err != nil {
+	if _, err := s.Store.CommitColdPostgresTarget(op, st.SourceSpecHash, pg); err != nil {
 		return err
 	}
 	st.Phase = "cutover"
@@ -263,7 +266,7 @@ func (s *Service) executeManagedDatabaseColdMigration(ctx context.Context, op mo
 	}
 	// Database cutover must not reconcile the consumer's Deployment or adopt
 	// unrelated app/Cluster drift. The subsequent app move owns its rollout.
-	if err := s.ensureOperationStillActive(op.ID); err != nil {
+	if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 		return err
 	}
 	if err := switchColdStableService(ctx, c, ns, st); err != nil {
@@ -286,7 +289,7 @@ func (s *Service) executeManagedDatabaseColdMigration(ctx context.Context, op mo
 			return err
 		}
 	}
-	_, err = s.Store.CompleteManagedOperationWithResult(op.ID, "", "verified cold database migration to "+st.TargetRuntime, &fresh.Spec, nil)
+	_, err = s.Store.CompleteManagedOperationGuarded(op, nil, "", "verified cold database migration to "+st.TargetRuntime, &fresh.Spec, nil, nil)
 	return err
 }
 

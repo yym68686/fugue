@@ -4,6 +4,7 @@ import (
 	"context"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"io"
@@ -20,7 +21,7 @@ func TestConstraintPolicyCompletesWithoutKubernetesOrImageAvailability(t *testin
 	desired.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{LatencyCohortModel: true}
 	op, err := st.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, DesiredSpec: desired, ExecutionMode: model.ExecutionModeManaged})
 	mustNoErr(t, err)
-	op, claimed, err := st.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), err)
 	// KubectlApply is on and there is no usable Kubernetes configuration or
 	// registry inspector. A constraint edit must not enter either dependency.

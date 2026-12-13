@@ -60,7 +60,7 @@ func (s *Service) executeManagedPostgresStorageGrowth(ctx context.Context, op mo
 	var baseline postgresStorageWitness
 	var snapshot postgresStorageSnapshot
 	guard := func() error {
-		if err := s.ensureOperationStillActive(op.ID); err != nil {
+		if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 			return err
 		}
 		var err error
@@ -94,7 +94,7 @@ func (s *Service) executeManagedPostgresStorageGrowth(ctx context.Context, op mo
 	if err := guard(); err != nil {
 		return err
 	}
-	if err := s.ensureOperationStillActive(op.ID); err != nil {
+	if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 		return err
 	}
 	// This compare-and-swap changes exactly one scalar field. It cannot adopt
@@ -109,7 +109,7 @@ func (s *Service) executeManagedPostgresStorageGrowth(ctx context.Context, op mo
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
-		if err := s.ensureOperationStillActive(op.ID); err != nil {
+		if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 			return err
 		}
 		current, err := s.observePostgresStorageSnapshot(waitCtx, client, namespace, clusterName, target.Postgres)
@@ -150,17 +150,17 @@ func (s *Service) executeManagedPostgresStorageGrowth(ctx context.Context, op mo
 	finalPostgres := *model.CloneAppPostgresSpec(&target.Postgres)
 	finalPostgres.StorageSize = size
 	finalSpec := app.Spec
-	if err := s.ensureOperationStillActive(op.ID); err != nil {
+	if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 		return err
 	}
 	if target.AppOwned || strings.TrimSpace(target.ServiceID) == "" {
 		finalSpec.Postgres = &finalPostgres
 	} else {
-		if _, err := s.updateAppBackingServicePostgres(target.ServiceID, app, finalPostgres); err != nil {
+		if _, err := s.updateAppBackingServicePostgres(target.ServiceID, app, finalPostgres, op); err != nil {
 			return err
 		}
 	}
-	if err := s.ensureOperationStillActive(op.ID); err != nil {
+	if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 		return err
 	}
 	s.recordOperationEvidenceBestEffort(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID,
@@ -168,7 +168,7 @@ func (s *Service) executeManagedPostgresStorageGrowth(ctx context.Context, op mo
 		Severity: model.OperationEvidenceSeverityInfo, Confidence: model.OperationEvidenceConfidenceConfirmed,
 		SubjectKind: "Pod", SubjectNamespace: namespace, SubjectName: baseline.PodName, SubjectUID: baseline.PodUID,
 		Summary: "PVC and filesystem capacity converged with unchanged primary, postmaster and non-storage configuration", Payload: map[string]any{"storage_size": size, "pod_uid": baseline.PodUID, "postmaster_started_at": baseline.PostmasterStartedAt}})
-	_, err := s.Store.CompleteManagedOperationWithResult(op.ID, "", "managed postgres storage expanded in place; primary identity and SQL readiness verified", &finalSpec, nil)
+	_, err := s.Store.CompleteManagedOperationGuarded(op, nil, "", "managed postgres storage expanded in place; primary identity and SQL readiness verified", &finalSpec, nil, nil)
 	return err
 }
 

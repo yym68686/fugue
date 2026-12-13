@@ -26,7 +26,7 @@ func TestAppDatabaseImportRejectsSuspendedOrSuspendingManagedPostgres(t *testing
 			prepare: func(t *testing.T, stateStore *Store, app model.App, service model.BackingService) {
 				t.Helper()
 				op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDatabaseSuspend, AppID: app.ID, ServiceID: service.ID}))(t)
-				testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(op.ID, "", "database suspended")), "complete suspend")
+				testkit.NoErr(t, testkit.Err(stateStore.completeFixture(op.ID, "", "database suspended")), "complete suspend")
 			},
 		},
 	} {
@@ -77,7 +77,7 @@ func appDatabaseImportLifecycleFixture(t *testing.T) (*Store, model.App, model.B
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned managed postgres, got %+v", app.BackingServices)
 	zero := 0
 	scale := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(scale.ID, "", "disabled for database import lifecycle test")), "complete app disable")
+	testkit.NoErr(t, testkit.Err(stateStore.completeFixture(scale.ID, "", "disabled for database import lifecycle test")), "complete app disable")
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	upload := testkit.Must(stateStore.CreateSourceUpload(tenant.ID, "dump.sql", "application/sql", []byte("select 1;")))(t)
 	return stateStore, app, app.BackingServices[0], upload

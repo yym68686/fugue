@@ -39,7 +39,7 @@ func TestPostgresScaleBillingEnforcesLimitsWithoutBlockingRecovery(t *testing.T)
 			spec.Replicas = tt.start
 			deploy, err := s.CreateOperation(model.Operation{Type: model.OperationTypeDeploy, TenantID: tenant.ID, AppID: app.ID, DesiredSpec: &spec})
 			mustNoErr(t, err)
-			testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deploy.ID, "", "fixture deployed")))
+			testkit.NoErr(t, testkit.Err(s.completeFixture(deploy.ID, "", "fixture deployed")))
 			if tt.start > 1 {
 				// Represent a historical allocation already above the current cap.
 				capacity = model.BillingResourceSpecFromResourceSpec(resources)

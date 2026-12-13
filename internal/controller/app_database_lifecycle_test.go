@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
@@ -329,13 +330,13 @@ func TestManagedPostgresLifecycleClaimOwnershipRejectsRequeue(t *testing.T) {
 	expected := model.Operation{ID: "op_lifecycle", Status: model.OperationStatusRunning, ExecutionMode: model.ExecutionModeManaged, StartedAt: &started}
 	current := expected
 	current.StartedAt = &storedStarted
-	testkit.Require(t, managedPostgresLifecycleClaimMatches(expected, current), "expected the same PostgreSQL-backed microsecond claim timestamp to match")
+	testkit.Require(t, operationexecution.OwnsAttempt(expected, current), "expected the same PostgreSQL-backed microsecond claim timestamp to match")
 	current.Status = model.OperationStatusPending
-	testkit.Require(t, !managedPostgresLifecycleClaimMatches(expected, current), "expected a requeued pending operation not to remain owned by the old worker")
+	testkit.Require(t, !operationexecution.OwnsAttempt(expected, current), "expected a requeued pending operation not to remain owned by the old worker")
 	current.Status = model.OperationStatusRunning
 	reclaimedStarted := storedStarted.Add(time.Microsecond)
 	current.StartedAt = &reclaimedStarted
-	testkit.Require(t, !managedPostgresLifecycleClaimMatches(expected, current), "expected a newly claimed generation of the same operation ID not to match")
+	testkit.Require(t, !operationexecution.OwnsAttempt(expected, current), "expected a newly claimed generation of the same operation ID not to match")
 }
 
 func TestManagedPostgresLifecycleApplyUpdatesExistingClusterHibernationAnnotation(t *testing.T) {

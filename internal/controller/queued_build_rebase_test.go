@@ -3,7 +3,9 @@ package controller
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -21,17 +23,26 @@ func TestQueuedBuildExecutionPreservesScaleAfterEnqueue(t *testing.T) {
 	testkit.Require(t, e == nil, e)
 	parent, e := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &app.Spec, DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "example/app:new"}})
 	testkit.Require(t, e == nil, e)
+	parent, claimed, e := queuetest.Start(st.OperationQueue(), parent)
+	if e != nil || !claimed {
+		t.Fatalf("claim parent import: %t %v", claimed, e)
+	}
+	// Scale arrives while the build runs. It is ahead of the generated
+	// deployment and takes effect after that deployment has been queued.
+	n := 2
+	scale, e := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &n})
+	testkit.Require(t, e == nil, e)
 	built := app.Spec
 	built.Image = "example/app:new"
 	deploy, e := st.CreateDeployOperationAfterImport(parent.ID, model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &built, DesiredSource: parent.DesiredSource})
 	testkit.Require(t, e == nil, e)
-	n := 2
-	scale, e := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &n})
-	testkit.Require(t, e == nil, e)
-	if _, e = st.CompleteManagedOperation(scale.ID, "", "scaled"); e != nil {
+	if _, e = st.CompleteManagedOperationGuarded(parent, nil, "", "build complete", &built, parent.DesiredSource, nil); e != nil {
 		t.Fatal(e)
 	}
-	op, ok, e := st.TryClaimPendingOperation(deploy.ID)
+	if _, e = storetest.Complete(st, scale.ID, "", "scaled"); e != nil {
+		t.Fatal(e)
+	}
+	op, ok, e := queuetest.Start(st.OperationQueue(), deploy)
 	testkit.Require(t, !(e != nil || !ok), "claim", e)
 	svc := &Service{Store: st, Renderer: runtime.Renderer{BaseDir: t.TempDir()}, Logger: log.New(io.Discard, "", 0)}
 	if e = svc.executeManagedOperation(context.Background(), op); e != nil {
@@ -59,10 +70,10 @@ func TestQueuedConfigurationEditSurvivesEarlierDeployCompletingLater(t *testing.
 	later.Env = map[string]string{}
 	second, e := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &later})
 	testkit.Require(t, e == nil, e)
-	if _, e = st.CompleteManagedOperation(first.ID, "", "earlier completed"); e != nil {
+	if _, e = storetest.Complete(st, first.ID, "", "earlier completed"); e != nil {
 		t.Fatal(e)
 	}
-	op, ok, e := st.TryClaimPendingOperation(second.ID)
+	op, ok, e := queuetest.Start(st.OperationQueue(), second)
 	testkit.Require(t, !(e != nil || !ok), "claim", e)
 	svc := &Service{Store: st, Renderer: runtime.Renderer{BaseDir: t.TempDir()}, Logger: log.New(io.Discard, "", 0)}
 	if e = svc.executeManagedOperation(context.Background(), op); e != nil {

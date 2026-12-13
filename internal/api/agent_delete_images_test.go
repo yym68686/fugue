@@ -4,6 +4,8 @@ import (
 	"context"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +30,7 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 	runtimeImageRef := pullBase + "/fugue-apps/example-demo:git-current"
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: runtimeImageRef, Ports: []int{80}, Replicas: 1, RuntimeID: externalRuntime.ID}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", ResolvedImageRef: imageRef}, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
 	deleteOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
-	claimed, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected delete operation to be claimable")
 	testkit.Requiref(t, claimed.ID == deleteOp.ID, "expected claimed delete operation %s, got %s", deleteOp.ID, claimed.ID)
 	testkit.Requiref(t, !(claimed.Status != model.OperationStatusWaitingAgent || claimed.AssignedRuntimeID != externalRuntime.ID), "expected waiting agent delete operation assigned to %s, got %+v", externalRuntime.ID, claimed)

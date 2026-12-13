@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -88,6 +89,7 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 				}
 				return destinationImageCacheVerification{Repo: "fugue-apps/demo", Target: target, Available: true, CanonicalDigest: actualDigest, ReferencedBlobs: []string{imageCacheVerifyTestBlob}, ReferencedBlobBytes: 128}, nil
 			}
+			op = queuetest.MustStart(t, state.OperationQueue(), op)
 			err = svc.executeManagedImportOperation(context.Background(), op, app)
 			wantSuccess := scenario == "source-only" || scenario == "target-present" || scenario == "pull-base" || scenario == "unresolved-shared"
 			testkit.Requiref(t, (err == nil) == wantSuccess, "success=%t error=%v", wantSuccess, err)

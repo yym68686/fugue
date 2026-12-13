@@ -2301,11 +2301,13 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod, cache: false}
       - name: Select independently declared endpoint maintenance
         id: selected
         env:
           BASE_SHA: ${{ github.event.before }}
-        run: bash scripts/ci_select_declaration.sh --dir ':(glob)deploy/environments/production/edge-offline/**/*.json' --regex '^deploy/environments/production/edge-offline/[a-z0-9-]+\.json$' --atom-err 'one offline intent per configuration release required' --output-flag changed --fail-on-main-drift '::error title=Superseded endpoint maintenance::Declaration, workflow, or a release dependency changed since checkout. No capacity policy was published.' --dep scripts/configure_edge_offline.py --dep scripts/configure_dynamic_quality.py --dep scripts/configure_business_exploration.py --dep scripts/reconfigure_physical_dns.py --dep scripts/bootstrap_cell_producer.py --dep scripts/publish_agent_edge_shadow.py --dep scripts/reconfigure_cell_producer.py --dep .github/workflows/ci.yml --unittest scripts.test_configure_edge_offline --validate-cmd scripts.configure_edge_offline
+        run: bash scripts/ci_select_declaration.sh --dir ':(glob)deploy/environments/production/edge-offline/**/*.json' --regex '^deploy/environments/production/edge-offline/[a-z0-9-]+\.json$' --atom-err 'one offline intent per configuration release required' --output-flag changed --fail-on-main-drift '::error title=Superseded endpoint maintenance::Declaration, workflow, or a release dependency changed since checkout. No capacity policy was published.' --dep cmd/fugue-offline-preview --dep internal/platformproducer --dep internal/platformconfig --dep internal/model --dep go.mod --dep go.sum --dep scripts/configure_edge_offline.py --dep scripts/configure_dynamic_quality.py --dep scripts/configure_business_exploration.py --dep scripts/reconfigure_physical_dns.py --dep scripts/bootstrap_cell_producer.py --dep scripts/publish_agent_edge_shadow.py --dep scripts/reconfigure_cell_producer.py --dep .github/workflows/ci.yml --unittest scripts.test_configure_edge_offline --unittest scripts.test_configure_edge_offline_recovery --validate-cmd scripts.configure_edge_offline
       - name: Publish fenced endpoint maintenance without rebuilding code
         if: steps.selected.outputs.changed == 'true'
         env:
@@ -2354,13 +2356,15 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod, cache: false}
       - name: Validate exact unchanged quality configuration
         id: configuration
         run: |
           set -euo pipefail
           [[ "$CONFIG" =~ ^deploy/environments/production/routing-dynamic-quality/[a-z0-9][a-z0-9-]*\.json$ ]]
           git fetch origin main
-          if git diff --quiet HEAD origin/main -- "$CONFIG" .github/workflows/ci.yml scripts/configure_dynamic_quality.py scripts/test_configure_dynamic_quality.py scripts/dns_availability_recovery.py scripts/test_dns_availability_recovery.py scripts/configure_business_exploration.py scripts/test_configure_business_exploration.py scripts/reconfigure_physical_dns.py scripts/bootstrap_cell_producer.py scripts/publish_agent_edge_shadow.py scripts/reconfigure_cell_producer.py scripts/observe_front_candidate.py scripts/stage_dns_authority_transition.py; then
+          if git diff --quiet HEAD origin/main -- "$CONFIG" .github/workflows/ci.yml cmd/fugue-offline-preview internal/platformproducer internal/platformconfig internal/model go.mod go.sum scripts/configure_edge_offline.py scripts/configure_dynamic_quality.py scripts/test_configure_dynamic_quality.py scripts/dns_availability_recovery.py scripts/test_dns_availability_recovery.py scripts/configure_business_exploration.py scripts/test_configure_business_exploration.py scripts/reconfigure_physical_dns.py scripts/bootstrap_cell_producer.py scripts/publish_agent_edge_shadow.py scripts/reconfigure_cell_producer.py scripts/observe_front_candidate.py scripts/stage_dns_authority_transition.py; then
             python3 -m unittest scripts.test_configure_dynamic_quality scripts.test_configure_business_exploration scripts.test_dns_availability_recovery scripts.test_stage_dns_authority_transition
             python3 -m scripts.configure_dynamic_quality "$CONFIG" --validate-only
             echo 'selected=true' >> "$GITHUB_OUTPUT"
@@ -5784,46 +5788,15 @@ jobs:
       - name: Record the active worker and API before the rollout
         if: steps.backup_execution_rollout.outputs.selected == 'true'
         env:
-          API_REVISION: ${{ steps.backup_execution_rollout.outputs.api_revision }}
-          PREVIOUS_REVISION: ${{ steps.backup_execution_rollout.outputs.previous }}
-          MAINTENANCE_STANDBY: ${{ steps.backup_execution_rollout.outputs.maintenance_standby }}
-          MAINTENANCE_ROLLBACK: ${{ steps.backup_execution_rollout.outputs.maintenance_rollback }}
-          MAINTENANCE_ACTIVE: ${{ steps.backup_execution_rollout.outputs.maintenance_active }}
-        run: |
-          set -euo pipefail
-          directory=deploy/releases/backup-execution-worker
-          prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/artifact-receipt.json"
-          api="$RUNNER_TEMP/backup-execution-api-artifact/fugue-api-artifact-receipt.json"
-          maintenance=()
-          if [[ "$MAINTENANCE_STANDBY" == true ]]; then maintenance+=(--maintenance-standby); fi
-          if [[ "$MAINTENANCE_ROLLBACK" == true ]]; then maintenance+=(--maintenance-rollback); fi
-          if [[ "$MAINTENANCE_ACTIVE" == true ]]; then maintenance+=(--maintenance-active); fi
-          python3 -B -m scripts.verify_backup_execution_rollout "$directory/database.json" "$directory/intent.json" \
-            "$api" "$prior" "$prior" "$API_REVISION" "$PREVIOUS_REVISION" "${maintenance[@]}" \
-            > "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json"
+          ROLLOUT_SELECTION: ${{ toJSON(steps.backup_execution_rollout.outputs) }}
+        run: python3 -B -m scripts.verify_backup_execution_rollout before > "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: backup-execution-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify the new worker commits a scan under the same ownership epoch
         if: steps.backup_execution_rollout.outputs.selected == 'true'
         env:
-          API_REVISION: ${{ steps.backup_execution_rollout.outputs.api_revision }}
-          MAINTENANCE_STANDBY: ${{ steps.backup_execution_rollout.outputs.maintenance_standby }}
-          MAINTENANCE_ROLLBACK: ${{ steps.backup_execution_rollout.outputs.maintenance_rollback }}
-          MAINTENANCE_ACTIVE: ${{ steps.backup_execution_rollout.outputs.maintenance_active }}
-        run: |
-          set -euo pipefail
-          directory=deploy/releases/backup-execution-worker
-          prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/artifact-receipt.json"
-          api="$RUNNER_TEMP/backup-execution-api-artifact/fugue-api-artifact-receipt.json"
-          current="$RUNNER_TEMP/fugue-component-artifact/fugue-backup-execution-worker-artifact-receipt.json"
-          maintenance=()
-          if [[ "$MAINTENANCE_STANDBY" == true ]]; then maintenance+=(--maintenance-standby); fi
-          if [[ "$MAINTENANCE_ROLLBACK" == true ]]; then maintenance+=(--maintenance-rollback); fi
-          if [[ "$MAINTENANCE_ACTIVE" == true ]]; then maintenance+=(--maintenance-active); fi
-          python3 -B -m scripts.verify_backup_execution_rollout "$directory/database.json" "$directory/intent.json" \
-            "$api" "$prior" "$current" "$API_REVISION" "$GITHUB_SHA" \
-            --before "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json" "${maintenance[@]}" \
-            > "$RUNNER_TEMP/fugue-backup-execution-after-rollout.json"
+          ROLLOUT_SELECTION: ${{ toJSON(steps.backup_execution_rollout.outputs) }}
+        run: python3 -B -m scripts.verify_backup_execution_rollout after > "$RUNNER_TEMP/fugue-backup-execution-after-rollout.json"
       - name: Retain the independent backup execution rollout evidence
         if: ${{ !cancelled() && steps.backup_execution_rollout.outputs.selected == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

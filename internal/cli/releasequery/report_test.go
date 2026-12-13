@@ -54,3 +54,29 @@ func TestDirectCommitState(t *testing.T) {
 		}
 	}
 }
+
+func TestStagesRequireIndependentEvidence(t *testing.T) {
+	for _, tc := range []struct{ outcome, commit, receipt, build, observed, first, rollout, drain string }{
+		{"preflight_blocked", "not_committed", "", "", "", "intent", "unverified", "unverified"},
+		{"preflight_passed", "unknown", "", "", "", "build", "unverified", "unverified"},
+		{"draining", "not_committed", "pending", "image", "old", "rollout", "waiting", "waiting"},
+		{"verified", "committed", "receipt", "image", "old", "rollout", "unverified", "unverified"},
+		{"stable", "committed", "receipt", "image", "new", "rollout", "unverified", "unverified"},
+		{"verified", "committed", "receipt", "image", "new", "consumer_selection", "confirmed", "unverified"},
+		{"compensated", "unknown", "receipt", "image", "old", "rollout", "blocked", "unverified"},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			v := Explanation{Attempt: Attempt{Revision: "new", IntentGeneration: 2, PlanDigest: "plan", Receipt: tc.receipt, Outcome: tc.outcome, CommitState: tc.commit}, ObservedRevision: tc.observed}
+			v.describeStages(tc.build)
+			if len(v.Stages) != 6 || v.FirstUnmet != tc.first {
+				t.Fatalf("wrong first unconfirmed stage %+v", v)
+			}
+			if v.Stages[2].State != tc.rollout || v.Stages[5].State != tc.drain {
+				t.Fatalf("rollout and drain were conflated: %+v", v.Stages)
+			}
+			if v.Stages[3].State != "unverified" || v.Stages[4].State != "unverified" {
+				t.Fatal("historical commit cannot prove selection or traffic")
+			}
+		})
+	}
+}

@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -197,7 +200,7 @@ func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
 	source := *app.Source
 	source.CommitSHA = "newcommit"
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.GitHubSyncImport); err != nil {
 		t.Fatalf("claim failed github sync import: %v", err)
 	} else if !found {
 		t.Fatal("expected failed github sync import")
@@ -225,7 +228,7 @@ func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
 	source := *app.Source
 	source.CommitSHA = "newcommit"
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.GitHubSyncImport); err != nil {
 		t.Fatalf("claim failed github sync import: %v", err)
 	} else if !found {
 		t.Fatal("expected failed github sync import")
@@ -257,7 +260,7 @@ func TestSyncGitHubAppsRetriesTransientControlPlaneFailureQuickly(t *testing.T) 
 	source := *app.Source
 	source.CommitSHA = "newcommit"
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.GitHubSyncActivate); err != nil {
 		t.Fatalf("claim failed github sync deploy: %v", err)
 	} else if !found {
 		t.Fatal("expected failed github sync deploy")
@@ -286,16 +289,16 @@ func TestSyncGitHubAppsSkipsDeletedTombstoneAfterLaterFailure(t *testing.T) {
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "oldcommit", ImageNameSuffix: "web", ComposeService: "app"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	deleteOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
 		t.Fatal("expected delete operation")
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(deleteOp.ID, "/tmp/demo-delete.yaml", "deleted")), "complete delete operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, deleteOp.ID, "/tmp/demo-delete.yaml", "deleted")), "complete delete operation")
 	deploySpec := model.AppSpec{Image: "registry.example.com/demo:git-next", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	deploySource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "newcommit", ImageNameSuffix: "web", ComposeService: "app"}
 	failedDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec, DesiredSource: &deploySource}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate); err != nil {
 		t.Fatalf("claim deploy on tombstone: %v", err)
 	} else if !found {
 		t.Fatal("expected deploy on tombstone")
@@ -324,14 +327,14 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 	source := *app.Source
 	source.CommitSHA = "newcommit"
 	op1 := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.GitHubSyncImport); err != nil {
 		t.Fatalf("claim first failed github sync import: %v", err)
 	} else if !found {
 		t.Fatal("expected first failed github sync import")
 	}
 	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(op1.ID, "builder unavailable")), "fail first github sync import")
 	op2 := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.GitHubSyncImport); err != nil {
 		t.Fatalf("claim second failed github sync import: %v", err)
 	} else if !found {
 		t.Fatal("expected second failed github sync import")
@@ -363,7 +366,7 @@ func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.
 	for attempt := 0; attempt < 3; attempt++ {
 		failedOp, err = stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source})
 		mustNoErr(t, err)
-		if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+		if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.GitHubSyncImport); err != nil {
 			t.Fatalf("claim failed github sync import %d: %v", attempt+1, err)
 		} else if !found {
 			t.Fatalf("expected failed github sync import %d", attempt+1)
@@ -401,7 +404,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 	source.CommitSHA = "newcommit"
 	for attempt := 0; attempt < 3; attempt++ {
 		autoOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-		if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+		if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.GitHubSyncImport); err != nil {
 			t.Fatalf("claim failed github sync import %d: %v", attempt+1, err)
 		} else if !found {
 			t.Fatalf("expected failed github sync import %d", attempt+1)
@@ -414,7 +417,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 	manualSpec.Env = map[string]string{"TELEGRAM_DELIVERY_MODE": "webhook"}
 	manualSpec.PersistentStorage = nil
 	manualOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredSpec: &manualSpec, DesiredSource: &source}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundImport); err != nil {
 		t.Fatalf("claim manual import: %v", err)
 	} else if !found {
 		t.Fatal("expected manual import")

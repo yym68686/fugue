@@ -181,7 +181,7 @@ func (s *Service) executeManagedDatabaseSwitchoverOperation(
 
 	message := fmt.Sprintf("managed postgres switched over from %s to %s", sourceRuntimeID, targetRuntimeID)
 	_, err = s.Store.CompleteManagedPostgresSwitchoverWithPlacement(
-		op.ID,
+		op,
 		finalBundle.ManifestPath,
 		message,
 		managedPostgresPlacementMutation(app, *target, *currentDatabase, finalPostgres, placementAfter),
@@ -323,7 +323,7 @@ func (s *Service) executeBoundManagedDatabaseSwitchoverOperation(
 
 	message := fmt.Sprintf("managed postgres service %s switched over from %s to %s", target.ServiceID, sourceRuntimeID, targetRuntimeID)
 	_, err = s.Store.CompleteManagedPostgresSwitchoverWithPlacement(
-		op.ID,
+		op,
 		finalBundle.ManifestPath,
 		message,
 		managedPostgresPlacementMutation(app, target, *currentDatabase, finalPostgres, placementAfter),
@@ -342,39 +342,20 @@ func (s *Service) executeBoundManagedDatabaseSwitchoverOperation(
 	return nil
 }
 
-func (s *Service) updateAppBackingServicePostgres(serviceID string, app model.App, postgres model.AppPostgresSpec, operations ...model.Operation) (model.App, error) {
-	spec := model.BackingServiceSpec{Postgres: &postgres}
-	var updated model.BackingService
-	var err error
-	if len(operations) == 1 && operations[0].Type == storagerecovery.OperationType {
-		current, readErr := s.Store.GetBackingService(serviceID)
-		if readErr != nil {
-			return model.App{}, readErr
-		}
-		if current.Spec.Postgres == nil {
-			return model.App{}, fmt.Errorf("recovery service is not PostgreSQL")
-		}
-		updated, err = s.Store.UpdateRecoveryPostgresSpec(operations[0].ID, store.PostgresSpecFingerprint(*current.Spec.Postgres), postgres)
-	} else {
-		updated, err = s.Store.UpdateBackingServiceSpec(serviceID, spec)
-	}
-	if err != nil {
-		return model.App{}, err
-	}
-	next := app
-	replaced := false
-	for index, service := range next.BackingServices {
-		if strings.TrimSpace(service.ID) != strings.TrimSpace(serviceID) {
+func (s *Service) updateAppBackingServicePostgres(serviceID string, app model.App, postgres model.AppPostgresSpec, op model.Operation) (model.App, error) {
+	for i, previous := range app.BackingServices {
+		if previous.ID != serviceID {
 			continue
 		}
-		next.BackingServices[index] = updated
-		replaced = true
-		break
+		updated, err := s.Store.UpdateBoundPostgresForOperation(op, previous, postgres)
+		if err != nil {
+			return model.App{}, err
+		}
+		app.BackingServices = append([]model.BackingService(nil), app.BackingServices...)
+		app.BackingServices[i] = updated
+		return app, nil
 	}
-	if !replaced {
-		next.BackingServices = append(next.BackingServices, updated)
-	}
-	return next, nil
+	return model.App{}, store.ErrConflict
 }
 
 func appWithBackingServicePostgres(serviceID string, app model.App, postgres model.AppPostgresSpec) (model.App, error) {
@@ -514,6 +495,10 @@ func (s *Service) executeManagedDatabaseLocalizeOperation(
 	op model.Operation,
 	app model.App,
 ) error {
+	return s.localizeManagedDatabase(ctx, op, app, desiredPostgresSpec(op))
+}
+
+func (s *Service) localizeManagedDatabase(ctx context.Context, op model.Operation, app model.App, requested *model.AppPostgresSpec) error {
 	if !s.Config.KubectlApply {
 		return fmt.Errorf("database localize requires kubernetes apply mode")
 	}
@@ -526,7 +511,7 @@ func (s *Service) executeManagedDatabaseLocalizeOperation(
 		return fmt.Errorf("managed postgres is not configured for app %s", app.ID)
 	}
 	if strings.TrimSpace(target.ServiceID) != "" && !target.AppOwned {
-		return s.executeBoundManagedDatabaseLocalizeOperation(ctx, op, app, *target)
+		return s.executeBoundManagedDatabaseLocalizeOperation(ctx, op, app, *target, requested)
 	}
 	currentDatabase := &target.Postgres
 	sourceRuntimeID := strings.TrimSpace(op.SourceRuntimeID)
@@ -537,8 +522,8 @@ func (s *Service) executeManagedDatabaseLocalizeOperation(
 		sourceRuntimeID = strings.TrimSpace(app.Spec.RuntimeID)
 	}
 	targetRuntimeID := strings.TrimSpace(op.TargetRuntimeID)
-	if targetRuntimeID == "" && op.DesiredSpec != nil && op.DesiredSpec.Postgres != nil {
-		targetRuntimeID = strings.TrimSpace(op.DesiredSpec.Postgres.RuntimeID)
+	if targetRuntimeID == "" && requested != nil {
+		targetRuntimeID = strings.TrimSpace(requested.RuntimeID)
 	}
 	if targetRuntimeID == "" {
 		targetRuntimeID = strings.TrimSpace(app.Spec.RuntimeID)
@@ -546,7 +531,7 @@ func (s *Service) executeManagedDatabaseLocalizeOperation(
 	if sourceRuntimeID == "" || targetRuntimeID == "" {
 		return fmt.Errorf("database localize operation %s missing source or target runtime", op.ID)
 	}
-	desiredDatabase := databaseLocalizeDesiredPostgresSpec(currentDatabase, desiredPostgresSpec(op))
+	desiredDatabase := databaseLocalizeDesiredPostgresSpec(currentDatabase, requested)
 	storageMigrationRequired := managedPostgresStorageMigrationRequired(currentDatabase, desiredDatabase)
 	storageTarget := databaseLocalizeStorageTarget(storageMigrationRequired, desiredDatabase)
 
@@ -591,8 +576,8 @@ func (s *Service) executeManagedDatabaseLocalizeOperation(
 		storageTarget = databaseLocalizeStorageTarget(storageMigrationRequired, desiredDatabase)
 	}
 	targetNodeName := ""
-	if op.DesiredSpec != nil && op.DesiredSpec.Postgres != nil {
-		targetNodeName = strings.TrimSpace(op.DesiredSpec.Postgres.PrimaryNodeName)
+	if requested != nil {
+		targetNodeName = strings.TrimSpace(requested.PrimaryNodeName)
 	}
 	inPlaceStorageExpansionRequired := managedPostgresInPlaceStorageExpansionRequired(currentDatabase, desiredDatabase, sourceRuntimeID, targetRuntimeID, targetNodeName)
 	if !inPlaceStorageExpansionRequired {
@@ -668,7 +653,7 @@ func (s *Service) executeManagedDatabaseLocalizeOperation(
 			cause := fmt.Errorf("wait for localized managed postgres standby %s replication catch-up: %w", targetPrimary, err)
 			return s.rollbackAppOwnedManagedPostgresStage(ctx, op, app, currentDatabase, cause)
 		}
-		if err := s.ensureOperationStillActive(op.ID); err != nil {
+		if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 			return s.rollbackAppOwnedManagedPostgresStage(ctx, op, app, currentDatabase, err)
 		}
 		s.updateManagedPostgresTransitionProgress(op.ID, fmt.Sprintf("standby %s is ready; requesting managed postgres localization switchover", targetPrimary))
@@ -698,7 +683,7 @@ func (s *Service) executeManagedDatabaseLocalizeOperation(
 			return recoverableManagedPostgresTransitionError("final convergence", fmt.Errorf("wait for localized managed postgres to settle: %w", err))
 		}
 	}
-	if err := s.ensureOperationStillActive(op.ID); err != nil {
+	if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 		return recoverableManagedPostgresTransitionError("completion", err)
 	}
 
@@ -706,11 +691,11 @@ func (s *Service) executeManagedDatabaseLocalizeOperation(
 	if targetNodeName != "" {
 		message = fmt.Sprintf("managed postgres localized to runtime %s node %s", targetRuntimeID, targetNodeName)
 	}
-	_, err = s.Store.CompleteManagedOperationWithResult(
-		op.ID,
+	_, err = s.Store.CompleteManagedOperationGuarded(op, nil,
 		finalBundle.ManifestPath,
 		message,
 		&finalSpec,
+		nil,
 		nil,
 	)
 	if err != nil {
@@ -732,6 +717,7 @@ func (s *Service) executeBoundManagedDatabaseLocalizeOperation(
 	op model.Operation,
 	app model.App,
 	target store.ManagedPostgresOperationTarget,
+	requested *model.AppPostgresSpec,
 ) error {
 	currentDatabase := &target.Postgres
 	sourceRuntimeID := strings.TrimSpace(op.SourceRuntimeID)
@@ -742,8 +728,8 @@ func (s *Service) executeBoundManagedDatabaseLocalizeOperation(
 		sourceRuntimeID = strings.TrimSpace(app.Spec.RuntimeID)
 	}
 	targetRuntimeID := strings.TrimSpace(op.TargetRuntimeID)
-	if targetRuntimeID == "" && op.DesiredSpec != nil && op.DesiredSpec.Postgres != nil {
-		targetRuntimeID = strings.TrimSpace(op.DesiredSpec.Postgres.RuntimeID)
+	if targetRuntimeID == "" && requested != nil {
+		targetRuntimeID = strings.TrimSpace(requested.RuntimeID)
 	}
 	if targetRuntimeID == "" {
 		targetRuntimeID = strings.TrimSpace(app.Spec.RuntimeID)
@@ -751,7 +737,7 @@ func (s *Service) executeBoundManagedDatabaseLocalizeOperation(
 	if sourceRuntimeID == "" || targetRuntimeID == "" {
 		return fmt.Errorf("database localize operation %s missing source or target runtime", op.ID)
 	}
-	desiredDatabase := databaseLocalizeDesiredPostgresSpec(currentDatabase, desiredPostgresSpec(op))
+	desiredDatabase := databaseLocalizeDesiredPostgresSpec(currentDatabase, requested)
 	storageMigrationRequired := managedPostgresStorageMigrationRequired(currentDatabase, desiredDatabase)
 	storageTarget := databaseLocalizeStorageTarget(storageMigrationRequired, desiredDatabase)
 
@@ -788,8 +774,8 @@ func (s *Service) executeBoundManagedDatabaseLocalizeOperation(
 		storageTarget = databaseLocalizeStorageTarget(storageMigrationRequired, desiredDatabase)
 	}
 	targetNodeName := ""
-	if op.DesiredSpec != nil && op.DesiredSpec.Postgres != nil {
-		targetNodeName = strings.TrimSpace(op.DesiredSpec.Postgres.PrimaryNodeName)
+	if requested != nil {
+		targetNodeName = strings.TrimSpace(requested.PrimaryNodeName)
 	}
 	inPlaceStorageExpansionRequired := managedPostgresInPlaceStorageExpansionRequired(currentDatabase, desiredDatabase, sourceRuntimeID, targetRuntimeID, targetNodeName)
 	if !inPlaceStorageExpansionRequired {
@@ -847,7 +833,8 @@ func (s *Service) executeBoundManagedDatabaseLocalizeOperation(
 		if err != nil {
 			return fmt.Errorf("prepare localized managed postgres service %s state: %w", target.ServiceID, err)
 		}
-		if _, err := s.applyManagedDesiredAppState(ctx, op.ID, stageApp, stageApp.Spec); err != nil {
+		app = stageApp
+		if _, err := s.applyManagedDesiredAppState(ctx, op.ID, app, app.Spec); err != nil {
 			cause := fmt.Errorf("prepare localized managed postgres service %s standby on runtime %s: %w", target.ServiceID, targetRuntimeID, err)
 			return s.rollbackBoundManagedPostgresStage(ctx, op, app, target.ServiceID, currentDatabase, cause)
 		}
@@ -870,7 +857,7 @@ func (s *Service) executeBoundManagedDatabaseLocalizeOperation(
 			cause := fmt.Errorf("wait for localized managed postgres service %s standby %s replication catch-up: %w", target.ServiceID, targetPrimary, err)
 			return s.rollbackBoundManagedPostgresStage(ctx, op, app, target.ServiceID, currentDatabase, cause)
 		}
-		if err := s.ensureOperationStillActive(op.ID); err != nil {
+		if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 			return s.rollbackBoundManagedPostgresStage(ctx, op, app, target.ServiceID, currentDatabase, err)
 		}
 		s.updateManagedPostgresTransitionProgress(op.ID, fmt.Sprintf("standby %s is ready; requesting managed postgres service %s localization switchover", targetPrimary, target.ServiceID))
@@ -904,7 +891,7 @@ func (s *Service) executeBoundManagedDatabaseLocalizeOperation(
 			return recoverableManagedPostgresTransitionError("final convergence", fmt.Errorf("wait for localized managed postgres service %s to settle: %w", target.ServiceID, err))
 		}
 	}
-	if err := s.ensureOperationStillActive(op.ID); err != nil {
+	if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
 		return recoverableManagedPostgresTransitionError("completion", err)
 	}
 
@@ -912,11 +899,11 @@ func (s *Service) executeBoundManagedDatabaseLocalizeOperation(
 	if targetNodeName != "" {
 		message = fmt.Sprintf("managed postgres service %s localized to runtime %s node %s", target.ServiceID, targetRuntimeID, targetNodeName)
 	}
-	_, err = s.Store.CompleteManagedOperationWithResult(
-		op.ID,
+	_, err = s.Store.CompleteManagedOperationGuarded(op, nil,
 		finalBundle.ManifestPath,
 		message,
 		&finalApp.Spec,
+		nil,
 		nil,
 	)
 	if err != nil {

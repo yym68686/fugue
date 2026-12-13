@@ -8,6 +8,8 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/localpvsafety"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"github.com/jackc/pgx/v5"
@@ -223,7 +225,7 @@ func TestRollbackManagedPostgresStageRestoresThroughForcedApply(t *testing.T) {
 	desired := app.Spec
 	op, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desired})
 	mustNoErr(t, err)
-	claimed, found, err := stateStore.ClaimNextPendingOperation()
+	claimed, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate)
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim operation: found=%t operation=%+v err=%v", found, claimed, err)
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	cause := errors.New("standby readiness timed out")

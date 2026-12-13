@@ -14,6 +14,8 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
+	"fugue/internal/operationqueue"
 	"fugue/internal/operationqueue/policy"
 	"fugue/internal/operationview"
 	"fugue/internal/store"
@@ -28,24 +30,12 @@ func (s *Server) handleGetOperationDiagnosis(w http.ResponseWriter, r *http.Requ
 		s.writeOperationReadError(w, err)
 		return
 	}
-	var active []model.Operation
-	if !isSafeRolloutOperationWait(op) && !model.OperationWaitingForImageReplication(op) {
-		active, err = s.store.ListTenantActiveOperations(r.Context(), op.TenantID)
-		if err != nil {
-			s.writeStoreError(w, err)
-			return
-		}
-	}
-	diagnosis, err := s.diagnoseOperation(r.Context(), op, active)
+	diagnosis, err := s.diagnoseOperation(r.Context(), principal, op)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
 	if err := s.attachOperationEvidenceDiagnosis(r.Context(), op, &diagnosis); err != nil {
-		s.writeStoreError(w, err)
-		return
-	}
-	if err := s.attachOperationControllerLaneDiagnosis(principal, op, active, &diagnosis); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
@@ -108,7 +98,113 @@ func appendUniqueStrings(values []string, additions ...string) []string {
 	return out
 }
 
-func (s *Server) diagnoseOperation(ctx context.Context, op model.Operation, active []model.Operation) (model.OperationDiagnosis, error) {
+// Use one permission-scoped observation for readiness, explanation and rank.
+type diagnosisQueue struct {
+	snapshot policy.Snapshot
+	lane     []model.Operation
+	decision policy.Decision
+	now      time.Time
+}
+
+func (s *Server) diagnosisQueue(ctx context.Context, principal model.Principal, op model.Operation) (diagnosisQueue, error) {
+	active, err := s.store.ListTenantActiveOperations(ctx, op.TenantID)
+	if err != nil {
+		return diagnosisQueue{}, err
+	}
+	ids := make([]string, 0, len(active))
+	for _, item := range active {
+		ids = append(ids, item.AppID)
+	}
+	direct, err := s.store.ListAppsMetadataByIDs(ids)
+	if err != nil {
+		return diagnosisQueue{}, err
+	}
+	visible := make(map[string]bool)
+	scoped := direct[:0]
+	for _, app := range direct {
+		if app.TenantID == op.TenantID && principalAllowsApp(principal, app) {
+			visible[app.ID] = true
+			scoped = append(scoped, app)
+		}
+	}
+	var q diagnosisQueue
+	var ops []model.Operation
+	found := false
+	for _, item := range active {
+		if !visible[item.AppID] || item.TenantID != op.TenantID {
+			continue
+		}
+		ops = append(ops, item)
+		if policy.LaneFor(item) != policy.LaneFor(op) {
+			continue
+		}
+		q.lane = append(q.lane, item)
+		if item.ID == op.ID && item.Status == op.Status && item.UpdatedAt.Equal(op.UpdatedAt) {
+			found = true
+		}
+	}
+	apps, err := operationqueue.WithDependencyApps(s.store, ops, policy.LaneFor(op), scoped)
+	if err != nil {
+		return diagnosisQueue{}, err
+	}
+	allowed := apps[:0]
+	for _, app := range apps {
+		if app.TenantID == op.TenantID && principalAllowsApp(principal, app) {
+			allowed = append(allowed, app)
+		}
+	}
+	q.snapshot = policy.NewSnapshot(ops, allowed)
+	q.now = time.Now().UTC()
+	q.decision = policy.Decision{Reason: policy.Unknown}
+	if found {
+		q.decision = q.snapshot.Evaluate(op, q.now)
+	}
+	return q, nil
+}
+
+func (s *Server) diagnoseOperation(ctx context.Context, principal model.Principal, op model.Operation) (model.OperationDiagnosis, error) {
+	q, err := s.diagnosisQueue(ctx, principal, op)
+	if err != nil {
+		return model.OperationDiagnosis{}, err
+	}
+	diagnosis, err := s.explainOperation(ctx, op, q)
+	if err != nil {
+		return model.OperationDiagnosis{}, err
+	}
+	switch op.Status {
+	case model.OperationStatusPending:
+		diagnosis.QueueDecision = queueDecisionName(q.decision)
+		diagnosis.RetryAt = op.RetryAt
+	case model.OperationStatusRunning:
+		if op.ExecutionMode == model.ExecutionModeManaged {
+			diagnosis.InterruptionPolicy = string(operationexecution.OnInterruption(op))
+		}
+	}
+	err = s.attachOperationControllerLaneDiagnosis(principal, op, q, &diagnosis)
+	return diagnosis, err
+}
+
+func queueDecisionName(decision policy.Decision) string {
+	switch decision.Reason {
+	case policy.Ready:
+		return "ready"
+	case policy.RetryWait:
+		return "retry_wait"
+	case policy.AppBusy:
+		return "app_busy"
+	case policy.Superseded:
+		return "superseded"
+	case policy.DependencyActive, policy.RevisionPending:
+		return "dependency_wait"
+	default:
+		if decision.Failure != "" {
+			return "dependency_failure"
+		}
+		return "unknown"
+	}
+}
+
+func (s *Server) explainOperation(ctx context.Context, op model.Operation, q diagnosisQueue) (model.OperationDiagnosis, error) {
 	app, appFound, err := s.getDiagnosisApp(op.AppID)
 	if err != nil {
 		return model.OperationDiagnosis{}, err
@@ -139,7 +235,7 @@ func (s *Server) diagnoseOperation(ctx context.Context, op model.Operation, acti
 		if imageDiagnosis != nil {
 			return *imageDiagnosis, nil
 		}
-		return s.diagnosePendingOperation(op, app, appFound, active)
+		return diagnosePendingOperation(op, app, appFound, q)
 	case model.OperationStatusWaitingAgent:
 		if imageDiagnosis != nil {
 			return *imageDiagnosis, nil
@@ -528,7 +624,7 @@ func (s *Server) diagnoseDeployImageState(ctx context.Context, op model.Operatio
 	}, nil
 }
 
-func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, appFound bool, activeOps []model.Operation) (model.OperationDiagnosis, error) {
+func diagnosePendingOperation(op model.Operation, app model.App, appFound bool, q diagnosisQueue) (model.OperationDiagnosis, error) {
 	if model.OperationWaitingForImageReplication(op) {
 		return model.OperationDiagnosis{
 			Category: "deploy-image-replication-pending",
@@ -539,10 +635,10 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 		}, nil
 	}
 
-	snapshot := policy.NewSnapshot(activeOps, nil)
+	snapshot, decision := q.snapshot, q.decision
 	activeOpsByApp := snapshot.ActiveByApp
-	sameAppBlockers := policy.ClaimTurnBlockers(op, activeOpsByApp[op.AppID])
-	if len(sameAppBlockers) > 0 {
+	if decision.Reason == policy.AppBusy {
+		sameAppBlockers := policy.ClaimTurnBlockers(op, activeOpsByApp[op.AppID])
 		blocked := model.OperationDiagnosis{
 			Category: "app-queue", Summary: fmt.Sprintf("waiting for older queued operations on app %q", diagnosisAppName(app, appFound)),
 			Hint:    "Show the older operation first. This app only advances one active operation at a time.",
@@ -569,22 +665,21 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 	if op.StartedAt != nil {
 		diagnosis.Summary = firstNonEmpty(strings.TrimSpace(op.ResultMessage), "the controller previously claimed this operation; it is pending another attempt")
 	}
-	if !appFound || !policy.NeedsProject(op, app) {
-		return diagnosis, nil
-	}
 	projectID := strings.TrimSpace(app.ProjectID)
-	if projectID == "" {
-		diagnosis.Summary = "no compose dependency context was available for this deploy"
-		return diagnosis, nil
-	}
-	projectApps, err := s.store.ListAppsMetadataByProjectIDs([]string{projectID})
-	if err != nil {
-		return model.OperationDiagnosis{}, err
-	}
-	snapshot.SetApps(diagnosisFilterAppsByTenant(projectApps, op.TenantID))
-	decision := snapshot.EvaluateDependencies(op, app, time.Now())
 	provider := snapshot.AppsByID[decision.AppID]
 	switch decision.Reason {
+	case policy.Unknown:
+		diagnosis.Category = "queue-unknown"
+		diagnosis.Summary = "the active operation snapshot could not confirm this pending request"
+		diagnosis.Hint = "Refresh the operation and its application before interpreting queue order."
+	case policy.RetryWait:
+		diagnosis.Category = "retry-wait"
+		diagnosis.Summary = "waiting for the stored retry deadline"
+		diagnosis.Hint = "The controller will reconsider eligibility at or after the deadline."
+	case policy.Superseded:
+		diagnosis.Category = "superseded"
+		diagnosis.Summary = "a deletion supersedes this deployment"
+		diagnosis.Hint = "Inspect the deletion operation."
 	case policy.Ready:
 		return diagnosis, nil
 	case policy.RevisionPending, policy.DependencyActive:
@@ -630,7 +725,7 @@ func isSafeRolloutOperationWait(op model.Operation) bool {
 	return model.OperationWaitingForTrafficConfirmation(op) || model.OperationWaitingForCanonicalHandoff(op) || model.OperationObservingCanonicalEdgeConfirmation(op)
 }
 
-func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principal, op model.Operation, activeOps []model.Operation, diagnosis *model.OperationDiagnosis) error {
+func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principal, op model.Operation, q diagnosisQueue, diagnosis *model.OperationDiagnosis) error {
 	if diagnosis == nil {
 		return nil
 	}
@@ -638,37 +733,12 @@ func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principa
 		return nil
 	}
 	lane := policy.LaneFor(op).String()
-	sameLane := make([]model.Operation, 0, len(activeOps))
-	appIDs := make([]string, 0, len(activeOps)+1)
-	appIDs = append(appIDs, op.AppID)
-	for _, active := range activeOps {
-		if policy.LaneFor(active).String() != lane {
-			continue
-		}
-		sameLane = append(sameLane, active)
-		appIDs = append(appIDs, active.AppID)
-	}
-	appsByID, err := s.diagnosisAppsByID(appIDs)
-	if err != nil {
-		return err
-	}
-	if !principal.IsPlatformAdmin() && strings.TrimSpace(principal.ProjectID) != "" {
-		visible := sameLane[:0]
-		for _, active := range sameLane {
-			app, found := appsByID[strings.TrimSpace(active.AppID)]
-			if !found || !principalAllowsApp(principal, app) {
-				continue
-			}
-			visible = append(visible, active)
-		}
-		sameLane = visible
-	}
-
+	sameLane, appsByID := q.lane, q.snapshot.AppsByID
 	medianSeconds, sampleSize, err := s.operationLaneMedianCompletedSeconds(op, lane, operationDiagnosisProjectForPrincipal(principal))
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC()
+	now := q.now
 	laneDiagnosis := model.OperationControllerLane{
 		Lane:       lane,
 		Active:     make([]model.OperationControllerLaneOccupant, 0),
@@ -695,13 +765,13 @@ func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principa
 		return laneDiagnosis.Active[i].OperationID < laneDiagnosis.Active[j].OperationID
 	})
 
-	if strings.TrimSpace(op.Status) == model.OperationStatusPending {
+	if q.decision.Reason == policy.Ready && op.Status == model.OperationStatusPending {
 		position := 1
 		for _, candidate := range sameLane {
 			if strings.TrimSpace(candidate.Status) != model.OperationStatusPending || candidate.ID == op.ID {
 				continue
 			}
-			if policy.Before(candidate, op) && policy.RetryReady(candidate, now) {
+			if policy.Before(candidate, op) && q.snapshot.Evaluate(candidate, now).Reason == policy.Ready {
 				position++
 			}
 		}
@@ -730,20 +800,6 @@ func operationLaneQueueEstimate(position int, median *int, active []model.Operat
 		estimate += *blocker.EstimatedSecondsRemaining
 	}
 	return &estimate
-}
-
-func (s *Server) diagnosisAppsByID(appIDs []string) (map[string]model.App, error) {
-	apps, err := s.store.ListAppsMetadataByIDs(appIDs)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]model.App, len(apps))
-	for _, app := range apps {
-		if appID := strings.TrimSpace(app.ID); appID != "" {
-			out[appID] = app
-		}
-	}
-	return out, nil
 }
 
 func operationDiagnosisProjectForPrincipal(principal model.Principal) string {
@@ -822,20 +878,6 @@ func (s *Server) getDiagnosisApp(appID string) (model.App, bool, error) {
 		return model.App{}, false, err
 	}
 	return app, true, nil
-}
-
-func diagnosisFilterAppsByTenant(apps []model.App, tenantID string) []model.App {
-	if strings.TrimSpace(tenantID) == "" {
-		return append([]model.App(nil), apps...)
-	}
-	filtered := make([]model.App, 0, len(apps))
-	for _, app := range apps {
-		if strings.TrimSpace(app.TenantID) != strings.TrimSpace(tenantID) {
-			continue
-		}
-		filtered = append(filtered, app)
-	}
-	return filtered
 }
 
 func diagnosisComposeService(op model.Operation, app model.App, appFound bool) string {

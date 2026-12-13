@@ -415,7 +415,7 @@ func newManagedPostgresBackupInterlockTestStore(t *testing.T) (*Store, model.App
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "postgres-app", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "appdb", User: "appuser", Password: "secret", StorageSize: "1Gi"}}))(t)
 	zero := 0
 	scale := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(scale.ID, "", "app disabled")), "complete scale-to-zero operation")
+	testkit.NoErr(t, testkit.Err(stateStore.completeFixture(scale.ID, "", "app disabled")), "complete scale-to-zero operation")
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	var service model.BackingService
 	for idx := range app.BackingServices {

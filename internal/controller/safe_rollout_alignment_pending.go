@@ -80,14 +80,12 @@ func (s *Service) verifyPromotedServingDuringCanonicalWait(ctx context.Context, 
 	if state == nil || !state.Enabled || !state.StableAlignmentAllowed || !s.Config.KubectlApply {
 		return fmt.Errorf("no promoted safe rollout")
 	}
-	policy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-	if err != nil || policy.Mode != model.AppTrafficModeSingle || policy.StableReleaseID != state.Candidate.ID ||
-		policy.StableWeight != 100 || policy.CandidateWeight != 0 || policy.CandidateReleaseID != "" {
+	promoted, err := s.Store.ReadPromotedRelease(ctx, app.TenantID, app.ID)
+	policy, release := promoted.Policy, promoted.Release
+	if err != nil || !promoted.Single() || policy.StableReleaseID != state.Candidate.ID {
 		return fmt.Errorf("promoted traffic policy differs")
 	}
-	release, err := s.Store.GetAppRelease(app.TenantID, true, policy.StableReleaseID)
-	if err != nil || release.Role != model.AppReleaseRoleStable || release.Status != model.AppReleaseStatusServing ||
-		release.RevisionWorkload == nil || !s.safeRolloutBoundReleaseMatchesApp(app, release) {
+	if !promoted.Serving() || release.RevisionWorkload == nil || !s.safeRolloutBoundReleaseMatchesApp(app, release) {
 		return fmt.Errorf("promoted executable identity unavailable")
 	}
 	client, err := s.kubeClient()
@@ -155,12 +153,11 @@ func (s *Service) verifyPromotedServingDuringCanonicalWait(ctx context.Context, 
 	if err != nil || !reflect.DeepEqual(before, after) {
 		return fmt.Errorf("promoted workload changed during observation")
 	}
-	currentPolicy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-	if err != nil || !reflect.DeepEqual(policy, currentPolicy) {
+	current, err := s.Store.ReadPromotedRelease(ctx, app.TenantID, app.ID)
+	if err != nil || !reflect.DeepEqual(policy, current.Policy) {
 		return fmt.Errorf("promoted policy changed during observation")
 	}
-	currentRelease, err := s.Store.GetAppRelease(app.TenantID, true, release.ID)
-	if err != nil || !sameReleaseDrainTarget(release, currentRelease) {
+	if !current.Serving() || !sameReleaseDrainTarget(release, current.Release) {
 		return fmt.Errorf("promoted release changed during observation")
 	}
 	return ctx.Err()

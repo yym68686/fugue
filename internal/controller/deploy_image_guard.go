@@ -543,7 +543,7 @@ func (s *Service) handleMissingDeployImage(ctx context.Context, op model.Operati
 	backgroundReconcile := strings.TrimSpace(op.ID) == ""
 	if existing, ok := s.activeImportOperationForApp(app); ok {
 		if !backgroundReconcile {
-			_, _ = s.Store.FailOperation(op.ID, fmt.Sprintf("%s %s is missing; waiting for rebuild operation %s", label, imageRef, existing.ID))
+			_, _ = s.Store.FailManagedOperationGuarded(op, fmt.Sprintf("%s %s is missing; waiting for rebuild operation %s", label, imageRef, existing.ID))
 			return errOperationNoLongerActive
 		}
 		return fmt.Errorf("deploy blocked because %s %s is missing; rebuild operation %s is already active", label, imageRef, existing.ID)
@@ -565,7 +565,7 @@ func (s *Service) handleMissingDeployImage(ctx context.Context, op model.Operati
 	} else if blocked {
 		message := fmt.Sprintf("%s %s is missing; image rebuild deferred until %s after a recent failed rebuild", label, imageRef, retryAt.Format(time.RFC3339))
 		if !backgroundReconcile {
-			if _, err := s.Store.FailOperation(op.ID, message); err != nil {
+			if _, err := s.Store.FailManagedOperationGuarded(op, message); err != nil {
 				return fmt.Errorf("mark deploy operation waiting for image rebuild backoff: %w", err)
 			}
 		}
@@ -578,7 +578,7 @@ func (s *Service) handleMissingDeployImage(ctx context.Context, op model.Operati
 		return errOperationNoLongerActive
 	}
 	if !backgroundReconcile {
-		if _, err := s.Store.FailOperation(op.ID, fmt.Sprintf("%s %s is missing; queued image rebuild", label, imageRef)); err != nil {
+		if _, err := s.Store.FailManagedOperationGuarded(op, fmt.Sprintf("%s %s is missing; queued image rebuild", label, imageRef)); err != nil {
 			return fmt.Errorf("mark deploy operation waiting for rebuild: %w", err)
 		}
 	}

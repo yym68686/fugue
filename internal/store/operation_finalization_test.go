@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -76,7 +77,7 @@ func TestOperationWaitSurvivesMixedControllerVersions(t *testing.T) {
 	if legacy.WaitReason != want.WaitReason || legacy.Stage != want.Stage || legacy.RetryAt == nil || want.RetryAt == nil || !legacy.RetryAt.Equal(*want.RetryAt) {
 		t.Fatalf("lost legacy requeue: %+v", legacy.OperationWait)
 	}
-	claimed, ok, err := s.TryClaimPendingOperation(op.ID)
+	claimed, ok, err := queuetest.Start(s.OperationQueue(), legacy)
 	mustNoErr(t, err)
 	if !ok || claimed.OperationWait != (model.OperationWait{}) {
 		t.Fatalf("new worker inherited a wait: %+v", claimed.OperationWait)
@@ -103,7 +104,7 @@ func finalizationFixture(t *testing.T) (*Store, model.App, model.Operation) {
 	desired.Image = "registry.example/service:next"
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &desired})
 	mustNoErr(t, err)
-	op, ok, err := s.TryClaimPendingOperation(op.ID)
+	op, ok, err := queuetest.Start(s.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !ok), err)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	return s, app, op
@@ -159,7 +160,7 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 	next.Image = "registry.example/service:next"
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &next})
 	mustNoErr(t, err)
-	op, claimed, err := s.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(s.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), err)
 	baseline, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
@@ -172,7 +173,7 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 	next.Image = "registry.example/service:another"
 	op, err = s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &next})
 	mustNoErr(t, err)
-	op, claimed, err = s.TryClaimPendingOperation(op.ID)
+	op, claimed, err = queuetest.Start(s.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), err)
 	baseline, err = s.GetApp(app.ID)
 	mustNoErr(t, err)

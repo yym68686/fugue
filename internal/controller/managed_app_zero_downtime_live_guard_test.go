@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"io"
@@ -214,7 +215,7 @@ func TestManagedAppLiveGuardRecoversControllerAuthoredPendingDeploySnapshot(t *t
 	failedSource.ResolvedImageRef = "registry.example/live-guard:v2"
 	failedDeploy, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &failedSpec, DesiredSource: &failedSource, DesiredOriginSource: &failedSource})
 	mustNoErr(t, err)
-	failedDeploy, claimed, err := stateStore.TryClaimPendingOperation(failedDeploy.ID)
+	failedDeploy, claimed, err := queuetest.Start(stateStore.OperationQueue(), failedDeploy)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim failed deploy: claimed=%v err=%v", claimed, err)
 	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(failedDeploy.ID, "status publish failed after rollout became ready")), "fail prior deploy")
 	failedDeploy, err = stateStore.GetOperation(failedDeploy.ID)
@@ -238,7 +239,7 @@ func TestManagedAppLiveGuardRecoversControllerAuthoredPendingDeploySnapshot(t *t
 	nextSpec.RestartToken = "restart_next_attempt"
 	activeDeploy, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &nextSpec, DesiredSource: &failedSource, DesiredOriginSource: &failedSource})
 	mustNoErr(t, err)
-	activeDeploy, claimed, err = stateStore.TryClaimPendingOperation(activeDeploy.ID)
+	activeDeploy, claimed, err = queuetest.Start(stateStore.OperationQueue(), activeDeploy)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim active deploy: claimed=%v err=%v", claimed, err)
 	desired := app
 	desired.Spec = nextSpec
@@ -274,7 +275,7 @@ func TestManagedAppLiveGuardRecoversPromotedServingSnapshotDuringBackgroundRecon
 	servingSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v2", ResolvedImageRef: "registry.example/live-guard:v2"}
 	failed, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &servingSpec, DesiredSource: &servingSource, DesiredOriginSource: &servingSource})
 	mustNoErr(t, err)
-	failed, claimed, err := stateStore.TryClaimPendingOperation(failed.ID)
+	failed, claimed, err := queuetest.Start(stateStore.OperationQueue(), failed)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim deploy: claimed=%v err=%v", claimed, err)
 	failed, err = stateStore.FailOperation(failed.ID, "status commit interrupted after workload became ready")
 	testkit.Requiref(t, !(err != nil || failed.CompletedAt == nil), "fail deploy: %+v err=%v", failed, err)
@@ -343,7 +344,7 @@ func testManagedAppFailedCandidateRecovery(t *testing.T, managedSpecIsCandidate 
 	failedSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: failedSpec.Image, ResolvedImageRef: failedSpec.Image}
 	failed, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByImageRebuild, DesiredSpec: &failedSpec, DesiredSource: &failedSource, DesiredOriginSource: &failedSource})
 	mustNoErr(t, err)
-	failed, claimed, err := stateStore.TryClaimPendingOperation(failed.ID)
+	failed, claimed, err := queuetest.Start(stateStore.OperationQueue(), failed)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim failed deploy: claimed=%v err=%v", claimed, err)
 	failed, err = stateStore.FailOperation(failed.ID, "candidate runtime dependency was unavailable")
 	testkit.Requiref(t, !(err != nil || failed.CompletedAt == nil), "fail deploy: %+v err=%v", failed, err)
@@ -449,7 +450,7 @@ func TestManagedAppLiveGuardRecoversFailedRuntimeMoveUsingTargetScheduling(t *te
 	failedSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: failedSpec.Image, ResolvedImageRef: failedSpec.Image}
 	failed, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByImageRebuild, DesiredSpec: &failedSpec, DesiredSource: &failedSource, DesiredOriginSource: &failedSource})
 	mustNoErr(t, err)
-	failed, claimed, err := stateStore.TryClaimPendingOperation(failed.ID)
+	failed, claimed, err := queuetest.Start(stateStore.OperationQueue(), failed)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim failed deploy: claimed=%v err=%v", claimed, err)
 	failed, err = stateStore.FailOperation(failed.ID, "status publish interrupted after runtime move became ready")
 	testkit.Requiref(t, !(err != nil || failed.CompletedAt == nil), "fail deploy: %+v err=%v", failed, err)

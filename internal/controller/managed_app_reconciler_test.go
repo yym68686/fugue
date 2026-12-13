@@ -1956,7 +1956,7 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 	testkit.Requiref(t, !(!strings.Contains(patchedStatus.Message, "app not found in store") || !strings.Contains(patchedStatus.Message, "retained storage")), "expected orphan status message to mention missing store app, got %q", patchedStatus.Message)
 	testkit.Requiref(t, len(patchedStatuses) == 2, "expected transitional and verified disabled status patches, got %+v", patchedStatuses)
 	testkit.Requiref(t, !(patchedStatuses[0].Phase != runtime.ManagedAppPhaseProgressing || strings.Contains(strings.ToLower(patchedStatuses[0].Message), "retained storage")), "expected first status to be non-adoptable shutdown progress, got %+v", patchedStatuses[0])
-	testkit.Requiref(t, managedAppOrphanWorkloadZeroVerified(patchedStatuses[1]), "expected final disabled status to carry zero-workload proof, got %+v", patchedStatuses[1])
+	testkit.Requiref(t, patchedStatuses[1].OrphanZeroVerified(), "expected final disabled status to carry zero-workload proof, got %+v", patchedStatuses[1])
 	testkit.Requiref(t, !(len(scaled) != 1 || scaled[0] != deploymentAPIPath(namespace, managedName)+"=0"), "expected orphan reconcile to scale deployment to zero, got %v", scaled)
 	testkit.Requiref(t, !(len(deleted) != 1 || deleted[0] != "DELETE /api/v1/namespaces/fg-tenant-demo/services/app-demo"), "expected orphan reconcile to delete only app service, got deletes %v", deleted)
 	testkit.Requiref(t, patches == 2, "expected transitional and disabled status patches, got %d", patches)
@@ -1996,7 +1996,7 @@ func TestDisableMissingStoreManagedAppScaleFailureNeverPublishesAdoptableMarker(
 	testkit.Requiref(t, len(statuses) == 2, "expected transitional then error status, got %+v", statuses)
 	testkit.Requiref(t, !(statuses[0].Phase != runtime.ManagedAppPhaseProgressing || statuses[1].Phase != runtime.ManagedAppPhaseError), "expected progressing/error phases, got %+v", statuses)
 	for _, status := range statuses {
-		testkit.Requiref(t, !managedAppDisabledOrphanStatusCurrent(status, reason), "scale failure must not publish adoptable marker: %+v", status)
+		testkit.Requiref(t, !status.OrphanDisabled(), "scale failure must not publish adoptable marker: %+v", status)
 	}
 }
 
@@ -2044,7 +2044,7 @@ func TestDisableMissingStoreManagedAppRemainingPodNeverPublishesAdoptableMarker(
 	mustNoErr(t, (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason))
 	testkit.Requiref(t, len(statuses) == 1, "expected only non-adoptable transition status while pod remains, got %+v", statuses)
 	testkit.Requiref(t, !(statuses[0].Phase != runtime.ManagedAppPhaseProgressing || strings.Contains(strings.ToLower(statuses[0].Message), "retained storage")), "remaining pod must not publish adoptable marker: %+v", statuses[0])
-	testkit.Requiref(t, !(managedAppOrphanWorkloadZeroVerified(statuses[0])), "remaining pod must not publish zero-workload proof: %+v", statuses[0])
+	testkit.Requiref(t, !(statuses[0].OrphanZeroVerified()), "remaining pod must not publish zero-workload proof: %+v", statuses[0])
 }
 
 func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *testing.T) {
@@ -2075,7 +2075,7 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 	for _, test := range tests {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
-			managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Name: managedName, Namespace: namespace, Generation: 9}, Status: runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseDisabled, Message: reason, ReadyReplicas: 0, ObservedGeneration: 9, Conditions: []runtime.ManagedAppCondition{{Type: managedAppOrphanWorkloadZeroConditionType, Status: "True", Reason: "Verified"}}}}
+			managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Name: managedName, Namespace: namespace, Generation: 9}, Status: runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseDisabled, Message: "已停用", ReadyReplicas: 0, ObservedGeneration: 9, Conditions: []runtime.ManagedAppCondition{{Type: runtime.OrphanWorkloadZero, Status: "True", Reason: "Verified"}}}}
 			var statuses []runtime.ManagedAppStatus
 			deploymentGets := 0
 			podListGets := 0
@@ -2115,8 +2115,8 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 			mustNoErr(t, (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason))
 			testkit.Requiref(t, len(statuses) == 1, "expected stale proof to be revoked without a new terminal marker, got %+v", statuses)
 			status := statuses[0]
-			testkit.Requiref(t, !(status.Phase != runtime.ManagedAppPhaseProgressing || managedAppOrphanWorkloadZeroVerified(status)), "expected non-adoptable progressing status after stale proof, got %+v", status)
-			testkit.Requiref(t, !managedAppDisabledOrphanStatusCurrent(status, reason), "stale proof must not remain adoptable: %+v", status)
+			testkit.Requiref(t, !(status.Phase != runtime.ManagedAppPhaseProgressing || status.OrphanZeroVerified()), "expected non-adoptable progressing status after stale proof, got %+v", status)
+			testkit.Requiref(t, !status.OrphanDisabled(), "stale proof must not remain adoptable: %+v", status)
 			testkit.Requiref(t, deploymentGets == 2, "expected workload proof before and after shutdown retry, got %d deployment reads", deploymentGets)
 			testkit.Requiref(t, podListGets == test.wantPodListCalls, "expected %d pod-list reads, got %d", test.wantPodListCalls, podListGets)
 			testkit.Requiref(t, !(scalePatches != 1 || serviceDeletes != 1), "expected shutdown retry after stale proof, got scale=%d service-delete=%d", scalePatches, serviceDeletes)
@@ -2397,4 +2397,33 @@ func TestPostgresAvailabilityMessagePreservesIndependentBlockers(t *testing.T) {
 	deployment.Suspended = false
 	cluster.Status.ReadyInstances = 1
 	checkUnchanged("available primary")
+}
+
+func TestOrphanProofIndependentOfPresentation(t *testing.T) {
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Spec: model.AppSpec{Replicas: 1}}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Name: runtime.ManagedAppResourceName(app), Generation: 4}}
+	managed.Status = managedAppOrphanShutdownTransitionStatus(managed, app)
+	managed.Status.Message = "正在关停"
+	managed.Status.Conditions[0].Message = ""
+	if !managed.Status.OrphanShuttingDown() {
+		t.Fatal("translation lost shutdown state")
+	}
+	managed.Status = managedAppDisabledOrphanStatus(managed, app, "已停用", nil)
+	managed.Status.Conditions[0].Message = "归零"
+	reads := 0
+	client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet {
+			t.Fatalf("message change triggered %s %s", req.Method, req.URL.Path)
+		}
+		reads++
+		return okJSONResponse(`{}`), nil
+	})}}
+	mustNoErr(t, (&Service{}).disableMissingStoreManagedApp(t.Context(), client, "fixture", managed, app, "changed description"))
+	if reads != 2 {
+		t.Fatalf("want fresh deployment and pod observations, got %d", reads)
+	}
+	managed.Status.Conditions = nil
+	if managed.Status.OrphanDisabled() {
+		t.Fatal("text alone must not authorize adoption")
+	}
 }

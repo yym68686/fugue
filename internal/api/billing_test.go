@@ -6,6 +6,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -24,7 +25,7 @@ func deployBillingUsageTestApp(
 	app := testkit.Must(s.CreateApp(tenantID, projectID, name, "", spec))(t)
 	deploySpec := app.Spec
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/"+name+".yaml", "done")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(s, op.ID, "/tmp/"+name+".yaml", "done")), "complete deploy operation")
 	deployed := testkit.Must(s.GetApp(app.ID))(t)
 	return deployed
 }

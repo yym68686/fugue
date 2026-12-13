@@ -175,15 +175,15 @@ them. Store rejects automatic sizing actors at generic enqueue paths and
 preserves the existing app-lock and request-resize compare-and-swap contracts
 on their dedicated paths. This does not change the production writer.
 
-For an operation's pre-claim dependency failure, Store verifies the pending
-snapshot under its existing write transaction. A stale dependency verdict
-cannot overwrite a claimed or cancelled operation. Queue/Store contract tests
-for Compose ordering, retry and deletion run outside the Controller root;
-Controller retains worker execution and shutdown tests. Store imports the
-operation query data and exposes explicit read methods. The read domain
-owns the interface consumed by API. Release planning binds queue
-implementation to Controller, operation views to API, and shared query
-data to the components that import Store.
+The Controller and API both evaluate `policy.Snapshot.Evaluate`. The queue
+indexes the first pending request, any live worker or Agent and the latest
+delete per app. A diagnostic expands individual blockers only when needed.
+It evaluates visible work at one instant. A lane position counts eligible
+requests in that scope. A retry deadline gives the earliest reconsideration
+time. Neither predicts when a worker will start. A stale snapshot yields
+`unknown`. Only `Queue.Claim` may choose work. PostgreSQL independently
+rechecks the pending identity and wait under the row lock. Queue integration
+tests drive the same path, including deletion and dependency failures.
 
 Operation cancellation uses an actor-bound port for HTTP callers and a
 deploy-only supersession port for Controller. PostgreSQL rechecks the
@@ -192,9 +192,38 @@ app status update. The cancellation domain verifies which operation states
 can transition. The operation view owns audience-specific diagnostic
 projections, evidence ranking and historical scheduling reconstruction.
 API loads authorized evidence and serves the HTTP contract.
-The operation execution domain owns stage timing and persistence retry
-behavior. Controller supplies error classification and keeps guarded Store
-calls and the leader context in its execution adapters.
+Define interruption semantics in `operationexecution.OnInterruption`. The
+Controller uses the same rule for a worker interruption, startup and periodic
+observation. API exposes the policy for a running managed attempt. The policy
+alone grants no right to write. The Store rechecks the operation, app, tenant,
+service and start time, preserving the distinction between retrying an
+unacknowledged commit and taking ownership of another attempt.
+
+| Decision | Next evidence or action |
+| --- | --- |
+| `blocked` | Missing identity or unknown operation requires investigation. |
+| `observe` | Check the runtime before replaying a rebased deploy at startup. An uncertain journaled mutation keeps its interlock. |
+| `resume` | Reserve the same attempt, recheck ownership and billing, and resume from durable evidence. |
+| `requeue` | Return replayable work to the scheduler under the transaction guard. |
+| `complete` / `fail` | A successful executor has already finalized its result. A conclusive failure still requires a guarded write. |
+
+A PostgreSQL resize checkpoint binds one resource stage to its original
+cluster, Pod and process. After a lost response, only the same database and
+the recorded stage with exactly one generation advance prove acceptance.
+An accepted stage waits for convergence before planning remaining steps.
+The release reader obtains promoted traffic and release data in one
+repeatable-read transaction. External traffic and old connections still need
+independent observations.
+
+For an offline Edge change, `scripts/configure_edge_offline.py` invokes the
+local Go preview with declarations, observations and a capture time on stdin.
+The producer owns recovery digests, reset windows and evidence readiness.
+Only publication validates the live configuration and signed parent.
+The backup rollout uses separate before and after observations. For a
+historical release, `fugue explain COMPONENT --repo OWNER/REPO --run RUN_ID`
+reports the first unconfirmed stage. A stable Guardian record or direct
+execution receipt can establish rollout. Consumer selection, dispatch or
+withdrawal and retained connections require their own evidence.
 
 Workspace backend migration uses a dedicated copy-and-cutover coordinator.
 API authorizes the request and supplies object-storage and persistence ports.

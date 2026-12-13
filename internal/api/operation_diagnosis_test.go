@@ -4,6 +4,8 @@ import (
 	"context"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/policy"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"net/http"
@@ -41,14 +43,14 @@ func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "replication-app", "", model.AppSpec{Image: "nginx:latest", Replicas: 1}))(t)
 	spec := app.Spec
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
-	op, claimed, err := stateStore.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(stateStore.OperationQueue(), op)
 	if err != nil || !claimed {
 		t.Fatalf("claim operation: claimed=%v err=%v", claimed, err)
 	}
 	testkit.NoErr(t, testkit.Err(stateStore.DeferManagedOperation(op, model.WaitImageReplication, "preparing replica")), "requeue operation")
 	op = testkit.Must(stateStore.GetOperation(op.ID))(t)
 	server := &Server{store: stateStore}
-	diagnosis := testkit.Must(server.diagnosePendingOperation(op, model.App{}, false, nil))(t)
+	diagnosis := testkit.Must(server.diagnoseOperation(t.Context(), model.Principal{TenantID: op.TenantID}, op))(t)
 	testkit.Requiref(t, diagnosis.Category == "deploy-image-replication-pending", "category = %q, want deploy-image-replication-pending", diagnosis.Category)
 	testkit.Requiref(t, diagnosis.ControllerLane == nil, "expected no queue ETA for replication wait, got %+v", diagnosis.ControllerLane)
 }
@@ -75,11 +77,18 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	spec := app.Spec
 	spec.ComposeRuntime = &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"worker": provider.ID}, HealthyServices: []string{"worker"}}
 	op := model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now, DesiredSource: &target, DesiredSpec: &spec}
+	op = testkit.Must(st.CreateOperation(op))(t)
 	server := &Server{store: st}
-	diagnosis := testkit.Must(server.diagnosePendingOperation(op, app, true, testkit.Must(st.ListTenantActiveOperations(t.Context(), tenant.ID))(t)))(t)
+	diagnosis := testkit.Must(server.diagnoseOperation(t.Context(), model.Principal{TenantID: tenant.ID}, op))(t)
 	testkit.Requiref(t, !(diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") || len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].OperationID != activation.ID || diagnosis.BlockedBy[0].AppName != provider.Name), "expected the bound app's deploy as blocker, got %+v", diagnosis)
+	if diagnosis.QueueDecision != "dependency_wait" || diagnosis.ControllerLane == nil || diagnosis.ControllerLane.QueuePosition != 0 || diagnosis.ControllerLane.EstimatedSecondsRemaining != nil {
+		t.Fatalf("blocked operation cannot have a ready position or ETA: %+v", diagnosis)
+	}
 	op.RequestedByID = "manual"
-	diagnosis = testkit.Must(server.diagnosePendingOperation(op, app, true, testkit.Must(st.ListTenantActiveOperations(t.Context(), tenant.ID))(t)))(t)
+	// A different requester means a different lane. Evaluate this alternative
+	// against an explicit snapshot rather than an inconsistent database row.
+	snapshot := policy.NewSnapshot([]model.Operation{activation, op}, []model.App{app, provider, retired})
+	diagnosis = testkit.Must(diagnosePendingOperation(op, app, true, diagnosisQueue{snapshot: snapshot, decision: snapshot.Evaluate(op, now)}))(t)
 	testkit.Requiref(t, !(len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].AppID != provider.ID), "manual deployment should use the same bound app, got %+v", diagnosis)
 }
 
@@ -110,7 +119,7 @@ func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 	activeSpec := appA.Spec
 	activeOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: appA.ID, DesiredSpec: &activeSpec})
 	mustNoErr(t, err)
-	claimed, found, err := stateStore.TryClaimPendingOperation(activeOp.ID)
+	claimed, found, err := queuetest.Start(stateStore.OperationQueue(), activeOp)
 	mustNoErr(t, err)
 	if !found {
 		t.Fatal("active deploy was not claimed")

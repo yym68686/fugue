@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/pgretire"
 	"fugue/internal/pgretire/retiretest"
 	"fugue/internal/store"
@@ -57,7 +58,7 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 				mustNoErr(t, err)
 				op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, ServiceID: svc.ID, Type: pgretire.OperationType, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{SourceRetirement: &p}}})
 				mustNoErr(t, err)
-				op, found, err := st.TryClaimPendingOperation(op.ID)
+				op, found, err := queuetest.Start(st.OperationQueue(), op)
 				testkit.Requiref(t, !(err != nil || !found), "claim: %v", err)
 				before, _ := st.GetApp(app.ID)
 				mutations, lost := 0, false

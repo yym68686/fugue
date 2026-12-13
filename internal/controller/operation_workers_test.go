@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/sourceimport"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
@@ -515,7 +517,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 	runningSpec := runningApp.Spec
 	runningSource := *runningApp.Source
 	runningOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: runningApp.ID, DesiredSpec: &runningSpec, DesiredSource: &runningSource, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key"}))(t)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	if _, found, err := queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundImport); err != nil {
 		t.Fatalf("claim running import operation: %v", err)
 	} else if !found {
 		t.Fatal("expected running import operation to be claimed")

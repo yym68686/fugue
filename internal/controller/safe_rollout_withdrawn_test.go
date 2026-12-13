@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/releaseflow"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
@@ -32,7 +33,7 @@ func TestIndependentCandidateAbortDoesNotRewriteRetainedCanonicalWorkload(t *tes
 	}
 	state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	mustNoErr(t, err)
-	if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
+	if _, ok, err := queuetest.Start(st.OperationQueue(), op); err != nil || !ok {
 		t.Fatal("claim", err)
 	}
 	state.Candidate.DeploymentName, state.Candidate.ServiceName = "independent", "independent"

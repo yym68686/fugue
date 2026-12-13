@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import time
 
@@ -250,18 +251,36 @@ def verify(provision, api, worker, previous, before=None, *, seconds=180,
     return result
 
 
+def rollout_inputs(phase, env):
+    selected = json.loads(env["ROLLOUT_SELECTION"])
+    if selected["selected"] != "true" or phase not in ("before", "after"):
+        raise ProvisionError("expected an explicitly selected worker rollout")
+    modes = {}
+    for name in ("maintenance_standby", "maintenance_rollback", "maintenance_active"):
+        if selected[name] not in ("true", "false"):
+            raise ProvisionError("invalid maintenance mode in worker rollout")
+        modes[name] = selected[name] == "true"
+    temp = Path(env["RUNNER_TEMP"])
+    directory = Path("deploy/releases") / COMPONENT
+    previous = temp / "backup-execution-predecessor-artifact/artifact-receipt.json"
+    after = phase == "after"
+    return argparse.Namespace(
+        database=directory / "database.json", intent=directory / "intent.json",
+        api_receipt=temp / "backup-execution-api-artifact/fugue-api-artifact-receipt.json",
+        api_revision=selected["api_revision"], predecessor_receipt=previous,
+        worker_receipt=temp / "fugue-component-artifact/fugue-backup-execution-worker-artifact-receipt.json" if after else previous,
+        worker_revision=env["GITHUB_SHA"] if after else selected["previous"],
+        before=temp / "fugue-backup-execution-before-rollout.json" if after else None,
+        **modes,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("database", "intent", "api_receipt", "predecessor_receipt", "worker_receipt"):
-        parser.add_argument(name, type=Path)
-    parser.add_argument("api_revision")
-    parser.add_argument("worker_revision")
-    parser.add_argument("--before", type=Path)
-    parser.add_argument("--maintenance-standby", action="store_true")
-    parser.add_argument("--maintenance-rollback", action="store_true")
-    parser.add_argument("--maintenance-active", action="store_true")
-    args = parser.parse_args()
+    parser.add_argument("phase", choices=("before", "after"))
+    phase = parser.parse_args().phase
     try:
+        args = rollout_inputs(phase, os.environ)
         def load(path):
             return json.loads(path.read_text())
 

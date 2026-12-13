@@ -4,6 +4,8 @@ import (
 	"context"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -32,7 +34,7 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 	oldSource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", ResolvedImageRef: oldImageRef}
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
 	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &oldSpec, DesiredSource: &oldSource}))(t)
-	claimedOld, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
+	claimedOld, found := testkit.Must2(queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected old deploy operation to be claimable")
 	testkit.Requiref(t, claimedOld.ID == oldDeployOp.ID, "expected claimed old deploy operation %s, got %s", oldDeployOp.ID, claimedOld.ID)
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteAgentOperation(oldDeployOp.ID, externalRuntime.ID, "/tmp/old.yaml", "old deployed")), "complete old deploy operation")
@@ -41,7 +43,7 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 	currentSource := oldSource
 	currentSource.ResolvedImageRef = currentImageRef
 	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &currentSpec, DesiredSource: &currentSource}))(t)
-	claimedCurrent, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
+	claimedCurrent, found := testkit.Must2(queuetest.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate))(t)
 	testkit.Require(t, found, "expected current deploy operation to be claimable")
 	testkit.Requiref(t, claimedCurrent.ID == currentDeployOp.ID, "expected claimed current deploy operation %s, got %s", currentDeployOp.ID, claimedCurrent.ID)
 	testkit.Requiref(t, !(claimedCurrent.Status != model.OperationStatusWaitingAgent || claimedCurrent.AssignedRuntimeID != externalRuntime.ID), "expected waiting agent deploy operation assigned to %s, got %+v", externalRuntime.ID, claimedCurrent)

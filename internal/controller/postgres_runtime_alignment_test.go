@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
@@ -260,7 +261,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 	desiredSource.CommitSHA = "newcommit"
 	op, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec, DesiredSource: &desiredSource})
 	mustNoErr(t, err)
-	op, claimed, err := stateStore.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(stateStore.OperationQueue(), op)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim deploy op: claimed=%v err=%v", claimed, err)
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
 	clusterName := "demo-postgres"

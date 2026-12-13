@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"fugue/internal/drainprotocol"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +27,7 @@ func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *tes
 			svc := &Service{Store: st, Renderer: runtime.Renderer{}}
 			promoted, err := st.CreateAppRelease(model.AppRelease{ID: "promoted", AppID: desired.ID, TenantID: desired.TenantID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: cloneControllerAppSpec(&desired.Spec), DeploymentName: "independent-revision", ServiceName: "independent-revision", RuntimeID: desired.Spec.RuntimeID, ResolvedImageRef: desired.Spec.Image, RollbackTargetID: "previous-canonical"})
 			mustNoErr(t, err)
-			if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
+			if _, ok, err := queuetest.Start(st.OperationQueue(), op); err != nil || !ok {
 				t.Fatal("claim", err)
 			}
 			promoted, err = st.BindAppReleaseWorkload(context.Background(), promoted, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(desired.TenantID), DeploymentName: promoted.DeploymentName, DeploymentUID: "candidate-uid", DeploymentGeneration: 1, ServiceName: promoted.ServiceName, ServiceUID: "candidate-service-uid", ReleaseKey: "candidate-key", RuntimeID: desired.Spec.RuntimeID, ImageRef: desired.Spec.Image})
@@ -354,7 +356,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				operationSpec.RuntimeID = model.DefaultManagedRuntimeID
 				op := testkit.Must(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: operationSpec}))(t)
 				if scenario != "deadline_worker_other_operation" {
-					op, claimed, err := s.Store.TryClaimPendingOperation(op.ID)
+					op, claimed, err := queuetest.Start(s.Store.OperationQueue(), op)
 					if err != nil || !claimed {
 						t.Fatalf("claim fixture: %v", err)
 					}
@@ -618,12 +620,12 @@ func createCanonicalHandoffTestRevision(t *testing.T, s *Service, app model.App,
 	operationSpec := cloneControllerAppSpec(&app.Spec)
 	operationSpec.RuntimeID = model.DefaultManagedRuntimeID
 	op := testkit.Must(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: operationSpec, ExecutionMode: model.ExecutionModeManaged}))(t)
-	if _, claimed, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !claimed {
+	if _, claimed, err := queuetest.Start(s.Store.OperationQueue(), op); err != nil || !claimed {
 		t.Fatal("claim successor fixture", err)
 	}
 	r := testkit.Must(s.Store.CreateAppRelease(model.AppRelease{ID: id, AppID: app.ID, TenantID: app.TenantID, RuntimeID: app.Spec.RuntimeID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: cloneControllerAppSpec(&app.Spec), DeploymentName: id + "-deployment", ServiceName: id + "-service", ResolvedImageRef: app.Spec.Image, RollbackTargetID: predecessorID}))(t)
 	r = testkit.Must(s.Store.BindAppReleaseWorkload(context.Background(), r, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID), DeploymentName: r.DeploymentName, DeploymentUID: id + "-deployment-uid", DeploymentGeneration: 1, ServiceName: r.ServiceName, ServiceUID: id + "-service-uid", ReleaseKey: id + "-key", RuntimeID: app.Spec.RuntimeID, ImageRef: app.Spec.Image}))(t)
-	if _, err := s.Store.CompleteManagedOperation(op.ID, "", "fixture complete"); err != nil {
+	if _, err := storetest.Complete(s.Store, op.ID, "", "fixture complete"); err != nil {
 		t.Fatal("complete predecessor operation", err)
 	}
 	return r
@@ -633,7 +635,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 	for _, scenario := range []string{"legacy_successor", "retained_source", "completed_replacement", "unrelated_successor", "missing_source", "retired_predecessor", "multiple_successors", "logical_source_differs", "logical_source_wrong_snapshot", "retired_executable", "retired_logical_source", "retired_unpromoted_source"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			st, original, desired, _ := newSafeRolloutTestState(t)
+			st, original, desired := newSafeRolloutTestApps(t)
 			s := &Service{Store: st, Renderer: runtime.Renderer{}}
 			archiveSource := scenario == "retired_executable" || scenario == "retired_logical_source" || scenario == "retired_unpromoted_source"
 			testkit.NoErr(t, testkit.Err(st.CreateAppRelease(model.AppRelease{ID: "original", AppID: original.ID, TenantID: original.TenantID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, ResolvedImageRef: original.Spec.Image, SpecSnapshot: cloneControllerAppSpec(&original.Spec)})))

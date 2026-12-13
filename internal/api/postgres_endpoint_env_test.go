@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/storagerecovery"
 	"fugue/internal/store"
@@ -26,10 +27,8 @@ func TestQueryAppDatabaseUsesRestoredStableEndpoint(t *testing.T) {
 	requested.RuntimeID, requested.StorageClassName = next.RuntimeID, next.StorageClassName
 	desired.Postgres = &requested
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: storagerecovery.OperationType, TargetRuntimeID: next.RuntimeID, DesiredSpec: &desired}))(t)
-	if _, claimed, err := s.TryClaimPendingOperation(op.ID); err != nil || !claimed {
-		t.Fatal("recovery operation not claimed", err)
-	}
-	testkit.NoErr(t, testkit.Err(s.CommitColdPostgresTarget(op.ID, store.PostgresSpecFingerprint(current), next)))
+	op = queuetest.MustStart(t, s.OperationQueue(), op)
+	testkit.NoErr(t, testkit.Err(s.CommitColdPostgresTarget(op, store.PostgresSpecFingerprint(current), next)))
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	host := "original-db." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"

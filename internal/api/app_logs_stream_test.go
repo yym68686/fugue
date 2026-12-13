@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	appsv1 "k8s.io/api/apps/v1"
@@ -178,9 +181,9 @@ func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 	t.Parallel()
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "tester", AppID: app.ID, DesiredSpec: &app.Spec, DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyNixpacks}}))(t)
-	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
+	claimed, found := testkit.Must2(queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundImport))(t)
 	testkit.Requiref(t, !(!found || claimed.ID != op.ID), "expected to claim operation %s, got %+v found=%t", op.ID, claimed, found)
-	op = testkit.Must(s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "build finished"))(t)
+	op = testkit.Must(storetest.Complete(s, op.ID, "/tmp/demo.yaml", "build finished"))(t)
 	fake := newFakeAppLogsClient()
 	jobName := "build-demo-42"
 	fake.setJobs("fugue.pro/operation-id="+op.ID, []kubeJobInfo{fakeJob(jobName, time.Date(2026, 3, 26, 3, 0, 0, 0, time.UTC), 0, 1, 0)})

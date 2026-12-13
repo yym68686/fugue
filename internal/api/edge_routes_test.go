@@ -4,6 +4,8 @@ import (
 	"context"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -119,20 +121,13 @@ func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 	testkit.Requiref(t, !(nonHTTP.Status != model.EdgeRouteStatusUnavailable || nonHTTP.UpstreamURL != "" || !strings.Contains(nonHTTP.StatusReason, "non-HTTP")), "expected known non-HTTP app route to be unavailable, got %+v", nonHTTP)
 }
 
-func deployAppForEdgeRouteTest(t *testing.T, storeState edgeRouteTestStore, app model.App) model.App {
+func deployAppForEdgeRouteTest(t *testing.T, storeState *store.Store, app model.App) model.App {
 	t.Helper()
 	specCopy := app.Spec
 	deployOp := testkit.Must(storeState.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredSpec: &specCopy, ExecutionMode: model.ExecutionModeManaged}))(t)
-	testkit.NoErr(t, testkit.Err(storeState.CompleteManagedOperationWithResult(deployOp.ID, "", "deployed", &specCopy, nil)), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(storeState, deployOp.ID, "", "deployed", &specCopy, nil)), "complete deploy operation")
 	reloaded := testkit.Must(storeState.GetApp(app.ID))(t)
 	return reloaded
-}
-
-type edgeRouteTestStore interface {
-	CreateApp(string, string, string, string, model.AppSpec) (model.App, error)
-	CreateOperation(model.Operation) (model.Operation, error)
-	CompleteManagedOperationWithResult(string, string, string, *model.AppSpec, *model.AppSource) (model.Operation, error)
-	GetApp(string) (model.App, error)
 }
 
 func recordHealthyEdgeForRouteTest(t *testing.T, storeState edgeRouteHeartbeatStore, id, groupID, publicIPv4 string) {

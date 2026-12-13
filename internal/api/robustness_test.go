@@ -5,6 +5,7 @@ import (
 	"fugue/internal/localpvsafety"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -100,9 +101,9 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 	serviceID := dbApp.BackingServices[0].ID
 	zero := 0
 	scaleDown := testkit.Must(storeState.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeScale, AppID: dbApp.ID, DesiredReplicas: &zero}))(t)
-	testkit.NoErr(t, testkit.Err(storeState.CompleteManagedOperation(scaleDown.ID, "", "disabled")), "complete scale-down operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(storeState, scaleDown.ID, "", "disabled")), "complete scale-down operation")
 	suspend := testkit.Must(storeState.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDatabaseSuspend, AppID: dbApp.ID, ServiceID: serviceID}))(t)
-	testkit.NoErr(t, testkit.Err(storeState.CompleteManagedOperation(suspend.ID, "", "suspended")), "complete postgres suspension operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(storeState, suspend.ID, "", "suspended")), "complete postgres suspension operation")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)

@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"testing"
 )
@@ -160,7 +161,11 @@ func TestCompleteManagedPostgresSwitchoverWithPlacementAtomicallyPersistsTarget(
 			desired.Instances = 2
 			desired.SynchronousReplicas = 1
 			mutation := managedPostgresPlacementMutationFor(f, current, desired, desired.RuntimeID, desired.PrimaryNodeName)
-			completed := testkit.Must(f.store.CompleteManagedPostgresSwitchoverWithPlacement(created.ID, "/tmp/placement.yaml", "switchover complete", mutation))(t)
+			claimed, ok := testkit.Must2(queuetest.Start(f.store.OperationQueue(), created))(t)
+			if !ok {
+				t.Fatal("switchover not claimed")
+			}
+			completed := testkit.Must(f.store.CompleteManagedPostgresSwitchoverWithPlacement(claimed, "/tmp/placement.yaml", "switchover complete", mutation))(t)
 			testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil), "operation not completed atomically: %+v", completed)
 			stored := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 			testkit.Equal(t, stored.Spec.Postgres.RuntimeID, desired.RuntimeID)

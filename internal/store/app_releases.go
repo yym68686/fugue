@@ -151,3 +151,7 @@ func (s *Store) ListAppTrafficPoliciesContext(ctx context.Context, tenantID stri
 	}
 	return s.appReleases().ListTrafficPolicies(ctx, strings.TrimSpace(tenantID), platformAdmin)
 }
+
+func (s *Store) ReadPromotedRelease(ctx context.Context, tenantID, appID string) (releasevalues.Promoted, error) {
+	return s.appReleases().ReadPromoted(ctx, tenantID, appID)
+}

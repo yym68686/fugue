@@ -21,24 +21,27 @@ func PostgresSpecFingerprint(pg model.AppPostgresSpec) string {
 // CommitColdPostgresTarget changes only the exact service under the running
 // recovery operation's exclusive lease. It never overwrites application config.
 // An exact repeat after a lost response is idempotent.
-func (s *Store) CommitColdPostgresTarget(operationID, expected string, next model.AppPostgresSpec) (model.BackingService, error) {
-	return s.commitRecoveryPostgresTarget(operationID, expected, next, true)
+func (s *Store) CommitColdPostgresTarget(attempt model.Operation, expected string, next model.AppPostgresSpec) (model.BackingService, error) {
+	return s.commitOperationPostgresTarget(attempt, attempt.ServiceID, expected, next, true)
 }
 
-func (s *Store) UpdateRecoveryPostgresSpec(operationID, expected string, next model.AppPostgresSpec) (model.BackingService, error) {
-	return s.commitRecoveryPostgresTarget(operationID, expected, next, false)
+// UpdateBoundPostgresForOperation commits one localization or recovery
+// step. The caller supplies the service it planned against. A stale worker
+// cannot adopt the newest fingerprint by rereading the service before writing.
+func (s *Store) UpdateBoundPostgresForOperation(attempt model.Operation, previous model.BackingService, next model.AppPostgresSpec) (model.BackingService, error) {
+	if previous.Spec.Postgres == nil || previous.ID == "" || previous.TenantID != attempt.TenantID {
+		return model.BackingService{}, ErrConflict
+	}
+	return s.commitOperationPostgresTarget(attempt, previous.ID, PostgresSpecFingerprint(*previous.Spec.Postgres), next, false)
 }
 
-func (s *Store) commitRecoveryPostgresTarget(operationID, expected string, next model.AppPostgresSpec, cold bool) (model.BackingService, error) {
+func (s *Store) commitOperationPostgresTarget(attempt model.Operation, serviceID, expected string, next model.AppPostgresSpec, cold bool) (model.BackingService, error) {
 	validate := func(op model.Operation, svc model.BackingService) error {
-		if op.Type != storagerecovery.OperationType || op.Status != model.OperationStatusRunning || op.ServiceID != svc.ID || op.TenantID != svc.TenantID || next.ServiceName == "" {
+		if op.Type != storagerecovery.OperationType || op.ServiceID != svc.ID || op.TenantID != svc.TenantID || next.ServiceName == "" {
 			return ErrConflict
 		}
 		if cold && (op.TargetRuntimeID != next.RuntimeID || next.EndpointServiceName == "" || op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || op.DesiredSpec.Postgres.StorageClassName != next.StorageClassName) {
 			return ErrConflict
-		}
-		if svc.Spec.Postgres == nil {
-			return ErrInvalidInput
 		}
 		if !cold && (next.ServiceName != svc.Spec.Postgres.ServiceName || next.EndpointServiceName != svc.Spec.Postgres.EndpointServiceName) {
 			return ErrConflict
@@ -53,13 +56,33 @@ func (s *Store) commitRecoveryPostgresTarget(operationID, expected string, next 
 	}
 	var saved model.BackingService
 	return withTxValue(s, 20*time.Second, func(ctx context.Context, tx *sql.Tx) (model.BackingService, error) {
-		op, err := s.pgGetOperationTx(ctx, tx, operationID, true)
+		op, err := s.pgGetOperationTx(ctx, tx, attempt.ID, true)
 		if err != nil {
 			return saved, mapDBErr(err)
 		}
-		svc, err := s.pgGetBackingServiceTx(ctx, tx, op.ServiceID, true)
+		if err := validateOperationFinalization(op, model.App{}, &operationFinalizationGuard{Operation: attempt}); err != nil {
+			return saved, err
+		}
+		app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
 		if err != nil {
 			return saved, mapDBErr(err)
+		}
+		target, err := ManagedPostgresOperationTargetForApp(app, op.ServiceID)
+		if err != nil || target == nil || target.ServiceID != serviceID || app.TenantID != op.TenantID {
+			return saved, ErrConflict
+		}
+		svc, err := s.pgGetBackingServiceTx(ctx, tx, serviceID, true)
+		if err != nil {
+			return saved, mapDBErr(err)
+		}
+		if isDeletedBackingService(svc) || svc.TenantID != op.TenantID || svc.Spec.Postgres == nil {
+			return saved, ErrConflict
+		}
+		if op.Type == model.OperationTypeDatabaseLocalize && !cold {
+			if PostgresSpecFingerprint(*svc.Spec.Postgres) != expected {
+				return saved, ErrConflict
+			}
+			return s.updateBackingServiceSpecTx(ctx, tx, svc, model.BackingServiceSpec{Postgres: &next})
 		}
 		if err := validate(op, svc); err != nil {
 			return saved, err

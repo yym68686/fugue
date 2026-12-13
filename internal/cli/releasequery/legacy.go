@@ -87,3 +87,40 @@ func legacyFailure(view Explanation, digest string, log []byte) Explanation {
 	view.ObservedRevision = view.Attempt.Predecessor
 	return view
 }
+
+// Guardian's stable status can outlive its transient rollout receipt.
+// Replay its terminal decision with the exact archived record and bundle.
+// A predecessor's healthy monitor is insufficient evidence for a new release.
+func (v *Explanation) verifyGuardian(files map[string][]byte) bool {
+	a := v.Attempt
+	bundle, err := releaseguardian.DecodeExecutionBundle(files, releaseguardian.Key{Component: a.Component, Group: a.Group})
+	if err != nil {
+		return false
+	}
+	return v.matchesGuardian(bundle)
+}
+
+func (v *Explanation) matchesGuardian(bundle releaseguardian.ExecutionBundle) bool {
+	a := v.Attempt
+	if v.MonitorError != "" || (v.ObservedRevision != "" && v.ObservedRevision != a.Revision) {
+		return false
+	}
+	raw, err := json.Marshal(v)
+	var evidence releaseguardian.Explanation
+	if err != nil || json.Unmarshal(raw, &evidence) != nil || evidence.Monitor == nil || evidence.Status == nil {
+		return false
+	}
+	record := *evidence.Monitor
+	key := releaseguardian.Key{Component: a.Component, Group: a.Group}
+	expected, err := bundle.ReleaseRecord(key, record.LKGRecordDigest)
+	if err != nil || record != expected || record.RecordDigest != a.RecordDigest || record.ConfigSHA != a.Revision {
+		return false
+	}
+	desired := releaseguardian.DesiredRelease{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.DesiredReleaseKind, Component: a.Component, Group: a.Group, Generation: a.Generation, RecordDigest: a.RecordDigest}
+	result := releaseguardian.DescribeAttempt(bundle, desired, *evidence.Status, nil)
+	if result.CommitState != "committed" || result.Outcome != a.Outcome || result.Revision != a.Revision || result.IntentGeneration != a.IntentGeneration || result.PlanDigest != a.PlanDigest || result.ObservedAt != a.ObservedAt || result.Receipt != a.Receipt {
+		return false
+	}
+	v.ObservedRevision = record.ConfigSHA
+	return true
+}

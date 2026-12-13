@@ -3,10 +3,12 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/postgreswitness"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
@@ -37,7 +39,7 @@ func (r storageSQLRow) Scan(dest ...any) error {
 }
 
 func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T) {
-	for _, scenario := range []string{"growth", "partial-retry", "pod-replaced", "postmaster-restarted", "sql-unavailable", "cluster-conflict", "affinity-changed", "late-replacement"} {
+	for _, scenario := range []string{"pending", "stale-attempt", "observed-floor", "growth", "partial-retry", "pod-replaced", "postmaster-restarted", "sql-unavailable", "cluster-conflict", "affinity-changed", "late-replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
 			tenant := mustCreateTenant(t, state, "Storage test")
@@ -48,8 +50,20 @@ func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T
 			desired := app.Spec
 			desired.Postgres = model.CloneAppPostgresSpec(store.OwnedManagedPostgresSpec(app))
 			desired.Postgres.StorageSize = "10Gi"
+			if scenario == "observed-floor" {
+				desired.Postgres.StorageSize = "8Gi"
+			}
 			op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDatabaseLocalize, TargetRuntimeID: model.DefaultManagedRuntimeID, DesiredSpec: &desired})
 			mustNoErr(t, err)
+			if scenario != "pending" {
+				op = queuetest.MustStart(t, state.OperationQueue(), op)
+			}
+			if scenario == "stale-attempt" {
+				if _, err := state.RequeueManagedOperationGuarded(op, "interrupted"); err != nil {
+					t.Fatal(err)
+				}
+				queuetest.MustStart(t, state.OperationQueue(), op)
+			}
 			ns := runtimepkg.NamespaceForTenant(tenant.ID)
 			clusterName := desired.Postgres.ServiceName
 			podName := clusterName + "-1"
@@ -57,7 +71,7 @@ func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T
 			cluster := map[string]any{"metadata": map[string]any{"name": clusterName, "uid": "cluster-uid", "resourceVersion": "1"}, "spec": map[string]any{"instances": 1, "affinity": affinity, "storage": map[string]any{"size": "5Gi", "storageClass": "expandable", "resizeInUseVolumes": true}}, "status": map[string]any{"currentPrimary": podName, "targetPrimary": podName, "readyInstances": 1}}
 			pod := map[string]any{"metadata": map[string]any{"name": podName, "namespace": ns, "uid": "pod-original", "resourceVersion": "1"}, "spec": map[string]any{"nodeName": "worker", "affinity": affinity, "containers": []any{map[string]any{"name": "postgres"}}, "volumes": []any{map[string]any{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": podName}}}}, "status": map[string]any{"phase": "Running", "podIP": "192.0.2.10", "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}, "containerStatuses": []any{map[string]any{"name": "postgres", "ready": true, "restartCount": 2, "state": map[string]any{"running": map[string]any{"startedAt": "2026-01-01T00:00:00Z"}}}}}}
 			pvcSize, clusterPatches, pvcPatches := "5Gi", 0, 0
-			if scenario == "partial-retry" {
+			if scenario == "partial-retry" || scenario == "observed-floor" {
 				pvcSize = "10Gi"
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -132,11 +146,28 @@ func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T
 				}
 				return &fakeManagedPostgresPrimarySQLConnection{row: storageSQLRow{started: started}}, nil
 			}}
-			err = svc.executeManagedDatabaseLocalizeOperation(context.Background(), op, app)
-			success := scenario == "growth" || scenario == "partial-retry"
+			if scenario == "observed-floor" {
+				effective := model.CloneAppPostgresSpec(op.DesiredSpec.Postgres)
+				effective.StorageSize = testkit.Must(maximumRecoveryStorageSize(effective.StorageSize, pvcSize))(t)
+				err = svc.localizeManagedDatabase(context.Background(), op, app, effective)
+			} else {
+				err = svc.executeManagedDatabaseLocalizeOperation(context.Background(), op, app)
+			}
+			if scenario == "pending" || scenario == "stale-attempt" {
+				if !errors.Is(err, errOperationNoLongerActive) {
+					t.Fatalf("expected rejected ownership, got %v", err)
+				}
+				if pvcPatches != 0 || clusterPatches != 0 {
+					t.Fatal("unowned attempt mutated storage")
+				}
+				return
+			}
+			success := scenario == "growth" || scenario == "partial-retry" || scenario == "observed-floor"
 			testkit.Requiref(t, (err == nil) == success, "success=%t err=%v", success, err)
 			testkit.Require(t, !(scenario == "sql-unavailable" && (pvcPatches != 0 || clusterPatches != 0)), "mutation before healthy baseline")
-			testkit.Require(t, !(scenario == "partial-retry" && pvcPatches != 0), "already enlarged PVC was patched again")
+			if (scenario == "partial-retry" || scenario == "observed-floor") && pvcPatches != 0 {
+				t.Fatal("already enlarged PVC was patched again")
+			}
 			testkit.Require(t, !(scenario != "affinity-changed" && !reflect.DeepEqual(cluster["spec"].(map[string]any)["affinity"], affinity)), "affinity changed")
 			if success {
 				completed, err := state.GetOperation(op.ID)

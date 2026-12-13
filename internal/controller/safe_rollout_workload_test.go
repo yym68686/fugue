@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	appsv1 "k8s.io/api/apps/v1"
@@ -19,7 +20,7 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			st, _, app, op := newSafeRolloutTestState(t)
-			op, claimed, err := st.TryClaimPendingOperation(op.ID)
+			op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			app.Spec.RuntimeID = "runtime"
 			app.Spec.Env = map[string]string{"OPTIONAL_SETTING": "", "NORMAL_SETTING": "configured"}

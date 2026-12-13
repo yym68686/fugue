@@ -930,36 +930,11 @@ func (s *Store) OperationAppIdentity(ctx context.Context, id string) (tenantID, 
 	return tenantID, appID, mapDBErr(err)
 }
 
-func (s *Store) TryClaimPendingOperation(id string) (model.Operation, bool, error) {
-	return s.pgTryClaimPendingOperation(id, nil)
-}
-
-func (s *Store) ClaimNextPendingOperation() (model.Operation, bool, error) {
-	return s.pgClaimNextPendingOperation()
-}
-
-func (s *Store) ClaimNextPendingForegroundOperation() (model.Operation, bool, error) {
-	return s.pgClaimNextPendingForegroundOperation()
-}
-
-func (s *Store) ClaimNextPendingGitHubSyncImportOperation() (model.Operation, bool, error) {
-	return s.pgClaimNextPendingGitHubSyncImportOperation()
-}
-
-func (s *Store) CompleteManagedOperationWithResult(id, manifestPath, message string, desiredSpec *model.AppSpec, desiredSource *model.AppSource) (model.Operation, error) {
-	return s.completeOperation(id, "", manifestPath, message, desiredSpec, desiredSource, nil)
-}
-
-func (s *Store) CompleteManagedOperationWithSourceState(id, manifestPath, message string, desiredSpec *model.AppSpec, desiredSource, desiredOriginSource *model.AppSource) (model.Operation, error) {
-	return s.completeOperation(id, "", manifestPath, message, desiredSpec, desiredSource, desiredOriginSource)
-}
-
-func (s *Store) CompleteManagedOperation(id, manifestPath, message string) (model.Operation, error) {
-	return s.completeOperation(id, "", manifestPath, message, nil, nil, nil)
-}
-
 func (s *Store) CompleteAgentOperation(id, runtimeID, manifestPath, message string) (model.Operation, error) {
-	return s.completeOperation(id, runtimeID, manifestPath, message, nil, nil, nil)
+	if strings.TrimSpace(runtimeID) == "" {
+		return model.Operation{}, ErrInvalidInput
+	}
+	return s.completeOperationGuarded(id, runtimeID, manifestPath, message, nil, nil, nil, nil)
 }
 
 func (s *Store) UpdateOperationProgress(id, message string) (model.Operation, error) {
@@ -978,19 +953,11 @@ func (s *Store) SetOperationControllerTiming(id string, segments []model.Operati
 	return s.pgSetOperationControllerTiming(id, segments)
 }
 
-func (s *Store) completeOperation(id, runtimeID, manifestPath, message string, desiredSpec *model.AppSpec, desiredSource, desiredOriginSource *model.AppSource) (model.Operation, error) {
-	return s.completeOperationGuarded(id, runtimeID, manifestPath, message, desiredSpec, desiredSource, desiredOriginSource, nil)
-}
-
 func (s *Store) completeOperationGuarded(id, runtimeID, manifestPath, message string, desiredSpec *model.AppSpec, desiredSource, desiredOriginSource *model.AppSource, guard *operationFinalizationGuard) (model.Operation, error) {
 	return s.pgCompleteOperationGuarded(id, runtimeID, manifestPath, message, desiredSpec, desiredSource, desiredOriginSource, guard)
 }
 func (s *Store) DispatchOperationToRuntime(id, runtimeID string) (model.Operation, error) {
 	return s.pgDispatchOperationToRuntime(id, runtimeID)
-}
-
-func (s *Store) RequeueManagedOperation(id, message string) (model.Operation, error) {
-	return s.pgRequeueManagedOperationGuarded(id, message, "", nil)
 }
 
 func (s *Store) RequeueInFlightManagedOperations(message string) (int, error) {
@@ -1459,16 +1426,6 @@ func operationCanUpdateProgress(op model.Operation) bool {
 	default:
 		return false
 	}
-}
-
-func isRequeueableManagedOperation(op model.Operation) bool {
-	// Resize recovery must retain the original attempt and its durable journal.
-	// Requeueing would make an already accepted mutation cancellable as pending.
-	return op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged &&
-		!model.IsAppInPlaceResize(op.Type) &&
-		!(op.Type == model.OperationTypeDatabaseResize && IsManagedPostgresAutomaticCPURequest(op)) &&
-		op.Type != pgimage.OperationType && op.Type != model.OperationTypeDatabaseSourceRetire &&
-		op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != model.OperationTypeAppStorageUnmount
 }
 
 func requeueManagedOperationState(op *model.Operation, message string, reason model.OperationWaitReason, now time.Time) {

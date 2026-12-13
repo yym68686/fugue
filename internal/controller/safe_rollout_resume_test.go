@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -170,13 +171,13 @@ func TestSafeRolloutOperationReleaseIDIsLabelSafeAndScoped(t *testing.T) {
 
 func TestSafeRolloutRequeuedOperationKeepsOriginalCandidate(t *testing.T) {
 	st, previous, candidate, op := newSafeRolloutTestState(t)
-	op, claimed, err := st.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(st.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), "claim", err)
 	s := &Service{Store: st}
 	first, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	mustNoErr(t, err)
-	testkit.NoErr(t, testkit.Err(st.RequeueManagedOperation(op.ID, "controller stopped")))
-	op, claimed, err = st.TryClaimPendingOperation(op.ID)
+	testkit.NoErr(t, testkit.Err(st.RequeueManagedOperationGuarded(op, "controller stopped")))
+	op, claimed, err = queuetest.Start(st.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), "reclaim", err)
 	restarted := &Service{Store: st}
 	second, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)

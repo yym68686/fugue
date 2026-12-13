@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
@@ -31,7 +33,7 @@ func migrationAgentFixture(t *testing.T) (*store.Store, *Server, model.App, mode
 	desired.RuntimeID = target.ID
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "operator-test"})
 	mustNoErr(t, err)
-	claimed, found, err := s.ClaimNextPendingOperation()
+	claimed, found, err := queuetest.Claim(s.OperationQueue(), operationqueue.ForegroundActivate)
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim migration operation: found=%v claimed=%+v err=%v", found, claimed, err)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	return s, server, app, claimed, target.ID, runtimeKey

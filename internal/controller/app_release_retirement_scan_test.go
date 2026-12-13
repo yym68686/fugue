@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			mustNoErr(t, err)
 			failedOp, err := s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
 			mustNoErr(t, err)
-			if _, claimed, err := s.Store.TryClaimPendingOperation(failedOp.ID); err != nil || !claimed {
+			if _, claimed, err := queuetest.Start(s.Store.OperationQueue(), failedOp); err != nil || !claimed {
 				t.Fatal("claim failed candidate operation", err)
 			}
 			binding := *previous.RevisionWorkload

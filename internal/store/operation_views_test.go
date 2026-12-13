@@ -18,7 +18,7 @@ func TestOperationViewPortCannotAcquireCoreWrites(t *testing.T) {
 		t.Fatal("read-only port exposes cancellation")
 	}
 	if _, ok := reads.(interface {
-		TryClaimPendingOperation(string) (model.Operation, bool, error)
+		TryClaimPendingOperation(model.Operation) (model.Operation, bool, error)
 	}); ok {
 		t.Fatal("read-only port exposes queue claims")
 	}

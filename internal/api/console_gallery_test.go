@@ -6,6 +6,7 @@ import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"testing"
@@ -205,7 +206,7 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: appRuntime.ID, Postgres: &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseSource.ID}}))(t)
 	deploySpec := app.Spec
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(s, deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.consoleGalleryCache = newExpiringResponseCache[consoleGalleryResponse](0)
 	principal := model.Principal{TenantID: tenant.ID}

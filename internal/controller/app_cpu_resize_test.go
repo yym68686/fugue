@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 	"k8s.io/apimachinery/pkg/labels"
@@ -117,7 +118,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				op, err = s.CreateAppRequestResizeOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: opType, DesiredSpec: &desired}, app.Spec)
 			}
 			mustNoErr(t, err)
-			op, claimed, err := s.TryClaimPendingOperation(op.ID)
+			op, claimed, err := queuetest.Start(s.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), err)
 			workload := runtime.RuntimeAppResourceName(app)
 			pod.Metadata.Labels = map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelTenantID: tenant.ID, runtime.FugueLabelAppID: app.ID, runtime.FugueLabelAppWorkload: workload}

@@ -170,9 +170,17 @@ func TestManagedPostgresAutoMemoryRecoveryWaitsWithoutRepatch(t *testing.T) {
 		return o
 	}()))(t)
 	hooks := f.hooks()
-	hooks.AcceptedBaseline = &baseline
+	hooks.Checkpoint = &resizeResumePoint{Baseline: baseline, Stage: target, Accepted: true}
 	final := testkit.Must(executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, RecoveryEnabled: true, MemoryRequestUpscaleEnabled: true}, time.Second, time.Millisecond, hooks))(t)
-	testkit.Require(t, !(f.patchCalls != 0 || f.waitCalls == 0 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount), "recovery replayed resize or changed process identity")
+	if f.patchCalls != 0 {
+		t.Fatal("replayed an accepted resize")
+	}
+	if f.waitCalls == 0 {
+		t.Fatal("did not observe deferred resize to convergence")
+	}
+	if final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount {
+		t.Fatal("changed process identity while observing accepted resize")
+	}
 }
 
 func TestManagedPostgresAutoMemoryRecoveryFencesAcceptedIdentity(t *testing.T) {
@@ -186,7 +194,7 @@ func TestManagedPostgresAutoMemoryRecoveryFencesAcceptedIdentity(t *testing.T) {
 			f.snapshot.Observation.DesiredResources = cloneKubeResourceRequirements(target)
 			f.snapshot.Observation.Conditions = []managedPostgresResizeCondition{{Type: "PodResizePending", Status: "True", Reason: "Deferred"}}
 			hooks := f.hooks()
-			hooks.AcceptedBaseline = &baseline
+			hooks.Checkpoint = &resizeResumePoint{Baseline: baseline, Stage: target, Accepted: true}
 			switch drift {
 			case "cluster generation":
 				f.snapshot.Cluster.Metadata.Generation++
@@ -199,10 +207,15 @@ func TestManagedPostgresAutoMemoryRecoveryFencesAcceptedIdentity(t *testing.T) {
 			case "target":
 				f.snapshot.Observation.DesiredResources.Requests["memory"] = "1536Mi"
 			case "no accepted evidence":
-				hooks.AcceptedBaseline = nil
+				hooks.Checkpoint = nil
 			}
 			_, err = executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, RecoveryEnabled: true, MemoryRequestUpscaleEnabled: true}, time.Second, time.Millisecond, hooks)
-			testkit.Requiref(t, !(err == nil || f.patchCalls != 0), "recovery accepted drift or replayed mutation: patches=%d err=%v", f.patchCalls, err)
+			if err == nil {
+				t.Fatalf("accepted %s", drift)
+			}
+			if f.patchCalls != 0 {
+				t.Fatalf("replayed mutation after %s", drift)
+			}
 		})
 	}
 }
@@ -214,10 +227,18 @@ func TestManagedPostgresResizeAcceptedBaseline(t *testing.T) {
 	// Round-trip through generic JSON exactly as the evidence store does.
 	encoded := testkit.Must(json.Marshal(evidence))(t)
 	mustNoErr(t, json.Unmarshal(encoded, &evidence))
-	baseline := testkit.Must(managedPostgresResizeAcceptedBaseline(evidence))(t)
+	if _, err := decodeResizeResumePoint(evidence); err == nil {
+		t.Fatal("accepted identity alone without recorded resource stage")
+	}
+	evidence.Payload["resources"] = o.DesiredResources
+	point := testkit.Must(decodeResizeResumePoint(evidence))(t)
+	if !point.Accepted || !managedPostgresResizeResourcesEqual(point.Stage, o.DesiredResources) {
+		t.Fatal("accepted stage was not restored from evidence")
+	}
+	baseline := point.Baseline
 	mustNoErr(t, validateManagedPostgresResizeInvariantDuringResize(baseline, f.snapshot.Cluster, o))
 	delete(evidence.Payload, "pod_generation")
-	testkit.WantErr(t, testkit.Err(managedPostgresResizeAcceptedBaseline(evidence)), "incomplete evidence accepted")
+	testkit.WantErr(t, testkit.Err(decodeResizeResumePoint(evidence)), "incomplete evidence accepted")
 }
 
 func TestManagedPostgresAutoMemoryWithoutEligibleServicesSkipsStore(t *testing.T) {

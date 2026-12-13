@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/pgretire"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
@@ -315,7 +317,7 @@ func postgresRollbackTestOperation(t *testing.T) (*Service, model.Operation, str
 	// placement operation's dispatch is covered by its full-path test.
 	op, err := st.CreateOperation(model.Operation{Type: model.OperationTypeDeploy, TenantID: tenant.ID, AppID: a.ID, DesiredSpec: &a.Spec})
 	mustNoErr(t, err)
-	claimed, ok, err := st.ClaimNextPendingOperation()
+	claimed, ok, err := queuetest.Claim(st.OperationQueue(), operationqueue.ForegroundActivate)
 	testkit.Requiref(t, !(err != nil || !ok || op.ID != claimed.ID), "could not claim rollback fixture operation %s: %v", op.ID, err)
 	return &Service{Store: st}, claimed, runtime.NamespaceForTenant(tenant.ID)
 }

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -32,11 +34,11 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 			if test.current == 0 {
 				zero := 0
 				stopped := testkit.Must(st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &zero}))(t)
-				testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(stopped.ID, "", "fixture stopped after offline placement")))
+				testkit.NoErr(t, testkit.Err(storetest.Complete(st, stopped.ID, "", "fixture stopped after offline placement")))
 			}
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &test.desired})
 			mustNoErr(t, err)
-			op, found, err := st.TryClaimPendingOperation(op.ID)
+			op, found, err := queuetest.Start(st.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !found), "claim scale", err)
 			available, calls := false, 0
 			svc := &Service{Store: st, Renderer: runtime.Renderer{BaseDir: t.TempDir()}, Logger: log.New(io.Discard, "", 0),
@@ -70,7 +72,7 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 				stable, err := st.GetApp(app.ID)
 				testkit.Require(t, !(err != nil || stable.Spec.Replicas != test.current || stable.Spec.RuntimeID != rt.ID || stable.Spec.Image != app.Spec.Image), "pending cache changed stable application configuration", err)
 				available = true
-				op, found, err = st.TryClaimPendingOperation(op.ID)
+				op, found, err = queuetest.Start(st.OperationQueue(), waiting)
 				testkit.Require(t, !(err != nil || !found), "reclaim same scale operation", err)
 				mustNoErr(t, svc.executeManagedOperation(context.Background(), op))
 			} else if err != nil {

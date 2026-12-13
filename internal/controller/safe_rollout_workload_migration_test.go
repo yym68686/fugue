@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -20,14 +22,14 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 	for _, scenario := range []string{"previous", "failed", "final_spec_changed", "missing_promotion", "promotion_after_operation", "missing_source", "wrong_spec", "new_uid", "new_generation", "recreated_after_operation", "old_resource", "wrong_owner", "wrong_selector", "wrong_image", "old_agent", "agent_changed", "agent_config_changed", "missing_deployment", "canceled", "missing_labels", "label_retry", "label_wrong_owner", "label_wrong_image", "label_replaced_after_preflight"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			st, _, app, _ := newSafeRolloutTestState(t)
+			st, _, app := newSafeRolloutTestApps(t)
 			rt, _, err := st.CreateRuntime(app.TenantID, "history", model.RuntimeTypeManagedShared, "", nil)
 			mustNoErr(t, err)
 			app.Spec.RuntimeID = rt.ID
 			s := &Service{Store: st, Config: config.ControllerConfig{KubectlApply: true}, Renderer: runtime.Renderer{StrictDrain: runtime.DefaultStrictDrainConfig()}}
 			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
 			mustNoErr(t, err)
-			if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
+			if _, ok, err := queuetest.Start(st.OperationQueue(), op); err != nil || !ok {
 				t.Fatal("claim", err)
 			}
 			role, status, action := model.AppReleaseRolePrevious, model.AppReleaseStatusDraining, "app.release.promote"
@@ -49,9 +51,9 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 			} else if scenario == "final_spec_changed" {
 				final := *cloneControllerAppSpec(&app.Spec)
 				final.Env = map[string]string{"REVISION": "later"}
-				_, err = st.CompleteManagedOperationWithResult(op.ID, "", "done", &final, nil)
+				_, err = storetest.CompleteWithResult(st, op.ID, "", "done", &final, nil)
 			} else {
-				_, err = st.CompleteManagedOperation(op.ID, "", "done")
+				_, err = storetest.Complete(st, op.ID, "", "done")
 			}
 			mustNoErr(t, err)
 			op, err = st.GetOperation(op.ID)

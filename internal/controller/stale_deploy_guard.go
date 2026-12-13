@@ -23,7 +23,7 @@ func (s *Service) completeStaleDeployOperationIfNeeded(ctx context.Context, op m
 		currentSpec := cloneControllerAppSpec(&currentApp.Spec)
 		currentBuildSource := model.AppBuildSource(currentApp)
 		currentOriginSource := model.AppOriginSource(currentApp)
-		completed, err := s.Store.CompleteManagedOperationWithSourceState(op.ID, "", message, currentSpec, currentBuildSource, currentOriginSource)
+		completed, err := s.Store.CompleteManagedOperationGuarded(op, &currentApp, "", message, currentSpec, currentBuildSource, currentOriginSource)
 		if err != nil {
 			return false, fmt.Errorf("complete no-op deploy operation %s: %w", op.ID, err)
 		}
@@ -55,7 +55,7 @@ func (s *Service) completeStaleDeployOperationIfNeeded(ctx context.Context, op m
 	currentSpec := cloneControllerAppSpec(&currentApp.Spec)
 	currentBuildSource := model.AppBuildSource(currentApp)
 	currentOriginSource := model.AppOriginSource(currentApp)
-	completed, err := s.Store.CompleteManagedOperationWithSourceState(op.ID, "", message, currentSpec, currentBuildSource, currentOriginSource)
+	completed, err := s.Store.CompleteManagedOperationGuarded(op, &currentApp, "", message, currentSpec, currentBuildSource, currentOriginSource)
 	if err != nil {
 		return false, fmt.Errorf("complete stale deploy operation %s: %w", op.ID, err)
 	}

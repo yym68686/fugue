@@ -12,6 +12,7 @@ const (
 )
 
 type managedPostgresResizeInvariantBaseline struct {
+	SystemID           string
 	Namespace          string
 	ClusterName        string
 	ClusterUID         string
@@ -39,7 +40,7 @@ func captureManagedPostgresResizeInvariantBaseline(
 		return managedPostgresResizeInvariantBaseline{}, err
 	}
 	return managedPostgresResizeInvariantBaseline{
-		Namespace:          strings.TrimSpace(namespace),
+		SystemID: cluster.Status.SystemID, Namespace: strings.TrimSpace(namespace),
 		ClusterName:        strings.TrimSpace(clusterName),
 		ClusterUID:         strings.TrimSpace(cluster.Metadata.UID),
 		ClusterGeneration:  cluster.Metadata.Generation,
@@ -136,6 +137,9 @@ func validateManagedPostgresResizeInvariantState(
 		options,
 	); err != nil {
 		return err
+	}
+	if baseline.SystemID != "" && baseline.SystemID != cluster.Status.SystemID {
+		return fmt.Errorf("managed postgres resize database identity changed")
 	}
 	for label, values := range map[string][2]string{
 		"cluster UID":          {baseline.ClusterUID, strings.TrimSpace(cluster.Metadata.UID)},

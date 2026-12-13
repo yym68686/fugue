@@ -18,7 +18,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	serviceID := app.BackingServices[0].ID
 	zero := 0
 	scale := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(scale.ID, "", "disabled")), "complete disable operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(scale.ID, "", "disabled")), "complete disable operation")
 	baseline := testkit.Must(s.GetApp(app.ID))(t)
 	suspend := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseSuspend, AppID: app.ID, ServiceID: serviceID}))(t)
 	testkit.Requiref(t, !(suspend.DesiredSpec == nil || suspend.DesiredSpec.Postgres == nil || !suspend.DesiredSpec.Postgres.Suspended), "expected suspended desired postgres spec, got %+v", suspend.DesiredSpec)
@@ -34,7 +34,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	maliciousCompletion.Replicas = 9
 	maliciousCompletion.RuntimeID = "runtime_attacker"
 	maliciousCompletion.Env = map[string]string{"MUTATED": "true"}
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(suspend.ID, "", "database suspended", &maliciousCompletion, &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/image"})), "complete suspend operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixtureWithResult(suspend.ID, "", "database suspended", &maliciousCompletion, &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/image"})), "complete suspend operation")
 	assertPostgresSuspended(t, s, serviceID, true)
 	afterSuspend := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, reflect.DeepEqual(afterSuspend.Spec, baseline.Spec), "lifecycle completion changed app spec: before=%+v after=%+v", baseline.Spec, afterSuspend.Spec)
@@ -47,7 +47,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048, StorageGibibytes: 1})), "raise cap for resume")
 	resume := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseResume, AppID: app.ID, ServiceID: serviceID}))(t)
 	assertPostgresSuspended(t, s, serviceID, true)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(resume.ID, "", "database resumed")), "complete resume operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(resume.ID, "", "database resumed")), "complete resume operation")
 	assertPostgresSuspended(t, s, serviceID, false)
 }
 
@@ -65,7 +65,7 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	snapshot.BackingServices[0].CurrentRuntimeReadyAt = &observed
 	testkit.ErrIs(t, testkit.Err2(s.AdoptOrphanManagedApp(snapshot)), ErrConflict, "expected active app takeover to be rejected")
 	deleteOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: original.ID}))(t)
-	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deleteOp.ID, "", "deleted")), "complete delete operation")
+	testkit.NoErr(t, testkit.Err(s.completeFixture(deleteOp.ID, "", "deleted")), "complete delete operation")
 	testkit.ErrIs(t, testkit.Err(s.GetApp(original.ID)), ErrNotFound, "expected deleted app to be absent")
 	invisible := cloneOrphanAdoptedApp(snapshot)
 	invisible.Spec.RuntimeID = "runtime_missing"

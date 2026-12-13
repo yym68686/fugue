@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/operationexecution"
 	"fugue/internal/pgimage"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
@@ -17,7 +18,7 @@ import (
 // The controller's existing leader lease owns recovery. Claiming and registering
 // a normal worker share a mutex with recovery, so a live worker can never be
 // mistaken for an orphan between its DB claim and goroutine launch.
-func (s *Service) recoverCompletedManagedDeploys(ctx context.Context) error {
+func (s *Service) recoverManagedAttempts(ctx context.Context) error {
 	if !s.Config.KubectlApply {
 		return nil
 	}
@@ -29,85 +30,15 @@ func (s *Service) recoverCompletedManagedDeploys(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if op.Type == model.OperationTypeAppStorageUnmount && op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged {
-			if s.operationQueue.ReserveAttempt(op) {
-				call, cancel := context.WithTimeout(ctx, 20*time.Second)
-				_ = s.handleClaimedOperation(call, op)
-				cancel()
+		switch operationexecution.OnInterruption(op) {
+		case operationexecution.Resume:
+			if err := s.resumeManagedAttempt(ctx, op); err != nil && s.Logger != nil {
+				s.Logger.Printf("operation %s recovery remains pending: %v", op.ID, err)
 			}
 			continue
-		}
-		if (op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == model.OperationTypeDatabaseReplicaRetire || op.Type == pgimage.OperationType) && op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged {
-			if release, acquired := s.operationQueue.ReserveRecovery(op.ID); acquired {
-				call, cancel := context.WithTimeout(ctx, 20*time.Second)
-				app, err := s.Store.GetApp(op.AppID)
-				if err == nil {
-					switch op.Type {
-					case model.OperationTypeDatabaseSourceRetire:
-						err = s.executePostgresSourceRetirement(call, op, app)
-					case model.OperationTypeDatabaseReplicaRetire:
-						err = s.executePostgresReplicaRetirement(call, op, app)
-					default:
-						err = s.executePostgresImageMigration(call, op, app)
-					}
-					if err != nil && !errors.Is(err, errPostgresSourceRetirementUnsettled) && !errors.Is(err, errPostgresReplicaRetirementUnsettled) && !errors.Is(err, errPostgresImageMigrationUnsettled) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, errOperationNoLongerActive) {
-						_, err = s.Store.FailManagedOperationGuarded(op, err.Error())
-					}
-				}
-				// Failure to read the app says nothing about an already
-				// accepted image mutation. Preserve its interlock and retry.
-				cancel()
-				release()
-				if err != nil && s.Logger != nil {
-					s.Logger.Printf("database operation recovery %s remains pending: %v", op.ID, err)
-				}
-			}
-			continue
-		}
-		automaticPostgresCPU := store.IsManagedPostgresAutomaticCPURequest(op)
-		restoringPostgresResources := strings.HasPrefix(op.RequestedByID, postgresRestoreRuntimeActor+"/")
-		if op.Type == model.OperationTypeDatabaseResize && op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged &&
-			(automaticPostgresCPU || restoringPostgresResources || strings.HasPrefix(op.RequestedByID, managedPostgresAutoMemoryActor+"/")) {
-			if release, acquired := s.operationQueue.ReserveRecovery(op.ID); acquired {
-				call, cancel := context.WithTimeout(ctx, 20*time.Second)
-				app, err := s.Store.GetApp(op.AppID)
-				if err == nil {
-					err = s.executeManagedDatabaseResizeOperation(call, op, app)
-					if (automaticPostgresCPU || restoringPostgresResources) && err != nil &&
-						!errors.Is(err, errManagedPostgresResizeUnsettled) && !errors.Is(err, errManagedPostgresLifecycleOwnershipUnknown) &&
-						!errors.Is(err, errOperationNoLongerActive) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-						_, err = s.Store.FailManagedOperationGuarded(op, err.Error())
-					}
-				}
-				cancel()
-				release()
-				// This path may own an accepted mutation. Read or probe failure
-				// cannot release its lock or turn an unknown state into Failed.
-				if err != nil && s.Logger != nil {
-					s.Logger.Printf("automatic PostgreSQL resource resize recovery %s remains pending: %v", op.ID, err)
-				}
-			}
-			continue
-		}
-		if model.IsAppInPlaceResize(op.Type) && op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged {
-			if release, acquired := s.operationQueue.ReserveRecovery(op.ID); acquired {
-				call, cancel := context.WithTimeout(ctx, 20*time.Second)
-				app, err := s.Store.GetApp(op.AppID)
-				if err == nil {
-					err = s.executeAppRequestResize(call, op, app)
-				}
-				if err != nil && !errors.Is(err, errAppRequestResizeUnsettled) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-					_, err = s.Store.FailManagedOperationGuarded(op, err.Error())
-				}
-				cancel()
-				release()
-				if err != nil && s.Logger != nil {
-					s.Logger.Printf("app resource request resize recovery %s remains pending: %v", op.ID, err)
-				}
-			}
-			continue
-		}
-		if op.Status != model.OperationStatusRunning || op.ExecutionMode != model.ExecutionModeManaged || op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil || op.ConfigBaseSpec == nil {
+		case operationexecution.Observe:
+		// Only a verified observation can complete this deploy before startup replay.
+		default:
 			continue
 		}
 		release, acquired := s.operationQueue.ReserveRecovery(op.ID)
@@ -129,6 +60,82 @@ func (s *Service) recoverCompletedManagedDeploys(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+var errOperationObservationUnavailable = errors.New("operation observation unavailable")
+
+// A failed read, lost ownership or uncertain mutation never proves failure.
+// Deadlines on ordinary work still belong to the executor's timeout policy.
+func managedAttemptOutcome(op model.Operation, err error) operationexecution.Recovery {
+	path := operationexecution.OnInterruption(op)
+	switch {
+	case path == operationexecution.Blocked, errors.Is(err, errOperationNoLongerActive):
+		return operationexecution.Blocked
+	case err == nil:
+		// Only the executor can attest completion. The classifier never
+		// writes a terminal result or treats a timeout as success.
+		return operationexecution.Complete
+	case errors.Is(err, errOperationObservationUnavailable), errors.Is(err, errStorageUnmountUnsettled), errors.Is(err, errAppRequestResizeUnsettled),
+		errors.Is(err, errPostgresSourceRetirementUnsettled), errors.Is(err, errPostgresReplicaRetirementUnsettled), errors.Is(err, errPostgresImageMigrationUnsettled), errors.Is(err, errManagedPostgresResizeUnsettled):
+		return operationexecution.Observe
+	case errors.Is(err, context.Canceled), errors.Is(err, errManagedPostgresLifecycleOwnershipUnknown), errors.Is(err, errRegistryGCRunning):
+		if path == operationexecution.Resume {
+			return path
+		}
+		return operationexecution.Requeue
+	case errors.Is(err, context.DeadlineExceeded) && path == operationexecution.Resume:
+		return operationexecution.Observe
+	default:
+		return operationexecution.Fail
+	}
+}
+
+func (s *Service) resumeManagedAttempt(ctx context.Context, op model.Operation) error {
+	release, ok := s.operationQueue.ReserveRecovery(op.ID)
+	if !ok {
+		return nil
+	}
+	defer release()
+	call, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	// A worker may have finished between the scan and reservation.
+	current, err := s.Store.GetOperation(op.ID)
+	if err != nil {
+		return err
+	}
+	if !operationexecution.OwnsAttempt(op, current) {
+		return nil
+	}
+	op = current
+	app, err := s.Store.GetApp(op.AppID)
+	if err != nil {
+		return err
+	}
+	if err := s.authorizeOperationStart(call, op, app); err != nil {
+		return err
+	}
+	call = context.WithValue(call, schedulingOperationKey{}, op.ID)
+	return s.finishManagedAttempt(call, op, s.executeJournaledMutation(call, op, app))
+}
+
+// The initial worker and recovery observer use the same journal-aware executors.
+func (s *Service) executeJournaledMutation(ctx context.Context, op model.Operation, app model.App) error {
+	switch op.Type {
+	case model.OperationTypeAppStorageUnmount:
+		return s.executeAppStorageUnmount(ctx, op, app)
+	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:
+		return s.executeAppRequestResize(ctx, op, app)
+	case model.OperationTypeDatabaseResize:
+		return s.executeManagedDatabaseResizeOperation(ctx, op, app)
+	case model.OperationTypeDatabaseSourceRetire:
+		return s.executePostgresSourceRetirement(ctx, op, app)
+	case model.OperationTypeDatabaseReplicaRetire:
+		return s.executePostgresReplicaRetirement(ctx, op, app)
+	case pgimage.OperationType:
+		return s.executePostgresImageMigration(ctx, op, app)
+	default:
+		return errOperationObservationUnavailable
+	}
 }
 
 func (s *Service) recoverCompletedManagedDeploy(ctx context.Context, op model.Operation) (bool, error) {

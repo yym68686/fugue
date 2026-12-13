@@ -7,6 +7,7 @@ import (
 	"fugue/internal/backupworker"
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"net/http"
@@ -726,7 +727,7 @@ type backupAuthorizationFixture struct {
 func suspendManagedPostgresForBackupTest(t *testing.T, stateStore *store.Store, app model.App) model.App {
 	t.Helper()
 	app, suspend := beginManagedPostgresSuspendForBackupTest(t, stateStore, app)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(suspend.ID, "", "database suspended")), "complete postgres suspend operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, suspend.ID, "", "database suspended")), "complete postgres suspend operation")
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	for idx := range app.BackingServices {
 		service := app.BackingServices[idx]
@@ -742,7 +743,7 @@ func beginManagedPostgresSuspendForBackupTest(t *testing.T, stateStore *store.St
 	t.Helper()
 	zero := 0
 	scale := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(scale.ID, "", "app disabled for postgres suspend")), "complete scale-to-zero operation before postgres suspend")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, scale.ID, "", "app disabled for postgres suspend")), "complete scale-to-zero operation before postgres suspend")
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	serviceID := ""
 	for idx := range app.BackingServices {

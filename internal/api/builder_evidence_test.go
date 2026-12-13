@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net/http"
 	"strings"
@@ -20,8 +21,11 @@ func TestBuilderEvidencePrivateDiagnosticsAreNotTenantVisible(t *testing.T) {
 }
 func TestQueuedDeploymentLinkIsExplicitAndScoped(t *testing.T) {
 	state, server, key, app, unrelated := setupOperationEvidenceAPITest(t)
+	// Preserve an unrelated deployment on the same app as history. A pending
+	// deployment would own the app's next turn ahead of the import.
+	testkit.NoErr(t, testkit.Err(storetest.Complete(state, unrelated.ID, "", "earlier deployment completed")))
 	parent := testkit.Must(state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &app.Spec, DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: app.Spec.Image}}))(t)
-	testkit.NoErr(t, testkit.Err(state.CompleteManagedOperation(parent.ID, "", "queued deploy operation "+unrelated.ID)))
+	testkit.NoErr(t, testkit.Err(storetest.Complete(state, parent.ID, "", "queued deploy operation "+unrelated.ID)))
 	assertLink := func(want string) {
 		t.Helper()
 		for _, path := range []string{"/v1/operations/" + parent.ID, "/v1/operations?type=import", "/v1/operations?type=import&include_desired=true"} {

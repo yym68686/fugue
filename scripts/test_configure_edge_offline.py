@@ -7,6 +7,10 @@ from scripts import configure_edge_offline as offline
 from scripts.test_reconfigure_physical_dns import fixture as physical_fixture
 
 
+def preview_digest(hold):
+    return offline.preview_recovery([hold])[0]['declaration_digest']
+
+
 class OfflineConfigurationTests(unittest.TestCase):
     def test_passive_worker_result_binding(self):
         target = {key: 'test-' + key for key in offline.WORKER_TARGET_FIELDS}
@@ -29,7 +33,7 @@ class OfflineConfigurationTests(unittest.TestCase):
         self.assertEqual(offline.holds(policy)[0], hold)
         declaration = dict(edge_id='edge-a', edge_group_id='edge-group-a', public_ipv4='8.8.8.8',
                            reason='quota_exhausted', recovery=hold['recovery'])
-        self.assertEqual(offline.recovery_declaration_digest(declaration),
+        self.assertEqual(preview_digest(declaration),
                          'sha256:d0f39425e91255fd25bf4deda99483fefb74c105e8c2d88d3da97cc4b9936762')
         for key, value in [('capacity', {}), ('hostname', 'app.example.test'),
                            ('probe_interval_seconds', 300), ('success_threshold', True)]:
@@ -123,12 +127,12 @@ class OfflineConfigurationTests(unittest.TestCase):
             offline.validate(config | {'projection_policy': config['projection_policy'] | {'offline_edges': [hold | {'keep_hosted_route_tls': True}]}})
         hold.update(reason='quota_exhausted', recovery={'hostname': 'app.example.test', 'path': '/', 'probe_interval_seconds': 300, 'probe_timeout_seconds': 5, 'success_threshold': 3, 'failure_threshold': 1, 'freshness_seconds': 1800})
         previous = copy.deepcopy(config['projection_policy'])
-        pin = offline.recovery_declaration_digest(hold)
+        pin = preview_digest(hold)
         hold['keep_hosted_route_tls'] = True
         config['projection_policy']['generation'] += '-hosted'
         offline.validate(config)
         self.assertEqual(offline.check_delta(previous, config['projection_policy']), hold['edge_id'])
-        self.assertEqual(offline.recovery_declaration_digest(hold), pin)
+        self.assertEqual(preview_digest(hold), pin)
         hold['keep_hosted_route_tls'] = 'true'
         with self.assertRaises(ValueError):
             offline.validate(config)
@@ -140,14 +144,14 @@ class OfflineConfigurationTests(unittest.TestCase):
         hold.pop('expected_recovery_date')
         hold['worker_enrollment'] = dict(id='a'*32, node_uid='11111111-1111-1111-1111-111111111111', service_account='worker-account', daemonset_uids=['22222222-2222-2222-2222-222222222222'], pod_created_after='2030-01-01T00:00:00Z')
         previous = copy.deepcopy(config['projection_policy'])
-        pin = offline.recovery_declaration_digest(hold)
+        pin = preview_digest(hold)
         self.assertEqual(pin, 'sha256:29db956b07289dc7761a3421444a3b9df04a2af3156a944f6b6590f541958f02')
         grant = dict(name='local-worker', uid='33333333-3333-3333-3333-333333333333', edge_image='registry.example/system/edge@sha256:'+'a'*64, caddy_image='registry.example/system/caddy@sha256:'+'b'*64)
         hold['worker_enrollment']['independent_deployment'] = grant
         config['projection_policy']['generation'] += '-handoff'
         offline.validate(config)
         self.assertEqual(offline.check_delta(previous, config['projection_policy']), hold['edge_id'])
-        self.assertEqual(offline.recovery_declaration_digest(hold), pin)
+        self.assertEqual(preview_digest(hold), pin)
         for invalid in (dict(grant, uid=hold['worker_enrollment']['node_uid']), dict(grant, edge_image='registry.example/system/edge:latest'), dict(grant, unknown=True)):
             hold['worker_enrollment']['independent_deployment'] = invalid
             with self.assertRaises(ValueError):
@@ -158,12 +162,12 @@ class OfflineConfigurationTests(unittest.TestCase):
         hold = config['projection_policy']['offline_edges'][0]
         hold.pop('expected_recovery_date')
         hold.update(reason='quota_exhausted', recovery={'hostname': 'api.example.test', 'path': '/', 'probe_interval_seconds': 300, 'probe_timeout_seconds': 5, 'success_threshold': 3, 'failure_threshold': 1, 'freshness_seconds': 1800})
-        old = offline.recovery_declaration_digest(hold)
+        old = preview_digest(hold)
         target = dict(node_uid='11111111-1111-1111-1111-111111111111', service_uid='22222222-2222-2222-2222-222222222222', release_digest='sha256:'+'c'*64, worker_source_sha='d'*40, worker_image_digest='sha256:'+'e'*64)
         hold['recovery']['worker_target'] = target
         offline.validate(config)
-        self.assertNotEqual(offline.recovery_declaration_digest(hold), old)
-        self.assertEqual(offline.recovery_declaration_digest(hold), 'sha256:db2945a0fd087a6d0c841ac29a710dac9d840f721ccc59fe0a96b82b4ccb3453')
+        self.assertNotEqual(preview_digest(hold), old)
+        self.assertEqual(preview_digest(hold), 'sha256:db2945a0fd087a6d0c841ac29a710dac9d840f721ccc59fe0a96b82b4ccb3453')
         for invalid in (dict(target, service_uid=target['node_uid']), dict(target, release_digest='latest'), dict(target, fake='yes')):
             hold['recovery']['worker_target'] = invalid
             with self.assertRaises(ValueError):

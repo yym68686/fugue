@@ -8,6 +8,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/postgreswitness"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/pgretire"
 	"fugue/internal/runtime"
 	"fugue/internal/testkit"
@@ -61,7 +62,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			}
 			op, err := db.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, ServiceID: service.ID, Type: model.OperationTypeDatabaseReplicaRetire, DesiredSpec: &model.AppSpec{Postgres: &req}})
 			mustNoErr(t, err)
-			op, claimed, err := db.TryClaimPendingOperation(op.ID)
+			op, claimed, err := queuetest.Start(db.OperationQueue(), op)
 			testkit.Requiref(t, !(err != nil || !claimed), "claim retirement: %v, claimed=%v", err, claimed)
 			owner := []any{map[string]any{"uid": "cluster-uid", "apiVersion": runtime.CloudNativePGAPIVersion, "kind": "Cluster"}}
 			healthy := []any{map[string]any{"type": "Ready", "status": "True"}}

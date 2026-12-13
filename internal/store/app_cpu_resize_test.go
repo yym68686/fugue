@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/testkit"
 	"reflect"
 	"testing"
@@ -31,7 +32,7 @@ func TestAppCPUResizePreservesServingStateAndFencesOtherOperations(t *testing.T)
 	mustNoErr(t, err)
 	testkit.Require(t, !(op.DesiredSpec.Image != app.Spec.Image || op.DesiredSpec.Resources.MemoryMebibytes != 128 || len(op.DesiredSpec.Env) != 0), "resize accepted unrelated changes")
 	testkit.ErrIs(t, testkit.Err(s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})), ErrConflict, "concurrent deploy")
-	op, claimed, err := s.TryClaimPendingOperation(op.ID)
+	op, claimed, err := queuetest.Start(s.OperationQueue(), op)
 	testkit.Require(t, !(err != nil || !claimed), err)
 	if _, err := cancelOperationForTest(s, op, "stop"); !errors.Is(err, ErrConflict) {
 		t.Fatal("running mutation canceled", err)
@@ -102,7 +103,7 @@ func TestAppCPUResizeSurvivesStaleObservedBaseline(t *testing.T) {
 				return s.SyncObservedManagedAppBaseline(app.ID, app.Spec, nil)
 			}
 			testkit.ErrIs(t, testkit.Err(sync()), ErrConflict, "active resize accepted observed baseline")
-			op, claimed, err := s.TryClaimPendingOperation(op.ID)
+			op, claimed, err := queuetest.Start(s.OperationQueue(), op)
 			testkit.Require(t, !(err != nil || !claimed), err)
 			testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil)))
 			// A source-less app continually recovers its deployment baseline.

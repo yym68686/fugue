@@ -4,6 +4,7 @@ import (
 	"context"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"net"
 	"net/http"
@@ -74,7 +75,7 @@ func TestMaybeHandleAppProxyReturnsDisabledWhenDesiredReplicasAreZero(t *testing
 	stateStore, server, _, _, app, _ := setupAppDomainTestServer(t)
 	replicas := 0
 	scaleOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeScale, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key", AppID: app.ID, DesiredReplicas: &replicas}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(scaleOp.ID, "", "disabled")), "complete disable operation")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, scaleOp.ID, "", "disabled")), "complete disable operation")
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	req := httptest.NewRequest(http.MethodGet, "http://"+app.Route.Hostname+"/healthz", nil)
 	req.Host = app.Route.Hostname

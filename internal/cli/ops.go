@@ -564,6 +564,11 @@ func renderOperationWithDiagnosis(w io.Writer, op model.Operation, diagnosis *mo
 		}
 		if diagnosis != nil {
 			pairs = append(pairs, "diagnosis_category", diagnosis.Category, "diagnosis_confidence", diagnosis.Confidence, "diagnosis_primary_evidence_id", diagnosis.PrimaryEvidenceID, "diagnosis_summary", diagnosis.Summary, "diagnosis_hint", diagnosis.Hint, "diagnosis_service", diagnosis.Service)
+			appendIf(&pairs, diagnosis.QueueDecision != "", "queue_decision", diagnosis.QueueDecision)
+			appendIf(&pairs, diagnosis.InterruptionPolicy != "", "interruption_policy", diagnosis.InterruptionPolicy)
+			if diagnosis.RetryAt != nil {
+				pairs = append(pairs, "retry_at", diagnosis.RetryAt.UTC().Format(time.RFC3339Nano))
+			}
 			if len(diagnosis.DependencyChain) > 0 {
 				pairs = append(pairs, "diagnosis_dependency_chain", strings.Join(diagnosis.DependencyChain, " -> "))
 			}

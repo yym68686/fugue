@@ -328,3 +328,55 @@ func TestExecuteManagedPostgresResizePreservesUnlimitedCPU(t *testing.T) {
 	}
 	testkit.Requiref(t, !(fixture.patchCalls != 2 || final.Observation.RestartCount != fixture.initialRestartCount), "unexpected resize or restart: patches=%d snapshot=%+v", fixture.patchCalls, final.Observation)
 }
+
+func TestResumeIntermediatePostgresResizeStage(t *testing.T) {
+	for _, drift := range []string{"none", "pod", "database", "resources"} {
+		t.Run(drift, func(t *testing.T) {
+			f := newManagedPostgresResizeExecutorFixture(t)
+			f.snapshot.Cluster.Status.SystemID = "100"
+			target := kubeResourceRequirements{Requests: map[string]string{"cpu": "300m", "memory": "1280Mi"}, Limits: map[string]string{"cpu": "500m", "memory": "1792Mi"}}
+			gates := config.ManagedPostgresInPlaceResizeConfig{Enabled: true, RecoveryEnabled: true, CPURequestUpscaleEnabled: true, MemoryRequestUpscaleEnabled: true, CPULimitUpscaleEnabled: true, MemoryLimitUpscaleEnabled: true}
+			hooks := f.hooks()
+			base, err := captureManagedPostgresResizeInvariantBaseline(f.snapshot.Observation.Namespace, f.snapshot.Cluster.Metadata.Name, f.snapshot.Cluster, f.snapshot.Observation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stages, err := planManagedPostgresResizeStages(f.snapshot.Observation.DesiredResources, target)
+			if err != nil || len(stages) != 2 {
+				t.Fatalf("expected a two-stage resize, got %v, %v", stages, err)
+			}
+			accepted, err := hooks.Patch(t.Context(), f.snapshot.Observation, stages[0].Resources)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := advanceManagedPostgresResizeInvariantBaseline(&base, f.snapshot.Cluster, accepted); err != nil {
+				t.Fatal(err)
+			}
+			hooks.Checkpoint = &resizeResumePoint{Baseline: base, Stage: stages[0].Resources, Accepted: true}
+			switch drift {
+			case "pod":
+				f.snapshot.Observation.PodUID = "replacement"
+			case "database":
+				f.snapshot.Cluster.Status.SystemID = "101"
+			case "resources":
+				f.snapshot.Observation.DesiredResources = target
+			}
+			final, err := executeManagedPostgresResizeStages(t.Context(), target, gates, time.Second, time.Millisecond, hooks)
+			if drift != "none" {
+				if !errors.Is(err, errManagedPostgresResizeUnsettled) || f.patchCalls != 1 {
+					t.Fatalf("identity or stage changed, expected observation only, patches=%d err=%v", f.patchCalls, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.patchCalls != 2 || f.eventCount(model.OperationEvidenceTypePostgresResizeApplying) != 1 {
+				t.Fatal("recovery must apply only the remaining request stage")
+			}
+			if final.Observation.ActualResources == nil || !managedPostgresResizeResourcesEqual(*final.Observation.ActualResources, target) {
+				t.Fatal("final stage did not converge")
+			}
+		})
+	}
+}

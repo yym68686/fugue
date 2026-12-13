@@ -67,6 +67,10 @@ type Reason uint8
 
 const (
 	Ready Reason = iota
+	RetryWait
+	AppBusy
+	Superseded
+	Unknown
 	DependencyMissing
 	DependencyActive
 	DependencyUnavailable
@@ -84,7 +88,16 @@ type Decision struct {
 	Failure    string
 }
 
+// appTurn is the constant-size part of an app's arbitration state. Only
+// explanations expand individual blockers. A later agent still owns the app.
+type appTurn struct {
+	first    *model.Operation
+	occupied bool
+	deletion *model.Operation
+}
+
 type Snapshot struct {
+	turns             map[string]appTurn
 	ActiveByApp       map[string][]model.Operation
 	AppsByID          map[string]model.App
 	ServicesByProject map[string]map[string]model.App
@@ -92,7 +105,55 @@ type Snapshot struct {
 
 func NewSnapshot(ops []model.Operation, apps []model.App) Snapshot {
 	byID, services := indexAppsForPendingOperations(apps)
-	return Snapshot{ActiveByApp: indexActiveOperationsByApp(ops), AppsByID: byID, ServicesByProject: services}
+	s := Snapshot{ActiveByApp: make(map[string][]model.Operation), turns: make(map[string]appTurn), AppsByID: byID, ServicesByProject: services}
+	for i := range ops {
+		op := &ops[i]
+		s.ActiveByApp[op.AppID] = append(s.ActiveByApp[op.AppID], *op)
+		turn := s.turns[op.AppID]
+		switch op.Status {
+		case model.OperationStatusRunning, model.OperationStatusWaitingAgent:
+			turn.occupied = true
+		case model.OperationStatusPending:
+			if turn.first == nil || Before(*op, *turn.first) {
+				turn.first = op
+			}
+		}
+		if op.Type == model.OperationTypeDelete && (turn.deletion == nil || Before(*turn.deletion, *op)) {
+			turn.deletion = op
+		}
+		s.turns[op.AppID] = turn
+	}
+	return s
+}
+
+func (s Snapshot) SupersededByDeletion(op model.Operation) bool {
+	deletion := s.turns[op.AppID].deletion
+	return deletion != nil && op.Type == model.OperationTypeDeploy && (op.Status == model.OperationStatusPending || op.Status == model.OperationStatusRunning) && !deletion.CreatedAt.Before(op.CreatedAt)
+}
+
+// Evaluate is shared by workers and read-only explanations. The caller selects
+// the lane and scopes visibility. Only a locked Store transition grants ownership.
+func (s Snapshot) Evaluate(op model.Operation, now time.Time) Decision {
+	if op.Status != model.OperationStatusPending {
+		return Decision{Reason: Unknown}
+	}
+	if s.SupersededByDeletion(op) {
+		return Decision{Reason: Superseded}
+	}
+	if !RetryReady(op, now) {
+		return Decision{Reason: RetryWait}
+	}
+	turn := s.turns[op.AppID]
+	if turn.first == nil {
+		return Decision{Reason: Unknown}
+	}
+	if turn.occupied || turn.first.ID != op.ID {
+		return Decision{Reason: AppBusy}
+	}
+	if app, ok := s.AppsByID[op.AppID]; ok && op.Type == model.OperationTypeDeploy {
+		return s.EvaluateDependencies(op, app, now)
+	}
+	return Decision{}
 }
 
 func deploySpec(op model.Operation, app model.App) model.AppSpec {
@@ -190,14 +251,6 @@ func indexAppsForPendingOperations(apps []model.App) (map[string]model.App, map[
 		projectApps[composeService] = app
 	}
 	return appsByID, composeAppsByProject
-}
-
-func indexActiveOperationsByApp(ops []model.Operation) map[string][]model.Operation {
-	grouped := make(map[string][]model.Operation)
-	for _, op := range ops {
-		grouped[op.AppID] = append(grouped[op.AppID], op)
-	}
-	return grouped
 }
 
 func Dependencies(op model.Operation, app model.App) []string {

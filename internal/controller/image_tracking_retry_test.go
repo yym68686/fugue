@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/queuetest"
 	"fugue/internal/store"
 	"fugue/internal/testkit"
 	"net/http"
@@ -67,7 +68,7 @@ func TestImageTrackingConsecutiveFailureBackoffIsBoundedAndNewDigestResetsIt(t *
 	st, tenant, _, app := newImageTrackingSyncTestStore(t)
 	for i := 0; i < 8; i++ {
 		op := testkit.Must(st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByImageTracking, DesiredSpec: &app.Spec}))(t)
-		if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
+		if _, ok, err := queuetest.Start(st.OperationQueue(), op); err != nil || !ok {
 			t.Fatal("claim", err)
 		}
 		testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "temporary deployment failure")))

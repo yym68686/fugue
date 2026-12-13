@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fugue/internal/appimages"
 	"fugue/internal/model"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"io"
 	"log"
@@ -28,9 +29,9 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 	oldSpec := currentSpec
 	oldSpec.Image = pullBase + "/fugue-apps/example-demo:git-old"
 	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &oldSpec, DesiredSource: &oldSource}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
+	testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(stateStore, oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
 	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &currentSpec, DesiredSource: &currentSource}))(t)
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(currentDeployOp.ID, "/tmp/current.yaml", "current deployed", &currentSpec, &currentSource)), "complete current deploy operation")
+	testkit.NoErr(t, testkit.Err(storetest.CompleteWithResult(stateStore, currentDeployOp.ID, "/tmp/current.yaml", "current deployed", &currentSpec, &currentSource)), "complete current deploy operation")
 	existingRefs := map[string]bool{pushBase + "/fugue-apps/example-demo:git-old": true, pushBase + "/fugue-apps/example-demo:git-current": true}
 	deletedRefs := make([]string, 0, 1)
 	gcRequests := 0
@@ -75,7 +76,7 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 		oldSpec := currentSpec
 		oldSpec.Image = pullBase + "/fugue-apps/" + name + ":git-old"
 		oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &oldSpec, DesiredSource: &oldSource}))(t)
-		if _, err := stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/"+name+"-old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
+		if _, err := storetest.CompleteWithResult(stateStore, oldDeployOp.ID, "/tmp/"+name+"-old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
 			t.Fatalf("complete old deploy operation for %s: %v", name, err)
 		}
 	}

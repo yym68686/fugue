@@ -172,7 +172,7 @@ func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomica
 	mock.ExpectExec(`(?s)UPDATE fugue_operations.*status`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	completed := testkit.Must(s.CompleteManagedPostgresSwitchoverWithPlacement(operationID, "/tmp/switchover.yaml", "switchover complete", pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName)))(t)
+	completed := testkit.Must(s.CompleteManagedPostgresSwitchoverWithPlacement(model.Operation{ID: operationID, TenantID: tenantID, AppID: appID, ServiceID: serviceID, Type: model.OperationTypeDatabaseSwitchover, StartedAt: &now}, "/tmp/switchover.yaml", "switchover complete", pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName)))(t)
 	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil || completed.TargetRuntimeID != desired.RuntimeID), "PostgreSQL-backed switchover did not complete: %+v", completed)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -203,7 +203,7 @@ func TestPGCompleteManagedPostgresSwitchoverRejectsCompetingActiveOperationBefor
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1, pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName))
 	expectPGPlacementActiveCount(mock, appID, serviceID, 2)
 	mock.ExpectRollback()
-	_, err = s.CompleteManagedPostgresSwitchoverWithPlacement(operationID, "/tmp/switchover.yaml", "switchover complete", pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName))
+	_, err = s.CompleteManagedPostgresSwitchoverWithPlacement(model.Operation{ID: operationID, TenantID: tenantID, AppID: appID, ServiceID: serviceID, Type: model.OperationTypeDatabaseSwitchover, StartedAt: &now}, "/tmp/switchover.yaml", "switchover complete", pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName))
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "competing operation completion error = %v, want conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

@@ -24,8 +24,8 @@ import (
 
 const (
 	managedPostgresExistingServiceInitGracePeriod = 15 * time.Minute
-	managedAppOrphanWorkloadZeroConditionType     = "OrphanWorkloadZero"
-	managedAppDeployImageBlockedConditionType     = "DeployImageBlocked"
+
+	managedAppDeployImageBlockedConditionType = "DeployImageBlocked"
 )
 
 func (s *Service) applyManagedAppDesiredState(ctx context.Context, app model.App, scheduling runtime.SchedulingConstraints) error {
@@ -1361,9 +1361,7 @@ func (s *Service) disableMissingStoreManagedApp(ctx context.Context, client *kub
 	}
 	reason = strings.TrimSpace(reason)
 	transitionStatus := managedAppOrphanShutdownTransitionStatus(managed, app)
-	if managedAppDisabledOrphanStatusCurrent(managed.Status, reason) &&
-		managed.Status.ObservedGeneration == managed.Metadata.Generation &&
-		managedAppOrphanWorkloadZeroVerified(managed.Status) {
+	if managed.Status.OrphanDisabled() && managed.Status.ObservedGeneration == managed.Metadata.Generation {
 		stillZero, err := s.managedAppOrphanWorkloadAtZero(ctx, client, namespace, app)
 		if err == nil && stillZero {
 			backingServiceStatuses, reconcileErr := s.reconcileOrphanManagedPostgresLifecycle(ctx, client, namespace, managed, app)
@@ -1391,7 +1389,7 @@ func (s *Service) disableMissingStoreManagedApp(ctx context.Context, client *kub
 		}
 	}
 
-	if !managedAppOrphanShutdownTransitionStatusCurrent(managed.Status) {
+	if !managed.Status.OrphanShuttingDown() || managed.Status.ObservedGeneration != managed.Metadata.Generation {
 		if err := client.patchManagedAppStatus(ctx, namespace, managedName, transitionStatus); err != nil && !isKubernetesResourceNotFound(err) {
 			return fmt.Errorf("patch orphan shutdown status %s/%s: %w", namespace, managedName, err)
 		}
@@ -1442,20 +1440,19 @@ func managedAppDisabledOrphanStatus(managed runtime.ManagedAppObject, app model.
 	status.ReadyReplicas = 0
 	status.BackingServices = backingServiceStatuses
 	condition := runtime.ManagedAppCondition{
-		Type:               managedAppOrphanWorkloadZeroConditionType,
+		Type:               runtime.OrphanWorkloadZero,
 		Status:             "True",
 		Reason:             "Verified",
 		Message:            "deployment and matching app pods are at zero",
 		LastTransitionTime: time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	for _, previous := range managed.Status.Conditions {
-		if strings.EqualFold(strings.TrimSpace(previous.Type), managedAppOrphanWorkloadZeroConditionType) &&
-			strings.EqualFold(strings.TrimSpace(previous.Status), "True") &&
-			strings.EqualFold(strings.TrimSpace(previous.Reason), "Verified") {
-			if _, err := time.Parse(time.RFC3339Nano, previous.LastTransitionTime); err == nil {
-				condition.LastTransitionTime = strings.TrimSpace(previous.LastTransitionTime)
-			}
-			break
+	// Preserve the proof clock and presentation only for the same observation.
+	if managed.Status.OrphanDisabled() && managed.Status.ObservedGeneration == managed.Metadata.Generation {
+		previous, _ := managed.Status.OrphanCondition()
+		status.Message = managed.Status.Message
+		condition.Message = previous.Message
+		if _, err := time.Parse(time.RFC3339Nano, previous.LastTransitionTime); err == nil {
+			condition.LastTransitionTime = previous.LastTransitionTime
 		}
 	}
 	status.Conditions = []runtime.ManagedAppCondition{condition}
@@ -1636,36 +1633,13 @@ func managedAppOrphanShutdownTransitionStatus(managed runtime.ManagedAppObject, 
 	status.Message = "orphaned managed app shutdown in progress; store app is missing"
 	status.ReadyReplicas = managed.Status.ReadyReplicas
 	status.Conditions = []runtime.ManagedAppCondition{{
-		Type:               managedAppOrphanWorkloadZeroConditionType,
+		Type:               runtime.OrphanWorkloadZero,
 		Status:             "False",
 		Reason:             "ShuttingDown",
 		Message:            "waiting for deployment and matching app pods to reach zero",
 		LastTransitionTime: time.Now().UTC().Format(time.RFC3339Nano),
 	}}
 	return status
-}
-
-func managedAppOrphanShutdownTransitionStatusCurrent(status runtime.ManagedAppStatus) bool {
-	return strings.EqualFold(strings.TrimSpace(status.Phase), runtime.ManagedAppPhaseProgressing) &&
-		strings.Contains(strings.ToLower(strings.TrimSpace(status.Message)), "orphaned managed app shutdown in progress") &&
-		!managedAppOrphanWorkloadZeroVerified(status)
-}
-
-func managedAppOrphanWorkloadZeroVerified(status runtime.ManagedAppStatus) bool {
-	for _, condition := range status.Conditions {
-		if strings.EqualFold(strings.TrimSpace(condition.Type), managedAppOrphanWorkloadZeroConditionType) &&
-			strings.EqualFold(strings.TrimSpace(condition.Status), "True") &&
-			strings.EqualFold(strings.TrimSpace(condition.Reason), "Verified") {
-			return true
-		}
-	}
-	return false
-}
-
-func managedAppDisabledOrphanStatusCurrent(status runtime.ManagedAppStatus, reason string) bool {
-	return strings.EqualFold(strings.TrimSpace(status.Phase), runtime.ManagedAppPhaseDisabled) &&
-		strings.TrimSpace(status.Message) == strings.TrimSpace(reason) &&
-		status.ReadyReplicas == 0
 }
 
 func patchManagedAppErrorStatus(ctx context.Context, client *kubeClient, namespace string, managed runtime.ManagedAppObject, app model.App, cause error) error {

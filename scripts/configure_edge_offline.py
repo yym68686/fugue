@@ -1,13 +1,13 @@
 import argparse
-import calendar
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import atexit
+from functools import lru_cache
+import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 import copy
 import datetime
-import hashlib
 import ipaddress
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -79,30 +79,24 @@ def holds(policy):
             required_policy = {'passive_since', 'success_threshold', 'failure_threshold'}
             if set(p) - {'worker_target', 'quota_reset'} != required_policy or not isinstance(p['passive_since'], str):
                 raise ValueError('invalid passive recovery declaration')
-            since = datetime.datetime.strptime(p['passive_since'], '%Y-%m-%dT%H:%M:%SZ')
+            # Keep the artifact's strict field shapes and UTC wire format.
+            # The producer validates civil time, bounds, signatures and eligibility.
+            reset = p.get('quota_reset', {})
+            if not isinstance(reset, dict):
+                raise ValueError('quota reset requires an object')
             if 'quota_reset' in p:
-                reset = p['quota_reset']
-                if hold['reason'] != 'quota_exhausted' or not isinstance(reset, dict):
-                    raise ValueError('quota reset requires a quota hold')
-                provider = reset.get('mode') == 'provider_reported'
-                if provider and 'provider_public_key' in reset and (not isinstance(reset['provider_public_key'], str) or not re.fullmatch('[a-f0-9]{64}', reset['provider_public_key'])):
-                    raise ValueError('canonical provider public key required')
-                report = provider and set(reset) == {'mode', 'provider_public_key', 'reset_at', 'provider_signature'}
-                if report and (not isinstance(reset['provider_signature'], str) or not re.fullmatch('[a-f0-9]{128}', reset['provider_signature'])):
-                    raise ValueError('canonical provider signature required')
-                if (report or reset.get('mode') == 'scheduled_reset' and set(reset) == {'mode', 'reset_at'}) and isinstance(reset['reset_at'], str):
-                    instant = datetime.datetime.strptime(reset['reset_at'], '%Y-%m-%dT%H:%M:%SZ')
-                    if instant <= since or instant.isoformat() + 'Z' != reset['reset_at']:
-                        raise ValueError('invalid authorized UTC reset instant')
-                elif reset.get('mode') == 'scheduled_reset' and set(reset) == {'mode', 'monthly_day', 'time_zone'}:
-                    monthly_boundary(p)
-                elif reset != {'mode': 'manual'} and not (provider and set(reset) <= {'mode', 'provider_public_key'}):
-                    raise ValueError('invalid quota reset policy')
-            if (since.isoformat() + 'Z' != p['passive_since'] or since == datetime.datetime.min
-                    or type(p['success_threshold']) is not int or not 1 <= p['success_threshold'] <= 5
-                    or type(p['failure_threshold']) is not int or p['failure_threshold'] != 1
-                    or 'worker_target' in p and not valid_worker_target(p['worker_target'])):
-                raise ValueError('invalid passive recovery bounds or Worker identity')
+                fields = set(reset)
+                if fields not in ({'mode'}, {'mode', 'provider_public_key'},
+                                  {'mode', 'provider_public_key', 'reset_at', 'provider_signature'},
+                                  {'mode', 'reset_at'}, {'mode', 'monthly_day', 'time_zone'}):
+                    raise ValueError('incomplete quota reset')
+                if any(v is None or v == '' for v in reset.values()):
+                    raise ValueError('empty quota reset field')
+            for value in [p['passive_since']] + ([reset['reset_at']] if 'reset_at' in reset else []):
+                if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', value):
+                    raise ValueError('canonical UTC recovery time required')
+            if 'worker_target' in p and not valid_worker_target(p['worker_target']):
+                raise ValueError('invalid Worker identity')
         elif 'recovery' in hold:
             p = hold['recovery']
             numeric = {'probe_interval_seconds', 'probe_timeout_seconds', 'success_threshold', 'failure_threshold', 'freshness_seconds'}
@@ -146,6 +140,8 @@ def holds(policy):
                     raise ValueError('independent Worker requires exact Deployment ownership and digest-pinned images')
             enrollments.add(e['id'])
         previous = hold['edge_id']
+    if result:
+        preview_recovery(result)
     return result
 
 
@@ -165,39 +161,6 @@ def validate_capacity_policy(p, edge_id, freshness):
     for key, low, high in [('minimum_bytes_per_second', 65536, 16777216), ('max_elapsed_milliseconds', 1000, 15000), ('minimum_stable_seconds', 0 if single else 300, 0 if single else min(7200, freshness))]:
         if type(p[key]) is not int or not low <= p[key] <= high:
             raise ValueError('capacity recovery policy exceeds bound')
-
-
-def capacity_observation_ready(hold, observation, success):
-    policy = hold['recovery'].get('capacity')
-    if policy is None:
-        return True
-    try:
-        e = observation['capacity']
-        code = e['code']
-        single = policy['version'] == 'edge-capacity-recovery-single-v3'
-        continuity = policy['version'] == 'edge-capacity-recovery-continuity-v2' or single
-        allowed_results = ['capacity_verified', 'reference_unavailable', 'evidence_unavailable', 'code_observation_unavailable'] if continuity else ['capacity_verified']
-        if observation.get('last_result') not in allowed_results or observation['successes'] != hold['recovery']['success_threshold'] or observation['failures'] != 0:
-            return False
-        first = datetime.datetime.fromisoformat(observation['first_success'].replace('Z', '+00:00'))
-        checked = datetime.datetime.fromisoformat(e['checked_at'].replace('Z', '+00:00'))
-        if checked != success or first.tzinfo is None or first > success or (success-first).total_seconds() < policy['minimum_stable_seconds'] or single and first != success:
-            return False
-        if not DIGEST.fullmatch(e['report_digest']) or not DIGEST.fullmatch(e['route_digest']) or e['reference_edge_id'] not in policy['reference_edge_ids'] or e['reference_edge_id'] == hold['edge_id'] or e['bytes'] != 1 << 20:
-            return False
-        elapsed, rate = e['elapsed_milliseconds'], e['bytes_per_second']
-        if type(elapsed) not in (int, float) or type(rate) not in (int, float) or not math.isfinite(elapsed) or not math.isfinite(rate) or not 0 < elapsed <= policy['max_elapsed_milliseconds'] or rate < policy['minimum_bytes_per_second']:
-            return False
-        expected = e['bytes'] * 1000 / elapsed
-        if abs(expected-rate) > expected * 0.000001:
-            return False
-        if any(not isinstance(code[k], str) or not re.fullmatch(r'[^ \t\r\n\x00]{1,128}', code[k]) for k in ['node_uid', 'front_pod_uid', 'worker_pod_uid', 'service_uid', 'authority_uid']):
-            return False
-        if any(not DIGEST.fullmatch(code[k]) for k in ['authority_record_digest', 'worker_image_digest', 'front_image_digest', 'proxy_image_digest']):
-            return False
-        return bool(re.fullmatch(r'[a-f0-9]{40}', code['worker_source_sha'])) and code['slot'] in ['a', 'b'] and type(code['fence']) is int and 0 < code['fence'] < 2**64-1 and bool(re.fullmatch(r'[^ \t\r\n\x00]{1,512}', code['bundle']))
-    except (KeyError, TypeError, ValueError):
-        return False
 
 
 def validate(config):
@@ -239,108 +202,34 @@ def check_delta(previous, successor):
     return changed[0]
 
 
-def recovery_declaration_digest(hold):
-    # The runtime binds the typed OfflineEdge JSON, whose field order differs
-    # from artifact map canonicalization. Keep the wire digest identical to Go,
-    # including encoding/json's HTML and JavaScript separator escaping.
-    # Keep hosted execution and independent workload grants out of the DNS digest.
-    value = {key: hold[key] for key in ('edge_id', 'edge_group_id', 'public_ipv4', 'reason')}
-    if hold.get('expected_recovery_date'):
-        value['expected_recovery_date'] = hold['expected_recovery_date']
-    if hold.get('recovery'):
-        recovery = hold['recovery']
-        value['recovery'] = {}
-        if 'quota_reset' in recovery:
-            reset = recovery['quota_reset']
-            fields = ('mode', 'provider_public_key') if reset['mode'] == 'provider_reported' else ('mode', 'reset_at', 'monthly_day', 'time_zone')
-            value['recovery']['quota_reset'] = {key: reset[key] for key in fields if key in reset}
-        if 'passive_since' in recovery:
-            value['recovery']['passive_since'] = recovery['passive_since']
-        for key in ('hostname', 'path', 'probe_interval_seconds', 'probe_timeout_seconds', 'success_threshold', 'failure_threshold', 'freshness_seconds'):
-            value['recovery'][key] = recovery.get(key, '' if key in ('hostname', 'path') else 0)
-        if 'capacity' in hold['recovery']:
-            value['recovery']['capacity'] = {key: hold['recovery']['capacity'][key] for key in ('version', 'traffic_class', 'reference_edge_ids', 'minimum_bytes_per_second', 'max_elapsed_milliseconds', 'minimum_stable_seconds')}
-            if hold['recovery']['capacity'].get('retain_admission_seconds'):
-                value['recovery']['capacity']['retain_admission_seconds'] = hold['recovery']['capacity']['retain_admission_seconds']
-        if 'worker_target' in hold['recovery']:
-            value['recovery']['worker_target'] = {key: hold['recovery']['worker_target'][key] for key in WORKER_TARGET_FIELDS}
-    if 'worker_enrollment' in hold:
-        value['worker_enrollment'] = {key: hold['worker_enrollment'][key] for key in ('id', 'node_uid', 'service_account', 'daemonset_uids', 'pod_created_after')}
-    raw = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
-    for character, escape in [('<', r'\u003c'), ('>', r'\u003e'), ('&', r'\u0026'), ('\u2028', r'\u2028'), ('\u2029', r'\u2029')]:
-        raw = raw.replace(character, escape)
-    return 'sha256:' + hashlib.sha256(raw.encode()).hexdigest()
+@lru_cache(maxsize=1)
+def _preview_binary():
+    # Build once per process, outside the checkout. A preview never receives
+    # publication credentials or a kubeconfig from the caller.
+    directory = tempfile.TemporaryDirectory(prefix="fugue-offline-")
+    atexit.register(directory.cleanup)
+    binary = Path(directory.name) / "preview"
+    build_env = {k: os.environ[k] for k in ("HOME", "PATH", "GOCACHE", "GOMODCACHE", "GOPATH", "GOROOT", "TMPDIR") if k in os.environ}
+    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", str(binary), "./cmd/fugue-offline-preview"],
+                   cwd=Path(__file__).resolve().parents[1], env=build_env, check=True, timeout=180)
+    return binary
 
 
-def monthly_boundary(policy):
-    reset = policy['quota_reset']
-    day, zone = reset['monthly_day'], reset['time_zone']
-    if type(day) is not int or not 1 <= day <= 31 or not isinstance(zone, str) or not zone or len(zone) > 128 or zone == 'Local':
-        raise ValueError('invalid monthly reset day or zone')
+def preview_recovery(declarations, observations=(), captured_at=None):
+    request = dict(holds=declarations, observations=observations)
+    if captured_at is not None:
+        request["captured_at"] = captured_at
     try:
-        location = ZoneInfo(zone)
-    except ZoneInfoNotFoundError as exc:
-        raise ValueError('unknown reset zone') from exc
-    since = datetime.datetime.fromisoformat(policy['passive_since'].replace('Z', '+00:00'))
-    local = since.astimezone(location)
-    for offset in range(2):
-        year, index = divmod(local.month - 1 + offset, 12)
-        year, month = local.year + year, index + 1
-        boundary = datetime.datetime(year, month, min(day, calendar.monthrange(year, month)[1]), tzinfo=location)
-        if boundary.utcoffset() != boundary.replace(fold=1).utcoffset():
-            raise ValueError('ambiguous or missing monthly reset midnight')
-        if boundary > since:
-            return boundary.astimezone(datetime.timezone.utc)
-    raise ValueError('no monthly reset after exhaustion')
-
-
-def quota_authorized(policy, at):
-    reset = policy.get('quota_reset', {})
-    if reset.get('mode') == 'provider_reported':
-        return bool(reset.get('provider_signature') and reset.get('provider_public_key') and reset.get('reset_at') and
-                    at >= datetime.datetime.fromisoformat(reset['reset_at'].replace('Z', '+00:00')))
-    if reset.get('mode') != 'scheduled_reset':
-        return False
-    if 'reset_at' in reset:
-        return at >= datetime.datetime.fromisoformat(reset['reset_at'].replace('Z', '+00:00'))
-    return at >= monthly_boundary(policy)
-
-
-def trial_ready(hold, observation, at, attempt):
-    def instant(value):
-        return datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
-
-    policy = hold['recovery']
-    if 'passive_since' not in policy or observation.get('admitted') is not False or 'capacity' in observation:
-        return False
-    if hold['reason'] == 'quota_exhausted':
-        if not quota_authorized(policy, at):
-            return False
-    elif hold['reason'] != 'network_unavailable':
-        return False
-    code = observation.get('route_code', {})
-    if not isinstance(code, dict) or not all(re.fullmatch(r'[^\s\x00]{1,128}', code.get(field, '')) for field in
-                                            ('node_uid', 'front_pod_uid', 'worker_pod_uid', 'service_uid', 'authority_uid')):
-        return False
-    if (not all(re.fullmatch('sha256:[a-f0-9]{64}', code.get(field, '')) for field in
-                ('authority_record_digest', 'worker_image_digest', 'front_image_digest', 'proxy_image_digest'))
-            or not re.fullmatch('[a-f0-9]{40}', code.get('worker_source_sha', ''))
-            or code.get('slot') not in ('a', 'b') or type(code.get('fence')) is not int or not 0 < code['fence'] < 2**64-1
-            or not re.fullmatch(r'[^\s\x00]{1,512}', code.get('bundle', ''))
-            or 'worker_enrollment' in hold and code['node_uid'] != hold['worker_enrollment']['node_uid']):
-        return False
-    since = instant(policy['passive_since'])
-    if not since <= instant(observation['passive_identity_since']) <= attempt <= at:
-        return False
-    if 'passive_failure' not in observation:
-        return 'forwarding_penalty' not in observation and at >= since + datetime.timedelta(minutes=1)
-    penalty = observation.get('forwarding_penalty', {})
-    streak = penalty.get('streak')
-    if type(streak) is not int or not 1 <= streak <= 5:
-        return False
-    started, failure, until = (instant(penalty[key]) for key in ('started', 'failure', 'until'))
-    return (since < started <= failure <= attempt and failure == instant(observation['passive_failure'])
-            and failure < until <= at and until == started + datetime.timedelta(minutes=(1, 5, 15, 30, 60)[streak-1]))
+        result = subprocess.run([str(_preview_binary())], input=json.dumps(request, allow_nan=False),
+                                env={}, text=True, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("cannot run local platformproducer recovery preview") from exc
+    if result.returncode:
+        raise ValueError("offline recovery preview rejected input: " + result.stderr.strip()[:256])
+    rows = json.loads(result.stdout)
+    if [row["edge_id"] for row in rows] != [hold["edge_id"] for hold in declarations]:
+        raise ValueError("offline recovery preview does not match the requested inventory")
+    return rows
 
 
 def validate_preview(previous, current, policy):
@@ -361,49 +250,17 @@ def validate_preview(previous, current, policy):
     if any(issue not in previous.get('issues', []) for issue in current.get('issues', [])):
         raise ValueError('offline preview introduced a configuration issue')
     endpoints = current.get('runtime_snapshot', {}).get('dns_edge_endpoints', [])
-    suspended = {hold['edge_id'] for hold in holds(policy)}
+    declarations = holds(policy)
+    suspended = {hold['edge_id'] for hold in declarations}
     fact = current.get('runtime_snapshot', {}).get('facts', {}).get('offline_edge_recovery', {})
     recovered = fact.get('observations', [])
-    for hold in holds(policy):
-        p = hold.get('recovery')
-        if not p:
-            continue
-        for o in recovered:
-            if o.get('edge_id') != hold['edge_id'] or o.get('declaration_digest') != recovery_declaration_digest(hold) or not worker_target_observed(p, o):
-                continue
-            if o.get('admitted') is not True and o.get('trial') is not True:
-                continue
-            at = datetime.datetime.fromisoformat(fact['captured_at'].replace('Z', '+00:00'))
-            attempt = datetime.datetime.fromisoformat(o['last_attempt'].replace('Z', '+00:00'))
-            if o.get('trial') is True:
-                if trial_ready(hold, o, at, attempt):
-                    suspended.remove(hold['edge_id'])
-                    break
-                continue
-            success = datetime.datetime.fromisoformat(o['last_success'].replace('Z', '+00:00'))
-            if 'passive_since' in p:
-                since = datetime.datetime.fromisoformat(p['passive_since'].replace('Z', '+00:00'))
-                identity = datetime.datetime.fromisoformat(o['passive_identity_since'].replace('Z', '+00:00'))
-                first = datetime.datetime.fromisoformat(o['first_success'].replace('Z', '+00:00'))
-                if hold['reason'] != 'network_unavailable' and not (hold['reason'] == 'quota_exhausted' and quota_authorized(p, first)):
-                    continue
-                failure = datetime.datetime.fromisoformat(o.get('passive_failure', p['passive_since']).replace('Z', '+00:00'))
-                if (since <= identity < first <= success <= attempt <= at and failure < first
-                        and (p['success_threshold'] == 1 or first < success)
-                        and o.get('last_result') == 'passive_forward_verified' and o.get('route_code')
-                        and o.get('failures') == 0 and o.get('successes') == p['success_threshold']
-                        and 'capacity' not in o):
-                    suspended.remove(hold['edge_id'])
-                    break
-                continue
-            expiry = datetime.datetime.fromisoformat(o['proof_valid_until'].replace('Z', '+00:00'))
-            single = p.get('capacity', {}).get('version') == 'edge-capacity-recovery-single-v3'
-            continuity = p.get('capacity', {}).get('version') == 'edge-capacity-recovery-continuity-v2'
-            lease_valid = success < expiry if continuity or single else at < expiry
-            retention = p['capacity']['retain_admission_seconds'] if continuity else p['freshness_seconds']
-            if at.tzinfo is not None and success <= attempt <= at and lease_valid and (single or (at-success).total_seconds() <= retention) and 0 <= o.get('failures', -1) < p['failure_threshold'] and 0 <= o.get('successes', -1) <= p['success_threshold'] and capacity_observation_ready(hold, o, success):
+    if recovered:
+        rows = preview_recovery(declarations, recovered, fact.get('captured_at'))
+        by_id = {o['edge_id']: o for o in recovered}
+        for hold, row in zip(declarations, rows):
+            observation = by_id.get(hold['edge_id'])
+            if row['ready'] is True and observation and worker_target_observed(hold['recovery'], observation):
                 suspended.remove(hold['edge_id'])
-                break
     if not endpoints or len(endpoints) > 4096 or any(endpoint['edge_id'] in suspended for endpoint in endpoints):
         raise ValueError('offline preview failed to remove held candidates')
     return sorted(endpoint['edge_id'] for endpoint in endpoints)

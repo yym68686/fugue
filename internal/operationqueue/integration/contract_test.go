@@ -4,6 +4,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/operationqueue"
 	"fugue/internal/store"
+	"fugue/internal/store/storetest"
 	"fugue/internal/testkit"
 	"fugue/internal/testpostgres"
 	"strconv"
@@ -76,7 +77,7 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 	} else if found {
 		t.Fatal("expected dependent deploy to stay blocked while dependency is running")
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(redisDeploy.ID, "", "done")), "complete dependency deploy")
+	testkit.NoErr(t, testkit.Err(storetest.Complete(stateStore, redisDeploy.ID, "", "done")), "complete dependency deploy")
 	claimed, found, err = q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
 	testkit.NoErrf(t, err, "claim dependent deploy after dependency ready: %v", err)
 	testkit.Require(t, found, "expected dependent deploy to become claimable")
@@ -124,7 +125,8 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 	redisSource := *redis.Source
 	redisImport, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: redis.ID, DesiredSpec: &redisSpec, DesiredSource: &redisSource})
 	testkit.NoErrf(t, err, "create redis import: %v", err)
-	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
+	var worker operationqueue.Queue
+	if _, found, err := worker.Claim(stateStore.OperationQueue(), operationqueue.ForegroundImport, nil, nil); err != nil {
 		t.Fatalf("claim redis import: %v", err)
 	} else if !found {
 		t.Fatal("expected redis import to be claimed")
@@ -160,7 +162,8 @@ func TestPendingDeleteCancelsStuckDeployBeforeClaim(t *testing.T) {
 		deploy, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
 		testkit.NoErr(t, err)
 		if running {
-			if _, ok, err := s.TryClaimPendingOperation(deploy.ID); err != nil || !ok {
+			var worker operationqueue.Queue
+			if claimed, ok, err := worker.Claim(s.OperationQueue(), operationqueue.ForegroundActivate, nil, nil); err != nil || !ok || claimed.ID != deploy.ID {
 				t.Fatalf("claim %v %v", ok, err)
 			}
 		}
