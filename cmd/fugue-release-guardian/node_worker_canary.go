@@ -84,10 +84,11 @@ func probeNodeWorkerClaim(ctx context.Context, store *releaseguardian.AuthorityS
 	}
 	process, err := repairPodProcess(*front, namespace, "edge-front")
 	addr, ipErr := netip.ParseAddr(front.Status.HostIP)
-	a, aErr := netip.ParseAddrPort(probe.SlotAddresses[releaseguardian.AuthoritySlotA])
-	b, bErr := netip.ParseAddrPort(probe.SlotAddresses[releaseguardian.AuthoritySlotB])
-	if err != nil || ipErr != nil || aErr != nil || bErr != nil || a.Addr() != b.Addr() || a.Addr().Unmap() != addr.Unmap() {
-		return errors.Join(errors.New("independent node Worker probe does not have a trusted profile for the target ingress"), err)
+	if err != nil || ipErr != nil {
+		return errors.Join(errors.New("independent node Worker probe lacks the running Front address"), err, ipErr)
+	}
+	if err := verifyWorkerIngress(j, front.Status.HostIP); err != nil {
+		return err
 	}
 	addr = addr.Unmap()
 	observation, stop := context.WithDeadline(ctx, cutoff)

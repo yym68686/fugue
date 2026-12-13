@@ -1,11 +1,40 @@
 package main
 
 import (
+	"fugue/internal/edgegroupfront"
 	"fugue/internal/testkit"
 	"net/netip"
 	"testing"
 	"time"
 )
+
+func TestNodeWorkerIngressEnrollmentBindsNodeAndBothServices(t *testing.T) {
+	journal := edgegroupfront.NodeWorkerJournal{
+		Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-a", Node: "edge-a"},
+		NodeUID:   "uid", ServiceUID: "public", ProbeServiceUID: "probe",
+	}
+	entry := `{"group":"edge-group-a","node":"edge-a","node_uid":"uid","address":"192.0.2.8","service_uid":"public","probe_service_uid":"probe"}`
+	const setting = "FUGUE_RELEASE_GUARDIAN_NODE_WORKER_INGRESSES"
+	for _, raw := range []string{"", "[]", "[" + entry + "," + entry + "]", "[" + entry + "] trailing"} {
+		t.Setenv(setting, raw)
+		if verifyWorkerIngress(journal, "192.0.2.8") == nil {
+			t.Fatal("missing, ambiguous or malformed profile accepted")
+		}
+	}
+	t.Setenv(setting, "["+entry+"]")
+	testkit.NoErr(t, verifyWorkerIngress(journal, "192.0.2.8"))
+	if verifyWorkerIngress(journal, "192.0.2.9") == nil {
+		t.Fatal("different member of the same group accepted")
+	}
+	for _, field := range []*string{&journal.NodeUID, &journal.ServiceUID, &journal.ProbeServiceUID, &journal.Recipient.Group, &journal.Recipient.Node} {
+		original := *field
+		*field = "replaced"
+		if verifyWorkerIngress(journal, "192.0.2.8") == nil {
+			t.Fatal("stale enrollment accepted")
+		}
+		*field = original
+	}
+}
 
 func TestNodeWorkerProbeBindsOnlyOneExactLiveTCPTuple(t *testing.T) {
 	now := time.Now().UTC()

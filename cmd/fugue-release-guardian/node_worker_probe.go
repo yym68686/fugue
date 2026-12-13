@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"time"
 
+	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/routeprobe"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,6 +19,49 @@ import (
 )
 
 const nodeWorkerProbePort = 15443
+
+type nodeWorkerIngress struct {
+	Group           string     `json:"group"`
+	Node            string     `json:"node"`
+	NodeUID         string     `json:"node_uid"`
+	Address         netip.Addr `json:"address"`
+	ServiceUID      string     `json:"service_uid"`
+	ProbeServiceUID string     `json:"probe_service_uid"`
+}
+
+func enrolledWorkerIngress(group, node string) (nodeWorkerIngress, error) {
+	var entries []nodeWorkerIngress
+	var found nodeWorkerIngress
+	invalid := errors.New("independent Worker requires one configured physical ingress for the target Node")
+	raw := os.Getenv("FUGUE_RELEASE_GUARDIAN_NODE_WORKER_INGRESSES")
+	if len(raw) > 65536 || decodeStrictJSON([]byte(raw), &entries) != nil || len(entries) > 100 {
+		return found, invalid
+	}
+	for _, entry := range entries {
+		if entry.Group != group || entry.Node != node {
+			continue
+		}
+		if found.Node != "" || node == "" || group == "" || entry.NodeUID == "" || entry.ServiceUID == "" ||
+			entry.ProbeServiceUID == "" || entry.ServiceUID == entry.ProbeServiceUID || !entry.Address.IsGlobalUnicast() ||
+			entry.Address.IsPrivate() || entry.Address.Zone() != "" || entry.Address.Is4In6() {
+			return nodeWorkerIngress{}, invalid
+		}
+		found = entry
+	}
+	if found.Node == "" {
+		return found, invalid
+	}
+	return found, nil
+}
+
+func verifyWorkerIngress(journal edgegroupfront.NodeWorkerJournal, address string) error {
+	entry, err := enrolledWorkerIngress(journal.Recipient.Group, journal.Recipient.Node)
+	if err != nil || entry.NodeUID != journal.NodeUID || entry.ServiceUID != journal.ServiceUID ||
+		entry.ProbeServiceUID != journal.ProbeServiceUID || entry.Address.String() != address {
+		return errors.Join(errors.New("independent Worker ingress differs from the enrolled Node, address or Service pair"), err)
+	}
+	return nil
+}
 
 // This diagnostic runs in the independent canary Pod, with its existing
 // read permissions. It does not claim, arm, or finish a transaction.
@@ -68,11 +112,6 @@ func runNodeWorkerProbeReadOnly(args []string, out io.Writer) error {
 
 func qualifyNodeWorkerProber(ctx context.Context, client kubernetes.Interface, ns, name, uid string, probe candidateCanaryProbe) ([2]releaseguardian.NodeWorkerConnection, error) {
 	var result [2]releaseguardian.NodeWorkerConnection
-	a, errA := netip.ParseAddrPort(probe.SlotAddresses[releaseguardian.AuthoritySlotA])
-	b, errB := netip.ParseAddrPort(probe.SlotAddresses[releaseguardian.AuthoritySlotB])
-	if errA != nil || errB != nil || a.Addr() != b.Addr() {
-		return result, errors.New("installed canary does not pin one physical ingress")
-	}
 	pods := client.CoreV1().Pods(ns)
 	initial, err := pods.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
@@ -81,9 +120,10 @@ func qualifyNodeWorkerProber(ctx context.Context, client kubernetes.Interface, n
 	process, err := repairPodProcess(*initial, ns, "edge-front")
 	hostIP, ipErr := netip.ParseAddr(initial.Status.HostIP)
 	node := initial.Spec.NodeName
-	if err != nil || ipErr != nil || a.Addr().Unmap() != hostIP.Unmap() || string(initial.UID) != uid ||
+	entry, entryErr := enrolledWorkerIngress(probe.GroupID, node)
+	if err != nil || ipErr != nil || entryErr != nil || entry.Address != hostIP || string(initial.UID) != uid ||
 		initial.Labels["fugue.io/edge-group-id"] != probe.GroupID || node == "" || initial.Labels["fugue.io/edge-node"] != node {
-		return result, errors.Join(errors.New("canary is not bound to the requested physical Front"), err)
+		return result, errors.Join(errors.New("canary is not bound to the requested physical Front"), err, entryErr)
 	}
 	requireSameFront := func() error {
 		pod, err := pods.Get(ctx, name, metav1.GetOptions{})
@@ -98,12 +138,12 @@ func qualifyNodeWorkerProber(ctx context.Context, client kubernetes.Interface, n
 		}
 		return nil
 	}
-	public, err := routeprobe.OpenHeldTLS(ctx, netip.AddrPortFrom(a.Addr(), 443), probe.Host, candidateTLSRootCAs)
+	public, err := routeprobe.OpenHeldTLS(ctx, netip.AddrPortFrom(hostIP, 443), probe.Host, candidateTLSRootCAs)
 	if err != nil {
 		return result, err
 	}
 	defer public.Close()
-	independent, err := routeprobe.OpenHeldTLS(ctx, netip.AddrPortFrom(a.Addr(), nodeWorkerProbePort), probe.Host, candidateTLSRootCAs)
+	independent, err := routeprobe.OpenHeldTLS(ctx, netip.AddrPortFrom(hostIP, nodeWorkerProbePort), probe.Host, candidateTLSRootCAs)
 	if err != nil {
 		return result, err
 	}
@@ -118,6 +158,7 @@ func qualifyNodeWorkerProber(ctx context.Context, client kubernetes.Interface, n
 			}
 			// Certificate/bundle expiry was evaluated by each observation.
 			p.CheckedAt, p.ValidUntil = time.Time{}, time.Time{}
+			p.OriginDispatch = nil
 			if route.Digest == "" {
 				route = p
 			} else if !reflect.DeepEqual(p, route) {
@@ -136,7 +177,7 @@ func qualifyNodeWorkerProber(ctx context.Context, client kubernetes.Interface, n
 			return result, errors.New("Front connection inventory is incomplete")
 		}
 		for i, s := range sessions {
-			ref, err := nodeWorkerConnectionAtSource(active, uid, s.Source(), a.Addr(), time.Now().UTC())
+			ref, err := nodeWorkerConnectionAtSource(active, uid, s.Source(), hostIP, time.Now().UTC())
 			if err != nil {
 				return result, err
 			}

@@ -285,6 +285,9 @@ func (a *frontAuthorityActivator) claimNodeWorker(ctx context.Context, store *re
 		return fence, err
 	}
 	if independent {
+		if err := verifyWorkerIngress(j, r.front.Status.HostIP); err != nil {
+			return fence, err
+		}
 		if plan.Scope != releaseguardian.NodeWorkerScopeLocal || !j.FixedTransport || j.ProbeServiceUID == "" || len(a.nodeWorkerCanary.Key) != 32 {
 			return fence, errors.New("independent node Worker handoff requires a pinned local plan, probe ingress and canary verification key")
 		}
