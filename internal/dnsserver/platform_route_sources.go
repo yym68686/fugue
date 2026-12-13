@@ -104,7 +104,18 @@ func (s *Service) observeDNSRouteSourcesWithReader(ctx context.Context, c dnsPla
 	source := &dnsroutesource.Context{Snapshot: snapshot}
 	scheduler := s.servingDNSProbes.shareHistory(s.probeHistoryStore()).bind(c.Assignment, s.Logger, s.Config.CachePath).prioritize(priority)
 	blockers := scheduler.currentQueryBlockerNames(time.Now().UTC(), time.Duration(p.Policy.DNSReadiness.FactFreshnessSeconds)*time.Second)
-	facts := collectDNSRouteSourceFacts(ctx, union, p.Policy.DNSReadiness, probe, plans.Matches, source.ProofDeadline, scheduler, plans.RecordProbeDependencies(blockers))
+	dependencies := plans.RecordProbeDependencies(blockers)
+	var priorFacts map[string]dnsReadinessFact
+	// A source cache is not a checkpoint or a recovery observation. Defer only
+	// for an already serving selection, with time left for its renewal sweep.
+	if old := s.currentDNSServingState(); previous != nil && old != nil && old.record.Positive &&
+		reflect.DeepEqual(old.record.Candidate.Assignment, c.Assignment) && old.record.Candidate.Artifact.ContentHash == c.Artifact.ContentHash &&
+		dnsSameSourceContext(old.record.RouteSources, previous) && previous.Snapshot.SelectionDigest == snapshot.SelectionDigest &&
+		dnsServingMayDeferProbes(old, now) && dnsServingReady(old, now) {
+		priorFacts = validDNSReadinessFacts(union, p.Policy.DNSReadiness, old.facts, now)
+		dnsDeferRecoveredProbes(old.payload, s.Config.DNSNodeID, priorFacts, now)
+	}
+	facts := collectDNSRouteSourceFacts(ctx, union, p.Policy.DNSReadiness, probe, plans.Matches, source.ProofDeadline, scheduler, dependencies, priorFacts)
 	recheck := func() error {
 		next, err := read(ctx)
 		if err != nil {
@@ -206,7 +217,7 @@ func (s *Service) checkDNSRouteSources(ctx context.Context, client platformconsu
 // Schedule each physical target once, then evaluate its unchanged observation
 // against every authorized publication. Waiting duplicates must not occupy the
 // bounded network worker pool or starve other targets during the probe window.
-func collectDNSRouteSourceFacts(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc, matches func(platformconfig.DNSReadinessProbe, routeprobe.Proof) bool, sourceDeadline func(*model.TrafficReleaseBinding) time.Time, scheduler *dnsReadinessScheduler, dependencies map[string][]string) []dnsReadinessFact {
+func collectDNSRouteSourceFacts(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc, matches func(platformconfig.DNSReadinessProbe, routeprobe.Proof) bool, sourceDeadline func(*model.TrafficReleaseBinding) time.Time, scheduler *dnsReadinessScheduler, dependencies map[string][]string, previous map[string]dnsReadinessFact) []dnsReadinessFact {
 	physical := &platformconfig.DNSReadinessPlan{}
 	indices := make(map[string]int, len(plan.Probes))
 	physicalIndex := make([]int, len(plan.Probes))
@@ -230,7 +241,30 @@ func collectDNSRouteSourceFacts(ctx context.Context, plan *platformconfig.DNSRea
 	if scheduler == nil {
 		scheduler = &dnsReadinessScheduler{}
 	}
-	physicalFacts := scheduler.collectWithEvaluator(ctx, physical, policy, probe, func(index int, proof routeprobe.Proof, err error, now time.Time) dnsReadinessFact {
+	// Project a verified variant onto the physical scheduling identity only.
+	// Keep its original proof and publication ID for selection and ACKs.
+	deferrable := make(map[string]dnsReadinessFact, len(previous))
+	for i, requirement := range plan.Probes {
+		fact, ok := previous[requirement.ID]
+		if !ok || !matches(requirement, fact.Proof) {
+			continue
+		}
+		if sourceDeadline != nil {
+			if until := sourceDeadline(fact.Proof.TrafficRelease); !until.IsZero() && until.Before(fact.Proof.ValidUntil) {
+				fact.Proof.ValidUntil = until
+			}
+		}
+		id := physical.Probes[physicalIndex[i]].ID
+		if prior, ok := deferrable[id]; !ok || fact.Proof.ValidUntil.Before(prior.Proof.ValidUntil) {
+			deferrable[id] = fact
+		}
+	}
+	for _, ids := range projected {
+		for _, id := range ids {
+			delete(deferrable, id)
+		}
+	}
+	physicalFacts := scheduler.collectScheduledWindow(ctx, physical, policy, probe, func(index int, proof routeprobe.Proof, err error, now time.Time) dnsReadinessFact {
 		representative := physical.Probes[index]
 		scheduled := dnsReadinessFact{ProbeID: representative.ID, Reason: "traffic_release_mismatch"}
 		var until time.Time
@@ -261,7 +295,7 @@ func collectDNSRouteSourceFacts(ctx context.Context, plan *platformconfig.DNSRea
 			}
 		}
 		return scheduled
-	}, projected)
+	}, deferrable, false, projected)
 	now := time.Now().UTC()
 	for original, requirement := range plan.Probes {
 		physicalFact := physicalFacts[physicalIndex[original]]

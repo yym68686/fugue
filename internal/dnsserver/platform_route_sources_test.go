@@ -244,7 +244,7 @@ func TestDNSRouteSourceVariantsDoNotOccupyNetworkWorkers(t *testing.T) {
 			return routeprobe.Proof{EdgeID: "edge-a", GroupID: "cell-a", Digest: "current", State: state, Version: "v1", CheckedAt: checked, ValidUntil: checked.Add(10 * time.Second)}, nil
 		}, func(p platformconfig.DNSReadinessProbe, proof routeprobe.Proof) bool {
 			return p.RouteDigest == proof.Digest
-		}, nil, nil, nil)
+		}, nil, nil, nil, nil)
 	}()
 	for i := 0; i < 2; i++ {
 		select {
@@ -290,7 +290,7 @@ func TestDNSRouteSourceSchedulerRenewsMatchedNonRepresentativeProof(t *testing.T
 	}
 	deadline := func(*model.TrafficReleaseBinding) time.Time { return sourceEnd }
 	scheduler := &dnsReadinessScheduler{}
-	facts := collectDNSRouteSourceFacts(t.Context(), plan, policy, probe, match, deadline, scheduler, nil)
+	facts := collectDNSRouteSourceFacts(t.Context(), plan, policy, probe, match, deadline, scheduler, nil, nil)
 	testkit.Require(t, !(facts[1].Ready || !facts[2].Ready || facts[2].ProbeID != matched.ID || !facts[2].Proof.ValidUntil.After(sourceEnd)), "scheduling projection replaced the original proof or its variant", facts)
 	testkit.Require(t, !(!scheduler.expires[representative.ID].Equal(sourceEnd) || !scheduler.expires[background.ID].IsZero()), "scheduler lost the verified alternate expiry or credited an unmatched binding", scheduler.expires)
 	// Make the ordinary route overdue so that it would beat a variant whose
@@ -303,8 +303,55 @@ func TestDNSRouteSourceSchedulerRenewsMatchedNonRepresentativeProof(t *testing.T
 		first = host
 		cancel()
 		return probe(ctx, host, path, address, state, timeout)
-	}, match, deadline, scheduler, nil)
+	}, match, deadline, scheduler, nil, nil)
 	testkit.Require(t, first == matched.Hostname, "the verified route lost its renewal slot before expiry", first)
+}
+
+func TestDNSRouteSourceDeferralUsesOriginalBindingAndDeadline(t *testing.T) {
+	policy := &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 10, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 120, MaxConcurrency: 1}
+	a := platformconfig.DNSReadinessProbe{ID: "prior", Hostname: "route.example.test", Address: "192.0.2.10", Path: "/", State: "ready", RouteDigest: "prior", EdgeID: "edge-a", EdgeGroupID: "cell-a"}
+	b := a
+	b.ID, b.RouteDigest = "current", "current"
+	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{a, b}}
+	now := time.Now().UTC().Add(-time.Second)
+	binding := &model.TrafficReleaseBinding{ReleaseID: "current"}
+	proof := routeprobe.Proof{Version: "v1", State: b.State, Digest: b.RouteDigest, EdgeID: b.EdgeID, GroupID: b.EdgeGroupID, TrafficRelease: binding, CheckedAt: now, ValidUntil: now.Add(120 * time.Second)}
+	prior := dnsReadinessFact{ProbeID: b.ID, Ready: true, Proof: proof, ObservationID: "original"}
+	for _, tc := range []struct {
+		name    string
+		binding bool
+		ttl     time.Duration
+		blocked bool
+		calls   int
+	}{
+		{"healthy", true, 110 * time.Second, false, 0}, {"source_changed", false, 110 * time.Second, false, 1}, {"expiring", true, 2 * time.Second, false, 1}, {"blocked", true, 110 * time.Second, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			var deps map[string][]string
+			if tc.blocked {
+				deps = map[string][]string{b.Hostname: {b.ID}}
+			}
+			observed := collectDNSRouteSourceFacts(t.Context(), plan, policy, func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
+				calls++
+				return proof, nil
+			}, func(r platformconfig.DNSReadinessProbe, p routeprobe.Proof) bool {
+				return tc.binding && r.ID == b.ID && p.TrafficRelease == binding
+			}, func(*model.TrafficReleaseBinding) time.Time { return now.Add(tc.ttl) }, &dnsReadinessScheduler{}, deps, map[string]dnsReadinessFact{b.ID: prior})
+			if calls != tc.calls {
+				t.Fatalf("wire probes %d, want %d", calls, tc.calls)
+			}
+			if calls == 0 {
+				if observed[0].Ready || observed[1].Ready || observed[1].Reason != "not_observed" {
+					t.Fatal("deferred work counted as observation")
+				}
+				joined := retainValidDNSReadinessFacts(plan, policy, []dnsReadinessFact{prior}, observed, time.Now().UTC())
+				if joined[0].Ready || !joined[1].Ready || joined[1].ObservationID != prior.ObservationID || !joined[1].Proof.ValidUntil.Equal(proof.ValidUntil) {
+					t.Fatal("retention changed proof identity or expiry")
+				}
+			}
+		})
+	}
 }
 
 func TestDNSRouteSourceSchedulerPrioritizesAliasAcrossPublicationVariants(t *testing.T) {
@@ -333,7 +380,7 @@ func TestDNSRouteSourceSchedulerPrioritizesAliasAcrossPublicationVariants(t *tes
 			collectDNSRouteSourceFacts(t.Context(), plan, policy, func(_ context.Context, name, _, address, _ string, _ time.Duration) (routeprobe.Proof, error) {
 				calls[address] = append(calls[address], name)
 				return routeprobe.Proof{}, errors.New("synthetic negative proof")
-			}, func(platformconfig.DNSReadinessProbe, routeprobe.Proof) bool { return false }, nil, scheduler, deps)
+			}, func(platformconfig.DNSReadinessProbe, routeprobe.Proof) bool { return false }, nil, scheduler, deps, nil)
 			testkit.Requiref(t, len(calls) == 2, "did not probe both address families: %v", calls)
 			for address, hosts := range calls {
 				testkit.Requiref(t, !(len(hosts) != 2 || hosts[0] != tc.first), "%s: expected %s before the other host and one request per physical probe; got %v", address, tc.first, hosts)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -13,6 +14,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/platformconsumer"
 	"fugue/internal/platformcontrol"
 	"github.com/miekg/dns"
 )
@@ -155,7 +157,14 @@ func (s *Service) refreshPassiveASNDNS(ctx context.Context) error {
 	if !passiveAssignmentMatches(st, a) {
 		return nil
 	}
+	// A local publication may change while assignment discovery is in flight.
+	if selected := s.currentDNSServingState(); selected == nil || !passiveAssignmentMatches(selected, a) || !selected.passiveASNDynamic() {
+		return nil
+	}
 	artifact, err := client.PassiveASN(run, id, a)
+	if errors.Is(err, platformconsumer.ErrAssignmentChanged) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("fetch bound observation: %w", err)
 	}

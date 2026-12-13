@@ -239,13 +239,6 @@ func (scheduler *dnsReadinessScheduler) collect(ctx context.Context, plan *platf
 	return scheduler.collectWindow(ctx, plan, policy, probe, nil, nil, false)
 }
 
-// A physical source probe can cover multiple authorized publication variants.
-// Its scheduler must use the expiry of the matched variant, not the expiry (or
-// mismatch) of whichever variant supplied its wire request.
-func (scheduler *dnsReadinessScheduler) collectWithEvaluator(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc, evaluate func(int, routeprobe.Proof, error, time.Time) dnsReadinessFact, projected map[string][]string) []dnsReadinessFact {
-	return scheduler.collectScheduledWindow(ctx, plan, policy, probe, evaluate, nil, false, projected)
-}
-
 // previous is supplied only by a caller that has verified the unexpired facts
 // against the exact signed assignment and plan. A deferred request returns no
 // observation and cannot update recovery history or the original deadline.

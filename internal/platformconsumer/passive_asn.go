@@ -21,5 +21,8 @@ func (c Client) PassiveASN(ctx context.Context, identity Identity, a model.Platf
 	base.RawQuery, base.Fragment, base.RawFragment, base.ForceQuery = "", "", "", false
 	endpoint := strings.TrimRight(base.String(), "/") + "/v1/platform-state/consumers/artifacts/" + url.PathEscape(a.ArtifactID) + "/passive-asn?expected_consumer_set_id=" + url.QueryEscape(a.ExpectedConsumerSetID)
 	err = c.jsonLimit(ctx, endpoint, identity.Token, http.MethodGet, nil, &result, 4<<20)
-	return result, err
+	if err != nil {
+		return result, c.classifyAssignmentReadError(ctx, identity, a, true, err)
+	}
+	return result, nil
 }

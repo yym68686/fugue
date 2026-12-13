@@ -1,0 +1,11 @@
+{
+  "schema": "fugue.unselected-dns-roll/v1",
+  "namespace": "fugue-system",
+  "namespaceUID": "b2336702-5335-4834-9146-05148da5868d",
+  "clusterUID": "1a08cd00-258e-44e6-a179-5d9d6fa8a1e9",
+  "workload": "fugue-dns-us-f",
+  "workloadUID": "d6e48760-8346-4ed2-ab61-45e4720a497b",
+  "generation": 30,
+  "image": "ghcr.io/yym68686/fugue-edge@sha256:0c887157a039f298abe881a025e7cc98ab0927bfc7f799d6baaca70d10b42dc3",
+  "podUID": "a9b44004-6031-4ed9-b669-d922975dc56f"
+}

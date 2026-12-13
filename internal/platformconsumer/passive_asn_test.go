@@ -3,12 +3,47 @@ package platformconsumer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fugue/internal/model"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+func TestPassiveASNRechecksServingOnlyForPossibleAssignmentChange(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		changed bool
+		reads   int
+	}{{"changed", 404, true, 1}, {"unchanged", 404, false, 1}, {"conflict", 409, true, 1}, {"denied", 403, false, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := model.PlatformConsumerAssignment{ArtifactID: "dns", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ExpectedConsumerSetID: "members", ScopeKey: "global", ReleaseChannel: "full", FencingToken: 5}
+			reads := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/platform-state/consumers/assignment" {
+					w.WriteHeader(tc.status)
+					return
+				}
+				reads++
+				if r.URL.Query().Get("serving_only") != "true" || r.Header.Get("Authorization") != "Bearer scoped" {
+					t.Error("incorrect serving recheck")
+				}
+				fresh := a
+				if tc.changed {
+					fresh.FencingToken++
+				}
+				_ = json.NewEncoder(w).Encode(model.PlatformConsumerAssignmentResponse{Assignments: []model.PlatformConsumerAssignment{fresh}})
+			}))
+			defer srv.Close()
+			_, err := (Client{BaseURL: srv.URL}).PassiveASN(t.Context(), Identity{Token: "scoped"}, a)
+			if err == nil || errors.Is(err, ErrAssignmentChanged) != tc.changed || reads != tc.reads {
+				t.Fatalf("rechecks=%d err=%v", reads, err)
+			}
+		})
+	}
+}
 
 func TestPassiveASNSeparatesAuthorityMetadataFromRequestURL(t *testing.T) {
 	assignment := model.PlatformConsumerAssignment{ArtifactID: "dns-artifact", ExpectedConsumerSetID: "set+one"}
