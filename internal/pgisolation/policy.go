@@ -21,13 +21,14 @@ import (
 )
 
 const (
-	ServiceLabel = "network.fugue.dev/postgres-service-id"
-	ClusterLabel = "cnpg.io/cluster"
-	Handoff      = "network.fugue.dev/approved-predecessor"
-	Authorize    = "postgres.ingress.restore.authorized"
-	Completed    = "postgres.ingress.restore.completed"
-	TenantHold   = "fugue.pro/tenant-hold-previous-hibernation"
-	BillingHold  = "fugue.pro/billing-pause-previous-hibernation"
+	ApprovalLifetime = 10 * time.Minute
+	ServiceLabel     = "network.fugue.dev/postgres-service-id"
+	ClusterLabel     = "cnpg.io/cluster"
+	Handoff          = "network.fugue.dev/approved-predecessor"
+	Authorize        = "postgres.ingress.restore.authorized"
+	Completed        = "postgres.ingress.restore.completed"
+	TenantHold       = "fugue.pro/tenant-hold-previous-hibernation"
+	BillingHold      = "fugue.pro/billing-pause-previous-hibernation"
 )
 
 func selector(labels map[string]string) *meta.LabelSelector {
@@ -163,7 +164,7 @@ func Authorized(events []model.AuditEvent, db model.BackingService, digest strin
 			return false
 		}
 		if e.Action == Authorize {
-			return (e.ActorType == model.ActorTypeAPIKey || e.ActorType == model.ActorTypeBootstrap) && e.ActorID != "" && !now.Before(e.CreatedAt) && now.Sub(e.CreatedAt) < 10*time.Minute
+			return (e.ActorType == model.ActorTypeAPIKey || e.ActorType == model.ActorTypeBootstrap) && e.ActorID != "" && !now.Before(e.CreatedAt) && now.Sub(e.CreatedAt) < ApprovalLifetime
 		}
 	}
 	return false

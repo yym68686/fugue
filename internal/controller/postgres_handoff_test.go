@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	netv1 "k8s.io/api/networking/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -83,7 +84,7 @@ func TestPostgresHandoff(t *testing.T) {
 		if digest == "" {
 			t.Fatal("no preview")
 		}
-		mustNoErr(t, state.AppendAuditEvent(model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeAPIKey, ActorID: "operator", Action: pgisolation.Authorize, TargetType: "backing_service", TargetID: db.ID, Metadata: map[string]string{"request_id": digest, "app_id": app.ID}}))
+		mustNoErr(t, state.AppendAuditEvent(model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeAPIKey, ActorID: "operator", Action: pgisolation.Authorize, TargetType: "backing_service", TargetID: db.ID, Metadata: map[string]string{"request_id": digest, "app_id": app.ID, "cluster_uid": string(m.UID)}}))
 	}
 	run()
 	if len(writes) != 0 {
@@ -96,8 +97,13 @@ func TestPostgresHandoff(t *testing.T) {
 		t.Fatalf("drift changed predecessor %v", writes)
 	}
 	approve()
-	run()
-	run()
+	service.newKubeClient = func(string) (*kubeClient, error) { return &kubeClient{baseURL: kube.URL, client: kube.Client()}, nil }
+	mustNoErr(t, service.reconcilePostgresHandoffs(context.Background()))
+	mustNoErr(t, service.reconcilePostgresHandoffs(context.Background()))
+	pending, err := state.PendingPostgresHandoffs(context.Background(), time.Now().Add(pgisolation.ApprovalLifetime))
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("expired approval scheduled: %v %v", pending, err)
+	}
 	if strings.Join(writes, ",") != "create,delete-new,create,delete-old" || len(items) != 1 || items[0].Name != want.Name {
 		t.Fatal(writes)
 	}

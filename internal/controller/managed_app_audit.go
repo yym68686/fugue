@@ -94,6 +94,8 @@ func (c *kubeClient) listManagedAppAuditKeys(ctx context.Context, cursor string)
 }
 
 type managedAppAudit struct {
+	handoffTick <-chan time.Time
+	handoffs    managedAppAuditTask
 	list        func(context.Context, string) ([]managedAppKey, string, error)
 	reconcile   func(context.Context, managedAppKey, bool) error
 	maintenance []func(context.Context) ([]managedAppAuditTask, error)
@@ -137,8 +139,22 @@ func (a managedAppAudit) run(ctx context.Context, queue *managedAppQueue) {
 		started                   = time.Now()
 		stats                     = &kubeWriteStats{}
 	)
+	// A full pass plus its configured pause can exceed the approval lifetime.
+	// Consume handoffs on this same serial worker, even during the pause.
+	handoffDue := false
 	for ctx.Err() == nil {
+		if handoffDue {
+			task, cancel := context.WithTimeout(ctx, managedAppTaskTimeout)
+			err := a.handoffs(task)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				a.log("postgres handoff: %v", err)
+			}
+			handoffDue = false
+		}
 		select {
+		case <-a.handoffTick:
+			handoffDue = true
 		case <-timer.C:
 			due = true
 		default:
@@ -156,11 +172,16 @@ func (a managedAppAudit) run(ctx context.Context, queue *managedAppQueue) {
 			}
 		}
 		if !due {
+			if handoffDue {
+				continue
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
 				due = true
+			case <-a.handoffTick:
+				handoffDue = true
 			case <-queue.wake:
 			}
 			continue
@@ -272,7 +293,10 @@ func (s *Service) startManagedAppReconcile(ctx context.Context, interval time.Du
 				return work, nil
 			}
 		}
+		handoffs := time.NewTicker(30 * time.Second)
+		defer handoffs.Stop()
 		managedAppAudit{
+			handoffTick: handoffs.C, handoffs: s.reconcilePostgresHandoffs,
 			list: func(ctx context.Context, cursor string) ([]managedAppKey, string, error) {
 				client, err := s.kubeClient()
 				if err != nil {

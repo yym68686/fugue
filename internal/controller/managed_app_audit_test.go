@@ -173,3 +173,33 @@ func TestManagedAppAuditListRequestsBoundedMetadata(t *testing.T) {
 	keys, next, err := c.listManagedAppAuditKeys(context.Background(), "token:1")
 	testkit.Requiref(t, !(err != nil || next != "token:2" || !reflect.DeepEqual(keys, []managedAppKey{{"sandbox", "one"}})), "keys=%+v next=%q err=%v", keys, next, err)
 }
+
+func TestPostgresHandoffDuringAuditPause(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ticks := make(chan time.Time, 1)
+	visited := make(chan struct{}, 1)
+	paused := make(chan struct{}, 1)
+	done := make(chan struct{})
+	var lists atomic.Int32
+	audit := managedAppAudit{spacing: time.Millisecond, interval: 30 * time.Minute,
+		list: func(context.Context, string) ([]managedAppKey, string, error) { lists.Add(1); return nil, "", nil },
+		log:  func(string, ...any) { paused <- struct{}{} }, handoffTick: ticks, handoffs: func(context.Context) error { visited <- struct{}{}; return nil }}
+	go func() { defer close(done); audit.run(ctx, newManagedAppQueue()) }()
+	select {
+	case <-paused:
+	case <-ctx.Done():
+		t.Fatal("audit never entered pause")
+	}
+	ticks <- time.Now()
+	select {
+	case <-visited:
+	case <-ctx.Done():
+		t.Fatal("handoff waited for full audit")
+	}
+	cancel()
+	<-done
+	if lists.Load() != 1 {
+		t.Fatal("handoff scheduled an extra full scan")
+	}
+}

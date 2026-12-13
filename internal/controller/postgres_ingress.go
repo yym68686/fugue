@@ -19,6 +19,39 @@ import (
 	"fugue/internal/store"
 )
 
+// Drain a bounded set of recent requests without listing other databases or
+// touching their workloads. The same reconciler enforces ownership and holds.
+func (s *Service) reconcilePostgresHandoffs(ctx context.Context) error {
+	pending, err := s.Store.PendingPostgresHandoffs(ctx, time.Now())
+	if err != nil || len(pending) == 0 {
+		return err
+	}
+	client, err := s.kubeClient()
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, hint := range pending {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		db, err := s.Store.GetBackingService(hint.ServiceID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if db.TenantID != hint.TenantID || db.Spec.Postgres == nil || db.Spec.Postgres.ServiceName == "" {
+			continue
+		}
+		if err := s.reconcileLivePostgresAuditItem(ctx, client, runtime.NamespaceForTenant(db.TenantID), db.Spec.Postgres.ServiceName, hint.ClusterUID, db.ID); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
 // Reconcile actual CNPG clusters independently of the parent app. Standalone,
 // restored and quarantined databases can all outlive an executable release.
 func (s *Service) reconcileLivePostgres(ctx context.Context, client *kubeClient) error {
