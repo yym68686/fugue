@@ -484,6 +484,22 @@ class Participant(Recovery):
         if after != target:
             raise ValueError('Cold-start activation result is indeterminate')
 
+    def committed_cold_activation(self, state):
+        declaration = self.member.get('cold_start')
+        if not declaration or state.get('reason') != 'Recover cold member to committed authority':
+            return False
+        node = self.node()
+        if self.pending_cold_start(node):
+            return False
+        owner = self.get('configmap', 'fugue-current-authority-' + self.member['group'])
+        meta = owner['metadata']
+        if meta['uid'] != declaration['authority_uid'] or meta.get('labels', {}).get('fugue.pro/authority-store') != 'true':
+            raise ValueError('Cold-start authority ownership changed')
+        authority = json.loads(owner['data']['authority.json'])
+        if authority['currentRecordDigest'] != declaration['authority_record']:
+            return False
+        return without_time(state) == without_time(cold_target(declaration, authority))
+
     def node_local_snapshot(self, public):
         if public is None:
             return None
@@ -494,8 +510,9 @@ class Participant(Recovery):
         # Group-mode recovery can still use the existing mutable-inactive-slot
         # path. A node-local binding must never be reset to a group slot.
         reason = state.get('reason', '')
-        if not reason.startswith(('advance node Worker using journal ', 'advance fixed Worker using journal ',
-                                  'restore node Worker using journal ', 'restore fixed Worker using journal ')):
+        journal = reason.startswith(('advance node Worker using journal ', 'advance fixed Worker using journal ',
+                                     'restore node Worker using journal ', 'restore fixed Worker using journal '))
+        if not journal and not self.committed_cold_activation(state):
             return None
         identity = worker_driver.peer_serving_identity(cluster.ns, selected)
         expected = {

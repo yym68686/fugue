@@ -385,6 +385,23 @@ class ParticipationTests(unittest.TestCase):
             self.assertEqual(member.run(True)['state'], 'active')
             self.assertEqual(json.loads(member.value['metadata']['annotations'][p.STATE])['phase'], 'active')
 
+    def test_cold_activation_requires_current_authority_and_exact_target(self):
+        member = Participant()
+        declaration = dict(authority_uid='owner', authority_record='current')
+        member.member['cold_start'] = declaration
+        with member.leases():
+            member.transition_node(member.node(), 'recovering', completed_cold_start=p.digest(p.canonical(declaration)))
+        state = dict(reason='Recover cold member to committed authority', generation=3, updated_at='now')
+        owner = dict(metadata=dict(uid='owner', labels={'fugue.pro/authority-store': 'true'}),
+                     data={'authority.json': json.dumps(dict(currentRecordDigest='current'))})
+        node = member.node()
+        with patch.object(member, 'node', return_value=node), patch.object(member, 'get', return_value=owner), \
+                patch.object(p, 'cold_target', return_value=state):
+            self.assertTrue(member.committed_cold_activation(state))
+            self.assertFalse(member.committed_cold_activation(dict(state, generation=4)))
+            owner['data']['authority.json'] = json.dumps(dict(currentRecordDigest='new'))
+            self.assertFalse(member.committed_cold_activation(state))
+
     def test_completed_cold_start_does_not_override_later_outages(self):
         member = Participant()
         member.member['cold_start'] = {'init_script': 'new'}
