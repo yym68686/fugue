@@ -15,11 +15,22 @@ including field ownership. The writer rechecks live state under its lease.
 
 ## Investigate one attempt
 
-Run from the repository with `gh` access to the Actions run. For the current
-monitor omit `--run` and use the normal read-only cluster context.
+Use an authenticated GitHub CLI (`gh`) with read access to the workflow run,
+artifacts and logs. The GitHub Actions run ID is the number after
+`/actions/runs/` in the workflow URL. The command works from any directory.
+It reads the latest attempt of that run and never writes to the cluster.
 
 ```sh
-go run ./cmd/fugue-declarative-release explain "$COMPONENT" --run "$RUN_ID"
+fugue explain "$COMPONENT" --run "$RUN_ID"
+fugue explain "$COMPONENT" --run "$RUN_ID" --json
+```
+
+The repository defaults to the CLI release repository. Use `--repo OWNER/REPO`
+for a different installation. A successful query can describe a failed release.
+For the current monitor, use the repository tool from the checkout with the
+normal read-only cluster context. This is a separate observation.
+
+```sh
 go run ./cmd/fugue-declarative-release explain "$COMPONENT"
 ```
 

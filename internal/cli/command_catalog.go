@@ -120,7 +120,7 @@ func commandEffect(cmd *cobra.Command) string {
 		return "group"
 	}
 	path := cmd.CommandPath()
-	if path == "fugue admin cluster resources" {
+	if path == "fugue admin cluster resources" || path == "fugue explain" {
 		return "read"
 	}
 	for _, prefix := range []string{"fugue api request", "fugue workflow run", "fugue app db query", "fugue admin cluster exec", "fugue web diagnose", "fugue app request"} {

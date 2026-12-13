@@ -274,9 +274,14 @@ Environment variables:
 			if err := c.validateRedactionMode(); err != nil {
 				return err
 			}
-			// Static-edge management must work with the Fugue API disconnected,
-			// invalid API credentials and a broken control-plane context.
+			// Independent commands must work even when the Fugue API or its credentials are unavailable.
 			commandPath := cmd.CommandPath()
+			if commandPath == "fugue explain" {
+				if c.root.SaveToken {
+					return fmt.Errorf("--save-token is not supported for Actions evidence queries")
+				}
+				return nil
+			}
 			if strings.HasPrefix(commandPath, "fugue admin backup physical ") {
 				if c.root.SaveToken {
 					return fmt.Errorf("--save-token is not supported for independent physical backup management")
@@ -366,6 +371,7 @@ Environment variables:
 		c.newImageCommand(),
 		c.newBackupCommand(),
 		c.newDNSCommand(),
+		c.newExplainCommand(),
 		c.newVersionCommand(),
 		c.newUpgradeCommand(),
 		c.newAPICommand(),
