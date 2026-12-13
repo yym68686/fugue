@@ -20,6 +20,7 @@ func platformStatePostgresFixture(t *testing.T) *Store {
 	// Init verifies the independent schema-owned receipt; install the real
 	// migration in this disposable schema, never fake its marker or skip it.
 	mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(t.Context(), address))
+	mustNoErr(t, schemamigrate.MigrateOperationWait(t.Context(), address))
 	s := &Store{db: db, databaseURL: address}
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())

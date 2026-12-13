@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"fugue/internal/model"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,6 +33,7 @@ type AppListPageCursor struct {
 }
 
 type AppListPageOptions struct {
+	Summary            bool
 	Cursor             *AppListPageCursor
 	Domain             string
 	Limit              int
@@ -48,91 +50,95 @@ type AppListPageOptions struct {
 }
 
 type AppListPage struct {
+	Timing          AppListReadTiming
 	Apps            []model.App
 	HasNextPage     bool
 	HasPreviousPage bool
 	TotalItems      int64
 }
 
+// ListAppsPage uses one visibility and filter predicate for every response.
+// A zero limit preserves the original unpaged list without a count query.
 func (s *Store) ListAppsPage(options AppListPageOptions) (AppListPage, error) {
+	if options.Limit < 0 || (options.Limit == 0 && options.Cursor != nil) {
+		return AppListPage{}, ErrInvalidInput
+	}
 	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (AppListPage, error) {
-
-		whereSQL, filterArgs := buildAppListPageWhere(options)
-		var totalItems int64
-		if err := s.db.QueryRowContext(
-			ctx,
-			"SELECT COUNT(*) FROM fugue_apps a "+whereSQL,
-			filterArgs...,
-		).Scan(&totalItems); err != nil {
-			return AppListPage{}, fmt.Errorf("count app page: %w", err)
+		var page AppListPage
+		where, args := buildAppListPageWhere(options)
+		paged := options.Limit > 0
+		if paged {
+			if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM fugue_apps a "+where, args...).Scan(&page.TotalItems); err != nil {
+				return page, fmt.Errorf("count app page: %w", err)
+			}
 		}
-
-		query := appListPageSelectColumns + whereSQL
-		args := append([]any(nil), filterArgs...)
+		query := appListSelect(options.Summary) + where
 		if options.Cursor != nil {
 			predicate, values := appListCursorPredicate(options.Sort, *options.Cursor, len(args)+1)
 			query += " AND " + predicate
 			args = append(args, values...)
 		}
-
 		reverse := options.Cursor != nil && options.Cursor.Direction == AppListPageDirectionPrevious
 		query += " ORDER BY " + appListPageOrderSQL(options.Sort, reverse)
-		args = append(args, options.Limit+1)
-		query += fmt.Sprintf(" LIMIT $%d", len(args))
-
-		rows, err := s.db.QueryContext(ctx, query, args...)
+		if paged {
+			args = append(args, options.Limit+1)
+			query += fmt.Sprintf(" LIMIT $%d", len(args))
+		}
+		var timing *AppListReadTiming
+		if options.Summary {
+			timing = &page.Timing
+		}
+		apps, err := s.pgReadAppRows(ctx, query, args, false, timing)
 		if err != nil {
-			return AppListPage{}, fmt.Errorf("list app page: %w", err)
+			return page, err
 		}
-		defer rows.Close()
-
-		apps := make([]model.App, 0, options.Limit+1)
-		for rows.Next() {
-			app, scanErr := scanApp(rows)
-			if scanErr != nil {
-				return AppListPage{}, scanErr
-			}
-			normalizeAppStatusForRead(&app)
-			apps = append(apps, app)
-		}
-		if err := rows.Err(); err != nil {
-			return AppListPage{}, fmt.Errorf("iterate app page: %w", err)
-		}
-
-		overflow := len(apps) > options.Limit
+		overflow := paged && len(apps) > options.Limit
 		if overflow {
 			apps = apps[:options.Limit]
 		}
 		if reverse {
-			for left, right := 0, len(apps)-1; left < right; left, right = left+1, right-1 {
-				apps[left], apps[right] = apps[right], apps[left]
-			}
-		}
-		if len(apps) > 0 {
-			if err := s.pgHydrateAppsBackingServices(ctx, apps); err != nil {
-				return AppListPage{}, err
-			}
-		}
-
-		page := AppListPage{
-			Apps:       apps,
-			TotalItems: totalItems,
-		}
-		if reverse {
-			page.HasPreviousPage = overflow
-			page.HasNextPage = options.Cursor != nil
+			slices.Reverse(apps)
+			page.HasPreviousPage, page.HasNextPage = overflow, true
 		} else {
-			page.HasPreviousPage = options.Cursor != nil
-			page.HasNextPage = overflow
+			page.HasPreviousPage, page.HasNextPage = options.Cursor != nil, overflow
 		}
+		if len(apps) > 0 && options.WorkloadAppID == "" {
+			started := time.Now()
+			if err := s.pgHydrateAppsBackingServices(ctx, apps); err != nil {
+				return page, err
+			}
+			page.Timing.Services = time.Since(started)
+		}
+		page.Apps = apps
 		return page, nil
 	})
 }
 
-const appListPageSelectColumns = `
-SELECT a.id, a.tenant_id, a.project_id, a.name, a.description, a.source_json, a.route_json, a.spec_json, a.status_json, a.created_at, a.updated_at
-FROM fugue_apps a
-`
+func appListSelect(summary bool) string {
+	spec := "a.spec_json"
+	if summary {
+		spec = `CASE WHEN jsonb_typeof(a.spec_json)='object' THEN a.spec_json - ARRAY['env','generated_env','files','command','args','compose_runtime'] ELSE a.spec_json END`
+	}
+	return `SELECT a.id, a.tenant_id, a.project_id, a.name, a.description, a.source_json, a.route_json, ` + spec + `, a.status_json, a.created_at, a.updated_at FROM fugue_apps a `
+}
+
+// Only values of public fields are searchable. Unnest each field separately so
+// a match cannot cross field boundaries. Old flat source records remain readable.
+func appSourceMatch(needle string) string {
+	return `EXISTS (
+ SELECT 1 FROM (VALUES (a.source_json), (a.source_json->'origin_source'), (a.source_json->'build_source')) AS sources(doc)
+ CROSS JOIN unnest(ARRAY['type','repo_url','repo_branch','image_ref','resolved_image_ref','upload_id','upload_filename','archive_sha256','source_dir','build_strategy','commit_sha','dockerfile_path','build_context_dir','image_name_suffix','compose_service','detected_provider','detected_stack']) AS fields(name)
+ WHERE strpos(lower(doc->>fields.name),lower(` + needle + `))>0)`
+}
+
+func appDomainMatch(needle string) string {
+	return `(
+ strpos(lower(a.route_json->>'hostname'),lower(` + needle + `))>0
+ OR strpos(lower(a.route_json->>'public_url'),lower(` + needle + `))>0
+ OR strpos(lower(a.route_json->>'base_domain'),lower(` + needle + `))>0
+ OR EXISTS (SELECT 1 FROM fugue_app_domains d WHERE d.app_id=a.id AND d.tenant_id=a.tenant_id
+    AND d.status='verified' AND strpos(lower(d.hostname),lower(` + needle + `))>0))`
+}
 
 func buildAppListPageWhere(options AppListPageOptions) (string, []any) {
 	clauses := []string{
@@ -172,43 +178,16 @@ func buildAppListPageWhere(options AppListPageOptions) (string, []any) {
 		clauses = append(clauses, "lower(trim(COALESCE(a.status_json->>'phase', ''))) = "+addArg(strings.ToLower(phase)))
 	}
 	if sourceRef := strings.TrimSpace(options.SourceRef); sourceRef != "" {
-		clauses = append(clauses, "lower(COALESCE(a.source_json::text, '')) LIKE "+addArg("%"+strings.ToLower(sourceRef)+"%"))
+		clauses = append(clauses, appSourceMatch(addArg(sourceRef)))
 	}
 	if domain := strings.TrimSpace(options.Domain); domain != "" {
-		pattern := addArg("%" + strings.ToLower(domain) + "%")
-		clauses = append(clauses, `(
-  lower(COALESCE(a.route_json->>'hostname', '')) LIKE `+pattern+`
-  OR lower(COALESCE(a.route_json->>'public_url', '')) LIKE `+pattern+`
-  OR lower(COALESCE(a.route_json->>'base_domain', '')) LIKE `+pattern+`
-  OR EXISTS (
-    SELECT 1
-    FROM fugue_app_domains d
-    WHERE d.app_id = a.id
-      AND d.status = 'verified'
-      AND lower(d.hostname) LIKE `+pattern+`
-  )
-)`)
+		clauses = append(clauses, appDomainMatch(addArg(domain)))
 	}
-	if searchQuery := strings.TrimSpace(options.Query); searchQuery != "" {
-		pattern := addArg("%" + strings.ToLower(searchQuery) + "%")
-		clauses = append(clauses, `(
-  lower(a.id) LIKE `+pattern+`
-  OR lower(a.name) LIKE `+pattern+`
-  OR lower(a.description) LIKE `+pattern+`
-  OR lower(a.project_id) LIKE `+pattern+`
-  OR lower(a.tenant_id) LIKE `+pattern+`
-  OR lower(COALESCE(a.route_json::text, '')) LIKE `+pattern+`
-  OR lower(COALESCE(a.source_json::text, '')) LIKE `+pattern+`
-  OR EXISTS (
-    SELECT 1
-    FROM fugue_app_domains d
-    WHERE d.app_id = a.id
-      AND d.status = 'verified'
-      AND lower(d.hostname) LIKE `+pattern+`
-  )
-)`)
+	if q := strings.TrimSpace(options.Query); q != "" {
+		needle := addArg(q)
+		clauses = append(clauses, `(EXISTS (SELECT 1 FROM unnest(ARRAY[a.id,a.name,a.description,a.project_id,a.tenant_id,a.route_json->>'domain_name',a.route_json->>'entrypoint_name']) AS field(value)
+  WHERE strpos(lower(field.value),lower(`+needle+`))>0) OR `+appDomainMatch(needle)+` OR `+appSourceMatch(needle)+`)`)
 	}
-
 	return "WHERE " + strings.Join(clauses, " AND "), args
 }
 

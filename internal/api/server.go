@@ -1047,96 +1047,40 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if pagination.Enabled {
-		storeStartedAt := time.Now()
-		page, pageErr := s.store.ListAppsPage(pagination.Options)
-		timings.Add("store_apps_page", time.Since(storeStartedAt))
-		if pageErr != nil {
-			s.writeStoreError(w, pageErr)
-			return
-		}
-		if pagination.Options.Cursor != nil && len(page.Apps) == 0 {
-			httpx.WriteError(w, http.StatusConflict, errInvalidAppListCursor.Error())
-			return
-		}
-		if summaryView {
-			for i := range page.Apps {
-				page.Apps[i] = store.AppReadSummary(page.Apps[i])
-			}
-		}
-		if includeLiveStatus {
-			liveStatusStartedAt := time.Now()
-			page.Apps = s.overlayManagedAppStatuses(r.Context(), page.Apps)
-			timings.Add("live_status", time.Since(liveStatusStartedAt))
-		}
-		if includeResourceUsage {
-			resourceUsageStartedAt := time.Now()
-			page.Apps = s.overlayCurrentResourceUsageOnApps(r.Context(), page.Apps)
-			timings.Add("resource_usage", time.Since(resourceUsageStartedAt))
-		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"apps":      appListViewForPrincipal(principal, page.Apps),
-			"page_info": buildAppListPageInfo(page, pagination),
-		})
-		return
-	}
-
+	pagination.Options.Summary = summaryView
 	storeStartedAt := time.Now()
-	var apps []model.App
-	if principal.ActorType == model.ActorTypeWorkload {
-		var ids []string
-		ids, err = s.store.WorkloadChildIDs(r.Context(), principal)
-		if err == nil {
-			apps, err = s.store.ListAppsMetadataByIDs(append(ids, principal.AppID))
-		}
-	} else if summaryView {
-		apps, err = s.listAppSummariesWithTiming(r.Context(), tenantID, principal.IsPlatformAdmin(), true)
-	} else {
-		apps, err = s.store.ListApps(tenantID, principal.IsPlatformAdmin())
+	page, err := s.store.ListAppsPage(pagination.Options)
+	metric := "store_apps"
+	if pagination.Enabled {
+		metric = "store_apps_page"
 	}
-	timings.Add("store_apps", time.Since(storeStartedAt))
+	timings.Add(metric, time.Since(storeStartedAt))
+	if summaryView {
+		recordAppReadTiming(r.Context(), page.Timing)
+	}
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	visibleApps := make([]model.App, 0, len(apps))
-	for _, app := range apps {
-		if strings.EqualFold(strings.TrimSpace(app.Status.Phase), "deleting") {
-			continue
-		}
-		visibleApps = append(visibleApps, app)
-	}
-	visibleApps = filterAppsForPrincipal(principal, visibleApps)
-	if filter.HasAny() {
-		filterStartedAt := time.Now()
-		domainHostsByAppID := map[string][]string{}
-		if filter.NeedsDomainIndex() {
-			if domains, domainErr := s.store.ListVerifiedAppDomains(); domainErr == nil {
-				for _, domain := range domains {
-					if !principalAllowsAppID(principal, strings.TrimSpace(domain.TenantID), strings.TrimSpace(domain.AppID)) {
-						continue
-					}
-					domainHostsByAppID[strings.TrimSpace(domain.AppID)] = append(
-						domainHostsByAppID[strings.TrimSpace(domain.AppID)],
-						strings.TrimSpace(domain.Hostname),
-					)
-				}
-			}
-		}
-		visibleApps = filterAppListResults(visibleApps, filter, domainHostsByAppID)
-		timings.Add("filter_apps", time.Since(filterStartedAt))
+	if pagination.Options.Cursor != nil && len(page.Apps) == 0 {
+		httpx.WriteError(w, http.StatusConflict, errInvalidAppListCursor.Error())
+		return
 	}
 	if includeLiveStatus {
-		liveStatusStartedAt := time.Now()
-		visibleApps = s.overlayManagedAppStatuses(r.Context(), visibleApps)
-		timings.Add("live_status", time.Since(liveStatusStartedAt))
+		started := time.Now()
+		page.Apps = s.overlayManagedAppStatuses(r.Context(), page.Apps)
+		timings.Add("live_status", time.Since(started))
 	}
 	if includeResourceUsage {
-		resourceUsageStartedAt := time.Now()
-		visibleApps = s.overlayCurrentResourceUsageOnApps(r.Context(), visibleApps)
-		timings.Add("resource_usage", time.Since(resourceUsageStartedAt))
+		started := time.Now()
+		page.Apps = s.overlayCurrentResourceUsageOnApps(r.Context(), page.Apps)
+		timings.Add("resource_usage", time.Since(started))
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"apps": appListViewForPrincipal(principal, visibleApps)})
+	response := map[string]any{"apps": appListViewForPrincipal(principal, page.Apps)}
+	if pagination.Enabled {
+		response["page_info"] = buildAppListPageInfo(page, pagination)
+	}
+	httpx.WriteJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
@@ -1703,8 +1647,8 @@ func (s *Server) handleListOperations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	timingEvidenceStartedAt := time.Now()
-	s.projectFirstDeployStarts(r.Context(), ops)
-	timings.Add("store_execution_start", time.Since(timingEvidenceStartedAt))
+	s.projectOperationEvidence(r.Context(), ops)
+	timings.Add("store_operation_evidence", time.Since(timingEvidenceStartedAt))
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"operations": sanitizeOperationsForAPI(ops)})
 }
 
@@ -1715,9 +1659,8 @@ func (s *Server) handleGetOperation(w http.ResponseWriter, r *http.Request) {
 		s.writeOperationReadError(w, err)
 		return
 	}
-	s.attachQueuedDeployOperation(&op)
 	view := []model.Operation{op}
-	s.projectFirstDeployStarts(r.Context(), view)
+	s.projectOperationEvidence(r.Context(), view)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"operation": sanitizeOperationForAPI(view[0])})
 }
 

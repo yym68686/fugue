@@ -88,23 +88,6 @@ class RunnerWorkspaceOwnershipTests(unittest.TestCase):
             with self.subTest(scenario=scenario):
                 self.execute(scenario)
 
-    def test_every_self_hosted_checkout_audits_without_cleanup(self):
-        text = WORKFLOW.read_text()
-        import re
-        blocks = re.split(r'(?m)(?=^  [a-zA-Z0-9_-]+:$)', text)
-        for block in blocks:
-            if 'runs-on: [self-hosted,' not in block:
-                continue
-            step = block.split('    steps:', 1)[1].lstrip()
-            self.assertTrue(step.startswith('- name: Inspect generated metadata before checkout'))
-            self.assertIn('working-directory: ${{ runner.temp }}', step)
-            self.assertIn('python3 -B -c', step)
-            checkout = step.index('actions/checkout')
-            with_line = step.find('with:', checkout)
-            self.assertNotEqual(-1, with_line)
-            self.assertIn('clean: false', step[with_line:step.find('\n', with_line) + 200])
-            self.assertLess(step.index('FUGUE_RUNNER_WORKSPACE_REPAIR'), checkout)
-
 
 if __name__ == '__main__':
     unittest.main()

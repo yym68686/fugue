@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"fugue/internal/store/operationread"
 	"strings"
 	"time"
 )
@@ -20,22 +21,27 @@ type operationFinalizationGuard struct {
 	PendingSnapshotOnly  bool
 }
 
+func samePendingSnapshot(op, expected model.Operation) bool {
+	return op.Status == model.OperationStatusPending && expected.Status == model.OperationStatusPending &&
+		op.ID == expected.ID && op.TenantID == expected.TenantID && op.AppID == expected.AppID && op.Type == expected.Type &&
+		op.UpdatedAt.Truncate(time.Microsecond).Equal(expected.UpdatedAt.Truncate(time.Microsecond)) &&
+		op.WaitReason == expected.WaitReason && sameOperationTimestamp(op.RetryAt, expected.RetryAt)
+}
+
 func validateOperationFinalization(op model.Operation, app model.App, guard *operationFinalizationGuard) error {
 	if guard == nil {
 		return nil
 	}
 	expected := guard.Operation
 	if guard.PendingSnapshotOnly {
-		if op.ID != expected.ID || op.AppID != expected.AppID || op.TenantID != expected.TenantID || op.Type != expected.Type ||
-			expected.Status != model.OperationStatusPending || op.Status != model.OperationStatusPending ||
-			!op.UpdatedAt.Truncate(time.Microsecond).Equal(expected.UpdatedAt.Truncate(time.Microsecond)) {
+		if !samePendingSnapshot(op, expected) {
 			return ErrConflict
 		}
 		return nil
 	}
 	if op.ID != expected.ID || op.AppID != expected.AppID || op.TenantID != expected.TenantID || op.Type != expected.Type ||
 		op.ExecutionMode != model.ExecutionModeManaged || op.Status != model.OperationStatusRunning ||
-		!sameOperationStartedAt(op.StartedAt, expected.StartedAt) {
+		!sameOperationTimestamp(op.StartedAt, expected.StartedAt) {
 		return ErrConflict
 	}
 	if !guard.AttemptOnly && (!finalizationIntentEqual(op.DesiredSpec, expected.DesiredSpec) ||
@@ -94,22 +100,39 @@ func (s *Store) FailManagedOperationGuarded(expected model.Operation, message st
 // RequeueManagedOperationGuarded prevents a worker that lost leadership from
 // requeueing a newer execution attempt after the next leader has claimed it.
 func (s *Store) RequeueManagedOperationGuarded(expected model.Operation, message string) (model.Operation, error) {
-	return s.requeueManagedOperationGuarded(expected.ID, message, &operationFinalizationGuard{Operation: expected, AttemptOnly: true})
+	return s.pgRequeueManagedOperationGuarded(expected.ID, message, "", &operationFinalizationGuard{Operation: expected, AttemptOnly: true})
+}
+
+// DeferManagedOperation keeps the original attempt fence and all the standard
+// requeue interlocks. Presentation text does not choose or extend the wait.
+func (s *Store) DeferManagedOperation(expected model.Operation, reason model.OperationWaitReason, message string) (model.Operation, error) {
+	if reason == "" {
+		return model.Operation{}, ErrInvalidInput
+	}
+	return s.pgRequeueManagedOperationGuarded(expected.ID, message, reason, &operationFinalizationGuard{Operation: expected, AttemptOnly: true})
 }
 
 // RecordManagedOperationStage updates just the operation summary. It is not
 // an app observation, and must not requeue or revive a superseded attempt.
-func (s *Store) RecordManagedOperationStage(ctx context.Context, expected model.Operation, message string) error {
+func (s *Store) RecordManagedOperationStage(ctx context.Context, expected model.Operation, reason model.OperationWaitReason, message string) error {
 	message = strings.TrimSpace(message)
 	if message == "" {
 		return ErrInvalidInput
 	}
+	expected.OperationWait = model.NewOperationWait(reason, model.OperationStatusRunning, time.Time{})
+	if expected.WaitReason != model.WaitCanonicalEdge || expected.Status != model.OperationStatusRunning {
+		return ErrInvalidInput
+	}
+	wait, err := operationread.MarshalWait(expected)
+	if err != nil {
+		return err
+	}
 	result, err := s.db.ExecContext(ctx, `
-UPDATE fugue_operations SET result_message = $1, updated_at = CURRENT_TIMESTAMP
+UPDATE fugue_operations SET result_message = $1, updated_at = CURRENT_TIMESTAMP, controller_wait=$9
 WHERE id = $2 AND tenant_id = $3 AND app_id = $4 AND type = $5
   AND execution_mode = $6 AND status = $7 AND started_at IS NOT DISTINCT FROM $8::timestamptz`,
 		message, expected.ID, expected.TenantID, expected.AppID, expected.Type,
-		model.ExecutionModeManaged, model.OperationStatusRunning, expected.StartedAt)
+		model.ExecutionModeManaged, model.OperationStatusRunning, expected.StartedAt, wait)
 	if err != nil {
 		return err
 	}
@@ -139,7 +162,7 @@ func backingServiceIntent(services []model.BackingService) map[string]model.Back
 	return intent
 }
 
-func sameOperationStartedAt(a, b *time.Time) bool {
+func sameOperationTimestamp(a, b *time.Time) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}

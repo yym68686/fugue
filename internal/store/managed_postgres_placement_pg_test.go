@@ -164,7 +164,7 @@ func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomica
 	desired.Instances = 2
 	desired.SynchronousReplicas = 1
 	mock.ExpectBegin()
-	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(operationID).WillReturnRows(pgLifecycleOperationRows().AddRow(operationID, tenantID, model.OperationTypeDatabaseSwitchover, model.OperationStatusRunning, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID, current.RuntimeID, desired.RuntimeID, nil, nil, nil, "switching", "", "", "", now, now, now, nil))
+	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(operationID).WillReturnRows(pgOperationRows().AddRow(operationID, tenantID, model.OperationTypeDatabaseSwitchover, model.OperationStatusRunning, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID, current.RuntimeID, desired.RuntimeID, nil, nil, nil, "switching", "", "", "", now, now, now, nil, nil))
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1, pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName))
 	expectPGPlacementActiveCount(mock, appID, serviceID, 1)
 	expectPGPlacementLockedServiceAndBinding(mock, now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName)
@@ -199,7 +199,7 @@ func TestPGCompleteManagedPostgresSwitchoverRejectsCompetingActiveOperationBefor
 	desired.Instances = 2
 	desired.SynchronousReplicas = 1
 	mock.ExpectBegin()
-	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(operationID).WillReturnRows(pgLifecycleOperationRows().AddRow(operationID, tenantID, model.OperationTypeDatabaseSwitchover, model.OperationStatusRunning, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID, current.RuntimeID, desired.RuntimeID, nil, nil, nil, "switching", "", "", "", now, now, now, nil))
+	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(operationID).WillReturnRows(pgOperationRows().AddRow(operationID, tenantID, model.OperationTypeDatabaseSwitchover, model.OperationStatusRunning, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID, current.RuntimeID, desired.RuntimeID, nil, nil, nil, "switching", "", "", "", now, now, now, nil, nil))
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1, pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName))
 	expectPGPlacementActiveCount(mock, appID, serviceID, 2)
 	mock.ExpectRollback()

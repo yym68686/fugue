@@ -931,7 +931,7 @@ func (s *Store) OperationAppIdentity(ctx context.Context, id string) (tenantID, 
 }
 
 func (s *Store) TryClaimPendingOperation(id string) (model.Operation, bool, error) {
-	return s.pgTryClaimPendingOperation(id)
+	return s.pgTryClaimPendingOperation(id, nil)
 }
 
 func (s *Store) ClaimNextPendingOperation() (model.Operation, bool, error) {
@@ -990,11 +990,7 @@ func (s *Store) DispatchOperationToRuntime(id, runtimeID string) (model.Operatio
 }
 
 func (s *Store) RequeueManagedOperation(id, message string) (model.Operation, error) {
-	return s.requeueManagedOperationGuarded(id, message, nil)
-}
-
-func (s *Store) requeueManagedOperationGuarded(id, message string, guard *operationFinalizationGuard) (model.Operation, error) {
-	return s.pgRequeueManagedOperationGuarded(id, message, guard)
+	return s.pgRequeueManagedOperationGuarded(id, message, "", nil)
 }
 
 func (s *Store) RequeueInFlightManagedOperations(message string) (int, error) {
@@ -1476,6 +1472,7 @@ func isRequeueableManagedOperation(op model.Operation) bool {
 }
 
 func requeueManagedOperationState(op *model.Operation, message string) {
+	op.OperationWait = model.OperationWait{}
 	now := time.Now().UTC()
 	op.Status = model.OperationStatusPending
 	op.ExecutionMode = model.ExecutionModeManaged

@@ -3,6 +3,7 @@ package operationqueue
 import (
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/policy"
 	"fugue/internal/operationqueue/topology"
 	"fugue/internal/testkit"
 	"slices"
@@ -20,7 +21,9 @@ func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing
 	api := model.App{ID: "api", TenantID: "tenant", ProjectID: "project", Source: source("api", "old"), Spec: model.AppSpec{Replicas: 1, ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, Readiness: &model.AppExecReadiness{Command: []string{"true"}}}}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1, CurrentReleaseReadyAt: &now}}
 	op := model.Operation{ID: "deploy", AppID: web.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now, DesiredSource: source("web", "target"), DesiredSpec: &model.AppSpec{ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"api": api.ID}, HealthyServices: []string{"api"}}}}
 	claim := func(at time.Time, pending ...model.Operation) (bool, string) {
-		return pendingOperationReadyForClaim(op, web, true, map[string][]model.Operation{api.ID: pending}, map[string]map[string]model.App{web.ProjectID: {"api": {ID: "another-app-with-the-same-service-name"}}}, map[string]model.App{api.ID: api}, at)
+		snapshot := policy.Snapshot{ActiveByApp: map[string][]model.Operation{api.ID: pending}, ServicesByProject: map[string]map[string]model.App{web.ProjectID: {"api": {ID: "another-app-with-the-same-service-name"}}}, AppsByID: map[string]model.App{api.ID: api}}
+		decision := snapshot.EvaluateDependencies(op, web, at)
+		return decision.Reason == policy.Ready, decision.Failure
 	}
 	if ready, reason := claim(now); ready || reason != "" {
 		t.Fatalf("old healthy release should wait, got %v %q", ready, reason)
@@ -97,7 +100,8 @@ func (r *testRepository) consume(id string) (model.Operation, error) {
 	r.ops = slices.Delete(r.ops, i, i+1)
 	return op, nil
 }
-func (r *testRepository) TryClaimPendingOperation(id string) (model.Operation, bool, error) {
+func (r *testRepository) TryClaimPendingOperation(expected model.Operation) (model.Operation, bool, error) {
+	id := expected.ID
 	r.writes = append(r.writes, "claim:"+id)
 	op, err := r.consume(id)
 	return op, op.ID != r.snapshotLost && err == nil, err
@@ -156,7 +160,10 @@ func TestComposeHealthyDependencyRequiresCompletedReadinessDeployment(t *testing
 	op.DesiredSource = model.CloneAppSource(consumer.Source)
 	op.DesiredSpec = &model.AppSpec{ComposeRuntime: &model.AppComposeRuntime{HealthyServices: []string{"api"}}}
 	check := func(active map[string][]model.Operation) (bool, string) {
-		return pendingOperationReadyForClaim(op, consumer, true, active, map[string]map[string]model.App{"project": {"api": provider}}, nil, time.Now())
+		snapshot := policy.NewSnapshot(nil, []model.App{provider})
+		snapshot.ActiveByApp = active
+		decision := snapshot.EvaluateDependencies(op, consumer, time.Now())
+		return decision.Reason == policy.Ready, decision.Failure
 	}
 	if ready, reason := check(nil); ready || reason == "" {
 		t.Fatalf("unverified TCP-only provider admitted: ready=%v reason=%q", ready, reason)
@@ -169,7 +176,7 @@ func TestComposeHealthyDependencyRequiresCompletedReadinessDeployment(t *testing
 		t.Fatalf("healthy dependency not admitted: ready=%v reason=%q", ready, reason)
 	}
 	op.DesiredSource.ComposeDependsOn = nil
-	if ready, reason := pendingOperationReadyForClaim(op, consumer, true, nil, nil, nil, time.Now()); !ready || reason != "" {
+	if ready, reason := check(nil); !ready || reason != "" {
 		t.Fatalf("removed dependency continued blocking: ready=%v reason=%q", ready, reason)
 	}
 }
@@ -178,10 +185,18 @@ func TestRetryBackoffAndDurableAttemptIdentity(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
 	op := pending("operation", "app", model.OperationTypeDeploy)
 	op.UpdatedAt = now
-	op.ResultMessage = model.OperationResultDeployImageReplicationPending + ": image is being replicated"
-	testkit.Require(t, !(RetryReady(op, now.Add(29*time.Second)) || !RetryReady(op, now.Add(30*time.Second))), "image replication wait must become claimable exactly at the retry interval")
-	op.ResultMessage = "operation is pending"
-	testkit.Require(t, RetryReady(op, now), "ordinary pending operation should be immediately claimable")
+	op.OperationWait = model.NewOperationWait(model.WaitImageReplication, op.Status, now)
+	op.ResultMessage = "preparing replica"
+	if policy.RetryReady(op, now.Add(29*time.Second)) {
+		t.Fatal("retried before deadline")
+	}
+	op.UpdatedAt = now.Add(20 * time.Second)
+	if !policy.RetryReady(op, now.Add(30*time.Second)) {
+		t.Fatal("progress moved the retry deadline")
+	}
+	op.OperationWait = model.OperationWait{}
+	op.ResultMessage = model.OperationResultDeployImageReplicationPending
+	testkit.Require(t, policy.RetryReady(op, now), "ordinary pending operation should be immediately claimable")
 	op.StartedAt = &now
 	stored := now.Truncate(time.Microsecond).In(time.FixedZone("offset", 3600))
 	testkit.Require(t, ExecutionKey(op) == ExecutionKey(model.Operation{StartedAt: &stored}), "persisting the claim changed its attempt identity")
@@ -190,8 +205,8 @@ func TestRetryBackoffAndDurableAttemptIdentity(t *testing.T) {
 func TestAppCPUResizeRestoresUseDedicatedWorkerLane(t *testing.T) {
 	op := model.Operation{Type: model.OperationTypeAppCPUResize, RequestedByType: model.ActorTypeSystem, RequestedByID: "app-cpu-resize-reconcile"}
 	for _, lane := range []Lane{ForegroundImport, ForegroundActivate, GitHubSyncImport, GitHubSyncActivate, CPURequestRestore} {
-		testkit.Require(t, pendingOperationMatchesLane(op, lane) == (lane == CPURequestRestore), "restore consumed an unrelated worker", lane)
+		testkit.Require(t, (policy.LaneFor(op) == lane) == (lane == CPURequestRestore), "restore consumed an unrelated worker", lane)
 	}
 	op.RequestedByType = model.ActorTypeAPIKey
-	testkit.Require(t, !(pendingOperationMatchesLane(op, CPURequestRestore) || !pendingOperationMatchesLane(op, ForegroundActivate)), "user resize routed as background restore")
+	testkit.Require(t, policy.LaneFor(op) == ForegroundActivate, "user resize routed as background restore")
 }

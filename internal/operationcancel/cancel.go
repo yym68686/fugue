@@ -45,6 +45,7 @@ func Transition(operation model.Operation, message string, now time.Time) (model
 	if message = strings.TrimSpace(message); message == "" {
 		message = DefaultMessage
 	}
+	operation.OperationWait = model.OperationWait{}
 	operation.Status = model.OperationStatusCanceled
 	operation.UpdatedAt = now
 	operation.CompletedAt = &now

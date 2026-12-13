@@ -4,11 +4,27 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"fugue/internal/model"
 )
 
-const columns = `id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at`
+// Columns is the unqualified row layout consumed by Scan. Summary queries
+// supply NULL in the two payload positions, never fetching spec or source.
+const (
+	identityColumns = `id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas`
+	desiredColumns  = `desired_spec_json, desired_source_json`
+	resultColumns   = `result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at, controller_wait`
+	Columns         = identityColumns + ", " + desiredColumns + ", " + resultColumns
+)
+
+func AliasedColumns(includeDesired bool) string {
+	qualify := func(cols string) string { return "o." + strings.ReplaceAll(cols, ", ", ", o.") }
+	if includeDesired {
+		return qualify(Columns)
+	}
+	return qualify(identityColumns) + ", NULL::jsonb, NULL::jsonb, " + qualify(resultColumns)
+}
 
 const importPredicate = "type = $1 AND status IN ($2, $3)"
 
@@ -19,6 +35,11 @@ type queryer interface {
 // ListActive serves the queue coordinator, which also needs agent operations.
 func ListActive(ctx context.Context, db *sql.DB) ([]model.Operation, error) {
 	return list(ctx, db, "status IN ($1, $2, $3)", model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent)
+}
+
+// ListTenantActive returns the same creation order as the controller snapshot.
+func ListTenantActive(ctx context.Context, db *sql.DB, tenantID string) ([]model.Operation, error) {
+	return list(ctx, db, "tenant_id = $1 AND status IN ($2, $3, $4)", tenantID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent)
 }
 
 // CountActiveImports serves the registry maintenance gate without reading
@@ -38,7 +59,7 @@ func ListActiveImports(ctx context.Context, tx *sql.Tx) ([]model.Operation, erro
 }
 
 func list(ctx context.Context, q queryer, predicate string, args ...any) ([]model.Operation, error) {
-	rows, err := q.QueryContext(ctx, "SELECT "+columns+" FROM fugue_operations WHERE "+predicate+" ORDER BY created_at ASC, id ASC", args...)
+	rows, err := q.QueryContext(ctx, "SELECT "+Columns+" FROM fugue_operations WHERE "+predicate+" ORDER BY created_at ASC, id ASC", args...)
 	if err != nil {
 		return nil, fmt.Errorf("list active operations: %w", err)
 	}

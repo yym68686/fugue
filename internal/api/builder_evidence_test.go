@@ -19,18 +19,37 @@ func TestBuilderEvidencePrivateDiagnosticsAreNotTenantVisible(t *testing.T) {
 	testkit.Require(t, !strings.Contains(timeline.Body.String(), "builder_diagnostics"), "timeline leaked private evidence")
 }
 func TestQueuedDeploymentLinkIsExplicitAndScoped(t *testing.T) {
-	state, server, key, app, parent := setupOperationEvidenceAPITest(t)
+	state, server, key, app, unrelated := setupOperationEvidenceAPITest(t)
+	parent := testkit.Must(state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &app.Spec, DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: app.Spec.Image}}))(t)
+	testkit.NoErr(t, testkit.Err(state.CompleteManagedOperation(parent.ID, "", "queued deploy operation "+unrelated.ID)))
+	assertLink := func(want string) {
+		t.Helper()
+		for _, path := range []string{"/v1/operations/" + parent.ID, "/v1/operations?type=import", "/v1/operations?type=import&include_desired=true"} {
+			response := mustJSONRequest(t, server, http.MethodGet, path, key, nil, http.StatusOK)
+			var payload struct {
+				Operation  model.Operation   `json:"operation"`
+				Operations []model.Operation `json:"operations"`
+			}
+			testkit.NoErr(t, json.Unmarshal(response.Body.Bytes(), &payload))
+			op := payload.Operation
+			if len(payload.Operations) == 1 {
+				op = payload.Operations[0]
+			}
+			if op.ID != parent.ID || op.QueuedDeployOperationID != want {
+				t.Fatalf("%s returned import %q linked to %q, want %q linked to %q", path, op.ID, op.QueuedDeployOperationID, parent.ID, want)
+			}
+		}
+	}
+	record := func(id string) {
+		t.Helper()
+		testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: parent.ID, Type: "deploy_queued", Source: model.OperationEvidenceSourceImportController, Severity: "info", Confidence: "confirmed", Summary: "Deployment queued", Payload: map[string]any{"queued_deploy_operation_id": id}})))
+	}
+	record(parent.ID)
+	assertLink("")
 	child := testkit.Must(state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}))(t)
-	parent.Type = model.OperationTypeImport
-	parent.Status = model.OperationStatusCompleted
-	server.attachQueuedDeployOperation(&parent)
-	testkit.Require(t, parent.QueuedDeployOperationID == "", "unlinked deployment inferred")
-	testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: parent.ID, Type: "deploy_queued", Source: "import_controller", Severity: "info", Confidence: "confirmed", Summary: "Deployment queued", Payload: map[string]any{"queued_deploy_operation_id": child.ID}})))
-	server.attachQueuedDeployOperation(&parent)
-	testkit.Require(t, parent.QueuedDeployOperationID == child.ID, "durable link missing")
-	// Existing operation responses remain readable; optional enrichment does not
-	// change the original operation or require a database migration.
-	response := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+parent.ID, key, nil)
-	var payload map[string]any
-	testkit.Require(t, !(json.Unmarshal(response.Body.Bytes(), &payload) != nil || response.Code != http.StatusOK), "operation response broken")
+	record(child.ID)
+	record(child.ID)
+	assertLink(child.ID)
+	record(unrelated.ID)
+	assertLink("")
 }

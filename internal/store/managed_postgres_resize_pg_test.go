@@ -54,7 +54,7 @@ func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 	expectRecoveryGuardedAdmissionHydration(mock, appID, serviceRow)
 	expectPGResizeBackingServiceForUpdate(mock, now, tenantID, projectID, appID, serviceID, bootstrap, nil)
 	expectPGResizeTargetBinding(mock, tenantID, appID, serviceID)
-	expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, pgLifecycleOperationRows())
+	expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, pgOperationRows())
 	expectPGNoActiveAppDatabaseBackup(mock, appID, "demo-postgres", "demo-postgres")
 	expectPGNoActiveAppDatabaseImport(mock, appID)
 	expectPGNoActiveAppDatabaseRestore(mock, appID)
@@ -122,7 +122,7 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 	desiredSpec := testkit.Must(json.Marshal(model.AppSpec{Image: "ghcr.io/example/original:1", Replicas: 0, RuntimeID: "runtime_us", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1, Resources: model.CloneResourceSpec(&bootstrap), RuntimeResources: model.CloneResourceSpec(&target)}}))(t)
 	serviceRow := pgResizeBoundServiceRow(now, tenantID, projectID, appID, serviceID, bootstrap, nil)
 	mock.ExpectBegin()
-	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(opID).WillReturnRows(pgLifecycleOperationRows().AddRow(opID, tenantID, model.OperationTypeDatabaseResize, model.OperationStatusRunning, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID, "runtime_us", "runtime_us", nil, desiredSpec, []byte("null"), "database resize in progress", "", "", "", now, now, now, nil))
+	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(opID).WillReturnRows(pgOperationRows().AddRow(opID, tenantID, model.OperationTypeDatabaseResize, model.OperationStatusRunning, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", appID, serviceID, "runtime_us", "runtime_us", nil, desiredSpec, []byte("null"), "database resize in progress", "", "", "", now, now, now, nil, nil))
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0, serviceRow)
 	expectPGResizeBackingServiceForUpdate(mock, now, tenantID, projectID, appID, serviceID, bootstrap, nil)
 	expectPGResizeTargetBinding(mock, tenantID, appID, serviceID)
@@ -150,7 +150,7 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 					spec.Postgres != nil && spec.Postgres.Resources != nil && *spec.Postgres.Resources == bootstrap &&
 					spec.Postgres.RuntimeResources != nil && *spec.Postgres.RuntimeResources == target
 			}), sqlmock.AnyArg(), "database runtime resources persisted", "", "", "", now,
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()

@@ -526,3 +526,28 @@ func groupDomainHostsByAppID(domains []model.AppDomain) map[string][]string {
 	}
 	return out
 }
+
+func appSourceSearchFields(source *model.AppSource) []string {
+	if source == nil {
+		return nil
+	}
+	return []string{
+		source.Type,
+		source.RepoURL,
+		source.RepoBranch,
+		source.ImageRef,
+		source.ResolvedImageRef,
+		source.UploadID,
+		source.UploadFilename,
+		source.ArchiveSHA256,
+		source.SourceDir,
+		source.BuildStrategy,
+		source.CommitSHA,
+		source.DockerfilePath,
+		source.BuildContextDir,
+		source.ImageNameSuffix,
+		source.ComposeService,
+		source.DetectedProvider,
+		source.DetectedStack,
+	}
+}

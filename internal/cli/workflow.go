@@ -843,7 +843,7 @@ func sanitizeWorkflowRunResult(result workflowRunResult, redact bool) workflowRu
 func renderWorkflowRunResult(w io.Writer, result workflowRunResult) error {
 	return writeOut(w, func(out *errWriter) {
 		pairs := []string{"schema_version", result.SchemaVersion, "workflow", strings.TrimSpace(result.Workflow), "source_file", strings.TrimSpace(result.SourceFile), "observed_at", formatTime(result.ObservedAt), "status", strings.TrimSpace(result.Status), "summary", strings.TrimSpace(result.Summary), "failed_step", strings.TrimSpace(result.FailedStep), "failure_type", strings.TrimSpace(result.FailureType), "completed_steps", strings.Join(result.CompletedSteps, ","), "suggest_state_verification", strconv.FormatBool(result.SuggestStateVerification), "redacted", strconv.FormatBool(result.Redacted)}
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		if len(result.Variables) > 0 {
 			out.Println("\nvariables")
 			out.Do(writeStringMap(out, result.Variables))
@@ -852,7 +852,7 @@ func renderWorkflowRunResult(w io.Writer, result workflowRunResult) error {
 			out.Println()
 			out.Printf("step %s\n", strings.TrimSpace(step.ID))
 			stepPairs := []string{"name", strings.TrimSpace(step.Name), "status", strings.TrimSpace(step.Status), "failure_type", strings.TrimSpace(step.FailureType), "method", strings.TrimSpace(step.Method), "url", strings.TrimSpace(step.URL), "http_status", strings.TrimSpace(step.HTTPStatus), "duration", strings.TrimSpace(step.Duration), "error", strings.TrimSpace(step.Error), "hit_edge", strconv.FormatBool(step.HitEdge), "edge_indicators", strings.Join(step.EdgeIndicators, ","), "suggest_state_verification", strconv.FormatBool(step.SuggestStateVerification)}
-			out.Do(writeKVs(out, stepPairs...))
+			out.KVs(stepPairs...)
 			for _, key := range sortedStringKeys(step.Extracted) {
 				out.Printf("extracted=%s=%s\n", key, step.Extracted[key])
 			}

@@ -354,10 +354,11 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				operationSpec.RuntimeID = model.DefaultManagedRuntimeID
 				op := testkit.Must(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: operationSpec}))(t)
 				if scenario != "deadline_worker_other_operation" {
-					if _, claimed, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !claimed {
+					op, claimed, err := s.Store.TryClaimPendingOperation(op.ID)
+					if err != nil || !claimed {
 						t.Fatalf("claim fixture: %v", err)
 					}
-					testkit.NoErr(t, testkit.Err(s.Store.RequeueManagedOperation(op.ID, model.OperationResultCanonicalHandoffPending)))
+					testkit.NoErr(t, testkit.Err(s.Store.DeferManagedOperation(op, model.WaitCanonicalHandoff, "handoff pending")))
 				}
 			}
 			if scenario == "deadline_terminating" {

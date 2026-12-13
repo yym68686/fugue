@@ -386,7 +386,7 @@ func mergeDNSDelegationRecordSets(records []model.DNSDelegationRecord) []model.D
 
 func writeDNSDelegationCommandPlan(w io.Writer, operation string, dryRun bool, response model.DNSDelegationPreflightResponse, actions []dnsDelegationCloudflareAction) error {
 	return writeOut(w, func(out *errWriter) {
-		out.Do(writeKVs(out, "operation", operation, "dry_run", fmt.Sprintf("%t", dryRun), "preflight_pass", fmt.Sprintf("%t", response.Pass), "zone", response.Zone, "healthy_nodes", fmt.Sprintf("%d/%d", response.HealthyNodeCount, response.MinHealthyNodes), "dns_bundle_version", firstNonEmpty(response.DNSBundleVersion, "-")))
+		out.KVs("operation", operation, "dry_run", fmt.Sprintf("%t", dryRun), "preflight_pass", fmt.Sprintf("%t", response.Pass), "zone", response.Zone, "healthy_nodes", fmt.Sprintf("%d/%d", response.HealthyNodeCount, response.MinHealthyNodes), "dns_bundle_version", firstNonEmpty(response.DNSBundleVersion, "-"))
 		if dryRun {
 			out.Println("note=pass --confirm to write Cloudflare records")
 		}

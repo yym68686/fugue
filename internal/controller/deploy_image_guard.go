@@ -525,7 +525,10 @@ func (s *Service) handlePendingDeployImageReplication(op model.Operation, cause 
 	// failure (which previously required a manual second migration). Requeue
 	// the same operation so the normal controller loop can claim it again after
 	// the updater reports the replica.
-	if _, err := s.Store.RequeueManagedOperation(op.ID, message); err != nil {
+	if _, err := s.Store.DeferManagedOperation(op, model.WaitImageReplication, message); err != nil {
+		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
+			return errOperationNoLongerActive
+		}
 		return fmt.Errorf("requeue deploy operation pending image replication: %w", err)
 	}
 	return errOperationNoLongerActive

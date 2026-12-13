@@ -7,19 +7,18 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"slices"
+
 	"sort"
 	"strings"
 	"time"
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
-	"fugue/internal/operationqueue/topology"
+	"fugue/internal/operationqueue/policy"
 	"fugue/internal/operationview"
 	"fugue/internal/store"
 )
 
-var diagnosisQueuedDeployOperationPattern = regexp.MustCompile(`queued deploy operation ([A-Za-z0-9_-]+)`)
 var diagnosisBuilderPlacementProfilePattern = regexp.MustCompile(`profile ([A-Za-z0-9_-]+)`)
 
 func (s *Server) handleGetOperationDiagnosis(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +28,15 @@ func (s *Server) handleGetOperationDiagnosis(w http.ResponseWriter, r *http.Requ
 		s.writeOperationReadError(w, err)
 		return
 	}
-	diagnosis, err := s.diagnoseOperation(r.Context(), op)
+	var active []model.Operation
+	if !isSafeRolloutOperationWait(op) && !model.OperationWaitingForImageReplication(op) {
+		active, err = s.store.ListTenantActiveOperations(r.Context(), op.TenantID)
+		if err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+	}
+	diagnosis, err := s.diagnoseOperation(r.Context(), op, active)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -38,7 +45,7 @@ func (s *Server) handleGetOperationDiagnosis(w http.ResponseWriter, r *http.Requ
 		s.writeStoreError(w, err)
 		return
 	}
-	if err := s.attachOperationControllerLaneDiagnosis(principal, op, &diagnosis); err != nil {
+	if err := s.attachOperationControllerLaneDiagnosis(principal, op, active, &diagnosis); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
@@ -101,7 +108,7 @@ func appendUniqueStrings(values []string, additions ...string) []string {
 	return out
 }
 
-func (s *Server) diagnoseOperation(ctx context.Context, op model.Operation) (model.OperationDiagnosis, error) {
+func (s *Server) diagnoseOperation(ctx context.Context, op model.Operation, active []model.Operation) (model.OperationDiagnosis, error) {
 	app, appFound, err := s.getDiagnosisApp(op.AppID)
 	if err != nil {
 		return model.OperationDiagnosis{}, err
@@ -132,7 +139,7 @@ func (s *Server) diagnoseOperation(ctx context.Context, op model.Operation) (mod
 		if imageDiagnosis != nil {
 			return *imageDiagnosis, nil
 		}
-		return s.diagnosePendingOperation(op, app, appFound)
+		return s.diagnosePendingOperation(op, app, appFound, active)
 	case model.OperationStatusWaitingAgent:
 		if imageDiagnosis != nil {
 			return *imageDiagnosis, nil
@@ -485,17 +492,18 @@ func (s *Server) diagnoseDeployImageState(ctx context.Context, op model.Operatio
 		return nil, nil
 	}
 
-	appOps, err := s.store.ListOperationsByApp(op.TenantID, false, app.ID)
-	if err != nil {
-		return nil, err
+	// An unavailable evidence store must not hide the observed missing image.
+	importID, linkErr := s.store.ImportForDeploy(ctx, op)
+	if linkErr != nil && s.log != nil {
+		s.log.Printf("deployment import link unavailable: %v", linkErr)
 	}
 
 	appRef := firstNonEmpty(strings.TrimSpace(app.Name), strings.TrimSpace(app.ID))
 	hint := ""
 	if appRef != "" {
 		hint = fmt.Sprintf("Inspect build and publish with fugue app logs build %s", appRef)
-		if importOp := diagnosisLinkedImportOperation(op, appOps); importOp != nil {
-			hint += " --operation " + importOp.ID
+		if importID != "" {
+			hint += " --operation " + importID
 		}
 		hint += fmt.Sprintf(" and confirm the release state with fugue app overview %s.", appRef)
 	}
@@ -504,10 +512,10 @@ func (s *Server) diagnoseDeployImageState(ctx context.Context, op model.Operatio
 	if runtime := firstNonEmpty(strings.TrimSpace(candidate.RuntimeImageRef), runtimeImageRef); runtime != "" {
 		summary = fmt.Sprintf("deploy references runtime image %q, but the managed image %q is missing from registry inventory", runtime, strings.TrimSpace(candidate.ImageRef))
 	}
-	if importOp := diagnosisLinkedImportOperation(op, appOps); importOp != nil {
-		summary = fmt.Sprintf("import %s queued this deploy, but the managed image %q is missing from registry inventory", importOp.ID, strings.TrimSpace(candidate.ImageRef))
+	if importID != "" {
+		summary = fmt.Sprintf("import %s queued this deploy, but the managed image %q is missing from registry inventory", importID, strings.TrimSpace(candidate.ImageRef))
 		if runtime := firstNonEmpty(strings.TrimSpace(candidate.RuntimeImageRef), runtimeImageRef); runtime != "" {
-			summary = fmt.Sprintf("import %s queued this deploy for runtime image %q, but the managed image %q is missing from registry inventory", importOp.ID, runtime, strings.TrimSpace(candidate.ImageRef))
+			summary = fmt.Sprintf("import %s queued this deploy for runtime image %q, but the managed image %q is missing from registry inventory", importID, runtime, strings.TrimSpace(candidate.ImageRef))
 		}
 	}
 
@@ -520,13 +528,7 @@ func (s *Server) diagnoseDeployImageState(ctx context.Context, op model.Operatio
 	}, nil
 }
 
-func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, appFound bool) (model.OperationDiagnosis, error) {
-	activeOps, err := s.store.ListActiveOperations()
-	if err != nil {
-		return model.OperationDiagnosis{}, err
-	}
-	activeOps = diagnosisFilterActiveOperationsByTenant(activeOps, op.TenantID)
-	activeOpsByApp := diagnosisIndexActiveOperationsByApp(activeOps)
+func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, appFound bool, activeOps []model.Operation) (model.OperationDiagnosis, error) {
 	if model.OperationWaitingForImageReplication(op) {
 		return model.OperationDiagnosis{
 			Category: "deploy-image-replication-pending",
@@ -537,31 +539,26 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 		}, nil
 	}
 
-	sameAppBlockers := diagnosisClaimTurnBlockers(op, activeOpsByApp[strings.TrimSpace(op.AppID)])
+	snapshot := policy.NewSnapshot(activeOps, nil)
+	activeOpsByApp := snapshot.ActiveByApp
+	sameAppBlockers := policy.ClaimTurnBlockers(op, activeOpsByApp[op.AppID])
 	if len(sameAppBlockers) > 0 {
-		category := "app-queue"
-		summary := fmt.Sprintf("waiting for older queued operations on app %q", diagnosisAppName(app, appFound))
-		hint := "Show the older operation first; this app only advances one active operation at a time."
+		blocked := model.OperationDiagnosis{
+			Category: "app-queue", Summary: fmt.Sprintf("waiting for older queued operations on app %q", diagnosisAppName(app, appFound)),
+			Hint:    "Show the older operation first. This app only advances one active operation at a time.",
+			AppName: diagnosisAppName(app, appFound), Service: diagnosisComposeService(op, app, appFound),
+			BlockedBy: diagnosisBuildBlockers(sameAppBlockers, map[string]model.App{app.ID: app}),
+		}
 		for _, blocker := range sameAppBlockers {
-			switch blocker.Status {
-			case model.OperationStatusRunning, model.OperationStatusWaitingAgent:
-				category = "app-serial"
-				summary = fmt.Sprintf("waiting for in-flight operation on app %q to finish", diagnosisAppName(app, appFound))
-				hint = "Wait for the blocking operation to finish or resolve it before retrying this deploy."
-				goto blockersReady
+			if blocker.Status == model.OperationStatusRunning || blocker.Status == model.OperationStatusWaitingAgent {
+				blocked.Category = "app-serial"
+				blocked.Summary = fmt.Sprintf("waiting for in-flight operation on app %q to finish", blocked.AppName)
+				blocked.Hint = "Wait for the blocking operation to finish or resolve it before retrying this deploy."
+				break
 			}
 		}
-	blockersReady:
-		return model.OperationDiagnosis{
-			Category:  category,
-			Summary:   summary,
-			Hint:      hint,
-			AppName:   diagnosisAppName(app, appFound),
-			Service:   diagnosisComposeService(op, app, appFound),
-			BlockedBy: diagnosisBuildBlockers(sameAppBlockers, map[string]model.App{strings.TrimSpace(app.ID): app}),
-		}, nil
+		return blocked, nil
 	}
-
 	diagnosis := model.OperationDiagnosis{
 		Category: "queue",
 		Summary:  "no app-local or compose dependency blocker was detected; the controller has not claimed this operation yet",
@@ -572,22 +569,9 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 	if op.StartedAt != nil {
 		diagnosis.Summary = firstNonEmpty(strings.TrimSpace(op.ResultMessage), "the controller previously claimed this operation; it is pending another attempt")
 	}
-	if op.Type != model.OperationTypeDeploy || !appFound {
+	if !appFound || !policy.NeedsProject(op, app) {
 		return diagnosis, nil
 	}
-
-	spec := app.Spec
-	if op.DesiredSpec != nil {
-		spec = *op.DesiredSpec
-	}
-	checks := spec.ComposeRuntime
-	boundTopology := checks != nil && checks.GitHubTopologyManaged
-	automaticTopology := boundTopology && op.RequestedByID == model.OperationRequestedByGitHubSyncController
-	dependencies := diagnosisComposeDependencies(op, app)
-	if !automaticTopology && len(dependencies) == 0 {
-		return diagnosis, nil
-	}
-
 	projectID := strings.TrimSpace(app.ProjectID)
 	if projectID == "" {
 		diagnosis.Summary = "no compose dependency context was available for this deploy"
@@ -597,101 +581,48 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 	if err != nil {
 		return model.OperationDiagnosis{}, err
 	}
-	projectApps = diagnosisFilterAppsByTenant(projectApps, op.TenantID)
-	var appsByID map[string]model.App
-	var appsByService map[string]model.App
-	if boundTopology {
-		appsByID = make(map[string]model.App, len(projectApps))
-		for _, projectApp := range projectApps {
-			appsByID[projectApp.ID] = projectApp
-		}
-	} else {
-		appsByService = diagnosisIndexAppsByComposeService(projectApps)
-	}
-	if automaticTopology {
-		dependency, failure := topology.GitHubActivationBlocker(op, app, checks, activeOpsByApp, appsByID, time.Now())
-		if failure != "" {
-			diagnosis.Category = "compose-dependency-unavailable"
-			diagnosis.Summary = failure
-			diagnosis.Hint = "Verify the tracked source and matching dependency release before retrying."
-		} else if dependency != "" {
-			dependencyApp := appsByID[checks.GitHubDependencyApps[dependency]]
-			diagnosis.Category = "compose-dependency-active"
-			diagnosis.Summary = fmt.Sprintf("waiting for compose dependency %q on app %q to finish releasing commit %.12s with the required readiness", dependency, dependencyApp.Name, op.DesiredSource.CommitSHA)
-			diagnosis.Hint = "Inspect the bound dependency's build and deploy operations for this Git revision."
-			diagnosis.BlockedBy = diagnosisBuildBlockers(activeOpsByApp[dependencyApp.ID], appsByID)
-		}
+	snapshot.SetApps(diagnosisFilterAppsByTenant(projectApps, op.TenantID))
+	decision := snapshot.EvaluateDependencies(op, app, time.Now())
+	provider := snapshot.AppsByID[decision.AppID]
+	switch decision.Reason {
+	case policy.Ready:
 		return diagnosis, nil
-	}
-
-	if cycle := diagnosisDetectPendingDependencyCycle(op, app, activeOpsByApp, appsByService); len(cycle) > 0 {
-		return model.OperationDiagnosis{
-			Category:        "compose-dependency-cycle",
-			Summary:         fmt.Sprintf("circular compose dependency wait detected: %s", strings.Join(cycle, " -> ")),
-			Hint:            "Break the depends_on cycle or resolve one of the blocked service deploys so the queue can make progress.",
-			AppName:         diagnosisAppName(app, appFound),
-			Service:         diagnosisComposeService(op, app, appFound),
-			DependencyChain: cycle,
-			BlockedBy:       diagnosisBuildCycleBlockers(cycle, activeOpsByApp, appsByService),
-		}, nil
-	}
-
-	for _, dependency := range dependencies {
-		dependency = strings.TrimSpace(dependency)
-		if dependency == "" {
-			continue
+	case policy.RevisionPending, policy.DependencyActive:
+		diagnosis.Category = "compose-dependency-active"
+		diagnosis.BlockedBy = diagnosisBuildBlockers(activeOpsByApp[provider.ID], snapshot.AppsByID)
+		if decision.Reason == policy.RevisionPending {
+			diagnosis.Summary = fmt.Sprintf("waiting for compose dependency %q on app %q to finish releasing commit %.12s with the required readiness", decision.Dependency, provider.Name, op.DesiredSource.CommitSHA)
+			diagnosis.Hint = "Inspect the bound dependency's build and deploy operations for this Git revision."
+			return diagnosis, nil
 		}
-		dependencyApp, ok := appsByService[dependency]
-		if boundTopology {
-			dependencyApp, ok = topology.BoundDependency(app, spec, dependency, appsByID)
-			if ok && dependencyApp.ID == app.ID {
-				continue
+		diagnosis.Summary = fmt.Sprintf("waiting for compose dependency %q because app %q still has active operation(s)", decision.Dependency, strings.TrimSpace(provider.Name))
+		diagnosis.Hint = "Inspect the blocking dependency operation first. This deploy cannot be claimed until that dependency becomes ready."
+		// Only extend an actual service-name wait with a cycle explanation. Bound
+		// dependencies must never be resolved to another app by its service name.
+		if services := snapshot.ServicesByProject[projectID]; !policy.BoundTopology(op, app) {
+			if cycle := diagnosisDetectPendingDependencyCycle(op, app, activeOpsByApp, services); len(cycle) > 0 {
+				diagnosis.Category = "compose-dependency-cycle"
+				diagnosis.Summary = fmt.Sprintf("circular compose dependency wait detected: %s", strings.Join(cycle, " -> "))
+				diagnosis.Hint = "Break the depends_on cycle or resolve one of the blocked service deploys so the queue can make progress."
+				diagnosis.DependencyChain = cycle
+				diagnosis.BlockedBy = diagnosisBuildCycleBlockers(cycle, activeOpsByApp, services)
 			}
 		}
-		if !ok {
-			return model.OperationDiagnosis{
-				Category: "compose-dependency-missing",
-				Summary:  diagnosisMissingComposeDependencyMessage(op, app, dependency),
-				Hint:     "The pending deploy references a service that is not present in the project anymore.",
-				AppName:  diagnosisAppName(app, appFound),
-				Service:  diagnosisComposeService(op, app, appFound),
-			}, nil
-		}
-		dependencyBlockers := activeOpsByApp[strings.TrimSpace(dependencyApp.ID)]
-		if len(dependencyBlockers) > 0 {
-			return model.OperationDiagnosis{
-				Category:  "compose-dependency-active",
-				Summary:   fmt.Sprintf("waiting for compose dependency %q because app %q still has active operation(s)", dependency, strings.TrimSpace(dependencyApp.Name)),
-				Hint:      "Inspect the blocking dependency operation first; this deploy cannot be claimed until that dependency becomes ready.",
-				AppName:   diagnosisAppName(app, appFound),
-				Service:   diagnosisComposeService(op, app, appFound),
-				BlockedBy: diagnosisBuildBlockers(dependencyBlockers, map[string]model.App{strings.TrimSpace(dependencyApp.ID): dependencyApp}),
-			}, nil
-		}
-		if !strings.EqualFold(strings.TrimSpace(dependencyApp.Status.Phase), "deployed") {
-			return model.OperationDiagnosis{
-				Category: "compose-dependency-unavailable",
-				Summary:  diagnosisUnavailableComposeDependencyMessage(op, app, dependency, dependencyApp),
-				Hint:     "Bring the dependency service back to a deployed state before retrying this deploy.",
-				AppName:  diagnosisAppName(app, appFound),
-				Service:  diagnosisComposeService(op, app, appFound),
-			}, nil
-		}
-		if checks != nil && slices.Contains(checks.HealthyServices, dependency) {
-			upstreamChecks := dependencyApp.Spec.ComposeRuntime
-			if upstreamChecks == nil || upstreamChecks.Readiness == nil || dependencyApp.Status.CurrentReplicas <= 0 ||
-				(boundTopology && dependencyApp.Status.CurrentReleaseReadyAt == nil) {
-				return model.OperationDiagnosis{
-					Category: "compose-dependency-unavailable",
-					Summary:  fmt.Sprintf("compose dependency %q does not have a deployed healthy replica with a topology readiness check", dependency),
-					Hint:     "Deploy the dependency with its declared healthcheck before retrying this service.",
-					AppName:  diagnosisAppName(app, appFound),
-					Service:  diagnosisComposeService(op, app, appFound),
-				}, nil
-			}
+	default:
+		diagnosis.Summary = decision.Failure
+		diagnosis.Category = "compose-dependency-unavailable"
+		switch decision.Reason {
+		case policy.DependencyMissing:
+			diagnosis.Category = "compose-dependency-missing"
+			diagnosis.Hint = "The pending deploy references a service that is not present in the project anymore."
+		case policy.RevisionUnavailable:
+			diagnosis.Hint = "Verify the tracked source and matching dependency release before retrying."
+		case policy.DependencyUnhealthy:
+			diagnosis.Hint = "Deploy the dependency with its declared healthcheck before retrying this service."
+		case policy.DependencyUnavailable:
+			diagnosis.Hint = "Bring the dependency service back to a deployed state before retrying this deploy."
 		}
 	}
-
 	return diagnosis, nil
 }
 
@@ -699,27 +630,19 @@ func isSafeRolloutOperationWait(op model.Operation) bool {
 	return model.OperationWaitingForTrafficConfirmation(op) || model.OperationWaitingForCanonicalHandoff(op) || model.OperationObservingCanonicalEdgeConfirmation(op)
 }
 
-func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principal, op model.Operation, diagnosis *model.OperationDiagnosis) error {
+func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principal, op model.Operation, activeOps []model.Operation, diagnosis *model.OperationDiagnosis) error {
 	if diagnosis == nil {
 		return nil
 	}
 	if diagnosis.Category == "deploy-image-replication-pending" || isSafeRolloutOperationWait(op) {
 		return nil
 	}
-	lane := model.OperationControllerLaneName(op)
-	if lane == "" || lane == model.OperationControllerLaneUnknown {
-		return nil
-	}
-	activeOps, err := s.store.ListActiveOperations()
-	if err != nil {
-		return err
-	}
-	activeOps = diagnosisFilterActiveOperationsByTenant(activeOps, op.TenantID)
+	lane := policy.LaneFor(op).String()
 	sameLane := make([]model.Operation, 0, len(activeOps))
 	appIDs := make([]string, 0, len(activeOps)+1)
 	appIDs = append(appIDs, op.AppID)
 	for _, active := range activeOps {
-		if model.OperationControllerLaneName(active) != lane {
+		if policy.LaneFor(active).String() != lane {
 			continue
 		}
 		sameLane = append(sameLane, active)
@@ -778,7 +701,7 @@ func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principa
 			if strings.TrimSpace(candidate.Status) != model.OperationStatusPending || candidate.ID == op.ID {
 				continue
 			}
-			if diagnosisOperationCreatedBefore(candidate, op) {
+			if policy.Before(candidate, op) && policy.RetryReady(candidate, now) {
 				position++
 			}
 		}
@@ -842,7 +765,7 @@ func (s *Server) operationLaneMedianCompletedSeconds(op model.Operation, lane, p
 	}
 	durations := make([]int, 0, len(ops))
 	for _, candidate := range ops {
-		if model.OperationControllerLaneName(candidate) != lane || candidate.StartedAt == nil || candidate.CompletedAt == nil {
+		if policy.LaneFor(candidate).String() != lane || candidate.StartedAt == nil || candidate.CompletedAt == nil {
 			continue
 		}
 		seconds := int(candidate.CompletedAt.Sub(*candidate.StartedAt).Seconds())
@@ -901,20 +824,6 @@ func (s *Server) getDiagnosisApp(appID string) (model.App, bool, error) {
 	return app, true, nil
 }
 
-func diagnosisFilterActiveOperationsByTenant(ops []model.Operation, tenantID string) []model.Operation {
-	if strings.TrimSpace(tenantID) == "" {
-		return append([]model.Operation(nil), ops...)
-	}
-	filtered := make([]model.Operation, 0, len(ops))
-	for _, op := range ops {
-		if strings.TrimSpace(op.TenantID) != strings.TrimSpace(tenantID) {
-			continue
-		}
-		filtered = append(filtered, op)
-	}
-	return filtered
-}
-
 func diagnosisFilterAppsByTenant(apps []model.App, tenantID string) []model.App {
 	if strings.TrimSpace(tenantID) == "" {
 		return append([]model.App(nil), apps...)
@@ -927,70 +836,6 @@ func diagnosisFilterAppsByTenant(apps []model.App, tenantID string) []model.App 
 		filtered = append(filtered, app)
 	}
 	return filtered
-}
-
-func diagnosisIndexActiveOperationsByApp(ops []model.Operation) map[string][]model.Operation {
-	grouped := make(map[string][]model.Operation)
-	for _, op := range ops {
-		appID := strings.TrimSpace(op.AppID)
-		if appID == "" {
-			continue
-		}
-		grouped[appID] = append(grouped[appID], op)
-	}
-	for appID := range grouped {
-		sort.Slice(grouped[appID], func(i, j int) bool {
-			return diagnosisOperationCreatedBefore(grouped[appID][i], grouped[appID][j])
-		})
-	}
-	return grouped
-}
-
-func diagnosisIndexAppsByComposeService(apps []model.App) map[string]model.App {
-	indexed := make(map[string]model.App)
-	for _, app := range apps {
-		service := diagnosisComposeService(model.Operation{}, app, true)
-		if service == "" {
-			continue
-		}
-		indexed[service] = app
-	}
-	return indexed
-}
-
-func diagnosisClaimTurnBlockers(op model.Operation, appOps []model.Operation) []model.Operation {
-	blockers := make([]model.Operation, 0, len(appOps))
-	for _, other := range appOps {
-		if other.ID == op.ID {
-			continue
-		}
-		switch other.Status {
-		case model.OperationStatusRunning, model.OperationStatusWaitingAgent:
-			blockers = append(blockers, other)
-		case model.OperationStatusPending:
-			if diagnosisOperationCreatedBefore(other, op) {
-				blockers = append(blockers, other)
-			}
-		}
-	}
-	return blockers
-}
-
-func diagnosisOperationCreatedBefore(left, right model.Operation) bool {
-	if left.CreatedAt.Equal(right.CreatedAt) {
-		return left.ID < right.ID
-	}
-	return left.CreatedAt.Before(right.CreatedAt)
-}
-
-func diagnosisComposeDependencies(op model.Operation, app model.App) []string {
-	if op.DesiredSource != nil {
-		return append([]string(nil), op.DesiredSource.ComposeDependsOn...)
-	}
-	if app.Source != nil && len(app.Source.ComposeDependsOn) > 0 {
-		return append([]string(nil), app.Source.ComposeDependsOn...)
-	}
-	return nil
 }
 
 func diagnosisComposeService(op model.Operation, app model.App, appFound bool) string {
@@ -1069,32 +914,6 @@ func diagnosisBuildCycleBlockers(cycle []string, activeOpsByApp map[string][]mod
 	return blockers
 }
 
-func diagnosisMissingComposeDependencyMessage(op model.Operation, app model.App, dependency string) string {
-	service := diagnosisComposeService(op, app, app.ID != "")
-	if service == "" {
-		return fmt.Sprintf("compose dependency %q is missing from the project", dependency)
-	}
-	return fmt.Sprintf("compose dependency %q for service %q is missing from the project", dependency, service)
-}
-
-func diagnosisUnavailableComposeDependencyMessage(op model.Operation, app model.App, dependency string, dependencyApp model.App) string {
-	service := diagnosisComposeService(op, app, app.ID != "")
-	phase := strings.TrimSpace(dependencyApp.Status.Phase)
-	if phase == "" {
-		phase = "unknown"
-	}
-	message := strings.TrimSpace(dependencyApp.Status.LastMessage)
-	base := fmt.Sprintf("compose dependency %q", dependency)
-	if service != "" {
-		base = fmt.Sprintf("%s for service %q", base, service)
-	}
-	base = fmt.Sprintf("%s cannot proceed because app %q is %q", base, strings.TrimSpace(dependencyApp.Name), phase)
-	if message == "" {
-		return base
-	}
-	return fmt.Sprintf("%s: %s", base, message)
-}
-
 func diagnosisDetectPendingDependencyCycle(
 	op model.Operation,
 	app model.App,
@@ -1137,9 +956,9 @@ func diagnosisDetectPendingDependencyCycle(
 		}
 		onStack[service] = len(path)
 		path = append(path, service)
-		for _, dependency := range diagnosisComposeDependencies(candidate.Op, candidate.App) {
+		for _, dependency := range policy.Dependencies(candidate.Op, candidate.App) {
 			dependency = strings.TrimSpace(dependency)
-			if dependency == "" {
+			if dependency == "" || dependency == service {
 				continue
 			}
 			if _, ok := candidateApps[dependency]; !ok {
@@ -1165,72 +984,6 @@ func diagnosisDetectPendingDependencyCycle(
 type diagnosisPendingService struct {
 	App model.App
 	Op  model.Operation
-}
-
-func diagnosisLinkedImportOperation(deployOp model.Operation, ops []model.Operation) *model.Operation {
-	deployID := strings.TrimSpace(deployOp.ID)
-	if deployID == "" {
-		return nil
-	}
-
-	sorted := append([]model.Operation(nil), ops...)
-	sort.Slice(sorted, func(i, j int) bool {
-		if sorted[i].CreatedAt.Equal(sorted[j].CreatedAt) {
-			return sorted[i].ID < sorted[j].ID
-		}
-		return sorted[i].CreatedAt.Before(sorted[j].CreatedAt)
-	})
-
-	for i := range sorted {
-		op := &sorted[i]
-		if !strings.EqualFold(strings.TrimSpace(op.Type), model.OperationTypeImport) {
-			continue
-		}
-		if strings.TrimSpace(op.AppID) != strings.TrimSpace(deployOp.AppID) {
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(diagnosisQueuedDeployOperationID(op.ResultMessage)), deployID) {
-			return op
-		}
-	}
-
-	service := strings.TrimSpace(deployOpComposeService(deployOp))
-	if service == "" {
-		return nil
-	}
-	var candidate *model.Operation
-	for i := range sorted {
-		op := &sorted[i]
-		if !strings.EqualFold(strings.TrimSpace(op.Type), model.OperationTypeImport) {
-			continue
-		}
-		if strings.TrimSpace(op.AppID) != strings.TrimSpace(deployOp.AppID) {
-			continue
-		}
-		if strings.TrimSpace(deployOpComposeService(*op)) != service {
-			continue
-		}
-		if op.CreatedAt.After(deployOp.CreatedAt) {
-			continue
-		}
-		candidate = op
-	}
-	return candidate
-}
-
-func deployOpComposeService(op model.Operation) string {
-	if op.DesiredSource == nil {
-		return ""
-	}
-	return strings.TrimSpace(op.DesiredSource.ComposeService)
-}
-
-func diagnosisQueuedDeployOperationID(resultMessage string) string {
-	match := diagnosisQueuedDeployOperationPattern.FindStringSubmatch(strings.TrimSpace(resultMessage))
-	if len(match) != 2 {
-		return ""
-	}
-	return strings.TrimSpace(match[1])
 }
 
 func diagnosisPendingDeployCandidate(appOps []model.Operation) (model.Operation, bool) {

@@ -52,7 +52,7 @@ func TestRunAppReleaseTrackingSyncWaitsForQueuedDeployAfterImport(t *testing.T) 
 			operationPolls[opID]++
 			switch opID {
 			case "op_import":
-				_, _ = w.Write([]byte(`{"operation":{"id":"op_import","tenant_id":"tenant_123","app_id":"app_123","type":"import","status":"completed","result_message":"import build completed; queued deploy operation op_deploy"}}`))
+				_, _ = w.Write([]byte(`{"operation":{"id":"op_import","tenant_id":"tenant_123","app_id":"app_123","type":"import","status":"completed","queued_deploy_operation_id":"op_deploy","result_message":"build ready"}}`))
 			case "op_deploy":
 				_, _ = w.Write([]byte(`{"operation":{"id":"op_deploy","tenant_id":"tenant_123","app_id":"app_123","type":"deploy","status":"completed","result_message":"deployment ready"}}`))
 			default:

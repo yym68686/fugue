@@ -12,15 +12,60 @@ import (
 func TestManagedOperationStageDoesNotChangeAppStateOrSupersedeCancellation(t *testing.T) {
 	s, app, op := finalizationFixture(t)
 	ctx := context.Background()
-	message := model.OperationResultCanonicalEdgeConfirmation
-	mustNoErr(t, s.RecordManagedOperationStage(ctx, op, message))
+	message := "observing the final route"
+	mustNoErr(t, s.RecordManagedOperationStage(ctx, op, model.WaitCanonicalEdge, message))
 	current, err := s.GetOperation(op.ID)
-	testkit.Requiref(t, !(err != nil || current.Status != model.OperationStatusRunning || current.ResultMessage != message), "running stage not visible: %s %s %v", current.Status, current.ResultMessage, err)
+	mustNoErr(t, err)
+	if current.Status != model.OperationStatusRunning || current.ResultMessage != message || !model.OperationObservingCanonicalEdgeConfirmation(current) || current.RetryAt != nil {
+		t.Fatalf("unexpected running observation: %+v", current.OperationWait)
+	}
 	latest, err := s.GetApp(app.ID)
 	testkit.Require(t, !(err != nil || !app.UpdatedAt.Equal(latest.UpdatedAt) || app.Status.LastMessage != latest.Status.LastMessage), "operation stage rewrote app status", err)
 	testkit.NoErr(t, testkit.Err(cancelOperationForTest(s, current, "user cancelled")))
-	if err := s.RecordManagedOperationStage(ctx, op, message); !errors.Is(err, ErrConflict) {
+	canceled := testkit.Must(s.GetOperation(op.ID))(t)
+	if canceled.OperationWait != (model.OperationWait{}) {
+		t.Fatalf("canceled attempt retained a wait: %+v", canceled.OperationWait)
+	}
+	if err := s.RecordManagedOperationStage(ctx, op, model.WaitCanonicalEdge, message); !errors.Is(err, ErrConflict) {
 		t.Fatal("late stage update accepted", err)
+	}
+}
+
+func TestOperationWaitSurvivesMixedControllerVersions(t *testing.T) {
+	s, _, op := finalizationFixture(t)
+	pending := testkit.Must(s.DeferManagedOperation(op, model.WaitImageReplication, "preparing replica"))(t)
+	read := func() model.Operation { t.Helper(); return testkit.Must(s.GetOperation(op.ID))(t) }
+	// A text-only progress update cannot change a stored reason or deadline.
+	_, err := s.db.Exec(`UPDATE fugue_operations SET result_message=$2,updated_at=updated_at+interval '10 seconds' WHERE id=$1`, op.ID, model.OperationResultTrafficConfirmationPending)
+	mustNoErr(t, err)
+	if got := read(); got.WaitReason != model.WaitImageReplication || got.RetryAt == nil || !got.RetryAt.Equal(pending.RetryAt.Truncate(time.Microsecond)) {
+		t.Fatalf("presentation edit changed structured state: %+v", got.OperationWait)
+	}
+	// An older binary knows only the status and presentation columns.
+	_, err = s.db.Exec(`UPDATE fugue_operations SET status='running',started_at=now(),result_message='claimed' WHERE id=$1`, op.ID)
+	mustNoErr(t, err)
+	if got := read(); got.OperationWait != (model.OperationWait{}) {
+		t.Fatalf("old worker inherited a wait: %+v", got.OperationWait)
+	}
+	_, err = s.db.Exec(`UPDATE fugue_operations SET status='pending',started_at=NULL,updated_at=now(),result_message=$2 WHERE id=$1`, op.ID, model.OperationResultCanonicalHandoffPending+": draining")
+	mustNoErr(t, err)
+	legacy := read()
+	if legacy.WaitReason != model.WaitCanonicalHandoff || legacy.RetryAt == nil || !legacy.RetryAt.Equal(legacy.UpdatedAt.Add(30*time.Second)) {
+		t.Fatalf("lost legacy requeue: %+v", legacy.OperationWait)
+	}
+	claimed, ok, err := s.TryClaimPendingOperation(op.ID)
+	mustNoErr(t, err)
+	if !ok || claimed.OperationWait != (model.OperationWait{}) {
+		t.Fatalf("new worker inherited a wait: %+v", claimed.OperationWait)
+	}
+	_, err = s.DeferManagedOperation(op, model.WaitImageReplication, "late replica update")
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale worker could requeue a newer attempt: %v", err)
+	}
+	_, err = s.RequeueManagedOperationGuarded(claimed, model.OperationResultTrafficConfirmationPending)
+	mustNoErr(t, err)
+	if got := read(); got.OperationWait != (model.OperationWait{}) {
+		t.Fatalf("new writer's text fabricated a wait: %+v", got.OperationWait)
 	}
 }
 
@@ -76,9 +121,9 @@ func TestFinalizationGuardIgnoresProgressAndObservationButPreservesBackingIntent
 func TestOperationStartedAtDurablePrecision(t *testing.T) {
 	a := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
 	b := a.Truncate(time.Microsecond).In(time.FixedZone("offset", 3600))
-	testkit.Require(t, sameOperationStartedAt(&a, &b), "PostgreSQL precision incorrectly fenced current worker")
+	testkit.Require(t, sameOperationTimestamp(&a, &b), "PostgreSQL precision incorrectly fenced current worker")
 	b = b.Add(time.Microsecond)
-	testkit.Require(t, !sameOperationStartedAt(&a, &b), "different attempt accepted")
+	testkit.Require(t, !sameOperationTimestamp(&a, &b), "different attempt accepted")
 }
 
 func TestGuardedFinalizationPostgres(t *testing.T) {

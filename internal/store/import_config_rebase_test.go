@@ -32,8 +32,24 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 	built.RestartToken = "restart_new"
 	deploy, err := s.CreateDeployOperationAfterImport(parent.ID, model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &built, DesiredSource: parent.DesiredSource})
 	mustNoErr(t, err)
+	if got := testkit.Must(s.ImportForDeploy(t.Context(), deploy))(t); got != parent.ID {
+		t.Fatalf("new deployment linked to %q, want import %q", got, parent.ID)
+	}
+	if got := testkit.Must(s.ImportForDeploy(t.Context(), configOp))(t); got != "" {
+		t.Fatalf("unrelated deployment linked to %q", got)
+	}
+	foreign := deploy
+	foreign.TenantID = "other"
+	if got := testkit.Must(s.ImportForDeploy(t.Context(), foreign))(t); got != "" {
+		t.Fatalf("lookup returned another tenant's import %q", got)
+	}
 	wantEnv := map[string]string{"EDIT": "after", "NEW": "after", "KEEP": "before", "BUILD_SETTING": "requested"}
-	testkit.Requiref(t, !(!reflect.DeepEqual(deploy.DesiredSpec.Env, wantEnv) || deploy.DesiredSpec.Replicas != 2 || deploy.DesiredSpec.Image != built.Image || deploy.DesiredSpec.RestartToken != "restart_new"), "build reverted current configuration: %+v", deploy.DesiredSpec)
+	if !reflect.DeepEqual(deploy.DesiredSpec.Env, wantEnv) || deploy.DesiredSpec.Replicas != 2 {
+		t.Fatal("build reverted intervening environment or replica changes")
+	}
+	if deploy.DesiredSpec.Image != built.Image || deploy.DesiredSpec.RestartToken != "restart_new" {
+		t.Fatal("merge lost the new image or restart token")
+	}
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deploy.ID, "", "built artifact activated")))
 	current, err := s.GetApp(app.ID)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(current.Spec.Env, wantEnv)), "wrong persisted configuration: %+v %v", current.Spec.Env, err)

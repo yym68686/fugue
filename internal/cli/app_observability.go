@@ -310,7 +310,7 @@ func renderAppObservabilityTrace(w io.Writer, response appObservabilityTraceResp
 func renderAppObservabilityDiagnosis(w io.Writer, response appObservabilityDiagnosisResponse) error {
 	return writeOut(w, func(out *errWriter) {
 		out.Do(renderAppObservabilityHeader(out, response.Source, response.Window))
-		out.Do(writeKVs(out, "bottleneck", strings.TrimSpace(response.Diagnosis.Bottleneck), "confidence", fmt.Sprintf("%.2f", response.Diagnosis.Confidence)))
+		out.KVs("bottleneck", strings.TrimSpace(response.Diagnosis.Bottleneck), "confidence", fmt.Sprintf("%.2f", response.Diagnosis.Confidence))
 		for _, evidence := range response.Diagnosis.Evidence {
 			out.Printf("evidence=%s\n", strings.TrimSpace(evidence))
 		}

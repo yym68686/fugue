@@ -55,7 +55,7 @@ func TestManagedAppOnlineRolloutSnapshotIgnoresBindingAndBackingServiceObservedD
 	changedService := stored
 	changedService.BackingServices = cloneControllerBackingServices(stored.BackingServices)
 	changedService.BackingServices[0].Spec.Postgres.Database = "other"
-	testkit.Require(t, !managedAppRolloutSnapshotIdentityEqual(managedSnapshot, changedService), "expected changed backing service spec to reject the online rollout snapshot")
+	testkit.Require(t, !reflect.DeepEqual(rolloutIdentity(managedSnapshot), rolloutIdentity(changedService)), "expected changed backing service spec to reject the online rollout snapshot")
 }
 
 func TestManagedAppRolloutDecisionParsesStringMapAnnotations(t *testing.T) {

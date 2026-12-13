@@ -99,7 +99,14 @@ func (s *Server) operationDebugBundle(r *http.Request, principal model.Principal
 	if err != nil {
 		return model.OperationDebugBundle{}, err
 	}
-	diagnosis, _ := s.diagnoseOperation(r.Context(), op)
+	var active []model.Operation
+	if op.Status == model.OperationStatusPending {
+		active, err = s.store.ListTenantActiveOperations(r.Context(), op.TenantID)
+		if err != nil {
+			return model.OperationDebugBundle{}, err
+		}
+	}
+	diagnosis, _ := s.diagnoseOperation(r.Context(), op, active)
 	_ = s.attachOperationEvidenceDiagnosis(r.Context(), op, &diagnosis)
 	var diagnosisPtr *model.OperationDiagnosis
 	if strings.TrimSpace(diagnosis.Category) != "" {
@@ -509,8 +516,4 @@ func queryIntDefault(r *http.Request, key string, fallback int) int {
 		return fallback
 	}
 	return value
-}
-
-func (s *Server) attachQueuedDeployOperation(op *model.Operation) {
-	operationview.AttachQueuedDeploy(s.store.OperationViews(), op)
 }

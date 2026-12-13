@@ -197,56 +197,16 @@ func (s *Service) recordManagedAppOnlineRolloutSnapshotRejected(ctx context.Cont
 }
 
 func managedAppOnlineRolloutSnapshotMismatchFields(managedSnapshot, stored model.App) []string {
-	if !appHasOnlineRolloutIntent(managedSnapshot) {
-		return []string{"Spec.RolloutIntent"}
+	comparison := compareManagedRolloutSnapshot(managedSnapshot, stored)
+	if comparison.matches {
+		return nil
 	}
-
-	managedIdentity := comparableManagedAppRolloutSnapshot(managedSnapshot)
-	storedIdentity := comparableManagedAppRolloutSnapshot(stored)
-	managedIdentity.Spec = model.AppSpec{}
-	storedIdentity.Spec = model.AppSpec{}
-	if fields := reflectMismatchFields("Identity", managedIdentity, storedIdentity); len(fields) > 0 {
-		return fields
+	if comparison.left != nil {
+		if fields := reflectMismatchFields(comparison.path, comparison.left, comparison.right); len(fields) > 0 {
+			return fields
+		}
 	}
-
-	switch strings.TrimSpace(managedSnapshot.Spec.RolloutIntent) {
-	case model.AppRolloutIntentOnlineImageUpdate:
-		if strings.TrimSpace(managedSnapshot.Spec.Image) == "" || strings.TrimSpace(managedSnapshot.Spec.Image) != strings.TrimSpace(stored.Spec.Image) {
-			return []string{"Spec.Image"}
-		}
-		return reflectMismatchFields("Spec", comparableImageOnlySpec(managedSnapshot.Spec), comparableImageOnlySpec(stored.Spec))
-	case model.AppRolloutIntentOnlineEnvironmentUpdate:
-		managedSpec, _ := model.StripFugueInjectedAppEnvFromSpec(managedSnapshot.Spec)
-		storedSpec, _ := model.StripFugueInjectedAppEnvFromSpec(stored.Spec)
-		if !reflect.DeepEqual(managedSpec.Env, storedSpec.Env) {
-			return []string{"Spec.Env"}
-		}
-		if !reflect.DeepEqual(managedSpec.GeneratedEnv, storedSpec.GeneratedEnv) {
-			return []string{"Spec.GeneratedEnv"}
-		}
-		return reflectMismatchFields("Spec", comparableEnvironmentOnlySpec(managedSnapshot.Spec), comparableEnvironmentOnlySpec(stored.Spec))
-	case model.AppRolloutIntentOnlineResourceUpdate:
-		if managedDeployOperationResourcesDiffer(managedSnapshot.Spec, stored.Spec) {
-			return []string{"Spec.Resources"}
-		}
-		return reflectMismatchFields("Spec", comparableResourceOnlySpec(managedSnapshot.Spec), comparableResourceOnlySpec(stored.Spec))
-	case model.AppRolloutIntentOnlineLifecycleUpdate:
-		if managedSnapshot.Spec.TerminationGracePeriodSeconds != stored.Spec.TerminationGracePeriodSeconds {
-			return []string{"Spec.TerminationGracePeriodSeconds"}
-		}
-		return reflectMismatchFields("Spec", comparableLifecycleOnlySpec(managedSnapshot.Spec), comparableLifecycleOnlySpec(stored.Spec))
-	case model.AppRolloutIntentOnlineRestart:
-		managedToken := strings.TrimSpace(managedSnapshot.Spec.RestartToken)
-		storedToken := strings.TrimSpace(stored.Spec.RestartToken)
-		if managedToken != storedToken {
-			return []string{"Spec.RestartToken"}
-		}
-		return reflectMismatchFields("Spec", comparableOnlineRestartSnapshotSpec(managedSnapshot.Spec), comparableOnlineRestartSnapshotSpec(stored.Spec))
-	case model.AppRolloutIntentOnlineConfigUpdate:
-		return reflectMismatchFields("Snapshot", comparableManagedAppRolloutSnapshot(managedSnapshot), comparableManagedAppRolloutSnapshot(stored))
-	default:
-		return reflectMismatchFields("Snapshot", comparableManagedAppRolloutSnapshot(managedSnapshot), comparableManagedAppRolloutSnapshot(stored))
-	}
+	return []string{comparison.path}
 }
 
 func reflectMismatchFields(path string, left, right any) []string {

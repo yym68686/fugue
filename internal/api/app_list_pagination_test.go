@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -82,4 +83,49 @@ func TestListAppsPaginationRejectsOutOfRangeLimit(t *testing.T) {
 	t.Parallel()
 	_, server, apiKey, _ := setupSearchTestServer(t)
 	mustJSONRequest(t, server, http.MethodGet, "/v1/apps?limit=201", apiKey, nil, http.StatusBadRequest)
+}
+
+func TestListAppsLiteralFiltersIndependentOfWindowAndView(t *testing.T) {
+	t.Parallel()
+	st, server, key, app := setupSearchTestServer(t)
+	imported := testkit.Must(st.CreateImportedApp(app.TenantID, app.ProjectID, "blue", "literal 75% insight\\demo", model.AppSpec{Image: "test.invalid/one:v1", Replicas: 1}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://example.invalid/sample/source", RepoBranch: "Topic_V2", RepoAuthToken: "excluded-marker"}, model.AppRoute{Hostname: "blue.apps.invalid"}))(t)
+	for host, status := range map[string]string{"custom.example.org": model.AppDomainStatusVerified, "pending.example.org": model.AppDomainStatusPending} {
+		testkit.Must(st.PutAppDomain(model.AppDomain{AppID: app.ID, TenantID: app.TenantID, Hostname: host, Status: status, RouteTarget: "app.example.org"}))(t)
+	}
+	for _, tc := range []struct{ field, value, want string }{
+		{"q", "%", imported.ID}, {"q", `\demo`, imported.ID}, {"q", "sa_ple", ""}, {"q", "SAMPLE-API", app.ID},
+		{"source_ref", "topic_v2", imported.ID}, {"source_ref", "topic%v2", ""}, {"source_ref", "repo_branch", ""}, {"q", "repo_branch", ""},
+		{"q", "excluded-marker", ""}, {"source_ref", "excluded-marker", ""}, {"domain", "custom.example", app.ID}, {"domain", "pending.example", ""},
+		{"domain", "blue.apps", imported.ID}, {"domain", "blue%apps", ""}, {"q", "custom.exa", app.ID}, {"q", "public_url", ""},
+	} {
+		t.Run(tc.field+"="+tc.value, func(t *testing.T) {
+			for _, suffix := range []string{"", "&view=summary", "&limit=1", "&sort=name_asc", "&view=summary&sort=updated_at_desc&limit=5"} {
+				target := "/v1/apps?include_resource_usage=false&" + tc.field + "=" + url.QueryEscape(tc.value) + suffix
+				rec := mustJSONRequest(t, server, http.MethodGet, target, key, nil, http.StatusOK)
+				var body struct {
+					Apps []model.App      `json:"apps"`
+					Page *appListPageInfo `json:"page_info"`
+				}
+				mustDecodeJSON(t, rec, &body)
+				var ids []string
+				for _, a := range body.Apps {
+					ids = append(ids, a.ID)
+				}
+				var want []string
+				if tc.want != "" {
+					want = []string{tc.want}
+				}
+				if !slices.Equal(ids, want) {
+					t.Errorf("%s returned %v, want %v", suffix, ids, want)
+				}
+				if body.Page != nil && body.Page.TotalItems != int64(len(want)) {
+					t.Errorf("%s total = %d, want %d", suffix, body.Page.TotalItems, len(want))
+				}
+			}
+		})
+	}
+	for _, suffix := range []string{"", "&limit=1"} {
+		mustJSONRequest(t, server, http.MethodGet, "/v1/apps?q="+url.QueryEscape(strings.Repeat("文", 200))+suffix, key, nil, http.StatusOK)
+		mustJSONRequest(t, server, http.MethodGet, "/v1/apps?q="+strings.Repeat("x", 201)+suffix, key, nil, http.StatusBadRequest)
+	}
 }

@@ -21,12 +21,11 @@ func (s *Store) CreateDeployOperationAfterImport(importID string, deploy model.O
 		parent.AppID != deploy.AppID || parent.TenantID != deploy.TenantID {
 		return model.Operation{}, ErrInvalidInput
 	}
-	if parent.ConfigBaseSpec == nil {
-		// Imports already accepted by an older API must remain executable during
-		// rolling upgrades; only newly recorded baselines support a proven merge.
-		return s.CreateOperation(deploy)
-	}
-	return s.CreateDeployOperationFromBaseline(deploy, *parent.ConfigBaseSpec)
+	// Older imports have no baseline. They still own the explicit deployment link.
+	created, _, err := s.createOperationWithPolicy(deploy, operationCreatePolicy{
+		ImportOperationID: parent.ID, ImportConfigBase: parent.ConfigBaseSpec,
+	})
+	return created, err
 }
 
 // CreateDeployOperationFromBaseline rebases configuration under the app lock

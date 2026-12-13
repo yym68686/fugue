@@ -867,7 +867,7 @@ func finalizeAppConfigVerifyResult(result *appConfigVerifyResult) {
 
 func renderAppConfigVerifyResult(w io.Writer, result appConfigVerifyResult) error {
 	return writeOut(w, func(out *errWriter) {
-		out.Do(writeKVs(out, "app", formatDisplayName(result.App, result.AppID, false), "path", result.Path, "source", result.Source, "target", result.Target, "namespace", result.Namespace, "deployment", result.Deployment, "desired_sha256", result.Desired.SHA256, "desired_revision", result.Desired.Revision, "file_in_sync", fmt.Sprintf("%t", result.FileInSync), "replica_drift", fmt.Sprintf("%t", result.ReplicaDrift), "state_observed", fmt.Sprintf("%t", result.State.StateObserved), "state_in_sync", fmt.Sprintf("%t", result.State.StateInSync), "conclusion_code", result.ConclusionCode, "conclusion", result.Conclusion))
+		out.KVs("app", formatDisplayName(result.App, result.AppID, false), "path", result.Path, "source", result.Source, "target", result.Target, "namespace", result.Namespace, "deployment", result.Deployment, "desired_sha256", result.Desired.SHA256, "desired_revision", result.Desired.Revision, "file_in_sync", fmt.Sprintf("%t", result.FileInSync), "replica_drift", fmt.Sprintf("%t", result.ReplicaDrift), "state_observed", fmt.Sprintf("%t", result.State.StateObserved), "state_in_sync", fmt.Sprintf("%t", result.State.StateInSync), "conclusion_code", result.ConclusionCode, "conclusion", result.Conclusion)
 		if len(result.ReadyPods) > 0 {
 			out.Printf("ready_pods=%s\n", strings.Join(result.ReadyPods, ","))
 		}
@@ -880,7 +880,7 @@ func renderAppConfigVerifyResult(w io.Writer, result appConfigVerifyResult) erro
 		}
 		if result.State.StateObserved {
 			out.Println()
-			out.Do(writeKVs(out, "desired_image", result.State.DesiredImage, "live_image", result.State.LiveImage, "image_in_sync", fmt.Sprintf("%t", result.State.ImageInSync), "command_in_sync", fmt.Sprintf("%t", result.State.CommandInSync), "env_in_sync", fmt.Sprintf("%t", result.State.EnvInSync), "mounts_in_sync", fmt.Sprintf("%t", result.State.MountsInSync)))
+			out.KVs("desired_image", result.State.DesiredImage, "live_image", result.State.LiveImage, "image_in_sync", fmt.Sprintf("%t", result.State.ImageInSync), "command_in_sync", fmt.Sprintf("%t", result.State.CommandInSync), "env_in_sync", fmt.Sprintf("%t", result.State.EnvInSync), "mounts_in_sync", fmt.Sprintf("%t", result.State.MountsInSync))
 		}
 		for _, warning := range result.Warnings {
 			out.Printf("warning=%s\n", warning)
@@ -893,7 +893,7 @@ func renderAppConfigVerifyResult(w io.Writer, result appConfigVerifyResult) erro
 
 func renderAppConfigReconcileResult(w io.Writer, result appConfigReconcileResult) error {
 	return writeOut(w, func(out *errWriter) {
-		out.Do(writeKVs(out, "app", formatDisplayName(result.App, result.AppID, false), "operation_id", valueOrEmpty(result.Operation), "restart_token", result.RestartToken, "expected_revision", result.ExpectedRevision))
+		out.KVs("app", formatDisplayName(result.App, result.AppID, false), "operation_id", valueOrEmpty(result.Operation), "restart_token", result.RestartToken, "expected_revision", result.ExpectedRevision)
 		out.Println()
 		out.Do(renderAppConfigVerifyResult(out, result.Verification))
 	})

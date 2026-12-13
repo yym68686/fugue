@@ -270,7 +270,7 @@ func renderAdminUsersSnapshot(w io.Writer, snapshot adminUsersPageSnapshot) erro
 		if len(snapshot.Errors) > 0 {
 			pairs = append(pairs, "errors", strings.Join(snapshot.Errors, " | "))
 		}
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		out.Println()
 		out.Do(writeAdminUsersTable(out, snapshot.Users))
 	})

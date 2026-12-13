@@ -4,11 +4,8 @@ import (
 	"fmt"
 	"fugue/internal/model"
 	"io"
-	"regexp"
 	"strings"
 )
-
-var queuedDeployOperationPattern = regexp.MustCompile(`queued deploy operation ([A-Za-z0-9_-]+)`)
 
 type buildArtifactStage struct {
 	Name   string `json:"name"`
@@ -915,14 +912,6 @@ func linkedDeployOperation(importOp model.Operation, operations []model.Operatio
 		}
 	}
 	return nil
-}
-
-func queuedDeployOperationID(resultMessage string) string {
-	match := queuedDeployOperationPattern.FindStringSubmatch(strings.TrimSpace(resultMessage))
-	if len(match) != 2 {
-		return ""
-	}
-	return strings.TrimSpace(match[1])
 }
 
 func latestOperationOfType(operations []model.Operation, opType string) *model.Operation {

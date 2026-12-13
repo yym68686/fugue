@@ -1819,14 +1819,58 @@ RETURNING id, release_set_id, artifact_release_id, artifact_kind, scope_key, sco
 	return out, nil
 }
 
+const expectedConsumerSetColumns = `id, release_set_id, artifact_release_id, artifact_kind, scope_key, scope_json,
+	expected_generation, topology_revision, revision, requires_consumers,
+	required_cardinality, optional_cardinality, heartbeat_deadline,
+	convergence_deadline, consumers_json, created_at, updated_at`
+
+// LatestExpectedConsumerSets selects revisions before looking at membership.
+// A removed consumer must never fall back to an earlier topology. The release
+// and scope are mandatory, and an empty authorization reads nothing.
+func (s *Store) LatestExpectedConsumerSets(ctx context.Context, release model.PlatformArtifactRelease, scope string, kinds []string) (map[string]model.PlatformExpectedConsumerSet, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if release.ID == "" || release.ArtifactID == "" || scope == "" || scope != release.ScopeKey || release.ArtifactKind != model.PlatformArtifactKindReleaseSet {
+		return nil, ErrInvalidInput
+	}
+	for _, kind := range kinds {
+		if kind == "" || NormalizePlatformArtifactKind(kind) != kind {
+			return nil, ErrInvalidInput
+		}
+	}
+	latest := make(map[string]model.PlatformExpectedConsumerSet, len(kinds))
+	if len(kinds) == 0 {
+		return latest, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT ON (artifact_kind) `+expectedConsumerSetColumns+`
+FROM fugue_platform_expected_consumer_sets
+WHERE release_set_id=$1 AND artifact_release_id=$2 AND scope_key=$3 AND artifact_kind=ANY($4::text[])
+ORDER BY artifact_kind, revision DESC, created_at DESC, id ASC`, release.ArtifactID, release.ID, scope, kinds)
+	if err != nil {
+		return nil, mapDBErr(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		set, err := scanPlatformExpectedConsumerSet(rows)
+		if err != nil {
+			return nil, err
+		}
+		latest[set.ArtifactKind] = set
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapDBErr(err)
+	}
+	return latest, nil
+}
+
 func (s *Store) pgGetPlatformExpectedConsumerSet(ctx context.Context, id string) (model.PlatformExpectedConsumerSet, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	set, err := scanPlatformExpectedConsumerSet(s.db.QueryRowContext(ctx, `
-SELECT id, release_set_id, artifact_release_id, artifact_kind, scope_key, scope_json,
-	expected_generation, topology_revision, revision, requires_consumers,
-	required_cardinality, optional_cardinality, heartbeat_deadline,
-	convergence_deadline, consumers_json, created_at, updated_at
+SELECT `+expectedConsumerSetColumns+`
 FROM fugue_platform_expected_consumer_sets
 WHERE id = $1`, id))
 	if err != nil {
@@ -1838,10 +1882,7 @@ WHERE id = $1`, id))
 func (s *Store) pgListPlatformExpectedConsumerSets(ctx context.Context, filter model.PlatformExpectedConsumerSetFilter) ([]model.PlatformExpectedConsumerSet, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	query := `SELECT id, release_set_id, artifact_release_id, artifact_kind, scope_key, scope_json,
-	expected_generation, topology_revision, revision, requires_consumers,
-	required_cardinality, optional_cardinality, heartbeat_deadline,
-	convergence_deadline, consumers_json, created_at, updated_at
+	query := `SELECT ` + expectedConsumerSetColumns + `
 FROM fugue_platform_expected_consumer_sets
 WHERE TRUE`
 	args := []any{}
@@ -2042,10 +2083,7 @@ func pgLockConsumerHeartbeatScope(ctx context.Context, tx *sql.Tx, claims platfo
 // cursor persistence and auditing. This helper never starts or commits a tx.
 func (s *Store) pgAcceptTrustedPlatformConsumerHeartbeatInTransaction(ctx context.Context, tx *sql.Tx, claims platformcontrol.PlatformComponentIdentityClaims, expectedSetID string, heartbeat platformcontrol.PlatformConsumerHeartbeatEnvelope, receivedAt time.Time, policy platformcontrol.PlatformConsumerHeartbeatValidationPolicy, auditKeyring *bundleauth.Keyring, rollbackScope bool) (model.PlatformConsumerInstance, error) {
 	expectedSet, err := scanPlatformExpectedConsumerSet(tx.QueryRowContext(ctx, `
-SELECT id, release_set_id, artifact_release_id, artifact_kind, scope_key, scope_json,
-	expected_generation, topology_revision, revision, requires_consumers,
-	required_cardinality, optional_cardinality, heartbeat_deadline,
-	convergence_deadline, consumers_json, created_at, updated_at
+SELECT `+expectedConsumerSetColumns+`
 FROM fugue_platform_expected_consumer_sets
 WHERE id = $1
 FOR SHARE`, expectedSetID))

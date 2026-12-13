@@ -41,13 +41,14 @@ func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "replication-app", "", model.AppSpec{Image: "nginx:latest", Replicas: 1}))(t)
 	spec := app.Spec
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
-	if _, claimed, err := stateStore.TryClaimPendingOperation(op.ID); err != nil || !claimed {
+	op, claimed, err := stateStore.TryClaimPendingOperation(op.ID)
+	if err != nil || !claimed {
 		t.Fatalf("claim operation: claimed=%v err=%v", claimed, err)
 	}
-	testkit.NoErr(t, testkit.Err(stateStore.RequeueManagedOperation(op.ID, model.OperationResultDeployImageReplicationPending+": image is being replicated")), "requeue operation")
+	testkit.NoErr(t, testkit.Err(stateStore.DeferManagedOperation(op, model.WaitImageReplication, "preparing replica")), "requeue operation")
 	op = testkit.Must(stateStore.GetOperation(op.ID))(t)
 	server := &Server{store: stateStore}
-	diagnosis := testkit.Must(server.diagnosePendingOperation(op, model.App{}, false))(t)
+	diagnosis := testkit.Must(server.diagnosePendingOperation(op, model.App{}, false, nil))(t)
 	testkit.Requiref(t, diagnosis.Category == "deploy-image-replication-pending", "category = %q, want deploy-image-replication-pending", diagnosis.Category)
 	testkit.Requiref(t, diagnosis.ControllerLane == nil, "expected no queue ETA for replication wait, got %+v", diagnosis.ControllerLane)
 }
@@ -75,10 +76,10 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	spec.ComposeRuntime = &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"worker": provider.ID}, HealthyServices: []string{"worker"}}
 	op := model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now, DesiredSource: &target, DesiredSpec: &spec}
 	server := &Server{store: st}
-	diagnosis := testkit.Must(server.diagnosePendingOperation(op, app, true))(t)
+	diagnosis := testkit.Must(server.diagnosePendingOperation(op, app, true, testkit.Must(st.ListTenantActiveOperations(t.Context(), tenant.ID))(t)))(t)
 	testkit.Requiref(t, !(diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") || len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].OperationID != activation.ID || diagnosis.BlockedBy[0].AppName != provider.Name), "expected the bound app's deploy as blocker, got %+v", diagnosis)
 	op.RequestedByID = "manual"
-	diagnosis = testkit.Must(server.diagnosePendingOperation(op, app, true))(t)
+	diagnosis = testkit.Must(server.diagnosePendingOperation(op, app, true, testkit.Must(st.ListTenantActiveOperations(t.Context(), tenant.ID))(t)))(t)
 	testkit.Requiref(t, !(len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].AppID != provider.ID), "manual deployment should use the same bound app, got %+v", diagnosis)
 }
 
@@ -110,7 +111,10 @@ func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 	activeOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: appA.ID, DesiredSpec: &activeSpec})
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.TryClaimPendingOperation(activeOp.ID)
-	testkit.Requiref(t, !(err != nil || !found), "claim active op found=%v err=%v", found, err)
+	mustNoErr(t, err)
+	if !found {
+		t.Fatal("active deploy was not claimed")
+	}
 	pendingSpec := appB.Spec
 	pendingOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: appB.ID, DesiredSpec: &pendingSpec}))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
@@ -120,8 +124,8 @@ func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Diagnosis.ControllerLane != nil, "expected controller lane diagnosis, got %+v", response.Diagnosis)
-	testkit.Requiref(t, response.Diagnosis.ControllerLane.Lane == model.OperationControllerLaneForegroundActivate, "unexpected lane: %+v", response.Diagnosis.ControllerLane)
-	testkit.Requiref(t, !(len(response.Diagnosis.ControllerLane.Active) != 1 || response.Diagnosis.ControllerLane.Active[0].OperationID != claimed.ID), "expected active lane occupant %s, got %+v", claimed.ID, response.Diagnosis.ControllerLane.Active)
+	testkit.Requiref(t, response.Diagnosis.ControllerLane.Lane == "foreground-activate", "unexpected lane: %+v", response.Diagnosis.ControllerLane)
+	testkit.Requiref(t, len(response.Diagnosis.ControllerLane.Active) == 1 && response.Diagnosis.ControllerLane.Active[0].OperationID == claimed.ID, "expected active lane occupant %s, got %+v", claimed.ID, response.Diagnosis.ControllerLane.Active)
 }
 
 func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {

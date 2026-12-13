@@ -106,5 +106,8 @@ func MigrateAll(ctx context.Context, databaseURL string) error {
 	if err := MigrateNodeWorkerPublicationWindow(ctx, databaseURL); err != nil {
 		return fmt.Errorf("migrate node Worker publication interlock: %w", err)
 	}
-	return MigratePostgresResizePreflight(ctx, databaseURL)
+	if err := MigratePostgresResizePreflight(ctx, databaseURL); err != nil {
+		return err
+	}
+	return MigrateOperationWait(ctx, databaseURL)
 }

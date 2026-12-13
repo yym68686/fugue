@@ -134,7 +134,7 @@ func TestPGManagedPostgresResizeReportsExactActiveDependency(t *testing.T) {
 			expectRecoveryGuardedAdmissionHydration(mock, appID, serviceRow)
 			expectPGResizeBackingServiceForUpdate(mock, now, tenantID, projectID, appID, serviceID, bootstrap, nil)
 			expectPGResizeTargetBinding(mock, tenantID, appID, serviceID)
-			expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, pgLifecycleOperationRows())
+			expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, pgOperationRows())
 			test.expect(mock)
 			mock.ExpectRollback()
 			if _, err := s.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDatabaseResize, AppID: appID, ServiceID: serviceID, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: model.CloneResourceSpec(&target)}}}); !errors.Is(err, test.want) {

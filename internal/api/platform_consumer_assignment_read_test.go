@@ -173,3 +173,28 @@ func TestConsumerAssignmentReadDoesNotRetryOtherFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestConsumerAssignmentReadsAllAuthorizedKindsAcrossChannels(t *testing.T) {
+	s, _, _, _ := retainedTrafficAPIFixture(t)
+	claims := platformcontrol.PlatformComponentIdentityClaims{
+		Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-a", ScopeKey: "global",
+		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindEdgeRankingPolicy, model.PlatformArtifactKindTrafficSafetyPolicy},
+	}
+	items, stage, err := s.readCheckedConsumerAssignments(t.Context(), claims, false, time.Now(), s.store.NewPlatformArtifactReadOnlySession)
+	if err != nil {
+		t.Fatalf("failed at %s: %v", stage, err)
+	}
+	channels := map[string]bool{}
+	for _, item := range items {
+		a := item.Assignment
+		if a.ScopeKey != claims.ScopeKey || a.ExpectedConsumerSetID == "" || a.FencingToken <= 0 || channels[a.ReleaseChannel] {
+			t.Fatalf("unexpected assignment: %+v", a)
+		}
+		channels[a.ReleaseChannel] = true
+	}
+	for _, channel := range []string{model.PlatformArtifactReleaseChannelShadow, model.PlatformArtifactReleaseChannelGray, model.PlatformArtifactReleaseChannelFull} {
+		if !channels[channel] {
+			t.Errorf("missing channel %s in %v", channel, channels)
+		}
+	}
+}

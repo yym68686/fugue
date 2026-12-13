@@ -20,7 +20,7 @@ func (s *Store) RecordImportBuildResult(expected model.Operation, spec model.App
 	apply := func(op model.Operation) (model.Operation, error) {
 		if op.ID != expected.ID || op.AppID != expected.AppID || op.TenantID != expected.TenantID || op.Type != model.OperationTypeImport ||
 			(op.Status != model.OperationStatusPending && op.Status != model.OperationStatusRunning) ||
-			!sameOperationStartedAt(op.StartedAt, expected.StartedAt) {
+			!sameOperationTimestamp(op.StartedAt, expected.StartedAt) {
 			return model.Operation{}, ErrConflict
 		}
 		for _, field := range []struct {

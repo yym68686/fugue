@@ -440,7 +440,7 @@ func renderClusterNetworkConnectResult(w io.Writer, result model.ClusterNetworkC
 
 func renderClusterWebSocketProbeResult(w io.Writer, result model.ClusterWebSocketProbeResult) error {
 	return writeOut(w, func(out *errWriter) {
-		out.Do(writeKVs(out, "app", result.AppName, "app_id", result.AppID, "path", result.Path, "route_configured", fmt.Sprintf("%t", result.RouteConfigured), "conclusion_code", result.ConclusionCode, "conclusion", result.Conclusion, "observed_at", formatTime(result.ObservedAt)))
+		out.KVs("app", result.AppName, "app_id", result.AppID, "path", result.Path, "route_configured", fmt.Sprintf("%t", result.RouteConfigured), "conclusion_code", result.ConclusionCode, "conclusion", result.Conclusion, "observed_at", formatTime(result.ObservedAt))
 		out.Println()
 		out.Do(renderClusterWebSocketProbeAttempt(out, "service", result.Service))
 		out.Println()
@@ -451,7 +451,7 @@ func renderClusterWebSocketProbeResult(w io.Writer, result model.ClusterWebSocke
 func renderClusterWebSocketProbeAttempt(w io.Writer, label string, attempt model.ClusterWebSocketProbeAttempt) error {
 	return writeOut(w, func(out *errWriter) {
 		out.Println(label)
-		out.Do(writeKVs(out, "target", attempt.Target, "url", attempt.URL, "status", attempt.Status, "status_code", strconv.Itoa(attempt.StatusCode), "upgraded", fmt.Sprintf("%t", attempt.Upgraded), "duration_ms", strconv.FormatInt(attempt.DurationMillis, 10), "error", attempt.Error))
+		out.KVs("target", attempt.Target, "url", attempt.URL, "status", attempt.Status, "status_code", strconv.Itoa(attempt.StatusCode), "upgraded", fmt.Sprintf("%t", attempt.Upgraded), "duration_ms", strconv.FormatInt(attempt.DurationMillis, 10), "error", attempt.Error)
 		if strings.TrimSpace(attempt.BodyPreview) != "" {
 			out.Printf("body_preview=%s\n", attempt.BodyPreview)
 		}

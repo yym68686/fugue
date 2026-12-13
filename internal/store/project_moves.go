@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/operationread"
 )
 
 const (
@@ -1092,7 +1093,7 @@ ORDER BY created_at ASC
 	}
 
 	operationQuery := `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT ` + operationread.Columns + `
 FROM fugue_operations
 WHERE tenant_id = $1
 ORDER BY created_at ASC

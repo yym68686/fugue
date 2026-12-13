@@ -153,7 +153,7 @@ func (c *CLI) newAdminRobustnessRepairCommand() *cobra.Command {
 
 func writeRobustnessStatus(w io.Writer, status model.RobustnessStatus) error {
 	return writeOut(w, func(out *errWriter) {
-		out.Do(writeKVs(out, "pass", fmt.Sprintf("%t", status.Pass), "block_rollout", fmt.Sprintf("%t", status.BlockRollout), "subject", firstNonEmpty(status.Subject, "-"), "checks", fmt.Sprintf("%d", len(status.Checks)), "incidents", fmt.Sprintf("%d", len(status.Incidents)), "generated_at", formatTime(status.GeneratedAt)))
+		out.KVs("pass", fmt.Sprintf("%t", status.Pass), "block_rollout", fmt.Sprintf("%t", status.BlockRollout), "subject", firstNonEmpty(status.Subject, "-"), "checks", fmt.Sprintf("%d", len(status.Checks)), "incidents", fmt.Sprintf("%d", len(status.Incidents)), "generated_at", formatTime(status.GeneratedAt))
 		if len(status.Incidents) > 0 {
 			out.Println()
 			out.Do(writeRobustnessIncidentTable(out, status.Incidents))

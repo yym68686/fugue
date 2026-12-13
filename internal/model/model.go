@@ -3065,6 +3065,7 @@ type AppImageTrackingCheckFilter struct {
 }
 
 type Operation struct {
+	OperationWait
 	QueuedDeployOperationID  string                             `json:"queued_deploy_operation_id,omitempty"`
 	ID                       string                             `json:"id"`
 	TenantID                 string                             `json:"tenant_id"`

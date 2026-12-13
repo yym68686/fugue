@@ -159,7 +159,7 @@ func renderTemplateView(w io.Writer, view templateInspectionView, mode string) e
 		if view.Template != nil {
 			pairs = append(pairs, "template_name", view.Template.Name, "template_slug", view.Template.Slug, "template_description", view.Template.Description, "template_source_mode", view.Template.SourceMode, "template_default_runtime", view.Template.DefaultRuntime, "template_demo_url", view.Template.DemoURL, "template_docs_url", view.Template.DocsURL)
 		}
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		if domains := view.domains(); len(domains) > 0 {
 			out.Println()
 			out.Println("[domains]")

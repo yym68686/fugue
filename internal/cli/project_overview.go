@@ -553,7 +553,7 @@ func renderConsoleProjectOverview(w io.Writer, summary *consoleProjectSummary, d
 		if detail.Project != nil && strings.TrimSpace(detail.Project.Description) != "" {
 			pairs = append(pairs, "description", detail.Project.Description)
 		}
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		if status != nil && (len(status.Services) > 0 || len(status.Deletes) > 0) {
 			out.Println()
 			out.Do(renderProjectStatus(out, status))

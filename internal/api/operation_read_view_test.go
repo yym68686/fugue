@@ -9,7 +9,14 @@ import (
 )
 
 func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.T) {
-	for _, tc := range []struct{ wait, category string }{{model.OperationResultTrafficConfirmationPending, "safe-rollout-traffic-confirmation"}, {model.OperationResultCanonicalHandoffPending, "safe-rollout-canonical-handoff"}} {
+	for _, tc := range []struct {
+		reason         model.OperationWaitReason
+		wait, category string
+	}{
+		{model.WaitTrafficConfirmation, "confirming new traffic", "safe-rollout-traffic-confirmation"},
+		{model.WaitCanonicalHandoff, "draining connections", "safe-rollout-canonical-handoff"},
+		{model.WaitCanonicalEdge, "confirming final route", "safe-rollout-final-edge-confirmation"},
+	} {
 		t.Run(tc.category, func(t *testing.T) {
 			st, server, key, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &app.Spec})
@@ -21,11 +28,11 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			attempt, err := st.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID, TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto, RootOperationID: op.ID})
 			mustNoErr(t, err)
 			testkit.NoErr(t, testkit.Err(st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID, OperationID: op.ID, Type: model.ReleaseStepTypeDeployApply, Status: model.ReleaseStepStatusRunning, StartedAt: *first.StartedAt})))
-			testkit.NoErr(t, testkit.Err(st.RequeueManagedOperationGuarded(first, tc.wait)))
+			testkit.NoErr(t, testkit.Err(st.DeferManagedOperation(first, tc.reason, tc.wait)))
 			latest, claimed, err := st.TryClaimPendingOperation(op.ID)
 			testkit.Require(t, !(err != nil || !claimed || latest.StartedAt == nil || !latest.StartedAt.After(*first.StartedAt)), "second claim did not advance the fence", latest, err)
-			testkit.ErrIs(t, testkit.Err(st.RequeueManagedOperationGuarded(first, tc.wait)), store.ErrConflict, "stale claim could change operation")
-			testkit.NoErr(t, testkit.Err(st.RequeueManagedOperationGuarded(latest, tc.wait)))
+			testkit.ErrIs(t, testkit.Err(st.DeferManagedOperation(first, tc.reason, tc.wait)), store.ErrConflict, "stale claim could change operation")
+			testkit.NoErr(t, testkit.Err(st.DeferManagedOperation(latest, tc.reason, tc.wait)))
 			path := "/v1/operations/" + op.ID
 			rec := performJSONRequest(t, server, http.MethodGet, path, key, nil)
 			var detail struct{ Operation model.Operation }
@@ -34,11 +41,25 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			rec = performJSONRequest(t, server, http.MethodGet, "/v1/operations?status=pending&app_id="+app.ID, key, nil)
 			var list struct{ Operations []model.Operation }
 			mustDecodeJSON(t, rec, &list)
-			testkit.Require(t, !(len(list.Operations) != 1 || list.Operations[0].StartedAt == nil || !list.Operations[0].StartedAt.Equal(*persistedFirst.StartedAt)), "summary lost first execution time", list)
+			if len(list.Operations) != 1 {
+				t.Fatalf("expected a single pending operation, got %d", len(list.Operations))
+			}
+			summary := list.Operations[0]
+			if summary.StartedAt == nil || !summary.StartedAt.Equal(*persistedFirst.StartedAt) {
+				t.Fatal("summary lost first execution time")
+			}
+			if summary.Stage == "" || summary.WaitReason != tc.reason || summary.RetryAt == nil {
+				t.Fatalf("incomplete summary wait: %+v", summary.OperationWait)
+			}
+			if detail.Operation.WaitReason != tc.reason || detail.Operation.Stage != summary.Stage || detail.Operation.RetryAt == nil || !summary.RetryAt.Equal(*detail.Operation.RetryAt) {
+				t.Fatalf("detail and summary waits differ: %+v vs %+v", detail.Operation.OperationWait, summary.OperationWait)
+			}
 			rec = performJSONRequest(t, server, http.MethodGet, path+"/diagnosis", key, nil)
 			var diagnosis struct{ Diagnosis model.OperationDiagnosis }
 			mustDecodeJSON(t, rec, &diagnosis)
-			testkit.Require(t, !(diagnosis.Diagnosis.Category != tc.category || diagnosis.Diagnosis.ControllerLane != nil || diagnosis.Diagnosis.Summary != tc.wait), "in-progress rollout was misdiagnosed", diagnosis.Diagnosis)
+			if diagnosis.Diagnosis.Category != tc.category || diagnosis.Diagnosis.ControllerLane != nil || diagnosis.Diagnosis.Summary != tc.wait {
+				t.Fatalf("in-progress rollout was misdiagnosed: %+v", diagnosis.Diagnosis)
+			}
 		})
 	}
 }

@@ -64,6 +64,17 @@ func TestManagedAppSnapshotTreatsBuildpacksLauncherAsExecutionPlumbing(t *testin
 	managedSnapshot.Spec.Args = append([]string(nil), stored.Spec.Command...)
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
 	testkit.Require(t, managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored), "buildpacks launcher wrapper must not supersede the matching serving snapshot")
+	if fields := managedAppOnlineRolloutSnapshotMismatchFields(managedSnapshot, stored); len(fields) != 0 {
+		t.Fatalf("matching Buildpacks snapshot reported drift in %v", fields)
+	}
+	stored.Spec.Command = []string{"sh", "-lc", "worker"}
+	if managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored) {
+		t.Fatal("changed user command retained the previous rollout")
+	}
+	fields := managedAppOnlineRolloutSnapshotMismatchFields(managedSnapshot, stored)
+	if len(fields) != 1 || fields[0] != "Spec.Command[2]" {
+		t.Fatalf("changed command should identify only Spec.Command[2], got %v", fields)
+	}
 }
 
 func zeroDowntimeReconcilerTestApp() model.App {

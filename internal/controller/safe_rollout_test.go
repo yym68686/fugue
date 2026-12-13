@@ -453,7 +453,7 @@ func TestSafeZeroDowntimeRolloutPausesAlignmentWhenCandidateFailsRetireGate(t *t
 	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	mustNoErr(t, err)
 	err = svc.completeSafeZeroDowntimeRollout(context.Background(), op, state)
-	testkit.Requiref(t, !(!errors.Is(err, errSafeRolloutCanonicalPending) || !strings.Contains(safeRolloutPendingResult(err), "promoted release health probe failed")), "complete safe rollout should remain pending instead of aborting promoted release: %v", err)
+	testkit.Requiref(t, !(!errors.Is(err, errSafeRolloutCanonicalPending) || !strings.Contains(safeRolloutPendingResult(err).Message, "promoted release health probe failed")), "complete safe rollout should remain pending instead of aborting promoted release: %v", err)
 	testkit.Require(t, !(state.StableAlignmentAllowed || state.ServingVerified), "failed active probe claimed stable alignment or serving proof")
 	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, releaseStepsContainPhase(steps, "pre_alignment_retire_gate", model.ReleaseStepStatusSkipped), "expected skipped pre-alignment retire gate step, got %+v", steps)

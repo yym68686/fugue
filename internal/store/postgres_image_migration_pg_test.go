@@ -30,7 +30,7 @@ func TestPGIndependentImageMigrationAdmissionPreservesConsumer(t *testing.T) {
 	expectRecoveryGuardedAdmissionHydration(mock, app.ID, row)
 	expectPGResizeBackingServiceForUpdate(mock, now, app.TenantID, app.ProjectID, "", svc.ID, resources, nil)
 	expectPGResizeTargetBinding(mock, app.TenantID, app.ID, svc.ID)
-	expectPGActiveLifecycleOperationsForTarget(mock, app.ID, svc.ID, pgLifecycleOperationRows())
+	expectPGActiveLifecycleOperationsForTarget(mock, app.ID, svc.ID, pgOperationRows())
 	expectPGNoActiveAppDatabaseBackup(mock, app.ID, svc.Name, svc.Name)
 	expectPGNoActiveAppDatabaseImport(mock, app.ID)
 	expectPGNoActiveAppDatabaseRestore(mock, app.ID)

@@ -721,7 +721,7 @@ func containsLogsQueryToken(value, token string) bool {
 
 func renderLogsQueryResult(w io.Writer, result logsQueryResult) error {
 	return writeOut(w, func(out *errWriter) {
-		out.Do(writeKVs(out, "app", formatDisplayName(result.App, result.AppID, false), "component", result.Component, "namespace", result.Namespace, "selector", result.Selector, "container", result.Container, "since", result.Since, "until", result.Until, "backend_status", result.BackendStatus, "result_status", result.ResultStatus, "matched_entries", formatInt(result.MatchedEntries), "returned_entries", formatInt(result.ReturnedEntries), "truncated", fmt.Sprintf("%t", result.Truncated), "summary", result.Summary))
+		out.KVs("app", formatDisplayName(result.App, result.AppID, false), "component", result.Component, "namespace", result.Namespace, "selector", result.Selector, "container", result.Container, "since", result.Since, "until", result.Until, "backend_status", result.BackendStatus, "result_status", result.ResultStatus, "matched_entries", formatInt(result.MatchedEntries), "returned_entries", formatInt(result.ReturnedEntries), "truncated", fmt.Sprintf("%t", result.Truncated), "summary", result.Summary)
 		if filtersText := formatLogsQueryFilters(result.Filters); filtersText != "" {
 			out.Printf("filters=%s\n", filtersText)
 		}

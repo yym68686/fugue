@@ -57,23 +57,7 @@ func appUsesOnlineDurableRolloutIntent(app model.App) bool {
 }
 
 func appHasOnlineRolloutIntent(app model.App) bool {
-	if !model.AppHasClusterService(app.Spec) || app.Spec.Replicas <= 0 {
-		return false
-	}
-	if !appSupportsOnlineRolloutIntent(app) {
-		return false
-	}
-	switch strings.TrimSpace(app.Spec.RolloutIntent) {
-	case model.AppRolloutIntentOnlineLifecycleUpdate,
-		model.AppRolloutIntentOnlineImageUpdate,
-		model.AppRolloutIntentOnlineEnvironmentUpdate,
-		model.AppRolloutIntentOnlineConfigUpdate,
-		model.AppRolloutIntentOnlineRestart,
-		model.AppRolloutIntentOnlineResourceUpdate:
-		return true
-	default:
-		return false
-	}
+	return appSupportsOnlineRolloutIntent(app) && model.IsOnlineRolloutIntent(app.Spec.RolloutIntent)
 }
 
 func appSupportsOnlineRolloutIntent(app model.App) bool {

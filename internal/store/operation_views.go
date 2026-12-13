@@ -24,8 +24,35 @@ func (r operationViews) GetApp(id string) (model.App, error) {
 	return r.store.GetApp(id)
 }
 
-func (r operationViews) ListOperationEvidence(filter model.OperationEvidenceFilter) ([]model.OperationEvidence, error) {
-	return r.store.ListOperationEvidence(filter)
+// QueuedDeployments resolves only the completed imports on the authorized page.
+// Repeated receipts for one child are harmless. Different children are ambiguous.
+func (r operationViews) QueuedDeployments(ctx context.Context, ids []string) (map[string]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	rows, err := r.store.db.QueryContext(ctx, `
+SELECT parent.id, min(child.id)
+FROM fugue_operations parent
+JOIN fugue_operation_evidence e ON e.operation_id=parent.id AND e.tenant_id=parent.tenant_id AND e.app_id=parent.app_id
+JOIN fugue_operations child ON child.id=e.payload_json->>'queued_deploy_operation_id' AND child.tenant_id=parent.tenant_id AND child.app_id=parent.app_id
+WHERE parent.id=ANY($1::text[]) AND parent.type=$2 AND parent.status=$3 AND child.type=$4
+ AND e.evidence_type='deploy_queued' AND e.source=$5
+GROUP BY parent.id HAVING count(DISTINCT child.id)=1`, ids, model.OperationTypeImport, model.OperationStatusCompleted, model.OperationTypeDeploy, model.OperationEvidenceSourceImportController)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	links := make(map[string]string, len(ids))
+	for rows.Next() {
+		var parent, child string
+		if err := rows.Scan(&parent, &child); err != nil {
+			return nil, err
+		}
+		links[parent] = child
+	}
+	return links, rows.Err()
 }
 
 func (r operationViews) FirstDeployExecutionStarts(ctx context.Context, ids []string) (map[string]time.Time, error) {

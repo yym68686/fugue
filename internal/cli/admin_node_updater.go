@@ -386,7 +386,7 @@ func writeNodeUpdaterRolloutStatus(w io.Writer, gate model.GatePolicy, updaters 
 				outdated++
 			}
 		}
-		out.Do(writeKVs(out, "target_generation", model.NodeUpdaterCurrentVersion, "gate_mode", firstNonEmpty(gate.Mode, "-"), "canary_scopes", stringsJoin(gate.CanaryFailureDomains), "total_nodes", fmt.Sprintf("%d", len(updaters)), "current", fmt.Sprintf("%d", current), "outdated", fmt.Sprintf("%d", outdated), "missing_version", fmt.Sprintf("%d", missing), "kill_switch", firstNonEmpty(gate.KillSwitchEnv, "-")))
+		out.KVs("target_generation", model.NodeUpdaterCurrentVersion, "gate_mode", firstNonEmpty(gate.Mode, "-"), "canary_scopes", stringsJoin(gate.CanaryFailureDomains), "total_nodes", fmt.Sprintf("%d", len(updaters)), "current", fmt.Sprintf("%d", current), "outdated", fmt.Sprintf("%d", outdated), "missing_version", fmt.Sprintf("%d", missing), "kill_switch", firstNonEmpty(gate.KillSwitchEnv, "-"))
 		out.Println()
 		out.Do(writeNodeUpdaterTable(out, updaters))
 	})

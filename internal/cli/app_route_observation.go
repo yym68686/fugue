@@ -97,9 +97,9 @@ func renderAppRouteShowResult(w io.Writer, result appRouteShowResult) error {
 			appendIf(&pairs, result.Route.ServicePort > 0, "service_port", fmt.Sprintf("%d", result.Route.ServicePort))
 		}
 		pairs = append(pairs, "namespace", result.Namespace, "deployment", result.Deployment, "expected_revision", result.ExpectedRevision, "serving_revisions", strings.Join(result.ServingRevisions, ","), "endpoints_switched", fmt.Sprintf("%t", result.EndpointsSwitched), "conclusion_code", result.ConclusionCode, "conclusion", result.Conclusion)
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		if d := result.Delivery; d != nil {
-			out.Do(writeKVs(out, "delivery_observed_at", d.At, "workload", d.Workload, "target_stable", d.Stable, "route_publication", d.Publication, "edge_apply", d.Edge, "public_http", fmt.Sprint(d.HTTP), "public_edge_request", d.RequestID, "delivery_reason", d.Reason))
+			out.KVs("delivery_observed_at", d.At, "workload", d.Workload, "target_stable", d.Stable, "route_publication", d.Publication, "edge_apply", d.Edge, "public_http", fmt.Sprint(d.HTTP), "public_edge_request", d.RequestID, "delivery_reason", d.Reason)
 		}
 		if len(result.ReadyPods) > 0 {
 			out.Printf("ready_pods=%s\n", strings.Join(result.ReadyPods, ","))
@@ -109,11 +109,11 @@ func renderAppRouteShowResult(w io.Writer, result appRouteShowResult) error {
 		}
 		if result.Rollout != nil {
 			out.Println()
-			out.Do(writeKVs(out, "rollout_status", result.Rollout.Status, "rollout_message", result.Rollout.Message, "desired_replicas", formatOptionalInt32(result.Rollout.DesiredReplicas), "ready_replicas", formatOptionalInt32(result.Rollout.ReadyReplicas), "updated_replicas", formatOptionalInt32(result.Rollout.UpdatedReplicas), "available_replicas", formatOptionalInt32(result.Rollout.AvailableReplicas)))
+			out.KVs("rollout_status", result.Rollout.Status, "rollout_message", result.Rollout.Message, "desired_replicas", formatOptionalInt32(result.Rollout.DesiredReplicas), "ready_replicas", formatOptionalInt32(result.Rollout.ReadyReplicas), "updated_replicas", formatOptionalInt32(result.Rollout.UpdatedReplicas), "available_replicas", formatOptionalInt32(result.Rollout.AvailableReplicas))
 		}
 		if result.Service != nil {
 			out.Println()
-			out.Do(writeKVs(out, "service_name", result.Service.Name, "service_type", result.Service.Type, "service_cluster_ip", result.Service.ClusterIP))
+			out.KVs("service_name", result.Service.Name, "service_type", result.Service.Type, "service_cluster_ip", result.Service.ClusterIP)
 			out.Do(writeAppRouteEndpointTable(out, result.Service.Endpoints))
 		}
 		if result.PodInventory != nil {

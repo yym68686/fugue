@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/policy"
 )
 
 // Repository exposes queue transitions and the metadata used to plan them.
@@ -18,37 +19,20 @@ type Repository interface {
 	ListActiveOperations() ([]model.Operation, error)
 	ListAppsMetadataByIDs([]string) ([]model.App, error)
 	ListAppsMetadataByProjectIDs([]string) ([]model.App, error)
-	TryClaimPendingOperation(string) (model.Operation, bool, error)
+	TryClaimPendingOperation(model.Operation) (model.Operation, bool, error)
 	FailBeforeClaim(model.Operation, string) (model.Operation, bool, error)
 	CancelSupersededDeploy(string, string) (bool, error)
 }
 
-type Lane int
+type Lane = policy.Lane
 
 const (
-	ForegroundImport Lane = iota
-	ForegroundActivate
-	GitHubSyncImport
-	GitHubSyncActivate
-	CPURequestRestore
+	ForegroundImport   = policy.ForegroundImport
+	ForegroundActivate = policy.ForegroundActivate
+	GitHubSyncImport   = policy.GitHubSyncImport
+	GitHubSyncActivate = policy.GitHubSyncActivate
+	CPURequestRestore  = policy.CPURequestRestore
 )
-
-func (lane Lane) String() string {
-	switch lane {
-	case ForegroundImport:
-		return "foreground-import"
-	case ForegroundActivate:
-		return "foreground-activate"
-	case GitHubSyncImport:
-		return "github-sync-import"
-	case GitHubSyncActivate:
-		return "github-sync-activate"
-	case CPURequestRestore:
-		return "cpu-request-restore"
-	default:
-		return "unknown"
-	}
-}
 
 type EventKind uint8
 
@@ -137,23 +121,25 @@ func (q *Queue) Claim(repo Repository, lane Lane, clock func() time.Time, observ
 		if err != nil {
 			return model.Operation{}, false, fmt.Errorf("list apps: %w", err)
 		}
-		appsByID, composeAppsByProject := indexAppsForPendingOperations(apps)
-		activeOpsByApp := indexActiveOperationsByApp(activeOps)
+		snapshot := policy.NewSnapshot(activeOps, apps)
 
 		restartScan := false
 		for _, op := range activeOps {
 			if op.Status != model.OperationStatusPending {
 				continue
 			}
-			if !pendingOperationMatchesLane(op, lane) {
+			if policy.LaneFor(op) != lane {
 				continue
 			}
-			if !RetryReady(op, now) {
+			if !policy.RetryReady(op, now) || len(policy.ClaimTurnBlockers(op, snapshot.ActiveByApp[op.AppID])) > 0 {
 				continue
 			}
-			app, ok := appsByID[op.AppID]
-			ready, terminalReason := pendingOperationReadyForClaim(op, app, ok, activeOpsByApp, composeAppsByProject, appsByID, now)
-			if terminalReason != "" {
+			app, ok := snapshot.AppsByID[op.AppID]
+			var decision policy.Decision
+			if ok && op.Type == model.OperationTypeDeploy {
+				decision = snapshot.EvaluateDependencies(op, app, now)
+			}
+			if terminalReason := decision.Failure; terminalReason != "" {
 				notify(observe, Event{Kind: Blocking, Lane: lane, Operation: op, App: app, Message: terminalReason})
 				failed, written, failErr := repo.FailBeforeClaim(op, terminalReason)
 				if failErr != nil {
@@ -165,10 +151,10 @@ func (q *Queue) Claim(repo Repository, lane Lane, clock func() time.Time, observ
 				restartScan = true
 				break
 			}
-			if !ready {
+			if decision.Reason != policy.Ready {
 				continue
 			}
-			claimed, claimedOK, claimErr := repo.TryClaimPendingOperation(op.ID)
+			claimed, claimedOK, claimErr := repo.TryClaimPendingOperation(op)
 			if claimErr != nil {
 				return model.Operation{}, false, fmt.Errorf("try claim operation %s: %w", op.ID, claimErr)
 			}

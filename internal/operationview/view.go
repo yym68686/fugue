@@ -94,25 +94,24 @@ func ProjectFirstDeployStarts(ctx context.Context, reads Repository, ops []model
 	return nil
 }
 
-// AttachQueuedDeploy is read-only and optional. Failure to enrich must
-// not change an operation's status or block access during an evidence outage.
-func AttachQueuedDeploy(reads Repository, op *model.Operation) {
-	if op.Type != model.OperationTypeImport || op.Status != model.OperationStatusCompleted {
-		return
+// ProjectQueuedDeployments enriches response copies only. The operation is
+// still readable when the evidence store is unavailable.
+func ProjectQueuedDeployments(ctx context.Context, reads Repository, ops []model.Operation) error {
+	var ids []string
+	for _, op := range ops {
+		if op.Type == model.OperationTypeImport && op.Status == model.OperationStatusCompleted {
+			ids = append(ids, op.ID)
+		}
 	}
-	evidence, err := reads.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: op.TenantID, OperationID: op.ID, Types: []string{"deploy_queued"}, Limit: 8})
+	if len(ids) == 0 {
+		return nil
+	}
+	links, err := reads.QueuedDeployments(ctx, ids)
 	if err != nil {
-		return
+		return err
 	}
-	for _, item := range evidence {
-		id, _ := item.Payload["queued_deploy_operation_id"].(string)
-		if id == "" || item.OperationID != op.ID {
-			continue
-		}
-		child, err := reads.GetOperation(id)
-		if err == nil && child.TenantID == op.TenantID && child.AppID == op.AppID && child.Type == model.OperationTypeDeploy {
-			op.QueuedDeployOperationID = id
-			return
-		}
+	for i := range ops {
+		ops[i].QueuedDeployOperationID = links[ops[i].ID]
 	}
+	return nil
 }

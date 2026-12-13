@@ -354,7 +354,7 @@ func writeAppImageTrackingDiagnosis(w io.Writer, diagnosis appImageTrackingDiagn
 		if diagnosis.LatestCheck != nil {
 			pairs = append(pairs, "latest_decision", diagnosis.LatestCheck.Decision, "latest_checked_at", formatTime(diagnosis.LatestCheck.CheckedAt))
 		}
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		for _, evidence := range diagnosis.Evidence {
 			out.Printf("evidence=%s\n", evidence)
 		}

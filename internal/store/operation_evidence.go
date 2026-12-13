@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"fugue/internal/model"
 	"sort"
@@ -307,17 +308,21 @@ func firstNonEmptyOperationEvidenceString(values ...string) string {
 }
 
 func (s *Store) RecordOperationEvidence(evidence model.OperationEvidence) (model.OperationEvidence, error) {
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.OperationEvidence, error) {
+		return recordOperationEvidenceTx(ctx, tx, evidence)
+	})
+}
+
+func recordOperationEvidenceTx(ctx context.Context, tx *sql.Tx, evidence model.OperationEvidence) (model.OperationEvidence, error) {
 	evidence = normalizeOperationEvidence(evidence)
 	if strings.TrimSpace(evidence.TenantID) == "" || strings.TrimSpace(evidence.OperationID) == "" || strings.TrimSpace(evidence.Type) == "" {
 		return model.OperationEvidence{}, ErrInvalidInput
 	}
-	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.OperationEvidence, error) {
-
-		payloadJSON, err := marshalJSON(evidence.Payload)
-		if err != nil {
-			return model.OperationEvidence{}, err
-		}
-		out, err := scanOperationEvidence(tx.QueryRowContext(ctx, `
+	payloadJSON, err := marshalJSON(evidence.Payload)
+	if err != nil {
+		return model.OperationEvidence{}, err
+	}
+	out, err := scanOperationEvidence(tx.QueryRowContext(ctx, `
 INSERT INTO fugue_operation_evidence (
 	id, tenant_id, project_id, app_id, operation_id, release_attempt_id, evidence_type, source,
 	severity, confidence, subject_kind, subject_name, subject_namespace, subject_uid,
@@ -332,19 +337,38 @@ INSERT INTO fugue_operation_evidence (
 	$29, $30, $31
 )
 RETURNING `+operationEvidenceSelectColumns,
-			evidence.ID, evidence.TenantID, evidence.ProjectID, evidence.AppID, evidence.OperationID, evidence.ReleaseAttemptID, evidence.Type, evidence.Source,
-			evidence.Severity, evidence.Confidence, evidence.SubjectKind, evidence.SubjectName, evidence.SubjectNamespace, evidence.SubjectUID,
-			evidence.ObservedAt, evidence.CollectedAt, evidence.Summary, evidence.Message, evidence.Reason, evidence.ExitCode, evidence.StartedAt, evidence.FinishedAt,
-			evidence.ContainerName, evidence.PodName, evidence.DeploymentName, evidence.ReplicaSetName, evidence.NodeName, evidence.RedactionStatus,
-			payloadJSON, evidence.PayloadVersion, evidence.CreatedAt))
-		if err != nil {
-			return model.OperationEvidence{}, mapDBErr(err)
-		}
-		if err := pruneOperationEvidenceTx(ctx, tx, evidence); err != nil {
-			return model.OperationEvidence{}, err
-		}
-		return out, nil
-	})
+		evidence.ID, evidence.TenantID, evidence.ProjectID, evidence.AppID, evidence.OperationID, evidence.ReleaseAttemptID, evidence.Type, evidence.Source,
+		evidence.Severity, evidence.Confidence, evidence.SubjectKind, evidence.SubjectName, evidence.SubjectNamespace, evidence.SubjectUID,
+		evidence.ObservedAt, evidence.CollectedAt, evidence.Summary, evidence.Message, evidence.Reason, evidence.ExitCode, evidence.StartedAt, evidence.FinishedAt,
+		evidence.ContainerName, evidence.PodName, evidence.DeploymentName, evidence.ReplicaSetName, evidence.NodeName, evidence.RedactionStatus,
+		payloadJSON, evidence.PayloadVersion, evidence.CreatedAt))
+	if err != nil {
+		return model.OperationEvidence{}, mapDBErr(err)
+	}
+	if err := pruneOperationEvidenceTx(ctx, tx, evidence); err != nil {
+		return model.OperationEvidence{}, err
+	}
+	return out, nil
+}
+
+// ImportForDeploy requires an explicit, unambiguous edge in the same tenant
+// and app. Missing or expired evidence cannot be reconstructed from timestamps.
+func (s *Store) ImportForDeploy(ctx context.Context, deploy model.Operation) (string, error) {
+	if deploy.Type != model.OperationTypeDeploy || deploy.ID == "" {
+		return "", ErrInvalidInput
+	}
+	var id string
+	err := s.db.QueryRowContext(ctx, `
+SELECT min(parent.id)
+FROM fugue_operation_evidence e
+JOIN fugue_operations parent ON parent.id=e.operation_id AND parent.tenant_id=e.tenant_id AND parent.app_id=e.app_id
+WHERE e.tenant_id=$1 AND e.app_id=$2 AND e.evidence_type='deploy_queued' AND e.source=$3
+ AND e.payload_json->>'queued_deploy_operation_id'=$4 AND parent.type=$5
+HAVING count(DISTINCT parent.id)=1`, deploy.TenantID, deploy.AppID, model.OperationEvidenceSourceImportController, deploy.ID, model.OperationTypeImport).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
 
 func (s *Store) ListOperationEvidence(filter model.OperationEvidenceFilter) ([]model.OperationEvidence, error) {

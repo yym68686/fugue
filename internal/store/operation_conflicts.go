@@ -93,6 +93,10 @@ func cloneOperation(op model.Operation) model.Operation {
 		value := *op.DesiredReplicas
 		op.DesiredReplicas = &value
 	}
+	if op.RetryAt != nil {
+		value := *op.RetryAt
+		op.RetryAt = &value
+	}
 	if op.StartedAt != nil {
 		value := *op.StartedAt
 		op.StartedAt = &value

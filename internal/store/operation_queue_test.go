@@ -17,7 +17,7 @@ func TestQueueTerminalFailureCannotOverwriteClaimOrCancellation(t *testing.T) {
 	op, err = s.GetOperation(op.ID)
 	mustNoErr(t, err)
 	queue := s.OperationQueue()
-	if _, ok, err := queue.TryClaimPendingOperation(op.ID); err != nil || !ok {
+	if _, ok, err := queue.TryClaimPendingOperation(op); err != nil || !ok {
 		t.Fatalf("claim=%v err=%v", ok, err)
 	}
 	expectStatus := func(want string) {
@@ -35,5 +35,28 @@ func TestQueueTerminalFailureCannotOverwriteClaimOrCancellation(t *testing.T) {
 	next = testkit.Must(s.GetOperation(next.ID))(t)
 	if failed, wrote, err := queue.FailBeforeClaim(next, "missing dependency"); err != nil || !wrote || failed.Status != model.OperationStatusFailed {
 		t.Fatalf("pending snapshot was not failed: %s %v %v", failed.Status, wrote, err)
+	}
+}
+
+func TestStaleQueueScanPreservesNewRetryDeadline(t *testing.T) {
+	s, _, running := finalizationFixture(t)
+	testkit.NoErr(t, testkit.Err(s.RequeueManagedOperationGuarded(running, "ready to resume")))
+	queue := s.OperationQueue()
+	scanned := testkit.Must(s.GetOperation(running.ID))(t)
+	next, ok, err := queue.TryClaimPendingOperation(scanned)
+	mustNoErr(t, err)
+	if !ok {
+		t.Fatal("fresh snapshot was not claimed")
+	}
+	wait := testkit.Must(s.DeferManagedOperation(next, model.WaitImageReplication, "copying layers"))(t)
+	if _, ok, err := queue.TryClaimPendingOperation(scanned); err != nil || ok {
+		t.Fatalf("old scan claimed a new wait: claimed=%v err=%v", ok, err)
+	}
+	if _, wrote, err := queue.FailBeforeClaim(scanned, "stale dependency"); err != nil || wrote {
+		t.Fatalf("old scan failed a new wait: wrote=%v err=%v", wrote, err)
+	}
+	current := testkit.Must(s.GetOperation(scanned.ID))(t)
+	if current.Status != model.OperationStatusPending || current.RetryAt == nil || !current.RetryAt.Equal(*wait.RetryAt) {
+		t.Fatalf("retry deadline changed after stale writes: %+v", current.OperationWait)
 	}
 }

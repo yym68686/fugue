@@ -1226,30 +1226,22 @@ func (s *Server) resolveConsumerAssignmentChannels(ctx context.Context, claims p
 				return nil, errors.New("consumer canary policy unavailable")
 			}
 		}
-		// Query the active release and authorized scope, rather than taking a
-		// global top-N window that can silently hide this consumer's assignment.
+		latestByKind, err := s.store.LatestExpectedConsumerSets(ctx, release, claims.ScopeKey, claims.ArtifactKinds)
+		if err != nil {
+			return nil, errors.New("consumer expectation unavailable")
+		}
+		// Preserve the signed identity's ordering independently of SQL row order.
 		for _, kind := range claims.ArtifactKinds {
-			sets, err := s.store.ListPlatformExpectedConsumerSetsContext(ctx, model.PlatformExpectedConsumerSetFilter{
-				ReleaseSetID: releaseSet.ID, ArtifactReleaseID: release.ID, ArtifactKind: kind, ScopeKey: claims.ScopeKey,
-			})
-			if err != nil {
-				return nil, errors.New("consumer expectation unavailable")
-			}
-			var latest *model.PlatformExpectedConsumerSet
-			for i := range sets {
-				if latest == nil || sets[i].Revision > latest.Revision {
-					latest = &sets[i]
-				}
-			}
-			if latest == nil {
+			latest, ok := latestByKind[kind]
+			if !ok {
 				continue
 			}
-			if platformcontrol.ValidateDeclaredTrafficConsumerSet(releaseSet, *latest) != nil {
+			if platformcontrol.ValidateDeclaredTrafficConsumerSet(releaseSet, latest) != nil {
 				return nil, errors.New("consumer expectation differs from signed release membership")
 			}
 			// A newer topology may remove the consumer. Never resurrect its old
 			// assignment by filtering consumer membership before revision selection.
-			owned := platformcontrol.ProjectExpectedConsumerOwners(*latest)
+			owned := platformcontrol.ProjectExpectedConsumerOwners(latest)
 			for _, expected := range owned.Consumers {
 				if channel == model.PlatformArtifactReleaseChannelGray && !platformconfig.TrafficCanaryContains(canaryGroups, expected.Cohort) {
 					continue

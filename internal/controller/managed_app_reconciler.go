@@ -1092,16 +1092,7 @@ func selectManagedAppDesiredApp(managedSnapshot, stored model.App, hasActiveOper
 		backfillManagedAppSource(&app, stored)
 		return app, false
 	}
-	if managedAppBaselineNeedsRecovery(stored) {
-		app := managedSnapshot
-		model.PreserveVerifiedAppCPURequest(&app.Spec, stored.Spec)
-		model.PreserveVerifiedAppMemoryRequest(&app.Spec, stored.Spec)
-		model.PreserveVerifiedAppMemoryLimit(&app.Spec, stored.Spec)
-		backfillManagedAppSource(&app, stored)
-		backfillManagedAppBackingServices(&app, stored)
-		return app, false
-	}
-	if managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored) {
+	if managedAppBaselineNeedsRecovery(stored) || managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored) {
 		app := managedSnapshot
 		model.PreserveVerifiedAppCPURequest(&app.Spec, stored.Spec)
 		model.PreserveVerifiedAppMemoryRequest(&app.Spec, stored.Spec)
@@ -1114,39 +1105,66 @@ func selectManagedAppDesiredApp(managedSnapshot, stored model.App, hasActiveOper
 }
 
 func managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored model.App) bool {
-	if !appHasOnlineRolloutIntent(managedSnapshot) && managedSnapshot.Spec.StorageUnmountOperationID == "" {
-		return false
+	return compareManagedRolloutSnapshot(managedSnapshot, stored).matches
+}
+
+// Equality governs recovery. Computing a bounded list of field names is only
+// necessary when a rejected snapshot is logged. Never expose the field values.
+type rolloutComparison struct {
+	matches     bool
+	path        string
+	left, right any
+}
+
+func compareRolloutInputs(path string, left, right any) rolloutComparison {
+	return rolloutComparison{matches: reflect.DeepEqual(left, right), path: path, left: left, right: right}
+}
+
+func compareManagedRolloutSnapshot(snapshot, stored model.App) rolloutComparison {
+	if !appHasOnlineRolloutIntent(snapshot) && snapshot.Spec.StorageUnmountOperationID == "" {
+		return rolloutComparison{path: "Spec.RolloutIntent"}
 	}
-	// A buildpacks runtime snapshot stores the lifecycle launcher wrapper while
-	// durable intent stores the user's argv. They are the same workload input;
-	// normalize both before deciding whether the in-flight/serving snapshot is
-	// still the current online rollout.
-	managedSnapshot.Spec = normalizeBuildpacksLaunchOverrideSpec(managedSnapshot, managedSnapshot.Spec)
-	stored.Spec = normalizeBuildpacksLaunchOverrideSpec(stored, stored.Spec)
-	if !managedAppRolloutSnapshotIdentityEqual(managedSnapshot, stored) {
-		return false
+	snapshot.Spec = rolloutWorkloadSpec(snapshot)
+	stored.Spec = rolloutWorkloadSpec(stored)
+	identity := compareRolloutInputs("Identity", rolloutIdentity(snapshot), rolloutIdentity(stored))
+	if !identity.matches {
+		return identity
 	}
-	if managedSnapshot.Spec.StorageUnmountOperationID != "" {
-		return reflect.DeepEqual(comparableManagedAppRolloutSnapshot(managedSnapshot), comparableManagedAppRolloutSnapshot(stored))
+	if snapshot.Spec.StorageUnmountOperationID != "" {
+		return compareRolloutInputs("Snapshot", comparableManagedAppRolloutSnapshot(snapshot), comparableManagedAppRolloutSnapshot(stored))
 	}
-	switch strings.TrimSpace(managedSnapshot.Spec.RolloutIntent) {
+	left, right := snapshot.Spec, stored.Spec
+	switch strings.TrimSpace(left.RolloutIntent) {
 	case model.AppRolloutIntentOnlineImageUpdate:
-		return managedAppImageRolloutSnapshotMatchesStored(managedSnapshot, stored)
+		if strings.TrimSpace(left.Image) == "" || strings.TrimSpace(left.Image) != strings.TrimSpace(right.Image) {
+			return rolloutComparison{path: "Spec.Image"}
+		}
+		return compareRolloutInputs("Spec", comparableImageOnlySpec(left), comparableImageOnlySpec(right))
 	case model.AppRolloutIntentOnlineEnvironmentUpdate:
-		return managedAppEnvironmentRolloutSnapshotMatchesStored(managedSnapshot, stored)
+		if !reflect.DeepEqual(left.Env, right.Env) {
+			return rolloutComparison{path: "Spec.Env"}
+		}
+		if !reflect.DeepEqual(left.GeneratedEnv, right.GeneratedEnv) {
+			return rolloutComparison{path: "Spec.GeneratedEnv"}
+		}
+		return compareRolloutInputs("Spec", comparableEnvironmentOnlySpec(left), comparableEnvironmentOnlySpec(right))
 	case model.AppRolloutIntentOnlineResourceUpdate:
-		return managedAppResourceRolloutSnapshotMatchesStored(managedSnapshot, stored)
+		if !reflect.DeepEqual(left.Resources, right.Resources) {
+			return rolloutComparison{path: "Spec.Resources"}
+		}
+		return compareRolloutInputs("Spec", comparableResourceOnlySpec(left), comparableResourceOnlySpec(right))
 	case model.AppRolloutIntentOnlineLifecycleUpdate:
-		return managedAppLifecycleRolloutSnapshotMatchesStored(managedSnapshot, stored)
+		if left.TerminationGracePeriodSeconds != right.TerminationGracePeriodSeconds {
+			return rolloutComparison{path: "Spec.TerminationGracePeriodSeconds"}
+		}
+		return compareRolloutInputs("Spec", comparableLifecycleOnlySpec(left), comparableLifecycleOnlySpec(right))
 	case model.AppRolloutIntentOnlineRestart:
-		return managedAppRestartRolloutSnapshotMatchesStored(managedSnapshot, stored)
-	case model.AppRolloutIntentOnlineConfigUpdate:
-		return managedAppConfigRolloutSnapshotMatchesStored(managedSnapshot, stored)
+		if strings.TrimSpace(left.RestartToken) != strings.TrimSpace(right.RestartToken) {
+			return rolloutComparison{path: "Spec.RestartToken"}
+		}
+		return compareRolloutInputs("Spec", comparableOnlineRestartSnapshotSpec(left), comparableOnlineRestartSnapshotSpec(right))
 	default:
-		return reflect.DeepEqual(
-			comparableManagedAppRolloutSnapshot(managedSnapshot),
-			comparableManagedAppRolloutSnapshot(stored),
-		)
+		return compareRolloutInputs("Snapshot", comparableManagedAppRolloutSnapshot(snapshot), comparableManagedAppRolloutSnapshot(stored))
 	}
 }
 
@@ -1162,14 +1180,16 @@ type managedAppRolloutSnapshot struct {
 }
 
 func comparableManagedAppRolloutSnapshot(app model.App) managedAppRolloutSnapshot {
+	snapshot := rolloutIdentity(app)
 	spec := cloneControllerAppSpec(&app.Spec)
 	if spec != nil {
-		normalized, _ := model.StripFugueInjectedAppEnvFromSpec(*spec)
-		spec = &normalized
-		spec.RolloutIntent = ""
 		spec.StorageUnmountOperationID = ""
-		model.ApplyAppSpecDefaults(spec)
+		snapshot.Spec = comparableOnlineRestartSnapshotSpec(*spec)
 	}
+	return snapshot
+}
+
+func rolloutIdentity(app model.App) managedAppRolloutSnapshot {
 	bindings := comparableManagedAppServiceBindings(app.Bindings)
 	backingServices := comparableManagedAppBackingServices(app.BackingServices)
 	return managedAppRolloutSnapshot{
@@ -1178,7 +1198,6 @@ func comparableManagedAppRolloutSnapshot(app model.App) managedAppRolloutSnapsho
 		ProjectID:       strings.TrimSpace(app.ProjectID),
 		Name:            strings.TrimSpace(app.Name),
 		Route:           app.Route,
-		Spec:            derefControllerAppSpec(spec),
 		Bindings:        bindings,
 		BackingServices: backingServices,
 	}
@@ -1212,14 +1231,6 @@ func comparableManagedAppBackingServices(services []model.BackingService) []mode
 	return out
 }
 
-func managedAppRolloutSnapshotIdentityEqual(left, right model.App) bool {
-	leftSnapshot := comparableManagedAppRolloutSnapshot(left)
-	rightSnapshot := comparableManagedAppRolloutSnapshot(right)
-	leftSnapshot.Spec = model.AppSpec{}
-	rightSnapshot.Spec = model.AppSpec{}
-	return reflect.DeepEqual(leftSnapshot, rightSnapshot)
-}
-
 func storedManagedAppDesiredWithRolloutIntent(managedSnapshot, storedDesired model.App) model.App {
 	if strings.TrimSpace(storedDesired.Spec.RolloutIntent) != "" {
 		return storedDesired
@@ -1230,70 +1241,11 @@ func storedManagedAppDesiredWithRolloutIntent(managedSnapshot, storedDesired mod
 	return storedDesired
 }
 
-func managedAppImageRolloutSnapshotMatchesStored(managedSnapshot, stored model.App) bool {
-	if strings.TrimSpace(managedSnapshot.Spec.Image) == "" ||
-		strings.TrimSpace(managedSnapshot.Spec.Image) != strings.TrimSpace(stored.Spec.Image) {
-		return false
-	}
-	left := comparableImageOnlySpec(managedSnapshot.Spec)
-	right := comparableImageOnlySpec(stored.Spec)
-	return reflect.DeepEqual(left, right)
-}
-
-func managedAppEnvironmentRolloutSnapshotMatchesStored(managedSnapshot, stored model.App) bool {
-	managedSpec, _ := model.StripFugueInjectedAppEnvFromSpec(managedSnapshot.Spec)
-	storedSpec, _ := model.StripFugueInjectedAppEnvFromSpec(stored.Spec)
-	if !reflect.DeepEqual(managedSpec.Env, storedSpec.Env) ||
-		!reflect.DeepEqual(managedSpec.GeneratedEnv, storedSpec.GeneratedEnv) {
-		return false
-	}
-	return reflect.DeepEqual(
-		comparableEnvironmentOnlySpec(managedSnapshot.Spec),
-		comparableEnvironmentOnlySpec(stored.Spec),
-	)
-}
-
-func managedAppResourceRolloutSnapshotMatchesStored(managedSnapshot, stored model.App) bool {
-	if managedDeployOperationResourcesDiffer(managedSnapshot.Spec, stored.Spec) {
-		return false
-	}
-	left := comparableResourceOnlySpec(managedSnapshot.Spec)
-	right := comparableResourceOnlySpec(stored.Spec)
-	return reflect.DeepEqual(left, right)
-}
-
-func managedAppLifecycleRolloutSnapshotMatchesStored(managedSnapshot, stored model.App) bool {
-	if managedSnapshot.Spec.TerminationGracePeriodSeconds != stored.Spec.TerminationGracePeriodSeconds {
-		return false
-	}
-	left := comparableLifecycleOnlySpec(managedSnapshot.Spec)
-	right := comparableLifecycleOnlySpec(stored.Spec)
-	return reflect.DeepEqual(left, right)
-}
-
-func managedAppRestartRolloutSnapshotMatchesStored(managedSnapshot, stored model.App) bool {
-	managedToken := strings.TrimSpace(managedSnapshot.Spec.RestartToken)
-	storedToken := strings.TrimSpace(stored.Spec.RestartToken)
-	if managedToken != storedToken {
-		return false
-	}
-	left := comparableOnlineRestartSnapshotSpec(managedSnapshot.Spec)
-	right := comparableOnlineRestartSnapshotSpec(stored.Spec)
-	return reflect.DeepEqual(left, right)
-}
-
 func comparableOnlineRestartSnapshotSpec(spec model.AppSpec) model.AppSpec {
 	normalized, _ := model.StripFugueInjectedAppEnvFromSpec(spec)
 	normalized.RolloutIntent = ""
 	model.ApplyAppSpecDefaults(&normalized)
 	return normalized
-}
-
-func managedAppConfigRolloutSnapshotMatchesStored(managedSnapshot, stored model.App) bool {
-	return reflect.DeepEqual(
-		comparableManagedAppRolloutSnapshot(managedSnapshot),
-		comparableManagedAppRolloutSnapshot(stored),
-	)
 }
 
 func derefControllerAppSpec(spec *model.AppSpec) model.AppSpec {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -23,6 +24,15 @@ const (
 )
 
 var errInvalidAppListCursor = errors.New("invalid or expired cursor; restart pagination without cursor")
+
+type appListFilter struct {
+	TenantID  string
+	Query     string
+	ProjectID string
+	Domain    string
+	Phase     string
+	SourceRef string
+}
 
 type appListPagination struct {
 	Enabled bool
@@ -52,9 +62,6 @@ type appListPageInfo struct {
 func readAppListPagination(r *http.Request, principal model.Principal, filter appListFilter) (appListPagination, error) {
 	query := r.URL.Query()
 	enabled := query.Has("limit") || query.Has("cursor") || query.Has("sort")
-	if !enabled {
-		return appListPagination{}, nil
-	}
 
 	limit, err := readIntQuery(r, "limit", defaultAppListPageLimit)
 	if err != nil {
@@ -72,6 +79,10 @@ func readAppListPagination(r *http.Request, principal model.Principal, filter ap
 		return appListPagination{}, err
 	}
 
+	if !enabled {
+		limit = 0
+		sortOrder = store.AppListSortCreatedAtAsc
+	}
 	scope := appListCursorScope(principal, filter, sortOrder)
 	options := store.AppListPageOptions{
 		Domain:             filter.Domain,
@@ -86,6 +97,9 @@ func readAppListPagination(r *http.Request, principal model.Principal, filter ap
 		TenantID:           filter.TenantID,
 	}
 	if principal.ActorType == model.ActorTypeWorkload {
+		if strings.TrimSpace(principal.AppID) == "" || strings.TrimSpace(principal.ProjectID) == "" {
+			return appListPagination{}, errors.New("workload app scope is required")
+		}
 		options.WorkloadAppID = principal.AppID
 		options.WorkloadChildren = principal.WorkloadMode == workloadidentity.ModeChildManager
 	}
@@ -99,7 +113,7 @@ func readAppListPagination(r *http.Request, principal model.Principal, filter ap
 		options.Cursor = &cursor
 	}
 
-	return appListPagination{Enabled: true, Options: options, Scope: scope}, nil
+	return appListPagination{Enabled: enabled, Options: options, Scope: scope}, nil
 }
 
 func normalizeAppListSort(raw string) (store.AppListSort, error) {
@@ -130,7 +144,7 @@ func validateAppListFilterLengths(filter appListFilter) error {
 		{label: "phase", limit: 64, value: filter.Phase},
 	}
 	for _, item := range limits {
-		if len(item.value) > item.limit {
+		if utf8.RuneCountInString(item.value) > item.limit {
 			return fmt.Errorf("%s must be at most %d characters", item.label, item.limit)
 		}
 	}

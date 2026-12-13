@@ -507,7 +507,7 @@ func renderAppRequestCompareResult(w io.Writer, result appRequestCompareResult) 
 		if len(result.Request.Resolve) > 0 {
 			pairs = append(pairs, "request_resolve", strings.Join(result.Request.Resolve, ", "))
 		}
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		for _, injection := range result.Request.HeaderInjections {
 			out.Printf("request_header_injection=%s\n", formatAppRequestHeaderInjection(injection))
 		}

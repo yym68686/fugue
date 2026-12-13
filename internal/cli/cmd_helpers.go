@@ -106,7 +106,14 @@ func (ew *errWriter) KVNonEmpty(key, value string) {
 }
 
 func (ew *errWriter) KVs(kv ...string) {
-	for i := 0; i+1 < len(kv); i += 2 {
+	if ew.err != nil {
+		return
+	}
+	if len(kv)%2 != 0 {
+		ew.err = fmt.Errorf("expected key/value pairs, got %d arguments", len(kv))
+		return
+	}
+	for i := 0; i < len(kv); i += 2 {
 		ew.KV(kv[i], kv[i+1])
 	}
 }

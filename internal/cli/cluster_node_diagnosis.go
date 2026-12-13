@@ -169,7 +169,7 @@ func writeClusterNodeDiagnosisHeader(w io.Writer, diagnosis clusterNodeDiagnosis
 			nodeRuntime = strings.TrimSpace(diagnosis.Node.RuntimeID)
 		}
 		pairs := []string{"node", nodeName, "status", nodeStatus, "region", nodeRegion, "runtime_id", nodeRuntime, "summary", strings.TrimSpace(diagnosis.Summary), "janitor_namespace", strings.TrimSpace(diagnosis.JanitorNamespace), "janitor_pod", strings.TrimSpace(diagnosis.JanitorPod)}
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		for _, warning := range diagnosis.Warnings {
 			out.Printf("warning=%s\n", warning)
 		}

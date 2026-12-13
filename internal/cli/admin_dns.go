@@ -184,7 +184,7 @@ func writeDNSNode(w io.Writer, node model.DNSNode) error {
 
 func writeDNSDelegationPreflight(w io.Writer, response model.DNSDelegationPreflightResponse) error {
 	return writeOut(w, func(out *errWriter) {
-		out.Do(writeKVs(out, "pass", fmt.Sprintf("%t", response.Pass), "zone", response.Zone, "probe_name", response.ProbeName, "healthy_nodes", fmt.Sprintf("%d/%d", response.HealthyNodeCount, response.MinHealthyNodes), "dns_bundle_version", firstNonEmpty(response.DNSBundleVersion, "-"), "generated_at", formatTime(response.GeneratedAt)))
+		out.KVs("pass", fmt.Sprintf("%t", response.Pass), "zone", response.Zone, "probe_name", response.ProbeName, "healthy_nodes", fmt.Sprintf("%d/%d", response.HealthyNodeCount, response.MinHealthyNodes), "dns_bundle_version", firstNonEmpty(response.DNSBundleVersion, "-"), "generated_at", formatTime(response.GeneratedAt))
 		out.Println()
 		out.Do(writeDNSPreflightCheckTable(out, response.Checks))
 		out.Println()
@@ -196,7 +196,7 @@ func writeDNSDelegationPreflight(w io.Writer, response model.DNSDelegationPrefli
 
 func writeDNSFullZonePreflight(w io.Writer, response model.DNSFullZonePreflightResponse) error {
 	return writeOut(w, func(out *errWriter) {
-		out.Do(writeKVs(out, "pass", fmt.Sprintf("%t", response.Pass), "zone", response.Zone, "dnssec_status", response.DNSSECStatus, "generated_at", formatTime(response.GeneratedAt)))
+		out.KVs("pass", fmt.Sprintf("%t", response.Pass), "zone", response.Zone, "dnssec_status", response.DNSSECStatus, "generated_at", formatTime(response.GeneratedAt))
 		out.Println()
 		out.Do(writeDNSPreflightCheckTable(out, response.Checks))
 	})

@@ -627,7 +627,7 @@ func (c *CLI) waitForAppImageSyncOperation(client *Client, appID string, op mode
 		!strings.EqualFold(strings.TrimSpace(finalOp.Status), model.OperationStatusCompleted) {
 		return app, finalOp, nil
 	}
-	deployID := queuedDeployOperationID(finalOp.ResultMessage)
+	deployID := explicitQueuedDeployOperationID(*finalOp)
 	if deployID == "" {
 		return app, finalOp, nil
 	}

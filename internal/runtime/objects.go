@@ -2265,7 +2265,7 @@ func appUsesOnlineDurableRolloutStrategy(app model.App) bool {
 	if model.AppUsesExclusiveStorageWriter(app.Spec) {
 		return false
 	}
-	if (!appRolloutIntentIsOnlineDurable(app.Spec.RolloutIntent) && !model.AppZeroDowntimeEnabled(app.Spec) && app.Spec.StorageUnmountOperationID == "") ||
+	if (!model.IsOnlineRolloutIntent(app.Spec.RolloutIntent) && !model.AppZeroDowntimeEnabled(app.Spec) && app.Spec.StorageUnmountOperationID == "") ||
 		!model.AppHasClusterService(app.Spec) ||
 		app.Spec.Replicas <= 0 {
 		return false
@@ -2283,20 +2283,6 @@ func appUsesOnlineDurableRolloutStrategy(app model.App) bool {
 	return model.AppPersistentStorageSpecSupportsSameNodeOnlineRollout(storage)
 }
 
-func appRolloutIntentIsOnlineDurable(intent string) bool {
-	switch strings.TrimSpace(intent) {
-	case model.AppRolloutIntentOnlineLifecycleUpdate,
-		model.AppRolloutIntentOnlineImageUpdate,
-		model.AppRolloutIntentOnlineEnvironmentUpdate,
-		model.AppRolloutIntentOnlineConfigUpdate,
-		model.AppRolloutIntentOnlineRestart,
-		model.AppRolloutIntentOnlineResourceUpdate:
-		return true
-	default:
-		return false
-	}
-}
-
 func appUsesStrictZeroDowntimeDrain(app model.App) bool {
 	if model.AppUsesExclusiveStorageWriter(app.Spec) {
 		return false
@@ -2307,7 +2293,7 @@ func appUsesStrictZeroDowntimeDrain(app model.App) bool {
 	if model.AppZeroDowntimeEnabled(app.Spec) || app.Spec.StorageUnmountOperationID != "" {
 		return true
 	}
-	if appRolloutIntentIsOnlineDurable(app.Spec.RolloutIntent) {
+	if model.IsOnlineRolloutIntent(app.Spec.RolloutIntent) {
 		return !appUsesDurableStorage(app) || appUsesOnlineDurableRolloutStrategy(app)
 	}
 	return normalizeRuntimeAppWorkspaceSpec(app) == nil && normalizeRuntimeAppPersistentStorageSpec(app) == nil
@@ -2360,7 +2346,7 @@ func appRequiresZeroDowntimeRollout(app model.App) bool {
 }
 
 func appUsesValidatedOnlineRollout(app model.App) bool {
-	if (!appRolloutIntentIsOnlineDurable(app.Spec.RolloutIntent) && app.Spec.StorageUnmountOperationID == "") ||
+	if (!model.IsOnlineRolloutIntent(app.Spec.RolloutIntent) && app.Spec.StorageUnmountOperationID == "") ||
 		!model.AppHasClusterService(app.Spec) ||
 		app.Spec.Replicas <= 0 {
 		return false

@@ -9,87 +9,95 @@ import (
 	"fugue/internal/model"
 )
 
+// Both planning and recovery compare the user command, not the Buildpacks
+// launcher, and ignore only environment injected by the platform.
+func rolloutWorkloadSpec(app model.App) model.AppSpec {
+	spec, _ := model.StripFugueInjectedAppEnvFromSpec(app.Spec)
+	return normalizeBuildpacksLaunchOverrideSpec(app, spec)
+}
+
+func deploymentWorkloadSpec(app model.App) model.AppSpec {
+	spec := rolloutWorkloadSpec(app)
+	// A new template consumes these markers. Resources still contains the
+	// effective, authorized CPU and memory requests and limits.
+	spec.CPURequestTemplateMilliCores = nil
+	spec.MemoryRequestTemplateMebibytes = nil
+	spec.MemoryLimitTemplateMebibytes = nil
+	return spec
+}
+
+func sameRolloutSources(current, desired model.App) bool {
+	return reflect.DeepEqual(model.AppOriginSource(current), model.AppOriginSource(desired)) &&
+		reflect.DeepEqual(model.AppBuildSource(current), model.AppBuildSource(desired))
+}
+
 func rolloutIntentForManagedOperation(op model.Operation, currentApp, desiredApp model.App) string {
-	// Command resolution may wrap buildpacks processes with a lifecycle
-	// launcher before this classifier runs. Compare the underlying user argv so
-	// that execution plumbing does not turn an image/config update into an
-	// unplanned restart.
-	currentApp.Spec = normalizeBuildpacksLaunchOverrideSpec(currentApp, currentApp.Spec)
-	desiredApp.Spec = normalizeBuildpacksLaunchOverrideSpec(desiredApp, desiredApp.Spec)
-	// A regular deployment folds the verified effective CPU request into its
-	// new template, consuming this controller-owned immutable-template marker.
-	// Ignore only that bookkeeping in classification; Resources still describes
-	// the actual requested CPU/memory change and participates in the plan.
-	currentApp.Spec.CPURequestTemplateMilliCores = nil
-	currentApp.Spec.MemoryRequestTemplateMebibytes = nil
-	currentApp.Spec.MemoryLimitTemplateMebibytes = nil
-	desiredApp.Spec.CPURequestTemplateMilliCores = nil
-	desiredApp.Spec.MemoryRequestTemplateMebibytes = nil
-	desiredApp.Spec.MemoryLimitTemplateMebibytes = nil
-	if !appSupportsOnlineRolloutIntent(desiredApp) {
+	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil || !appSupportsOnlineRolloutIntent(desiredApp) {
 		return ""
 	}
-	if managedDeployOperationIsRestartOnly(op, currentApp, desiredApp) {
-		return model.AppRolloutIntentOnlineRestart
+	currentApp.Spec = deploymentWorkloadSpec(currentApp)
+	desiredApp.Spec = deploymentWorkloadSpec(desiredApp)
+	current, desired := currentApp.Spec, desiredApp.Spec
+	sameSource := sameRolloutSources(currentApp, desiredApp)
+	if sameSource && managedAppConfigOrRestartChanged(current, desired) {
+		if token := strings.TrimSpace(desired.RestartToken); token != "" && token != strings.TrimSpace(current.RestartToken) && reflect.DeepEqual(comparableRestartSpec(current), comparableRestartSpec(desired)) {
+			return model.AppRolloutIntentOnlineRestart
+		}
+		if reflect.DeepEqual(comparableConfigFileUpdateSpec(current), comparableConfigFileUpdateSpec(desired)) {
+			return model.AppRolloutIntentOnlineConfigUpdate
+		}
 	}
-	if managedDeployOperationIsConfigFileOnly(op, currentApp, desiredApp) {
-		return model.AppRolloutIntentOnlineConfigUpdate
-	}
-	if managedDeployOperationIsImageOnly(op, currentApp, desiredApp) {
+	imageChanged := strings.TrimSpace(current.Image) != strings.TrimSpace(desired.Image) || !sameSource
+	if imageChanged && strings.TrimSpace(desired.Image) != "" && imageUpdatePreservesWorkload(op, current, desired) {
 		return model.AppRolloutIntentOnlineImageUpdate
 	}
-	if managedDeployOperationIsEnvironmentOnly(op, currentApp, desiredApp) {
-		return model.AppRolloutIntentOnlineEnvironmentUpdate
+	if sameSource {
+		environmentChanged := !reflect.DeepEqual(current.Env, desired.Env) || !reflect.DeepEqual(current.GeneratedEnv, desired.GeneratedEnv)
+		if environmentChanged && reflect.DeepEqual(comparableEnvironmentOnlySpec(current), comparableEnvironmentOnlySpec(desired)) {
+			return model.AppRolloutIntentOnlineEnvironmentUpdate
+		}
+		if projectMovedWithinTenant(currentApp, desiredApp) && reflect.DeepEqual(comparableOnlineRestartSnapshotSpec(current), comparableOnlineRestartSnapshotSpec(desired)) {
+			return model.AppRolloutIntentOnlineEnvironmentUpdate
+		}
+		if !reflect.DeepEqual(current.Resources, desired.Resources) && reflect.DeepEqual(comparableResourceOnlySpec(current), comparableResourceOnlySpec(desired)) {
+			return model.AppRolloutIntentOnlineResourceUpdate
+		}
+		if current.TerminationGracePeriodSeconds != desired.TerminationGracePeriodSeconds && reflect.DeepEqual(comparableLifecycleOnlySpec(current), comparableLifecycleOnlySpec(desired)) {
+			return model.AppRolloutIntentOnlineLifecycleUpdate
+		}
 	}
-	if managedDeployOperationIsProjectMoveOnly(op, currentApp, desiredApp) {
-		return model.AppRolloutIntentOnlineEnvironmentUpdate
-	}
-	if managedDeployOperationIsResourceOnly(op, currentApp, desiredApp) {
-		return model.AppRolloutIntentOnlineResourceUpdate
-	}
-	if managedDeployOperationIsLifecycleOnly(op, currentApp, desiredApp) {
-		return model.AppRolloutIntentOnlineLifecycleUpdate
-	}
-	if managedDeployOperationIsZeroDowntimeRestart(op, currentApp, desiredApp) {
+	if managedDeployOperationIsZeroDowntimeRestart(currentApp, desiredApp) {
 		return model.AppRolloutIntentOnlineRestart
 	}
 	return ""
 }
 
-func managedMigrateOperationIsStatelessRuntimeOnly(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.Type != model.OperationTypeMigrate || op.DesiredSpec == nil {
-		return false
-	}
-	if strings.TrimSpace(currentApp.Spec.RuntimeID) == "" ||
-		strings.TrimSpace(desiredApp.Spec.RuntimeID) == "" ||
-		strings.TrimSpace(currentApp.Spec.RuntimeID) == strings.TrimSpace(desiredApp.Spec.RuntimeID) {
-		return false
-	}
-	if currentApp.Spec.Workspace != nil || desiredApp.Spec.Workspace != nil ||
-		currentApp.Spec.PersistentStorage != nil || desiredApp.Spec.PersistentStorage != nil ||
-		currentApp.Spec.VolumeReplication != nil || desiredApp.Spec.VolumeReplication != nil ||
-		currentApp.Spec.Postgres != nil || desiredApp.Spec.Postgres != nil ||
-		currentApp.Spec.Data != nil || desiredApp.Spec.Data != nil {
-		return false
-	}
+func projectMovedWithinTenant(current, desired model.App) bool {
+	tenant := strings.TrimSpace(current.TenantID)
+	from, to := strings.TrimSpace(current.ProjectID), strings.TrimSpace(desired.ProjectID)
+	return tenant != "" && tenant == strings.TrimSpace(desired.TenantID) && from != "" && to != "" && from != to
+}
 
-	currentSpec, _ := model.StripFugueInjectedAppEnvFromSpec(currentApp.Spec)
-	desiredSpec, _ := model.StripFugueInjectedAppEnvFromSpec(desiredApp.Spec)
-	currentSpec = normalizeBuildpacksLaunchOverrideSpec(currentApp, currentSpec)
-	desiredSpec = normalizeBuildpacksLaunchOverrideSpec(desiredApp, desiredSpec)
-	currentSpec.RuntimeID = ""
-	desiredSpec.RuntimeID = ""
-	currentSpec.RolloutIntent = ""
-	desiredSpec.RolloutIntent = ""
-	model.ApplyAppSpecDefaults(&currentSpec)
-	model.ApplyAppSpecDefaults(&desiredSpec)
-	if !reflect.DeepEqual(currentSpec, desiredSpec) {
+func statelessRuntimeMove(current, desired model.AppSpec) bool {
+	from, to := strings.TrimSpace(current.RuntimeID), strings.TrimSpace(desired.RuntimeID)
+	if from == "" || to == "" || from == to {
 		return false
 	}
-	if !reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) {
+	for _, spec := range []*model.AppSpec{&current, &desired} {
+		if spec.Workspace != nil || spec.PersistentStorage != nil || spec.VolumeReplication != nil || spec.Postgres != nil || spec.Data != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func managedMigrateOperationIsStatelessRuntimeOnly(op model.Operation, currentApp, desiredApp model.App) bool {
+	if op.Type != model.OperationTypeMigrate || op.DesiredSpec == nil || !statelessRuntimeMove(currentApp.Spec, desiredApp.Spec) {
 		return false
 	}
-	return reflect.DeepEqual(model.AppBuildSource(currentApp), model.AppBuildSource(desiredApp))
+	current, desired := rolloutWorkloadSpec(currentApp), rolloutWorkloadSpec(desiredApp)
+	current.RuntimeID, desired.RuntimeID = "", ""
+	return sameRolloutSources(currentApp, desiredApp) && reflect.DeepEqual(comparableOnlineRestartSnapshotSpec(current), comparableOnlineRestartSnapshotSpec(desired))
 }
 
 // appWithResolvedLaunchOverride may rewrite a buildpacks command to the
@@ -114,51 +122,6 @@ func rolloutIntentForManagedDesiredState(currentApp, desiredApp model.App) strin
 		Type:        model.OperationTypeDeploy,
 		DesiredSpec: &desiredApp.Spec,
 	}, currentApp, desiredApp)
-}
-
-func managedDeployOperationIsRestartOnly(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
-		return false
-	}
-	currentToken := strings.TrimSpace(currentApp.Spec.RestartToken)
-	desiredToken := strings.TrimSpace(desiredApp.Spec.RestartToken)
-	if desiredToken == "" || desiredToken == currentToken {
-		return false
-	}
-
-	currentSpec := comparableRestartSpec(currentApp.Spec)
-	desiredSpec := comparableRestartSpec(desiredApp.Spec)
-	if !reflect.DeepEqual(currentSpec, desiredSpec) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppBuildSource(currentApp), model.AppBuildSource(desiredApp)) {
-		return false
-	}
-	return true
-}
-
-func managedDeployOperationIsConfigFileOnly(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
-		return false
-	}
-	if !managedAppConfigOrRestartChanged(currentApp.Spec, desiredApp.Spec) {
-		return false
-	}
-	currentSpec := comparableConfigFileUpdateSpec(currentApp.Spec)
-	desiredSpec := comparableConfigFileUpdateSpec(desiredApp.Spec)
-	if !reflect.DeepEqual(currentSpec, desiredSpec) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppBuildSource(currentApp), model.AppBuildSource(desiredApp)) {
-		return false
-	}
-	return true
 }
 
 func managedAppConfigOrRestartChanged(currentSpec, desiredSpec model.AppSpec) bool {
@@ -222,52 +185,13 @@ func comparableRestartSpec(spec model.AppSpec) model.AppSpec {
 	return normalized
 }
 
-func managedDeployOperationIsImageOnly(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
-		return false
+func imageUpdatePreservesWorkload(op model.Operation, current, desired model.AppSpec) bool {
+	left, right := comparableImageOnlySpec(current), comparableImageOnlySpec(desired)
+	// Only a controller-owned rebuild may carry a stateless migration target.
+	if op.RequestedByType == model.ActorTypeSystem && op.RequestedByID == model.OperationRequestedByImageRebuild && statelessRuntimeMove(current, desired) {
+		left.RuntimeID, right.RuntimeID = "", ""
 	}
-	if strings.TrimSpace(desiredApp.Spec.Image) == "" {
-		return false
-	}
-	if strings.TrimSpace(currentApp.Spec.Image) == strings.TrimSpace(desiredApp.Spec.Image) &&
-		reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) &&
-		reflect.DeepEqual(model.AppBuildSource(currentApp), model.AppBuildSource(desiredApp)) {
-		return false
-	}
-
-	currentSpec := comparableImageOnlySpec(currentApp.Spec)
-	desiredSpec := comparableImageOnlySpec(desiredApp.Spec)
-	// A migration can queue an automatic image rebuild when the target runtime
-	// does not yet have the source image. The rebuild deploy intentionally
-	// carries that target runtime, so it is an image update plus a stateless
-	// handoff rather than a generic runtime edit. Keep this exception scoped to
-	// the controller-owned rebuild path and fail closed for every state-bearing
-	// workload.
-	if managedImageRebuildRuntimeHandoff(op, currentApp, desiredApp) {
-		currentSpec.RuntimeID = ""
-		desiredSpec.RuntimeID = ""
-	}
-	return reflect.DeepEqual(currentSpec, desiredSpec)
-}
-
-func managedImageRebuildRuntimeHandoff(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.RequestedByType != model.ActorTypeSystem ||
-		op.RequestedByID != model.OperationRequestedByImageRebuild ||
-		strings.TrimSpace(currentApp.Spec.RuntimeID) == "" ||
-		strings.TrimSpace(desiredApp.Spec.RuntimeID) == "" ||
-		strings.TrimSpace(currentApp.Spec.RuntimeID) == strings.TrimSpace(desiredApp.Spec.RuntimeID) {
-		return false
-	}
-	return currentApp.Spec.Workspace == nil &&
-		currentApp.Spec.PersistentStorage == nil &&
-		currentApp.Spec.VolumeReplication == nil &&
-		currentApp.Spec.Postgres == nil &&
-		currentApp.Spec.Data == nil &&
-		desiredApp.Spec.Workspace == nil &&
-		desiredApp.Spec.PersistentStorage == nil &&
-		desiredApp.Spec.VolumeReplication == nil &&
-		desiredApp.Spec.Postgres == nil &&
-		desiredApp.Spec.Data == nil
+	return reflect.DeepEqual(left, right)
 }
 
 func comparableImageOnlySpec(spec model.AppSpec) model.AppSpec {
@@ -279,51 +203,6 @@ func comparableImageOnlySpec(spec model.AppSpec) model.AppSpec {
 	return normalized
 }
 
-func managedDeployOperationIsEnvironmentOnly(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
-		return false
-	}
-	currentSpec, _ := model.StripFugueInjectedAppEnvFromSpec(currentApp.Spec)
-	desiredSpec, _ := model.StripFugueInjectedAppEnvFromSpec(desiredApp.Spec)
-	if reflect.DeepEqual(currentSpec.Env, desiredSpec.Env) &&
-		reflect.DeepEqual(currentSpec.GeneratedEnv, desiredSpec.GeneratedEnv) {
-		return false
-	}
-	if !reflect.DeepEqual(comparableEnvironmentOnlySpec(currentApp.Spec), comparableEnvironmentOnlySpec(desiredApp.Spec)) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) {
-		return false
-	}
-	return reflect.DeepEqual(model.AppBuildSource(currentApp), model.AppBuildSource(desiredApp))
-}
-
-func managedDeployOperationIsProjectMoveOnly(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
-		return false
-	}
-	if strings.TrimSpace(currentApp.TenantID) == "" ||
-		strings.TrimSpace(currentApp.TenantID) != strings.TrimSpace(desiredApp.TenantID) ||
-		strings.TrimSpace(currentApp.ProjectID) == "" ||
-		strings.TrimSpace(desiredApp.ProjectID) == "" ||
-		strings.TrimSpace(currentApp.ProjectID) == strings.TrimSpace(desiredApp.ProjectID) {
-		return false
-	}
-	currentSpec, _ := model.StripFugueInjectedAppEnvFromSpec(currentApp.Spec)
-	desiredSpec, _ := model.StripFugueInjectedAppEnvFromSpec(desiredApp.Spec)
-	currentSpec.RolloutIntent = ""
-	desiredSpec.RolloutIntent = ""
-	model.ApplyAppSpecDefaults(&currentSpec)
-	model.ApplyAppSpecDefaults(&desiredSpec)
-	if !reflect.DeepEqual(currentSpec, desiredSpec) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) {
-		return false
-	}
-	return reflect.DeepEqual(model.AppBuildSource(currentApp), model.AppBuildSource(desiredApp))
-}
-
 func comparableEnvironmentOnlySpec(spec model.AppSpec) model.AppSpec {
 	normalized, _ := model.StripFugueInjectedAppEnvFromSpec(spec)
 	normalized.Env = nil
@@ -332,32 +211,6 @@ func comparableEnvironmentOnlySpec(spec model.AppSpec) model.AppSpec {
 	normalized.RolloutIntent = ""
 	model.ApplyAppSpecDefaults(&normalized)
 	return normalized
-}
-
-func managedDeployOperationIsResourceOnly(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
-		return false
-	}
-	if !managedDeployOperationResourcesDiffer(currentApp.Spec, desiredApp.Spec) {
-		return false
-	}
-
-	currentSpec := comparableResourceOnlySpec(currentApp.Spec)
-	desiredSpec := comparableResourceOnlySpec(desiredApp.Spec)
-	if !reflect.DeepEqual(currentSpec, desiredSpec) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppBuildSource(currentApp), model.AppBuildSource(desiredApp)) {
-		return false
-	}
-	return true
-}
-
-func managedDeployOperationResourcesDiffer(currentSpec, desiredSpec model.AppSpec) bool {
-	return !reflect.DeepEqual(currentSpec.Resources, desiredSpec.Resources)
 }
 
 func comparableResourceOnlySpec(spec model.AppSpec) model.AppSpec {
@@ -379,28 +232,6 @@ func comparableResourceOnlySpec(spec model.AppSpec) model.AppSpec {
 	return normalized
 }
 
-func managedDeployOperationIsLifecycleOnly(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
-		return false
-	}
-	if currentApp.Spec.TerminationGracePeriodSeconds == desiredApp.Spec.TerminationGracePeriodSeconds {
-		return false
-	}
-
-	currentSpec := comparableLifecycleOnlySpec(currentApp.Spec)
-	desiredSpec := comparableLifecycleOnlySpec(desiredApp.Spec)
-	if !reflect.DeepEqual(currentSpec, desiredSpec) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) {
-		return false
-	}
-	if !reflect.DeepEqual(model.AppBuildSource(currentApp), model.AppBuildSource(desiredApp)) {
-		return false
-	}
-	return true
-}
-
 func comparableLifecycleOnlySpec(spec model.AppSpec) model.AppSpec {
 	normalized, _ := model.StripFugueInjectedAppEnvFromSpec(spec)
 	normalized.RolloutIntent = ""
@@ -409,19 +240,12 @@ func comparableLifecycleOnlySpec(spec model.AppSpec) model.AppSpec {
 	return normalized
 }
 
-func managedDeployOperationIsZeroDowntimeRestart(op model.Operation, currentApp, desiredApp model.App) bool {
-	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
-		return false
-	}
+func managedDeployOperationIsZeroDowntimeRestart(currentApp, desiredApp model.App) bool {
 	if !managedAppRolloutRequiresZeroDowntime(currentApp, desiredApp) {
 		return false
 	}
-	currentSpec, _ := model.StripFugueInjectedAppEnvFromSpec(currentApp.Spec)
-	desiredSpec, _ := model.StripFugueInjectedAppEnvFromSpec(desiredApp.Spec)
-	currentSpec.RolloutIntent = ""
-	desiredSpec.RolloutIntent = ""
-	model.ApplyAppSpecDefaults(&currentSpec)
-	model.ApplyAppSpecDefaults(&desiredSpec)
+	currentSpec := comparableOnlineRestartSnapshotSpec(currentApp.Spec)
+	desiredSpec := comparableOnlineRestartSnapshotSpec(desiredApp.Spec)
 	if !zeroDowntimeRestartInputsDiffer(currentSpec, desiredSpec) {
 		return false
 	}

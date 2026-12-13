@@ -9,6 +9,7 @@ import (
 )
 
 type operationCreatePolicy struct {
+	ImportOperationID                             string
 	SourceSessionID                               string
 	IdempotencyScope, IdempotencyKey, RequestHash string
 	ExpectedAppSpecHash                           string

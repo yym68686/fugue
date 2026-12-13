@@ -26,22 +26,27 @@ func safeRolloutHandoffProbePending(ctx context.Context) error {
 	return fmt.Errorf("%w: promoted release health probe failed", errSafeRolloutCanonicalPending)
 }
 
-func safeRolloutPendingResult(err error) string {
+type rolloutWait struct {
+	Reason  model.OperationWaitReason
+	Message string
+}
+
+func safeRolloutPendingResult(err error) rolloutWait {
 	switch {
 	case errors.Is(err, errSafeRolloutCanonicalEdgePending):
-		return model.OperationResultCanonicalEdgeConfirmation
+		return rolloutWait{model.WaitCanonicalEdge, model.OperationResultCanonicalEdgeConfirmation}
 	case errors.Is(err, errSafeRolloutCanonicalPending):
-		return err.Error()
+		return rolloutWait{model.WaitCanonicalHandoff, err.Error()}
 	case errors.Is(err, errSafeRolloutTrafficPending):
-		return model.OperationResultTrafficConfirmationPending
+		return rolloutWait{model.WaitTrafficConfirmation, model.OperationResultTrafficConfirmationPending}
 	default:
-		return ""
+		return rolloutWait{}
 	}
 }
 
 func (s *Service) recordSafeRolloutCanonicalEdgeWait(ctx context.Context, op model.Operation) error {
 	return retryOperationStore(ctx, 0, s.operationPersistencePending(op.ID, "canonical_edge_wait"), func() error {
-		err := s.Store.RecordManagedOperationStage(ctx, op, model.OperationResultCanonicalEdgeConfirmation)
+		err := s.Store.RecordManagedOperationStage(ctx, op, model.WaitCanonicalEdge, model.OperationResultCanonicalEdgeConfirmation)
 		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
 			return errOperationNoLongerActive
 		}
@@ -51,9 +56,9 @@ func (s *Service) recordSafeRolloutCanonicalEdgeWait(ctx context.Context, op mod
 
 // Requeue the same fenced operation. Its immutable candidate and promotion
 // receipts are the resume cursor, not a new deploy or a new image import.
-func (s *Service) deferSafeRolloutPending(ctx context.Context, op model.Operation, message string) error {
+func (s *Service) deferSafeRolloutPending(ctx context.Context, op model.Operation, wait rolloutWait) error {
 	err := retryOperationStore(ctx, 0, s.operationPersistencePending(op.ID, "safe_rollout_wait"), func() error {
-		_, err := s.Store.RequeueManagedOperationGuarded(op, message)
+		_, err := s.Store.DeferManagedOperation(op, wait.Reason, wait.Message)
 		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
 			return errOperationNoLongerActive
 		}

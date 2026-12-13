@@ -8190,7 +8190,7 @@ paths:
         - in: query
           name: view
           required: false
-          description: The summary view omits app environment values, generated environment definitions, inline files, command and args. Status, resource usage, sources and service bindings are retained. Use the full view or app detail when editing configuration.
+          description: The summary view omits app environment values, generated environment definitions, inline files, command, args and Compose runtime configuration. Status, resource usage, sources and service bindings are retained. Use the full view or app detail when editing configuration.
           schema:
             type: string
             enum: [full, summary]
@@ -8203,18 +8203,21 @@ paths:
             maxLength: 256
         - in: query
           name: q
+          description: Case-insensitive literal substring of searchable app metadata, including public source and verified domain fields when authorized. Percent and underscore are literal. Pagination and sort do not change the matches.
           required: false
           schema:
             type: string
             maxLength: 200
         - in: query
           name: domain
+          description: Case-insensitive literal substring of the route hostname, public URL, base domain or a verified custom domain.
           required: false
           schema:
             type: string
             maxLength: 253
         - in: query
           name: source_ref
+          description: Case-insensitive literal substring of a public source reference field. Stored JSON keys and private configuration are excluded.
           required: false
           schema:
             type: string
@@ -27629,7 +27632,21 @@ components:
           $ref: "#/components/schemas/AppSource"
         queued_deploy_operation_id:
           type: string
-          description: Explicit deployment link recovered from durable import evidence; absent when no link has been recorded. Consumers of older APIs may use the legacy queued-deploy message but must never infer a link from timestamps.
+          readOnly: true
+          description: Deployment linked to a completed import by unambiguous evidence in the same tenant and app. Omitted if the link cannot be verified. Do not infer a link from messages or timestamps.
+        stage:
+          type: string
+          readOnly: true
+          description: Controller stage during an observed wait. Omitted outside a known wait.
+        wait_reason:
+          type: string
+          readOnly: true
+          description: Machine-readable reason for the current wait. Clients must tolerate new values and must not parse result_message to determine readiness.
+        retry_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Earliest time a pending operation may be reconsidered. Other prerequisites can still block it.
         result_message:
           type: string
           description: Latest progress or outcome message. When the controller finalizes an operation as failed, this contains the terminal failure reason rather than the previous progress message; error_message remains the authoritative failure detail.
@@ -27686,6 +27703,23 @@ components:
         desired_replicas:
           type: integer
           format: int32
+        queued_deploy_operation_id:
+          type: string
+          readOnly: true
+          description: Deployment linked to a completed import by unambiguous evidence in the same tenant and app. Omitted if the link cannot be verified. Do not infer a link from messages or timestamps.
+        stage:
+          type: string
+          readOnly: true
+          description: Controller stage during an observed wait. Omitted outside a known wait.
+        wait_reason:
+          type: string
+          readOnly: true
+          description: Machine-readable reason for the current wait. Clients must tolerate new values and must not parse result_message to determine readiness.
+        retry_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: Earliest time a pending operation may be reconsidered. Other prerequisites can still block it.
         result_message:
           type: string
         manifest_path:
@@ -28417,6 +28451,7 @@ components:
       properties:
         lane:
           type: string
+          description: Controller worker pool for this operation. Known lanes include foreground-import, foreground-activate, github-sync-import, github-sync-activate and cpu-request-restore.
         queue_position:
           type: integer
           format: int32

@@ -3,20 +3,17 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"fugue/internal/storagerecovery"
 	"sort"
 	"strings"
 	"time"
 
-	placement "fugue/internal/manageddbplacement"
 	"fugue/internal/model"
 	"fugue/internal/operationcancel"
 	"fugue/internal/pgimage"
+	"fugue/internal/storagerecovery"
 	"fugue/internal/store/internal/appstatuspg"
-	"fugue/internal/store/internal/billingpausepg"
 	"fugue/internal/store/internal/machines"
 	"fugue/internal/store/internal/runtimepg"
 	"fugue/internal/store/operationread"
@@ -1724,14 +1721,7 @@ func (s *Store) pgListAppsViewWithTiming(tenantID string, platformAdmin bool, hy
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	query := `
-SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at
-FROM fugue_apps WHERE ` + appVisiblePhasePredicate
-	if summary {
-		query = `SELECT id, tenant_id, project_id, name, description, source_json, route_json,
-CASE WHEN jsonb_typeof(spec_json)='object' THEN spec_json - ARRAY['env','generated_env','files','command','args','compose_runtime'] ELSE spec_json END,
-status_json, created_at, updated_at FROM fugue_apps WHERE ` + appVisiblePhasePredicate
-	}
+	query := appListSelect(summary) + " WHERE " + appVisiblePhasePredicate
 	args := make([]any, 0, 1)
 	if !platformAdmin {
 		query += ` AND tenant_id = $1`
@@ -2760,6 +2750,7 @@ ORDER BY app_id, updated_at DESC, created_at DESC, id DESC
 			op          model.Operation
 			completedAt sql.NullTime
 		)
+		op.OperationWait = model.OperationWait{}
 		op.Status = model.OperationStatusFailed
 		if err := failureRows.Scan(
 			&op.ID,
@@ -2846,864 +2837,6 @@ WHERE scope = $1
 	return nil
 }
 
-func (s *Store) pgCreateOperation(op model.Operation, policy operationCreatePolicy) (model.Operation, operationCreateOutcome, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("begin create operation transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	// Every app operation creation serializes on the app row. This closes the
-	// race where a scale/deploy could be queued after suspend was accepted but
-	// before the suspended desired state was persisted.
-	lockApp := true
-	app, err := s.pgGetAppTx(ctx, tx, op.AppID, lockApp)
-	if err != nil {
-		return model.Operation{}, operationCreateOutcome{}, mapDBErr(err)
-	}
-	if app.TenantID != op.TenantID {
-		return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-	}
-	var recoveryPlan placement.RecoveryPlan
-	if policy.AppDatabaseRecovery != nil {
-		var existing model.Operation
-		recoveryPlan, existing, err = s.pgPrepareAppDatabaseRecovery(ctx, tx, app, &op, *policy.AppDatabaseRecovery)
-		if err != nil || existing.ID != "" || policy.AppDatabaseRecovery.DryRun {
-			return existing, operationCreateOutcome{ReusedExistingOperation: existing.ID != "", AppDatabaseRecoveryPlan: recoveryPlan}, err
-		}
-	}
-	if held, err := pgRecoveryHeld(ctx, tx, app.ID); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	} else if held {
-		return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("%w: app has an active incident recovery hold", ErrConflict)
-	}
-	if policy.IdempotencyKey != "" {
-		record, err := s.pgGetIdempotencyRecordTx(ctx, tx, policy.IdempotencyScope, op.TenantID, policy.IdempotencyKey, false)
-		if err == nil {
-			if record.RequestHash != policy.RequestHash {
-				return model.Operation{}, operationCreateOutcome{}, ErrIdempotencyMismatch
-			}
-			existing, err := s.pgGetOperationTx(ctx, tx, record.OperationID, false)
-			return existing, operationCreateOutcome{ReusedExistingOperation: true}, mapDBErr(err)
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-	}
-	if err := s.pgHydrateAppBackingServicesWithQueryer(ctx, tx, &app); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if policy.AppDatabaseLocalization != nil {
-		desired, target, err := placement.PrepareLocalization(app, OwnedManagedPostgresSpec(app), *policy.AppDatabaseLocalization)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		op.DesiredSpec = &desired
-		op.TargetRuntimeID = target
-	}
-	if err := rebaseImportDeployConfiguration(&op, app, policy.ImportConfigBase); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if err := reconcileAppRequestResizeSnapshot(&op, app); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if op.Type == model.OperationTypeImport || op.Type == model.OperationTypeDeploy || op.Type == model.OperationTypeAppStorageUnmount {
-		op.ConfigBaseSpec = cloneAppSpec(&app.Spec)
-	}
-	if err := lockDataReferencesTx(ctx, tx, op.TenantID, op.DesiredSpec); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if policy.ExpectedAppSpecHash != "" {
-		if model.AppSpecSHA256(app.Spec) != policy.ExpectedAppSpecHash {
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-		var active bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_operations WHERE app_id=$1 AND status IN ('pending','running','waiting-agent'))`, app.ID).Scan(&active); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if active {
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-	}
-	if err := validateStorageUnmountOperation(op, app, policy.ExpectedAppSpecHash); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if op.DesiredSpec != nil && op.Type != model.OperationTypeAppStorageUnmount && op.Type != model.OperationTypeDatabaseSourceRetire && op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != pgimage.OperationType && op.Type != model.OperationTypeDatabaseResize && !model.IsAppInPlaceResize(op.Type) {
-		if err := reconcileManagedPostgresRuntimeResources(op.DesiredSpec.Postgres, ManagedPostgresSpecForOperation(app, op.ServiceID)); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := applyGeneratedEnvSpec(op.DesiredSpec, &app.Spec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := ensureManagedPostgresPasswordWithExisting(op.DesiredSpec.Postgres, OwnedManagedPostgresSpec(app)); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateManagedPostgresSuspensionForOperation(
-			op.Type,
-			op.DesiredSpec.Postgres,
-			ManagedPostgresSpecForOperation(app, op.ServiceID),
-		); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-	}
-	if !isManagedPostgresExclusiveMutationOperationType(op.Type) {
-		activeDatabaseMutation, err := s.pgHasInFlightManagedPostgresExclusiveMutationTx(ctx, tx, app.ID, "")
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if activeDatabaseMutation {
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-	}
-	if err := validateManagedPostgresActiveForOperation(app, op); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	switch op.Type {
-	case model.OperationTypeImport:
-		if op.DesiredSpec == nil || op.DesiredSource == nil {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		if !isQueuedImportSourceType(op.DesiredSource.Type) {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		if policy.ReuseActiveImageRebuildForApp || policy.RejectActiveImportForApp {
-			existing, err := scanOperation(tx.QueryRowContext(ctx, `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
-FROM fugue_operations
-WHERE app_id = $1
-  AND tenant_id = $2
-  AND type = $3
-  AND status IN ($4, $5, $6)
-ORDER BY created_at ASC, id ASC
-LIMIT 1
-`, app.ID, app.TenantID, model.OperationTypeImport, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent))
-			switch {
-			case err == nil && policy.ReuseActiveImageRebuildForApp &&
-				existing.RequestedByType == model.ActorTypeSystem &&
-				existing.RequestedByID == model.OperationRequestedByImageRebuild:
-				return existing, operationCreateOutcome{
-					ReusedExistingOperation: true,
-					ExistingOperationID:     existing.ID,
-				}, nil
-			case err == nil && policy.RejectActiveImportForApp:
-				return model.Operation{}, operationCreateOutcome{}, ErrConflict
-			case err != nil && !errors.Is(err, sql.ErrNoRows):
-				return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("query active image rebuild operation for app %s: %w", app.ID, err)
-			}
-		}
-		if err := normalizeAppSpecResources(op.DesiredSpec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateAppNetworkMode(*op.DesiredSpec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateManagedPostgresSpecForAppName(app.Name, op.DesiredSpec.Postgres); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		runtimeUsable, err := s.pgRuntimeUsableForAppOperationTx(ctx, tx, app, op.DesiredSpec.RuntimeID, op.TenantID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if !runtimeUsable {
-			return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-		}
-		runtimeType, err := s.pgRuntimeTypeTx(ctx, tx, op.DesiredSpec.RuntimeID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateWorkspaceSpecForRuntime(*op.DesiredSpec, runtimeType); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateFailoverSpec(*op.DesiredSpec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateManagedPostgresRuntimeSpec(op.DesiredSpec.RuntimeID, derefPostgresSpec(op.DesiredSpec.Postgres)); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if op.DesiredSpec.Failover != nil {
-			runtimeUsable, err := s.pgRuntimeUsableForAppOperationTx(ctx, tx, app, op.DesiredSpec.Failover.TargetRuntimeID, op.TenantID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if !runtimeUsable {
-				return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-			}
-			targetRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, op.DesiredSpec.Failover.TargetRuntimeID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateFailoverTargetRuntimeType(targetRuntimeType); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-		}
-		for _, runtimeID := range appManagedPostgresReferencedRuntimeIDs(*op.DesiredSpec) {
-			runtimeUsable, err := s.pgRuntimeUsableForAppOperationTx(ctx, tx, app, runtimeID, op.TenantID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if !runtimeUsable {
-				return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-			}
-			runtimeType, err := s.pgRuntimeTypeTx(ctx, tx, runtimeID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateFailoverTargetRuntimeType(runtimeType); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-		}
-		op.TargetRuntimeID = op.DesiredSpec.RuntimeID
-	case model.OperationTypeAppStorageUnmount:
-		op.TargetRuntimeID = app.Spec.RuntimeID
-	case model.OperationTypeDeploy:
-		if op.DesiredSpec == nil {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		if err := normalizeAppSpecResources(op.DesiredSpec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateAppNetworkMode(*op.DesiredSpec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateManagedPostgresSpecForAppName(app.Name, op.DesiredSpec.Postgres); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		runtimeUsable, err := s.pgRuntimeUsableForAppOperationTx(ctx, tx, app, op.DesiredSpec.RuntimeID, op.TenantID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if !runtimeUsable {
-			return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-		}
-		runtimeType, err := s.pgRuntimeTypeTx(ctx, tx, op.DesiredSpec.RuntimeID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateWorkspaceSpecForRuntime(*op.DesiredSpec, runtimeType); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateFailoverSpec(*op.DesiredSpec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateManagedPostgresRuntimeSpec(op.DesiredSpec.RuntimeID, derefPostgresSpec(op.DesiredSpec.Postgres)); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if op.DesiredSpec.Failover != nil {
-			runtimeUsable, err := s.pgRuntimeUsableForAppOperationTx(ctx, tx, app, op.DesiredSpec.Failover.TargetRuntimeID, op.TenantID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if !runtimeUsable {
-				return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-			}
-			targetRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, op.DesiredSpec.Failover.TargetRuntimeID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateFailoverTargetRuntimeType(targetRuntimeType); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-		}
-		for _, runtimeID := range appManagedPostgresReferencedRuntimeIDs(*op.DesiredSpec) {
-			runtimeUsable, err := s.pgRuntimeUsableForAppOperationTx(ctx, tx, app, runtimeID, op.TenantID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if !runtimeUsable {
-				return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-			}
-			runtimeType, err := s.pgRuntimeTypeTx(ctx, tx, runtimeID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateFailoverTargetRuntimeType(runtimeType); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-		}
-		op.TargetRuntimeID = op.DesiredSpec.RuntimeID
-		if policy.RejectActiveDeployForApp {
-			active, found, err := s.pgFirstActiveDeployOperationForAppTx(ctx, tx, app.ID, op.TenantID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if found {
-				return model.Operation{}, operationCreateOutcome{
-					Decision:            AutoscalingDeployDecisionActiveDeployExists,
-					ExistingOperationID: active.ID,
-				}, nil
-			}
-		}
-		if policy.RejectNoopDeploy && deployOperationDesiredStateAlreadyCurrent(op, app) {
-			return model.Operation{}, operationCreateOutcome{Decision: AutoscalingDeployDecisionAlreadyCurrent}, nil
-		}
-	case model.OperationTypeScale:
-		if op.DesiredReplicas == nil || *op.DesiredReplicas < 0 {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		if model.AppUsesExclusiveStorageWriter(app.Spec) && *op.DesiredReplicas > 1 {
-			return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("%w: exclusive persistent storage supports at most one replica", ErrInvalidInput)
-		}
-		op.TargetRuntimeID = app.Spec.RuntimeID
-	case model.OperationTypeDelete:
-		if strings.TrimSpace(app.Spec.RuntimeID) == "" {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		op.SourceRuntimeID = app.Spec.RuntimeID
-		op.TargetRuntimeID = app.Spec.RuntimeID
-	case model.OperationTypeMigrate:
-		targetRuntimeID := strings.TrimSpace(op.TargetRuntimeID)
-		if op.DesiredSpec != nil {
-			if err := normalizeAppSpecResources(op.DesiredSpec); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateAppNetworkMode(*op.DesiredSpec); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateManagedPostgresSpecForAppName(app.Name, op.DesiredSpec.Postgres); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if strings.TrimSpace(op.DesiredSpec.RuntimeID) == "" {
-				op.DesiredSpec.RuntimeID = targetRuntimeID
-			}
-			if strings.TrimSpace(op.DesiredSpec.RuntimeID) != targetRuntimeID {
-				return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-			}
-			runtimeUsable, err := s.pgRuntimeUsableForAppOperationTx(ctx, tx, app, op.DesiredSpec.RuntimeID, op.TenantID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if !runtimeUsable {
-				return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-			}
-			runtimeType, err := s.pgRuntimeTypeTx(ctx, tx, op.DesiredSpec.RuntimeID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateWorkspaceSpecForRuntime(*op.DesiredSpec, runtimeType); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateFailoverSpec(*op.DesiredSpec); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateManagedPostgresRuntimeSpec(op.DesiredSpec.RuntimeID, derefPostgresSpec(op.DesiredSpec.Postgres)); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if op.DesiredSpec.Failover != nil {
-				runtimeUsable, err := s.pgRuntimeUsableForAppOperationTx(ctx, tx, app, op.DesiredSpec.Failover.TargetRuntimeID, op.TenantID)
-				if err != nil {
-					return model.Operation{}, operationCreateOutcome{}, err
-				}
-				if !runtimeUsable {
-					return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-				}
-				targetRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, op.DesiredSpec.Failover.TargetRuntimeID)
-				if err != nil {
-					return model.Operation{}, operationCreateOutcome{}, err
-				}
-				if err := validateFailoverTargetRuntimeType(targetRuntimeType); err != nil {
-					return model.Operation{}, operationCreateOutcome{}, err
-				}
-			}
-			for _, runtimeID := range appManagedPostgresReferencedRuntimeIDs(*op.DesiredSpec) {
-				runtimeUsable, err := s.pgRuntimeUsableForAppOperationTx(ctx, tx, app, runtimeID, op.TenantID)
-				if err != nil {
-					return model.Operation{}, operationCreateOutcome{}, err
-				}
-				if !runtimeUsable {
-					return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-				}
-				runtimeType, err := s.pgRuntimeTypeTx(ctx, tx, runtimeID)
-				if err != nil {
-					return model.Operation{}, operationCreateOutcome{}, err
-				}
-				if err := validateFailoverTargetRuntimeType(runtimeType); err != nil {
-					return model.Operation{}, operationCreateOutcome{}, err
-				}
-			}
-			targetRuntimeID = op.DesiredSpec.RuntimeID
-		}
-		if targetRuntimeID == "" {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		visible, err := s.pgRuntimeVisibleToTenantTx(ctx, tx, targetRuntimeID, op.TenantID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if !visible {
-			return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-		}
-		if (hasMigrationBlockingPersistentWorkspace(app) && !PermitsStoppedDedicatedPVCMigration(app, op.DesiredSpec)) || (op.DesiredSpec != nil && appSpecHasMigrationBlockingPersistentWorkspace(*op.DesiredSpec)) {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		if appHasManagedPostgresService(app) {
-			targetRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, targetRuntimeID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if err := validateFailoverTargetRuntimeType(targetRuntimeType); err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-		}
-		op.TargetRuntimeID = targetRuntimeID
-		op.SourceRuntimeID = app.Spec.RuntimeID
-	case model.OperationTypeFailover:
-		var inFlightCount int
-		if err := tx.QueryRowContext(ctx, `
-	SELECT COUNT(1)
-FROM fugue_operations
-WHERE app_id = $1
-  AND status IN ($2, $3, $4)
-`, app.ID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).Scan(&inFlightCount); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("count in-flight app operations: %w", err)
-		}
-		if inFlightCount > 0 {
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-		targetRuntimeID := strings.TrimSpace(op.TargetRuntimeID)
-		if targetRuntimeID == "" && app.Spec.Failover != nil {
-			targetRuntimeID = strings.TrimSpace(app.Spec.Failover.TargetRuntimeID)
-		}
-		if targetRuntimeID == "" {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		visible, err := s.pgRuntimeVisibleToTenantTx(ctx, tx, targetRuntimeID, op.TenantID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if !visible {
-			return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-		}
-		targetRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, targetRuntimeID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateFailoverTargetRuntimeType(targetRuntimeType); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		sourceRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, app.Spec.RuntimeID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateFailoverTargetRuntimeType(sourceRuntimeType); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if strings.TrimSpace(app.Spec.RuntimeID) == targetRuntimeID {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		if err := validateFailoverVolumeReplication(app); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		op.SourceRuntimeID = app.Spec.RuntimeID
-		op.TargetRuntimeID = targetRuntimeID
-	case model.OperationTypeDatabaseSwitchover:
-		var inFlightCount int
-		if err := tx.QueryRowContext(ctx, `
-		SELECT COUNT(1)
-	FROM fugue_operations
-	WHERE app_id = $1
-	  AND status IN ($2, $3, $4)
-	`, app.ID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).Scan(&inFlightCount); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("count in-flight app operations: %w", err)
-		}
-		if inFlightCount > 0 {
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-		targetRuntimeID := strings.TrimSpace(op.TargetRuntimeID)
-		if targetRuntimeID == "" {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		visible, err := s.pgRuntimeVisibleToTenantTx(ctx, tx, targetRuntimeID, op.TenantID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if !visible {
-			return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-		}
-		postgresSpec := ManagedPostgresSpecForOperation(app, op.ServiceID)
-		if postgresSpec == nil {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		sourceRuntimeID := strings.TrimSpace(postgresSpec.RuntimeID)
-		if sourceRuntimeID == "" {
-			sourceRuntimeID = strings.TrimSpace(app.Spec.RuntimeID)
-		}
-		if sourceRuntimeID == "" {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		targetRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, targetRuntimeID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateFailoverTargetRuntimeType(targetRuntimeType); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		sourceRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, sourceRuntimeID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateFailoverTargetRuntimeType(sourceRuntimeType); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if sourceRuntimeID == targetRuntimeID {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		op.SourceRuntimeID = sourceRuntimeID
-		op.TargetRuntimeID = targetRuntimeID
-		if op.DesiredSpec == nil {
-			op.DesiredSpec = cloneAppSpec(&app.Spec)
-		}
-	case model.OperationTypeDatabaseLocalize, storagerecovery.OperationType:
-		var inFlightCount int
-		if err := tx.QueryRowContext(ctx, `
-		SELECT COUNT(1)
-		FROM fugue_operations
-		WHERE app_id = $1
-		  AND status IN ($2, $3, $4)
-		`, app.ID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).Scan(&inFlightCount); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("count in-flight app operations: %w", err)
-		}
-		if inFlightCount > 0 {
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-		postgresSpec := ManagedPostgresSpecForOperation(app, op.ServiceID)
-		if postgresSpec == nil {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		sourceRuntimeID := strings.TrimSpace(postgresSpec.RuntimeID)
-		if sourceRuntimeID == "" {
-			sourceRuntimeID = strings.TrimSpace(app.Spec.RuntimeID)
-		}
-		targetRuntimeID := strings.TrimSpace(op.TargetRuntimeID)
-		if targetRuntimeID == "" && op.DesiredSpec != nil && op.DesiredSpec.Postgres != nil {
-			targetRuntimeID = strings.TrimSpace(op.DesiredSpec.Postgres.RuntimeID)
-		}
-		if targetRuntimeID == "" {
-			targetRuntimeID = strings.TrimSpace(app.Spec.RuntimeID)
-		}
-		if sourceRuntimeID == "" || targetRuntimeID == "" {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		visible, err := s.pgRuntimeVisibleToTenantTx(ctx, tx, targetRuntimeID, op.TenantID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if !visible {
-			return model.Operation{}, operationCreateOutcome{}, ErrNotFound
-		}
-		targetRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, targetRuntimeID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateFailoverTargetRuntimeType(targetRuntimeType); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		sourceRuntimeType, err := s.pgRuntimeTypeTx(ctx, tx, sourceRuntimeID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateFailoverTargetRuntimeType(sourceRuntimeType); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if op.DesiredSpec == nil {
-			op.DesiredSpec = cloneAppSpec(&app.Spec)
-		}
-		if op.DesiredSpec == nil {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		if err := normalizeAppSpecResources(op.DesiredSpec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateAppNetworkMode(*op.DesiredSpec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if op.DesiredSpec.Postgres == nil {
-			op.DesiredSpec.Postgres = model.CloneAppPostgresSpec(postgresSpec)
-		}
-		op.DesiredSpec.Postgres.RuntimeID = targetRuntimeID
-		if op.Type == storagerecovery.OperationType {
-			op.DesiredSpec.Postgres.Instances = postgresSpec.Instances
-			op.DesiredSpec.Postgres.SynchronousReplicas = postgresSpec.SynchronousReplicas
-		} else if placement.ManagedPostgresStorageGrowthInPlace(postgresSpec, op.DesiredSpec.Postgres, sourceRuntimeID, targetRuntimeID, op.DesiredSpec.Postgres.PrimaryNodeName) {
-			size := op.DesiredSpec.Postgres.StorageSize
-			op.DesiredSpec.Postgres = model.CloneAppPostgresSpec(postgresSpec)
-			op.DesiredSpec.Postgres.StorageSize = size
-		} else {
-			op.DesiredSpec.Postgres.FailoverTargetRuntimeID = ""
-			op.DesiredSpec.Postgres.Instances = 1
-			op.DesiredSpec.Postgres.SynchronousReplicas = 0
-			op.DesiredSpec.Postgres.PrimaryPlacementPendingRebalance = false
-		}
-		if err := validateManagedPostgresSpecForAppName(app.Name, op.DesiredSpec.Postgres); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		runtimeType, err := s.pgRuntimeTypeTx(ctx, tx, op.DesiredSpec.RuntimeID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateWorkspaceSpecForRuntime(*op.DesiredSpec, runtimeType); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateFailoverSpec(*op.DesiredSpec); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := validateManagedPostgresRuntimeSpec(op.DesiredSpec.RuntimeID, derefPostgresSpec(op.DesiredSpec.Postgres)); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		op.SourceRuntimeID = sourceRuntimeID
-		op.TargetRuntimeID = targetRuntimeID
-	case model.OperationTypeDatabaseSuspend, model.OperationTypeDatabaseResume:
-		if err := s.pgValidateManagedPostgresLifecycleTargetTx(ctx, tx, &app, op.ServiceID); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := prepareManagedPostgresLifecycleOperation(app, &op, op.Type == model.OperationTypeDatabaseSuspend); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		active, err := s.pgActiveOperationsForLifecycleTargetTx(ctx, tx, app.ID, op.ServiceID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if len(active) > 0 {
-			if len(active) == 1 && managedPostgresLifecycleRetryMatches(active[0], op) {
-				return active[0], operationCreateOutcome{
-					ExistingOperationID:     active[0].ID,
-					ReusedExistingOperation: true,
-				}, nil
-			}
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-		if op.Type == model.OperationTypeDatabaseSuspend && appHasDesiredOrCurrentReplicas(app) {
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-		if op.Type == model.OperationTypeDatabaseSuspend {
-			activeBackup, err := s.pgHasActiveAppDatabaseBackupRunForManagedPostgresTx(ctx, tx, app, op.ServiceID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if activeBackup {
-				return model.Operation{}, operationCreateOutcome{}, ErrManagedPostgresBackupInProgressConflict
-			}
-			activeImport, err := s.pgHasActiveAppDatabaseImportJobForManagedPostgresTx(ctx, tx, app, op.ServiceID)
-			if err != nil {
-				return model.Operation{}, operationCreateOutcome{}, err
-			}
-			if activeImport {
-				return model.Operation{}, operationCreateOutcome{}, ErrManagedPostgresImportInProgressConflict
-			}
-		}
-	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:
-		var active bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_operations WHERE app_id=$1 AND status IN ('pending','running','waiting-agent'))`, app.ID).Scan(&active); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if active {
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-		rt, err := s.pgGetRuntimeTx(ctx, tx, app.Spec.RuntimeID, false)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if rt.Type != model.RuntimeTypeManagedShared && rt.Type != model.RuntimeTypeManagedOwned {
-			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-		}
-		if err := prepareAppRequestResizeOperation(app, &op); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-	case model.OperationTypeDatabaseSourceRetire, model.OperationTypeDatabaseReplicaRetire, pgimage.OperationType, model.OperationTypeDatabaseResize:
-		if _, err := s.pgValidateManagedPostgresResizeTargetTx(ctx, tx, &app, op.ServiceID); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		prepare := prepareManagedPostgresResizeOperation
-		if op.Type == pgimage.OperationType {
-			prepare = preparePostgresImageMigration
-		}
-		if op.Type == model.OperationTypeDatabaseSourceRetire {
-			prepare = preparePostgresSourceRetirement
-		}
-		if op.Type == model.OperationTypeDatabaseReplicaRetire {
-			prepare = preparePostgresReplicaRetirement
-		}
-		if err := prepare(app, &op); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		active, err := s.pgActiveOperationsForLifecycleTargetTx(ctx, tx, app.ID, op.ServiceID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if len(active) > 0 {
-			if len(active) == 1 && (sourceRetirementRetryMatches(active[0], op) || managedPostgresResizeRetryMatches(active[0], op) || postgresImageMigrationRetryMatches(active[0], op)) {
-				return active[0], operationCreateOutcome{
-					ExistingOperationID:     active[0].ID,
-					ReusedExistingOperation: true,
-				}, nil
-			}
-			return model.Operation{}, operationCreateOutcome{}, ErrConflict
-		}
-		activeBackup, err := s.pgHasActiveAppDatabaseBackupRunForManagedPostgresTx(ctx, tx, app, op.ServiceID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if activeBackup {
-			return model.Operation{}, operationCreateOutcome{}, ErrManagedPostgresBackupInProgressConflict
-		}
-		activeImport, err := s.pgHasActiveAppDatabaseImportJobForManagedPostgresTx(ctx, tx, app, op.ServiceID)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if activeImport {
-			return model.Operation{}, operationCreateOutcome{}, ErrManagedPostgresImportInProgressConflict
-		}
-		activeRestore, err := s.pgHasActiveAppDatabaseRestoreRunForManagedPostgresTx(ctx, tx, app)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if activeRestore {
-			return model.Operation{}, operationCreateOutcome{}, ErrManagedPostgresRestoreInProgressConflict
-		}
-	default:
-		return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
-	}
-	if operationWouldRunApp(app, op) && appHasSuspendedManagedPostgres(app) {
-		return model.Operation{}, operationCreateOutcome{}, ErrConflict
-	}
-	if err := pgValidateOperationRuntimeReservationsTx(ctx, tx, app.ProjectID, op); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if policy.PostgresResizePreflight != nil {
-		blocked, err := s.pgCheckAutomaticPostgresResizePreflight(ctx, tx, app, op, policy.PostgresResizePreflight)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if blocked {
-			return model.Operation{}, operationCreateOutcome{}, tx.Commit()
-		}
-	}
-
-	now := time.Now().UTC()
-	op.DesiredSpec = cloneAppSpec(op.DesiredSpec)
-	op.DesiredSource = cloneAppSource(op.DesiredSource)
-	op.DesiredOriginSource = cloneAppSource(op.DesiredOriginSource)
-	billing, billingState, _, err := s.pgAccrueTenantBillingTx(ctx, tx, app.TenantID, now)
-	if err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	currentTotal, nextTotal, err := projectedTenantManagedTotalsWithBilling(&billingState, app, op, billing)
-	if err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	currentPublicHourlyRateMicroCents, nextPublicHourlyRateMicroCents, err := projectedTenantPublicRuntimeHourlyRates(&billingState, app, op)
-	if err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if err := validateTenantOperationBilling(
-		billing,
-		currentTotal,
-		nextTotal,
-		currentPublicHourlyRateMicroCents,
-		nextPublicHourlyRateMicroCents,
-	); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if op.Type == model.OperationTypeAppMemoryLimitResize && isOOMRightSizingActor(op) &&
-		(billing.ManagedCap.MemoryMebibytes <= 0 || op.DesiredSpec.Resources.MemoryLimitMebibytes > billing.ManagedCap.MemoryMebibytes/int64(app.Spec.Replicas)) {
-		return model.Operation{}, operationCreateOutcome{}, ErrBillingCapExceeded
-	}
-	if operationWouldRunApp(app, op) || model.IsAppInPlaceResize(op.Type) {
-		if held, err := billingpausepg.Held(ctx, tx, app.TenantID, app.ID); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		} else if held {
-			return model.Operation{}, operationCreateOutcome{}, ErrBillingWorkloadPaused
-		}
-	}
-	if op.ServiceID != "" && op.Type != model.OperationTypeDatabaseSuspend {
-		if held, err := billingpausepg.Held(ctx, tx, app.TenantID, op.ServiceID); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		} else if held {
-			return model.Operation{}, operationCreateOutcome{}, ErrBillingWorkloadPaused
-		}
-	}
-	// Still under the app row lock: reject a new mutation before persistence,
-	// without replacing the existing actionable database validation errors.
-	activeCPUResize, err := s.pgHasActiveAppRequestResizeTx(ctx, tx, app.ID)
-	if err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if activeCPUResize {
-		return model.Operation{}, operationCreateOutcome{}, ErrConflict
-	}
-	op.ID = model.NewID("op")
-	op.Status = model.OperationStatusPending
-	op.ExecutionMode = model.ExecutionModeManaged
-	op.ResultMessage = defaultInFlightOperationMessage(op)
-	op.CreatedAt = now
-	op.UpdatedAt = now
-
-	desiredSpecJSON, err := marshalNullableJSON(op.DesiredSpec)
-	if err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	desiredSourceJSON, err := marshalOperationSourceState(op)
-	if err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO fugue_operations (id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, '', '', '', $16, $17, NULL, NULL)
-`, op.ID, op.TenantID, op.Type, op.Status, op.ExecutionMode, op.RequestedByType, op.RequestedByID, op.AppID, op.ServiceID, op.SourceRuntimeID, op.TargetRuntimeID, intPointerValue(op.DesiredReplicas), desiredSpecJSON, desiredSourceJSON, op.ResultMessage, op.CreatedAt, op.UpdatedAt); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, mapDBErr(err)
-	}
-	if policy.SourceSessionID != "" {
-		var raw []byte
-		if err := tx.QueryRowContext(ctx, `SELECT document FROM fugue_source_upload_sessions WHERE id=$1 FOR UPDATE`, policy.SourceSessionID).Scan(&raw); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, mapDBErr(err)
-		}
-		var session model.SourceUploadSession
-		if err := json.Unmarshal(raw, &session); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if err := recordSourceSessionOperation(&session, op); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		raw, err = json.Marshal(session)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE fugue_source_upload_sessions SET document=$2 WHERE id=$1`, session.ID, raw); err != nil {
-			return model.Operation{}, operationCreateOutcome{}, err
-		}
-	}
-	if err := applyInFlightOperationToAppModel(&app, &op); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if status := app.Status.SourceSync; status != nil &&
-		op.RequestedByType == model.ActorTypeBootstrap && op.RequestedByID == model.OperationRequestedByGitHubSyncController &&
-		(op.Type == model.OperationTypeImport || op.Type == model.OperationTypeDeploy) &&
-		op.DesiredOriginSource != nil && status.Provider == model.AppSourceSyncProviderGitHub &&
-		status.LastCheckedCommitSHA != "" && strings.EqualFold(op.DesiredOriginSource.CommitSHA, status.LastCheckedCommitSHA) {
-		// Persist the check's operation in the same transaction as admission.
-		status.LastReleaseOperationID = op.ID
-		status.LastReleaseCommitSHA = op.DesiredOriginSource.CommitSHA
-	}
-	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if err := s.notifyOperationTx(ctx, tx, op.ID); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, err
-	}
-	if policy.IdempotencyKey != "" {
-		_, err := tx.ExecContext(ctx, `INSERT INTO fugue_idempotency_keys (scope,tenant_id,key,request_hash,status,app_id,operation_id,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)`, policy.IdempotencyScope, op.TenantID, policy.IdempotencyKey, policy.RequestHash, model.IdempotencyStatusCompleted, op.AppID, op.ID, op.CreatedAt)
-		if err != nil {
-			return model.Operation{}, operationCreateOutcome{}, mapDBErr(err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("commit create operation transaction: %w", err)
-	}
-	return op, operationCreateOutcome{Decision: AutoscalingDeployDecisionQueued, AppDatabaseRecoveryPlan: recoveryPlan}, nil
-}
-
 func (s *Store) pgActiveOperationsForLifecycleTargetTx(ctx context.Context, tx *sql.Tx, appID, serviceID string) ([]model.Operation, error) {
 	appID = strings.TrimSpace(appID)
 	serviceID = strings.TrimSpace(serviceID)
@@ -3711,7 +2844,7 @@ func (s *Store) pgActiveOperationsForLifecycleTargetTx(ctx context.Context, tx *
 		return nil, ErrInvalidInput
 	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT `+operationread.Columns+`
 FROM fugue_operations
 WHERE (app_id = $1 OR service_id = $2)
   AND status IN ($3, $4, $5)
@@ -3740,10 +2873,7 @@ func (s *Store) pgListOperationsFiltered(tenantID string, platformAdmin bool, fi
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	columns := `o.id, o.tenant_id, o.type, o.status, o.execution_mode, o.requested_by_type, o.requested_by_id, o.app_id, o.service_id, o.source_runtime_id, o.target_runtime_id, o.desired_replicas, o.result_message, o.manifest_path, o.assigned_runtime_id, o.error_message, o.created_at, o.updated_at, o.started_at, o.completed_at`
-	if includeDesired {
-		columns = `o.id, o.tenant_id, o.type, o.status, o.execution_mode, o.requested_by_type, o.requested_by_id, o.app_id, o.service_id, o.source_runtime_id, o.target_runtime_id, o.desired_replicas, o.desired_spec_json, o.desired_source_json, o.result_message, o.manifest_path, o.assigned_runtime_id, o.error_message, o.created_at, o.updated_at, o.started_at, o.completed_at`
-	}
+	columns := operationread.AliasedColumns(includeDesired)
 
 	query := "SELECT " + columns + "\nFROM fugue_operations o\n"
 	args := make([]any, 0, 6)
@@ -3803,12 +2933,7 @@ func (s *Store) pgListOperationsFiltered(tenantID string, platformAdmin bool, fi
 
 	ops := make([]model.Operation, 0)
 	for rows.Next() {
-		var op model.Operation
-		if includeDesired {
-			op, err = scanOperation(rows)
-		} else {
-			op, err = scanOperationSummary(rows)
-		}
+		op, err := scanOperation(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -3862,7 +2987,7 @@ func (s *Store) pgListConsoleOperationsByApp(tenantID string, platformAdmin bool
 	}
 
 	query := `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT ` + operationread.Columns + `
 FROM fugue_operations
 WHERE app_id = $1
   AND (
@@ -3920,7 +3045,7 @@ func (s *Store) pgListOperationsWithDesiredSourceByApp(tenantID string, platform
 	defer cancel()
 
 	query := `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT ` + operationread.Columns + `
 FROM fugue_operations
 WHERE app_id = $1
   AND desired_source_json IS NOT NULL
@@ -3968,7 +3093,7 @@ func (s *Store) pgListOperationsWithDesiredSourceByApps(tenantID string, platfor
 	defer cancel()
 
 	query := fmt.Sprintf(`
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT `+operationread.Columns+`
 FROM fugue_operations
 WHERE app_id IN (%s)
   AND desired_source_json IS NOT NULL
@@ -4043,6 +3168,12 @@ func (s *Store) pgListImageOperationsByApps(tenantID string, platformAdmin bool,
 	return out, nil
 }
 
+func (s *Store) ListTenantActiveOperations(ctx context.Context, tenantID string) ([]model.Operation, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return operationread.ListTenantActive(ctx, s.db, tenantID)
+}
+
 func (s *Store) pgListActiveOperations() ([]model.Operation, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -4051,7 +3182,7 @@ func (s *Store) pgListActiveOperations() ([]model.Operation, error) {
 
 func (s *Store) pgFirstActiveDeployOperationForAppTx(ctx context.Context, tx *sql.Tx, appID, tenantID string) (model.Operation, bool, error) {
 	op, err := scanOperation(tx.QueryRowContext(ctx, `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT `+operationread.Columns+`
 FROM fugue_operations
 WHERE app_id = $1
   AND tenant_id = $2
@@ -4074,7 +3205,7 @@ func (s *Store) pgGetOperation(id string) (model.Operation, error) {
 	defer cancel()
 
 	op, err := scanOperation(s.db.QueryRowContext(ctx, `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT `+operationread.Columns+`
 FROM fugue_operations
 WHERE id = $1
 `, id))
@@ -4133,7 +3264,7 @@ WHERE operation_id = $1
 	return cloneOperationControllerTimingSegments(segments), nil
 }
 
-func (s *Store) pgTryClaimPendingOperation(id string) (model.Operation, bool, error) {
+func (s *Store) pgTryClaimPendingOperation(id string, expected *model.Operation) (model.Operation, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -4144,7 +3275,7 @@ func (s *Store) pgTryClaimPendingOperation(id string) (model.Operation, bool, er
 	defer tx.Rollback()
 
 	op, err := scanOperation(tx.QueryRowContext(ctx, `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT `+operationread.Columns+`
 FROM fugue_operations
 WHERE id = $1
   AND status = $2
@@ -4157,8 +3288,14 @@ FOR UPDATE SKIP LOCKED
 		}
 		return model.Operation{}, false, fmt.Errorf("try claim pending operation %s: %w", id, err)
 	}
+	// Another worker can claim and defer the same ID between a queue scan
+	// and this row lock. Only the snapshot that passed scheduling may run.
+	if expected != nil && !samePendingSnapshot(op, *expected) {
+		return model.Operation{}, false, nil
+	}
 
 	now := time.Now().UTC()
+	op.OperationWait = model.OperationWait{}
 	if operationRequiresManagedController(op.Type) {
 		op.Status = model.OperationStatusRunning
 		op.ExecutionMode = model.ExecutionModeManaged
@@ -4243,7 +3380,7 @@ WITH next_op AS (
 	FOR UPDATE SKIP LOCKED
 	LIMIT 1
 )
-SELECT o.id, o.tenant_id, o.type, o.status, o.execution_mode, o.requested_by_type, o.requested_by_id, o.app_id, o.service_id, o.source_runtime_id, o.target_runtime_id, o.desired_replicas, o.desired_spec_json, o.desired_source_json, o.result_message, o.manifest_path, o.assigned_runtime_id, o.error_message, o.created_at, o.updated_at, o.started_at, o.completed_at
+SELECT ` + operationread.AliasedColumns(true) + `
 FROM fugue_operations o
 JOIN next_op n ON n.id = o.id
 `
@@ -4256,6 +3393,7 @@ JOIN next_op n ON n.id = o.id
 	}
 
 	now := time.Now().UTC()
+	op.OperationWait = model.OperationWait{}
 	if operationRequiresManagedController(op.Type) {
 		op.Status = model.OperationStatusRunning
 		op.ExecutionMode = model.ExecutionModeManaged
@@ -4293,6 +3431,7 @@ UPDATE fugue_operations
 SET status = $2,
 	execution_mode = $3,
 	assigned_runtime_id = $4,
+ controller_wait = jsonb_build_object('status', $2::text),
 	result_message = $5,
 	started_at = $6,
 	updated_at = $7
@@ -4325,6 +3464,7 @@ func (s *Store) pgDispatchOperationToRuntime(id, runtimeID string) (model.Operat
 		return model.Operation{}, mapDBErr(err)
 	}
 	now := time.Now().UTC()
+	op.OperationWait = model.OperationWait{}
 	op.Status = model.OperationStatusWaitingAgent
 	op.ExecutionMode = model.ExecutionModeAgent
 	op.AssignedRuntimeID = runtimeID
@@ -4407,6 +3547,7 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 	}
 
 	now := time.Now().UTC()
+	op.OperationWait = model.OperationWait{}
 	op.Status = model.OperationStatusCompleted
 	op.UpdatedAt = now
 	op.CompletedAt = &now
@@ -4565,6 +3706,7 @@ func (s *Store) pgFailOperationGuarded(id, message string, guard *operationFinal
 		}
 	}
 	now := time.Now().UTC()
+	op.OperationWait = model.OperationWait{}
 	op.Status = model.OperationStatusFailed
 	op.UpdatedAt = now
 	op.CompletedAt = &now
@@ -4658,6 +3800,7 @@ func (s *Store) pgFailAssignedAgentOperation(id, runtimeID, message string) (mod
 	}
 
 	now := time.Now().UTC()
+	op.OperationWait = model.OperationWait{}
 	op.Status = model.OperationStatusFailed
 	op.UpdatedAt = now
 	op.CompletedAt = &now
@@ -4832,7 +3975,7 @@ func (s *Store) pgListAssignedOperations(runtimeID string) ([]model.Operation, e
 	defer cancel()
 
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT `+operationread.Columns+`
 FROM fugue_operations
 WHERE assigned_runtime_id = $1
   AND status = $2
@@ -4857,7 +4000,7 @@ ORDER BY created_at ASC
 	return ops, nil
 }
 
-func (s *Store) pgRequeueManagedOperationGuarded(id, message string, guard *operationFinalizationGuard) (model.Operation, error) {
+func (s *Store) pgRequeueManagedOperationGuarded(id, message string, reason model.OperationWaitReason, guard *operationFinalizationGuard) (model.Operation, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -4885,6 +4028,10 @@ func (s *Store) pgRequeueManagedOperationGuarded(id, message string, guard *oper
 	}
 
 	requeueManagedOperationState(&op, message)
+	op.OperationWait = model.NewOperationWait(reason, op.Status, op.UpdatedAt)
+	if reason != "" && op.WaitReason == "" {
+		return model.Operation{}, ErrInvalidInput
+	}
 	if err := applyInFlightOperationToAppModel(&app, &op); err != nil {
 		return model.Operation{}, err
 	}
@@ -5673,7 +4820,7 @@ WHERE scope = $1
 
 func (s *Store) pgGetOperationTx(ctx context.Context, tx *sql.Tx, id string, forUpdate bool) (model.Operation, error) {
 	query := `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
+SELECT ` + operationread.Columns + `
 FROM fugue_operations
 WHERE id = $1
 `
@@ -5688,6 +4835,10 @@ WHERE id = $1
 }
 
 func (s *Store) pgUpdateOperationTx(ctx context.Context, tx *sql.Tx, op model.Operation) error {
+	waitJSON, err := operationread.MarshalWait(op)
+	if err != nil {
+		return err
+	}
 	desiredSpecJSON, err := marshalNullableJSON(op.DesiredSpec)
 	if err != nil {
 		return err
@@ -5718,9 +4869,10 @@ SET tenant_id = $2,
 	created_at = $19,
 	updated_at = $20,
 	started_at = $21,
-	completed_at = $22
+	completed_at = $22,
+ controller_wait = $23
 WHERE id = $1
-`, op.ID, op.TenantID, op.Type, op.Status, op.ExecutionMode, op.RequestedByType, op.RequestedByID, op.AppID, op.ServiceID, op.SourceRuntimeID, op.TargetRuntimeID, intPointerValue(op.DesiredReplicas), desiredSpecJSON, desiredSourceJSON, op.ResultMessage, op.ManifestPath, op.AssignedRuntimeID, op.ErrorMessage, op.CreatedAt, op.UpdatedAt, op.StartedAt, op.CompletedAt); err != nil {
+`, op.ID, op.TenantID, op.Type, op.Status, op.ExecutionMode, op.RequestedByType, op.RequestedByID, op.AppID, op.ServiceID, op.SourceRuntimeID, op.TargetRuntimeID, intPointerValue(op.DesiredReplicas), desiredSpecJSON, desiredSourceJSON, op.ResultMessage, op.ManifestPath, op.AssignedRuntimeID, op.ErrorMessage, op.CreatedAt, op.UpdatedAt, op.StartedAt, op.CompletedAt, waitJSON); err != nil {
 		return fmt.Errorf("update operation %s: %w", op.ID, err)
 	}
 	return nil
@@ -5876,27 +5028,6 @@ func scanIdempotencyRecord(scanner sqlScanner) (model.IdempotencyRecord, error) 
 
 func scanOperation(scanner sqlScanner) (model.Operation, error) {
 	return operationread.Scan(scanner)
-}
-
-func scanOperationSummary(scanner sqlScanner) (model.Operation, error) {
-	var op model.Operation
-	var desiredReplicas sql.NullInt64
-	var startedAt sql.NullTime
-	var completedAt sql.NullTime
-	if err := scanner.Scan(&op.ID, &op.TenantID, &op.Type, &op.Status, &op.ExecutionMode, &op.RequestedByType, &op.RequestedByID, &op.AppID, &op.ServiceID, &op.SourceRuntimeID, &op.TargetRuntimeID, &desiredReplicas, &op.ResultMessage, &op.ManifestPath, &op.AssignedRuntimeID, &op.ErrorMessage, &op.CreatedAt, &op.UpdatedAt, &startedAt, &completedAt); err != nil {
-		return model.Operation{}, err
-	}
-	if desiredReplicas.Valid {
-		value := int(desiredReplicas.Int64)
-		op.DesiredReplicas = &value
-	}
-	if startedAt.Valid {
-		op.StartedAt = &startedAt.Time
-	}
-	if completedAt.Valid {
-		op.CompletedAt = &completedAt.Time
-	}
-	return op, nil
 }
 
 func scanImageOperation(scanner sqlScanner) (model.Operation, error) {

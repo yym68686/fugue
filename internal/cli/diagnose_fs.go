@@ -456,7 +456,7 @@ func sanitizeFilesystemDiagnosisResult(result filesystemDiagnosisResult, redact 
 func renderFilesystemDiagnosisResult(w io.Writer, result filesystemDiagnosisResult) error {
 	return writeOut(w, func(out *errWriter) {
 		pairs := []string{"schema_version", result.SchemaVersion, "app", result.App, "app_id", result.AppID, "phase", result.Phase, "component", result.Component, "source", result.Source, "access_mode", result.AccessMode, "path", result.Path, "mount_root", result.MountRoot, "namespace", result.Namespace, "probe_status", result.ProbeStatus, "probe_kind", result.ProbeKind, "selected_pod", result.SelectedPod, "selected_container", result.SelectedContainer, "failure_class", result.FailureClass, "summary", result.Summary, "raw_error", result.RawError, "raw_exec_error", result.RawExecError, "redacted", fmt.Sprintf("%t", result.Redacted)}
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		for _, warning := range result.Warnings {
 			out.Printf("warning=%s\n", warning)
 		}

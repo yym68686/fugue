@@ -102,6 +102,8 @@ func TestLinkedDeploymentRequiresExplicitSameAppLink(t *testing.T) {
 	testkit.Requiref(t, !(report.LinkedDeployOperationID != "" || report.ManagedImageRef != ""), "unrelated artifact linked: %+v", report)
 	build.Status = "completed"
 	build.ResultMessage = "queued deploy operation op_new"
+	testkit.Require(t, linkedDeployOperation(build, []model.Operation{newer}) == nil, "presentation text invented a deployment link")
+	build.QueuedDeployOperationID = newer.ID
 	testkit.Require(t, linkedDeployOperation(build, []model.Operation{newer}) != nil, "explicit link lost")
 	newer.AppID = "app_other"
 	testkit.Require(t, linkedDeployOperation(build, []model.Operation{newer}) == nil, "cross app link accepted")
@@ -114,7 +116,7 @@ func TestDeployWaitFollowsNewlyQueuedDeploy(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/operations/op_build":
-			_ = json.NewEncoder(w).Encode(map[string]any{"operation": model.Operation{ID: "op_build", AppID: "app_demo", Type: "import", Status: "completed", ResultMessage: "queued deploy operation op_deploy"}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"operation": model.Operation{ID: "op_build", AppID: "app_demo", Type: "import", Status: "completed", QueuedDeployOperationID: "op_deploy", ResultMessage: "Build complete"}})
 		case "/v1/operations/op_deploy":
 			called = true
 			_ = json.NewEncoder(w).Encode(map[string]any{"operation": model.Operation{ID: "op_deploy", AppID: "app_demo", Type: "deploy", Status: "failed", ErrorMessage: "sensitive-cluster"}})

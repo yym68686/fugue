@@ -69,8 +69,8 @@ FOR UPDATE SKIP LOCKED`,
 			now := time.Date(2026, time.July, 15, 2, 3, 4, 0, time.UTC)
 			mock.ExpectBegin()
 			mock.ExpectQuery(test.firstQuery).WithArgs(test.firstArgs...).
-				WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "type", "status", "execution_mode", "requested_by_type", "requested_by_id", "app_id", "service_id", "source_runtime_id", "target_runtime_id", "desired_replicas", "desired_spec_json", "desired_source_json", "result_message", "manifest_path", "assigned_runtime_id", "error_message", "created_at", "updated_at", "started_at", "completed_at"}).AddRow(
-					"op_lifecycle", "tenant_demo", test.operationType, model.OperationStatusPending, "", "", "", "app_demo", "service_demo", "runtime_external", "runtime_external", nil, nil, nil, "", "", "", "", now, now, nil, nil,
+				WillReturnRows(pgOperationRows().AddRow(
+					"op_lifecycle", "tenant_demo", test.operationType, model.OperationStatusPending, "", "", "", "app_demo", "service_demo", "runtime_external", "runtime_external", nil, nil, nil, "", "", "", "", now, now, nil, nil, nil,
 				))
 			if test.fullUpdate {
 				mock.ExpectExec(`(?s)UPDATE fugue_operations\s+SET tenant_id = \$2`).WillReturnResult(sqlmock.NewResult(0, 1))
@@ -135,7 +135,7 @@ func TestPGCreateManagedPostgresSuspendLocksExactLifecycleTarget(t *testing.T) {
 	expectRecoveryGuardedAdmissionHydration(mock, appID, pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false))
 	expectPGLifecycleBackingServiceForUpdate(mock, now, tenantID, projectID, appID, serviceID, false)
 	mock.ExpectQuery(`(?s)SELECT tenant_id, app_id.*FROM fugue_service_bindings.*WHERE service_id = \$1.*FOR UPDATE`).WithArgs(serviceID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "app_id"}).AddRow(tenantID, appID))
-	expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, pgLifecycleOperationRows())
+	expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, pgOperationRows())
 	expectPGNoActiveAppDatabaseBackup(mock, appID, "demo-postgres", "demo-postgres")
 	expectPGNoActiveAppDatabaseImport(mock, appID)
 	expectPGLifecycleBillingAccrual(mock, now, tenantID, projectID, appID, serviceID)
@@ -220,13 +220,13 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 			expectRecoveryGuardedAdmissionHydration(mock, appID, pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false))
 			expectPGLifecycleBackingServiceForUpdate(mock, now, tenantID, projectID, appID, serviceID, false)
 			mock.ExpectQuery(`(?s)SELECT tenant_id, app_id.*FROM fugue_service_bindings.*WHERE service_id = \$1.*FOR UPDATE`).WithArgs(serviceID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "app_id"}).AddRow(tenantID, appID))
-			rows := pgLifecycleOperationRows()
+			rows := pgOperationRows()
 			for _, active := range test.active {
 				activeDesiredSpec := desiredSpec
 				if len(active.desiredSpecOverride) > 0 {
 					activeDesiredSpec = active.desiredSpecOverride
 				}
-				rows.AddRow(active.id, active.tenantID, active.typeName, model.OperationStatusPending, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", active.appID, active.serviceID, "runtime_us", "runtime_us", nil, activeDesiredSpec, nil, "database lifecycle queued", "", "", "", now, now, nil, nil)
+				rows.AddRow(active.id, active.tenantID, active.typeName, model.OperationStatusPending, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", active.appID, active.serviceID, "runtime_us", "runtime_us", nil, activeDesiredSpec, nil, "database lifecycle queued", "", "", "", now, now, nil, nil, nil)
 			}
 			expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, rows)
 			mock.ExpectRollback()
@@ -269,11 +269,11 @@ func TestPGGetActiveManagedPostgresLifecycleOperationValidatesTopologyAndDirecti
 			expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0, pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false))
 			expectPGLifecycleBackingServiceForUpdate(mock, now, tenantID, projectID, appID, serviceID, false)
 			mock.ExpectQuery(`(?s)SELECT tenant_id, app_id.*FROM fugue_service_bindings.*WHERE service_id = \$1.*FOR UPDATE`).WithArgs(serviceID).WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "app_id"}).AddRow(tenantID, appID))
-			rows := pgLifecycleOperationRows().AddRow(
+			rows := pgOperationRows().AddRow(
 				opID, tenantID, model.OperationTypeDatabaseSuspend, model.OperationStatusRunning, model.ExecutionModeManaged,
 				model.ActorTypeAPIKey, "requester", appID, serviceID, "runtime_us", "runtime_us", nil,
 				[]byte(`{"postgres":{"password":"must-not-leak-on-conflict","runtime_id":"runtime_us","service_name":"demo-postgres","suspended":true}}`), nil,
-				"database lifecycle running", "", "", "", now, now, now, nil,
+				"database lifecycle running", "", "", "", now, now, now, nil, nil,
 			)
 			expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, rows)
 			mock.ExpectRollback()
@@ -329,7 +329,7 @@ func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T)
 	storedDesired := []byte(`{"image":"ghcr.io/example/original:1","replicas":0,"runtime_id":"runtime_us","postgres":{"database":"demo","user":"demo","password":"secret","service_name":"demo-postgres","runtime_id":"runtime_us","storage_size":"1Gi","instances":1,"suspended":true}}`)
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).WithArgs(opID).
-		WillReturnRows(pgLifecycleOperationRows().AddRow(opID, tenantID, model.OperationTypeDatabaseSuspend, model.OperationStatusRunning, model.ExecutionModeManaged, "", "", appID, targetService, "runtime_us", "runtime_us", nil, storedDesired, []byte("null"), "suspending managed PostgreSQL", "", "", "", now, now, now, nil))
+		WillReturnRows(pgOperationRows().AddRow(opID, tenantID, model.OperationTypeDatabaseSuspend, model.OperationStatusRunning, model.ExecutionModeManaged, "", "", appID, targetService, "runtime_us", "runtime_us", nil, storedDesired, []byte("null"), "suspending managed PostgreSQL", "", "", "", now, now, now, nil, nil))
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0, pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, targetService, false), pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, otherService, false))
 	expectPGLifecycleBackingServiceForUpdate(mock, now, tenantID, projectID, appID, targetService, false)
 	mock.ExpectExec(`(?s)UPDATE fugue_backing_services`).
@@ -351,7 +351,7 @@ func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T)
 				return json.Unmarshal(raw, &spec) == nil && spec.Image == "ghcr.io/example/original:1" &&
 					spec.Replicas == 0 && spec.Postgres == nil
 			}), sqlmock.AnyArg(), "database suspended", "/tmp/managed-app.yaml", "", "", now,
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
+			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`(?s)UPDATE fugue_apps`).
@@ -545,8 +545,8 @@ func (matcher jsonArgument) Match(value driver.Value) bool {
 	return matcher(raw)
 }
 
-func pgLifecycleOperationRows() *sqlmock.Rows {
-	return sqlmock.NewRows([]string{"id", "tenant_id", "type", "status", "execution_mode", "requested_by_type", "requested_by_id", "app_id", "service_id", "source_runtime_id", "target_runtime_id", "desired_replicas", "desired_spec_json", "desired_source_json", "result_message", "manifest_path", "assigned_runtime_id", "error_message", "created_at", "updated_at", "started_at", "completed_at"})
+func pgOperationRows() *sqlmock.Rows {
+	return sqlmock.NewRows([]string{"id", "tenant_id", "type", "status", "execution_mode", "requested_by_type", "requested_by_id", "app_id", "service_id", "source_runtime_id", "target_runtime_id", "desired_replicas", "desired_spec_json", "desired_source_json", "result_message", "manifest_path", "assigned_runtime_id", "error_message", "created_at", "updated_at", "started_at", "completed_at", "controller_wait"})
 }
 
 func expectPGActiveLifecycleOperationsForTarget(mock sqlmock.Sqlmock, appID, serviceID string, rows *sqlmock.Rows) {

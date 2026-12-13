@@ -14,7 +14,8 @@ type representativeReads struct {
 	Repository
 	operations map[string]model.Operation
 	apps       map[string]model.App
-	evidence   []model.OperationEvidence
+	links      map[string]string
+	linkIDs    []string
 	starts     map[string]time.Time
 	filter     Filter
 	timingIDs  []string
@@ -34,8 +35,9 @@ func (r *representativeReads) GetApp(id string) (model.App, error) {
 	}
 	return app, nil
 }
-func (r *representativeReads) ListOperationEvidence(model.OperationEvidenceFilter) ([]model.OperationEvidence, error) {
-	return r.evidence, nil
+func (r *representativeReads) QueuedDeployments(_ context.Context, ids []string) (map[string]string, error) {
+	r.linkIDs = append(r.linkIDs, ids...)
+	return r.links, nil
 }
 func (r *representativeReads) FirstDeployExecutionStarts(_ context.Context, ids []string) (map[string]time.Time, error) {
 	r.timingIDs = ids
@@ -64,14 +66,20 @@ func TestProjectAuthorizationIsBoundToBothOperationAndApp(t *testing.T) {
 	}
 }
 
-func TestProjectionNeverLinksADifferentTenantOrApp(t *testing.T) {
-	op := model.Operation{ID: "parent", AppID: "app", TenantID: "tenant", Type: model.OperationTypeImport, Status: model.OperationStatusCompleted}
-	read := &representativeReads{
-		operations: map[string]model.Operation{"foreign": {TenantID: "foreign", AppID: op.AppID, Type: model.OperationTypeDeploy}, "unrelated": {TenantID: op.TenantID, AppID: "different", Type: model.OperationTypeDeploy}, "related": {TenantID: op.TenantID, AppID: op.AppID, Type: model.OperationTypeDeploy}},
-		evidence:   []model.OperationEvidence{{OperationID: op.ID, Payload: map[string]any{"queued_deploy_operation_id": "foreign"}}, {OperationID: op.ID, Payload: map[string]any{"queued_deploy_operation_id": "unrelated"}}, {OperationID: op.ID, Payload: map[string]any{"queued_deploy_operation_id": "related"}}},
+func TestProjectionOnlyRequestsCompletedImportsOnAuthorizedPage(t *testing.T) {
+	page := []model.Operation{
+		{ID: "first", Type: model.OperationTypeImport, Status: model.OperationStatusCompleted},
+		{ID: "other", Type: model.OperationTypeDeploy, Status: model.OperationStatusCompleted},
+		{ID: "running", Type: model.OperationTypeImport, Status: model.OperationStatusRunning},
+		{ID: "last", Type: model.OperationTypeImport, Status: model.OperationStatusCompleted},
 	}
-	AttachQueuedDeploy(read, &op)
-	testkit.Requiref(t, op.QueuedDeployOperationID == "related", "linked %q", op.QueuedDeployOperationID)
+	reads := &representativeReads{links: map[string]string{"first": "related"}}
+	testkit.NoErr(t, ProjectQueuedDeployments(t.Context(), reads, page))
+	if !reflect.DeepEqual(reads.linkIDs, []string{"first", "last"}) {
+		t.Fatalf("requested links for %q", reads.linkIDs)
+	}
+	testkit.Require(t, page[0].QueuedDeployOperationID == "related", "missing confirmed link")
+	testkit.Require(t, page[3].QueuedDeployOperationID == "", "invented missing link")
 }
 
 func TestTimingProjectionNeverChangesOriginalAttempt(t *testing.T) {
@@ -83,5 +91,6 @@ func TestTimingProjectionNeverChangesOriginalAttempt(t *testing.T) {
 	if err := ProjectFirstDeployStarts(t.Context(), reads, page); err != nil || !page[0].StartedAt.Equal(first) {
 		t.Fatalf("projection failed: %v, %v", page[0].StartedAt, err)
 	}
-	testkit.Require(t, !(!original.StartedAt.Equal(retry) || !reflect.DeepEqual(reads.timingIDs, []string{"deploy"})), "projection changed the attempt snapshot or requested unrelated evidence")
+	testkit.Require(t, original.StartedAt.Equal(retry), "projection changed the attempt snapshot")
+	testkit.Require(t, reflect.DeepEqual(reads.timingIDs, []string{"deploy"}), "requested unrelated evidence")
 }

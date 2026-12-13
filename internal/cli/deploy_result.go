@@ -282,7 +282,7 @@ func renderDeploymentResult(w io.Writer, result deploymentResult) error {
 			appendIf(&pairs, request.HTTPStatus > 0, "http_status", fmt.Sprint(request.HTTPStatus))
 			appendIf(&pairs, request.RequestID != "", "request_id", request.RequestID)
 			appendIf(&pairs, request.TraceID != "", "trace_id", request.TraceID)
-			out.Do(writeKVs(out, pairs...))
+			out.KVs(pairs...)
 		}
 		for _, op := range result.Operations {
 			out.Printf("operation=%s status=%s\n", op.ID, op.Status)
@@ -368,10 +368,7 @@ func (c *CLI) newOpsResultCommand() *cobra.Command {
 }
 
 func explicitQueuedDeployOperationID(op model.Operation) string {
-	if op.QueuedDeployOperationID != "" {
-		return deploymentPublicID(op.QueuedDeployOperationID)
-	}
-	return deploymentPublicID(queuedDeployOperationID(op.ResultMessage))
+	return deploymentPublicID(op.QueuedDeployOperationID)
 }
 
 func publicServingState(app model.App) deploymentServingState {

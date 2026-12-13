@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
-	"fugue/internal/operationqueue"
+	"fugue/internal/operationqueue/policy"
 	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -64,7 +64,7 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 	}
 	testkit.NoErr(t, s.deferSafeRolloutPending(context.Background(), op, safeRolloutPendingResult(err)))
 	pending, _ := st.GetOperation(op.ID)
-	testkit.Require(t, !(!model.OperationWaitingForTrafficConfirmation(pending) || pending.CompletedAt != nil || operationqueue.RetryReady(pending, pending.UpdatedAt) || !operationqueue.RetryReady(pending, pending.UpdatedAt.Add(30*time.Second))), "pending state/backoff lost", pending)
+	assertRolloutWait(t, pending, model.WaitTrafficConfirmation)
 	attempt, _, _ := st.FindReleaseAttemptForOperation(op.ID)
 	testkit.Require(t, !(attempt.Status != model.ReleaseAttemptStatusRollingOut || attempt.FinishedAt != nil || attempt.Confidence == model.OperationEvidenceConfidenceConfirmed), "pending attempt became terminal", attempt)
 	steps, _ := st.ListReleaseSteps(candidate.TenantID, true, attempt.ID)
@@ -101,7 +101,8 @@ func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
 	testkit.Requiref(t, errors.Is(wait, errSafeRolloutCanonicalPending), "missing canonical wait: %v", wait)
 	mustNoErr(t, s.deferSafeRolloutPending(ctx, op, safeRolloutPendingResult(wait)))
 	pending, err := st.GetOperation(op.ID)
-	testkit.Require(t, !(err != nil || !model.OperationWaitingForCanonicalHandoff(pending) || pending.CompletedAt != nil || operationqueue.RetryReady(pending, pending.UpdatedAt) || !operationqueue.RetryReady(pending, pending.UpdatedAt.Add(30*time.Second))), "canonical wait did not remain pending with backoff", pending, err)
+	mustNoErr(t, err)
+	assertRolloutWait(t, pending, model.WaitCanonicalHandoff)
 	attempt, _, _ := st.FindReleaseAttemptForOperation(op.ID)
 	steps, _ := st.ListReleaseSteps(candidate.TenantID, true, attempt.ID)
 	waitRecorded := false
@@ -116,12 +117,28 @@ func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
 	testkit.Require(t, !(err != nil || resumed == nil || !resumed.AlreadyPromoted || resumed.Candidate.ID != state.Candidate.ID), "handoff retry did not recover the serving revision", resumed, err)
 }
 
+func assertRolloutWait(t *testing.T, op model.Operation, reason model.OperationWaitReason) {
+	t.Helper()
+	if op.Status != model.OperationStatusPending || op.CompletedAt != nil {
+		t.Fatalf("expected nonterminal pending operation, status=%q completed=%v", op.Status, op.CompletedAt)
+	}
+	if op.WaitReason != reason {
+		t.Fatalf("wait reason=%q, want %q", op.WaitReason, reason)
+	}
+	if policy.RetryReady(op, op.UpdatedAt.Add(29*time.Second)) {
+		t.Fatal("retried before 30 seconds")
+	}
+	if !policy.RetryReady(op, op.UpdatedAt.Add(30*time.Second)) {
+		t.Fatal("retry did not become eligible after 30 seconds")
+	}
+}
+
 func TestSafeRolloutPendingDoesNotOverrideCancellation(t *testing.T) {
 	st, _, _, op := newSafeRolloutTestState(t)
 	op, _, _ = st.TryClaimPendingOperation(op.ID)
 	testkit.NoErr(t, testkit.Err(cancelFixtureOperation(st, op, "operator canceled")))
 	s := &Service{Store: st}
-	mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, model.OperationResultCanonicalHandoffPending))
+	mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, safeRolloutPendingResult(errSafeRolloutCanonicalPending)))
 	after, _ := st.GetOperation(op.ID)
 	testkit.Require(t, after.Status == model.OperationStatusCanceled, "concurrent cancellation overwritten", after)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -156,7 +173,7 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			if err := s.completeSafeZeroDowntimeRollout(context.Background(), op, state); !errors.Is(err, errSafeRolloutTrafficPending) {
 				t.Fatal("canary timeout must remain pending", err)
 			}
-			mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, model.OperationResultTrafficConfirmationPending))
+			mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, safeRolloutPendingResult(errSafeRolloutTrafficPending)))
 			op, claimed, err = st.TryClaimPendingOperation(op.ID)
 			testkit.Require(t, !(err != nil || !claimed), "reclaim", err)
 			restarted := newService()

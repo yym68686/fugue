@@ -35,7 +35,7 @@ func TestImageReplicationRetryDoesNotStarveLaterOperation(t *testing.T) {
 	var q operationqueue.Queue
 	claimed, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != first.ID), "claim first operation: found=%v op=%s err=%v", found, claimed.ID, err)
-	testkit.NoErr(t, testkit.Err(stateStore.RequeueManagedOperation(first.ID, model.OperationResultDeployImageReplicationPending+": image is being replicated")), "requeue first operation")
+	testkit.NoErr(t, testkit.Err(stateStore.DeferManagedOperation(claimed, model.WaitImageReplication, "preparing replica")), "requeue first operation")
 	second, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: secondApp.ID})
 	testkit.NoErrf(t, err, "create second operation: %v", err)
 	claimed, found, err = q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)

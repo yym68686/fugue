@@ -755,74 +755,83 @@ func (s *Service) handleClaimedOperation(ctx context.Context, op model.Operation
 	switch op.ExecutionMode {
 	case model.ExecutionModeManaged:
 		if err := s.executeManagedOperation(ctx, op); err != nil {
-			if errors.Is(err, errStorageUnmountUnsettled) {
-				s.Logger.Printf("operation %s retained active pending storage unmount verification: %v", op.ID, err)
-				return nil
-			}
-			if message := safeRolloutPendingResult(err); message != "" {
-				return s.deferSafeRolloutPending(ctx, op, message)
-			}
-			if errors.Is(err, errAppRequestResizeUnsettled) {
-				s.Logger.Printf("operation %s retained active pending app resource request resize verification: %v", op.ID, err)
-				return nil
-			}
-			if errors.Is(err, context.Canceled) {
-				if op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == model.OperationTypeDatabaseReplicaRetire || op.Type == pgimage.OperationType || op.Type == model.OperationTypeAppStorageUnmount {
-					// Keep a possibly accepted image mutation running and
-					// non-cancellable. The recovery observer resumes its journal.
-					return err
-				}
-				if _, requeueErr := s.Store.RequeueManagedOperationGuarded(op, "operation requeued after controller interruption"); requeueErr != nil && !errors.Is(requeueErr, store.ErrConflict) {
-					s.Logger.Printf("operation %s requeue after interruption failed: %v", op.ID, requeueErr)
-				}
-				return err
-			}
-			if errors.Is(err, errManagedPostgresLifecycleOwnershipUnknown) {
-				if _, requeueErr := s.Store.RequeueManagedOperationGuarded(op, "operation requeued because managed postgres lifecycle ownership could not be verified"); requeueErr != nil && !errors.Is(requeueErr, store.ErrConflict) && !errors.Is(requeueErr, store.ErrNotFound) {
-					// Keep the operation running when the Store is unavailable. Startup
-					// recovery will requeue managed operations once persistence returns.
-					s.Logger.Printf("operation %s requeue after lifecycle ownership check failed: %v", op.ID, requeueErr)
-				}
-				return nil
-			}
-			if errors.Is(err, errOperationNoLongerActive) {
-				s.Logger.Printf("operation %s stopped before completion: %v", op.ID, err)
-				return nil
-			}
-			if errors.Is(err, errPostgresSourceRetirementUnsettled) || errors.Is(err, errPostgresReplicaRetirementUnsettled) || errors.Is(err, errPostgresImageMigrationUnsettled) {
-				s.Logger.Printf("operation %s retained active pending database verification: %v", op.ID, err)
-				return nil
-			}
-			if errors.Is(err, errManagedPostgresResizeUnsettled) {
-				// A Pod /resize request may already be committed even when its
-				// response or later verification failed. Keep the operation Running
-				// so database mutation interlocks remain held. Recovery or explicit
-				// cancellation must prove the terminal state; never fall back to a
-				// Pod restart or mark the mutation failed automatically.
-				s.Logger.Printf("operation %s retained active after unsettled managed postgres resize: %v", op.ID, err)
-				return nil
-			}
-			if errors.Is(err, errRegistryGCRunning) {
-				if _, requeueErr := s.Store.RequeueManagedOperationGuarded(op, "operation requeued while registry garbage collection is running"); requeueErr != nil && !errors.Is(requeueErr, store.ErrConflict) {
-					s.Logger.Printf("operation %s requeue during registry GC failed: %v", op.ID, requeueErr)
-				}
-				return nil
-			}
-			s.Logger.Printf("operation %s failed: %v", op.ID, err)
-			if failed, failErr := s.finalizeManagedOperation(ctx, op, model.OperationStatusFailed, func() (model.Operation, error) { return s.Store.FailManagedOperationGuarded(op, err.Error()) }); failErr != nil {
-				s.Logger.Printf("operation %s fail update error: %v", op.ID, failErr)
-			} else {
-				s.failReleaseAttemptForOperation(failed, err.Error())
-				s.logOperationAppEvent("failed", "error", failed, s.appForOperationEvent(failed), err.Error(), map[string]any{
-					"elapsed_ms": operationElapsedMilliseconds(failed, time.Now().UTC()),
-				})
-			}
+			return s.handleManagedOperationError(ctx, op, err)
 		}
 	case model.ExecutionModeAgent:
 		s.Logger.Printf("operation %s dispatched to runtime %s", op.ID, op.AssignedRuntimeID)
 	default:
 		s.Logger.Printf("operation %s has unknown execution mode %s", op.ID, op.ExecutionMode)
 	}
+	return nil
+}
+
+func (s *Service) handleManagedOperationError(ctx context.Context, op model.Operation, err error) error {
+	if errors.Is(err, errStorageUnmountUnsettled) {
+		s.Logger.Printf("operation %s retained active pending storage unmount verification: %v", op.ID, err)
+		return nil
+	}
+	if wait := safeRolloutPendingResult(err); wait.Reason != "" {
+		return s.deferSafeRolloutPending(ctx, op, wait)
+	}
+	if errors.Is(err, errAppRequestResizeUnsettled) {
+		s.Logger.Printf("operation %s retained active pending app resource request resize verification: %v", op.ID, err)
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		if op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == model.OperationTypeDatabaseReplicaRetire || op.Type == pgimage.OperationType || op.Type == model.OperationTypeAppStorageUnmount {
+			// Keep a possibly accepted image mutation running and
+			// non-cancellable. The recovery observer resumes its journal.
+			return err
+		}
+		if _, requeueErr := s.Store.RequeueManagedOperationGuarded(op, "operation requeued after controller interruption"); requeueErr != nil && !errors.Is(requeueErr, store.ErrConflict) {
+			s.Logger.Printf("operation %s requeue after interruption failed: %v", op.ID, requeueErr)
+		}
+		return err
+	}
+	if errors.Is(err, errManagedPostgresLifecycleOwnershipUnknown) {
+		if _, requeueErr := s.Store.RequeueManagedOperationGuarded(op, "operation requeued because managed postgres lifecycle ownership could not be verified"); requeueErr != nil && !errors.Is(requeueErr, store.ErrConflict) && !errors.Is(requeueErr, store.ErrNotFound) {
+			// Keep the operation running when the Store is unavailable. Startup
+			// recovery will requeue managed operations once persistence returns.
+			s.Logger.Printf("operation %s requeue after lifecycle ownership check failed: %v", op.ID, requeueErr)
+		}
+		return nil
+	}
+	if errors.Is(err, errOperationNoLongerActive) {
+		s.Logger.Printf("operation %s stopped before completion: %v", op.ID, err)
+		return nil
+	}
+	if errors.Is(err, errPostgresSourceRetirementUnsettled) || errors.Is(err, errPostgresReplicaRetirementUnsettled) || errors.Is(err, errPostgresImageMigrationUnsettled) {
+		s.Logger.Printf("operation %s retained active pending database verification: %v", op.ID, err)
+		return nil
+	}
+	if errors.Is(err, errManagedPostgresResizeUnsettled) {
+		// A Pod /resize request may already be committed even when its
+		// response or later verification failed. Keep the operation Running
+		// so database mutation interlocks remain held. Recovery or explicit
+		// cancellation must prove the terminal state; never fall back to a
+		// Pod restart or mark the mutation failed automatically.
+		s.Logger.Printf("operation %s retained active after unsettled managed postgres resize: %v", op.ID, err)
+		return nil
+	}
+	if errors.Is(err, errRegistryGCRunning) {
+		if _, requeueErr := s.Store.RequeueManagedOperationGuarded(op, "operation requeued while registry garbage collection is running"); requeueErr != nil && !errors.Is(requeueErr, store.ErrConflict) {
+			s.Logger.Printf("operation %s requeue during registry GC failed: %v", op.ID, requeueErr)
+		}
+		return nil
+	}
+
+	s.Logger.Printf("operation %s failed: %v", op.ID, err)
+	failed, failErr := s.finalizeManagedOperation(ctx, op, model.OperationStatusFailed, func() (model.Operation, error) {
+		return s.Store.FailManagedOperationGuarded(op, err.Error())
+	})
+	if failErr != nil {
+		s.Logger.Printf("operation %s fail update error: %v", op.ID, failErr)
+		return nil
+	}
+	s.failReleaseAttemptForOperation(failed, err.Error())
+	s.logOperationAppEvent("failed", "error", failed, s.appForOperationEvent(failed), err.Error(), map[string]any{
+		"elapsed_ms": operationElapsedMilliseconds(failed, time.Now().UTC()),
+	})
 	return nil
 }
 
@@ -840,7 +849,7 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		if op.Type != model.OperationTypeImport {
 			s.recordOperationControllerTiming(op.ID, timer.Segments())
 		}
-		timer.Log(s.Logger, "managed_operation", op, err, safeRolloutPendingResult(err) != "")
+		timer.Log(s.Logger, "managed_operation", op, err, safeRolloutPendingResult(err).Reason != "")
 	}()
 
 	app, err := s.Store.GetApp(op.AppID)
@@ -850,7 +859,6 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		}
 		return fmt.Errorf("load app %s: %w", op.AppID, err)
 	}
-	currentApp := app
 	if billingpause.OperationStartsWorkload(app, op) {
 		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, app.ID); err != nil {
 			return err
@@ -862,11 +870,6 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		}
 	}
 	timer.Mark("load_app")
-	var completionDesiredSpec *model.AppSpec
-	// A migration cutover may only be recorded after the same operation's
-	// target-image preflight succeeded. The boolean is deliberately ephemeral;
-	// the durable proof is written into the migration ledger by the gate below.
-	imagePreflightVerified := false
 	s.markReleaseAttemptOperationRunning(op, app)
 
 	switch op.Type {
@@ -898,469 +901,36 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		if op.DesiredSpec == nil {
 			return fmt.Errorf("deploy operation %s missing desired spec", op.ID)
 		}
-		if completed, err := s.completeStaleDeployOperationIfNeeded(ctx, op, currentApp); err != nil {
+		if completed, err := s.completeStaleDeployOperationIfNeeded(ctx, op, app); err != nil {
 			return err
 		} else if completed {
 			timer.Mark("stale_deploy_skip")
 			return nil
 		}
-		if model.RolloutConstraintPolicyOnlyChange(currentApp.Spec, op) {
+		if model.RolloutConstraintPolicyOnlyChange(app.Spec, op) {
 			if err := s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
 				return err
 			}
 			message := "rollout constraint policy recorded; executable and serving state unchanged"
 			completed, err := s.finalizeManagedOperation(ctx, op, model.OperationStatusCompleted, func() (model.Operation, error) {
-				return s.Store.CompleteRolloutConstraintPolicyOperation(op, currentApp, message)
+				return s.Store.CompleteRolloutConstraintPolicyOperation(op, app, message)
 			})
 			if err != nil {
 				return fmt.Errorf("record rollout constraint policy: %w", err)
 			}
-			s.logOperationAppEvent("completed", "info", completed, currentApp, message, nil)
+			s.logOperationAppEvent("completed", "info", completed, app, message, nil)
 			return nil
 		}
-		app.Spec = *op.DesiredSpec
-		buildSource := model.AppBuildSource(app)
-		if op.DesiredSource != nil {
-			buildSource = model.CloneAppSource(op.DesiredSource)
-		}
-		originSource := model.AppOriginSource(app)
-		if op.DesiredOriginSource != nil {
-			originSource = model.CloneAppSource(op.DesiredOriginSource)
-		}
-		model.SetAppSourceState(&app, originSource, buildSource)
-		// Live PostgreSQL placement is persisted only by the idle managed-app
-		// reconciliation path. An active deploy must not fold a separately
-		// observed placement into its generic completion transaction.
-	case model.OperationTypeScale:
-		if op.DesiredReplicas == nil {
-			return fmt.Errorf("scale operation %s missing desired replicas", op.ID)
-		}
-		app.Spec.Replicas = *op.DesiredReplicas
-	case model.OperationTypeDelete:
-	case model.OperationTypeMigrate:
-		if op.DesiredSpec != nil {
-			if model.AppPersistentStorageSpecUsesMovableRWO(op.DesiredSpec.PersistentStorage) &&
-				currentApp.Spec.PersistentStorage != nil && !model.AppPersistentStorageSpecIsMigratable(currentApp.Spec.PersistentStorage) &&
-				!store.PermitsStoppedDedicatedPVCMigration(currentApp, op.DesiredSpec) {
-				return fmt.Errorf("offline migration source changed since preflight; refusing volume copy")
-			}
-			app.Spec = migrateDesiredSpecForManagedOperation(currentApp, *op.DesiredSpec)
-			completionDesiredSpec = cloneControllerAppSpec(&app.Spec)
-		} else {
-			if op.TargetRuntimeID == "" {
-				return fmt.Errorf("migrate operation %s missing target runtime", op.ID)
-			}
-			app.Spec.RuntimeID = op.TargetRuntimeID
-		}
-		// A move owns placement only. Rebase it onto the latest stable source so
-		// a queued migration cannot roll back an intervening deploy or build.
-		model.SetAppSourceState(&app, model.AppOriginSource(currentApp), model.AppBuildSource(currentApp))
+
+	case model.OperationTypeScale, model.OperationTypeMigrate, model.OperationTypeDelete:
 	default:
 		return fmt.Errorf("unsupported operation type %s", op.Type)
 	}
-	if op.Type != model.OperationTypeDelete {
-		if normalizedApp, changed := s.normalizeManagedAppRuntimeImageRefs(app); changed {
-			app = normalizedApp
-			switch op.Type {
-			case model.OperationTypeDeploy,
-				model.OperationTypeMigrate,
-				model.OperationTypeFailover,
-				model.OperationTypeDatabaseSwitchover,
-				model.OperationTypeDatabaseLocalize, storagerecovery.OperationType:
-				completionDesiredSpec = cloneControllerAppSpec(&app.Spec)
-			}
-		}
-	}
-	timer.Mark("prepare_operation")
-
-	if err := s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
-		return err
-	}
-	timer.Mark("operation_active_check")
-
-	app, err = store.OverlayDesiredManagedPostgres(app)
-	if err != nil {
-		return fmt.Errorf("overlay desired managed postgres state for app %s: %w", app.ID, err)
-	}
-	timer.Mark("overlay_postgres")
-	postgresPlacements, err := s.managedPostgresPlacements(ctx, app)
-	if err != nil {
-		return fmt.Errorf("resolve managed postgres placements for app %s: %w", app.ID, err)
-	}
-	timer.Mark("postgres_placement")
-	if s.Config.KubectlApply && op.Type == model.OperationTypeMigrate {
-		prepared, changed, prepareErr := s.prepareMigrationStoragePlacement(ctx, op, currentApp, app)
-		if prepareErr != nil {
-			return prepareErr
-		}
-		app = prepared
-		if changed {
-			completionDesiredSpec = cloneControllerAppSpec(&app.Spec)
-		}
-	}
-
-	scheduling, err := s.managedSchedulingConstraintsForApp(ctx, app)
+	plan, err := s.prepareManagedWorkload(ctx, op, app, timer)
 	if err != nil {
 		return err
 	}
-	currentScheduling := scheduling
-	if op.Type == model.OperationTypeMigrate {
-		currentScheduling, err = s.managedSchedulingConstraintsForApp(ctx, currentApp)
-		if err != nil {
-			return err
-		}
-	}
-	baseScheduling := scheduling
-	app = s.appWithResolvedLaunchOverride(ctx, app)
-	app.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, currentApp, app)
-	if err := s.applyManagedMigrationOnlineRolloutIntent(op, currentApp, &app); err != nil {
-		return err
-	}
-	scheduling = s.onlineDurableRolloutScheduling(ctx, currentApp, app, scheduling)
-	timer.Mark("scheduling")
-	if err := s.refuseNonZeroDowntimeRolloutWithScheduling(ctx, op, currentApp, app, currentScheduling, scheduling, ""); err != nil {
-		return err
-	}
-	timer.Mark("zero_downtime_rollout_preflight")
-	// Starting a stopped workload (including after an offline volume move)
-	// needs the same asynchronous image prerequisite as deploy/migrate. Run it
-	// with the operation identity before the lower-level reconcile, which has
-	// no operation to requeue. ensureDeployableImage skips replicas <= 0, so a
-	// stop never depends on registry/cache availability.
-	if op.Type == model.OperationTypeDeploy || op.Type == model.OperationTypeMigrate || op.Type == model.OperationTypeScale {
-		if err := s.ensureDeployableImage(ctx, op, app, scheduling); err != nil {
-			return err
-		}
-		if op.Type == model.OperationTypeMigrate && app.Spec.Replicas > 0 &&
-			s.deployImageAvailabilityCheckEnabled() && strings.TrimSpace(s.managedDeployImageRef(app)) != "" {
-			// ensureDeployableImage is a no-op when no registry/distributed
-			// inspector is configured. Do not mislabel that path as verified
-			// image replication in the migration ledger.
-			imagePreflightVerified = true
-		}
-		timer.Mark("image_ready")
-	}
-
-	if s.Config.KubectlApply && (op.Type == model.OperationTypeDeploy || op.Type == model.OperationTypeMigrate) {
-		preparedApp, changed, err := s.prepareMovableRWOStorageForOperation(ctx, op, currentApp, app, scheduling)
-		if err != nil {
-			return fmt.Errorf("prepare movable RWO storage for app %s: %w", app.ID, err)
-		}
-		if changed {
-			app = preparedApp
-			completionDesiredSpec = cloneControllerAppSpec(&app.Spec)
-		} else {
-			app = preparedApp
-		}
-	}
-	timer.Mark("movable_rwo_storage")
-
-	app.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, currentApp, app)
-	if err := s.applyManagedMigrationOnlineRolloutIntent(op, currentApp, &app); err != nil {
-		return err
-	}
-	scheduling = s.onlineDurableRolloutScheduling(ctx, currentApp, app, baseScheduling)
-	if err := s.refuseNonZeroDowntimeRolloutWithScheduling(ctx, op, currentApp, app, currentScheduling, scheduling, ""); err != nil {
-		return err
-	}
-	timer.Mark("zero_downtime_rollout_revalidation")
-
-	if err := s.refuseRightSizingDowntimeIfNeeded(ctx, op, app, scheduling, postgresPlacements); err != nil {
-		return err
-	}
-	timer.Mark("right_sizing_downtime_guard")
-
-	safeRollout, err := s.prepareSafeZeroDowntimeRollout(ctx, op, currentApp, app, scheduling)
-	if err != nil {
-		return err
-	}
-	timer.Mark("safe_rollout_prepare")
-
-	bundle, err := s.Renderer.RenderAppBundleWithPlacements(app, scheduling, postgresPlacements)
-	if err != nil {
-		return fmt.Errorf("render manifest for app %s: %w", app.ID, err)
-	}
-	timer.Mark("render_bundle")
-	var unlockCapacityDomain func()
-	var releaseCapacity func(string)
-	if s.Config.KubectlApply && app.Spec.Replicas > 0 &&
-		(op.Type == model.OperationTypeDeploy || op.Type == model.OperationTypeMigrate) {
-		unlockCapacityDomain, err = s.lockManagedRolloutCapacityDomainContext(ctx, scheduling, op.ID)
-		if err != nil {
-			return err
-		}
-		heldAt := time.Now()
-		releaseCapacity = func(reason string) {
-			if unlockCapacityDomain == nil {
-				return
-			}
-			unlockCapacityDomain()
-			unlockCapacityDomain = nil
-			if s.Logger != nil {
-				s.Logger.Printf("rollout capacity lock released operation=%s app=%s reason=%s hold_ms=%d", op.ID, app.ID, reason, time.Since(heldAt).Milliseconds())
-			}
-		}
-		defer releaseCapacity("operation_exit")
-		timer.Mark("rollout_capacity_lock")
-	}
-
-	if s.Config.KubectlApply {
-		switch op.Type {
-		case model.OperationTypeDelete:
-			if err := s.deleteManagedAppDesiredState(ctx, app); err != nil {
-				return fmt.Errorf("delete managed app desired state %s: %w", app.ID, err)
-			}
-			timer.Mark("delete_desired_state")
-		default:
-			bundle, err = s.Renderer.RenderManagedAppBundle(app, scheduling)
-			if err != nil {
-				return fmt.Errorf("render managed app manifest for app %s: %w", app.ID, err)
-			}
-			if (op.Type == model.OperationTypeDeploy || op.Type == model.OperationTypeMigrate) &&
-				(safeRollout == nil || !safeRollout.AlreadyPromoted) {
-				// A resumed promotion already consumed the candidate surge.
-				// The canonical apply has its own live admission guard.
-				if err := s.preflightManagedAppZeroDowntimeRolloutCapacity(ctx, app, scheduling); err != nil {
-					return fmt.Errorf("preflight managed app rollout capacity %s: %w", app.ID, err)
-				}
-				timer.Mark("capacity_preflight")
-			}
-			applyCtx := withManagedAppApplySource(ctx, managedAppApplySourceOperation, op.ID)
-			if safeRollout != nil {
-				if err := s.applySafeZeroDowntimeCandidateRevision(applyCtx, op, safeRollout, scheduling, postgresPlacements); err != nil {
-					if ctx.Err() != nil {
-						return ctx.Err()
-					}
-					if safeRollout.Resumed {
-						return fmt.Errorf("verify resumed revision without changing traffic: %w", err)
-					}
-					if rollbackErr := s.abortSafeZeroDowntimeRollout(ctx, op, safeRollout, err.Error()); rollbackErr != nil {
-						return fmt.Errorf("apply safe rollout candidate revision %s: %w; safe rollout restore failed: %v", app.ID, err, rollbackErr)
-					}
-					return fmt.Errorf("apply safe rollout candidate revision %s: %w", app.ID, err)
-				}
-			} else {
-				appliedApp, err := s.applyManagedAppDesiredStateResult(applyCtx, app, scheduling)
-				if safeRolloutPolicyUpdateCanComplete(op, currentApp, err) {
-					s.recordSafeRolloutReleaseStep(op, app, "stable_alignment", model.ReleaseStepStatusSkipped, "rollout policy recorded while promoted executable serves and original connections drain", "", map[string]any{"error": err.Error()})
-					break
-				}
-				if err != nil {
-					return fmt.Errorf("apply managed app desired state %s: %w", app.ID, err)
-				}
-				app = appliedApp
-			}
-			timer.Mark("apply_desired_state")
-			if op.Type == model.OperationTypeDeploy || op.Type == model.OperationTypeMigrate {
-				s.markReleaseAttemptRolloutWaiting(op, app)
-			}
-			var rolloutResult releaseflow.RolloutReadinessResult
-			if safeRollout != nil {
-				rolloutResult = s.waitForManagedAppRevisionRolloutResultWithScheduling(ctx, app, op.ID, scheduling, safeRolloutCandidateRevision(safeRollout.Candidate.ID))
-			} else {
-				waitCtx := ctx
-				if releaseCapacity != nil && canHandOffRolloutCapacity(op, currentApp, app) {
-					waitCtx = withRolloutCapacityHandoff(ctx, releaseCapacity)
-				}
-				rolloutResult = s.waitForManagedAppRolloutResultWithScheduling(waitCtx, app, op.ID, scheduling)
-			}
-			s.recordRolloutReadinessResultStep(op, app, rolloutResult)
-			if err := rolloutResult.Error(); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if safeRollout != nil {
-					if rollbackErr := s.abortSafeZeroDowntimeRollout(ctx, op, safeRollout, err.Error()); rollbackErr != nil {
-						return fmt.Errorf("wait for managed app rollout %s: %w; safe rollout restore failed: %v", app.ID, err, rollbackErr)
-					}
-				} else if failedManagedAppRolloutNeedsRestore(op, currentApp) {
-					// A compensating Deployment update can create its own surge.
-					// Rejoin normal admission serialization before restoring.
-					if releaseCapacity != nil && unlockCapacityDomain == nil {
-						releaseRestore, lockErr := s.lockManagedRolloutCapacityDomainContext(ctx, currentScheduling, op.ID)
-						if lockErr != nil {
-							return fmt.Errorf("wait for restore admission after managed app rollout %s: %w", app.ID, lockErr)
-						}
-						defer releaseRestore()
-						if err := s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
-							return err
-						}
-					}
-					if rollbackErr := s.restoreFailedManagedAppRollout(ctx, op, currentApp, currentScheduling, err); rollbackErr != nil {
-						return fmt.Errorf("wait for managed app rollout %s: %w; previous release restore failed: %v", app.ID, err, rollbackErr)
-					}
-				}
-				return fmt.Errorf("wait for managed app rollout %s: %w", app.ID, err)
-			}
-			timer.Mark("rollout_wait")
-			if op.Type == model.OperationTypeDeploy || op.Type == model.OperationTypeMigrate {
-				backingServiceDeployments := runtime.ManagedBackingServiceDeploymentsWithPlacements(
-					app,
-					scheduling,
-					postgresPlacements,
-				)
-				backingServiceDeployments = managedPostgresStorageConvergenceDeployments(
-					currentApp,
-					backingServiceDeployments,
-				)
-				if err := s.waitForManagedPostgresStorageConvergenceForDeployments(
-					ctx,
-					op.ID,
-					runtime.NamespaceForTenant(app.TenantID),
-					backingServiceDeployments,
-				); err != nil {
-					if safeRollout != nil {
-						if rollbackErr := s.abortSafeZeroDowntimeRollout(ctx, op, safeRollout, err.Error()); rollbackErr != nil {
-							return fmt.Errorf("wait for managed postgres storage convergence %s: %w; safe rollout restore failed: %v", app.ID, err, rollbackErr)
-						}
-					}
-					return fmt.Errorf("wait for managed postgres storage convergence %s: %w", app.ID, err)
-				}
-				timer.Mark("postgres_storage_convergence")
-			}
-			if safeRollout != nil && safeRollout.Candidate.RevisionWorkload != nil && releaseCapacity != nil {
-				releaseCapacity("traffic_publication_wait")
-			}
-			rolloutErr := s.completeSafeZeroDowntimeRollout(ctx, op, safeRollout)
-			timer.Mark("traffic_publication_wait")
-			if rolloutErr != nil {
-				return rolloutErr
-			}
-			if safeRollout != nil && safeRollout.StableAlignmentAllowed {
-				if releaseCapacity != nil && unlockCapacityDomain == nil {
-					releaseAlign, lockErr := s.lockManagedRolloutCapacityDomainContext(ctx, scheduling, op.ID)
-					if lockErr != nil {
-						return fmt.Errorf("wait for alignment admission after safe rollout %s: %w", app.ID, lockErr)
-					}
-					defer releaseAlign()
-					if err := s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
-						return err
-					}
-				}
-				s.retireHistoricalRevisionsDuringHandoff(ctx, op, safeRollout)
-				alignedApp, err := s.applyManagedAppDesiredStateResult(applyCtx, app, scheduling)
-				if errors.Is(err, errSafeCanonicalHandoffPending) {
-					return s.waitForSafeRolloutCanonicalHandoff(ctx, op, app, safeRollout.Candidate.ID, err)
-				}
-				if err != nil {
-					return fmt.Errorf("align managed app desired state after safe rollout %s: %w", app.ID, err)
-				}
-				app = alignedApp
-				alignmentResult := s.waitForManagedAppRolloutResultWithScheduling(ctx, app, op.ID, scheduling)
-				if err := alignmentResult.Error(); err != nil {
-					if ctx.Err() == nil && alignmentResult.SchedulingReason != "" && alignmentResult.PodFailureReason == "" &&
-						s.verifyPromotedServingDuringCanonicalWait(ctx, app, safeRollout, scheduling) == nil {
-						s.recordSafeRolloutReleaseStep(op, app, "stable_alignment", model.ReleaseStepStatusSkipped,
-							"promoted revision serves all endpoints; canonical replica scheduling deferred to reconciliation", safeRollout.Candidate.ID,
-							map[string]any{"scheduling_reason": alignmentResult.SchedulingReason})
-						break
-					}
-					s.recordRolloutReadinessResultStep(op, app, alignmentResult)
-					return fmt.Errorf("wait for managed app alignment after safe rollout %s: %w", app.ID, err)
-				}
-				s.recordRolloutReadinessResultStep(op, app, alignmentResult)
-				timer.Mark("stable_alignment_wait")
-				// The first apply keeps Services on the independent revision
-				// while the drained canonical Deployment rolls. A second pass
-				// restores canonical selectors only once it is ready.
-				if _, err := s.applyManagedAppDesiredStateResult(applyCtx, app, scheduling); err != nil {
-					if errors.Is(err, errSafeCanonicalHandoffPending) {
-						return s.waitForSafeRolloutCanonicalHandoff(ctx, op, app, safeRollout.Candidate.ID, err)
-					}
-					return fmt.Errorf("finish canonical service handoff: %w", err)
-				}
-
-				if err := s.recordSafeRolloutCanonicalEdgeWait(ctx, op); err != nil {
-					return err
-				}
-				stableReleaseAligned, err := s.alignSafeRolloutPromotedStableRelease(ctx, op, safeRollout)
-				if err != nil {
-					return err
-				}
-				if !stableReleaseAligned {
-					s.recordSafeRolloutReleaseStep(op, app, "stable_alignment", model.ReleaseStepStatusRunning, "stable desired state aligned but edge route bundle has not confirmed canonical stable release yet", safeRollout.Candidate.ID, nil)
-					return errSafeRolloutCanonicalEdgePending
-				}
-				s.recordSafeRolloutReleaseStep(op, app, "stable_alignment", model.ReleaseStepStatusCompleted, "stable desired state aligned after edge route confirmation", safeRollout.Candidate.ID, nil)
-				s.finalizeSafeZeroDowntimePreviousRetire(ctx, op, safeRollout)
-			} else if safeRollout != nil {
-				return safeRolloutTrafficPending(ctx)
-			}
-		}
-	}
-
-	if safeRollout != nil && s.Config.KubectlApply && !safeRollout.ServingVerified {
-		return safeRolloutTrafficPending(ctx)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := s.ensureOperationStillActiveContext(ctx, op.ID); err != nil {
-		return err
-	}
-	timer.Mark("final_active_check")
-	if op.Type == model.OperationTypeMigrate {
-		if _, gateErr := s.verifyManagedAppMigrationCutover(ctx, op, app, imagePreflightVerified); gateErr != nil {
-			return fmt.Errorf("migration cutover gate for app %s: %w", app.ID, gateErr)
-		}
-		timer.Mark("migration_cutover_gate")
-	}
-
-	message := fmt.Sprintf("managed app reconciled in namespace %s", bundle.TenantNamespace)
-	if op.Type == model.OperationTypeDelete {
-		message = fmt.Sprintf("managed app deleted from namespace %s", bundle.TenantNamespace)
-	}
-	completed, err := s.finalizeManagedOperation(ctx, op, model.OperationStatusCompleted, func() (model.Operation, error) {
-		return s.Store.CompleteManagedOperationGuarded(op, nil, bundle.ManifestPath, message, completionDesiredSpec, op.DesiredSource, nil)
-	})
-	if err != nil {
-		if op.Type == model.OperationTypeMigrate {
-			s.recordManagedMigrationCompletionFailure(op, app, "migration operation completion failed: "+err.Error())
-		}
-		return fmt.Errorf("complete operation %s: %w", op.ID, err)
-	}
-	timer.Mark("complete_operation")
-	s.logOperationAppEvent("completed", "info", completed, app, message, map[string]any{
-		"elapsed_ms": operationElapsedMilliseconds(completed, time.Now().UTC()),
-	})
-	if op.Type == model.OperationTypeDeploy {
-		s.completeReleaseAttemptForOperation(completed, app, message)
-	}
-	if op.Type == model.OperationTypeDeploy {
-		deployedApp, appErr := s.Store.GetApp(app.ID)
-		if appErr != nil {
-			if s.Logger != nil {
-				s.Logger.Printf("reload deployed app %s after completion failed: %v", app.ID, appErr)
-			}
-		} else {
-			runPostOperationMaintenance(ctx, s.Logger, fmt.Sprintf("post-deploy image maintenance for app=%s tenant=%s", deployedApp.ID, deployedApp.TenantID), func(ctx context.Context) error {
-				var errs []error
-				if err := s.pruneExcessManagedAppImages(ctx, deployedApp); err != nil {
-					errs = append(errs, fmt.Errorf("prune excess managed app images: %w", err))
-				}
-				if err := s.syncTenantBillingImageStorage(ctx, deployedApp.TenantID); err != nil {
-					errs = append(errs, fmt.Errorf("sync billing image storage: %w", err))
-				}
-				return errors.Join(errs...)
-			})
-		}
-		timer.Mark("post_deploy_cleanup")
-	}
-	if op.Type == model.OperationTypeDelete {
-		runPostOperationMaintenance(ctx, s.Logger, fmt.Sprintf("post-delete image maintenance for app=%s tenant=%s", app.ID, app.TenantID), func(ctx context.Context) error {
-			var errs []error
-			if err := s.cleanupDeletedAppImages(ctx, app); err != nil {
-				errs = append(errs, fmt.Errorf("cleanup deleted app images: %w", err))
-			}
-			if err := s.syncTenantBillingImageStorage(ctx, app.TenantID); err != nil {
-				errs = append(errs, fmt.Errorf("sync billing image storage: %w", err))
-			}
-			return errors.Join(errs...)
-		})
-		timer.Mark("post_delete_cleanup")
-	}
-	s.Logger.Printf("operation %s completed on managed runtime; manifest=%s", op.ID, bundle.ManifestPath)
-	return nil
+	return s.executeManagedWorkload(ctx, op, plan, timer)
 }
 
 func (s *Service) recordOperationControllerTiming(operationID string, segments []model.OperationControllerTimingSegment) {

@@ -84,78 +84,79 @@ func (s *Server) checkConsumerInputReadsWithResolver(ctx context.Context, claims
 		observeConsumerInputReadFailure(ctx, "fresh_authority_resolve", store.PlatformInputReadFailure{}, nil, nil)
 		return err
 	}
+	// Several owners can share a channel and kind. Use that pair only to narrow
+	// the search and still require equality of the entire freshly read lookup.
+	type lane struct{ kind, channel string }
+	lanes := make(map[lane][]int, len(current))
+	for i, item := range current {
+		key := lane{item.Assignment.ArtifactKind, item.Assignment.ReleaseChannel}
+		lanes[key] = append(lanes[key], i)
+	}
 	for i, before := range selected {
-		found := false
-		for _, after := range current {
-			// Request-scoped immutable bodies share map identity only after a
-			// fresh database digest and mutation check. Compare every fresh
-			// envelope, assignment, release and content field without reflect
-			// map-iterator allocations.
-			if equalConsumerArtifactLookup(before, after) {
-				parent, err := freshRead(after.Assignment.ReleaseSetID)
-				if err != nil || !equalPlatformArtifact(parent, parents[i]) {
-					stage := "parent_changed"
-					if err != nil {
-						stage = "fresh_parent_read"
-					}
-					observeConsumerInputReadFailure(ctx, stage, store.PlatformInputReadFailure{}, nil, nil)
-					return store.ErrConflict
-				}
-				if servingOnly {
-					set, err := s.store.GetPlatformExpectedConsumerSetContext(ctx, after.Assignment.ExpectedConsumerSetID)
-					if err != nil {
-						observeConsumerInputReadFailure(ctx, "fresh_expected_set", store.PlatformInputReadFailure{}, nil, nil)
-						return err
-					}
-					group := ""
-					for _, c := range platformcontrol.ProjectExpectedConsumerOwners(set).Consumers {
-						if platformcontrol.ExpectedConsumerIdentityMatches(c, claims) {
-							group = c.Cohort
-							break
-						}
-					}
-					var observe consumerInputSelectionObserver
-					var observation consumerSelectionRead
-					var timing *consumerSelectionRead
-					if claims.Component == model.PlatformConsumerComponentDNSServer {
-						timing = &observation
-						observe = func(comparison *capturePublicationPair, fields ...string) {
-							observeConsumerInputSelectionFailure(ctx, comparison, fields...)
-						}
-					}
-					ok, dnsPublicationChanged, err := s.checkConsumerAssignmentSelection(after, group, freshRead, freshBindings, observe, timing)
-					if err != nil || !ok {
-						stage := "serving_not_selected"
-						if err != nil {
-							stage = "serving_selection_read"
-						} else if timing != nil {
-							recordConsumerSelectionRead(ctx, after.Assignment, observation, true)
-						}
-						observeConsumerInputReadFailure(ctx, stage, store.PlatformInputReadFailure{}, nil, nil)
-						if err == nil && dnsPublicationChanged && claims.Component == model.PlatformConsumerComponentDNSServer {
-							return errConsumerDNSPublicationChanged
-						}
-						return store.ErrConflict
-					}
-				}
-				found = true
+		candidates := lanes[lane{before.Assignment.ArtifactKind, before.Assignment.ReleaseChannel}]
+		var match *consumerArtifactLookup
+		for _, j := range candidates {
+			if equalConsumerArtifactLookup(before, current[j]) {
+				match = &current[j]
 				break
 			}
 		}
-		if !found {
-			var sameLane *consumerArtifactLookup
-			for j := range current {
-				if current[j].Assignment.ArtifactKind == before.Assignment.ArtifactKind && current[j].Assignment.ReleaseChannel == before.Assignment.ReleaseChannel {
-					sameLane = &current[j]
-					break
-				}
-			}
+		if match == nil {
 			stage := "assignment_absent"
-			if sameLane != nil {
+			var sameLane *consumerArtifactLookup
+			if len(candidates) > 0 {
 				stage = "assignment_changed"
+				sameLane = &current[candidates[0]]
 			}
 			observeConsumerInputReadFailure(ctx, stage, store.PlatformInputReadFailure{}, &before, sameLane)
 			return store.ErrConflict
+		}
+		after := *match
+		parent, err := freshRead(after.Assignment.ReleaseSetID)
+		if err != nil || !equalPlatformArtifact(parent, parents[i]) {
+			stage := "parent_changed"
+			if err != nil {
+				stage = "fresh_parent_read"
+			}
+			observeConsumerInputReadFailure(ctx, stage, store.PlatformInputReadFailure{}, nil, nil)
+			return store.ErrConflict
+		}
+		if servingOnly {
+			set, err := s.store.GetPlatformExpectedConsumerSetContext(ctx, after.Assignment.ExpectedConsumerSetID)
+			if err != nil {
+				observeConsumerInputReadFailure(ctx, "fresh_expected_set", store.PlatformInputReadFailure{}, nil, nil)
+				return err
+			}
+			group := ""
+			for _, c := range platformcontrol.ProjectExpectedConsumerOwners(set).Consumers {
+				if platformcontrol.ExpectedConsumerIdentityMatches(c, claims) {
+					group = c.Cohort
+					break
+				}
+			}
+			var observe consumerInputSelectionObserver
+			var observation consumerSelectionRead
+			var timing *consumerSelectionRead
+			if claims.Component == model.PlatformConsumerComponentDNSServer {
+				timing = &observation
+				observe = func(comparison *capturePublicationPair, fields ...string) {
+					observeConsumerInputSelectionFailure(ctx, comparison, fields...)
+				}
+			}
+			ok, dnsPublicationChanged, err := s.checkConsumerAssignmentSelection(after, group, freshRead, freshBindings, observe, timing)
+			if err != nil || !ok {
+				stage := "serving_not_selected"
+				if err != nil {
+					stage = "serving_selection_read"
+				} else if timing != nil {
+					recordConsumerSelectionRead(ctx, after.Assignment, observation, true)
+				}
+				observeConsumerInputReadFailure(ctx, stage, store.PlatformInputReadFailure{}, nil, nil)
+				if err == nil && dnsPublicationChanged && claims.Component == model.PlatformConsumerComponentDNSServer {
+					return errConsumerDNSPublicationChanged
+				}
+				return store.ErrConflict
+			}
 		}
 	}
 	return nil

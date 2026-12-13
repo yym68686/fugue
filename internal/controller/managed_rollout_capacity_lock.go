@@ -28,8 +28,9 @@ type rolloutCapacityHandoff struct {
 	lastInventoryAttempt time.Time
 }
 
-func withRolloutCapacityHandoff(ctx context.Context, release func(string)) context.Context {
-	return context.WithValue(ctx, rolloutCapacityHandoffKey{}, &rolloutCapacityHandoff{release: release})
+func withRolloutCapacityHandoff(ctx context.Context, release func(string)) (context.Context, *rolloutCapacityHandoff) {
+	handoff := &rolloutCapacityHandoff{release: release}
+	return context.WithValue(ctx, rolloutCapacityHandoffKey{}, handoff), handoff
 }
 
 func canHandOffRolloutCapacity(op model.Operation, previous, next model.App) bool {

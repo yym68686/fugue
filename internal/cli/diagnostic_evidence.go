@@ -539,7 +539,7 @@ func redactIfPresent(value string) string {
 func renderDiagnosticEvidenceResult(w io.Writer, result diagnosticEvidenceResult) error {
 	return writeOut(w, func(out *errWriter) {
 		pairs := []string{"schema_version", result.SchemaVersion, "app", result.App, "app_id", result.AppID, "observed_at", formatTime(result.ObservedAt), "since", result.Since, "until", result.Until, "request_id", result.RequestID, "resource_id", result.ResourceID, "operation_id", result.OperationID, "summary", result.Summary, "redacted", fmt.Sprintf("%t", result.Redacted)}
-		out.Do(writeKVs(out, pairs...))
+		out.KVs(pairs...)
 		for _, warning := range result.Warnings {
 			out.Printf("warning=%s\n", warning)
 		}
@@ -550,7 +550,7 @@ func renderDiagnosticEvidenceResult(w io.Writer, result diagnosticEvidenceResult
 		for _, source := range result.Logs {
 			out.Println()
 			out.Printf("log_source %s\n", source.Name)
-			out.Do(writeKVs(out, "category", source.Category, "status", source.Status, "namespace", source.Namespace, "pods", strings.Join(source.Pods, ","), "container", source.Container, "summary", source.Summary))
+			out.KVs("category", source.Category, "status", source.Status, "namespace", source.Namespace, "pods", strings.Join(source.Pods, ","), "container", source.Container, "summary", source.Summary)
 			for _, warning := range source.Warnings {
 				out.Printf("warning=%s\n", warning)
 			}

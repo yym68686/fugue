@@ -51,9 +51,9 @@ func (c *CLI) newAppRolloutTimelineCommand() *cobra.Command {
 func renderAppRolloutTimeline(w io.Writer, response appRolloutTimelineResponse) error {
 	return writeOut(w, func(out *errWriter) {
 		out.Do(renderAppObservabilityHeader(out, response.Source, response.Window))
-		out.Do(writeKVs(out, "around", strings.TrimSpace(fmt.Sprint(response.Around["value"])), "around_kind", strings.TrimSpace(fmt.Sprint(response.Around["kind"])), "around_time", strings.TrimSpace(fmt.Sprint(response.Around["time"])), "operations", formatInt(len(response.Operations)), "events", formatInt(len(response.Events)), "requests_5xx", formatInt(len(response.Requests5xx))))
+		out.KVs("around", strings.TrimSpace(fmt.Sprint(response.Around["value"])), "around_kind", strings.TrimSpace(fmt.Sprint(response.Around["kind"])), "around_time", strings.TrimSpace(fmt.Sprint(response.Around["time"])), "operations", formatInt(len(response.Operations)), "events", formatInt(len(response.Events)), "requests_5xx", formatInt(len(response.Requests5xx)))
 		if endpoints := mapField(response.Kubernetes, "endpoints"); len(endpoints) > 0 {
-			out.Do(writeKVs(out, "service_name", strings.TrimSpace(fmt.Sprint(endpoints["service_name"])), "endpoint_source", strings.TrimSpace(fmt.Sprint(endpoints["source"])), "ready_endpoints", strings.TrimSpace(fmt.Sprint(endpoints["ready_endpoints"])), "total_endpoints", strings.TrimSpace(fmt.Sprint(endpoints["total_endpoints"]))))
+			out.KVs("service_name", strings.TrimSpace(fmt.Sprint(endpoints["service_name"])), "endpoint_source", strings.TrimSpace(fmt.Sprint(endpoints["source"])), "ready_endpoints", strings.TrimSpace(fmt.Sprint(endpoints["ready_endpoints"])), "total_endpoints", strings.TrimSpace(fmt.Sprint(endpoints["total_endpoints"])))
 		}
 		for _, warning := range response.Warnings {
 			out.Printf("warning=%s\n", strings.TrimSpace(warning))
@@ -63,7 +63,7 @@ func renderAppRolloutTimeline(w io.Writer, response appRolloutTimelineResponse) 
 		out.Do(renderTimelineSection(out, "requests_5xx", response.Requests5xx))
 		if deployment := mapField(response.Kubernetes, "deployment"); len(deployment) > 0 {
 			out.Println("\ndeployment")
-			out.Do(writeKVs(out, "name", strings.TrimSpace(fmt.Sprint(deployment["name"])), "strategy", strings.TrimSpace(fmt.Sprint(deployment["strategy"])), "ready_replicas", strings.TrimSpace(fmt.Sprint(deployment["ready_replicas"])), "available_replicas", strings.TrimSpace(fmt.Sprint(deployment["available_replicas"])), "unavailable_replicas", strings.TrimSpace(fmt.Sprint(deployment["unavailable_replicas"]))))
+			out.KVs("name", strings.TrimSpace(fmt.Sprint(deployment["name"])), "strategy", strings.TrimSpace(fmt.Sprint(deployment["strategy"])), "ready_replicas", strings.TrimSpace(fmt.Sprint(deployment["ready_replicas"])), "available_replicas", strings.TrimSpace(fmt.Sprint(deployment["available_replicas"])), "unavailable_replicas", strings.TrimSpace(fmt.Sprint(deployment["unavailable_replicas"])))
 		}
 		out.Do(renderTimelineSection(out, "replica_sets", mapSliceField(response.Kubernetes, "replica_sets")))
 		out.Do(renderTimelineSection(out, "pods", mapSliceField(response.Kubernetes, "pods")))
