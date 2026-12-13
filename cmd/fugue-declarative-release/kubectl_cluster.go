@@ -100,6 +100,7 @@ func emergencyOwnershipManager(manager string) bool {
 }
 
 type kubectlCluster struct {
+	retainedIdentity  *retainedIdentityArgs
 	nodeParticipation map[string]declarativerelease.NodeParticipation
 	edgeCohorts       map[string]edgecohort.Snapshot
 	kubectl           string
@@ -1024,6 +1025,11 @@ func (cluster *kubectlCluster) applyResourceSet(ctx context.Context, release dec
 		item, itemErr := declarativerelease.ResourceSetItem(manifest, identity)
 		if itemErr != nil {
 			return itemErr
+		}
+		if dryRun && cluster.retainedIdentity != nil && identity == cluster.retainedIdentity.id {
+			if err := cluster.retainedIdentity.bindPreview(item); err != nil {
+				return err
+			}
 		}
 		if identity.Kind == "Job" {
 			if jobErr := cluster.applyJob(ctx, release, identity, item, dryRun); jobErr != nil {

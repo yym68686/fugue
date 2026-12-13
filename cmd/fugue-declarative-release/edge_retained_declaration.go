@@ -17,6 +17,7 @@ import (
 )
 
 func (cluster *kubectlCluster) bindServingEdgeDeclaration(plan declarativerelease.Plan, release declarativerelease.PlanRelease, state edgeGroupState, rendered declarativerelease.RenderedManifests) (declarativerelease.RenderedManifests, error) {
+	cluster.retainedIdentity = nil
 	bound, err := declarativerelease.BindEdgeCandidateForward(plan, release.ComponentID, state.ActiveSlot, rendered)
 	if err != nil {
 		return bound, err
@@ -142,6 +143,27 @@ func workerIdentityInit(item map[string]any) map[string]any {
 	return nil
 }
 
+type retainedIdentityArgs struct {
+	id           declarativerelease.ResourceIdentity
+	uid, version string
+	old, applied []any
+}
+
+// The retained DaemonSet is not rewritten by the candidate slot transition.
+// Preview its witnessed initializer without changing the recorded LKG bytes.
+func (r *retainedIdentityArgs) bindPreview(item map[string]any) error {
+	meta := mapField(item, "metadata")
+	if r.uid == "" || r.version == "" || meta["uid"] != r.uid || meta["resourceVersion"] != r.version {
+		return errors.New("retained Worker changed before identity preview")
+	}
+	init := workerIdentityInit(item)
+	if init == nil || (!reflect.DeepEqual(init["args"], r.old) && !reflect.DeepEqual(init["args"], r.applied)) {
+		return errors.New("unexpected retained Worker identity arguments")
+	}
+	init["args"] = r.applied
+	return nil
+}
+
 // Preserve only a reviewed identity script already installed on the serving slot.
 func (cluster *kubectlCluster) retainAppliedIdentityArgs(id declarativerelease.ResourceIdentity, candidate []byte, bound declarativerelease.RenderedManifests) (declarativerelease.RenderedManifests, error) {
 	next, err := declarativerelease.ResourceSetItem(candidate, id)
@@ -170,28 +192,30 @@ func (cluster *kubectlCluster) retainAppliedIdentityArgs(id declarativerelease.R
 	if !reflect.DeepEqual(workerIdentityInit(live)["args"], args) {
 		return bound, nil
 	}
-	for _, manifest := range []*[]byte{&bound.Forward, &bound.LKG} {
-		set, err := declarativerelease.DecodeResourceSet(bytes.NewReader(*manifest))
-		if err != nil {
-			return bound, err
+	// Guardian binds the original LKG bytes to the stable release record.
+	set, err := declarativerelease.DecodeResourceSet(bytes.NewReader(bound.Forward))
+	if err != nil {
+		return bound, err
+	}
+	for _, item := range set.Items {
+		metadata := mapField(item, "metadata")
+		if item["kind"] != id.Kind || metadata["name"] != id.Name || metadata["namespace"] != id.Namespace {
+			continue
 		}
-		for _, item := range set.Items {
-			metadata := mapField(item, "metadata")
-			if item["kind"] == id.Kind && metadata["name"] == id.Name && metadata["namespace"] == id.Namespace {
-				init := workerIdentityInit(item)
-				if init == nil || !reflect.DeepEqual(init["args"], old["args"]) {
-					return bound, errors.New("serving identity initializer differs from predecessor")
-				}
-				init["args"] = args
-			}
+		init := workerIdentityInit(item)
+		if init == nil || !reflect.DeepEqual(init["args"], old["args"]) {
+			return bound, errors.New("serving identity initializer differs from predecessor")
 		}
-		*manifest, err = declarativerelease.CanonicalJSON(set)
-		if err != nil {
-			return bound, err
-		}
+		init["args"] = args
+	}
+	bound.Forward, err = declarativerelease.CanonicalJSON(set)
+	if err != nil {
+		return bound, err
 	}
 	bound.ForwardDigest = digestBytesLocal(bound.Forward)
-	bound.LKGDigest = digestBytesLocal(bound.LKG)
+	meta := mapField(live, "metadata")
+	oldArgs, _ := old["args"].([]any)
+	cluster.retainedIdentity = &retainedIdentityArgs{id: id, uid: stringValue(meta["uid"]), version: stringValue(meta["resourceVersion"]), old: oldArgs, applied: args}
 	return bound, nil
 }
 
