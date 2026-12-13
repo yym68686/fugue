@@ -1,6 +1,7 @@
 name: Run edge workload retirement
 description: Safely retire declared unselected legacy edge/DNS workloads after verifying zero public selection.
 inputs:
+  api-key: {required: true}
   run-id: {required: true}
   run-attempt: {required: true}
 runs:
@@ -9,15 +10,15 @@ runs:
     - name: Validate and preview edge workload retirement
       id: plan
       env:
+        FUGUE_API_KEY: ${{ inputs.api-key }}
         BASE_SHA: ${{ github.event.before }}
       shell: bash
       run: |
         set -euo pipefail
         config="deploy/environments/production/edge-workload-retire/config.json"
         git fetch origin main
-        if git diff --quiet HEAD origin/main -- "$config" scripts/retire_edge_workloads.py scripts/test_retire_edge_workloads.py .github/actions/run-edge-workload-retire/action.yml .github/workflows/ci.yml; then
-          python3 -m unittest scripts.test_retire_edge_workloads scripts.test_select_production_maintenance
-          python3 -m scripts.retire_edge_workloads "$config" --evidence "$RUNNER_TEMP/edge-workload-retire-plan.json"
+        if git diff --quiet HEAD origin/main -- "$config" scripts/retire_edge_workloads.py scripts/resume_cell_worker.py scripts/test_resume_cell_worker.py scripts/bootstrap_cell_inventory.py scripts/bootstrap_cell_producer.py scripts/observe_front_candidate.py scripts/reconcile_agent_edge_trust.py scripts/reconcile_front_probe_transport.py scripts/publish_agent_edge_shadow.py deploy/environments/production/cell-inventory scripts/test_retire_edge_workloads.py .github/actions/run-edge-workload-retire/action.yml .github/workflows/ci.yml; then
+          python3 -m unittest scripts.test_retire_edge_workloads scripts.test_select_production_maintenance scripts.test_resume_cell_worker
           echo "config=$config" >> "$GITHUB_OUTPUT"
           echo "changed=true" >> "$GITHUB_OUTPUT"
           git merge-base --is-ancestor "$BASE_SHA" HEAD
@@ -25,7 +26,12 @@ runs:
             git show "$BASE_SHA:$config" > "$RUNNER_TEMP/edge-workload-retire-previous.json"
             jq -e --slurpfile old "$RUNNER_TEMP/edge-workload-retire-previous.json" '.generation == ($old[0].generation + 1)' "$config"
             echo "apply=true" >> "$GITHUB_OUTPUT"
+            if jq -e 'has("resume")' "$config" >/dev/null; then
+              python3 -m scripts.resume_cell_worker "$config" "$RUNNER_TEMP/edge-workload-retire-previous.json" --evidence "$RUNNER_TEMP/edge-workload-retire-plan.json"
+              exit 0
+            fi
           fi
+          python3 -m scripts.retire_edge_workloads "$config" --evidence "$RUNNER_TEMP/edge-workload-retire-plan.json"
         fi
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: steps.plan.outputs.changed == 'true'
@@ -34,16 +40,21 @@ runs:
         path: ${{ runner.temp }}/edge-workload-retire-plan.json
         if-no-files-found: error
         retention-days: 90
-    - name: Retire declared unselected edge workloads
+    - name: Apply the exact previewed retirement or isolated resume
       if: steps.plan.outputs.apply == 'true'
       shell: bash
       env:
+        FUGUE_API_KEY: ${{ inputs.api-key }}
         CONFIG: ${{ steps.plan.outputs.config }}
       run: |
         set -euo pipefail
         git fetch origin main
-        git diff --exit-code HEAD origin/main -- "$CONFIG" scripts/retire_edge_workloads.py .github/actions/run-edge-workload-retire/action.yml .github/workflows/ci.yml
-        python3 -m scripts.retire_edge_workloads "$CONFIG" --apply --plan "$RUNNER_TEMP/edge-workload-retire-plan.json" --evidence "$RUNNER_TEMP/edge-workload-retire-result.json"
+        git diff --exit-code HEAD origin/main -- "$CONFIG" scripts/retire_edge_workloads.py scripts/resume_cell_worker.py scripts/test_resume_cell_worker.py scripts/bootstrap_cell_inventory.py scripts/bootstrap_cell_producer.py scripts/observe_front_candidate.py scripts/reconcile_agent_edge_trust.py scripts/reconcile_front_probe_transport.py scripts/publish_agent_edge_shadow.py deploy/environments/production/cell-inventory .github/actions/run-edge-workload-retire/action.yml .github/workflows/ci.yml
+        runner=(scripts.retire_edge_workloads "$CONFIG" --apply)
+        if jq -e 'has("resume")' "$CONFIG" >/dev/null; then
+          runner=(scripts.resume_cell_worker "$CONFIG" "$RUNNER_TEMP/edge-workload-retire-previous.json")
+        fi
+        python3 -m "${runner[@]}" --plan "$RUNNER_TEMP/edge-workload-retire-plan.json" --evidence "$RUNNER_TEMP/edge-workload-retire-result.json"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: always() && steps.plan.outputs.apply == 'true'
       with:

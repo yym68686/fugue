@@ -17,7 +17,7 @@ RETIRED_SELECTOR = {'fugue.io/retired-slot': 'true'}
 
 
 def run_kubectl(*args):
-    res = subprocess.run(['kubectl', *args], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    res = subprocess.run(['kubectl', *args], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=135 if "rollout" in args else 60)
     if res.returncode != 0:
         raise RuntimeError(f"kubectl {' '.join(args[:4])} failed (rc={res.returncode}): {res.stderr.strip()[:400]}")
     return res.stdout
@@ -28,7 +28,7 @@ def digest(value):
 
 
 def validate(config):
-    if set(config) != {'schema', 'generation', 'namespace', 'protectedServices', 'workloads'}:
+    if set(config) - {'resume'} != {'schema', 'generation', 'namespace', 'protectedServices', 'workloads'}:
         raise ValueError('complete edge-workload-retire declaration required')
     if config['schema'] != 'fugue.edge-workload-retire/v1':
         raise ValueError('unsupported edge-workload-retire schema')
@@ -302,6 +302,8 @@ def confirm_retirement(kube, config, entry, expected, sleep):
 
 def reconcile(config, evidence_path, apply=False, kube=run_kubectl, sleep=time.sleep, plan=None):
     validate(config)
+    if apply and 'resume' in config:
+        raise ValueError('isolated resume cannot retire other workloads')
     ns = config['namespace']
     targets = [read_workload(kube, ns, entry) for entry in config['workloads']]
     live = inventory(kube, config)

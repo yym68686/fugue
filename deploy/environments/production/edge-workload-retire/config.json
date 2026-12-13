@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-workload-retire/v1",
-  "generation": 2,
+  "generation": 3,
   "namespace": "fugue-system",
   "protectedServices": [
     "fugue-front-serving-public-a",
@@ -26,11 +26,6 @@
       "kind": "DaemonSet",
       "name": "fugue-edge-front-public-b-primary",
       "reason": "crash-looping unselected front pod (100 restarts, worker drain withheld)"
-    },
-    {
-      "kind": "Deployment",
-      "name": "fugue-edge-worker-public-b-candidate",
-      "reason": "unselected candidate worker returning continuous 503 group_bundle_unavailable"
     },
     {
       "kind": "Deployment",
@@ -77,5 +72,28 @@
       "name": "fugue-edge-front-us-managed",
       "reason": "unselected legacy us-managed front with repeated restarts superseded by fugue-edge-front-us-managed-quality"
     }
-  ]
+  ],
+  "resume": {
+    "uid": "d5c3907c-2829-4874-a064-74144b0b0744",
+    "generation": 21,
+    "revision": "9896b09023761994c94ff46bbd22c779da714262",
+    "receipt": "sha256:e633527c242521ee68a116e74114b92a3e75022baca4fd085e579a3b2efeb287",
+    "specDigest": "sha256:897553e0362f4d314b3643c13c7c77b6638a93f9a3e96e229e15a0edba9cca48",
+    "pvcUID": "4304325a-e7db-40b9-96f3-c7c21cbe7272",
+    "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+    "cell": "cell-public-b",
+    "imageDigest": "sha256:3c847a952c21d0186c2aa847c2b5ef01ae3736303e2f5601f4a1dce618289c57",
+    "full": {
+      "artifact_id": "artifact_1796629435_9086f770b5d3",
+      "release_id": "artifactrel_1796629496_d1f12105dc8e",
+      "fencing_token": 13997,
+      "content_hash": "sha256:216eb53352b5609b3e173ef0a0a37e0e5b2c64b9d580ba7ddecaf4429590053b"
+    },
+    "gray": {
+      "artifact_id": "artifact_1796629623_042594dbd7db",
+      "release_id": "artifactrel_1796629624_74a57a99785f",
+      "fencing_token": 13998,
+      "content_hash": "sha256:b4c61fa8c0dd1c5ef03ba6a14814269ab51cf9e398eee5e54b8c2a1279d1b77b"
+    }
+  }
 }

@@ -142,6 +142,8 @@ RUNNER_JOB_INPUTS = {
         ROOT + '/edge-workload-retire/config.json',
         'scripts/retire_edge_workloads.py',
         'scripts/test_retire_edge_workloads.py',
+        'scripts/resume_cell_worker.py',
+        'scripts/test_resume_cell_worker.py',
     ),
 }
 

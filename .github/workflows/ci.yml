@@ -751,7 +751,10 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - uses: ./.github/actions/run-edge-workload-retire
-        with: {run-id: '${{ github.run_id }}', run-attempt: '${{ github.run_attempt }}'}
+        with:
+          api-key: ${{ secrets.FUGUE_API_KEY }}
+          run-id: ${{ github.run_id }}
+          run-attempt: ${{ github.run_attempt }}
 
   fixed_node_retention:
     needs: production_maintenance_plan
