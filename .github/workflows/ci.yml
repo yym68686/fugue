@@ -4972,7 +4972,7 @@ jobs:
           SELECTED: ${{ needs.prepush.outputs.release_components }}
         run: bash scripts/observation_issuer_release.sh select-comparison
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        if: steps.comparison_binding.outputs.selected == 'true'
+        if: steps.comparison_binding.outputs.selected == 'true' && steps.comparison_binding.outputs.mode == 'worker'
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.comparison_binding.outputs.run }}

@@ -87,6 +87,65 @@ class ComparisonIssuerTest(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "at least one"):
             extend(self.backends)
 
+    def test_rotation_rechecks_release_on_workload_template_and_pod(self):
+        binding, _ = self.backends[1]
+        proof = {"name": binding["name"], "revision": "a" * 40, "generation": 3,
+                 "receiptDigest": "sha256:" + "b" * 64, "planDigest": "sha256:" + "c" * 64}
+        annotations = {"fugue.pro/" + key: value for key, value in {
+            "production-config-sha": proof["revision"], "source-commit": proof["revision"],
+            "oci-revision": proof["revision"], "artifact-image": binding["image"],
+            "artifact-receipt-digest": proof["receiptDigest"], "release-plan-digest": proof["planDigest"]}.items()}
+        template = {"metadata": {"annotations": dict(annotations)}}
+        workload = {"metadata": {"generation": 3, "annotations": dict(annotations)}, "spec": {"template": template}}
+        pod = {"metadata": {"uid": "target", "annotations": dict(annotations)}}
+
+        def check():
+            comparison.verify_rotation_release(proof, binding, workload, [pod], {"podUIDs": ["target"]})
+
+        check()
+        for obj in (template, pod, workload):
+            with patch.dict(obj["metadata"]["annotations"], {"fugue.pro/artifact-receipt-digest": "changed"}), self.assertRaises(ProvisionError):
+                check()
+        with patch.dict(workload["metadata"], generation=4), self.assertRaises(ProvisionError):
+            check()
+
+    def test_rotation_only_changes_one_explicit_same_repository_image(self):
+        previous = self.render()
+        current = deepcopy(self.backends)
+        current[1][0]["image"] = "registry.example/dns@sha256:" + "8" * 64
+        rotation = {"component": "edge-client-backend", "name": current[1][0]["name"], "previousImage": self.backends[1][0]["image"],
+                    "revision": "c" * 40, "receiptDigest": "sha256:" + "b" * 64,
+                    "planDigest": "sha256:" + "a" * 64, "generation": 2}
+
+        def rotate(entries, proof=rotation):
+            return comparison.add_backends(previous, self.network, binding_name=self.name + "-next",
+                                           backends=entries, retained=self.backends, rotation=proof)
+
+        updated = rotate(current)
+        prior, after = map(comparison.resource_index, (previous, updated))
+        for key, item in prior.items():
+            if key[0] != "Deployment":
+                self.assertEqual(after[key], item)
+        admitted = json.loads(after["ConfigMap", self.name + "-next"]["data"]["bindings.json"])["bindings"]
+        self.assertEqual(admitted[1:], [current[1][0], current[0][0]])
+        for proof in (None, {**rotation, "name": "other"}, {**rotation, "previousImage": current[1][0]["image"]},
+                      {**rotation, "generation": True}, {**rotation, "revision": "main"},
+                      {**rotation, "receiptDigest": ""}, {**rotation, "planDigest": ""}):
+            with self.assertRaises(ProvisionError):
+                rotate(current, proof)
+        for mutate in (lambda rows: rows[1][0].update(uid=rows[0][0]["uid"]),
+                       lambda rows: rows[1][0].update(serviceAccountUID=rows[0][0]["uid"]),
+                       lambda rows: rows[1][1]["matchLabels"].update(extra="other"),
+                       lambda rows: rows[1][0].update(image="registry.example/other@sha256:" + "3" * 64),
+                       lambda rows: rows[0][0].update(image="registry.example/front@sha256:" + "3" * 64),
+                       lambda rows: rows.append(rows[0]), lambda rows: rows.pop(0)):
+            invalid = deepcopy(current)
+            mutate(invalid)
+            with self.assertRaises(ProvisionError):
+                rotate(invalid)
+        with self.assertRaises(ProvisionError):
+            rotate(self.backends)
+
     def test_reconstructs_the_manifest_commit_instead_of_an_intent_only_retry(self):
         prior, installed, retry = "1" * 40, "2" * 40, "3" * 40
         base, first = self.previous, self.render()

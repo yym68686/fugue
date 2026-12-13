@@ -77,10 +77,10 @@ esac
 fence
 work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 source="$RUNNER_TEMP/fugue-comparison-stage-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-args=(--rollback-manifest "$work/rollback.json" --stage-receipt "$source/oci/fugue-observation-worker-artifact-receipt.json"
+args=(--rollback-manifest "$work/rollback.json"
   --stage-result "$source/evidence/result.json")
 case "${COMPARISON_ADMISSION_MODE:?missing exact comparison admission mode}" in
-  worker) ;;
+  worker) args+=(--stage-receipt "$source/oci/fugue-observation-worker-artifact-receipt.json") ;;
   backends) args+=(--extend-backends) ;;
   *) exit 2 ;;
 esac

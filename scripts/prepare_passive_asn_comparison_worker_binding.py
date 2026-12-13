@@ -13,7 +13,7 @@ from scripts import prepare_passive_asn_comparison_issuer as comparison
 from scripts import verify_passive_asn_comparison as stage
 from scripts.prepare_observation_worker_diagnostic_wiring import DNS_NAME
 from scripts.provision_observation_worker_database import ProvisionError, UID
-from scripts.verify_observation_rollback_floor import checked_rollback
+from scripts.verify_observation_rollback_floor import checked_rollback, verified_artifact
 from scripts.verify_observation_writer_handoff import COMMIT, matches
 
 
@@ -182,8 +182,11 @@ def release_manifest(previous, predecessor, original, network, admission, declar
     name, renewer, complete = comparison.load_declaration(backend_declaration)
     if renewer != helper:
         raise ProvisionError("backend extension must preserve the admitted renewer image")
-    forward = comparison.add_backends(previous, network, binding_name=name, backends=complete, retained=backends)
-    return name, forward, complete, renewer
+    rotation = backend_declaration.get("rotation")
+    forward = comparison.add_backends(previous, network, binding_name=name, backends=complete, retained=backends,
+                                      rotation=rotation)
+    targets = [comparison.validate_rotation(rotation, backends, complete)] if rotation else complete
+    return name, forward, targets, renewer
 
 
 def main():
@@ -237,8 +240,10 @@ def main():
         if args.mode == "validate":
             return
         evidence = read(args.stage_result)
-        candidate = staged_target(declaration, read(args.stage_receipt), evidence, incumbent)
         provision = issuer.EnrollmentProvision(read(worker_dir / "database.json"))
+        receipt = (verified_artifact(provision, "observation-worker", revision, declaration["workerImage"])
+                   if args.extend_backends else read(args.stage_receipt))
+        candidate = staged_target(declaration, receipt, evidence, incumbent)
         worker_inputs = dict(template=template, rollback_template=rollback_template, release=release,
                              candidate=candidate, incumbent=incumbent, helper=helper, dns_nodes=dns_nodes,
                              evidence=evidence, require_stage_pod=not args.extend_backends)
@@ -248,7 +253,10 @@ def main():
                                            binding_name, workload)
 
         def backend_snapshot():
-            return comparison.observe_backends(provision, original, extended, server_helper) if extended else None
+            if not extended:
+                return None
+            return comparison.observe_backends(provision, original, extended, server_helper,
+                                               rotation=backend_declaration.get("rotation"))
 
         backends = backend_snapshot()
         if args.mode == "preflight":

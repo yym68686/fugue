@@ -26,10 +26,7 @@ def parse_target(raw, workload, expected, verify_template=None):
         verify_template(deployments[0]["spec"]["template"], expected)
 
 
-def checked_rollback(provision, component, workload, *, verify_template=None, verify_lkg_template=None, allow_absent=False):
-    if component not in {"api", "controller", "observation-identity", "observation-worker", "storage-audit-worker", "hosted-dns-worker", "backup-inventory-worker", "backup-execution-worker",
-                         "database-import-worker", "ssh-control", "tls-issuer", "automation-shadow-worker"}:
-        raise ProvisionError("unsupported rollback component")
+def verified_record(provision, component):
     name = f"fugue-release-monitor-{component}"
     try:
         pointer = provision.get("configmap", name)
@@ -60,6 +57,49 @@ def checked_rollback(provision, component, workload, *, verify_template=None, ve
                 or terminal["executionPlanDigest"] != record["executionPlanDigest"]
                 or terminal["receiptDigest"] != record["terminalReceiptDigest"]):
             raise ProvisionError("release monitor record is not bound to the verified execution")
+        return name, metadata["resourceVersion"], data, record, execution
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise ProvisionError("production rollback evidence is missing or malformed") from None
+
+
+def verified_artifact(provision, component, revision, image, *, binding=None):
+    """Read the original receipt from the current immutable, terminally verified release."""
+    if component != "observation-worker" and not (binding and matches(component, r"edge-client-[a-z0-9-]{1,63}")):
+        raise ProvisionError("unsupported diagnostic artifact")
+    try:
+        name, version, data, record, execution = verified_record(provision, component)
+        receipt = json.loads(data["artifact-receipt.json"])
+        target = execution["forward"]
+        if (record["configSha"] != revision or target["present"] is not True
+                or target["configSha"] != revision or target["ociRevision"] != revision or target["imageRef"] != image
+                or digest(data["forward.json"]) != target["manifestDigest"]
+                or target["manifestDigest"] != record["forwardManifestDigest"]
+                or receipt["kind"] != "ImmutableComponentArtifactReceipt" or receipt["apiVersion"] != "release.fugue.dev/v2"
+                or receipt["component"] != component or receipt["immutableRef"] != image
+                or any(receipt[key] != revision for key in ("configSha", "sourceSha", "ociRevision"))
+                or any(not matches(record[k], DIGEST) or record[k] != execution[k]
+                       for k in ("releasePlanDigest", "artifactDigest"))
+                or receipt["receiptDigest"] != record["artifactDigest"] or receipt["planDigest"] != record["releasePlanDigest"]):
+            raise ProvisionError("diagnostic release differs from the verified artifact")
+        if binding:
+            owners = [o for o in json.loads(data["forward.json"])["items"] if o["kind"] == binding["kind"]
+                      and o["metadata"]["name"] == binding["name"] and o["metadata"]["namespace"] == binding["namespace"]]
+            if len(owners) != 1 or [c["image"] for c in owners[0]["spec"]["template"]["spec"]["containers"]
+                                    if c["name"] == binding["container"]] != [image]:
+                raise ProvisionError("diagnostic release lacks the exact bound workload")
+        if provision.get("configmap", name)["metadata"]["resourceVersion"] != version:
+            raise ProvisionError("release monitor pointer changed during admission")
+        return receipt
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise ProvisionError("diagnostic artifact evidence is missing or malformed") from None
+
+
+def checked_rollback(provision, component, workload, *, verify_template=None, verify_lkg_template=None, allow_absent=False):
+    if component not in {"api", "controller", "observation-identity", "observation-worker", "storage-audit-worker", "hosted-dns-worker", "backup-inventory-worker", "backup-execution-worker",
+                         "database-import-worker", "ssh-control", "tls-issuer", "automation-shadow-worker"}:
+        raise ProvisionError("unsupported rollback component")
+    try:
+        name, version, data, record, execution = verified_record(provision, component)
         for field, manifest, record_key in (
             ("forward", "forward.json", "forwardManifestDigest"),
             ("lkg", "lkg.json", "lkgManifestDigest"),
@@ -84,7 +124,7 @@ def checked_rollback(provision, component, workload, *, verify_template=None, ve
         forward = execution["forward"]
         if forward["ociRevision"] != workload["revision"] or forward["imageRef"] != workload["image"]:
             raise ProvisionError("release monitor is tracking a different live revision")
-        if provision.get("configmap", name)["metadata"]["resourceVersion"] != metadata["resourceVersion"]:
+        if provision.get("configmap", name)["metadata"]["resourceVersion"] != version:
             raise ProvisionError("release monitor pointer changed during admission")
         lkg = execution["lkg"]
         return (lkg["ociRevision"], lkg["imageRef"]) if lkg["present"] else None

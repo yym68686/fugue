@@ -14,7 +14,7 @@ from scripts import prestage_passive_asn_front_accounts as accounts
 from scripts import verify_passive_asn_worker_binding as existing
 from scripts.prepare_observation_worker_diagnostic_wiring import DNS_NAME, PINNED_IMAGE, RENEWER
 from scripts.provision_observation_worker_database import ProvisionError, UID
-from scripts.verify_observation_rollback_floor import checked_rollback
+from scripts.verify_observation_rollback_floor import checked_rollback, verified_artifact
 from scripts.verify_observation_worker_enrollment import HELPER, by_name, verify_manifest as verify_worker_manifest
 from scripts.verify_observation_writer_handoff import COMMIT, matches
 
@@ -22,7 +22,7 @@ from scripts.verify_observation_writer_handoff import COMMIT, matches
 BACKEND_FIELDS = {"namespace", "serviceAccount", "serviceAccountUID", "kind", "name", "uid", "container", "image", "role"}
 CONTAINERS = {"front": "edge-front", "dns": "dns"}
 DECLARATION = "backend-admission.json"
-MAX_PRIOR_ADMISSIONS = 7
+MAX_PRIOR_ADMISSIONS = 32
 COMPARISON_BINDING_PREFIX = issuer.WORKER_V2_BINDINGS + "-compare-"
 
 
@@ -49,7 +49,8 @@ def overlaps(left, right):
 
 
 def load_declaration(raw):
-    if (not isinstance(raw, dict) or raw.keys() != {"schema", "bindingName", "renewerImage", "backends"}
+    if (not isinstance(raw, dict) or raw.keys() - {"rotation"} != {"schema", "bindingName", "renewerImage", "backends"}
+            or ("rotation" in raw and not isinstance(raw["rotation"], dict))
             or raw["schema"] != "fugue.passive-asn-backend-admission/v1"
             or not isinstance(raw["bindingName"], str)
             or not matches(raw["renewerImage"], HELPER)
@@ -156,15 +157,53 @@ def verify_backend_network(binding, daemonset, pods, policies):
     return policy_uid
 
 
-def observe_backends(provision, standby, backends, renewer_image):
+def validate_rotation(rotation, retained, backends):
+    """Rotate one existing image, never an identity, a network peer or a grant."""
+    fields = {"component", "name", "previousImage", "revision", "receiptDigest", "planDigest", "generation"}
+    if (not isinstance(rotation, dict) or rotation.keys() != fields
+            or not matches(rotation["component"], r"edge-client-[a-z0-9-]{1,63}")
+            or not matches(rotation["revision"], COMMIT)
+            or not all(matches(rotation[k], r"sha256:[0-9a-f]{64}") for k in ("receiptDigest", "planDigest"))
+            or type(rotation["generation"]) is not int or rotation["generation"] < 1):
+        raise ProvisionError("image rotation lacks exact release evidence")
+    old = [pair for pair in retained if pair not in backends]
+    new = [pair for pair in backends if pair not in retained]
+    if len(old) != 1 or len(new) != 1 or len(retained) != len(backends):
+        raise ProvisionError("image rotation must replace one registered backend")
+    (before, selector), (after, target) = old[0], new[0]
+    valid_backend(after, target, issuer.NAMESPACE)
+    if (rotation["name"] != before["name"] or rotation["previousImage"] != before["image"]
+            or selector != target or before != {**after, "image": before["image"]}
+            or before["image"].split("@")[0] != after["image"].split("@")[0]):
+        raise ProvisionError("image rotation changed a backend identity, repository or predecessor")
+    return new[0]
+
+
+def verify_rotation_release(rotation, binding, workload, pods, identity):
+    expected = {"artifact-image": binding["image"], "artifact-receipt-digest": rotation["receiptDigest"],
+                "release-plan-digest": rotation["planDigest"], "production-config-sha": rotation["revision"],
+                "source-commit": rotation["revision"], "oci-revision": rotation["revision"]}
+    if workload["metadata"]["generation"] != rotation["generation"] or binding["name"] != rotation["name"]:
+        raise ProvisionError("image rotation workload generation changed")
+    for obj in [workload, workload["spec"]["template"], *(p for p in pods if p["metadata"]["uid"] in identity["podUIDs"])]:
+        annotations = obj["metadata"].get("annotations", {})
+        for key, value in expected.items():
+            if obj is workload and key in ("artifact-image", "source-commit", "oci-revision"):
+                continue
+            if annotations.get("fugue.pro/" + key) != value:
+                raise ProvisionError("image rotation does not match the verified release")
+
+
+def observe_backends(provision, standby, backends, renewer_image, *, rotation=None):
     """Read only the reviewed namespace; reject an unstable fleet before delivery."""
     namespace = provision.config["namespace"]
-    if (namespace != issuer.NAMESPACE or type(backends) not in (list, tuple) or not 2 <= len(backends) <= 62):
+    if (namespace != issuer.NAMESPACE or type(backends) not in (list, tuple)
+            or not (len(backends) == 1 if rotation else 2 <= len(backends) <= 62)):
         raise ProvisionError("invalid diagnostic backend fleet scope")
     for binding, selector in backends:
         valid_backend(binding, selector, namespace)
     if (len({binding["name"] for binding, _ in backends}) != len(backends)
-            or {binding["role"] for binding, _ in backends} != set(CONTAINERS)):
+            or (not rotation and {binding["role"] for binding, _ in backends} != set(CONTAINERS))):
         raise ProvisionError("diagnostic backend fleet is ambiguous or incomplete")
     gate.verify_cluster(provision, standby)
     for binding, _ in backends:
@@ -180,6 +219,12 @@ def observe_backends(provision, standby, backends, renewer_image):
             account = provision.get("serviceaccount", binding["serviceAccount"])
             daemonset = provision.get("daemonset", binding["name"])
             identity = verify_running_backend(binding, selector, namespace, account, daemonset, pods["items"], renewer_image)
+            if rotation:
+                receipt = verified_artifact(provision, rotation["component"], rotation["revision"], binding["image"],
+                                             binding=binding)
+                if (receipt["receiptDigest"] != rotation["receiptDigest"] or receipt["planDigest"] != rotation["planDigest"]):
+                    raise ProvisionError("image rotation receipt changed during admission")
+                verify_rotation_release(rotation, binding, daemonset, pods["items"], identity)
             identity["networkPolicyUID"] = verify_backend_network(binding, daemonset, pods["items"], policy_inventory["items"])
             observations[binding["name"]] = identity
         return observations
@@ -207,8 +252,8 @@ def mounted_binding(manifest):
     return next(v for v in volumes if v["name"] == "bindings")["configMap"]["name"]
 
 
-def add_backends(previous, network, *, binding_name, backends, retained=()):
-    """Add exact server identities only, retaining each prior immutable binding."""
+def add_backends(previous, network, *, binding_name, backends, retained=(), rotation=None):
+    """Retain every immutable binding. Admission and rotation are disjoint operations."""
     if (not DNS_NAME.fullmatch(binding_name) or not binding_name.startswith(issuer.WORKER_V2_BINDINGS + "-")
             or binding_name.startswith(COMPARISON_BINDING_PREFIX)
             or type(backends) not in (list, tuple) or not 2 <= len(backends) <= 62):
@@ -236,7 +281,9 @@ def add_backends(previous, network, *, binding_name, backends, retained=()):
 
     if ("ConfigMap", binding_name) in by_key:
         raise ProvisionError("backend admission must use a new immutable binding name")
-    if len(backends) <= len(retained) or any(entry not in backends for entry in retained):
+    if rotation is not None:
+        validate_rotation(rotation, retained, backends)
+    elif len(backends) <= len(retained) or any(entry not in backends for entry in retained):
         raise ProvisionError("backend admission must retain existing identities and add at least one")
     policy = by_key["NetworkPolicy", issuer.WORKLOAD]["spec"] = issuer.policy(network)
     peers = policy["ingress"][0]["from"]
@@ -312,10 +359,12 @@ def read_predecessor(revision, previous, standby, network, admission):
                                              name=declaration["bindingName"], image=declaration["workerImage"])
             worker_admitted = True
         else:
-            name, helper, backends = load_declaration(git_json(installed, issuer.BASE / DECLARATION))
+            raw = git_json(installed, issuer.BASE / DECLARATION)
+            name, helper, backends = load_declaration(raw)
             if renewer is not None and helper != renewer:
                 raise ProvisionError("an incremental admission cannot change the renewer image")
-            manifest = add_backends(manifest, network, binding_name=name, backends=backends, retained=retained)
+            manifest = add_backends(manifest, network, binding_name=name, backends=backends, retained=retained,
+                                    rotation=raw.get("rotation"))
             retained, renewer = backends, helper
         if manifest != expected:
             raise ProvisionError("installed issuer predecessor exceeds its exact declaration")
@@ -381,14 +430,17 @@ def main():
         standby = gate.load_declaration(read(issuer.BASE / "enrollment-observation.json"))
         network = issuer.load_network(read(issuer.BASE / "enrollment-network.json"))
         worker_admission = existing.load_declaration(read(issuer.BASE / "worker-binding-v2.json"))
-        name, renewer, backends = load_declaration(read(issuer.BASE / DECLARATION))
+        raw = read(issuer.BASE / DECLARATION)
+        name, renewer, backends = load_declaration(raw)
+        rotation = raw.get("rotation")
         predecessor = issuer.standby_predecessor(read(issuer.BASE / "intent.json"))
         previous = read(args.rollback_manifest)
         prior_name = mounted_binding(previous)
         retained, prior_helper = read_predecessor(predecessor["revision"], previous, standby, network, worker_admission)
         if prior_helper is not None and prior_helper != renewer:
             raise ProvisionError("an incremental admission cannot change the renewer image")
-        forward = add_backends(previous, network, binding_name=name, backends=backends, retained=retained)
+        forward = add_backends(previous, network, binding_name=name, backends=backends, retained=retained,
+                               rotation=rotation)
         if args.mode == "render":
             print(json.dumps(forward, indent=2))
             return
@@ -403,7 +455,8 @@ def main():
         provision = issuer.EnrollmentProvision(read(worker_dir / "database.json"))
         if existing.requires_continuous_renewal(worker_admission):
             raise ProvisionError("backend admission must not override the Worker renewal decision")
-        backend_evidence = observe_backends(provision, standby, backends, renewer)
+        changed = [validate_rotation(rotation, retained, backends)] if rotation else backends
+        backend_evidence = observe_backends(provision, standby, changed, renewer, rotation=rotation)
         worker = existing.observe_worker(provision, worker_template, standby, worker_admission, helper, usable=True)
         if args.mode == "preflight":
             live = hydrate_live(provision, previous, previous, standby, network, worker_admission, prior_name, predecessor)

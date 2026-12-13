@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 from scripts.provision_observation_worker_database import ProvisionError
-from scripts.verify_observation_rollback_floor import checked_rollback, digest
+from scripts.verify_observation_rollback_floor import checked_rollback, digest, verified_artifact
 
 
 class ObservationRollbackFloorTest(unittest.TestCase):
@@ -33,6 +33,32 @@ class ObservationRollbackFloorTest(unittest.TestCase):
         provision = Mock()
         provision.get.side_effect = lambda kind, name: objects[name]
         return provision, component, workload, objects, (rollback_revision, rollback_image)
+
+    def test_artifact_requires_current_immutable_terminal_and_exact_forward_target(self):
+        provision, component, workload, objects, _ = self.fixture("observation-worker")
+        data = next(o["data"] for o in objects.values() if o.get("immutable"))
+        revision, image = workload["revision"], workload["image"]
+        artifact, release = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+        for key in ("record.json", "execution-plan.json"):
+            row = json.loads(data[key])
+            row.update(artifactDigest=artifact, releasePlanDigest=release)
+            if "forward" in row:
+                row["forward"]["configSha"] = revision
+            data[key] = json.dumps(row)
+        receipt = dict(kind="ImmutableComponentArtifactReceipt", apiVersion="release.fugue.dev/v2",
+                       configSha=revision, sourceSha=revision, ociRevision=revision, component=component,
+                       immutableRef=image, receiptDigest=artifact, planDigest=release)
+        data["artifact-receipt.json"] = json.dumps(receipt)
+        self.assertEqual(verified_artifact(provision, component, revision, image), receipt)
+        for key, field in (("terminal-result.json", "status"), ("record.json", "artifactDigest"),
+                           ("execution-plan.json", "releasePlanDigest"), ("artifact-receipt.json", "receiptDigest"),
+                           ("artifact-receipt.json", "sourceSha"), ("artifact-receipt.json", "immutableRef"),
+                           ("forward.json", "items")):
+            saved = data[key]
+            data[key] = json.dumps({**json.loads(saved), field: "changed"})
+            with self.subTest(key=key, field=field), self.assertRaises(ProvisionError):
+                verified_artifact(provision, component, revision, image)
+            data[key] = saved
 
     def test_returns_exact_lkg_for_the_current_workload(self):
         provision, component, workload, _, expected = self.fixture()
