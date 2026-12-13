@@ -318,7 +318,7 @@ func TestWriteModeRepairsCurrentStableRecordInsteadOfWalkingItsOlderLKG(t *testi
 }
 
 func TestStableSecondaryIdentityDriftRepairsOnlyExactCurrentRecord(t *testing.T) {
-	for _, reason := range []string{"health DaemonSet/edge-worker-a release identity differs from the stable record", "health Deployment/worker-b release identity differs from the stable record"} {
+	for _, reason := range []string{"required Edge Pod release identity differs from the stable record", "health DaemonSet/edge-worker-a release identity differs from the stable record", "health Deployment/worker-b release identity differs from the stable record"} {
 		now := time.Now().UTC()
 		snapshot := testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthHealthy, now), "")
 		snapshot.Health.Local.Reason = reason

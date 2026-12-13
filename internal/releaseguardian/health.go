@@ -68,6 +68,7 @@ func inactiveDaemonSetRollout(reason string) bool {
 func stableIdentityDrift(reason string) bool {
 	reason = strings.TrimSpace(reason)
 	return reason == "Deployment release identity differs from the stable record" ||
+		reason == "required Edge Pod release identity differs from the stable record" ||
 		reason == "DaemonSet release identity differs from the stable record" ||
 		reason == "workload image differs from the stable record" || secondaryIdentityDrift.MatchString(reason)
 }

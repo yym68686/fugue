@@ -76,7 +76,13 @@ func (store *KubeStore) heldEdgeWorkloadHealth(ctx context.Context, release decl
 		return evidence, true, errors.New("held Edge health has no immutable target")
 	}
 	for _, p := range active {
-		if known[p.Spec.NodeName] == "" || seen[p.Spec.NodeName] || p.UID == "" || p.DeletionTimestamp != nil || !metav1.IsControlledBy(&p, workload) || !podReady(p) || p.Annotations["fugue.pro/oci-revision"] != target.OCIRevision {
+		if known[p.Spec.NodeName] == "" || seen[p.Spec.NodeName] || p.UID == "" || p.DeletionTimestamp != nil || !metav1.IsControlledBy(&p, workload) {
+			return evidence, true, errors.New("required Edge Pod identity or readiness differs")
+		}
+		if revision := p.Annotations["fugue.pro/oci-revision"]; revision != "" && revision != target.OCIRevision {
+			return evidence, true, errors.New("required Edge Pod release identity differs from the stable record")
+		}
+		if !podReady(p) || p.Annotations["fugue.pro/oci-revision"] == "" {
 			return evidence, true, errors.New("required Edge Pod identity or readiness differs")
 		}
 		seen[p.Spec.NodeName] = true
