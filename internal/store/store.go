@@ -1471,9 +1471,7 @@ func isRequeueableManagedOperation(op model.Operation) bool {
 		op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != model.OperationTypeAppStorageUnmount
 }
 
-func requeueManagedOperationState(op *model.Operation, message string) {
-	op.OperationWait = model.OperationWait{}
-	now := time.Now().UTC()
+func requeueManagedOperationState(op *model.Operation, message string, reason model.OperationWaitReason, now time.Time) {
 	op.Status = model.OperationStatusPending
 	op.ExecutionMode = model.ExecutionModeManaged
 	op.AssignedRuntimeID = ""
@@ -1481,7 +1479,10 @@ func requeueManagedOperationState(op *model.Operation, message string) {
 	op.ErrorMessage = ""
 	op.StartedAt = nil
 	op.CompletedAt = nil
-	op.UpdatedAt = now
+	// PostgreSQL stores updated_at in microseconds. Derive the JSON deadline
+	// from that same instant so a round trip cannot move the retry boundary.
+	op.UpdatedAt = now.UTC().Truncate(time.Microsecond)
+	op.OperationWait = model.NewOperationWait(reason, op.Status, op.UpdatedAt)
 	if strings.TrimSpace(message) != "" {
 		op.ResultMessage = strings.TrimSpace(message)
 		return

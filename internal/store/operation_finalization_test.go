@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/policy"
 	"fugue/internal/testkit"
 	"testing"
 	"time"
@@ -31,14 +32,42 @@ func TestManagedOperationStageDoesNotChangeAppStateOrSupersedeCancellation(t *te
 	}
 }
 
+func TestRequeueWaitUsesDurableTransitionTime(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 336618535, time.FixedZone("offset", 3600))
+	stored := now.UTC().Truncate(time.Microsecond)
+	deadline := stored.Add(30 * time.Second)
+	for _, reason := range []model.OperationWaitReason{model.WaitImageReplication, model.WaitTrafficConfirmation, model.WaitCanonicalEdge, model.WaitCanonicalHandoff} {
+		t.Run(string(reason), func(t *testing.T) {
+			op := model.Operation{Status: model.OperationStatusRunning}
+			requeueManagedOperationState(&op, "waiting", reason, now)
+			if !op.UpdatedAt.Equal(stored) || op.RetryAt == nil || !op.RetryAt.Equal(deadline) {
+				t.Errorf("updated=%v retry=%v, want %v and %v", op.UpdatedAt, op.RetryAt, stored, deadline)
+			}
+			if policy.RetryReady(op, deadline.Add(-time.Nanosecond)) {
+				t.Error("retry became eligible before the persisted deadline")
+			}
+			if !policy.RetryReady(op, deadline) {
+				t.Error("retry still blocked 30 seconds after the persisted transition")
+			}
+		})
+	}
+}
+
 func TestOperationWaitSurvivesMixedControllerVersions(t *testing.T) {
 	s, _, op := finalizationFixture(t)
 	pending := testkit.Must(s.DeferManagedOperation(op, model.WaitImageReplication, "preparing replica"))(t)
 	read := func() model.Operation { t.Helper(); return testkit.Must(s.GetOperation(op.ID))(t) }
+	stored := read()
+	if !stored.UpdatedAt.Equal(pending.UpdatedAt) || stored.RetryAt == nil || pending.RetryAt == nil || !stored.RetryAt.Equal(*pending.RetryAt) {
+		t.Fatalf("requeue changed on round trip: updated=%v retry=%v, saved updated=%v retry=%v", pending.UpdatedAt, pending.RetryAt, stored.UpdatedAt, stored.RetryAt)
+	}
+	if !stored.RetryAt.Equal(stored.UpdatedAt.Add(30 * time.Second)) {
+		t.Fatalf("retry deadline %v is not 30 seconds after %v", stored.RetryAt, stored.UpdatedAt)
+	}
 	// A text-only progress update cannot change a stored reason or deadline.
 	_, err := s.db.Exec(`UPDATE fugue_operations SET result_message=$2,updated_at=updated_at+interval '10 seconds' WHERE id=$1`, op.ID, model.OperationResultTrafficConfirmationPending)
 	mustNoErr(t, err)
-	if got := read(); got.WaitReason != model.WaitImageReplication || got.RetryAt == nil || !got.RetryAt.Equal(pending.RetryAt.Truncate(time.Microsecond)) {
+	if got := read(); got.WaitReason != model.WaitImageReplication || got.RetryAt == nil || !got.RetryAt.Equal(*pending.RetryAt) {
 		t.Fatalf("presentation edit changed structured state: %+v", got.OperationWait)
 	}
 	// An older binary knows only the status and presentation columns.

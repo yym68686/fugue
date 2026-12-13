@@ -4027,8 +4027,7 @@ func (s *Store) pgRequeueManagedOperationGuarded(id, message string, reason mode
 		return model.Operation{}, err
 	}
 
-	requeueManagedOperationState(&op, message)
-	op.OperationWait = model.NewOperationWait(reason, op.Status, op.UpdatedAt)
+	requeueManagedOperationState(&op, message, reason, time.Now())
 	if reason != "" && op.WaitReason == "" {
 		return model.Operation{}, ErrInvalidInput
 	}
@@ -4099,7 +4098,7 @@ FOR UPDATE
 		if err != nil {
 			return 0, mapDBErr(err)
 		}
-		requeueManagedOperationState(&op, message)
+		requeueManagedOperationState(&op, message, "", time.Now())
 		if err := applyInFlightOperationToAppModel(&app, &op); err != nil {
 			return 0, err
 		}
