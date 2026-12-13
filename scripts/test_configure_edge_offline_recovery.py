@@ -5,6 +5,24 @@ from scripts import configure_edge_offline as offline
 from scripts import test_configure_edge_offline as fixtures
 
 class OfflineRecoveryConfigurationTests(unittest.TestCase):
+    def test_calendar_reset_uses_latest_exhaustion(self):
+        config, _ = fixtures.OfflineConfigurationTests().fixture()
+        hold = config['projection_policy']['offline_edges'][0]
+        reset = dict(mode='scheduled_reset', monthly_day=31, time_zone='Asia/Shanghai')
+        policy = dict(passive_since='2028-02-01T00:00:00Z', quota_reset=reset, success_threshold=1, failure_threshold=1)
+        hold.update(reason='quota_exhausted', recovery=policy)
+        offline.validate(config)
+        boundary = datetime.datetime.fromisoformat('2028-02-28T16:00:00+00:00')
+        self.assertFalse(offline.quota_authorized(policy, boundary - datetime.timedelta(seconds=1)))
+        self.assertTrue(offline.quota_authorized(policy, boundary))
+        policy['passive_since'] = '2028-02-28T16:00:00Z'
+        self.assertFalse(offline.quota_authorized(policy, boundary))
+        self.assertEqual(offline.monthly_boundary(policy), datetime.datetime.fromisoformat('2028-03-30T16:00:00+00:00'))
+        for change in [dict(time_zone='Local'), dict(monthly_day=32), dict(monthly_day=True), dict(reset_at='2028-03-01T00:00:00Z')]:
+            policy['quota_reset'] = dict(reset, **change)
+            with self.assertRaises(ValueError):
+                offline.validate(config)
+
     def test_trial_uses_signed_capture_and_explicit_reset_without_success(self):
         config, _ = fixtures.OfflineConfigurationTests().fixture()
         policy = config['projection_policy']

@@ -5,6 +5,29 @@ import (
 	"time"
 )
 
+func TestMonthlyResetFollowsLastExhaustionAndCivilTime(t *testing.T) {
+	hold, _, start := singleRecoveryFixture(t)
+	hold.Reason = "quota_exhausted"
+	reset := &QuotaReset{Mode: "scheduled_reset", MonthlyDay: 31, TimeZone: "Asia/Shanghai"}
+	hold.Recovery = &OfflineEdgeRecoveryPolicy{PassiveSince: start, SuccessThreshold: 1, FailureThreshold: 1, QuotaReset: reset}
+	hold.Recovery.PassiveSince = time.Date(2028, 2, 1, 0, 0, 0, 0, time.UTC)
+	when := time.Date(2028, 2, 28, 16, 0, 0, 0, time.UTC)
+	if hold.TrialAuthorized(when.Add(-time.Second)) || !hold.TrialAuthorized(when) {
+		t.Fatal("not the local leap-year month end")
+	}
+	hold.Recovery.PassiveSince = when
+	next := time.Date(2028, 3, 30, 16, 0, 0, 0, time.UTC)
+	if hold.TrialAuthorized(when) || !hold.TrialAuthorized(next) {
+		t.Fatal("new exhaustion must win even when simultaneous")
+	}
+	for _, bad := range []QuotaReset{{Mode: "provider_reported"}, {Mode: "manual"}, {Mode: "scheduled_reset", TimeZone: "Local", MonthlyDay: 1}, {Mode: "scheduled_reset", TimeZone: "UTC", MonthlyDay: 32}, {Mode: "scheduled_reset", MonthlyDay: 1, TimeZone: "UTC", ResetAt: next}} {
+		hold.Recovery.QuotaReset = &bad
+		if hold.TrialAuthorized(next) {
+			t.Fatalf("unverified grant: %+v", bad)
+		}
+	}
+}
+
 func TestPassiveIdentityChangeAndHardRestriction(t *testing.T) {
 	hold, prior, start := singleRecoveryFixture(t)
 	hold.Reason = "network_unavailable"

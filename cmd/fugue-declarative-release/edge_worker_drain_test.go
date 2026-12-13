@@ -12,7 +12,47 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func TestWorkerDrainRequiresCompleteSandboxRetirement(t *testing.T) {
+	now := time.Now().UTC()
+	stamp := func(age time.Duration) metav1.Time { return metav1.NewTime(now.Add(-age)) }
+	var pod corev1.Pod
+	pod.Spec.InitContainers = []corev1.Container{{Name: "identity"}}
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReadyToStartContainers, Status: corev1.ConditionTrue, LastTransitionTime: stamp(time.Hour)}}
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "identity", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{}}, LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, StartedAt: stamp(time.Minute), FinishedAt: stamp(time.Minute)}}}}
+	for _, name := range []string{"worker", "proxy"} {
+		pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: name})
+		pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, corev1.ContainerStatus{Name: name, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: name, FinishedAt: stamp(2 * time.Hour)}}})
+	}
+	if !retiredWorkerSandbox(pod, now) {
+		t.Fatal("failed initialization after retirement of both serving processes must be repairable")
+	}
+	for name, change := range map[string]func(*corev1.Pod){
+		"host network":    func(copy *corev1.Pod) { copy.Spec.HostNetwork = true },
+		"missing witness": func(copy *corev1.Pod) { copy.Status.Conditions = nil },
+		"unreachable": func(copy *corev1.Pod) {
+			copy.Status.InitContainerStatuses[0].LastTerminationState.Terminated.FinishedAt = stamp(time.Hour)
+		},
+		"live proxy": func(copy *corev1.Pod) {
+			copy.Status.ContainerStatuses[1].State = corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+		},
+		"missing proxy": func(copy *corev1.Pod) { copy.Status.ContainerStatuses = copy.Status.ContainerStatuses[:1] },
+		"same sandbox": func(copy *corev1.Pod) {
+			copy.Status.ContainerStatuses[0].State.Terminated.FinishedAt = stamp(time.Minute)
+		},
+		"unproven init": func(copy *corev1.Pod) { copy.Status.InitContainerStatuses[0].LastTerminationState.Terminated = nil },
+	} {
+		copy := pod.DeepCopy()
+		change(copy)
+		if retiredWorkerSandbox(*copy, now) {
+			t.Errorf("%s accepted as retired", name)
+		}
+	}
+}
 
 func TestEdgeGroupDrainCannotBeBypassedByAnAutomaticRoll(t *testing.T) {
 	transition := edgeTransitionFixture()

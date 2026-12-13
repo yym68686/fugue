@@ -1,4 +1,6 @@
 import argparse
+import calendar
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from concurrent.futures import ThreadPoolExecutor
 import copy
 import datetime
@@ -86,6 +88,8 @@ def holds(policy):
                     instant = datetime.datetime.strptime(reset['reset_at'], '%Y-%m-%dT%H:%M:%SZ')
                     if instant <= since or instant.isoformat() + 'Z' != reset['reset_at']:
                         raise ValueError('invalid authorized UTC reset instant')
+                elif reset.get('mode') == 'scheduled_reset' and set(reset) == {'mode', 'monthly_day', 'time_zone'}:
+                    monthly_boundary(p)
                 elif reset not in ({'mode': 'manual'}, {'mode': 'provider_reported'}):
                     raise ValueError('invalid quota reset policy')
             if (since.isoformat() + 'Z' != p['passive_since'] or since == datetime.datetime.min
@@ -236,7 +240,7 @@ def recovery_declaration_digest(hold):
         value['recovery'] = {}
         if 'quota_reset' in recovery:
             reset = recovery['quota_reset']
-            value['recovery']['quota_reset'] = {key: reset[key] for key in ('mode', 'reset_at') if key in reset}
+            value['recovery']['quota_reset'] = {key: reset[key] for key in ('mode', 'reset_at', 'monthly_day', 'time_zone') if key in reset}
         if 'passive_since' in recovery:
             value['recovery']['passive_since'] = recovery['passive_since']
         for key in ('hostname', 'path', 'probe_interval_seconds', 'probe_timeout_seconds', 'success_threshold', 'failure_threshold', 'freshness_seconds'):
@@ -255,6 +259,37 @@ def recovery_declaration_digest(hold):
     return 'sha256:' + hashlib.sha256(raw.encode()).hexdigest()
 
 
+def monthly_boundary(policy):
+    reset = policy['quota_reset']
+    day, zone = reset['monthly_day'], reset['time_zone']
+    if type(day) is not int or not 1 <= day <= 31 or not isinstance(zone, str) or not zone or len(zone) > 128 or zone == 'Local':
+        raise ValueError('invalid monthly reset day or zone')
+    try:
+        location = ZoneInfo(zone)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError('unknown reset zone') from exc
+    since = datetime.datetime.fromisoformat(policy['passive_since'].replace('Z', '+00:00'))
+    local = since.astimezone(location)
+    for offset in range(2):
+        year, index = divmod(local.month - 1 + offset, 12)
+        year, month = local.year + year, index + 1
+        boundary = datetime.datetime(year, month, min(day, calendar.monthrange(year, month)[1]), tzinfo=location)
+        if boundary.utcoffset() != boundary.replace(fold=1).utcoffset():
+            raise ValueError('ambiguous or missing monthly reset midnight')
+        if boundary > since:
+            return boundary.astimezone(datetime.timezone.utc)
+    raise ValueError('no monthly reset after exhaustion')
+
+
+def quota_authorized(policy, at):
+    reset = policy.get('quota_reset', {})
+    if reset.get('mode') != 'scheduled_reset':
+        return False
+    if 'reset_at' in reset:
+        return at >= datetime.datetime.fromisoformat(reset['reset_at'].replace('Z', '+00:00'))
+    return at >= monthly_boundary(policy)
+
+
 def trial_ready(hold, observation, at, attempt):
     def instant(value):
         return datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
@@ -262,9 +297,8 @@ def trial_ready(hold, observation, at, attempt):
     policy = hold['recovery']
     if 'passive_since' not in policy or observation.get('admitted') is not False or 'capacity' in observation:
         return False
-    reset = policy.get('quota_reset', {})
     if hold['reason'] == 'quota_exhausted':
-        if reset.get('mode') != 'scheduled_reset' or at < instant(reset['reset_at']):
+        if not quota_authorized(policy, at):
             return False
     elif hold['reason'] != 'network_unavailable':
         return False
@@ -330,7 +364,7 @@ def validate_preview(previous, current, policy):
                     suspended.remove(hold['edge_id'])
                     break
                 continue
-            if 'quota_reset' in p and (p['quota_reset']['mode'] != 'scheduled_reset' or at < datetime.datetime.fromisoformat(p['quota_reset']['reset_at'].replace('Z', '+00:00'))):
+            if 'quota_reset' in p and not quota_authorized(p, at):
                 continue
             success = datetime.datetime.fromisoformat(o['last_success'].replace('Z', '+00:00'))
             if 'passive_since' in p:

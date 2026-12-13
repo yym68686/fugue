@@ -79,6 +79,22 @@ func (cluster *kubectlCluster) observeEdgeWorkerDrain(ctx context.Context, clien
 	readActivation := func() (edgeActivationState, bool, error) {
 		return cluster.readEdgeActivationState(ctx, release, transition, pod)
 	}
+	if !pod.Ready && retiredWorkerSandbox(observed, time.Now().UTC()) {
+		fronts, err := cluster.readEdgeDaemonSetPodsForSnapshot(ctx, release, transition.FrontName, "edge-front", transition.ExpectedNodes, transition.GroupID, false)
+		front := fronts[pod.NodeName]
+		if err != nil || !front.Ready || front.NodeName != pod.NodeName {
+			return errors.New("retired Worker requires a ready same-node Front activation witness")
+		}
+		return verifyInactiveWorker(slot, time.Now().UTC(), func() (edgeActivationState, bool, error) {
+			return cluster.readEdgeActivationStateFromPod(ctx, release, transition, front, "edge-front")
+		}, func() error {
+			current, err := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "pods"}).Namespace(namespace).Get(ctx, pod.Name, metav1.GetOptions{})
+			if err != nil || current.GetUID() != observed.UID || current.GetResourceVersion() != observed.ResourceVersion || current.GetDeletionTimestamp() != nil {
+				return errors.New("Worker sandbox evidence changed during drain")
+			}
+			return nil
+		})
+	}
 	readSockets := func() (int, error) {
 		raw, err := cluster.kubectlRead(ctx, nil, "exec", "--namespace", namespace, pod.Name, "--container", transition.WorkerContainer,
 			"--", "sh", "-ceu", countEdgeWorkerSockets, "sh", fmt.Sprintf("%04X", ports[0]), fmt.Sprintf("%04X", ports[1]))
@@ -91,6 +107,41 @@ func (cluster *kubectlCluster) observeEdgeWorkerDrain(ctx context.Context, clien
 		return fmt.Errorf("refuse to replace Worker Pod/%s: %w", pod.Name, err)
 	}
 	return nil
+}
+
+func retiredWorkerSandbox(pod corev1.Pod, now time.Time) bool {
+	if pod.Spec.HostNetwork || len(pod.Spec.EphemeralContainers) != 0 || len(pod.Spec.Containers) == 0 ||
+		len(pod.Status.ContainerStatuses) != len(pod.Spec.Containers) || len(pod.Spec.InitContainers) != 1 ||
+		len(pod.Status.InitContainerStatuses) != 1 || pod.Spec.InitContainers[0].RestartPolicy != nil {
+		return false
+	}
+	var sandbox time.Time
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodReadyToStartContainers && condition.Status == corev1.ConditionTrue {
+			sandbox = condition.LastTransitionTime.Time
+		}
+	}
+	initStatus := pod.Status.InitContainerStatuses[0]
+	failed := initStatus.LastTerminationState.Terminated
+	if sandbox.IsZero() || initStatus.Name != pod.Spec.InitContainers[0].Name || initStatus.State.Waiting == nil ||
+		failed == nil || failed.ExitCode == 0 || !failed.StartedAt.Time.After(sandbox) || failed.FinishedAt.Time.Before(failed.StartedAt.Time) ||
+		failed.FinishedAt.Time.After(now) || now.Sub(failed.FinishedAt.Time) > 10*time.Minute {
+		return false
+	}
+	terminated := make(map[string]bool, len(pod.Spec.Containers))
+	for _, status := range pod.Status.ContainerStatuses {
+		exit := status.State.Terminated
+		if exit == nil || exit.ContainerID == "" || exit.FinishedAt.IsZero() || !exit.FinishedAt.Time.Before(sandbox) || status.Ready || status.State.Running != nil {
+			return false
+		}
+		terminated[status.Name] = true
+	}
+	for _, container := range pod.Spec.Containers {
+		if !terminated[container.Name] {
+			return false
+		}
+	}
+	return true
 }
 
 func edgeWorkerDrainPorts(spec corev1.PodSpec) ([2]int32, error) {
@@ -120,6 +171,19 @@ func edgeWorkerDrainPorts(spec corev1.PodSpec) ([2]int32, error) {
 }
 
 func verifyEdgeWorkerDrain(slot string, now time.Time, readActivation func() (edgeActivationState, bool, error), readSockets func() (int, error)) error {
+	return verifyInactiveWorker(slot, now, readActivation, func() error {
+		busy, err := readSockets()
+		if err != nil || busy < 0 {
+			return errors.New("complete Worker socket observation unavailable")
+		}
+		if busy != 0 {
+			return fmt.Errorf("%w: Worker still has %d potentially live TCP sockets", declarativerelease.ErrInactiveWorkerDraining, busy)
+		}
+		return nil
+	})
+}
+
+func verifyInactiveWorker(slot string, now time.Time, readActivation func() (edgeActivationState, bool, error), check func() error) error {
 	if slot != "a" && slot != "b" {
 		return errors.New("Worker drain requires an exact slot")
 	}
@@ -128,16 +192,10 @@ func verifyEdgeWorkerDrain(slot string, now time.Time, readActivation func() (ed
 		before.UpdatedAt.IsZero() || now.Sub(before.UpdatedAt) < edgeWorkerMinimumInactiveAge {
 		return errors.New("Worker slot does not have a stable inactive activation")
 	}
-	busy, err := readSockets()
-	if err != nil || busy < 0 {
-		return errors.New("complete Worker socket observation unavailable")
-	}
+	drainErr := check()
 	after, exists, err := readActivation()
 	if err != nil || !exists || !edgeActivationStatesAgree(before, after) || !before.UpdatedAt.Equal(after.UpdatedAt) {
 		return errors.New("Worker slot activation changed during drain observation")
 	}
-	if busy != 0 {
-		return fmt.Errorf("%w: Worker still has %d potentially live TCP sockets", declarativerelease.ErrInactiveWorkerDraining, busy)
-	}
-	return nil
+	return drainErr
 }

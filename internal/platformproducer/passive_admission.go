@@ -2,16 +2,23 @@ package platformproducer
 
 import (
 	"time"
+	_ "time/tzdata"
 
 	"fugue/internal/model/edgeadmission"
 )
 
 type QuotaReset struct {
-	Mode    string    `json:"mode"`
-	ResetAt time.Time `json:"reset_at,omitzero"`
+	Mode       string    `json:"mode"`
+	ResetAt    time.Time `json:"reset_at,omitzero"`
+	MonthlyDay int       `json:"monthly_day,omitempty"`
+	TimeZone   string    `json:"time_zone,omitempty"`
 }
 
 func (reset QuotaReset) valid(since time.Time) bool {
+	if reset.MonthlyDay != 0 || reset.TimeZone != "" {
+		_, ok := reset.monthlyBoundary(since)
+		return ok
+	}
 	switch reset.Mode {
 	case "manual", "provider_reported":
 		return reset.ResetAt.IsZero()
@@ -19,6 +26,35 @@ func (reset QuotaReset) valid(since time.Time) bool {
 		return reset.ResetAt.After(since) && reset.ResetAt.Location() == time.UTC && reset.ResetAt.Nanosecond() == 0
 	}
 	return false
+}
+
+func (reset QuotaReset) monthlyBoundary(since time.Time) (time.Time, bool) {
+	if reset.Mode != "scheduled_reset" || !reset.ResetAt.IsZero() || reset.MonthlyDay < 1 || reset.MonthlyDay > 31 || reset.TimeZone == "" || reset.TimeZone == "Local" || len(reset.TimeZone) > 128 {
+		return time.Time{}, false
+	}
+	location, err := time.LoadLocation(reset.TimeZone)
+	if err != nil {
+		return time.Time{}, false
+	}
+	local := since.In(location)
+	for offset := 0; offset < 2; offset++ {
+		last := time.Date(local.Year(), local.Month()+time.Month(offset)+1, 0, 12, 0, 0, 0, location)
+		day := min(reset.MonthlyDay, last.Day())
+		boundary := time.Date(last.Year(), last.Month(), day, 0, 0, 0, 0, location)
+		if boundary.Day() != day || boundary.Hour() != 0 || boundary.Minute() != 0 || boundary.Second() != 0 {
+			return time.Time{}, false
+		}
+		_, offsetBefore := boundary.Add(-time.Second).Zone()
+		_, offsetAfter := boundary.Add(time.Second).Zone()
+		_, offsetLater := boundary.Add(time.Hour).Zone()
+		if offsetBefore > offsetAfter || offsetAfter > offsetLater && boundary.Add(time.Duration(offsetAfter-offsetLater)*time.Second).Hour() == 0 {
+			return time.Time{}, false
+		}
+		if boundary.After(since) {
+			return boundary.UTC(), true
+		}
+	}
+	return time.Time{}, false
 }
 
 func (hold OfflineEdge) TrialAuthorized(at time.Time) bool {
@@ -30,7 +66,14 @@ func (hold OfflineEdge) TrialAuthorized(at time.Time) bool {
 		return policy.QuotaReset == nil
 	}
 	reset := policy.QuotaReset
-	return hold.Reason == "quota_exhausted" && reset != nil && reset.Mode == "scheduled_reset" && !at.Before(reset.ResetAt)
+	if hold.Reason != "quota_exhausted" || reset == nil || reset.Mode != "scheduled_reset" {
+		return false
+	}
+	if !reset.ResetAt.IsZero() {
+		return !at.Before(reset.ResetAt)
+	}
+	boundary, ok := reset.monthlyBoundary(policy.PassiveSince)
+	return ok && !at.Before(boundary)
 }
 
 func (observation OfflineRecoveryObservation) trialReady(hold OfflineEdge, at time.Time) bool {
