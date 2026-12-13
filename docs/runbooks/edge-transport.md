@@ -87,7 +87,10 @@ not evict running streams.
   client and Worker sockets separately. `tcp_notsent_bytes` measures bytes
   awaiting transmission and `tcp_snd_wnd_bytes` the peer's advertised window.
   Compare deltas of `tcp_rwnd_limited_us` and `tcp_sndbuf_limited_us` across
-  samples on the same socket. The connection completion event prefixes these
+  samples on the same socket. Both the local Unix observer and indexed HTTP
+  lookup use a single exact socket, recheck ownership after sampling and share
+  the rate budget regardless of the total connection count. The unfiltered
+  debug inventory still visits every socket. The completion event prefixes these
   fields with `client_` and `worker_`. An unavailable snapshot is unknown.
   End-of-connection samples alone can miss a temporary stall.
 * Compare equal bodies at equal concurrency, with and without a pending

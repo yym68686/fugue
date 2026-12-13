@@ -24,7 +24,9 @@ func frontObservationFixture(t *testing.T) (*Service, Config, frontnetwork.Reque
 	downstream, other := net.Pipe()
 	t.Cleanup(func() { downstream.Close(); other.Close() })
 	connection := edgeFrontActiveTCPConnection{ID: "connection-a", Protocol: ProtocolHTTPS, Slot: "b", ProxyProtocol: true, DownstreamRemote: "203.0.113.5:41000", Downstream: downstream, StartedAt: time.Now().Add(-time.Second)}
-	return &Service{active: map[string]edgeFrontActiveTCPConnection{connection.ID: connection}}, Config{EdgeID: "edge-a", EdgeGroupID: "group-a"},
+	service := &Service{active: map[string]edgeFrontActiveTCPConnection{connection.ID: connection}}
+	service.indexTCPConnection(connection)
+	return service, Config{EdgeID: "edge-a", EdgeGroupID: "group-a"},
 		frontnetwork.Request{Schema: frontnetwork.Schema, Nonce: strings.Repeat("a", 32), EdgeID: "edge-a", GroupID: "group-a", Slot: "b", RemoteAddr: connection.DownstreamRemote}
 }
 
@@ -36,7 +38,7 @@ func TestPublicFrontObservationExactSocketOnly(t *testing.T) {
 	service.handleNetworkObservation(writer, httptest.NewRequest(http.MethodPost, frontnetwork.Path, bytes.NewReader(raw)), cfg, func(connection net.Conn) tcpdiag.Snapshot {
 		reads++
 		testkit.Require(t, connection == service.active["connection-a"].Downstream, "queried an internal or unrelated connection")
-		return tcpdiag.Snapshot{Available: true, RTTUsec: 185000, MinRTTUsec: 180000, RTTVarUsec: 4500, SegsOut: 100, TotalRetrans: 3}
+		return tcpdiag.Snapshot{Available: true, State: 1, RTTUsec: 185000, MinRTTUsec: 180000, RTTVarUsec: 4500, SegsOut: 100, TotalRetrans: 3}
 	})
 	var result frontnetwork.Response
 	testkit.Require(t, !(writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &result) != nil || reads != 1 || result.Nonce != query.Nonce || result.Sample.RTTMS == nil || *result.Sample.RTTMS != 185 || result.Sample.Scope != "tcp_peer:203.0.113.0/24"), writer.Code, writer.Body.String(), reads)
@@ -55,7 +57,10 @@ func TestPublicFrontObservationRejectsAmbiguousOrUntrustedConnections(t *testing
 		{"private_peer", func(_ *Service, query *frontnetwork.Request) { query.RemoteAddr = "127.0.0.1:41000" }},
 		{"closed", func(service *Service, _ *frontnetwork.Request) { service.active = nil }},
 		{"duplicate", func(service *Service, _ *frontnetwork.Request) {
-			service.active["duplicate"] = service.active["connection-a"]
+			connection := service.active["connection-a"]
+			connection.ID = "duplicate"
+			service.active[connection.ID] = connection
+			service.indexTCPConnection(connection)
 		}},
 		{"no_proxy_identity", func(service *Service, _ *frontnetwork.Request) {
 			connection := service.active["connection-a"]
@@ -114,16 +119,44 @@ func TestPublicFrontObservationRateAndContentBounds(t *testing.T) {
 
 func TestPublicFrontObservationDoesNotScanUnboundedConnections(t *testing.T) {
 	service, cfg, query := frontObservationFixture(t)
-	for index := 0; index < 1025; index++ {
+	for index := 0; index < 10000; index++ {
 		service.active[fmt.Sprintf("connection-%d", index)] = edgeFrontActiveTCPConnection{}
 	}
 	raw, _ := json.Marshal(query)
 	writer := httptest.NewRecorder()
+	reads := 0
+	service.handleNetworkObservation(writer, httptest.NewRequest(http.MethodPost, frontnetwork.Path, bytes.NewReader(raw)), cfg, func(conn net.Conn) tcpdiag.Snapshot {
+		reads++
+		if conn != service.active["connection-a"].Downstream {
+			t.Fatal("sampled an unrelated socket")
+		}
+		return tcpdiag.Snapshot{Available: true, State: 1}
+	})
+	if writer.Code != http.StatusOK || reads != 1 {
+		t.Fatalf("Unix observation must query exactly one indexed socket even under load: status=%d reads=%d", writer.Code, reads)
+	}
+}
+
+func TestPublicFrontObservationDiscardsClosedConnectionAndSharesRateBudget(t *testing.T) {
+	service, cfg, query := frontObservationFixture(t)
+	service.Config = cfg
+	raw, _ := json.Marshal(query)
+	writer := httptest.NewRecorder()
 	service.handleNetworkObservation(writer, httptest.NewRequest(http.MethodPost, frontnetwork.Path, bytes.NewReader(raw)), cfg, func(net.Conn) tcpdiag.Snapshot {
-		t.Fatal("over-budget request sampled socket")
+		service.finishTCPConnection("connection-a")
+		return tcpdiag.Snapshot{Available: true, State: 1}
+	})
+	if writer.Code != http.StatusNotFound {
+		t.Fatalf("socket closed during observation: status=%d", writer.Code)
+	}
+	writer = httptest.NewRecorder()
+	service.handleIndexedTCPConnection(writer, indexedObservationRequest(query), func(net.Conn) tcpdiag.Snapshot {
+		t.Fatal("second transport bypassed the sampling budget")
 		return tcpdiag.Snapshot{}
 	})
-	testkit.Require(t, writer.Code == http.StatusServiceUnavailable, writer.Code)
+	if writer.Code != http.StatusTooManyRequests {
+		t.Fatalf("second observation status=%d", writer.Code)
+	}
 }
 
 func TestPublicFrontUnixObservationPermissionsAndNoClobber(t *testing.T) {

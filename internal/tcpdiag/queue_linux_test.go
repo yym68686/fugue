@@ -20,7 +20,10 @@ func TestTCPInfoObservesBackpressureOnUnreadSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	if err = reader.SetReadBuffer(8192); err != nil {
+	// Stop the application reader, not the kernel. Keep a fixed receive
+	// buffer large enough for loopback segments. Shrinking it below one
+	// segment and later growing it relies on kernel window update timing.
+	if err = reader.SetReadBuffer(128 << 10); err != nil {
 		t.Fatal(err)
 	}
 	writer, err := listener.AcceptTCP()
@@ -44,7 +47,7 @@ func TestTCPInfoObservesBackpressureOnUnreadSocket(t *testing.T) {
 		if !s.Available {
 			t.Fatalf("no TCP_INFO: %s", s.Error)
 		}
-		if s.NotSentBytes > 0 && s.ReceiveWindowLimitedUsec > before.ReceiveWindowLimitedUsec {
+		if s.NotSentBytes > 0 && s.PeerWindowBytes == 0 && s.ReceiveWindowLimitedUsec > before.ReceiveWindowLimitedUsec {
 			t.Logf("unsent=%d peer_window=%d rwnd_limited_us=%d", s.NotSentBytes, s.PeerWindowBytes, s.ReceiveWindowLimitedUsec)
 			break
 		}
@@ -53,11 +56,8 @@ func TestTCPInfoObservesBackpressureOnUnreadSocket(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := reader.SetReadBuffer(1 << 20); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.CopyN(io.Discard, reader, int64(len(payload))); err != nil {
-		t.Fatal(err)
+	if n, err := io.CopyN(io.Discard, reader, int64(len(payload))); err != nil {
+		t.Fatalf("drained %d/%d bytes: %v, TCP_INFO=%+v", n, len(payload), err, SnapshotFromConn(writer))
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)

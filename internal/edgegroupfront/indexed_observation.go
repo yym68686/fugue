@@ -71,7 +71,7 @@ func (s *Service) indexedTCPConnection(key connectionObservationKey) (edgeFrontA
 
 func (s *Service) handleIndexedTCPConnection(writer http.ResponseWriter, request *http.Request, read func(net.Conn) tcpdiag.Snapshot) {
 	writer.Header().Set("Cache-Control", "no-store")
-	if request.Method != http.MethodGet || request.URL.Path != "/edge/tcp-connections" || len(request.URL.RawQuery) > 8192 {
+	if s == nil || request.Method != http.MethodGet || request.URL.Path != "/edge/tcp-connections" || len(request.URL.RawQuery) > 8192 {
 		http.Error(writer, "invalid bounded indexed observation", http.StatusBadRequest)
 		return
 	}
@@ -81,10 +81,16 @@ func (s *Service) handleIndexedTCPConnection(writer http.ResponseWriter, request
 		return
 	}
 	raw := []byte(values["request"][0])
+	s.writeConnectionObservation(writer, raw, s.Config, read)
+}
+
+// Both the Unix and HTTP observers resolve the same exact public socket.
+// Share the rate budget and the lifecycle recheck across both transports.
+func (s *Service) writeConnectionObservation(writer http.ResponseWriter, raw []byte, cfg Config, read func(net.Conn) tcpdiag.Snapshot) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var query frontnetwork.Request
-	if !json.Valid(raw) || decoder.Decode(&query) != nil || frontnetwork.ValidateRequest(query) != nil || s == nil || query.EdgeID != s.Config.EdgeID || query.GroupID != s.Config.EdgeGroupID {
+	if !json.Valid(raw) || decoder.Decode(&query) != nil || frontnetwork.ValidateRequest(query) != nil || s == nil || query.EdgeID != cfg.EdgeID || query.GroupID != cfg.EdgeGroupID {
 		http.Error(writer, "indexed observation identity mismatch", http.StatusBadRequest)
 		return
 	}

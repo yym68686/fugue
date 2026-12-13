@@ -1,9 +1,7 @@
 package edgegroupfront
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -90,55 +88,11 @@ func (s *Service) handleNetworkObservation(writer http.ResponseWriter, request *
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(request.Body, 2049))
-	if err != nil || len(raw) > 2048 || !json.Valid(raw) {
+	if err != nil || len(raw) > 2048 {
 		http.Error(writer, "invalid bounded observation request", http.StatusBadRequest)
 		return
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var query frontnetwork.Request
-	if decoder.Decode(&query) != nil || frontnetwork.ValidateRequest(query) != nil || query.EdgeID != cfg.EdgeID || query.GroupID != cfg.EdgeGroupID {
-		http.Error(writer, "observation identity mismatch", http.StatusBadRequest)
-		return
-	}
-	now := time.Now().UTC()
-	if !s.mu.TryLock() {
-		http.Error(writer, "observation busy", http.StatusServiceUnavailable)
-		return
-	}
-	if now.Sub(s.networkLast) < 100*time.Millisecond {
-		s.mu.Unlock()
-		http.Error(writer, "observation rate limited", http.StatusTooManyRequests)
-		return
-	}
-	s.networkLast = now
-	if len(s.active) > 1024 {
-		s.mu.Unlock()
-		http.Error(writer, "connection observation budget exceeded", http.StatusServiceUnavailable)
-		return
-	}
-	peer, _ := frontnetwork.ParseRemote(query.RemoteAddr)
-	var matched edgeFrontActiveTCPConnection
-	count := 0
-	for _, connection := range s.active {
-		remote, err := frontnetwork.ParseRemote(connection.DownstreamRemote)
-		if err == nil && remote == peer && connection.Protocol == ProtocolHTTPS && connection.ProxyProtocol && connection.Slot == query.Slot {
-			matched = connection
-			count++
-		}
-	}
-	s.mu.Unlock()
-	if count != 1 || matched.Downstream == nil || matched.StartedAt.After(now) {
-		http.Error(writer, "exact live connection unavailable", http.StatusNotFound)
-		return
-	}
-	sample := publicClientNetworkSample(matched, read(matched.Downstream), now)
-	if model.ValidateEdgeClientNetworkSample(&sample) != nil {
-		http.Error(writer, "connection observation invalid", http.StatusServiceUnavailable)
-		return
-	}
-	writer.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(writer).Encode(frontnetwork.Response{Schema: frontnetwork.Schema, Nonce: query.Nonce, EdgeID: cfg.EdgeID, GroupID: cfg.EdgeGroupID, Sample: sample})
+	s.writeConnectionObservation(writer, raw, cfg, read)
 }
 
 func publicClientNetworkSample(connection edgeFrontActiveTCPConnection, network tcpdiag.Snapshot, now time.Time) model.EdgeClientNetworkSample {
