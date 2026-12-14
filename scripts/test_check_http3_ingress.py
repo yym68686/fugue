@@ -1,9 +1,41 @@
 import unittest
 
-from scripts.check_http3_ingress import check_pod, check_port
+from scripts.check_http3_ingress import check_pod, check_port, check_repair, service_endpoint
 
 
 class IngressGuard(unittest.TestCase):
+    def test_policy_recovery_is_bound_to_previous_access_and_both_tcp_ports(self):
+        labels = {"app.kubernetes.io/component": "front", "node": "one"}
+        previous = {"podSelector": {"matchLabels": {"app": "worker"}}, "ingress": [
+            {"from": [{"podSelector": {"matchLabels": {"app": "quic"}}}], "ports": [{"port": 18443}]}]}
+        pin = {"policyUID": "policy", "generation": 1}
+        live = {"metadata": {"uid": "policy", "generation": 1}, "spec": previous}
+        rule = {"from": [{"podSelector": {"matchLabels": labels}}], "ports": [{"port": 18080}, {"port": 18443}]}
+        desired = {**previous, "ingress": previous["ingress"] + [rule]}
+        def verify(target):
+            check_repair(previous, live, target, pin, labels, [18080, 18443])
+        verify(desired)
+        for target in (previous, {**desired, "ingress": [rule]}, {**desired, "podSelector": {}}):
+            with self.assertRaises(ValueError):
+                verify(target)
+        rule["ports"].pop()
+        with self.assertRaises(ValueError):
+            verify(desired)
+        live["metadata"]["generation"] += 1
+        with self.assertRaisesRegex(ValueError, "predecessor"):
+            verify(desired)
+
+    def test_repair_still_requires_the_exact_endpoint(self):
+        svc = {"metadata": {"uid": "service", "name": "public"}}
+        ep = {"targetRef": {"uid": "front"}, "conditions": {"ready": False}}
+        slices = [{"metadata": {"labels": {"kubernetes.io/service-name": "public"},
+                   "ownerReferences": [{"uid": "service"}]}, "endpoints": [ep]}]
+        service_endpoint(svc, slices, "front", require_ready=False)
+        with self.assertRaises(ValueError):
+            service_endpoint(svc, slices, "front")
+        with self.assertRaises(ValueError):
+            service_endpoint(svc, slices, "foreign", require_ready=False)
+
     def test_no_mixed_service_or_nodeport_ownership(self):
         address = "192.0.2.1"
         tcp = {"protocol": "TCP", "port": 443}

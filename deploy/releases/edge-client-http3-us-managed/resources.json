@@ -27,7 +27,11 @@
           }
         },
         "updateStrategy": {
-          "type": "OnDelete"
+          "type": "RollingUpdate",
+          "rollingUpdate": {
+            "maxUnavailable": 0,
+            "maxSurge": 1
+          }
         },
         "template": {
           "metadata": {
@@ -322,6 +326,91 @@
               {
                 "protocol": "TCP",
                 "port": 18443
+              }
+            ]
+          },
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "edge-client-front-us-managed-quality",
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "fugue.io/edge-node": "86eabf26-42a9-4f9d-998a-754115f8b829"
+                  }
+                }
+              },
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/component": "edge-client-front-us-managed",
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "fugue.io/edge-node": "86eabf26-42a9-4f9d-998a-754115f8b829"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 18080
+              },
+              {
+                "protocol": "TCP",
+                "port": 18443
+              }
+            ]
+          },
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "app.kubernetes.io/component": "release-guardian"
+                  }
+                }
+              },
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "app.kubernetes.io/component": "release-canary-prober"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 18443
+              },
+              {
+                "protocol": "TCP",
+                "port": 7832
+              }
+            ]
+          },
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "app.kubernetes.io/component": "api"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 7832
               }
             ]
           }

@@ -7,5 +7,16 @@
   "workerUID": "80f8f256-495b-4d56-b03e-ea12153a8a32",
   "workerController": "b50498fc-69ac-4fbc-af99-5b19a201e504",
   "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
-  "workerCaddyImage": "docker.io/library/caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"
+  "workerCaddyImage": "docker.io/library/caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d",
+  "listener": {
+    "controller": "bd5a0cc8-366d-4e19-8cd3-00c600533709",
+    "service": "7988dd19-56b1-457e-9c31-3c427f6fe461",
+    "pod": "0881c0d0-5792-44aa-b7f1-de5f6a10a7e0",
+    "source": "c188a25219e5977b49fff02370b5f854e489e5d0",
+    "digest": "sha256:7719d90692776c4b4675e84748e2a2e86b948d50b58cc1e7a9157b613f818051"
+  },
+  "restoreFrontAccess": {
+    "policyUID": "95019f66-bff1-41b7-b9ba-3621fcd38dea",
+    "generation": 1
+  }
 }
