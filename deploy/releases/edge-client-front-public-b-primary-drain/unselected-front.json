@@ -6,8 +6,8 @@
   "address": "15.204.94.71",
   "daemonSet": "fugue-edge-front-public-b-primary-drain",
   "daemonSetUID": "548b3b56-2dbb-4c08-8e84-1e923e369540",
-  "daemonSetGeneration": 5,
-  "oldUID": "88445ca7-7576-4bdf-9aab-7e47f5307300",
+  "daemonSetGeneration": 6,
+  "oldUID": "f1b3c4e5-8c5f-4619-8af7-ae7bfe09803b",
   "frontUID": "d81f3a5c-6580-4fae-983f-cbacc5880e13",
   "maxSessions": 0,
   "probeFollowsServing": true,
@@ -23,6 +23,5 @@
     "uid": "ed787ee0-e869-4adb-8c11-b7be1cabbabb",
     "generation": 9,
     "digest": "sha256:217460951e4acb618d3ad2ca36a475a6e02cce6553f50cfccf49f74714330d1a"
-  },
-  "unready": true
+  }
 }

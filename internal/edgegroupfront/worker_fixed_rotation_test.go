@@ -164,3 +164,59 @@ func TestFixedRotationDrainOnlyRetainsAndClosesExactPreviousRelease(t *testing.T
 		t.Fatalf("did not close only the old Worker at deadline: %v", err)
 	}
 }
+
+// A return from an overlap port must not reinterpret the historical rotation
+// journal for a different Worker as authority over the new listener.
+func TestPinnedFrontAfterOverlapPreservesFixedHistory(t *testing.T) {
+	fixed, first := fixedRotationFixture(t)
+	for i, op := range []string{"prepare", "commit"} {
+		testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, fixed, first, op, first.CreatedAt.Add(time.Duration(i)*time.Second))))
+	}
+	original := testkit.Must(os.ReadFile(fixed.fixedWorkerBindingsPath()))(t)
+	state := selectedRotation(t, fixed, "a")
+	overlap, transport := transportFixture()
+	overlap.ActiveSlotFile = fixed.ActiveSlotFile
+	transport.Retained[0] = workerPin(state)
+	transport.Candidate = workerImagePin{"b", strings.Repeat("d", 40), "sha256:" + strings.Repeat("d", 64)}
+	overlap.WorkerTransport = string(testkit.Must(json.Marshal(transport))(t))
+	step := func(cfg Config, prior NodeWorkerJournal, active ActivationState, pin workerImagePin, uid string, fixed, fromOverlap bool) NodeWorkerJournal {
+		t.Helper()
+		j := prior
+		j.PredecessorProcess, j.PredecessorWorkerUID = prior.CandidateProcess, prior.CandidateWorkerUID
+		j.Expected, j.CreatedAt = active, active.UpdatedAt.Add(time.Second)
+		j.CandidateProcess, j.CandidateWorkerUID = NodeWorkerProcessDigest("edge-"+uid, "caddy-"+uid), uid
+		j.Candidate = ActivationRepairRelease{pin.Slot, "next.p1", pin.Source, pin.Image}
+		j.FixedTransport, j.FixedRotation, j.OverlapPredecessor = fixed, false, fromOverlap
+		j = testkit.Must(j.Seal())(t)
+		testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt)))
+		testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, "commit", j.CreatedAt.Add(time.Second))))
+		return j
+	}
+	second := step(overlap, first, state, transport.Candidate, "00000000-0000-4000-8000-000000000011", false, false)
+	state, found, err := ReadActivationState(fixed.ActiveSlotFile)
+	testkit.NoErr(t, err)
+	testkit.Require(t, found && second.Progress(state) == NodeWorkerActivated, "overlap was not selected")
+	bridge, pins := transportFixture()
+	bridge.ActiveSlotFile = fixed.ActiveSlotFile
+	pins.Schema, pins.Candidate, pins.HTTP, pins.HTTPS = "fugue.worker-transport-fixed/v1", workerImagePin{}, 0, 0
+	pins.Retained[1] = workerPin(state)
+	bridge.Slots["b"] = SlotTargets{"127.0.0.1:38080", "127.0.0.1:38443"}
+	bridge.WorkerTransport = string(testkit.Must(json.Marshal(pins))(t))
+	third := step(bridge, second, state, pins.Retained[0], "00000000-0000-4000-8000-000000000012", true, true)
+	state = selectedRotation(t, bridge, "a")
+	pins.Retained[1] = workerImagePin{"b", strings.Repeat("e", 40), "sha256:" + strings.Repeat("e", 64)}
+	standby, _ := transportFixture()
+	standby.ActiveSlotFile = fixed.ActiveSlotFile
+	standby.WorkerTransport = string(testkit.Must(json.Marshal(pins))(t))
+	testkit.Equal(t, selectedRotation(t, standby, "a"), state)
+	fourth := step(standby, third, state, pins.Retained[1], "00000000-0000-4000-8000-000000000013", true, false)
+	testkit.Equal(t, fourth.Progress(selectedRotation(t, standby, "b")), NodeWorkerActivated)
+	testkit.NoErr(t, bridge.prepareWorkerTransport())
+	if _, _, _, ok := NewService(bridge, nil).selectedWorker(bridge); ok {
+		t.Fatal("old Front mapped a recycled slot to its retained overlap listener")
+	}
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, standby, fourth, "rollback", fourth.CreatedAt.Add(2*time.Second))))
+	testkit.Equal(t, fourth.Progress(selectedRotation(t, standby, "a")), NodeWorkerReverted)
+	after := testkit.Must(os.ReadFile(fixed.fixedWorkerBindingsPath()))(t)
+	testkit.Require(t, bytes.Equal(original, after), "static cutover changed the earlier rotation journal")
+}
