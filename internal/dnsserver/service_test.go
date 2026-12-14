@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -677,6 +678,33 @@ func TestDNSImmutableRecordIndexPreservesExactAndWildcardProtocolOrder(t *testin
 		testkit.Requiref(t, !(linearOwner != indexedOwner || len(linear) != len(indexed)), "name %q mismatch linear=%+v/%q indexed=%+v/%q", name, linear, linearOwner, indexed, indexedOwner)
 		for i := range linear {
 			testkit.Requiref(t, !(linear[i].Name != indexed[i].Name || linear[i].Type != indexed[i].Type || strings.Join(linear[i].Values, "\x00") != strings.Join(indexed[i].Values, "\x00")), "name %q record %d changed: linear=%+v indexed=%+v", name, i, linear[i], indexed[i])
+		}
+	}
+}
+
+func TestDNSMetricsDistinguishMemoryBudgetFromCollectionWork(t *testing.T) {
+	service := NewService(config.DNSConfig{Zone: "example.test"}, nil)
+	response := httptest.NewRecorder()
+	service.handleMetrics(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := response.Body.String()
+	expected := map[string]string{
+		"fugue_dns_go_memory_limit_bytes":   "gauge",
+		"fugue_dns_go_heap_live_bytes":      "gauge",
+		"fugue_dns_go_gc_cycles_total":      "counter",
+		"fugue_dns_go_gc_cpu_seconds_total": "counter",
+	}
+	for name, kind := range expected {
+		prefix := "# TYPE " + name + " " + kind + "\n" + name + " "
+		_, rest, found := strings.Cut(body, prefix)
+		if !found || strings.Count(body, "\n"+name+" ") != 1 {
+			t.Fatalf("expected exactly one process-wide %s for %s", kind, name)
+		}
+		value, _, _ := strings.Cut(rest, "\n")
+		if n, err := strconv.ParseFloat(value, 64); err != nil || n < 0 {
+			t.Errorf("invalid %s measurement %q", name, value)
+		}
+		if name == "fugue_dns_go_memory_limit_bytes" && value != strconv.FormatInt(debug.SetMemoryLimit(-1), 10) {
+			t.Errorf("memory gauge %s differs from the running process limit", value)
 		}
 	}
 }

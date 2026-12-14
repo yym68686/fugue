@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/metrics"
 	"sort"
 	"strconv"
 	"strings"
@@ -825,9 +826,26 @@ func (s *Service) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	httpx.WriteJSON(w, code, status)
 }
 
+// Read the process counters without forcing a collection. The Go soft limit
+// applies to managed memory, which is distinct from both live heap and RSS.
+func writeDNSRuntimeMetrics(w io.Writer) {
+	samples := []metrics.Sample{
+		{Name: "/gc/gomemlimit:bytes"},
+		{Name: "/gc/heap/live:bytes"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+		{Name: "/cpu/classes/gc/total:cpu-seconds"},
+	}
+	metrics.Read(samples)
+	fmt.Fprintf(w, "# TYPE fugue_dns_go_memory_limit_bytes gauge\nfugue_dns_go_memory_limit_bytes %d\n", samples[0].Value.Uint64())
+	fmt.Fprintf(w, "# TYPE fugue_dns_go_heap_live_bytes gauge\nfugue_dns_go_heap_live_bytes %d\n", samples[1].Value.Uint64())
+	fmt.Fprintf(w, "# TYPE fugue_dns_go_gc_cycles_total counter\nfugue_dns_go_gc_cycles_total %d\n", samples[2].Value.Uint64())
+	fmt.Fprintf(w, "# TYPE fugue_dns_go_gc_cpu_seconds_total counter\nfugue_dns_go_gc_cpu_seconds_total %g\n", samples[3].Value.Float64())
+}
+
 func (s *Service) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 	snapshot := s.metricSnapshot()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	writeDNSRuntimeMetrics(w)
 	journal := s.decisionAudit.Load()
 	fmt.Fprintln(w, "# TYPE fugue_dns_decision_audit_enabled gauge")
 	fmt.Fprintf(w, "fugue_dns_decision_audit_enabled %d\n", dnsBoolGauge(journal != nil))
