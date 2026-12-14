@@ -1724,7 +1724,7 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 	}
 	testkit.Require(t, len(bindings) > 0, "production issuer has no immutable binding")
 	binding := bindings[len(bindings)-1]
-	for _, name := range []string{"fugue-observation-identity-bindings-r1-worker-v2-standby-6", "fugue-observation-identity-bindings-r1-worker-v2-standby-7", "fugue-observation-identity-bindings-r1-worker-v2-standby-8"} {
+	for _, name := range []string{"fugue-observation-identity-bindings-r1-worker-v2-standby-6", "fugue-observation-identity-bindings-r1-worker-v2-standby-7", "fugue-observation-identity-bindings-r1-worker-v2-standby-8", "fugue-observation-identity-bindings-r1-worker-v2-standby-9"} {
 		nextBinding := binding
 		nextBinding.Name = name
 		if !slices.Contains(bindings, nextBinding) {
@@ -1740,7 +1740,7 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 		for _, other := range []declarativerelease.ResourceIdentity{
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-r1"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v3"},
-			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-9"},
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-10"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-3"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-5"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: binding.Name},

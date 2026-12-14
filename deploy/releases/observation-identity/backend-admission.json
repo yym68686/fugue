@@ -1,6 +1,6 @@
 {
   "schema": "fugue.passive-asn-backend-admission/v1",
-  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-8",
+  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-9",
   "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
   "backends": [
     {
@@ -52,7 +52,7 @@
         "name": "fugue-edge-front-public-a-quality",
         "uid": "20d6ef69-23e2-42cd-8d8b-373572c89147",
         "container": "edge-front",
-        "image": "ghcr.io/yym68686/fugue-edge@sha256:cf576fee69f84711c1297ad9a69c0616ce152cd732b23316b0730da21ecc6008",
+        "image": "ghcr.io/yym68686/fugue-edge@sha256:542a04a6343e940a5e9d0636812e4a7a1ab8d6c9a44e427a29206ad7bb848cfc",
         "role": "front"
       },
       "selector": {
@@ -148,12 +148,12 @@
     }
   ],
   "rotation": {
-    "component": "edge-client-front-public-b-primary-quality",
-    "name": "fugue-edge-front-public-b-primary-quality",
-    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:20a041ff1c3c1fce939d6cdc58ce3aec83b95a496ed8d36deca25f74490d1a84",
-    "revision": "9fb56032247f571f9d019eaac46653538261673b",
-    "receiptDigest": "sha256:ceaa95cef57997e3404f07ec647cfa89990a2f3f927cea4f52e1c95d69de6fde",
-    "planDigest": "sha256:02e713036f80326e6193ee0beb603ea681ee82f5d5a1859b2becfe763b392752",
-    "generation": 9
+    "component": "edge-client-front-public-a-quality",
+    "name": "fugue-edge-front-public-a-quality",
+    "previousImage": "ghcr.io/yym68686/fugue-edge@sha256:cf576fee69f84711c1297ad9a69c0616ce152cd732b23316b0730da21ecc6008",
+    "revision": "c5174b482aa4def0681e46e6a7e741334ca90ead",
+    "receiptDigest": "sha256:76990fc064f570b2e594dd4753a8b8c204fef665ac7f6e7f550c094d0802a2dd",
+    "planDigest": "sha256:87e277f956f71f30c5a3aebd601100b63c3fcd5b345608f250e2381afffe71f5",
+    "generation": 8
   }
 }
