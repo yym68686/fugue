@@ -42,7 +42,7 @@ func appMemoryLimitOOMMatches(pod kubeResizePod, appID, container, actor string,
 func (s *Service) preflightAppMemoryLimitResize(ctx context.Context, client *kubeClient, op model.Operation, app model.App, journal appRequestResizeJournal) error {
 	target := journal.target()
 	ns, container := runtime.NamespaceForTenant(app.TenantID), runtime.RuntimeResourceName(app.Name)
-	restoring := op.RequestedByID == model.AppMemoryLimitRestoreActor
+	restoring := op.Type == model.OperationTypeScale || op.RequestedByID == model.AppMemoryLimitRestoreActor
 	currentLimit := model.EffectiveAppMemoryLimitMebibytes(app.Spec)
 	current := strconv.FormatInt(currentLimit, 10) + "Mi"
 	if !restoring && (!model.AppMemoryLimitAutoEnabled(app.Spec) || target.Value <= currentLimit ||

@@ -206,63 +206,8 @@ func (s *Service) appRequestResizeAbortReason(journal appRequestResizeJournal) s
 func (s *Service) convergeAppRequestResize(ctx context.Context, client *kubeClient, op model.Operation, app model.App, container string, journal appRequestResizeJournal) error {
 	ns := runtime.NamespaceForTenant(app.TenantID)
 	requestTarget := journal.target()
-	applyingRecorded := false
-	for _, baseline := range journal.Pods {
-		if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
-			return err
-		}
-		pod, found, err := appRequestResizeBaselinePod(ctx, client, app, journal, baseline)
-		if err != nil {
-			return err
-		}
-		if !found {
-			if baseline.Workload != "" {
-				continue // Independent retirement/replacement may remove a revision Pod.
-			}
-			return fmt.Errorf("%w: Pod %s disappeared", errAppRequestResizeDrift, baseline.Name)
-		}
-		ob, err := observeAppRequestResizePod(pod, container)
-		if err != nil {
-			return err
-		}
-		if err := validateAppRequestResizeIdentity(ob, baseline); err != nil {
-			return err
-		}
-		if err := verifyAppMemoryLimitContainerID(pod, container, baseline); err != nil {
-			return err
-		}
-		workload, uid := appRequestResizeBaselineOwner(journal, baseline)
-		if err := verifyAppRequestResizeOwner(ctx, client, app, pod, workload, uid); err != nil {
-			return err
-		}
-		if !appRequestResizeEnvelopeMatches(ob.DesiredResources, baseline.Resources, requestTarget) {
-			return fmt.Errorf("%w: Pod resources changed outside the resize operation", errAppRequestResizeDrift)
-		}
-		if !resizeQuantitiesEqual(requestTarget.value(ob.DesiredResources), requestTarget.quantity()) {
-			if err := assessAppRequestResizeBaseline(ob, requestTarget, baseline); err != nil {
-				return err
-			}
-			if requestTarget.isMemoryLimit() {
-				want, _ := parseResizeQuantity(requestTarget.quantity())
-				before, _ := parseResizeQuantity(requestTarget.value(ob.DesiredResources))
-				if err := s.checkAppMemoryLimitHeadroom(ctx, client, ob.NodeName, requestTarget, uint64(want.Value()-before.Value())); err != nil {
-					return err
-				}
-			}
-			if !applyingRecorded {
-				if err := s.recordAppRequestResizeEvidence(op, app, "app_cpu_resize_applying", "applying "+requestTarget.name()+" through pods/resize", journal); err != nil {
-					return err
-				}
-				applyingRecorded = true
-			}
-			if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
-				return err
-			}
-			requested := requestTarget.requested()
-			if _, err := client.patchPodContainerResources(ctx, ns, ob.PodName, ob.PodUID, ob.ResourceVersion, container, ob.DesiredResources, requested); err != nil {
-				return err
-			}
-		}
+	if err := s.applyAppRequestResize(ctx, client, op, app, container, journal); err != nil {
+		return err
 	}
 	timeout := s.Config.ManagedAppRolloutTimeout
 	if timeout <= 0 {
@@ -331,6 +276,72 @@ func (s *Service) convergeAppRequestResize(ctx context.Context, client *kubeClie
 			return err
 		}
 	}
+}
+
+func (s *Service) applyAppRequestResize(ctx context.Context, client *kubeClient, op model.Operation, app model.App, container string, journal appRequestResizeJournal) error {
+	ns := runtime.NamespaceForTenant(app.TenantID)
+	requestTarget := journal.target()
+	applyingRecorded := false
+	for _, baseline := range journal.Pods {
+		if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
+			return err
+		}
+		pod, found, err := appRequestResizeBaselinePod(ctx, client, app, journal, baseline)
+		if err != nil {
+			return err
+		}
+		if !found {
+			if baseline.Workload != "" {
+				continue // Independent retirement/replacement may remove a revision Pod.
+			}
+			return fmt.Errorf("%w: Pod %s disappeared", errAppRequestResizeDrift, baseline.Name)
+		}
+		ob, err := observeAppRequestResizePod(pod, container)
+		if err != nil {
+			return err
+		}
+		if err := validateAppRequestResizeIdentity(ob, baseline); err != nil {
+			return err
+		}
+		if err := verifyAppMemoryLimitContainerID(pod, container, baseline); err != nil {
+			return err
+		}
+		workload, uid := appRequestResizeBaselineOwner(journal, baseline)
+		if err := verifyAppRequestResizeOwner(ctx, client, app, pod, workload, uid); err != nil {
+			return err
+		}
+		if !appRequestResizeEnvelopeMatches(ob.DesiredResources, baseline.Resources, requestTarget) {
+			return fmt.Errorf("%w: Pod resources changed outside the resize operation", errAppRequestResizeDrift)
+		}
+		if !resizeQuantitiesEqual(requestTarget.value(ob.DesiredResources), requestTarget.quantity()) {
+			if err := assessAppRequestResizeBaseline(ob, requestTarget, baseline); err != nil {
+				return err
+			}
+			if requestTarget.isMemoryLimit() {
+				want, _ := parseResizeQuantity(requestTarget.quantity())
+				before, _ := parseResizeQuantity(requestTarget.value(ob.DesiredResources))
+				if err := s.checkAppMemoryLimitHeadroom(ctx, client, ob.NodeName, requestTarget, uint64(want.Value()-before.Value())); err != nil {
+					return err
+				}
+			}
+			if !applyingRecorded {
+				if err := s.recordAppRequestResizeEvidence(op, app, "app_cpu_resize_applying", "applying "+requestTarget.name()+" through pods/resize", journal); err != nil {
+					return err
+				}
+				applyingRecorded = true
+			}
+			if err := s.ensureManagedPostgresLifecycleOperationOwned(op); err != nil {
+				return err
+			}
+			requested := requestTarget.requested()
+			if _, err := client.patchPodContainerResources(ctx, ns, ob.PodName, ob.PodUID, ob.ResourceVersion, container, ob.DesiredResources, requested); err != nil {
+				if op.Type != model.OperationTypeScale || !scalePatchObserved(ctx, client, ns, container, baseline, requestTarget) {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func resizeQuantitiesEqual(a, b string) bool {
@@ -512,9 +523,9 @@ func verifyAppRequestResizeOwner(ctx context.Context, c *kubeClient, app model.A
 }
 
 func (s *Service) recordAppRequestResizeEvidence(op model.Operation, app model.App, kind, message string, journal appRequestResizeJournal) error {
-	if op.Type == model.OperationTypeAppMemoryResize {
+	if journal.Memory > 0 {
 		kind = strings.Replace(kind, "app_cpu_resize_", "app_memory_resize_", 1)
-	} else if op.Type == model.OperationTypeAppMemoryLimitResize {
+	} else if journal.MemoryLimit > 0 {
 		kind = strings.Replace(kind, "app_cpu_resize_", "app_memory_limit_resize_", 1)
 	}
 	raw, err := json.Marshal(journal)

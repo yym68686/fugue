@@ -70,16 +70,17 @@ func (s *Service) waitForManagedAppRolloutWithScheduling(
 	operationID string,
 	scheduling runtime.SchedulingConstraints,
 ) error {
-	result := s.waitForManagedAppRolloutResultWithScheduling(ctx, app, operationID, scheduling)
+	result := s.waitForManagedAppRolloutResultWithScheduling(ctx, app, model.Operation{ID: operationID}, scheduling)
 	return result.Error()
 }
 
 func (s *Service) waitForManagedAppRolloutResultWithScheduling(
 	ctx context.Context,
 	app model.App,
-	operationID string,
+	op model.Operation,
 	scheduling runtime.SchedulingConstraints,
 ) releaseflow.RolloutReadinessResult {
+	operationID := op.ID
 	app = s.Renderer.PrepareApp(app)
 	result := releaseflow.RolloutReadinessResult{
 		AppID:              app.ID,
@@ -87,7 +88,7 @@ func (s *Service) waitForManagedAppRolloutResultWithScheduling(
 		ExpectedReleaseKey: s.expectedManagedAppReleaseKey(app, scheduling),
 		Phase:              "rollout_wait",
 	}
-	err := retryRolloutPersistenceObservation(ctx, func() error { return s.waitForManagedAppRolloutErrorWithScheduling(ctx, app, operationID, scheduling) })
+	err := retryRolloutPersistenceObservation(ctx, func() error { return s.waitForManagedAppRolloutErrorWithScheduling(ctx, app, op, scheduling) })
 	if err != nil {
 		return rolloutFailureResult(result, err)
 	}
@@ -243,14 +244,22 @@ func (s *Service) waitForManagedAppRevisionRolloutErrorWithScheduling(
 func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 	ctx context.Context,
 	app model.App,
-	operationID string,
+	op model.Operation,
 	scheduling runtime.SchedulingConstraints,
 ) error {
 	client, err := s.kubeClient()
 	if err != nil {
 		return fmt.Errorf("initialize kubernetes rollout client: %w", err)
 	}
+	operationID := op.ID
 	app = s.Renderer.PrepareApp(app)
+	var restore []appRestoreTarget
+	if op.Type == model.OperationTypeScale && app.Spec.Replicas > 0 {
+		restore, err = appRestoreTargets(app.Spec)
+		if err != nil {
+			return err
+		}
+	}
 	expectedReleaseKey := s.expectedManagedAppReleaseKey(app, scheduling)
 	expectedImage := strings.TrimSpace(app.Spec.Image)
 	expectedManagedAppSpecHash := expectedManagedAppSpecHash(app, scheduling)
@@ -321,6 +330,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 		managedReady, managedMessage := managedAppRuntimeSchedulingReady(managed, foundManagedApp, app, scheduling, expectedManagedAppSpecHash)
 		blockingMessage := ""
 		volumePod, volumeMessage := "", ""
+		var scaledPods []kubePod
 		if found && app.Spec.Replicas > 0 && deploymentTargetsExpectedRollout(deployment, expectedReleaseKey, expectedImage) {
 			podSnapshot, err := client.listPodSnapshotBySelector(waitCtx, namespace, managedAppPodLabelSelector(app))
 			pods := podSnapshot.Items
@@ -344,6 +354,20 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 				}
 				if blockingMessage = deploymentTemplatePodSchedulingBlockMessage(pods, deployment); blockingMessage != "" {
 					message = blockingMessage
+				}
+				if len(restore) > 0 && foundManagedApp && expectedManagedAppSpecHash != "" && runtime.ManagedAppSpecHash(managed.Spec) == expectedManagedAppSpecHash {
+					changed, restoreErr := s.restoreScaleResources(waitCtx, client, op, app, deployment, pods, restore, scheduling)
+					var pending *appRequestResizeWaiting
+					switch {
+					case errors.As(restoreErr, &pending):
+						ready, message = false, pending.reason
+					case restoreErr != nil:
+						return fmt.Errorf("restore scaled app resources: %w", restoreErr)
+					case changed:
+						continue
+					default:
+						scaledPods = pods
+					}
 				}
 				if handoff, _ := ctx.Value(rolloutCapacityHandoffKey{}).(*rolloutCapacityHandoff); ready && handoff != nil && !handoff.done &&
 					expectedReleaseKey != "" && expectedImage != "" && blockingMessage == "" && volumeMessage == "" {
@@ -377,7 +401,9 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 				continue
 			}
 		}
-		if ready && expectedReleaseKey != "" {
+		if ready && len(restore) > 0 {
+			ready, message = observedPodsMatchTemplate(scaledPods, app, deployment, app.Spec.Replicas)
+		} else if ready && expectedReleaseKey != "" {
 			templatePodsReady, templatePodsMessage, err := deploymentReadyPodsMatchTemplate(waitCtx, client, namespace, app, deployment, app.Spec.Replicas)
 			if err != nil {
 				return err
@@ -1379,6 +1405,11 @@ func deploymentReadyPodsMatchTemplate(ctx context.Context, client *kubeClient, n
 		return false, "", fmt.Errorf("list deployment pods for %s/%s: %w", namespace, strings.TrimSpace(deployment.Metadata.Name), err)
 	}
 
+	ready, message := observedPodsMatchTemplate(pods, app, deployment, desiredReplicas)
+	return ready, message, nil
+}
+
+func observedPodsMatchTemplate(pods []kubePod, app model.App, deployment kubeDeployment, desiredReplicas int) (bool, string) {
 	matchingReady := 0
 	for _, pod := range pods {
 		if podMatchesManagedAppDeploymentTemplate(pod, deployment, app) {
@@ -1386,72 +1417,39 @@ func deploymentReadyPodsMatchTemplate(ctx context.Context, client *kubeClient, n
 		}
 	}
 	if matchingReady >= desiredReplicas {
-		return true, "", nil
+		return true, ""
 	}
 
 	name := strings.TrimSpace(deployment.Metadata.Name)
 	if name == "" {
 		name = runtime.RuntimeAppResourceName(app)
 	}
-	return false, fmt.Sprintf("waiting for deployment %s ready pods to match applied template (%d/%d)", name, matchingReady, desiredReplicas), nil
+	return false, fmt.Sprintf("waiting for deployment %s ready pods to match applied template (%d/%d)", name, matchingReady, desiredReplicas)
 }
 
-// An in-place CPU resize deliberately leaves the release template unchanged.
-// Restore readiness must check the durable CPU target, while still requiring
-// the same release identity and every other template resource. The marker is
-// consumed by normal releases, which keep the strict ordinary template check.
+// A replacement inherits the immutable template. Only previously verified
+// in-place changes may differ, and readiness requires actual allocation.
 func podMatchesManagedAppDeploymentTemplate(pod kubePod, deployment kubeDeployment, app model.App) bool {
-	marker, memoryMarker := app.Spec.CPURequestTemplateMilliCores, app.Spec.MemoryRequestTemplateMebibytes
-	limitMarker := app.Spec.MemoryLimitTemplateMebibytes
-	if marker == nil && memoryMarker == nil && limitMarker == nil {
+	targets, err := appRestoreTargets(app.Spec)
+	if err != nil {
+		return false
+	}
+	if len(targets) == 0 {
 		return podMatchesDeploymentTemplate(pod, deployment)
 	}
-	if app.Spec.Resources == nil || pod.ObservedResizeState == nil ||
-		(marker != nil && (*marker <= 0 || app.Spec.Resources.CPUMilliCores <= 0)) ||
-		(memoryMarker != nil && (*memoryMarker <= 0 || app.Spec.Resources.MemoryMebibytes <= 0)) ||
-		(limitMarker != nil && (*limitMarker <= 0 || app.Spec.Resources.MemoryLimitMebibytes <= 0)) {
+	if pod.Status.Phase != "Running" || !kubePodReady(pod) || !podMatchesRestoreTemplate(pod, deployment, app, targets) {
 		return false
 	}
-	containerName := runtime.RuntimeResourceName(app.Name)
-	containers := append([]kubeContainerSpec(nil), deployment.Spec.Template.Spec.Containers...)
-	found := false
-	for i := range containers {
-		if containers[i].Name != containerName {
-			continue
-		}
-		if marker != nil && !resizeQuantitiesEqual(containers[i].Resources.Requests["cpu"], strconv.FormatInt(*marker, 10)+"m") {
-			return false
-		}
-		if memoryMarker != nil && !resizeQuantitiesEqual(containers[i].Resources.Requests["memory"], strconv.FormatInt(*memoryMarker, 10)+"Mi") {
-			return false
-		}
-		if limitMarker != nil && !resizeQuantitiesEqual(containers[i].Resources.Limits["memory"], strconv.FormatInt(*limitMarker, 10)+"Mi") {
-			return false
-		}
-		containers[i].Resources = cloneKubeResourceRequirements(containers[i].Resources)
-		if marker != nil {
-			containers[i].Resources.Requests["cpu"] = strconv.FormatInt(app.Spec.Resources.CPUMilliCores, 10) + "m"
-		}
-		if memoryMarker != nil {
-			containers[i].Resources.Requests["memory"] = strconv.FormatInt(app.Spec.Resources.MemoryMebibytes, 10) + "Mi"
-		}
-		if limitMarker != nil {
-			containers[i].Resources.Limits["memory"] = strconv.FormatInt(app.Spec.Resources.MemoryLimitMebibytes, 10) + "Mi"
-		}
-		found = true
-	}
-	if !found {
+	ob, err := observeAppRequestResizePod(*pod.ObservedResizeState, runtime.RuntimeResourceName(app.Name))
+	if err != nil || ob.PodResources != nil {
 		return false
 	}
-	deployment.Spec.Template.Spec.Containers = containers
-	if !podMatchesDeploymentTemplate(pod, deployment) {
-		return false
+	for _, change := range targets {
+		if !appRequestResizeConverged(ob, change.target) {
+			return false
+		}
 	}
-	observation, err := observeAppRequestResizePod(*pod.ObservedResizeState, containerName)
-	return err == nil && observation.PodResources == nil &&
-		(marker == nil || appRequestResizeConverged(observation, appRequestResizeTarget{"cpu", app.Spec.Resources.CPUMilliCores})) &&
-		(memoryMarker == nil || appRequestResizeConverged(observation, appRequestResizeTarget{"memory", app.Spec.Resources.MemoryMebibytes})) &&
-		(limitMarker == nil || appRequestResizeConverged(observation, appRequestResizeTarget{"memory-limit", app.Spec.Resources.MemoryLimitMebibytes}))
+	return true
 }
 
 func deploymentTemplatePodFailureMessage(pods []kubePod, deployment kubeDeployment) string {

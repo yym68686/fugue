@@ -23,12 +23,17 @@ func trafficReadinessFixture(t *testing.T, stored ...model.App) (model.App, map[
 	if len(stored) > 0 {
 		app = stored[0]
 	}
+	return trafficReadinessFixtureWithScheduling(t, app, runtime.SchedulingConstraints{})
+}
+
+func trafficReadinessFixtureWithScheduling(t *testing.T, app model.App, scheduling runtime.SchedulingConstraints) (model.App, map[string]any) {
+	t.Helper()
 	app = (runtime.Renderer{}).PrepareApp(app)
 	ns := runtime.NamespaceForTenant(app.TenantID)
 	dn, sn := runtime.RuntimeAppResourceName(app), runtime.RuntimeAppServiceName(app)
 	var dep releaseproof.Deployment
 	var svc releaseproof.Service
-	for _, object := range (runtime.Renderer{}).BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil) {
+	for _, object := range (runtime.Renderer{}).BuildManagedAppChildObjects(app, scheduling, nil) {
 		data, _ := json.Marshal(object)
 		if object["kind"] == "Deployment" {
 			mustNoErr(t, json.Unmarshal(data, &dep))

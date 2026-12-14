@@ -54,8 +54,32 @@ func (s *Service) planAppRequestResize(ctx context.Context, c *kubeClient, app m
 	raw, _ := json.Marshal([]any{model.AppSpecSHA256(app.Spec), target, deployment.Metadata.UID, deployment.Metadata.Generation, facts})
 	hash := sha256.Sum256(raw)
 	fingerprint := hex.EncodeToString(hash[:])
-	wait := func(reason string) (appRequestResizeJournal, string, bool, error) {
-		return plan, fingerprint, false, &appRequestResizeWaiting{reason: reason}
+	plan, needed, err := s.planServingAppResize(ctx, c, app, target, workload, deployment, pods)
+	if err != nil {
+		return plan, fingerprint, false, err
+	}
+	if target.isMemoryLimit() {
+		// Retained, candidate, and preview deployments neither trigger a
+		// serving limit increase nor inherit its additional burst capacity.
+		return plan, fingerprint, needed, nil
+	}
+	additional, deferred, err := additionalAppRequestResizeBaselines(ctx, c, app, workload, target)
+	if err != nil {
+		return plan, fingerprint, false, err
+	}
+	plan.Pods = append(plan.Pods, additional...)
+	plan.Deferred = deferred
+	// Additional revision identity/resources are relevant too, but wall-clock
+	// journal creation times are not.
+	raw, _ = json.Marshal([]any{fingerprint, additional, deferred})
+	hash = sha256.Sum256(raw)
+	return plan, hex.EncodeToString(hash[:]), needed || len(additional) > 0, nil
+}
+
+func (s *Service) planServingAppResize(ctx context.Context, c *kubeClient, app model.App, target appRequestResizeTarget, workload string, deployment kubeDeployment, pods []kubeResizePod) (appRequestResizeJournal, bool, error) {
+	var plan appRequestResizeJournal
+	wait := func(reason string) (appRequestResizeJournal, bool, error) {
+		return plan, false, &appRequestResizeWaiting{reason: reason}
 	}
 	if len(pods) != app.Spec.Replicas {
 		return wait(fmt.Sprintf("app resource request resize requires the complete replica set (%d/%d)", len(pods), app.Spec.Replicas))
@@ -78,7 +102,7 @@ func (s *Service) planAppRequestResize(ctx context.Context, c *kubeClient, app m
 			return wait(err.Error())
 		}
 		if err = verifyAppRequestResizeOwner(ctx, c, app, pod, workload, deployment.Metadata.UID); err != nil {
-			return plan, fingerprint, false, err
+			return plan, false, err
 		}
 		restoring := app.Spec.Resources != nil && ((target.Resource == "cpu" && app.Spec.CPURequestTemplateMilliCores != nil && app.Spec.Resources.CPUMilliCores == target.Value) ||
 			(target.Resource == "memory" && app.Spec.MemoryRequestTemplateMebibytes != nil && app.Spec.Resources.MemoryMebibytes == target.Value) ||
@@ -100,22 +124,7 @@ func (s *Service) planAppRequestResize(ctx context.Context, c *kubeClient, app m
 		}
 		plan.Pods = append(plan.Pods, baseline)
 	}
-	if target.isMemoryLimit() {
-		// Retained, candidate, and preview deployments neither trigger a
-		// serving limit increase nor inherit its additional burst capacity.
-		return plan, fingerprint, needed, nil
-	}
-	additional, deferred, err := additionalAppRequestResizeBaselines(ctx, c, app, workload, target)
-	if err != nil {
-		return plan, fingerprint, false, err
-	}
-	plan.Pods = append(plan.Pods, additional...)
-	plan.Deferred = deferred
-	// Additional revision identity/resources are relevant too, but wall-clock
-	// journal creation times are not.
-	raw, _ = json.Marshal([]any{fingerprint, additional, deferred})
-	hash = sha256.Sum256(raw)
-	return plan, hex.EncodeToString(hash[:]), needed || len(additional) > 0, nil
+	return plan, needed, nil
 }
 
 type appCPUResizeRetry struct {

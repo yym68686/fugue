@@ -1198,7 +1198,7 @@ func (s *Service) restoreSafeZeroDowntimePreviousSpec(ctx context.Context, op mo
 		s.recordSafeRolloutReleaseStep(op, state.CandidateApp, "restore_previous", model.ReleaseStepStatusFailed, "restore previous spec failed: "+err.Error(), state.Candidate.ID, nil)
 		return fmt.Errorf("restore previous desired state after safe rollout failure: %w", err)
 	}
-	result := s.waitForManagedAppRolloutResultWithScheduling(ctx, appliedPrevious, op.ID, scheduling)
+	result := s.waitForManagedAppRolloutResultWithScheduling(ctx, appliedPrevious, op, scheduling)
 	if err := result.Error(); err != nil {
 		s.recordSafeRolloutReleaseStep(op, state.CandidateApp, "restore_previous", model.ReleaseStepStatusFailed, "restore previous rollout failed: "+err.Error(), state.Candidate.ID, map[string]any{
 			"rollout_result": result,

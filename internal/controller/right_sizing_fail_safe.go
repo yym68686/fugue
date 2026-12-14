@@ -97,7 +97,7 @@ func (s *Service) restoreFailedManagedAppRollout(
 	if err != nil {
 		return fmt.Errorf("restore previous desired state after managed app rollout failure: %w", err)
 	}
-	result := s.waitForManagedAppRolloutResultWithScheduling(restoreCtx, appliedPrevious, op.ID, scheduling)
+	result := s.waitForManagedAppRolloutResultWithScheduling(restoreCtx, appliedPrevious, op, scheduling)
 	if err := result.Error(); err != nil {
 		return fmt.Errorf("wait for previous desired state after managed app rollout failure: %w", err)
 	}

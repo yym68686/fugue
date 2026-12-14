@@ -317,7 +317,7 @@ func (s *Service) applyManagedWorkload(ctx context.Context, op model.Operation, 
 		if releaseCapacity != nil && canHandOffRolloutCapacity(op, currentApp, app) {
 			waitCtx, handoff = withRolloutCapacityHandoff(ctx, releaseCapacity)
 		}
-		rolloutResult = s.waitForManagedAppRolloutResultWithScheduling(waitCtx, app, op.ID, scheduling)
+		rolloutResult = s.waitForManagedAppRolloutResultWithScheduling(waitCtx, app, op, scheduling)
 	}
 	s.recordRolloutReadinessResultStep(op, app, rolloutResult)
 
@@ -404,7 +404,7 @@ func (s *Service) alignManagedWorkload(ctx context.Context, op model.Operation, 
 	}
 	app = alignedApp
 	plan.desired = alignedApp
-	alignmentResult := s.waitForManagedAppRolloutResultWithScheduling(ctx, app, op.ID, scheduling)
+	alignmentResult := s.waitForManagedAppRolloutResultWithScheduling(ctx, app, op, scheduling)
 	if err := alignmentResult.Error(); err != nil {
 		if ctx.Err() == nil && alignmentResult.SchedulingReason != "" && alignmentResult.PodFailureReason == "" &&
 			s.verifyPromotedServingDuringCanonicalWait(ctx, app, safeRollout, scheduling) == nil {
