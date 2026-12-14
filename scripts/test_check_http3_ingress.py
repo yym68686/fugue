@@ -1,10 +1,34 @@
+import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
 from scripts.check_http3_ingress import (check_pod, check_port, check_repair,
-                                         listener_service, service_endpoint)
+                                         listener_service, service_endpoint, verify_activation)
 
 
 class IngressGuard(unittest.TestCase):
+    def test_disconnected_read_requires_both_durable_state_and_live_readiness(self):
+        activation = dict(active_slot="a", generation=5, bundle_generation="bundle", edge_group_id="group",
+                          worker_source_commit="revision", worker_image_digest="image", authority="edge-control")
+        ready = dict(active_slot="a", activation_generation=5, bundle_generation="bundle", status="ok",
+                     worker_source_commit="revision", worker_image_digest="image", route_authority="edge-control")
+        def reply(body):
+            return subprocess.CompletedProcess([], 0, json.dumps(body))
+        eof = subprocess.CompletedProcess([], 1, "", "EOF")
+        with patch("scripts.observe_front_candidate.time.sleep"), patch("subprocess.run") as run:
+            run.side_effect = [eof, reply(activation), reply(ready)]
+            verify_activation("test", "front", activation, False)
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(run.call_args_list[0].args, run.call_args_list[1].args)
+            self.assertTrue(run.call_args_list[2].args[0][-1].endswith("/proxy/readyz"))
+            for replies in ([eof]*3, [reply(dict(activation, generation=6))],
+                            [reply(activation), reply(dict(ready, active_slot="b"))],
+                            [subprocess.CompletedProcess([], 0, "{")]):
+                with self.subTest(replies=replies), self.assertRaises(ValueError):
+                    run.side_effect = replies
+                    verify_activation("test", "front", activation, False)
+
     def test_readiness_has_no_public_or_nonlocal_path(self):
         selector = {"component": "listener"}
         udp = {"kind": "Service", "metadata": {"name": "listener"}, "spec": {"selector": selector}}

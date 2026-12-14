@@ -180,9 +180,9 @@
                     "path": "/livez",
                     "port": "health"
                   },
-                  "periodSeconds": 15,
-                  "timeoutSeconds": 2,
-                  "failureThreshold": 3
+                  "periodSeconds": 10,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 12
                 }
               }
             ],

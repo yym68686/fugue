@@ -180,7 +180,7 @@ runs:
         set -euo pipefail
         git fetch origin main
         git diff --exit-code HEAD origin/main -- "deploy/releases/$COMPONENT" scripts/check_http3_ingress.py scripts/test_check_http3_ingress.py \
-          scripts/http3_worker_access.py scripts/test_http3_worker_access.py scripts/passive_asn_backend_policy.py \
+          scripts/http3_worker_access.py scripts/test_http3_worker_access.py scripts/passive_asn_backend_policy.py scripts/observe_front_candidate.py \
           .github/actions/deploy-declarative-component/action.yml
         python3 -B -m unittest scripts.test_check_http3_ingress scripts.test_http3_worker_access
         target="$(jq -er --arg component "$COMPONENT" '.releases[] | select(.component == $component) | .workload.name' "$PLAN")"

@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from scripts import observe_front_candidate as observation
+
 
 def require(condition, message):
     if not condition:
@@ -233,6 +235,16 @@ def check_binding(resources, pins, node, services, pods, endpoints, namespace, w
     return front["metadata"]["name"], activation
 
 
+def verify_activation(namespace, front, activation, repairing):
+    path = "/var/lib/fugue-edge-front/activation.json"
+    live = observation.read("-n", namespace, "exec", front, "-c", "edge-front", "--", "cat", path,
+                            activation_exec=True)
+    require(live == activation, "active Worker changed since the ingress was declared")
+    if not repairing:
+        observation.require_activation_ready({"namespace": namespace, "group": activation["edge_group_id"]},
+                                             {"metadata": {"name": front}}, live)
+
+
 def main(directory, namespace, workload):
     root = Path(directory)
     pins = json.loads((root / "ingress.json").read_text())
@@ -244,9 +256,8 @@ def main(directory, namespace, workload):
     pods = kubectl("get", "pods", "-A", "--field-selector", "spec.nodeName="+name, "-o", "json")["items"]
     endpoints = kubectl("get", "endpointslices", "-n", namespace, "-o", "json")["items"]
     front, activation = check_binding(resources, pins, node, services, pods, endpoints, namespace, workload)
-    live = kubectl("-n", namespace, "exec", front, "-c", "edge-front", "--", "cat", "/var/lib/fugue-edge-front/activation.json")
-    require(live == activation, "active Worker changed since the ingress was declared")
-    print(f"HTTP/3 binding verified on {name}, activation generation {live['generation']}")
+    verify_activation(namespace, front, activation, bool(pins.get("restoreFrontAccess")))
+    print(f"HTTP/3 binding verified on {name}, activation generation {activation['generation']}")
 
 
 if __name__ == "__main__":
