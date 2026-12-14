@@ -543,11 +543,11 @@ class NodeWorkerDriverTests(unittest.TestCase):
             pending = dict(terminal, phase="claimed")
             c.exec_guardian.return_value = json.dumps(pending).encode()
             with patch.object(driver.time, "monotonic", side_effect=[0, 18 * 60]):
-                with self.assertRaisesRegex(ValueError, "natural drain still unconfirmed"):
-                    driver.run(config, path)
+                driver.run(config, path)
             evidence = json.loads(path.read_text())
             self.assertEqual(evidence["observation"], "verified_drain_pending")
             self.assertEqual(evidence["guardian"], pending)
+            self.assertNotIn("observation_error", evidence)
             c.exact_actors.assert_not_called()
 
     def test_independent_lost_claim_reply_only_recovers_the_submitted_journal(self):

@@ -988,7 +988,8 @@ def run_independent(config, evidence_path):
             if time.monotonic() >= end:
                 if config.get("drainMode") == "natural" and result.get("outcome") == "verified" and not status.get("front_drain"):
                     record(observation="verified_drain_pending")
-                    raise ValueError(f"Guardian verified {operation}, natural drain still unconfirmed; observe the same operation")
+                    print(f"Guardian verified {operation}; natural drain remains pending and the predecessor stays retained", flush=True)
+                    return
                 raise ValueError(f"CI did not observe a terminal Guardian receipt for {operation}; check the existing operation")
             time.sleep(6)
             status = readback()
@@ -1025,7 +1026,7 @@ def run(config, evidence_path, participation_policy=None):
     def record(**details):
         evidence.update(details)
         save()
-        for phase in ("drain_started", "drain_completed", "retirement_completed"):
+        for phase in ("drain_started", "drain_completed", "natural_drain_pending", "retirement_completed"):
             if phase in details:
                 print(phase + ": " + front.canonical(details[phase]), flush=True)
 
