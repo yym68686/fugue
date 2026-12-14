@@ -503,12 +503,17 @@ class ActiveCluster:
                             for c in p["spec"]["containers"] for s in c.get("ports", []))], f"registered host port {port}")
 
     def native(self, pod, argument, allow_missing=False):
-        args = ["kubectl", "-n", self.ns, "exec", pod["metadata"]["name"], "-c", "edge-front", "--", NATIVE, argument]
-        run = subprocess.run(args, capture_output=True, timeout=9)
-        if allow_missing and run.returncode and b"ordinary Worker journal is unavailable" in run.stderr:
-            return None
-        require(run.returncode == 0 and len(run.stdout) <= 16 << 10, "selected Front native observation failed")
-        return json.loads(run.stdout)
+        args = ["-n", self.ns, "exec", pod["metadata"]["name"], "-c", "edge-front", "--", NATIVE, argument]
+        if allow_missing:
+            run = subprocess.run(["kubectl", *args], capture_output=True, timeout=9)
+            if run.returncode and b"ordinary Worker journal is unavailable" in run.stderr:
+                return None
+            require(run.returncode == 0, "selected Front native observation failed")
+            raw = run.stdout
+        else:
+            raw = front.read_text(*args, activation_exec=True, timeout=9).encode()
+        require(len(raw) <= 16 << 10, "selected Front native observation too large")
+        return json.loads(raw)
 
     def candidate_retirement(self):
         """Read the immutable terminal evidence for this exact retired candidate."""
@@ -770,7 +775,8 @@ class ClaimedHandoff:
         return self.last_phase
 
     def selected_activation(self):
-        return front.read("-n", self.cluster.ns, "exec", self.selected["metadata"]["name"], "-c", "edge-front", "--", "cat", STATE)
+        return front.read("-n", self.cluster.ns, "exec", self.selected["metadata"]["name"], "-c", "edge-front", "--",
+                          "cat", STATE, activation_exec=True)
 
     @staticmethod
     def connection_fact(profile, selected_front, sock):
@@ -985,7 +991,8 @@ def run_independent(config, evidence_path):
                 record(observation="verified_and_drained")
                 print(f"Guardian verified and drained {operation}; predecessor retained", flush=True)
                 return
-            if config.get("overlapPredecessor") and result.get("outcome") == "verified" and not status.get("front_drain"):
+            retained = config.get("overlapPredecessor") or status.get("retained_on_node") is True
+            if retained and status["phase"] == "claimed" and result.get("outcome") == "verified" and not status.get("front_drain"):
                 record(observation="verified_drain_pending")
                 print(f"Guardian verified {operation}; predecessor remains retained while existing connections drain", flush=True)
                 return

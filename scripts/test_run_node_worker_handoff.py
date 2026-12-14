@@ -389,6 +389,7 @@ class IdleSlotPreparationTests(unittest.TestCase):
                 idle.verify_idle(config, pod, "release")
             run.assert_not_called()
             proxy["state"] = {"running": {}}
+            run.return_value.returncode = 0
             run.return_value.stdout = "sl local_address remote_address st\n" * 2 + "1: 0000:480B 0000:0000 01\n"
             with self.assertRaises(ValueError):
                 idle.verify_idle(config, pod, "release")
@@ -576,9 +577,11 @@ class NodeWorkerDriverTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no Front drain receipt"):
                 driver.run(config, path)
 
-            for retained_config in (config, dict(independent_declaration(), overlapPredecessor=True)):
+            for retained_config in (config, dict(independent_declaration(), overlapPredecessor=True), independent_declaration()):
                 pending_plan = dict(terminal["plan"], declaration_digest=driver.kube.digest(retained_config))
                 pending = dict(terminal, phase="claimed", plan=pending_plan)
+                if not retained_config.get("overlapPredecessor") and retained_config.get("drainMode") != "natural":
+                    pending["retained_on_node"] = True
                 with self.subTest(overlapPredecessor=retained_config.get("overlapPredecessor")), \
                         TemporaryDirectory() as pending_dir, \
                         patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), \

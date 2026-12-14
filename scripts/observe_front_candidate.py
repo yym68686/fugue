@@ -33,6 +33,10 @@ def timestamp(value):
 
 
 def read(*args, activation_exec=False, attempts=3):
+    return json.loads(read_text(*args, activation_exec=activation_exec, attempts=attempts))
+
+
+def read_text(*args, activation_exec=False, attempts=3, timeout=20):
     # Read-only transport failures may be retried; the caller still compares
     # Pod identity and activation before and after the complete observation.
     # Invalid returned data is never replaced with an earlier successful read.
@@ -45,13 +49,13 @@ def read(*args, activation_exec=False, attempts=3):
                 # last attempt retains the runner's normal transport policy.
                 # Never replace the durable file with cached /readyz fields.
                 options["env"] = {**os.environ, "KUBECTL_REMOTE_COMMAND_WEBSOCKETS": "false"}
-            result = subprocess.run(["kubectl", *args], capture_output=True, text=True, timeout=20, **options)
+            result = subprocess.run(["kubectl", *args], capture_output=True, text=True, timeout=timeout, **options)
         except subprocess.TimeoutExpired:
             result = None
         if result is not None and result.returncode == 0:
             if len(result.stdout) > 4 << 20:
                 raise ValueError("Front observation exceeds size bound")
-            return json.loads(result.stdout)
+            return result.stdout
         if attempt + 1 < attempts:
             time.sleep(1)
     raise ValueError("Front observation unavailable after bounded read attempts")
@@ -141,7 +145,7 @@ def require_node_worker_mounts(config, p, c):
 
 def node_worker_recipient(config, candidate):
     recipient = read("-n", config["namespace"], "exec", candidate["metadata"]["name"], "-c", "edge-front", "--",
-                     "/usr/local/bin/fugue-edge-front-cas", "--worker-recipient")
+                     "/usr/local/bin/fugue-edge-front-cas", "--worker-recipient", activation_exec=True)
     if (set(recipient) != {"pod_uid", "node", "group", "incarnation"}
             or recipient["pod_uid"] != candidate["metadata"]["uid"] or recipient["node"] != config["node"]
             or recipient["group"] != config["group"] or not re.fullmatch(r"sha256:[0-9a-f]{64}", recipient["incarnation"])):

@@ -21,6 +21,7 @@ import subprocess
 import time
 
 from scripts.observe_worker_standby import socket_counts
+from scripts.retire_front_hostport import retained_worker_guard
 
 STANDBY_ONLY = 'fugue.edge-member-standby-preparation/v1'
 
@@ -271,8 +272,8 @@ class Recovery:
 
     def require_settled_group(self):
         c = self.config
-        for phase in ('prepared', 'activated'):
-            name = 'fugue-authority-transition-' + phase + '-' + c['group']
+        guards = ['fugue-authority-transition-' + phase + '-' + c['group'] for phase in ('prepared', 'activated')]
+        for name in [*guards, retained_worker_guard(c['group'], c['node'])]:
             # An empty success from a named --ignore-not-found GET proves
             # absence. API, authorization and transport failures still raise.
             if self.kube('-n', c['namespace'], 'get', 'configmap', name, '--ignore-not-found', '-o', 'name').strip():

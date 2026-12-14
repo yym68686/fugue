@@ -36,6 +36,13 @@ class LeaseBusy(ValueError):
     """A correctly bound Lease is temporarily owned by another writer."""
 
 
+def retained_worker_guard(group, node):
+    # Same identity as releaseguardian.NodeWorkerRetainedName. One record protects
+    # both fixed slots while the old sockets on this node are still draining.
+    identity = hashlib.sha256((group + "\n" + node).encode()).hexdigest()[:32]
+    return "fugue-node-worker-retained-" + identity
+
+
 def validate(c):
     common = set("schema namespace group node nodeUID address legacy legacyUID legacyGeneration legacyTemplateDigest oldUID frontUID workerComponent serving probe peers hosts".split())
     excluded = isinstance(c, dict) and c.get("schema") == EXCLUDE
@@ -362,6 +369,8 @@ class Cluster:
         for phase in ("prepared", "activated"):
             require(self.get("configmap", f"fugue-authority-transition-{phase}-{self.c['group']}", optional=True) is None,
                     "a Worker authority transaction still references the shared Front")
+        require(self.get("configmap", retained_worker_guard(self.c["group"], self.c["node"]), optional=True) is None,
+                "this node still has a retained Worker drain")
 
     def check_clone(self, declared, live):
         require(live["metadata"]["annotations"].get(GEN) == kube.digest(self.c) and not live["metadata"].get("deletionTimestamp")

@@ -1,5 +1,6 @@
 import copy
 import unittest
+from unittest.mock import Mock
 
 from scripts import retire_front_hostport as retirement
 from scripts import reconcile_front_probe_transport as kube
@@ -41,6 +42,18 @@ class FrontHostPortRetirementTests(unittest.TestCase):
         c, ds = declaration(), workload()
         c["legacyTemplateDigest"] = kube.digest(ds["spec"]["template"])
         return c, ds
+
+    def test_only_retained_node_is_blocked_after_group_handoff(self):
+        config, _ = self.fixture()
+        guard = retirement.retained_worker_guard(config["group"], config["node"])
+        for node in (config["node"], "edge-peer"):
+            cluster = retirement.Cluster(dict(config, node=node))
+            cluster.get = Mock(side_effect=lambda kind, name, *, optional: {} if name == guard else None)
+            if node == config["node"]:
+                with self.assertRaisesRegex(ValueError, "retained Worker"):
+                    cluster.no_worker_transaction()
+            else:
+                cluster.no_worker_transaction()
 
     def test_only_target_node_is_excluded_and_new_template_has_no_public_hostports(self):
         c, ds = self.fixture()

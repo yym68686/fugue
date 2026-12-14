@@ -110,6 +110,10 @@ func (s *Server) admitManagedEdgeEnrollment(parent context.Context, machine mode
 		return err
 	}
 	defer func() { result = errors.Join(result, release()) }()
+	retained, err := capacityCodeReader(c, s.controlPlaneNamespace).RetainedWorker(ctx, intent.EdgeGroupID, machine.ClusterNodeName)
+	if err != nil || retained {
+		return errors.Join(errors.New("cannot verify that the enrollment node has finished draining"), err)
+	}
 	current, err := s.prepareManagedEdgeEnrollment(ctx, machine, intent.EdgeGroupID)
 	if err != nil {
 		return err

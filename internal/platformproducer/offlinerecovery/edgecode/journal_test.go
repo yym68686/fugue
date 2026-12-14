@@ -78,6 +78,28 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 			testkit.Requiref(t, !(err != nil || got != tc.pending), "node %v: pending=%t, want %t: %v", tc.node, got, tc.pending, err)
 		}
 	})
+	t.Run("retention follows the physical name after group release", func(t *testing.T) {
+		guard := releaseguardian.NodeWorkerRetainedName(group, node.Name)
+		kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			switch req.URL.Path {
+			case base + "/configmaps/" + guard:
+				_ = json.NewEncoder(w).Encode(record(guard, "node-worker-retained", "journal.json", j))
+			case base + "/configmaps/" + releaseguardian.NodeWorkerRetainedName(group, "unreadable"):
+				w.WriteHeader(http.StatusForbidden)
+			default:
+				http.NotFound(w, req)
+			}
+		}))
+		defer kube.Close()
+		client := Reader{BaseURL: kube.URL, Client: kube.Client(), Namespace: "system"}
+		for _, name := range []string{node.Name, "peer", "unreadable"} {
+			target := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, UID: "replacement"}}
+			pending, err := client.TransitionPending(context.Background(), group, &target)
+			if (err != nil) != (name == "unreadable") || pending != (name == node.Name) {
+				t.Fatalf("node %s, pending %t, error %v", name, pending, err)
+			}
+		}
+	})
 	for _, scenario := range []string{"verified", "reverted", "missing index", "changed index", "changed peer head", "replaced index", "invalid latest index", "new local head", "wrong generation", "tampered rollback", "replaced ingress", "foreign node UID"} {
 		t.Run(scenario, func(t *testing.T) {
 			a := record(releaseguardian.NodeWorkerArchiveName(j.Digest), "node-worker-archive", "journal.json", j)

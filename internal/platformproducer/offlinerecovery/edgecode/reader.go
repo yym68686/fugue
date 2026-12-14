@@ -19,6 +19,7 @@ import (
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
+	"fugue/internal/releaseguardian"
 	"fugue/internal/servingidentity"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -353,7 +354,26 @@ func (r Reader) TransitionPending(ctx context.Context, group string, node *corev
 			return true, nil
 		}
 	}
+	if node != nil {
+		return r.RetainedWorker(ctx, group, node.Name)
+	}
 	return false, nil
+}
+
+// A committed cutover releases the group writer. Its node remains ineligible
+// for recovery or re-enrollment until Guardian has recorded the quiet drain.
+func (r Reader) RetainedWorker(ctx context.Context, group, node string) (bool, error) {
+	if group == "" || node == "" {
+		return false, errors.New("retained Worker lookup requires a group and node")
+	}
+	name := releaseguardian.NodeWorkerRetainedName(group, node)
+	path := "/api/v1/namespaces/" + url.PathEscape(r.Namespace) + "/configmaps/" + name
+	var guard corev1.ConfigMap
+	err := r.readMetadata(ctx, path, &guard)
+	if errors.Is(err, errCapacityMetadataNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Kubernetes metadata is trusted for identity, but every response still has a

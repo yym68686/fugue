@@ -7,6 +7,7 @@ import (
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/offlinerecovery/edgecode"
+	"fugue/internal/releaseguardian"
 	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -136,6 +137,9 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 						http.NotFound(w, r)
 						return
 					}
+				case "/api/v1/namespaces/system/configmaps/" + releaseguardian.NodeWorkerRetainedName("group-a", node.ID):
+					http.NotFound(w, r)
+					return
 				case "/api/v1/namespaces/system/services":
 					if scenario == "concurrent_inventory" {
 						select {

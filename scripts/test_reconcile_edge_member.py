@@ -133,7 +133,7 @@ class MemberRecoveryTest(unittest.TestCase):
 
     def test_member_writers_do_not_enter_after_repair_lease_expiry(self):
         c, _, _, _ = fixture()
-        for blocker in ('prepared', 'activated', 'unreadable', ''):
+        for blocker in ('prepared', 'activated', 'retained', 'unreadable', ''):
             with self.subTest(blocker=blocker):
                 recovery = Recovery(c)
                 patched = []
@@ -146,7 +146,8 @@ class MemberRecoveryTest(unittest.TestCase):
                 def kube(*args):
                     if args[2:4] == ('get', 'configmap'):
                         self.assertEqual(len(patched), 2, 'fence check must happen under both locks')
-                        phase = next(phase for phase in ('prepared', 'activated') if args[4] == 'fugue-authority-transition-' + phase + '-' + c['group'])
+                        phase = "retained" if args[4].startswith("fugue-node-worker-retained-") else next(
+                            phase for phase in ('prepared', 'activated') if args[4] == 'fugue-authority-transition-' + phase + '-' + c['group'])
                         self.assertIn('--ignore-not-found', args)
                         reads.append(phase)
                         if blocker == 'unreadable':
@@ -165,7 +166,7 @@ class MemberRecoveryTest(unittest.TestCase):
                                 self.fail('membership write was not blocked')
                     else:
                         with recovery.leases():
-                            self.assertEqual(reads, ['prepared', 'activated'])
+                            self.assertEqual(reads, ['prepared', 'activated', 'retained'])
                 self.assertEqual([operation for _, operation in patched], ['/spec', '/spec', '/spec/holderIdentity', '/spec/holderIdentity'])
                 self.assertEqual([name for name, _ in patched[:2]], [name for name, _ in reversed(patched[2:])])
 

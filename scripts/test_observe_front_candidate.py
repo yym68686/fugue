@@ -11,6 +11,24 @@ def fixture():
 
 
 class FrontObservationTests(unittest.TestCase):
+    def test_read_only_exec_never_replaces_an_invalid_success(self):
+        from types import SimpleNamespace
+        args = ("-n", "test-system", "exec", "front", "-c", "edge-front", "--", "cat", "/state/activation.json")
+        with patch.object(front.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="{")) as run:
+            with self.assertRaises(ValueError):
+                front.read(*args, activation_exec=True)
+            run.assert_called_once()
+
+    def test_socket_inventory_retries_only_transport_failures(self):
+        from types import SimpleNamespace
+        args = ("-n", "test-system", "exec", "worker", "-c", "caddy", "--", "cat", "/proc/net/tcp", "/proc/net/tcp6")
+        failed = SimpleNamespace(returncode=1, stdout="partial")
+        good = SimpleNamespace(returncode=0, stdout="two tables")
+        with patch.object(front.subprocess, "run", side_effect=[failed, good]) as run, patch.object(front.time, "sleep"):
+            self.assertEqual(front.read_text(*args, activation_exec=True, timeout=12), "two tables")
+            self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [12, 12])
+            self.assertEqual([call.args[0] for call in run.call_args_list], [["kubectl", *args]] * 2)
+
     def test_activation_exec_prefers_spdy_without_changing_other_reads(self):
         from subprocess import TimeoutExpired
         from types import SimpleNamespace

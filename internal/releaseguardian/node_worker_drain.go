@@ -17,8 +17,16 @@ import (
 const nodeWorkerDrainKind = "node-worker-drain"
 
 func NodeWorkerDrainName(group, node string) string {
+	return "fugue-node-worker-drain-" + drainIdentity(group, node)
+}
+
+func NodeWorkerRetainedName(group, node string) string {
+	return "fugue-node-worker-retained-" + drainIdentity(group, node)
+}
+
+func drainIdentity(group, node string) string {
 	sum := sha256.Sum256([]byte(group + "\n" + node))
-	return fmt.Sprintf("fugue-node-worker-drain-%x", sum[:16])
+	return fmt.Sprintf("%x", sum[:16])
 }
 
 // ProjectNodeWorkerDrain mirrors the immutable cutover checkpoint. Callers
@@ -74,19 +82,8 @@ func (store *AuthorityStore) ProjectNodeWorkerDrain(ctx context.Context, fence N
 	if err != nil {
 		return empty, err
 	}
-	if current.UID == "" || current.ResourceVersion == "" || current.DeletionTimestamp != nil ||
-		current.Immutable != nil && *current.Immutable || len(current.BinaryData) != 0 || len(current.Data) != 1 ||
-		current.Labels["fugue.pro/group"] != group || current.Labels["fugue.pro/authority-kind"] != nodeWorkerDrainKind ||
-		current.Labels["fugue.pro/authority-store"] != "true" ||
-		current.Labels["app.kubernetes.io/managed-by"] != "fugue-release-guardian" ||
-		current.Annotations["fugue.io/edge-node"] != node {
-		return empty, errors.New("bounded Worker drain projection has unexpected metadata")
-	}
-	var old edgegroupfront.WorkerDrainGrant
-	if err := decodeStrict([]byte(current.Data["grant.json"]), &old); err != nil {
-		return empty, err
-	}
-	if err := old.ValidateFor(old.FrontUID, node, group); err != nil {
+	old, err := readDrainGrant(current, group, node)
+	if err != nil {
 		return empty, err
 	}
 	if old.Serving.Generation == grant.Serving.Generation {
@@ -113,4 +110,23 @@ func (store *AuthorityStore) ProjectNodeWorkerDrain(ctx context.Context, fence N
 	next.Data["grant.json"] = string(raw)
 	_, err = configs.Update(ctx, next, metav1.UpdateOptions{})
 	return grant, err
+}
+
+func readDrainGrant(current *corev1.ConfigMap, group, node string) (edgegroupfront.WorkerDrainGrant, error) {
+	if current.UID == "" || current.ResourceVersion == "" || current.DeletionTimestamp != nil ||
+		current.Immutable != nil && *current.Immutable || len(current.BinaryData) != 0 || len(current.Data) != 1 ||
+		current.Labels["fugue.pro/group"] != group || current.Labels["fugue.pro/authority-kind"] != nodeWorkerDrainKind ||
+		current.Labels["fugue.pro/authority-store"] != "true" ||
+		current.Labels["app.kubernetes.io/managed-by"] != "fugue-release-guardian" ||
+		current.Annotations["fugue.io/edge-node"] != node {
+		return edgegroupfront.WorkerDrainGrant{}, errors.New("bounded Worker drain projection has unexpected metadata")
+	}
+	var old edgegroupfront.WorkerDrainGrant
+	if err := decodeStrict([]byte(current.Data["grant.json"]), &old); err != nil {
+		return edgegroupfront.WorkerDrainGrant{}, err
+	}
+	if err := old.ValidateFor(old.FrontUID, node, group); err != nil {
+		return edgegroupfront.WorkerDrainGrant{}, err
+	}
+	return old, nil
 }
