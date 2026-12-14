@@ -110,6 +110,7 @@ type physicalQualityBatchSnapshot struct {
 	hostSamplesMu     sync.RWMutex
 	hostSamples       map[batchHostSamplesKey]batchHostSamplesEntry
 	hostSamplesFlight singleflight.Group
+	routeProofFlight  singleflight.Group
 }
 
 type batchHostSamplesKey struct {
@@ -360,58 +361,35 @@ func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname,
 		snapshot.Candidates = append(snapshot.Candidates, candidate)
 	}
 	isDelivery := edgequality.IsDeliveryNetworkPolicy(networkPolicy.Version)
-	var networkSamples []model.EdgeNetworkSample
-	var reports []model.EdgeClientProbeReport
-	var witnesses []model.EdgeNetworkSample
+	key := batchHostSamplesKey{hostname: hostname, windowSeconds: snapshot.Policy.WindowSeconds, delivery: isDelivery}
+	load := func(ctx context.Context) (batchHostSamplesEntry, error) {
+		since := now.Add(-time.Duration(key.windowSeconds) * time.Second)
+		var data batchHostSamplesEntry
+		var err error
+		data.networkSamples, err = s.store.ListEdgeNetworkSamples(ctx, hostname, since, edgequality.MaxObservations)
+		if err != nil {
+			return batchHostSamplesEntry{}, err
+		}
+		if key.delivery {
+			data.clientReports, err = s.store.ListEdgeClientProbeReports(ctx, hostname, since, 256)
+			if err != nil {
+				return batchHostSamplesEntry{}, err
+			}
+		}
+		data.witnesses, err = s.store.ListEdgeNetworkRouteWitnesses(ctx, hostname, since, 256)
+		return data, err
+	}
+	var data batchHostSamplesEntry
 	var err error
 	if batchSnap != nil && batchSnap.hostSamples != nil {
-		key := batchHostSamplesKey{hostname: hostname, windowSeconds: snapshot.Policy.WindowSeconds, delivery: isDelivery}
-		loaded, loadErr := batchSnap.readHostSamples(ctx, key, func(ctx context.Context) (batchHostSamplesEntry, error) {
-			since := now.Add(-time.Duration(snapshot.Policy.WindowSeconds) * time.Second)
-			netSamples, err := s.store.ListEdgeNetworkSamples(ctx, hostname, since, edgequality.MaxObservations)
-			if err != nil {
-				return batchHostSamplesEntry{}, err
-			}
-			var probeReports []model.EdgeClientProbeReport
-			if isDelivery {
-				probeReports, err = s.store.ListEdgeClientProbeReports(ctx, hostname, since, 256)
-				if err != nil {
-					return batchHostSamplesEntry{}, err
-				}
-			}
-			routeWitnesses, err := s.store.ListEdgeNetworkRouteWitnesses(ctx, hostname, since, 256)
-			if err != nil {
-				return batchHostSamplesEntry{}, err
-			}
-			return batchHostSamplesEntry{
-				networkSamples: netSamples,
-				clientReports:  probeReports,
-				witnesses:      routeWitnesses,
-			}, nil
-		})
-		if loadErr != nil {
-			return edgequality.Receipt{}, loadErr
-		}
-		networkSamples = loaded.networkSamples
-		reports = loaded.clientReports
-		witnesses = loaded.witnesses
+		data, err = batchSnap.readHostSamples(ctx, key, load)
 	} else {
-		since := now.Add(-time.Duration(snapshot.Policy.WindowSeconds) * time.Second)
-		networkSamples, err = s.store.ListEdgeNetworkSamples(ctx, hostname, since, edgequality.MaxObservations)
-		if err != nil {
-			return edgequality.Receipt{}, err
-		}
-		if isDelivery {
-			reports, err = s.store.ListEdgeClientProbeReports(ctx, hostname, since, 256)
-			if err != nil {
-				return edgequality.Receipt{}, err
-			}
-		}
-		witnesses, err = s.store.ListEdgeNetworkRouteWitnesses(ctx, hostname, since, 256)
-		if err != nil {
-			return edgequality.Receipt{}, err
-		}
+		data, err = load(ctx)
 	}
+	if err != nil {
+		return edgequality.Receipt{}, err
+	}
+	networkSamples, reports, witnesses := data.networkSamples, data.clientReports, data.witnesses
 	for _, sample := range networkSamples {
 		if sample.TrafficClass == trafficClass {
 			snapshot.NetworkSamples = append(snapshot.NetworkSamples, sample)

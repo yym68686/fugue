@@ -51,3 +51,62 @@ func TestClientProbePlanRequiresPerHostServingProofBeforeAdmittingTargets(t *tes
 	})
 	testkit.Require(t, len(ready) == 0, ready)
 }
+
+func TestPlanProbesOverlapWithoutReorderingOrAdmittingLateResults(t *testing.T) {
+	nodes := make([]model.EdgeNode, 8)
+	for i := range nodes {
+		nodes[i] = model.EdgeNode{ID: strconv.Itoa(i), EdgeGroupID: "group"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	entered := make(chan string, len(nodes))
+	release := make(chan struct{})
+	done := make(chan struct{})
+	var ready []model.EdgeNode
+	var proofs []routeprobe.Proof
+	go func() {
+		defer close(done)
+		ready, proofs = ReadyCandidates(ctx, nodes, func(ctx context.Context, node model.EdgeNode) (routeprobe.Proof, error) {
+			entered <- node.ID
+			select {
+			case <-ctx.Done():
+				return routeprobe.Proof{}, ctx.Err()
+			case <-release:
+			}
+			if node.ID == "2" {
+				return routeprobe.Proof{}, errors.New("not ready")
+			}
+			return routeprobe.Proof{EdgeID: node.ID, GroupID: node.EdgeGroupID}, nil
+		})
+	}()
+	for range 4 {
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("independent route proofs waited on one stalled edge")
+		}
+	}
+	select {
+	case id := <-entered:
+		t.Fatalf("probe %s exceeded four in flight", id)
+	default:
+	}
+	close(release)
+	<-done
+	if len(ready) != 7 || len(proofs) != 7 {
+		t.Fatalf("ready=%d proofs=%d", len(ready), len(proofs))
+	}
+	for i, want := range []string{"0", "1", "3", "4", "5", "6", "7"} {
+		if ready[i].ID != want || proofs[i].EdgeID != want {
+			t.Fatal("concurrent results lost the node-to-proof binding", i)
+		}
+	}
+	canceled, stop := context.WithCancel(context.Background())
+	got, _ := ReadyCandidates(canceled, nodes[:1], func(_ context.Context, node model.EdgeNode) (routeprobe.Proof, error) {
+		stop()
+		return routeprobe.Proof{EdgeID: node.ID, GroupID: node.EdgeGroupID}, nil
+	})
+	if len(got) != 0 {
+		t.Fatal("accepted a canceled probe")
+	}
+}
