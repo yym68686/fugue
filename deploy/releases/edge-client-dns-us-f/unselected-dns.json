@@ -5,7 +5,7 @@
   "clusterUID": "1a08cd00-258e-44e6-a179-5d9d6fa8a1e9",
   "workload": "fugue-dns-us-f",
   "workloadUID": "d6e48760-8346-4ed2-ab61-45e4720a497b",
-  "generation": 32,
-  "image": "ghcr.io/yym68686/fugue-edge@sha256:28293dcca8ebee4b40eb14a10372a8717c41ae9c99c306d692ed34ff6d79b41f",
-  "podUID": "70b4117b-e418-4753-b283-d4186e030e09"
+  "generation": 33,
+  "image": "ghcr.io/yym68686/fugue-edge@sha256:9c265002a15b9d0b33ce59a2bde1b444910d344c278ad6d7c432f462f18122be",
+  "podUID": "805d7405-c875-4044-aee1-1afd458c7ca0"
 }
