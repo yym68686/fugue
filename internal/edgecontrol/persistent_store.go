@@ -1388,27 +1388,27 @@ func compactPersistentGroupStateForLimit(state *persistentGroupState, limit int)
 }
 
 func encodePersistentGroupStateWithDigest(state *persistentGroupState) ([]byte, error) {
-	state.Digest = ""
-	raw, err := json.Marshal(*state)
+	// Reserve the digest's exact width in the one canonical JSON buffer.
+	// Hash the same bytes as the empty-digest wire format. The two bytes
+	// after the reserved value close the string and the outer object.
+	wire := *state
+	wire.Digest = persistentGroupStateDigestPlaceholder
+	raw, err := json.Marshal(wire)
 	if err != nil {
 		return nil, fmt.Errorf("encode edge-control group state: %w", err)
 	}
-	sum := sha256.Sum256(raw)
-	digest := "sha256:" + hex.EncodeToString(sum[:])
-	state.Digest = digest
-	const emptyDigestSuffix = `,"digest":""}`
-	if bytes.HasSuffix(raw, []byte(emptyDigestSuffix)) {
-		out := make([]byte, 0, len(raw)+len(digest))
-		out = append(out, raw[:len(raw)-2]...)
-		out = append(out, digest...)
-		out = append(out, '"', '}')
-		return out, nil
+	const suffix = `,"digest":"` + persistentGroupStateDigestPlaceholder + `"}`
+	if !bytes.HasSuffix(raw, []byte(suffix)) {
+		return nil, errors.New("edge-control group state requires a final digest field")
 	}
-	data, err := json.Marshal(*state)
-	if err != nil {
-		return nil, fmt.Errorf("encode edge-control group state: %w", err)
-	}
-	return data, nil
+	end := len(raw) - len(`"}`)
+	start := end - len(persistentGroupStateDigestPlaceholder)
+	hash := sha256.New()
+	hash.Write(raw[:start])
+	hash.Write(raw[end:])
+	state.Digest = "sha256:" + hex.EncodeToString(hash.Sum(nil))
+	copy(raw[start:end], state.Digest)
+	return raw, nil
 }
 
 func (store *PersistentGroupStore) writeGroupState(path string, state persistentGroupState) error {
