@@ -1387,28 +1387,78 @@ func compactPersistentGroupStateForLimit(state *persistentGroupState, limit int)
 	return nil
 }
 
-func encodePersistentGroupStateWithDigest(state *persistentGroupState) ([]byte, error) {
-	// Reserve the digest's exact width in the one canonical JSON buffer.
-	// Hash the same bytes as the empty-digest wire format. The two bytes
-	// after the reserved value close the string and the outer object.
-	wire := *state
-	wire.Digest = persistentGroupStateDigestPlaceholder
-	raw, err := json.Marshal(wire)
-	if err != nil {
-		return nil, fmt.Errorf("encode edge-control group state: %w", err)
+// The digest covers the canonical object with an empty final digest.
+// Retain only that field (and Encoder's newline) while hashing the prefix
+// and sending it straight to the destination, including for compressed files.
+const groupStateTrailer = `,"digest":""}` + "\n"
+
+type groupStatePrefix struct {
+	dst  io.Writer
+	tail []byte
+	size int
+}
+
+func (w *groupStatePrefix) Write(p []byte) (int, error) {
+	n := len(p)
+	// Account for the final digest and exclude the encoder's newline
+	// before sending an oversized state through the compressor.
+	if n > maxDecodedPersistentGroupStateBytes-len(persistentGroupStateDigestPlaceholder)+1-w.size {
+		return 0, errors.New("edge-control decoded group state exceeds bound")
 	}
-	const suffix = `,"digest":"` + persistentGroupStateDigestPlaceholder + `"}`
-	if !bytes.HasSuffix(raw, []byte(suffix)) {
-		return nil, errors.New("edge-control group state requires a final digest field")
+	if len(p) < len(groupStateTrailer) {
+		// A split trailer can span multiple writes. Only join short fragments.
+		p = append(w.tail, p...)
+	} else if len(w.tail) > 0 {
+		if _, err := w.dst.Write(w.tail); err != nil {
+			return 0, err
+		}
 	}
-	end := len(raw) - len(`"}`)
-	start := end - len(persistentGroupStateDigestPlaceholder)
+	split := max(0, len(p)-len(groupStateTrailer))
+	if split > 0 {
+		if _, err := w.dst.Write(p[:split]); err != nil {
+			return 0, err
+		}
+	}
+	w.tail = append(w.tail[:0], p[split:]...)
+	w.size += n
+	return n, nil
+}
+
+func encodePersistentGroupStateWithDigest(state *persistentGroupState, compressed bool) ([]byte, int, error) {
+	var buf bytes.Buffer
+	var dst io.Writer = &buf
+	var zw *gzip.Writer
+	if compressed {
+		var err error
+		zw, err = gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+		if err != nil {
+			return nil, 0, err
+		}
+		dst = zw
+	}
 	hash := sha256.New()
-	hash.Write(raw[:start])
-	hash.Write(raw[end:])
-	state.Digest = "sha256:" + hex.EncodeToString(hash.Sum(nil))
-	copy(raw[start:end], state.Digest)
-	return raw, nil
+	prefix := groupStatePrefix{dst: io.MultiWriter(hash, dst)}
+	wire := *state
+	wire.Digest = ""
+	if err := json.NewEncoder(&prefix).Encode(wire); err != nil {
+		return nil, 0, fmt.Errorf("encode edge-control group state: %w", err)
+	}
+	if string(prefix.tail) != groupStateTrailer {
+		return nil, 0, errors.New("edge-control group state requires a final digest field")
+	}
+	hash.Write([]byte(strings.TrimSuffix(groupStateTrailer, "\n")))
+	digest := "sha256:" + hex.EncodeToString(hash.Sum(nil))
+	expandedBytes := prefix.size - 1 + len(digest)
+	if _, err := io.WriteString(dst, `,"digest":"`+digest+`"}`); err != nil {
+		return nil, 0, err
+	}
+	if compressed {
+		if err := zw.Close(); err != nil {
+			return nil, 0, err
+		}
+	}
+	state.Digest = digest
+	return buf.Bytes(), expandedBytes, nil
 }
 
 func (store *PersistentGroupStore) writeGroupState(path string, state persistentGroupState) error {
@@ -1418,28 +1468,10 @@ func (store *PersistentGroupStore) writeGroupState(path string, state persistent
 	if err := validatePersistentGroupStateContents(state, state.GroupID); err != nil {
 		return err
 	}
-	data, err := encodePersistentGroupStateWithDigest(&state)
+	compressed := store.groupUsesCompression(state.GroupID)
+	data, expandedBytes, err := encodePersistentGroupStateWithDigest(&state, compressed)
 	if err != nil {
 		return err
-	}
-	expandedBytes := len(data)
-	compressed := store.groupUsesCompression(state.GroupID)
-	if compressed {
-		if expandedBytes > maxDecodedPersistentGroupStateBytes {
-			return errors.New("edge-control decoded group state exceeds bound")
-		}
-		var encoded bytes.Buffer
-		writer, err := gzip.NewWriterLevel(&encoded, gzip.BestSpeed)
-		if err != nil {
-			return err
-		}
-		if _, err := writer.Write(data); err != nil {
-			return err
-		}
-		if err := writer.Close(); err != nil {
-			return err
-		}
-		data = encoded.Bytes()
 	}
 	if len(data) > maxPersistentGroupStateBytes {
 		return errors.New("edge-control group state exceeds durable size limit")
