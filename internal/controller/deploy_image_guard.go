@@ -651,7 +651,36 @@ func (s *Service) imageRefUsesConfiguredInternalRegistry(ref string) bool {
 	return false
 }
 
+// A mutable import would resolve the branch again, bypassing the sync
+// controller's per-commit retry budget and admission checks. Leave changed
+// heads to that controller. A missing image of the current head still needs
+// recovery here, since sync deliberately skips already applied commits.
+func (s *Service) checkRebuildSourceSync(app model.App, source model.AppSource) error {
+	sync := app.Status.SourceSync
+	if sync == nil || sync.Provider != model.AppSourceSyncProviderGitHub || !shouldAutoSyncGitHubApp(app) {
+		return nil
+	}
+	origin := model.AppOriginSource(app)
+	key := gitHubHeadFor(app, origin)
+	if key.family.repository == "" || key != gitHubHeadFor(app, &source) {
+		return nil
+	}
+	if sync.Phase == model.AppSourceSyncPhaseSuspended {
+		return errors.New("image rebuild blocked while GitHub source sync is suspended")
+	}
+	if s.Config.GitHubSyncInterval <= 0 || app.Spec.ComposeRuntime != nil || source.CommitSHA != origin.CommitSHA {
+		return nil
+	}
+	if sync.Phase == model.AppSourceSyncPhaseOK && sync.LastCheckedCommitSHA != "" && sync.LastCheckedCommitSHA != origin.CommitSHA {
+		return errors.New("image rebuild deferred to GitHub sync for the changed branch")
+	}
+	return nil
+}
+
 func (s *Service) imageRebuildRetryAt(ctx context.Context, app model.App, source model.AppSource) (time.Time, bool, error) {
+	if err := s.checkRebuildSourceSync(app, source); err != nil {
+		return time.Time{}, false, err
+	}
 	// Import resolves a mutable branch before checking its actual commit. Only
 	// the archive digest or a pinned Compose commit is known before enqueue.
 	var ledger buildadmission.FailureLedger

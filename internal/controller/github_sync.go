@@ -13,22 +13,27 @@ import (
 	"fugue/internal/store"
 )
 
+type gitHubHeadKey struct {
+	family            gitHubTopologyFamily
+	sourceType, token string
+}
+
+func gitHubHeadFor(app model.App, source *model.AppSource) gitHubHeadKey {
+	return gitHubHeadKey{topologyFamilyOf(app, source, source.RepoBranch), source.Type, source.RepoAuthToken}
+}
+
 func (s *Service) syncGitHubApps(ctx context.Context) error {
 	apps, err := s.Store.ListAppsMetadata("", true)
 	if err != nil {
 		return fmt.Errorf("list apps for github sync: %w", err)
 	}
 
-	type headKey struct {
-		family gitHubTopologyFamily
-		token  string
-	}
 	type headResult struct {
 		commit, branch string
 		err            error
 	}
 	families := make(map[gitHubTopologyFamily][]model.App)
-	heads := make(map[headKey]headResult)
+	heads := make(map[gitHubHeadKey]headResult)
 	topologies := make(map[gitHubTopologyInspection]map[string]gitHubTopologyRelease)
 	for _, app := range apps {
 		if source := model.AppOriginSource(app); source != nil {
@@ -60,7 +65,7 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 			continue
 		}
 
-		key := headKey{topologyFamilyOf(app, originSource, originSource.RepoBranch), originSource.RepoAuthToken}
+		key := gitHubHeadFor(app, originSource)
 		head, checked := heads[key]
 		if !checked || key.family.repository == "" {
 			checkCtx, cancel := context.WithTimeout(ctx, s.Config.GitHubSyncTimeout)
