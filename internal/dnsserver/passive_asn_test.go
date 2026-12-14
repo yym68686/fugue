@@ -20,6 +20,7 @@ func passiveASNTestRuntime(t *testing.T, mode string, wins bool) (*dnsServingSta
 	t.Helper()
 	st, now := decisionTestState(t)
 	st.payload.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{DynamicQuality: &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic"}, OrderedProjection: &platformconfig.DNSOrderedProjection{}}
+	st.record.Candidate.Assignment.ReleaseChannel = model.PlatformArtifactReleaseChannelFull
 	st.record.Candidate.Assignment.ReleaseSetID = "parent-a"
 	st.record.Candidate.Assignment.ExpectedConsumerSetID = "set-a"
 	st.record.Candidate.Assignment.FencingToken = 1
@@ -471,4 +472,33 @@ func TestPassiveASNDoesNotExploreAFrontWithAnActiveHold(t *testing.T) {
 	capture := &dnsDecisionCapture{input: dnsDecisionReplay{Version: DNSDecisionSchema}}
 	resp := st.answerObserved(query, "198.51.100.2:53", now, capture, rt)
 	testkit.Require(t, !(len(resp.Answer) != 1 || resp.Answer[0].(*dns.A).A.String() != "8.8.8.8"), "held Front received exploration", resp)
+}
+
+func TestPassiveASNRequiresSelectedFullAssignment(t *testing.T) {
+	st, runtime, _ := passiveASNTestRuntime(t, "shadow", true)
+	full := st.record.Candidate.Assignment
+	full.ArtifactID = st.record.Candidate.Artifact.ID
+	full.ContentHash = st.record.Candidate.Artifact.ContentHash
+	var service Service
+	for _, channel := range []string{model.PlatformArtifactReleaseChannelGray, model.PlatformArtifactReleaseChannelShadow, ""} {
+		other := full
+		other.ReleaseChannel = channel
+		st.record.Candidate.Assignment = other
+		service.platformServing.Store(st)
+		service.passiveASNView.Store(runtime.view)
+		// No client or credentials are configured. A request would fail.
+		if err := service.refreshPassiveASNDNS(t.Context()); err != nil {
+			t.Fatalf("%q attempted to discover a full-only observation: %v", channel, err)
+		}
+		if service.passiveASNView.Load() != nil || passiveAssignmentMatches(st, full) {
+			t.Fatalf("%q retained a full observation", channel)
+		}
+		st.record.Candidate.Assignment = full
+		if passiveAssignmentMatches(st, other) {
+			t.Fatalf("selection changed to %q during discovery", channel)
+		}
+		if !st.passiveASNDynamic() || !passiveAssignmentMatches(st, full) {
+			t.Fatalf("promotion from %q did not restore eligibility", channel)
+		}
+	}
 }

@@ -209,11 +209,17 @@ func (binding passiveASNBinding) acceptsUpdate(previous, next *passiveasn.View) 
 
 func passiveAssignmentMatches(st *dnsServingState, a model.PlatformConsumerAssignment) bool {
 	c := st.record.Candidate
-	return c.Artifact.ID == a.ArtifactID && c.Artifact.ContentHash == a.ContentHash && c.Assignment.ReleaseSetID == a.ReleaseSetID &&
+	return a.ReleaseChannel == model.PlatformArtifactReleaseChannelFull && c.Assignment.ReleaseChannel == a.ReleaseChannel &&
+		c.Artifact.ID == a.ArtifactID && c.Artifact.ContentHash == a.ContentHash && c.Assignment.ReleaseSetID == a.ReleaseSetID &&
 		c.Assignment.ExpectedConsumerSetID == a.ExpectedConsumerSetID && c.Assignment.FencingToken == a.FencingToken
 }
 
 func (st *dnsServingState) passiveASNDynamic() bool {
+	// A serving gray assignment can answer DNS, but only the selected full
+	// assignment may fetch or use the optional signed ranking observation.
+	if st.record.Candidate.Assignment.ReleaseChannel != model.PlatformArtifactReleaseChannelFull {
+		return false
+	}
 	p := st.payload.Policy.DNSQueryPolicy
 	return p != nil && p.DynamicQuality != nil && p.DynamicQuality.Mode == "all_dynamic"
 }
