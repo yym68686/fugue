@@ -374,3 +374,18 @@ func TestWorkloadOriginatedServiceProbeRequiresExactSource(t *testing.T) {
 	ordinary := HealthProbe{Type: "service-http", Name: "api", Port: "http", Path: "/healthz", SourceWorkload: "fugue-fugue-api", SourceContainer: "api"}
 	testkit.Require(t, ordinary.validate() != nil, "ordinary probe accepted workload-originated source fields")
 }
+
+func TestPodHTTPRequiresBothSourceFieldsOrNeither(t *testing.T) {
+	p := HealthProbe{Type: "pod-http", Name: "listener", Port: "health", Path: "/livez"}
+	mustNoErr(t, p.validate())
+	p.SourceWorkload = "observer"
+	if p.validate() == nil {
+		t.Fatal("accepted source without container")
+	}
+	p.SourceContainer = "client"
+	mustNoErr(t, p.validate())
+	p.SourceWorkload = ""
+	if p.validate() == nil {
+		t.Fatal("accepted container without source")
+	}
+}

@@ -637,11 +637,12 @@ func (probe HealthProbe) validate() error {
 		(probe.Port == "" || !strings.HasPrefix(probe.Path, "/")) {
 		return errors.New("HTTP health probe requires port and absolute path")
 	}
-	if probe.Type == "service-http-via-workload" {
+	hasSource := probe.SourceWorkload != "" || probe.SourceContainer != ""
+	if probe.Type == "service-http-via-workload" || (probe.Type == "pod-http" && hasSource) {
 		if !componentIDPattern.MatchString(probe.SourceWorkload) || !componentIDPattern.MatchString(probe.SourceContainer) {
-			return errors.New("workload-originated service probe source is invalid")
+			return errors.New("workload-originated HTTP probe source is invalid")
 		}
-	} else if probe.SourceWorkload != "" || probe.SourceContainer != "" {
+	} else if hasSource {
 		return errors.New("non-workload-originated probe contains source workload fields")
 	}
 	if probe.Type == "edge-group-authority" && (probe.Port != "" || probe.Path != "" || probe.Expected != "") {

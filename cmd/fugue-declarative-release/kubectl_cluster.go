@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2832,6 +2834,14 @@ func (cluster *kubectlCluster) verifyProbes(ctx context.Context, release declara
 			if err != nil {
 				return "", err
 			}
+			if probe.SourceWorkload != "" {
+				observations, err := cluster.probePodsViaWorkload(ctx, release, probe, pods)
+				if err != nil {
+					return "", fmt.Errorf("workload-originated pod probe failed: %w", err)
+				}
+				evidence = append(evidence, observations...)
+				continue
+			}
 			for _, pod := range pods {
 				body, err := readPodHTTP(ctx, pod, probe.Path)
 				if err != nil || (probe.Expected != "" && !bytes.Contains(body, []byte(probe.Expected))) {
@@ -2944,7 +2954,7 @@ func readServiceHTTPDataPlane(ctx context.Context, address, path string) ([]byte
 	return body, nil
 }
 
-func (cluster *kubectlCluster) readServiceHTTPViaWorkload(ctx context.Context, namespace string, probe declarativerelease.HealthProbe) ([]byte, error) {
+func (cluster *kubectlCluster) probeSourcePods(ctx context.Context, namespace string, probe declarativerelease.HealthProbe) ([]string, error) {
 	source := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: namespace, Name: probe.SourceWorkload}
 	sourceRaw, err := cluster.getResource(ctx, source)
 	if err != nil || resourceAbsent(sourceRaw) {
@@ -2958,16 +2968,20 @@ func (cluster *kubectlCluster) readServiceHTTPViaWorkload(ctx context.Context, n
 	if err != nil {
 		return nil, err
 	}
+	return readyWorkloadPods(podsRaw, probe.SourceContainer)
+}
+
+func (cluster *kubectlCluster) readServiceHTTPViaWorkload(ctx context.Context, namespace string, probe declarativerelease.HealthProbe) ([]byte, error) {
+	pods, err := cluster.probeSourcePods(ctx, namespace, probe)
+	if err != nil {
+		return nil, err
+	}
 	service := declarativerelease.ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: namespace, Name: probe.Name}
 	serviceRaw, err := cluster.getResource(ctx, service)
 	if err != nil || resourceAbsent(serviceRaw) {
 		return nil, errors.New("target Service is absent")
 	}
 	port, err := servicePortByName(serviceRaw, probe.Port)
-	if err != nil {
-		return nil, err
-	}
-	pods, err := readyWorkloadPods(podsRaw, probe.SourceContainer)
 	if err != nil {
 		return nil, err
 	}
@@ -3529,6 +3543,58 @@ func readPodHTTP(ctx context.Context, endpoint podHTTPEndpoint, path string) ([]
 	if err != nil {
 		return nil, podHTTPFailureEvidence(endpoint, path, "request", 0, nil, false, err)
 	}
+	return readPodHTTPBody(response, endpoint, path)
+}
+
+// The runner need not have ingress to isolated Pods. Use every declared
+// source replica as a TCP transport and keep HTTP validation in the executor.
+// This pins the literal Pod address without a proxy, service or redirect.
+func (cluster *kubectlCluster) probePodsViaWorkload(ctx context.Context, release declarativerelease.PlanRelease, probe declarativerelease.HealthProbe, targets []podHTTPEndpoint) ([]string, error) {
+	ns := release.Workload.Namespace
+	sources, err := cluster.probeSourcePods(ctx, ns, probe)
+	if err != nil {
+		return nil, err
+	}
+	var evidence []string
+	for _, target := range targets {
+		if target.UID == "" || net.ParseIP(target.IP) == nil || target.Port < 1 || target.Port > 65535 || !strings.HasPrefix(probe.Path, "/") || strings.ContainsAny(probe.Path, "?#\r\n") {
+			return nil, errors.New("invalid workload probe target")
+		}
+		port := strconv.Itoa(target.Port)
+		addr := net.JoinHostPort(target.IP, port)
+		request := []byte("GET " + probe.Path + " HTTP/1.1\r\nHost: " + addr + "\r\nConnection: close\r\n\r\n")
+		for _, source := range sources {
+			attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+			raw, err := cluster.kubectlRun(attempt, request, "exec", "--stdin", "--namespace", ns, source, "--container", probe.SourceContainer, "--", "nc", "-w", "5", target.IP, port)
+			cancel()
+			if err != nil {
+				return nil, fmt.Errorf("probe from %s: %w", source, podHTTPFailureEvidence(target, probe.Path, "request", 0, nil, false, err))
+			}
+			resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(raw)), nil)
+			if err != nil {
+				return nil, fmt.Errorf("invalid HTTP response from %s via %s", target.Name, source)
+			}
+			body, err := readPodHTTPBody(resp, target, probe.Path)
+			if err != nil {
+				return nil, fmt.Errorf("%w: probe from %s: %w", errPodHTTPHealth, source, err)
+			}
+			if probe.Expected != "" && !bytes.Contains(body, []byte(probe.Expected)) {
+				return nil, fmt.Errorf("%w: %w", errPodHTTPHealth, podHTTPFailureEvidence(target, probe.Path, "expected_marker", http.StatusOK, body, true, nil))
+			}
+			evidence = append(evidence, probe.Type+":"+source+":"+target.Name+":"+target.UID+":"+addr+":"+digestBytesLocal(body))
+		}
+	}
+	current, err := cluster.readyPodHTTPEndpoints(ctx, release, probe.Port)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(targets, current) {
+		return nil, errors.New("pod identity changed during workload probe")
+	}
+	return evidence, nil
+}
+
+func readPodHTTPBody(response *http.Response, endpoint podHTTPEndpoint, path string) ([]byte, error) {
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
 	if err != nil {
