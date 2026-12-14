@@ -14,6 +14,42 @@ from scripts.test_node_worker_handoff import Fixture
 
 
 class IdleSlotPreparationTests(unittest.TestCase):
+    def test_expired_installation_requires_no_cutover_and_the_exact_idle_process(self):
+        proof = dict(component="edge-worker-spare", source="a"*40, imageDigest="sha256:"+"b"*64,
+                     caddyDigest="sha256:"+"c"*64, releaseDigest="release", journalDigest="journal",
+                     archiveUID="archive", resultUID="result")
+        c = dict(active=dict(generation=9, podUID="serving"), old=dict(podUID="idle"),
+                 front=dict(podUID="front"), slot="b", expiredInstallation=proof)
+        pod = dict(metadata=dict(uid="idle", creationTimestamp="2025-01-02T00:00:00Z"))
+        state = dict(generation=9, active_slot="a", updated_at="2025-01-01T00:00:00Z")
+        prep = dict(schema="edge-worker-publication-preparation/v1", previous=state, target_slot="b",
+                    worker_source_commit=proof["source"], worker_image_digest=proof["imageDigest"],
+                    bundle_generation="bundle", created_at="2025-01-03T00:01:00Z", expires_at="2025-01-03T00:06:00Z")
+        archive = dict(candidate_worker_uid="idle", predecessor_worker_uid="serving", candidate_process="process",
+                       candidate_component=proof["component"], release_digest="release", expected=state,
+                       recipient=dict(pod_uid="front"), fixed_rotation=True, fixed_transport=True,
+                       created_at="2025-01-03T00:00:00Z",
+                       candidate=driver.candidate_wire(dict(proof, slot="b", bundleGeneration="bundle")))
+        result = dict(outcome="expired_without_cutover", activation=state)
+        binding = dict(candidate_worker_uid="serving", predecessor_worker_uid="older", expected=dict(generation=8),
+                       recipient=dict(pod_uid="front"))
+        bindings = dict(schema="fugue.worker-fixed-bindings/v1", journals=[binding])
+        with patch.object(idle, "guardian_outcome", return_value=(archive, result)), \
+                patch.object(driver, "worker_process", return_value="process"), patch.object(driver, "pin_image") as pin:
+            idle.require_expired(c, pod, state, prep, bindings, None)
+            pin.assert_any_call(pod, "edge", proof["source"], proof["imageDigest"])
+            pin.assert_any_call(pod, "caddy", proof["source"], proof["caddyDigest"])
+            for target, key, value in (
+                (result, "outcome", "verified"), (result, "activation", dict(state, generation=10)),
+                (archive, "candidate_worker_uid", "other"), (archive, "candidate_process", "restarted"),
+                (archive, "release_digest", "new-release"), (archive, "fixed_rotation", False),
+                (prep, "expires_at", "2999-01-01T00:00:00Z"), (prep, "target_slot", "a"),
+                (prep, "previous", dict(state, generation=8)), (prep, "bundle_generation", "changed"),
+                (binding, "predecessor_worker_uid", "idle"), (binding, "candidate_worker_uid", "idle"),
+            ):
+                with self.subTest(key=key), patch.dict(target, {key: value}), self.assertRaises(ValueError):
+                    idle.require_expired(c, pod, state, prep, bindings, None)
+
     def test_ingress_check_rejects_moved_predecessor_before_any_write(self):
         c = dict(node='target', nodeUID='original', group='pool', front=dict(podUID='front', source='source', imageDigest='digest'),
                  active=dict(podUID='worker', generation=4, source='release', imageDigest='digest'), probeIngress={})

@@ -1,0 +1,54 @@
+{
+  "schema": "fugue.idle-fixed-worker-replacement/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-us",
+  "node": "86eabf26-42a9-4f9d-998a-754115f8b829",
+  "nodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
+  "old": {
+    "controller": "fugue-edge-worker-us-managed-b",
+    "controllerUID": "e0b4e0fe-f150-4a0d-8f3a-02f4ab84740f",
+    "generation": 1,
+    "templateDigest": "sha256:5b6b07646cd46a473aa731be5c5e051f2ed9e9cfdc7d907f9819d428da5622e1",
+    "podUID": "3fdd861e-9a87-447c-a606-339e1e13d51e"
+  },
+  "peers": {},
+  "active": {
+    "podUID": "80f8f256-495b-4d56-b03e-ea12153a8a32",
+    "source": "031887bcd74d79072562d9ba176168cde4aa76d7",
+    "imageDigest": "sha256:b14e0defe0f4e90cbaaf76f3e995830f382d6783ef3bb5ad01dba115ac51c3d4",
+    "generation": 915
+  },
+  "front": {
+    "service": "fugue-front-serving-us-managed",
+    "uid": "33a28c0e-3dd2-4d49-84d9-c22b5531bfd0",
+    "generation": 10,
+    "address": "154.51.41.196",
+    "source": "8080840af8060bb9bd9484955638af0096c56ba2",
+    "imageDigest": "sha256:ee4d0f5e1ab17f06d689e5495bf570a06ccc922138187e68c7d0818b0a533606",
+    "podUID": "75952120-3064-4e45-b983-27512db4ef1c"
+  },
+  "probeIngress": {
+    "service": "fugue-front-probe-us-managed",
+    "uid": "b8295bd2-60c3-435a-93ef-d7e0485c1995",
+    "generation": 6,
+    "port": 15443
+  },
+  "next": {
+    "component": "edge-worker-us-managed-fixed-b",
+    "controller": "fugue-edge-worker-us-managed-fixed-b"
+  },
+  "host": "api.fugue.pro",
+  "slot": "b",
+  "expiredInstallation": {
+    "component": "edge-worker-us-managed-b",
+    "declarationDigest": "sha256:21ce9d126ee24ffb8c1d5f1c8278e9879d557981abb790dacb342ded08310d47",
+    "source": "f9140bf81fc1184f099c627308e9caa8ae17f36f",
+    "imageDigest": "sha256:cfe17f9b06cde65ddc1093314fed406a9378bf32d42617e7949ae9ef10223cf1",
+    "releasePlanDigest": "sha256:69f5709805c01bf0254ade29dcc385833c5206913207258e7a071c2eb070d45b",
+    "journalDigest": "sha256:e5d610d8992b78953d64d1b39548a72f35e208e056c8a2b20e81e261288a474c",
+    "archiveUID": "02e66804-f306-424c-bfdf-07ca37b4332a",
+    "resultUID": "1049003b-8137-472a-aee4-6d6341ec11a8",
+    "releaseDigest": "sha256:42890f4b0de121aa47ce86efbf506cb5bf77cc98439a34d016b4b6ebea24df19",
+    "caddyDigest": "sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"
+  }
+}
