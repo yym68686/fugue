@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -99,4 +100,53 @@ func TestWorkerDrainQuietCompletionAndRollbackFence(t *testing.T) {
 	if err := s.reconcileWorkerDrain(cfg, g.Deadline); err == nil || old.stopping {
 		t.Fatal("delayed deadline command crossed rollback")
 	}
+}
+
+func TestNaturalDrainRequiresActualExitAndQuietWindow(t *testing.T) {
+	cfg, g, s := drainFixture(t)
+	cfg.WorkerDrainMode = WorkerDrainNatural
+	testkit.NoErr(t, cfg.validateWorkerDrain())
+	s.Config = cfg
+	var out strings.Builder
+	s.writeWorkerDrainMetrics(&out)
+	if !strings.Contains(out.String(), "fugue_edge_front_worker_drain_natural 1\n") {
+		t.Fatal("natural drain capability missing before handoff")
+	}
+	old, _, _ := addDrainFixture(t, s, g.Previous, true)
+	pending, _, _ := addDrainFixture(t, s, g.Previous, false)
+	addDrainFixture(t, s, g.Serving, true)
+	now := g.Deadline.Add(24 * time.Hour)
+	g.HealthyAt = now
+	writeDrainFixture(t, cfg, g)
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, now))
+	if old.stopping || pending.stopping || s.workerDrainObservation.Remaining != 2 || s.workerDrainObservation.Outcome != "" {
+		t.Fatal("live or dialing connections lost at deadline")
+	}
+	s.forgetDrainConnection(old)
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, now.Add(workerDrainQuiet)))
+	if s.workerDrainObservation.Remaining != 1 || s.workerDrainObservation.Outcome != "" {
+		t.Fatal("pending dial was reported drained")
+	}
+	s.forgetDrainConnection(pending)
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, now.Add(2*workerDrainQuiet)))
+	if s.workerDrainObservation.Outcome != "" {
+		t.Fatal("no quiet interval")
+	}
+	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, now.Add(3*workerDrainQuiet)))
+	if o := s.workerDrainObservation; o.Outcome != "drained_naturally" || o.Forced != 0 || o.Remaining != 0 {
+		t.Fatalf("unexpected drain result: %+v", o)
+	}
+}
+
+func TestNaturalDrainRequiresPinnedProjection(t *testing.T) {
+	t.Setenv("FUGUE_EDGE_FRONT_WORKER_DRAIN_MODE", "natural")
+	cfg := ConfigFromEnv()
+	if cfg.WorkerDrainMode != WorkerDrainNatural {
+		t.Fatal("missing explicit mode")
+	}
+	cfg.WorkerDrainGrantPath = ""
+	testkit.WantErr(t, cfg.validateWorkerDrain(), "untracked natural drain")
+	cfg, _, _ = drainFixture(t)
+	cfg.WorkerDrainMode = "invalid"
+	testkit.WantErr(t, cfg.validateWorkerDrain(), "unknown mode must not enable force-close")
 }

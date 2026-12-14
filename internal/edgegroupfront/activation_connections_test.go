@@ -20,14 +20,18 @@ import (
 // Exercise real TCP streams across promotion and rollback instead of inferring
 // connection continuity from the activation file or health status alone.
 func TestFrontActivationPreservesEstablishedWorkerStreams(t *testing.T) {
-	testFrontWorkerStreams(t, false)
+	testFrontWorkerStreams(t, "disabled")
 }
 
 func TestFrontBoundedDrainClosesOldTCPButNotNewTCP(t *testing.T) {
-	testFrontWorkerStreams(t, true)
+	testFrontWorkerStreams(t, "")
 }
 
-func testFrontWorkerStreams(t *testing.T, bounded bool) {
+func TestNaturalDrainKeepsBothTCPStreamsBeyondDeadline(t *testing.T) {
+	testFrontWorkerStreams(t, WorkerDrainNatural)
+}
+
+func testFrontWorkerStreams(t *testing.T, mode string) {
 	path := filepath.Join(t.TempDir(), "activation.json")
 	now := time.Now().UTC()
 	change := func(operation string, generation uint64, from, to string, rollbackOf uint64) ActivationState {
@@ -46,7 +50,8 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 		return server.Listener.Addr().String()
 	}
 	cfg := Config{ActiveSlotFile: path, EdgeGroupID: testActivationGroup, RequireActivationState: true, DialTimeout: time.Second, Slots: map[string]SlotTargets{"a": {HTTPAddress: worker("a")}, "b": {HTTPAddress: worker("b")}}}
-	if bounded {
+	if mode != "disabled" {
+		cfg.WorkerDrainMode = mode
 		cfg.EdgeID = "fixture-node"
 		cfg.WorkerDrainFrontUID = "01234567-89ab-cdef-0123-456789abcdef"
 		cfg.WorkerDrainGrantPath = filepath.Join(filepath.Dir(path), "drain.json")
@@ -104,7 +109,7 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 	promoted, promotedReader := dial()
 	roundTrip(promoted, promotedReader, "new-after-promotion", "b")
 	roundTrip(old, oldReader, "existing-after-promotion", "a")
-	if bounded {
+	if mode != "disabled" {
 		g := WorkerDrainGrant{Schema: WorkerDrainSchema, FrontUID: cfg.WorkerDrainFrontUID, Node: cfg.EdgeID, Previous: previous, Serving: serving, Start: serving.UpdatedAt, Deadline: serving.UpdatedAt.Add(WorkerDrainLimit), HealthyAt: serving.UpdatedAt}
 		writeDrainFixture(t, cfg, g)
 		testkit.NoErr(t, front.reconcileWorkerDrain(cfg, g.Deadline.Add(-time.Second)))
@@ -112,6 +117,11 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 		g.HealthyAt = g.Deadline
 		writeDrainFixture(t, cfg, g)
 		testkit.NoErr(t, front.reconcileWorkerDrain(cfg, g.Deadline))
+		if mode == WorkerDrainNatural {
+			roundTrip(old, oldReader, "existing-after-deadline", "a")
+			roundTrip(promoted, promotedReader, "fresh-after-deadline", "b")
+			return
+		}
 		testkit.NoErr(t, old.SetReadDeadline(time.Now().Add(time.Second)))
 		if _, err := oldReader.ReadByte(); err != io.EOF {
 			t.Fatalf("old TCP session didn't close: %v", err)

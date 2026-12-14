@@ -56,6 +56,7 @@ type Config struct {
 	WorkerTransport        string
 	WorkerDrainGrantPath   string
 	WorkerDrainFrontUID    string
+	WorkerDrainMode        string
 	workerTargets          map[workerImagePin]SlotTargets
 	fixedWorkerRotation    bool
 	stagedOverlapTarget    SlotTargets

@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	WorkerDrainNatural       = "natural"
 	WorkerDrainSchema        = "edge-worker-bounded-drain/v1"
 	WorkerDrainLimit         = 10 * time.Minute
 	workerDrainQuiet         = 2 * time.Second
@@ -61,7 +62,10 @@ func (g WorkerDrainGrant) ValidateFor(frontUID, node, group string) error {
 }
 
 func (cfg Config) validateWorkerDrain() error {
-	if cfg.WorkerDrainGrantPath == "" && cfg.WorkerDrainFrontUID == "" {
+	if cfg.WorkerDrainMode != "" && cfg.WorkerDrainMode != WorkerDrainNatural {
+		return errors.New("unsupported Worker drain mode")
+	}
+	if cfg.WorkerDrainMode == "" && cfg.WorkerDrainGrantPath == "" && cfg.WorkerDrainFrontUID == "" {
 		return nil
 	}
 	if !cfg.RequireActivationState || cfg.WorkerTransport == "" || cfg.EdgeID == "" ||
@@ -239,7 +243,12 @@ func (s *Service) reconcileWorkerDrain(cfg Config, now time.Time) error {
 			continue
 		}
 		o.Remaining++
-		if !now.Before(g.Deadline) && now.Sub(g.HealthyAt) <= workerDrainMaxWitnessAge && !c.stopping {
+		// Retention does not authorize interrupting an opaque TCP stream.
+		// Keep counting it until the actual forwarding goroutine exits.
+		if cfg.WorkerDrainMode == WorkerDrainNatural || c.stopping {
+			continue
+		}
+		if !now.Before(g.Deadline) && now.Sub(g.HealthyAt) <= workerDrainMaxWitnessAge {
 			c.stopping = true
 			c.cancel()
 			_ = c.downstream.Close()
@@ -279,6 +288,10 @@ func (s *Service) writeWorkerDrainMetrics(w io.Writer) {
 	s.workerDrainMu.Unlock()
 	fmt.Fprintln(w, "# TYPE fugue_edge_front_worker_drain_capability gauge")
 	fmt.Fprintln(w, "fugue_edge_front_worker_drain_capability 1")
+	if s.Config.WorkerDrainMode == WorkerDrainNatural {
+		fmt.Fprintln(w, "# TYPE fugue_edge_front_worker_drain_natural gauge")
+		fmt.Fprintln(w, "fugue_edge_front_worker_drain_natural 1")
+	}
 	if o.Grant.Start.IsZero() {
 		return
 	}
