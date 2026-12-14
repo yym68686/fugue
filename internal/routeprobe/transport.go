@@ -40,7 +40,10 @@ var probeTransports = probeTransportPool{limit: 1024}
 type FanoutObserver struct{ pool probeTransportPool }
 
 func NewFanoutObserver() *FanoutObserver {
-	return &FanoutObserver{pool: probeTransportPool{limit: 1024, perAddress: 320}}
+	// Each DNS replica can otherwise pin a TLS connection per SNI through
+	// the same Front and Worker, even when the replica is on standby.
+	// Keep a small hot set per destination across all scans.
+	return &FanoutObserver{pool: probeTransportPool{limit: 1024, perAddress: 32}}
 }
 
 func (p *probeTransportPool) remove(element *list.Element) {

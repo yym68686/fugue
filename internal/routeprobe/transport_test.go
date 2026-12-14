@@ -96,10 +96,13 @@ func TestFanoutObserverBoundsRetentionPerPhysicalTarget(t *testing.T) {
 	for i := 0; i < 400; i++ {
 		p.get(fmt.Sprintf("host-%d.example", i), "8.8.4.4")
 	}
-	testkit.Require(t, !(p.addresses["8.8.4.4"].Len() != 320 || len(p.entries) != 321 || p.get("stable.example", "8.8.8.8") != peer), "one target's name churn displaced other targets or exceeded its own limit")
-	hot := p.get("host-80.example", "8.8.4.4")
+	testkit.Require(t, p.addresses["8.8.4.4"].Len() == 32, "one destination retained more than its DNS fanout budget")
+	testkit.Require(t, len(p.entries) == 33, "unexpected number of transports across destinations")
+	testkit.Require(t, p.get("stable.example", "8.8.8.8") == peer, "one destination evicted the other destination's connection")
+	hot := p.get("host-368.example", "8.8.4.4")
 	p.get("new.example", "8.8.4.4")
-	testkit.Require(t, !(p.get("host-80.example", "8.8.4.4") != hot || p.entries["host-81.example\x008.8.4.4"] != nil), "per-address eviction is not LRU")
+	testkit.Require(t, p.get("host-368.example", "8.8.4.4") == hot, "recently used transport was retired")
+	testkit.Require(t, p.entries["host-369.example\x008.8.4.4"] == nil, "least recently used transport was retained")
 	for _, limit := range []int{1, 2, 3} {
 		small := &probeTransportPool{limit: limit, perAddress: 1}
 		for i := 0; i < 50; i++ {
@@ -166,9 +169,13 @@ func TestFanoutEvictionDoesNotCancelInFlightExchange(t *testing.T) {
 // proof/TLS validation and in-flight HTTP/2 eviction have separate tests.
 func TestFanoutObserverRetiresActualIdleSockets(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
-		perAddress, want int
-	}{{"unpartitioned", 0, 64}, {"bounded", 32, 32}} {
+		name string
+		pool *probeTransportPool
+		want int
+	}{
+		{"unpartitioned", &probeTransportPool{limit: 512}, 64},
+		{"dns fanout", &NewFanoutObserver().pool, 32},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var opened, closed atomic.Int32
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
@@ -182,7 +189,7 @@ func TestFanoutObserverRetiresActualIdleSockets(t *testing.T) {
 			}
 			server.Start()
 			defer server.Close()
-			p := &probeTransportPool{limit: 512, perAddress: tc.perAddress}
+			p := tc.pool
 			for i := 0; i < 64; i++ {
 				host := fmt.Sprintf("name-%d.example", i)
 				tr := p.get(host, "8.8.8.8")
