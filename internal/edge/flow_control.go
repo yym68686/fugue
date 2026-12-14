@@ -24,7 +24,7 @@ import (
 type edgeFlowControl struct {
 	mu                                       sync.Mutex
 	owners                                   map[string]*edgeFlowOwner
-	responses                                map[*edgeFlow]struct{}
+	running                                  map[*edgeFlow]struct{}
 	ready                                    list.List // owners with queued work, in round-robin order
 	active, dispatching, queued              int
 	window, capacity                         int
@@ -42,6 +42,7 @@ type edgeFlowControl struct {
 type edgeFlowOwner struct {
 	name                string
 	active, dispatching int
+	slowUploads         int
 	waiters             list.List
 	turn                *list.Element
 }
@@ -54,11 +55,14 @@ type edgeFlow struct {
 	wait         time.Duration
 	dispatching  bool
 	writeStarted atomic.Int64
+	readStarted  atomic.Int64
+	slowUpload   bool
 	cacheBytes   int64
 }
 
 type edgeFlowResources struct {
 	memoryLimit, memoryUsed, descriptorLimit, descriptorUsed int64
+	nodeTotal, nodeAvailable                                 int64
 }
 
 const (
@@ -81,15 +85,74 @@ func (f *edgeFlow) beginWrite() {
 	}
 }
 
-func (c *edgeFlowControl) blockedLocked(now time.Time) int {
+func (c *edgeFlowControl) stalledLocked(now time.Time, apply bool) (reads, writes int) {
 	cutoff := int64(now.Sub(edgeFlowEpoch)-edgeSlowWrite) + 1
-	n := 0
-	for f := range c.responses {
+	for f := range c.running {
+		read := f.readStarted.Load()
+		blocked := f.dispatching && read > 0 && read <= cutoff
+		if blocked {
+			reads++
+		}
+		if apply {
+			f.setSlowUploadLocked(blocked)
+		}
 		if start := f.writeStarted.Load(); start > 0 && start <= cutoff {
-			n++
+			writes++
 		}
 	}
-	return n
+	return reads, writes
+}
+
+func (f *edgeFlow) setSlowUploadLocked(blocked bool) {
+	if f.slowUpload == blocked {
+		return
+	}
+	f.slowUpload = blocked
+	if blocked {
+		f.owner.slowUploads++
+	} else {
+		f.owner.slowUploads--
+	}
+}
+
+// MemAvailable includes reclaimable pages. MemFree alone would throttle
+// healthy machines after a large buffered upload. A missing pair is unknown.
+func nodeMemory(info string) (total, available int64) {
+	available = -1
+	for line := range strings.SplitSeq(info, "\n") {
+		key, raw, found := strings.Cut(line, ":")
+		if !found || (key != "MemTotal" && key != "MemAvailable") {
+			continue
+		}
+		fields := strings.Fields(raw)
+		if len(fields) != 2 || fields[1] != "kB" {
+			return 0, 0
+		}
+		n, err := strconv.ParseUint(fields[0], 10, 53)
+		if err != nil {
+			return 0, 0
+		}
+		if key == "MemTotal" {
+			total = int64(n) << 10
+		} else {
+			available = int64(n) << 10
+		}
+	}
+	if total <= 0 || available < 0 || available > total {
+		return 0, 0
+	}
+	return total, available
+}
+
+// A container limit can exceed physical RAM. Leave an emergency margin
+// for the node, then share remaining headroom with the TLS proxy and peers.
+func (r edgeFlowResources) memoryHeadroom() int64 {
+	free := r.memoryLimit - r.memoryLimit/4 - r.memoryUsed
+	if r.nodeTotal > 0 {
+		margin := min(r.nodeTotal/16, 128<<20)
+		free = min(free, (r.nodeAvailable-margin)/2)
+	}
+	return max(0, free)
 }
 
 func readResourceValue(path string) int64 {
@@ -118,6 +181,9 @@ func edgeWorkingMemory(used int64, stat, key string) int64 {
 
 func sampleEdgeFlowResources() edgeFlowResources {
 	var r edgeFlowResources
+	if info, err := os.ReadFile("/proc/meminfo"); err == nil {
+		r.nodeTotal, r.nodeAvailable = nodeMemory(string(info))
+	}
 	r.memoryLimit = readResourceValue("/sys/fs/cgroup/memory.max")
 	r.memoryUsed = readResourceValue("/sys/fs/cgroup/memory.current")
 	stat, key := "/sys/fs/cgroup/memory.stat", "inactive_file"
@@ -163,7 +229,7 @@ func (r edgeFlowResources) available(active int) int {
 	// A fully consumed budget closes admission for the whole sample. A
 	// stream finishing is not evidence that memory or descriptors returned.
 	memory := r.memoryLimit - r.memoryLimit/4
-	headroom := (memory - r.memoryUsed) / edgeFlowWorkingSet
+	headroom := r.memoryHeadroom() / edgeFlowWorkingSet
 	ceiling := memory / edgeFlowWorkingSet
 	if r.descriptorLimit > 0 {
 		files := r.descriptorLimit - r.descriptorLimit/4
@@ -192,7 +258,8 @@ func (c *edgeFlowControl) refreshLocked(now time.Time) {
 	if c.window == 0 {
 		c.window = base
 	}
-	if slow := c.blockedLocked(now); slow > 0 && slow*4 >= c.active {
+	_, slow := c.stalledLocked(now, true)
+	if slow > 0 && slow*4 >= c.active {
 		c.window = max(base/2, c.window/2)
 	} else if c.queued > 0 || c.dispatching >= c.window-c.window/8 {
 		c.window += max(1, c.window/4)
@@ -209,7 +276,14 @@ func (c *edgeFlowControl) canGrant(o *edgeFlowOwner) bool {
 	if c.dispatching >= c.window || c.active >= c.capacity {
 		return false
 	}
-	return o.dispatching < c.window-c.window/8 && o.active < c.capacity-c.capacity/8
+	// Protect other tenants even when a single uploader has consumed
+	// most of a small dispatch window. Slow uploads still hold both
+	// permits. They cannot wake up and overcommit the origin.
+	share := c.window - c.window/8
+	if o.slowUploads > 0 {
+		share = max(1, share-o.slowUploads)
+	}
+	return o.dispatching < share && o.active < c.capacity-c.capacity/8
 }
 
 func (c *edgeFlowControl) acquire(ctx context.Context, tenant string) (*edgeFlow, error) {
@@ -322,6 +396,10 @@ func (c *edgeFlowControl) registerLocked(o *edgeFlowOwner) {
 
 func (c *edgeFlowControl) grantLocked(f *edgeFlow) {
 	c.registerLocked(f.owner)
+	if c.running == nil {
+		c.running = make(map[*edgeFlow]struct{})
+	}
+	c.running[f] = struct{}{}
 	f.owner.active++
 	f.owner.dispatching++
 	c.active++
@@ -376,10 +454,7 @@ func (f *edgeFlow) headers() {
 		f.dispatching = false
 		f.owner.dispatching--
 		c.dispatching--
-		if c.responses == nil {
-			c.responses = make(map[*edgeFlow]struct{})
-		}
-		c.responses[f] = struct{}{}
+		f.setSlowUploadLocked(false)
 		c.refreshLocked(time.Now())
 		c.dispatchLocked()
 	}
@@ -399,7 +474,8 @@ func (c *edgeFlowControl) releaseLocked(f *edgeFlow) {
 		c.dispatching--
 		f.owner.dispatching--
 	}
-	delete(c.responses, f)
+	f.setSlowUploadLocked(false)
+	delete(c.running, f)
 	c.active--
 	c.cacheBytes -= f.cacheBytes
 	f.owner.active--
@@ -418,7 +494,7 @@ func (f *edgeFlow) reserveCache(bytes int64) bool {
 	c := f.control
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	budget := min(c.last.memoryLimit/4, (c.last.memoryLimit-c.last.memoryUsed)/2)
+	budget := min(c.last.memoryLimit/4, c.last.memoryHeadroom()/2)
 	if bytes-f.cacheBytes > budget-c.cacheBytes {
 		c.cacheBypasses++
 		return false
@@ -460,7 +536,8 @@ func (c *edgeFlowControl) observeProtocol(proto string) {
 
 func (c *edgeFlowControl) writeMetrics(w io.Writer) {
 	c.mu.Lock()
-	active, dispatching, queued, owners, slow := c.active, c.dispatching, c.queued, c.ready.Len(), c.blockedLocked(time.Now())
+	active, dispatching, queued, owners := c.active, c.dispatching, c.queued, c.ready.Len()
+	uploads, slow := c.stalledLocked(time.Now(), false)
 	capacity, window, limit, sample := c.capacity, c.window, max(0, c.capacity-c.active), c.last
 	admitted, rejected, canceled, slowWrites := c.admitted, c.rejected, c.canceled, c.slowWrites
 	cacheBytes, cacheBypasses := c.cacheBytes, c.cacheBypasses
@@ -470,7 +547,9 @@ func (c *edgeFlowControl) writeMetrics(w io.Writer) {
 		name  string
 		value any
 	}{
-		{"active", active}, {"dispatching", dispatching}, {"queued", queued}, {"queued_tenants", owners}, {"slow_responses", slow},
+		{"active", active}, {"dispatching", dispatching}, {"queued", queued}, {"queued_tenants", owners}, {"slow_responses", slow}, {"slow_uploads", uploads},
+		{"node_memory_total_bytes", sample.nodeTotal}, {"node_memory_available_bytes", sample.nodeAvailable},
+		{"memory_headroom_bytes", sample.memoryHeadroom()},
 		{"cache_reserved_bytes", cacheBytes}, {"cache_bypasses_total", cacheBypasses},
 		{"capacity", capacity}, {"dispatch_window", window}, {"queue_limit", limit}, {"memory_used_bytes", sample.memoryUsed}, {"open_descriptors", sample.descriptorUsed},
 		{"memory_limit_bytes", sample.memoryLimit}, {"descriptor_limit", sample.descriptorLimit},

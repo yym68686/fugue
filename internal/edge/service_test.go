@@ -1201,7 +1201,7 @@ func TestApplyCaddyConfigBuildsHostRoutesForBundle(t *testing.T) {
 	mustNoErr(t, service.applyCaddyConfig(context.Background(), equivalentBundle))
 	testkit.Requiref(t, len(loads) == 1, "expected route-only bundle generation change not to reload caddy, got %d loads", len(loads))
 	adminURL := testkit.Must(url.Parse(admin.URL))(t)
-	testkit.ContainsAll(t, loads[0], `"listen":"`+adminURL.Host+`"`, `"listen":["127.0.0.1:18080"]`, `"automatic_https":{"disable":true}`, `"host":["demo.fugue.pro"]`, `"host":["www.customer.com"]`, `"dial":"127.0.0.1:7833"`, `"fugue_route_host":"demo.fugue.pro"`, `"fugue_route_host":"www.customer.com"`, `"X-Fugue-Edge-Route-Host":["{http.vars.fugue_route_host}"]`, `"default_logger_name":"fugue_edge_access"`, `"include":["http.log.access.fugue_edge_access"]`)
+	testkit.ContainsAll(t, loads[0], `"listen":"`+adminURL.Host+`"`, `"listen":["127.0.0.1:18080"]`, `"automatic_https":{"disable":true}`, `"host":["demo.fugue.pro","www.customer.com"]`, `"dial":"127.0.0.1:7833"`, `"fugue_route_host":"{http.request.host}"`, `"X-Fugue-Edge-Route-Host":["{http.vars.fugue_route_host}"]`, `"default_logger_name":"fugue_edge_access"`, `"include":["http.log.access.fugue_edge_access"]`)
 	status := service.Status()
 	testkit.Requiref(t, !(status.CaddyAppliedVersion != "routegen_caddy_equivalent" || status.CaddyTLSMode != caddyTLSModeOff || status.CaddyLastError != ""), "unexpected caddy status: %+v", status)
 	metrics := renderMetrics(t, service)
@@ -1884,9 +1884,9 @@ func TestBuildCaddyConfigIncludesDifferentEdgeGroupRoutes(t *testing.T) {
 	configBody, routeCount := testkit.Must2(service.buildCaddyConfig(bundle))(t)
 	testkit.Requiref(t, routeCount == 3, "expected all active host routes to be emitted, got %d", routeCount)
 	configText := string(configBody)
-	testkit.Requiref(t, strings.Contains(configText, `"host":["demo.fugue.pro"]`), "expected local edge group host in caddy config:\n%s", configText)
+	testkit.Requiref(t, strings.Contains(configText, `"host":["demo.fugue.pro","hk.fugue.pro","remote-runtime.fugue.pro"]`), "expected local edge group host in caddy config:\n%s", configText)
 	testkit.Requiref(t, strings.Contains(configText, "hk.fugue.pro"), "expected different edge group host in caddy config:\n%s", configText)
-	testkit.Requiref(t, strings.Contains(configText, `"host":["remote-runtime.fugue.pro"]`), "expected nearest-edge fallback route to be emitted by serving edge group:\n%s", configText)
+	testkit.Requiref(t, strings.Contains(configText, `"remote-runtime.fugue.pro"`), "expected nearest-edge fallback route to be emitted by serving edge group:\n%s", configText)
 }
 
 func TestBuildCaddyConfigAddsNotFoundFallbackForUnmatchedHosts(t *testing.T) {

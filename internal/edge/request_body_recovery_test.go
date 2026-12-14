@@ -315,7 +315,7 @@ func TestBodyBufferRecoveryEOFWhenResponseFlushClosesInput(t *testing.T) {
 			mustNoErr(t, err)
 			inbound := req.Body
 			observed := &edgeProxyObservation{}
-			observeEdgeProxyRequestBody(req, observed)
+			observeEdgeProxyRequestBody(req, observed, nil)
 			streamUnconsumedRequestBody(req, observed, 2)
 			buf := make([]byte, tc.read)
 			_, err = io.ReadFull(req.Body, buf)

@@ -28,13 +28,17 @@ func poolTestBundle(hosts []string) model.EdgeRouteBundle {
 }
 
 func TestCaddyConnectionPoolCountDoesNotGrowWithHostCount(t *testing.T) {
-	for _, count := range []int{0, 1, 164} {
+	for _, count := range []int{0, 1, 100, 101, 320, 1000} {
 		hosts := make([]string, count)
 		for i := range hosts {
 			hosts[i] = fmt.Sprintf("app-%d.example.test", i)
 		}
 		s := NewService(config.EdgeConfig{EdgeGroupID: "edge-group-test", CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:7833"}, nil)
 		raw, actual, err := s.buildCaddyConfig(poolTestBundle(hosts))
+		if got := strings.Count(string(raw), `"group":"fugue_route_host"`); got != (count+99)/100 {
+			t.Fatalf("%d exact names produced %d Caddy host matchers", count, got)
+		}
+		t.Logf("hosts=%d config_bytes=%d", count, len(raw))
 		want := 0
 		if count > 0 {
 			want = 1
@@ -58,7 +62,11 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 	address := listener.Addr().String()
 	listener.Close()
 	s := NewService(config.EdgeConfig{EdgeGroupID: "edge-group-test", CaddyListenAddr: address, CaddyProxyListenAddr: upstream.Listener.Addr().String()}, nil)
-	raw, _, err := s.buildCaddyConfig(poolTestBundle([]string{"alpha.example.test", "beta.example.test", "*.wild.example.test", "exact.wild.example.test"}))
+	hosts := []string{"alpha.example.test", "beta.example.test", "*.wild.example.test", "exact.wild.example.test"}
+	for i := range 301 {
+		hosts = append(hosts, fmt.Sprintf("extra-%d.example.test", i))
+	}
+	raw, _, err := s.buildCaddyConfig(poolTestBundle(hosts))
 	mustNoErr(t, err)
 	var document map[string]any
 	mustNoErr(t, json.Unmarshal(raw, &document))
@@ -97,6 +105,7 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 		{"alpha.example.test", "alpha.example.test"},
 		{"beta.example.test", "beta.example.test"},
 		{"ALPHA.EXAMPLE.TEST:8080", "alpha.example.test"},
+		{"EXTRA-241.EXAMPLE.TEST", "extra-241.example.test"},
 		{"leaf.wild.example.test", "*.wild.example.test"},
 		// Existing sorted routes select the wildcard before the exact match.
 		{"exact.wild.example.test", "*.wild.example.test"},
@@ -117,7 +126,7 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 			testkit.Require(t, resp.StatusCode == http.StatusNotFound, "unknown hostname reached proxy")
 			continue
 		}
-		testkit.Requiref(t, !(decodeErr != nil || resp.StatusCode != http.StatusOK || got.RouteHost != tc.selected || got.Host != tc.host || got.ForwardedHost != tc.host || got.Proto != "http" || got.ForwardedFor != "127.0.0.1" || got.Path != "/path/child?q=one"), "host boundary changed for %s: %+v (%v)", tc.host, got, decodeErr)
+		testkit.Requiref(t, !(decodeErr != nil || resp.StatusCode != http.StatusOK || normalizeRouteHost(got.RouteHost) != tc.selected || got.Host != tc.host || got.ForwardedHost != tc.host || got.Proto != "http" || got.ForwardedFor != "127.0.0.1" || got.Path != "/path/child?q=one"), "host boundary changed for %s: %+v (%v)", tc.host, got, decodeErr)
 		connections[got.Connection] = true
 	}
 	testkit.Requiref(t, len(connections) == 1, "hostnames did not share the local Worker connection pool: %v", connections)

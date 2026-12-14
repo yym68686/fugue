@@ -47,8 +47,8 @@ func checkFlowDrained(t *testing.T, c *edgeFlowControl) {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.queued != 0 || c.active != 0 || len(c.responses) != 0 || c.dispatching != 0 || len(c.owners) != 0 || c.ready.Len() != 0 || c.cacheBytes != 0 {
-		t.Fatalf("leaked work: queued=%d active=%d responses=%d dispatching=%d owners=%d", c.queued, c.active, len(c.responses), c.dispatching, len(c.owners))
+	if c.queued != 0 || c.active != 0 || len(c.running) != 0 || c.dispatching != 0 || len(c.owners) != 0 || c.ready.Len() != 0 || c.cacheBytes != 0 {
+		t.Fatalf("leaked work: queued=%d active=%d responses=%d dispatching=%d owners=%d", c.queued, c.active, len(c.running), c.dispatching, len(c.owners))
 	}
 }
 
@@ -115,12 +115,12 @@ func TestEdgeFlowSlowResponseReturnsDispatchBeforeWrite(t *testing.T) {
 	}
 	w.WriteHeader(http.StatusOK)
 	first.beginWrite()
-	if c.blockedLocked(time.Now().Add(time.Second)) != 1 {
+	if countSlowResponses(c, time.Now().Add(time.Second)) != 1 {
 		t.Fatal("blocked write invisible until completion")
 	}
 	w.addResponseWriteDuration(time.Second)
 	other := requireEdgeFlow(t, c, "b")
-	if c.blockedLocked(time.Now().Add(time.Second)) != 0 || c.active != 2 || c.dispatching != 1 || obs.SlowWrites != 1 || obs.MaxResponseWrite != time.Second {
+	if countSlowResponses(c, time.Now().Add(time.Second)) != 0 || c.active != 2 || c.dispatching != 1 || obs.SlowWrites != 1 || obs.MaxResponseWrite != time.Second {
 		t.Fatal("slow stream lost its resource charge or held dispatch")
 	}
 	other.finish()
@@ -416,8 +416,8 @@ func TestEdgeFlowScalesWithBudget(t *testing.T) {
 			// are allocated by this scheduler test.
 			now := time.Now().Add(2 * edgeFlowSampleInterval)
 			c.refreshLocked(now)
-			if c.blockedLocked(now) != n || c.active != n || c.dispatching != 0 {
-				t.Fatalf("active=%d dispatching=%d slow=%d", c.active, c.dispatching, c.blockedLocked(now))
+			if countSlowResponses(c, now) != n || c.active != n || c.dispatching != 0 {
+				t.Fatalf("active=%d dispatching=%d slow=%d", c.active, c.dispatching, countSlowResponses(c, now))
 			}
 			post := requireEdgeFlow(t, c, "upload")
 			if post.wait != 0 {
@@ -553,6 +553,83 @@ func TestEdgeFlowColdBurstUsesAvailableResources(t *testing.T) {
 	wg.Wait()
 	if c.rejected != 0 || c.admitted != 101 {
 		t.Fatalf("unexpected results admitted=%d rejected=%d", c.admitted, c.rejected)
+	}
+	checkFlowDrained(t, c)
+}
+
+func countSlowResponses(c *edgeFlowControl, now time.Time) int {
+	_, blocked := c.stalledLocked(now, false)
+	return blocked
+}
+
+func TestEdgeFlowNodeBudgetAcrossContainers(t *testing.T) {
+	const mib = 1 << 20
+	r := edgeFlowResources{memoryLimit: 1024 * mib, memoryUsed: 40 * mib}
+	r.nodeTotal, r.nodeAvailable = nodeMemory("MemTotal: 983040 kB\nMemFree: 512 kB\nMemAvailable: 126976 kB\n")
+	if got := r.memoryHeadroom(); got != 32*mib {
+		t.Fatalf("shared node with 124 MiB available: headroom=%d", got)
+	}
+	c := &edgeFlowControl{sample: func() edgeFlowResources { return r }}
+	f := requireEdgeFlow(t, c, "retained")
+	f.headers()
+	if c.capacity != 128 || f.reserveCache(17*mib) {
+		t.Fatal("node headroom did not bound requests and optional cache")
+	}
+	r.nodeAvailable = 58 * mib
+	c.nextSample = time.Time{}
+	if _, err := c.acquire(t.Context(), "new"); !errors.Is(err, errEdgeBusy) || c.active != 1 || f.reserveCache(1) {
+		t.Fatal("sibling memory pressure admitted new work, evicted a response or allowed cache growth")
+	}
+	r.nodeAvailable = 124 * mib
+	c.nextSample = time.Time{}
+	requireEdgeFlow(t, c, "new").finish()
+	f.finish()
+	checkFlowDrained(t, c)
+	for _, info := range []string{"", "MemTotal: 100 kB", "MemTotal: 1 kB\nMemAvailable: 10 kB", "MemTotal: 9 kB\nMemAvailable: -1 kB", "MemTotal: 9 kB\nMemAvailable: 1 KiB"} {
+		total, _ := nodeMemory(info)
+		if total != 0 {
+			t.Fatalf("malformed node sample accepted %q", info)
+		}
+	}
+}
+
+func TestEdgeFlowSlowReadProtectsOtherTenants(t *testing.T) {
+	c := fixedFlowControl(4, 32)
+	first := requireEdgeFlow(t, c, "slow")
+	second := requireEdgeFlow(t, c, "slow")
+	for _, f := range []*edgeFlow{first, second} {
+		f.readStarted.Store(int64(time.Since(edgeFlowEpoch)) + 1)
+	}
+	later := time.Now().Add(time.Second)
+	reads, writes := c.stalledLocked(later, true)
+	if reads != 2 || writes != 0 || first.owner.slowUploads != 2 || c.dispatching != 2 || c.canGrant(first.owner) {
+		t.Fatalf("stalled uploads should keep permits and yield the remainder: %d/%d", reads, writes)
+	}
+	next := make(chan *edgeFlow, 1)
+	go func() {
+		f, err := c.acquire(t.Context(), "slow")
+		if err != nil {
+			t.Error(err)
+		}
+		next <- f
+	}()
+	waitForFlowQueue(t, c, 1)
+	other := requireEdgeFlow(t, c, "independent")
+	if other.wait != 0 || c.dispatching != 3 {
+		t.Fatal("other owner lost free dispatch capacity")
+	}
+	first.headers()
+	queued := <-next
+	if queued == nil || first.owner.slowUploads != 1 {
+		t.Fatal("headers did not release exactly one blocked charge")
+	}
+	second.readStarted.Store(0)
+	c.stalledLocked(later, true)
+	if first.owner.slowUploads != 0 {
+		t.Fatal("read recovery left a stale charge")
+	}
+	for _, f := range []*edgeFlow{first, second, other, queued} {
+		f.finish()
 	}
 	checkFlowDrained(t, c)
 }

@@ -50,12 +50,19 @@ Use the declarative release pipeline for each transition.
 ## Pressure, scheduling and isolation
 
 The budget is per Worker process. Resource sampling accounts for memory
-working set and file descriptors with a quarter held back. Each new flow
+working set and file descriptors with a quarter held back. A valid Linux MemAvailable sample further limits new work and optional cache
+growth to half of the available RAM above a node reserve (one sixteenth of
+MemTotal, up to 128 MiB). This protects against pressure outside the Worker
+cgroup. Without a valid pair, the process checks still apply. Each new flow
 is estimated at 256 KiB and three descriptors. The dispatch window starts
 from the execution budget. It can grow on demand and shrinks when at least
 a quarter of active streams have a write blocked for 250 ms. Final response
 headers release dispatch capacity. Slow downloads still consume the active
-budget through completion.
+budget through completion. A body read blocked for 250 ms at sampling time
+also reduces the same tenant’s dispatch share by one, down to a minimum of
+one. The upload keeps its permits, so simultaneous recovery cannot exceed
+the global budget. Stalls end at the next sample or when final headers arrive.
+Update frequency is demand driven.
 
 Waiting requests are FIFO within the route owner's tenant and rotate among
 tenants. One tenant cannot fill the final eighth of a sufficiently large
@@ -71,7 +78,9 @@ not evict running streams.
 
 * Inspect `fugue_edge_flow_*` gauges and counter changes on the private
   Worker metrics endpoint. Compare active and dispatching, queued tenants,
-  capacity, memory and descriptor budgets, slow responses and rejections.
+  capacity, memory and descriptor budgets, slow responses, slow uploads and rejections. Compare node RAM available
+  with the actual admission headroom. An unavailable node sample reports zero
+  for both node counters.
   Resource values reflect the last scheduling sample. Before the first
   admission these gauges are uninitialized. Protocol counts use bounded
   labels in `fugue_edge_client_requests_total`.

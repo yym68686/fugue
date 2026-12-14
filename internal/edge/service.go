@@ -1500,7 +1500,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	if releaseRequestBodyPolicy != nil {
 		defer releaseRequestBodyPolicy()
 	}
-	observeEdgeProxyRequestBody(r, &observed)
+	observeEdgeProxyRequestBody(r, &observed, flow)
 	observedWriter := newEdgeProxyObservationResponseWriter(w, startedAt, &observed)
 	observedWriter.flow = flow
 	observed.Proxied = true
@@ -1889,6 +1889,7 @@ func edgeProxyErrorIsClientCanceled(req *http.Request, proxyErr error) bool {
 }
 
 type edgeProxyObservedRequestBody struct {
+	flow *edgeFlow
 	io.ReadCloser
 	observation *edgeProxyObservation
 	sawEOF      bool
@@ -1896,12 +1897,13 @@ type edgeProxyObservedRequestBody struct {
 	lastRead    time.Time
 }
 
-func observeEdgeProxyRequestBody(r *http.Request, observed *edgeProxyObservation) {
+func observeEdgeProxyRequestBody(r *http.Request, observed *edgeProxyObservation, flow *edgeFlow) {
 	if r == nil || r.Body == nil || observed == nil {
 		return
 	}
 	observed.initializeOriginTrace()
 	r.Body = &edgeProxyObservedRequestBody{
+		flow:        flow,
 		ReadCloser:  r.Body,
 		observation: observed,
 	}
@@ -2257,8 +2259,14 @@ func (b *edgeProxyObservedRequestBody) Read(data []byte) (int, error) {
 		return 0, io.EOF
 	}
 	started := time.Now()
+	if b.flow != nil {
+		b.flow.readStarted.Store(int64(started.Sub(edgeFlowEpoch)) + 1)
+	}
 	n, err := b.ReadCloser.Read(data)
 	finished := time.Now()
+	if b.flow != nil {
+		b.flow.readStarted.Store(0)
+	}
 	b.sawEOF = err == io.EOF
 	if b.observation != nil {
 		b.observation.withOriginTraceUpdate(func(o *edgeProxyObservation) {
@@ -2273,6 +2281,7 @@ func (b *edgeProxyObservedRequestBody) Read(data []byte) (int, error) {
 				if n > 0 {
 					if o.RequestBodyReadBytes == 0 {
 						o.FirstBodyByte = finished.Sub(b.firstRead)
+						o.MaxReadGap = o.FirstBodyByte
 					}
 					if !b.lastRead.IsZero() {
 						o.MaxReadGap = max(o.MaxReadGap, finished.Sub(b.lastRead))
@@ -5192,7 +5201,7 @@ func (s *Service) logProxyObservation(observed edgeProxyObservation) {
 		requestBodyMissing = observed.RequestBytes - observed.RequestBodyReadBytes
 	}
 	s.Logger.Printf(
-		"edge_proxy_request received_at=%s edge_request_id=%s trace_id=%s request_id=%s host=%s app=%s tenant=%s runtime=%s route_kind=%s edge_group_id=%s runtime_region=%s runtime_edge_group_id=%s route_generation=%s decision_id=%s bundle_version=%s status_reason=%s fallback_reason=%s client_ip=%s client_remote_addr=%s protocol=%s method=%s path=%s status=%d duration_ms=%d request_bytes=%d request_body_read_bytes=%d request_body_missing_bytes=%d request_body_complete=%t request_body_eof=%t request_body_read_error=%s request_body_buffered=%t request_body_buffer_bytes=%d request_body_buffer_ms=%d request_body_buffer_error=%s request_body_buffer_budget_bytes=%d request_body_buffer_used_bytes=%d request_body_buffer_active_requests=%d body_read_block_ms=%d file_write_ms=%d first_body_byte_ms=%d last_body_byte_ms=%d max_read_gap_ms=%d read_calls=%d avg_bps=%d min_window_bps=%d response_bytes=%d cache_status=%s cache_policy_id=%s cache_key_hash=%s asset_class=%s cache_lookup_ms=%d origin_dns_ms=%d origin_dns_error=%s origin_connect_ms=%d origin_connect_error=%s origin_got_conn=%t origin_conn_reused=%t origin_conn_was_idle=%t origin_conn_idle_ms=%d origin_transport_error_kind=%s origin_remote_addr=%s origin_local_addr=%s origin_wrote_headers=%t origin_wrote_request=%t origin_request_write_ms=%d origin_request_write_error=%s origin_response_wait_ms=%d origin_ttfb_ms=%d origin_total_ms=%d response_write_ms=%d upstream=%s upstream_error=%t fallback_hit=%t websocket=%t sse=%t streaming=%t upload=%t client_canceled=%t request_source=%s",
+		"edge_proxy_request received_at=%s edge_request_id=%s trace_id=%s request_id=%s host=%s app=%s tenant=%s runtime=%s route_kind=%s edge_group_id=%s runtime_region=%s runtime_edge_group_id=%s route_generation=%s decision_id=%s bundle_version=%s status_reason=%s fallback_reason=%s client_ip=%s client_remote_addr=%s protocol=%s method=%s path=%s status=%d duration_ms=%d request_bytes=%d request_body_read_bytes=%d request_body_missing_bytes=%d request_body_complete=%t request_body_eof=%t request_body_read_error=%s request_body_buffered=%t request_body_buffer_bytes=%d request_body_buffer_ms=%d request_body_buffer_error=%s request_body_buffer_budget_bytes=%d request_body_buffer_used_bytes=%d request_body_buffer_active_requests=%d body_read_block_ms=%d file_write_ms=%d first_body_byte_ms=%d last_body_byte_ms=%d max_read_gap_ms=%d read_calls=%d avg_bps=%d min_window_bps=%d response_bytes=%d cache_status=%s cache_policy_id=%s cache_key_hash=%s asset_class=%s cache_lookup_ms=%d origin_dns_ms=%d origin_dns_error=%s origin_connect_ms=%d origin_connect_error=%s origin_got_conn=%t origin_conn_reused=%t origin_conn_was_idle=%t origin_conn_idle_ms=%d origin_transport_error_kind=%s origin_remote_addr=%s origin_local_addr=%s origin_wrote_headers=%t origin_wrote_request=%t origin_request_write_ms=%d origin_request_write_error=%s origin_response_wait_ms=%d origin_ttfb_ms=%d origin_total_ms=%d response_write_ms=%d upstream=%s upstream_error=%t fallback_hit=%t websocket=%t sse=%t streaming=%t upload=%t client_canceled=%t request_source=%s proxy_protocol=%s dispatch_wait_ms=%d edge_capacity_rejected=%t before_origin_ms=%d origin_acquire_ms=%d max_response_write_ms=%d slow_writes=%d",
 		observed.ReceivedAt.Format(time.RFC3339Nano),
 		logSafeValue(observed.EdgeRequestID),
 		logSafeValue(observed.TraceID),
@@ -5272,6 +5281,10 @@ func (s *Service) logProxyObservation(observed edgeProxyObservation) {
 		observed.Upload,
 		observed.ClientCanceled,
 		edgeRequestSourceForObservation(observed),
+		logSafeValue(observed.ProxyProtocol),
+		observed.DispatchWait.Milliseconds(), observed.FlowRejected,
+		observed.BeforeOrigin.Milliseconds(), observed.OriginAcquire.Milliseconds(),
+		observed.MaxResponseWrite.Milliseconds(), observed.SlowWrites,
 	)
 	if !observed.InternalWarmup {
 		s.logProxyObservationFact(observed)

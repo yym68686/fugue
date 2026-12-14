@@ -269,7 +269,7 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 	tlsMode := s.normalizedCaddyTLSMode()
 
 	hosts := s.uniqueBundleHosts(bundle)
-	tcpRoutes := caddyProxyRoutes(hosts, proxyDial, rejectedRouteProofResponseHandlers())
+	tcpRoutes := caddyProxyRoutes(hosts, proxyDial, rejectedRouteProofResponseHandlers(), s.Config.CaddyHTTP3AdvertisePort)
 	server := map[string]any{
 		"listen":    []string{listenAddr},
 		"protocols": caddyHTTPProtocols(),
@@ -388,16 +388,7 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 			"listen": []string{addr}, "protocols": []string{"h3"},
 			"tls_connection_policies": server["tls_connection_policies"],
 			"automatic_https":         map[string]any{"disable_certificates": true, "disable_redirects": true},
-			"routes":                  caddyProxyRoutes(hosts, proxyDial, nil), "logs": server["logs"],
-		}
-		if port := s.Config.CaddyHTTP3AdvertisePort; port != "" && len(hosts) > 0 {
-			announce := map[string]any{
-				"match": []any{map[string]any{"host": hosts}},
-				"handle": []any{map[string]any{"handler": "headers", "response": map[string]any{
-					"set": map[string][]string{"Alt-Svc": {`h3=":` + port + `"; ma=60`}}, "deferred": true,
-				}}},
-			}
-			server["routes"] = append([]any{announce}, tcpRoutes...)
+			"routes":                  caddyProxyRoutes(hosts, proxyDial, nil, ""), "logs": server["logs"],
 		}
 	}
 
@@ -429,47 +420,58 @@ func (s *Service) buildCaddyConfig(bundle model.EdgeRouteBundle) ([]byte, int, e
 	return data, len(hosts), nil
 }
 
-func caddyProxyRoutes(hosts []string, proxyDial string, responseHandlers []any) []any {
-	routes := make([]any, 0, len(hosts)+2)
-	for _, host := range hosts {
+func caddyProxyRoutes(hosts []string, proxyDial string, responseHandlers []any, advertisePort string) []any {
+	// The pinned Caddy uses a case-sensitive fast path above 100 names.
+	// Batch consecutive exact hosts below that threshold, leaving wildcard
+	// matches at their original sorted positions. The Worker canonicalizes
+	// exact request hosts. A wildcard must retain its literal route key.
+	const batch = 100
+	routes := make([]any, 0, len(hosts)/batch+3)
+	for start := 0; start < len(hosts); {
+		end := start + 1
+		key := hosts[start]
+		if !strings.ContainsAny(key, "*{") {
+			for end < len(hosts) && end-start < batch && !strings.ContainsAny(hosts[end], "*{") {
+				end++
+			}
+			key = "{http.request.host}"
+		}
 		routes = append(routes, map[string]any{
-			// Preserve the first matching hostname, including wildcard precedence,
-			// without provisioning a reverse proxy and connection pool per host.
-			"group": "fugue_route_host",
-			"match": []any{
-				map[string]any{
-					"host": []string{host},
-				},
-			},
-			"handle": []any{
-				map[string]any{"handler": "vars", "fugue_route_host": host},
-			},
+			"group":  "fugue_route_host",
+			"match":  []any{map[string]any{"host": hosts[start:end]}},
+			"handle": []any{map[string]any{"handler": "vars", "fugue_route_host": key, "fugue_matched": "yes"}},
 		})
+		start = end
 	}
 	if len(hosts) > 0 {
-		routes = append(routes, map[string]any{
-			"match": []any{map[string]any{"vars": map[string][]string{"fugue_route_host": hosts}}},
-			"handle": []any{
-				map[string]any{
-					"handler": "reverse_proxy",
-					"upstreams": []any{
-						map[string]string{"dial": proxyDial},
-					},
-					"handle_response": responseHandlers,
-					"headers": map[string]any{
-						"request": map[string]any{
-							"set": map[string][]string{
-								edgeClientProtocolHeader:          {"{http.request.proto}"},
-								"X-Fugue-Edge-Route-Host":         []string{"{http.vars.fugue_route_host}"},
-								"X-Fugue-Edge-Client-Remote-Addr": []string{"{http.request.remote}"},
-								"X-Forwarded-For":                 []string{"{http.request.remote.host}"},
-								"X-Forwarded-Host":                []string{"{http.request.hostport}"},
-								"X-Forwarded-Proto":               []string{"{http.request.scheme}"},
-							},
-						},
+		handlers := make([]any, 0, 2)
+		if advertisePort != "" {
+			handlers = append(handlers, map[string]any{"handler": "headers", "response": map[string]any{
+				"set": map[string][]string{"Alt-Svc": {`h3=":` + advertisePort + `"; ma=60`}}, "deferred": true,
+			}})
+		}
+		handlers = append(handlers, map[string]any{
+			"handler": "reverse_proxy",
+			"upstreams": []any{
+				map[string]string{"dial": proxyDial},
+			},
+			"handle_response": responseHandlers,
+			"headers": map[string]any{
+				"request": map[string]any{
+					"set": map[string][]string{
+						edgeClientProtocolHeader:          {"{http.request.proto}"},
+						"X-Fugue-Edge-Route-Host":         []string{"{http.vars.fugue_route_host}"},
+						"X-Fugue-Edge-Client-Remote-Addr": []string{"{http.request.remote}"},
+						"X-Forwarded-For":                 []string{"{http.request.remote.host}"},
+						"X-Forwarded-Host":                []string{"{http.request.hostport}"},
+						"X-Forwarded-Proto":               []string{"{http.request.scheme}"},
 					},
 				},
 			},
+		})
+		routes = append(routes, map[string]any{
+			"match":    []any{map[string]any{"vars": map[string][]string{"fugue_matched": {"yes"}}}},
+			"handle":   handlers,
 			"terminal": true,
 		})
 	}
@@ -663,7 +665,7 @@ func (s *Service) uniqueBundleHosts(bundle model.EdgeRouteBundle) []string {
 
 func (s *Service) caddyConfigSignature(bundle model.EdgeRouteBundle) (string, error) {
 	parts := []string{
-		"proxy_pool=shared-v2",
+		"proxy_pool=shared-v3",
 		"hosts=" + strings.Join(s.uniqueBundleHosts(bundle), ","),
 		"listen=" + strings.TrimSpace(s.Config.CaddyListenAddr),
 		"h3_listen=" + s.Config.CaddyHTTP3ListenAddr,
